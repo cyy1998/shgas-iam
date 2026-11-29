@@ -2,7 +2,7 @@
 
 ## 任务与仓库规范
 
-- 按 `AGENTS.md` 路由阅读命中的工程文档，并核对 `docs/agents/workflow.md`、`docs/agents/sandcastle-afk.md` 与 `GLOSSARY.md`。
+- 按 `AGENTS.md` 路由阅读命中的工程文档，并核对 `docs/agents/workflow.md` 与 `GLOSSARY.md`。
 - 父 Spec、当前 ticket、阻塞关系与人工评论已由宿主注入下方上下文。
 - 开始修改前核对当前分支、工作树与已有恢复提交，保留有效的既有进度，只修改本票授权范围。
 - 按 `.agents/skills/tdd/SKILL.md` 实施：先在公开 seam 写失败行为测试，最小实现转绿后再扩展覆盖。

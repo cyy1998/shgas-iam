@@ -25,7 +25,7 @@ Repository ground rules:
    behavior against code.
 3. Use docs/engineering/repository-map.md and the relevant Current architecture
    document to identify the intended ownership and composition boundaries.
-4. Treat openspec/ and Historical or Stale documents only as historical clues,
+4. Treat Historical or Stale documents only as historical clues,
    never as current facts.
 
 Deep investigation method:

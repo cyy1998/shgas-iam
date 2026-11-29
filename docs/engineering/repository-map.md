@@ -19,9 +19,7 @@ APISIX 和可观测性配置属于仓库级运行和运维资产，不是 worksp
 ├── scripts/           # 仓库级守卫、verify 入口、Integration 编排与本地测试服务/端点预检
 ├── docs/              # 当前架构、功能、runbook、ADR 与历史记录
 ├── GLOSSARY.md        # 稳定领域语言
-├── .sandcastle/       # 无特权单容器 AFK 编排、prompts、Dockerfile 与运维手册
-├── .scratch/          # 已退役本地 tracker 的只读历史归档
-└── openspec/          # 冻结的历史需求与设计记录
+└── .sandcastle/       # 无特权单容器 AFK 编排、prompts、Dockerfile 与运维手册
 ```
 
 根目录的 `package.json`、`pnpm-workspace.yaml` 和 `turbo.json` 分别提供仓库命令、workspace 清单与任务编排。
@@ -111,10 +109,7 @@ Sandcastle 通过根脚本外层 `flock -n .sandcastle/runner.lock` 保证单实
 - `GLOSSARY.md`：IAM 的稳定领域语言；长期架构决策位于 `docs/adr/`。
 - GitHub Issues：新建 spec、tickets 与跨会话状态的 tracker。仓库与操作约定见
   [GitHub 议题跟踪](../agents/issue-tracker.md)。
-- `.scratch/`：已退役本地 tracker 的历史归档；保留原路径和 release 链接。
 - `.agents/`、`.codex/`：`.agents/skills/` 存放上游与仓库自有 agent skills（Antigravity 与 Codex 共同发现），`.codex/` 存放角色契约与 Codex 环境配置，均不属于 runtime source。
-- `openspec/`：冻结的只读历史需求与设计记录，不是当前事实来源；使用前先阅读
-  [冻结说明](../../openspec/README.md)。
 
 ## 生成目录与 Vendored 资源
 

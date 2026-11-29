@@ -4,12 +4,12 @@ status: accepted
 
 # 采用上游工作流与仓库薄适配
 
-采用 `mattpocock/skills` 维护通用工程方法，用 GitHub Issues 保存跨会话需求与状态。
+采用 `mattpocock/skills` 按白名单维护本仓所需的通用工程技能（仅同步活跃工程与协作技能，不导入上游 `deprecated/`、`misc/`、`personal/`、`in-progress/` 或与本仓工具链/只读调查冲突的技能），用 GitHub Issues 保存跨会话需求与状态。
 仓库只记录上游无法知道的领域、分支、验证、授权和收尾约束。
 同时维护上游 skills、累计 capability specs 与本地交付状态机，会增加多套事实来源和元数据的同步成本。
 采用薄适配的代价是放弃累计 capability-spec 视图和专用机器证据链，依靠 issue、Git 提交、执行证据和独立评审追溯。
 
-`openspec/` 与退役的 `.scratch/` 保持原路径和只读历史。仍有价值的内容在相关区域被触及时核验，再进入现行文档。
+`openspec/` 与退役的 `.scratch/` 已从工作树移除，通过不可变 Git tag [`archive/openspec-and-scratch-2026-11`](https://github.com/cyy1998/shgas-iam/tree/archive/openspec-and-scratch-2026-11)（commit `44e25433`）只读追溯，避免污染默认代码检索。仍有价值的内容在相关区域被触及时核验，再进入现行文档。
 当前事实由实现、配置与可执行证据确认，Spec 与 ticket 表达修改目标。
 
 ## 实施与验收的取舍

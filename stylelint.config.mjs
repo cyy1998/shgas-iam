@@ -1,11 +1,9 @@
 export default {
   ignoreFiles: [
     ".agents/skills/**",
-    ".scratch/**",
     ".sandcastle/{cache,logs,resources,worktrees}/**",
     "apps/admin-api/static/**",
     "apps/sso/public/cap/**",
-    "openspec/**",
     "packages/db/src/migrations/**",
     "**/{.cache,.turbo,coverage,dist,generated,node_modules,out,playwright-report,test-results}/**",
   ],

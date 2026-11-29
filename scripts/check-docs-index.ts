@@ -29,7 +29,6 @@ const docsRoot = join(repoRoot, "docs");
 const indexPath = join(docsRoot, "index.md");
 const rootMarkdownFiles = ["README.md", "AGENTS.md", "GLOSSARY.md"];
 const workspaceRoots = ["apps", "packages"];
-const historicalRoots = [".scratch/", "openspec/"];
 const validStatuses = new Set<DocStatus>(["Current", "Needs Review", "Historical", "Stale"]);
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -222,9 +221,7 @@ function checkMarkdownLinks(initialFiles: string[]): number {
 
       if (!/\.md$/i.test(targetFile) || !statSync(targetPath).isFile()) continue;
 
-      if (!historicalRoots.some((root) => targetFile.startsWith(root))) {
-        visited.add(targetFile);
-      }
+      visited.add(targetFile);
       if (anchor && !getMarkdownDocument(targetFile).anchors.has(anchor)) {
         fail(file, `broken markdown anchor "#${anchor}" in link target: ${target}`);
       }
