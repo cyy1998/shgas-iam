@@ -1,12 +1,74 @@
 import { expect, test } from "bun:test";
 import {
   createExclusiveRedisTestHarness,
+  createTestResourceCleanupStack,
   parseDedicatedRedisTestUrl,
   requireDedicatedPostgresTestUrl,
   requireExternalTestUrl,
   resetExclusiveRedisTestDatabase,
   runWithOwnedTestResources,
 } from "@iam/test-support/external-test-resources";
+
+test("closes dependencies in reverse registration order without repeating cleanup", async () => {
+  const resources = createTestResourceCleanupStack();
+  const stopped: string[] = [];
+  resources.registerCleanup(() => stopped.push("database"));
+  resources.registerCleanup(async () => {
+    await Promise.resolve();
+    stopped.push("runtime");
+  });
+  resources.registerCleanup(() => stopped.push("HTTP server"));
+
+  await Promise.all([resources.close(), resources.close()]);
+
+  expect(stopped).toEqual(["HTTP server", "runtime", "database"]);
+});
+
+test("attempts all cleanups and reports failures in cleanup order", async () => {
+  const resources = createTestResourceCleanupStack();
+  const databaseFailure = new Error("database close failed");
+  const serverFailure = new Error("HTTP server close failed");
+  resources.registerCleanup(() => {
+    throw databaseFailure;
+  });
+  resources.registerCleanup(async () => {
+    throw serverFailure;
+  });
+
+  let failure: unknown;
+  try {
+    await resources.close();
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect((failure as AggregateError).errors).toEqual([serverFailure, databaseFailure]);
+});
+
+test("cleans up partial initialization and reports the original failure as the cause", async () => {
+  const resources = createTestResourceCleanupStack();
+  const initializationFailure = new Error("runtime initialization failed");
+  const cleanupFailure = new Error("Redis close failed");
+  const stopped: string[] = [];
+  resources.registerCleanup(() => stopped.push("database"));
+  resources.registerCleanup(() => {
+    stopped.push("Redis");
+    throw cleanupFailure;
+  });
+
+  let failure: unknown;
+  try {
+    await resources.cleanupAfterFailure(initializationFailure);
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(stopped).toEqual(["Redis", "database"]);
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect((failure as AggregateError).cause).toBe(initializationFailure);
+  expect((failure as AggregateError).errors).toEqual([initializationFailure, cleanupFailure]);
+});
 
 test("resets the exclusive Redis DB after all executors have stopped in reverse order", async () => {
   const events: string[] = [];

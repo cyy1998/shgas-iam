@@ -10,19 +10,49 @@ export interface OwnedTestResourceLifecycle {
   readonly registerCleanup: (cleanup: () => Promise<void> | void) => void;
 }
 
-/** 仅用于本例独占的 DB；调用方登记全部执行者，控制连接在 reset 后另行关闭。 */
-export async function resetExclusiveRedisTestDatabase(input: {
-  readonly redis: Pick<Redis, "flushdb">;
-  readonly stopExecutors: ReadonlyArray<() => Promise<void> | void>;
-}): Promise<void> {
+type Cleanup = () => unknown;
+
+export function createTestResourceCleanupStack() {
+  const cleanups: Cleanup[] = [];
+  let closing: Promise<unknown[]> | undefined;
+  const drain = () => (closing ??= Promise.resolve().then(() => collectCleanupFailures(cleanups)));
+  return {
+    registerCleanup(cleanup: Cleanup) {
+      if (closing) throw new Error("Test resource cleanup has already started");
+      cleanups.push(cleanup);
+    },
+    async close() {
+      const failures = await drain();
+      if (failures.length) throw new AggregateError(failures, "Test resource cleanup failed");
+    },
+    async cleanupAfterFailure(cause: unknown): Promise<never> {
+      const failures = await drain();
+      if (failures.length) {
+        throw new AggregateError([cause, ...failures], "Test resource initialization and cleanup failed", { cause });
+      }
+      throw cause;
+    },
+  };
+}
+
+async function collectCleanupFailures(cleanups: readonly Cleanup[]) {
   const failures: unknown[] = [];
-  for (const stop of input.stopExecutors.toReversed()) {
+  for (const cleanup of cleanups.toReversed()) {
     try {
-      await stop();
+      await cleanup();
     } catch (error) {
       failures.push(error);
     }
   }
+  return failures;
+}
+
+/** 仅用于本例独占的 DB；调用方登记全部执行者，控制连接在 reset 后另行关闭。 */
+export async function resetExclusiveRedisTestDatabase(input: {
+  readonly redis: Pick<Redis, "flushdb">;
+  readonly stopExecutors: readonly Cleanup[];
+}): Promise<void> {
+  const failures = await collectCleanupFailures(input.stopExecutors);
   if (failures.length > 0)
     throw new AggregateError(failures, "Exclusive Redis executors failed to stop; database was not reset");
   await input.redis.flushdb();
@@ -66,13 +96,7 @@ export async function runWithOwnedTestResources<T>(
     failures.push(error);
   }
 
-  for (const cleanup of cleanups.toReversed()) {
-    try {
-      await cleanup();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
+  failures.push(...(await collectCleanupFailures(cleanups)));
 
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) {
@@ -113,10 +137,8 @@ export function requireDedicatedRedisTestUrl({
   return value;
 }
 
-type StopExecutor = () => unknown | Promise<unknown>;
-
 export async function resetRedisTestDatabase(
-  stopExecutors: ReadonlyArray<() => Promise<void> | void>,
+  stopExecutors: readonly Cleanup[],
   resolveUrl: () => string = requireDedicatedRedisTestUrl,
 ) {
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
@@ -137,7 +159,7 @@ export async function resetRedisTestDatabase(
 export function createOwnedRedisTestLifecycle(resolveUrl: () => string = requireDedicatedRedisTestUrl) {
   const stops: Array<() => Promise<void>> = [];
   return {
-    registerStopExecutor(stop: StopExecutor) {
+    registerStopExecutor(stop: Cleanup) {
       let closing: Promise<void> | undefined;
       const close = () =>
         (closing ??= Promise.resolve().then(async () => {
@@ -191,13 +213,20 @@ export function createExclusiveRedisTestHarness(input: Parameters<typeof require
     ...lifecycle,
     url,
     openScope,
+    registerClient(client: Redis) {
+      return lifecycle.registerStopExecutor(() => closeRedisTestClient(client));
+    },
     async openPair() {
       const { clients, close } = await openScope("redis", ["first", "second"]);
       return { ...clients, close };
     },
-    reset: async (stops: ReadonlyArray<() => Promise<void> | void> = []) => {
-      for (const stop of stops) lifecycle.registerStopExecutor(stop);
-      await lifecycle.reset();
+    async reset(stopsOrOnlyIfUsed: readonly Cleanup[] | boolean = false) {
+      if (typeof stopsOrOnlyIfUsed === "boolean") {
+        await lifecycle.reset(stopsOrOnlyIfUsed);
+      } else {
+        for (const stop of stopsOrOnlyIfUsed) lifecycle.registerStopExecutor(stop);
+        await lifecycle.reset();
+      }
     },
   };
 }

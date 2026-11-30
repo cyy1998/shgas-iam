@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resetExclusiveRedisTestDatabase } from "@iam/test-support/external-test-resources";
+import { resetExclusiveRedisTestDatabase, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 
 async function connection() {
@@ -12,20 +12,12 @@ async function connection() {
 
 test("stops the case connection and resets unexpired data before the next case starts", async () => {
   const writer = await connection();
-  const control = await connection();
   try {
     await writer.set("fixture-data", "present");
     await writer.set("fixture-lock", "present", "PX", 30_000);
     const remainingLockMs = await writer.pttl("fixture-lock");
     expect(remainingLockMs).toBeGreaterThan(0);
-    await resetExclusiveRedisTestDatabase({
-      redis: control,
-      stopExecutors: [
-        async () => {
-          await writer.quit();
-        },
-      ],
-    });
+    await resetRedisTestDatabase([() => writer.quit()]);
     const nextCase = await connection();
     try {
       const size = await nextCase.dbsize();
@@ -35,7 +27,6 @@ test("stops the case connection and resets unexpired data before the next case s
     }
   } finally {
     writer.disconnect();
-    await control.quit();
   }
 });
 

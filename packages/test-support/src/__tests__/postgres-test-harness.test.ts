@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   createDrizzlePostgresTestHarness,
+  requireDedicatedPostgresTestTemplate,
   requireDedicatedPostgresTestUrl,
   TEST_POSTGRES_URL_ENV,
 } from "@iam/test-support/postgres-test-harness";
-import { preparePostgresTemplate } from "../../../../scripts/test-resources/postgres-template.ts";
 
 const name = TEST_POSTGRES_URL_ENV;
 
@@ -98,19 +98,14 @@ test.each(["iam_test", "iam_test_abc123", "shgas_iam_test", "test_iam", "iam-tes
   },
 );
 
-test("preparePostgresTemplate guards the PostgreSQL URL before running template creation", async () => {
-  let failure: unknown;
-  try {
-    await preparePostgresTemplate({
-      root: process.cwd(),
+test("template validation rejects a base URL matching a runtime database", () => {
+  expect(() =>
+    requireDedicatedPostgresTestTemplate({
       databaseUrl: "postgres://iam_test:iam_test@127.0.0.1:5432/iam_dev",
-      env: { IAM_AUTH_API_DATABASE_URL: "postgresql://dev:dev@127.0.0.1:5432/iam_dev" },
-    });
-  } catch (error) {
-    failure = error;
-  }
-  expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain("IAM_AUTH_API_DATABASE_URL");
+      templateName: "iam_test_template",
+      environment: { IAM_AUTH_API_DATABASE_URL: "postgresql://dev:dev@127.0.0.1:5432/iam_dev" },
+    }),
+  ).toThrow("must not identify the same database as IAM_AUTH_API_DATABASE_URL");
 });
 
 test.each([
@@ -125,24 +120,35 @@ test.each([
     message: "must not identify the same database as IAM_ADMIN_API_DATABASE_URL",
   },
   { templateName: "iam_dev", env: {}, message: "must name a database containing a test marker" },
-])(
-  "rejects an unsafe template target before starting the migration: $message",
-  async ({ templateName, env, message }) => {
-    let failure: unknown;
-    try {
-      await preparePostgresTemplate({
-        root: process.cwd(),
-        databaseUrl: "postgres://127.0.0.1/iam_test",
-        templateName,
-        env,
-      });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain(`IAM_TEST_POSTGRES_TEMPLATE ${message}`);
-  },
-);
+])("rejects an unsafe template target: $message", ({ templateName, env, message }) => {
+  expect(() =>
+    requireDedicatedPostgresTestTemplate({
+      databaseUrl: "postgres://127.0.0.1/iam_test",
+      templateName,
+      environment: env,
+    }),
+  ).toThrow(`IAM_TEST_POSTGRES_TEMPLATE ${message}`);
+});
+
+test("rejects a template name that is not a safe PostgreSQL identifier", () => {
+  expect(() =>
+    requireDedicatedPostgresTestTemplate({
+      databaseUrl: "postgres://127.0.0.1/iam_test",
+      templateName: "iam-test-template",
+      environment: {},
+    }),
+  ).toThrow("Invalid PostgreSQL test template name");
+});
+
+test("rejects a template name matching the decoded base database name", () => {
+  expect(() =>
+    requireDedicatedPostgresTestTemplate({
+      databaseUrl: "postgres://127.0.0.1/iam%5Ftest",
+      templateName: "iam_test",
+      environment: {},
+    }),
+  ).toThrow("IAM_TEST_POSTGRES_TEMPLATE must not identify the same database as IAM_TEST_POSTGRES_URL");
+});
 
 test("createDrizzlePostgresTestHarness validates IAM_TEST_POSTGRES_URL before opening connections", async () => {
   let failure: unknown;

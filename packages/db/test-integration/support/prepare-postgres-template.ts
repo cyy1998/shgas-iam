@@ -1,6 +1,6 @@
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { requireDedicatedPostgresTestUrl, TEST_POSTGRES_URL_ENV } from "@iam/test-support/postgres-test-harness";
+import { requireDedicatedPostgresTestTemplate, TEST_POSTGRES_URL_ENV } from "@iam/test-support/postgres-test-harness";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -9,25 +9,9 @@ const [templateName] = process.argv.slice(2);
 const databaseUrl = process.env[TEST_POSTGRES_URL_ENV];
 if (!databaseUrl || !templateName)
   throw new Error("Template setup requires a dedicated PostgreSQL URL and template name");
-if (!/^[a-z][a-z0-9_]{0,62}$/u.test(templateName))
-  throw new Error(`Invalid PostgreSQL test template name: ${templateName}`);
-
-requireDedicatedPostgresTestUrl({
-  name: TEST_POSTGRES_URL_ENV,
-  value: databaseUrl,
-  environment: process.env,
-});
-
-const baseDatabaseName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
-if (templateName === baseDatabaseName) {
-  throw new Error(`PostgreSQL test template name ${templateName} must differ from the base test database`);
-}
-
-const templateUrl = new URL(databaseUrl);
-templateUrl.pathname = `/${templateName}`;
-requireDedicatedPostgresTestUrl({
-  name: "IAM_TEST_POSTGRES_TEMPLATE",
-  value: templateUrl.href,
+const templateUrl = requireDedicatedPostgresTestTemplate({
+  databaseUrl,
+  templateName,
   environment: process.env,
 });
 
@@ -45,7 +29,7 @@ try {
   }
   await admin`CREATE DATABASE ${admin(templateName)} TEMPLATE template0`;
   try {
-    const sql = postgres(templateUrl.href, { max: 1, connect_timeout: 5 });
+    const sql = postgres(templateUrl, { max: 1, connect_timeout: 5 });
     try {
       const migrationsFolder = fileURLToPath(new URL("../../src/migrations/", import.meta.url));
       await migrate(drizzle({ client: sql }), { migrationsFolder });
