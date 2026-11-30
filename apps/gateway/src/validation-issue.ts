@@ -12,10 +12,8 @@ export const validationIssueMessages = {
   SSL_MATERIAL_REQUIRED: "SSL requires cert and an external private_key",
   SECRET_REFERENCE_REQUIRED: "Secret fields must use request placeholders or external secret references",
   TRUSTED_PROXY_ALL_ADDRESSES: "Trusted proxies must not include all addresses",
-  IAM_TELEMETRY_REQUIRED: "IAM manifest must configure opentelemetry plugin_metadata",
   IAM_REQUEST_ID_REQUIRED: "IAM route must enable request-id through route plugins or plugin_config",
-  IAM_TRACING_REQUIRED: "IAM route must enable opentelemetry through route plugins or plugin_config",
-  IAM_LOGGER_FORBIDDEN: "IAM system logs must use stdout/stderr collection through Alloy",
+  IAM_LOGGER_FORBIDDEN: "IAM system logs must use standard container stdout/stderr collection",
 } as const;
 
 export type ValidationIssueCode = keyof typeof validationIssueMessages;

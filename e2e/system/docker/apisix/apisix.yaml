@@ -59,14 +59,6 @@ nginx_config:
 
 plugins:
   - request-id
-  - opentelemetry
   - proxy-rewrite
   - redirect
   - cors
-
-plugin_attr:
-  opentelemetry:
-    set_ngx_var: true
-    collector:
-      address: 127.0.0.1:9
-      request_timeout: 1
