@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import type { UserDocumentJobPayload } from "@iam/contracts";
-import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE, UserDocumentJobName, UserDocumentRebuildReason } from "@iam/contracts";
+import { UserDocumentRebuildReason } from "@iam/db/schema";
+import type { UserDocumentJobPayload } from "@iam/documents/user/worker";
+import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE, UserDocumentJobName } from "@iam/documents/user/worker";
 import { createUserDocumentJobProducer } from "../job-producer";
 
 test("chunks rebuild wakes while reporting target coverage to repair", async () => {

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE } from "@iam/contracts";
 import type { DbTransaction, db as database } from "@iam/db";
 import { userDocumentRebuildStates, userDocuments } from "@iam/db/schema";
 import { inArray, sql } from "drizzle-orm";
 import type { DocumentRepairOptions } from "../../update";
 import type { PublishedUserDocument } from "../document";
+import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE } from "../work.types";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";
 import type { SubjectAccessRepairPort, UserDocumentRebuildLoggerPort } from "./user-document-rebuild.processor";
 

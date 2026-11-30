@@ -2,7 +2,7 @@ import { buildAdminResourceAudit } from "@admin-api/services/audit/admin-resourc
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { createAdminClientMutation } from "@admin-api/services/client/client-mutation";
-import { UserDocumentFilterSchema } from "@iam/documents/user/document/query";
+import { UserDocumentFilterSchema } from "@iam/documents/user/query";
 import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import type { ClientAdmissionServiceDeps } from "./client-admission.port";

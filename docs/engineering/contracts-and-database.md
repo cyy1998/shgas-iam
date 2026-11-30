@@ -8,13 +8,13 @@
 
 - **`@iam/contracts`**：跨端或跨应用稳定枚举、schema、类型与紧贴契约的 helper（`@iam/contracts/http` 导出数字字面量 HTTP 状态码）。
 - **`@iam/domain`**：同时包含纯业务规则（不依赖 DB/OpenAPI/网络/runtime，亦不反向依赖 DTO）与后端复用的 DB 派生 DTO/mapper/audit helper，**不能把整个包视为浏览器安全或纯模块**。
-- **专用业务能力包**：`client-snapshot`、`login-restriction`、`subject-access`、`session-kernel`、`custom-sso`、`oidc`、`client-subject-projection`、`delegation`、`assignment-resolution`、`documents`、`filter-engine`、`sms`；有浏览器消费者时仅通过显式 `/wire` 子路径暴露（如 `@iam/custom-sso/wire`、`@iam/delegation/wire`），隔离场景通过窄子路径解耦（如 `auth-api` 仅消费 `@iam/oidc/wechat-qr`）。
+- **专用业务能力包**：`client-snapshot`、`login-credential`、`login-restriction`、`subject-access`、`session-kernel`、`custom-sso`、`oidc`、`client-subject-projection`、`delegation`、`assignment-resolution`、`documents`、`filter-engine`、`sms`；有浏览器消费者时仅通过显式 `/wire` 子路径暴露（如 `@iam/custom-sso/wire`、`@iam/delegation/wire`）或独立薄包（如 `@iam/login-credential`），隔离场景通过窄子路径解耦（如 `auth-api` 仅消费 `@iam/oidc/wechat-qr`）。
 - **基础设施包**：`db`（schema/relations/migrations/query helpers）、`api-core`（Hono/OpenAPI/tRPC 装配与认证中间件）、`jobs`（BullMQ 资源与队列接线）、`runtime`（日志/观测/Redis/进程/维护/通用错误）、`unit-of-work`（事务与 `afterCommit`）、`test-support`（仅开发与测试依赖）。
 
 ## 公开接口与运行环境
 
 - **公开出口**：跨包只消费 `package.json` 声明的导出，禁跨包相对路径或未公开深路径。
-- **浏览器安全陷阱**：浏览器代码仅 value-import `contracts` 或显式浏览器子路径，禁 value-import `domain`、`db` 或服务端基础设施。**注意 `@iam/contracts` 的 credential 加解密子路径依赖密码库、时间、随机数与 Web API——公开导出与 type-only 兼容均不证明浏览器可加载，修改或跨环境使用前须核对实际执行分支。**
+- **浏览器安全陷阱**：浏览器代码仅 value-import `contracts`、`login-credential` 或显式浏览器子路径，禁 value-import `domain`、`db` 或服务端基础设施。**注意 `@iam/login-credential` 依赖密码库、时间、随机数与 Web API——公开导出与 type-only 兼容均不证明浏览器可加载，修改或跨环境使用前须核对实际执行分支。**
 - **类型派生**：Admin tRPC 类型通过后端公开出口 type-only 推断，不复制 DTO；有 runtime Zod schema 时用 `z.infer` 派生。
 
 ## DTO 字段与兼容演进

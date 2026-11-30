@@ -1,5 +1,6 @@
 import { createMaintenancePostgresResources } from "@iam/db/maintenance";
-import { createEmploymentRepository, createEmploymentVerifier } from "@iam/documents/user/maintenance";
+import { createEmploymentRepository } from "@ops/commands/employment/employment.repository";
+import { createEmploymentVerifier } from "@ops/commands/employment/employment-verifier";
 import type { OpsLogger } from "./runtime";
 
 export function createEmploymentCommandComposition(options: { databaseUrl: string; logger: OpsLogger }) {

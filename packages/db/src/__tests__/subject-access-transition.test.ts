@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
-import { createSubjectAccessTransitionRepository } from "../subject-access-transition.repository";
+import type { SubjectAccessMutationReceipt } from "@iam/contracts/subject-access";
+import { createSubjectAccessTransitionRepository } from "../subject-access-transition";
 
 const receipt: SubjectAccessMutationReceipt = {
   subjectIdentifier: "00000000-0000-4000-8000-000000000001",
@@ -16,12 +16,11 @@ describe("Subject Access transition repository", () => {
     });
     const repository = createSubjectAccessTransitionRepository(db);
 
-    await expect(
-      repository.reapStalePending({
-        limit: 2,
-        staleAfterSeconds: 300,
-      }),
-    ).resolves.toEqual({ rolledBack: 2 });
+    const result = await repository.reapStalePending({
+      limit: 2,
+      staleAfterSeconds: 300,
+    });
+    expect(result).toEqual({ rolledBack: 2 });
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -41,9 +40,14 @@ describe("Subject Access transition repository", () => {
       }).db,
     );
 
-    await expect(repository.runMutation(receipt, domainMutation, () => "disabled")).rejects.toThrow(
-      "Subject Access transition mutation owner is no longer pending",
-    );
+    let failure: unknown;
+    try {
+      await repository.runMutation(receipt, domainMutation, () => "disabled");
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain("Subject Access transition mutation owner is no longer pending");
     expect(domainMutation).not.toHaveBeenCalled();
   });
 
@@ -64,17 +68,16 @@ describe("Subject Access transition repository", () => {
     });
     const repository = createSubjectAccessTransitionRepository(db);
 
-    await expect(
-      repository.runMutation(
-        receipt,
-        async () => {
-          events.push("domain:mutated");
-          return { disposition: "awaiting_publication" as const };
-        },
-        () => "enabled",
-      ),
-    ).resolves.toEqual({ disposition: "awaiting_publication" });
+    const result = await repository.runMutation(
+      receipt,
+      async () => {
+        events.push("domain:mutated");
+        return { disposition: "awaiting_publication" as const };
+      },
+      () => "enabled",
+    );
 
+    expect(result).toEqual({ disposition: "awaiting_publication" });
     expect(events).toEqual(["intent:locked", "domain:mutated", "intent:committed"]);
     expect(updatedValues).toMatchObject({
       status: "committed",
@@ -96,12 +99,11 @@ describe("Subject Access transition repository", () => {
     });
     const repository = createSubjectAccessTransitionRepository(db);
 
-    await expect(
-      repository.resolveRecovery({
-        subjectIdentifier: receipt.subjectIdentifier,
-        transitionId: receipt.transitionId,
-      }),
-    ).resolves.toEqual({ status: "rolled_back" });
+    const resolution = await repository.resolveRecovery({
+      subjectIdentifier: receipt.subjectIdentifier,
+      transitionId: receipt.transitionId,
+    });
+    expect(resolution).toEqual({ status: "rolled_back" });
     expect(updatedValues).toMatchObject({
       status: "rolled_back",
       targetState: "rollback",
@@ -112,12 +114,11 @@ describe("Subject Access transition repository", () => {
     const { db, update } = createDb({ lockedRows: [] });
     const repository = createSubjectAccessTransitionRepository(db);
 
-    await expect(
-      repository.resolveRecovery({
-        subjectIdentifier: receipt.subjectIdentifier,
-        transitionId: receipt.transitionId,
-      }),
-    ).resolves.toEqual({ status: "unresolved" });
+    const resolution = await repository.resolveRecovery({
+      subjectIdentifier: receipt.subjectIdentifier,
+      transitionId: receipt.transitionId,
+    });
+    expect(resolution).toEqual({ status: "unresolved" });
     expect(update).not.toHaveBeenCalled();
   });
 });

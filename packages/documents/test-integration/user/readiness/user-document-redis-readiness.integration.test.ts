@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { UserDocumentRebuildReason, UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts";
+import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { PublishedUserDocumentSchema } from "../../../src/user/index";
 import { createCurrentUserDocumentProjectionBundle, createUserDocumentRedisAccessGate } from "../../../src/user/worker";

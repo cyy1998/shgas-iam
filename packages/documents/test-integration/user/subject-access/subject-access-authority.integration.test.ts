@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { UserDocumentRebuildReason, UserDocumentWorkStatus, UserStatus } from "@iam/contracts";
-import { userDocuments } from "@iam/db/schema";
+import { UserStatus } from "@iam/contracts";
+import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/worker";

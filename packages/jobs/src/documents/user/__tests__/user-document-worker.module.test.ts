@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { USER_DOCUMENT_QUEUE_NAME } from "@iam/contracts";
+import { USER_DOCUMENT_QUEUE_NAME } from "@iam/documents/user/worker";
 import { ZodError } from "zod";
 import {
   createUserDocumentJobProcessor,

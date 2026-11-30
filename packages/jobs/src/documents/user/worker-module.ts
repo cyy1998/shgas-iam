@@ -1,23 +1,22 @@
+import type { db as database } from "@iam/db";
+import type { PublishedUserDocument } from "@iam/documents/user";
+import type { SubjectFactsRedisClient } from "@iam/documents/user/subject-facts";
 import type {
   RebuildUserDocumentJobPayload,
+  SubjectAccessRepairPort,
   UserDocumentJobName,
   UserDocumentJobPayload,
   UserDocumentOutboxJobPayload,
-} from "@iam/contracts";
+  UserDocumentProjectionBundle,
+} from "@iam/documents/user/worker";
 import {
+  createCurrentUserDocumentProjectionBundle,
+  createUserDocumentUpdateProcessor,
   RebuildUserDocumentJobPayloadSchema,
   RebuildUserDocumentsBatchJobPayloadSchema,
   USER_DOCUMENT_QUEUE_NAME,
   UserDocumentJobName as UserDocumentJobNameValue,
   UserDocumentOutboxJobPayloadSchema,
-} from "@iam/contracts";
-import type { db as database } from "@iam/db";
-import type { PublishedUserDocument } from "@iam/documents/user/document";
-import type { SubjectFactsRedisClient } from "@iam/documents/user/subject-facts";
-import type { SubjectAccessRepairPort, UserDocumentProjectionBundle } from "@iam/documents/user/worker";
-import {
-  createCurrentUserDocumentProjectionBundle,
-  createUserDocumentUpdateProcessor,
 } from "@iam/documents/user/worker";
 import type { BullMqRedisConfig, CreateJobQueueInput, CreateJobWorkerInput, JobQueue } from "../../index";
 import { createJobQueue, createJobWorker } from "../../index";

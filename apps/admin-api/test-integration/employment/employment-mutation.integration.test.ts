@@ -42,8 +42,8 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createSubjectAccessBarrier } from "@iam/subject-access";

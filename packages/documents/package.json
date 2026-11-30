@@ -6,12 +6,8 @@
   "exports": {
     "./user": "./src/user/index.ts",
     "./user/admission": "./src/user/admission.ts",
-    "./user/document": "./src/user/document.ts",
-    "./user/document/query": "./src/user/document-query.ts",
     "./user/producer": "./src/user/producer.ts",
     "./user/query": "./src/user/query.ts",
-    "./user/query/repository": "./src/user/query/user-document-query.repository.ts",
-    "./user/subject-access-transition": "./src/user/subject-access/subject-access-transition.repository.ts",
     "./user/subject-facts": "./src/user/subject-facts.ts",
     "./user/worker": "./src/user/worker.ts",
     "./user/maintenance": "./src/user/maintenance.ts",

@@ -6,7 +6,7 @@ import {
   LOGIN_CREDENTIAL_ALG,
   LOGIN_CREDENTIAL_PREFIX,
   LoginCredentialError,
-} from "../login-credential";
+} from "../index";
 
 const KEY_PAIR = {
   privateKey: "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65",

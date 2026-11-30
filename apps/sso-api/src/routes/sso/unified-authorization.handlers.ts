@@ -1,6 +1,6 @@
 import { getRequestId, getTraceId } from "@iam/api-core/core/request-context";
 import * as resp from "@iam/api-core/http";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { expireCustomSsoCookies } from "@iam/api-core/http/custom-sso-transport";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import { appendNavigationParameters, buildApplicationAccessDeniedPath } from "@iam/contracts";
@@ -47,7 +47,7 @@ export function createUnifiedAuthorizationHandlers(deps: {
           ),
       );
     } catch (error) {
-      throw mapCustomSsoRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
     if (data.kind === "denied") {
       deps.logger.warn(
@@ -103,7 +103,7 @@ export function createUnifiedAuthorizationHandlers(deps: {
           }),
       );
     } catch (error) {
-      throw mapCustomSsoRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
     if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
     const wechatQr =

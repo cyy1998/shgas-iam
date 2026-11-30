@@ -9,7 +9,7 @@ import {
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import { UserDocumentSchema, UserDocumentSearchResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import { UserDocumentSearchTransportRequestSchema } from "@iam/documents/user/document/query";
+import { UserDocumentSearchTransportRequestSchema } from "@iam/documents/user/query";
 import { UserNameWriteSchema, UsernameWriteSchema } from "@iam/domain/user";
 import { internalClientSecurity } from "../authz";
 

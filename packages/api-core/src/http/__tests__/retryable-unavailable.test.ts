@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ApiErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
 import { Hono } from "hono";
@@ -18,7 +18,7 @@ test.each([
     const app = new Hono();
     app.onError(createErrorHandler(pino({ level: "silent" })));
     app.get("/", () => {
-      throw mapCustomSsoRetryableError(unavailable, { retryAfterSeconds: 7 });
+      throw mapRetryableUnavailableError(unavailable, { retryAfterSeconds: 7 });
     });
 
     const response = await app.request("/");

@@ -2,13 +2,13 @@ import type {
   RebuildUserDocumentJobPayload,
   UserDocumentJobPayload,
   UserDocumentOutboxJobPayload,
-} from "@iam/contracts";
+} from "@iam/documents/user/worker";
 import {
   MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
   RebuildUserDocumentJobPayloadSchema,
   UserDocumentJobName,
   UserDocumentOutboxJobPayloadSchema,
-} from "@iam/contracts";
+} from "@iam/documents/user/worker";
 import { createJobWakeUpProducer, type JobWakeUpQueuePort } from "../../index";
 
 export type UserDocumentRebuildJobQueuePort = JobWakeUpQueuePort<UserDocumentJobPayload, UserDocumentJobName>;

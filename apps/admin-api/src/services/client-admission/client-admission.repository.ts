@@ -1,6 +1,6 @@
 import type { DbClient } from "@iam/db";
 import { clients, users } from "@iam/db/schema";
-import type { UserDocumentFilter } from "@iam/documents/user/document/query";
+import type { UserDocumentFilter } from "@iam/documents/user/query";
 import { and, eq } from "drizzle-orm";
 
 const columns = {

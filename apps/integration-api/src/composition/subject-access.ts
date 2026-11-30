@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createPublicAuthenticationHandler } from "@iam/api-core/middlewares/public-authentication";
 import { acquireIamRootClient, type ClientSnapshotReader } from "@iam/client-snapshot";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@iam/runtime/errors";
@@ -71,7 +71,7 @@ export function createIntegrationSubjectAccess(
       });
     },
     runWithCapability: (_context, _capability, next) => next(),
-    mapRetryableError: mapCustomSsoRetryableError,
+    mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) => clientCode !== "iam" || error instanceof IamClientRejectedError,
     retryAfterSeconds: 3,
   });

@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { EmploymentVerifyCommandReport } from "@ops/commands/employment-verifier";
-import { runEmploymentVerifyCommand } from "@ops/commands/employment-verifier";
+import type { EmploymentVerifyCommandReport } from "@ops/commands/employment/employment-verify";
+import { runEmploymentVerifyCommand } from "@ops/commands/employment/employment-verify";
 
 describe("Employment verifier command", () => {
   test("returns and logs the complete read-only verification report", async () => {

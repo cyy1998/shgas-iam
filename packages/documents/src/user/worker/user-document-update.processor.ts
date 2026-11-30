@@ -1,13 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
-  type RebuildUserDocumentJobPayload,
-  RebuildUserDocumentJobPayloadSchema,
-  type UserDocumentOutboxJobPayload,
-  UserDocumentRebuildReason,
-} from "@iam/contracts";
 import type { DbTransaction, db as database } from "@iam/db";
-import { userDocumentOutboxEntries, userDocumentRebuildStates } from "@iam/db/schema";
+import { UserDocumentRebuildReason, userDocumentOutboxEntries, userDocumentRebuildStates } from "@iam/db/schema";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
@@ -23,6 +16,12 @@ import {
   UserDocumentOutboxSourceSchema,
   userDocumentSourceReason,
 } from "../invalidation/user-document-source";
+import {
+  MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
+  type RebuildUserDocumentJobPayload,
+  RebuildUserDocumentJobPayloadSchema,
+  type UserDocumentOutboxJobPayload,
+} from "../work.types";
 import { createUserDocumentMaintenanceRepository } from "./user-document-maintenance.repository";
 import { createUserDocumentPostPublicationProcessor } from "./user-document-post-publication.processor";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";

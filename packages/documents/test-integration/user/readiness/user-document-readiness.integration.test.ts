@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { UserDocumentRebuildReason, UserDocumentWorkStatus, UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts";
 import type { db as database } from "@iam/db";
+import { UserDocumentRebuildReason, UserDocumentWorkStatus } from "@iam/db/schema";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import {
   createCurrentUserDocumentPostgresReadiness,

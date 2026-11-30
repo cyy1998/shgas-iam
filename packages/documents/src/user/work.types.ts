@@ -1,3 +1,4 @@
+import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { z } from "zod";
 
 export const USER_DOCUMENT_QUEUE_NAME = "user-document";
@@ -9,25 +10,6 @@ export enum UserDocumentJobName {
   RebuildUserDocumentsBatch = "rebuild-user-documents-batch",
 }
 
-export enum UserDocumentRebuildReason {
-  UserUpdated = "user-updated",
-  EmploymentUpdated = "employment-updated",
-  OrganizationResponsibilityAssignmentUpdated = "organization-responsibility-assignment-updated",
-  OrganizationUpdated = "organization-updated",
-  PositionUpdated = "position-updated",
-  CustomAttributeDefinitionUpdated = "custom-attribute-definition-updated",
-  RoleUpdated = "role-updated",
-  ManualRebuild = "manual-rebuild",
-  Backfill = "backfill",
-}
-
-export enum UserDocumentWorkStatus {
-  Pending = "pending",
-  Processing = "processing",
-  Processed = "processed",
-  Failed = "failed",
-}
-
 const UserDocumentJobMetaSchema = z.object({
   reason: z.enum(UserDocumentRebuildReason),
   requestedAt: z.string().datetime().optional(),
@@ -37,8 +19,6 @@ const UserDocumentJobMetaSchema = z.object({
 const DocumentVersionSchema = z.string().regex(/^[1-9]\d*$/u, "version must be a positive decimal string");
 
 export const UserDocumentJobNameSchema = z.enum(UserDocumentJobName);
-export const UserDocumentRebuildReasonSchema = z.enum(UserDocumentRebuildReason);
-export const UserDocumentWorkStatusSchema = z.enum(UserDocumentWorkStatus);
 
 export const RebuildUserDocumentJobPayloadSchema = UserDocumentJobMetaSchema.extend({
   userId: z.number().int().positive(),

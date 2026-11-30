@@ -1,4 +1,4 @@
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import {
   createPublicAuthenticationHandler,
   type PublicAuthenticationDeps,
@@ -17,7 +17,7 @@ export function createApiPublicAuthenticationHandler(
 ) {
   return createPublicAuthenticationHandler({
     ...deps,
-    mapRetryableError: mapCustomSsoRetryableError,
+    mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) =>
       error instanceof CustomSsoRequestMismatchError ||
       (clientCode === "iam" && error instanceof CustomSsoClientDeliveryUnauthorizedError),

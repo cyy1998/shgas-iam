@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import { UserDocumentWorkStatus, UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts";
+import { UserDocumentWorkStatus } from "@iam/db/schema";
 import { factsRecord, publication } from "../../__tests__/document-fixture";
 import { createSubjectAccessAuthorityRepository } from "../subject-access-authority.repository";
 

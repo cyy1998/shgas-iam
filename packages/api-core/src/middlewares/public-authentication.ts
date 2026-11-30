@@ -2,12 +2,12 @@ import { ClientCodeSchema } from "@iam/contracts";
 import { AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
-import type { MapCustomSsoRetryableErrorOptions } from "../http/custom-sso-retryable";
 import {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,
   expireCustomSsoCookies,
 } from "../http/custom-sso-transport";
+import type { MapRetryableUnavailableErrorOptions } from "../http/retryable-unavailable";
 import { createSubjectAccessHttpAdapter } from "../http/subject-access";
 import type { AuthenticatedSubjectVariables } from "../types/lib";
 
@@ -27,7 +27,7 @@ export interface PublicAuthenticationDeps<TCapability> {
   ) => Promise<void>;
   runWithCapability: (context: Context, capability: TCapability, next: Next) => Promise<void>;
   shouldPreserveSessionCookie: (error: AuthzUnauthorizedError, clientCode: string) => boolean;
-  mapRetryableError: (error: unknown, options: MapCustomSsoRetryableErrorOptions) => unknown;
+  mapRetryableError: (error: unknown, options: MapRetryableUnavailableErrorOptions) => unknown;
   retryAfterSeconds: number;
 }
 

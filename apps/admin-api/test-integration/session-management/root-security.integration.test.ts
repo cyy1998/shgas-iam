@@ -57,8 +57,8 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";

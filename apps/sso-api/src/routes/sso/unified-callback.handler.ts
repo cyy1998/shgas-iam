@@ -1,5 +1,5 @@
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { getAuditRequestContext } from "@iam/api-core/http/audit-request-context";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
 import { customSsoLocalSessionCookieName } from "@iam/api-core/http/custom-sso-transport";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import { HttpStatusCodes } from "@iam/contracts/http";
@@ -52,9 +52,9 @@ export function createUnifiedCallbackHandler(deps: {
           if (error instanceof CustomSsoManagedFailure) {
             c.header("X-IAM-Code-Consumption", error.consumption);
             c.header("X-IAM-Token-Compensation", error.tokenCompensation);
-            throw mapCustomSsoRetryableError(error.failure, { retryAfterSeconds: deps.retryAfterSeconds });
+            throw mapRetryableUnavailableError(error.failure, { retryAfterSeconds: deps.retryAfterSeconds });
           }
-          throw mapCustomSsoRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+          throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
         }
       },
     );

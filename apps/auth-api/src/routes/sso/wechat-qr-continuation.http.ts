@@ -1,6 +1,6 @@
 import type { PrepareWechatQrContinuation } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import { z } from "@hono/zod-openapi";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
@@ -68,7 +68,7 @@ export function createWechatQrContinuationHttp(deps: {
         httpStatus: SERVICE_UNAVAILABLE,
       });
     }
-    return mapCustomSsoRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+    return mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
   }
 
   return {

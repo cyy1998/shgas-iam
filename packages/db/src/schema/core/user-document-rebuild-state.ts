@@ -1,8 +1,29 @@
-import { UserDocumentRebuildReason, UserDocumentWorkStatus } from "@iam/contracts";
 import { type Json, sql } from "drizzle-orm";
 import { bigint, check, index, integer, jsonb, snakeCase, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
+
+export enum UserDocumentRebuildReason {
+  UserUpdated = "user-updated",
+  EmploymentUpdated = "employment-updated",
+  OrganizationResponsibilityAssignmentUpdated = "organization-responsibility-assignment-updated",
+  OrganizationUpdated = "organization-updated",
+  PositionUpdated = "position-updated",
+  CustomAttributeDefinitionUpdated = "custom-attribute-definition-updated",
+  RoleUpdated = "role-updated",
+  ManualRebuild = "manual-rebuild",
+  Backfill = "backfill",
+}
+
+export enum UserDocumentWorkStatus {
+  Pending = "pending",
+  Processing = "processing",
+  Processed = "processed",
+  Failed = "failed",
+}
+
+export const UserDocumentRebuildReasonSchema = z.enum(UserDocumentRebuildReason);
+export const UserDocumentWorkStatusSchema = z.enum(UserDocumentWorkStatus);
 
 export const userDocumentRebuildStates = snakeCase.table(
   "user_document_rebuild_state",

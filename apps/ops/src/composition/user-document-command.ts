@@ -1,4 +1,8 @@
 import { createMaintenancePostgresResources } from "@iam/db/maintenance";
+import {
+  createSubjectAccessTransitionRecoveryAuthority,
+  createSubjectAccessTransitionRepository,
+} from "@iam/db/subject-access-transition";
 import { createSubjectFactsRedisPublisher } from "@iam/documents/user";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -8,10 +12,6 @@ import {
   repairUserDocument,
   type UserDocumentRepairOptions,
 } from "@iam/documents/user/maintenance";
-import {
-  createSubjectAccessTransitionRecoveryAuthority,
-  createSubjectAccessTransitionRepository,
-} from "@iam/documents/user/subject-access-transition";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import { closeMaintenanceResources, createOfflineMaintenanceRedis } from "@iam/runtime/maintenance";
 import { createSubjectAccessRepair, createSubjectAccessTransitionRecovery } from "@iam/subject-access/recovery";

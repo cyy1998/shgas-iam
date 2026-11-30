@@ -1,12 +1,11 @@
 export * from "./build/user-document-builder";
-export * from "./employment/employment.repository";
-export * from "./employment/employment-verifier";
 export { createUserDocumentInvalidation } from "./invalidation/user-document-invalidation";
 export * from "./readiness/user-document-readiness";
 export * from "./readiness/user-document-readiness.module";
 export * from "./readiness/user-document-readiness.repository";
 export * from "./subject-access/subject-access-authority.repository";
 export { createSubjectFactsRedisInspector } from "./subject-facts/subject-facts-redis";
+export * from "./work.types";
 export type { UserDocumentProjectionBundle } from "./worker/user-document-projection";
 export { createCurrentUserDocumentProjectionBundle } from "./worker/user-document-projection";
 export * from "./worker/user-document-rebuild.processor";

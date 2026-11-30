@@ -11,7 +11,6 @@ import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
-  createLoginCredential,
   OidcClientType,
   OidcScope,
   SubjectClaim,
@@ -29,6 +28,7 @@ import {
 } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
+import { createLoginCredential } from "@iam/login-credential";
 import { createOidcAuthorization, OidcProtocolError } from "@iam/oidc";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {

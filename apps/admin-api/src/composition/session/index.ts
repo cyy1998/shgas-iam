@@ -1,5 +1,5 @@
 import db from "@iam/db";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";

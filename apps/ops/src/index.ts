@@ -28,7 +28,7 @@ const commands = {
     repair: { load: () => import("./commands/client-runtime/client-snapshot-maintenance"), prefix: ["repair"] },
     verify: { load: () => import("./commands/client-runtime/client-snapshot-maintenance"), prefix: ["verify"] },
   },
-  employment: { verify: { load: () => import("./commands/employment-verifier"), prefix: [] } },
+  employment: { verify: { load: () => import("./commands/employment/employment-verify"), prefix: [] } },
   initialize: {
     source: { load: () => import("./commands/initialization/initialize"), prefix: ["source"] },
     access: { load: () => import("./commands/initialization/initialize"), prefix: ["access"] },

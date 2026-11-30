@@ -1,12 +1,9 @@
 import { createOrganizationResponsibilityResolver } from "@iam/assignment-resolution/organization-responsibility";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
-import {
-  OrganizationResponsibilityTypeCode,
-  RoleAssignmentTargetType,
-  UserDocumentRebuildReason,
-} from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode, RoleAssignmentTargetType } from "@iam/contracts";
 import { CustomAttributeCodeSchema, CustomAttributeEntityTypeSchema } from "@iam/contracts/custom-attributes";
 import type { DbClient } from "@iam/db";
+import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { z } from "zod";
 import { createUserDocumentAffectedUserRepository } from "./affected-user.repository";
 

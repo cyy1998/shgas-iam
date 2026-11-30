@@ -1,19 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
+import type { SubjectAccessMutationReceipt } from "@iam/contracts/subject-access";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
   SubjectAccessTransitionOwnershipError,
-} from "../../../src/user/subject-access/subject-access-transition.repository";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+} from "../../src/subject-access-transition";
 
 const SUBJECT_IDENTIFIER = "11111111-1111-4111-8111-111111111111";
 
 describe("Subject Access transition PostgreSQL contract", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
+  let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
   beforeAll(async () => {
-    harness = await createPostgresTestHarness();
+    harness = await createDrizzlePostgresTestHarness({ client: { max: 4, onnotice() {} } });
   });
 
   beforeEach(async () => {
@@ -278,7 +278,7 @@ describe("Subject Access transition PostgreSQL contract", () => {
       });
 
     try {
-      await harness.waitForScopedClientLock();
+      await waitForScopedClientLock(harness);
       expect(recoverySettled).toBe(false);
       releaseMutation.resolve();
       expect(await mutation).toBe(true);
@@ -331,7 +331,22 @@ describe("Subject Access transition PostgreSQL contract", () => {
   });
 });
 
-function createRecoveryAuthority(harness: Awaited<ReturnType<typeof createPostgresTestHarness>>) {
+async function waitForScopedClientLock(harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>) {
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    const [row] = await harness.sql<{ blocked: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+      ) AS blocked
+    `;
+    if (row?.blocked) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("scoped PostgreSQL client did not block on a row lock");
+}
+
+function createRecoveryAuthority(harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>) {
   return createSubjectAccessTransitionRecoveryAuthority({
     transaction: async (callback) => await harness.db.transaction(async (tx) => await callback(tx)),
   });

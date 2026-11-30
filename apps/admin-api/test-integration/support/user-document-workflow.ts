@@ -1,9 +1,9 @@
 import { expect } from "bun:test";
-import type { RebuildUserDocumentJobPayload } from "@iam/contracts";
 import type { db as database } from "@iam/db";
 import { userDocumentOutboxEntries, userDocumentRebuildStates } from "@iam/db/schema";
 import { createUserDocumentSearchRepository, createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { DocumentFactsCacheRecord } from "@iam/documents/user/subject-facts";
+import type { RebuildUserDocumentJobPayload } from "@iam/documents/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,

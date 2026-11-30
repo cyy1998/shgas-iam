@@ -1,5 +1,5 @@
+import { WechatQrIdSchema } from "@iam/contracts";
 import smCrypto from "sm-crypto";
-import { WechatQrIdSchema } from "./wechat-qr";
 
 const { sm2, sm3, sm4 } = smCrypto;
 

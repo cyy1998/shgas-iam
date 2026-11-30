@@ -3,13 +3,11 @@ import { fileURLToPath } from "node:url";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { createGenericClientCache } from "@iam/client-snapshot/generic-cache";
-import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@iam/contracts";
 import {
   ClientStatus,
   OrganizationLevel,
   OrganizationType,
   UserDocumentSchema,
-  UserDocumentWorkStatus,
   UserStatus,
   UserType,
 } from "@iam/contracts";
@@ -20,6 +18,7 @@ import {
   organizationClosures,
   organizations,
   positions,
+  UserDocumentWorkStatus,
   userDocumentOutboxEntries,
   userDocuments,
   users,
@@ -39,6 +38,7 @@ import {
   createSubjectFactsRedisInspector,
   createSubjectFactsRedisPublisher,
 } from "@iam/documents/user/subject-facts";
+import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@iam/documents/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createSubjectAccessAuthorityRepository,

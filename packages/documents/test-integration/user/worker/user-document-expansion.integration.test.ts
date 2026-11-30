@@ -1,13 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  OrganizationResponsibilityTypeCode,
-  type RebuildUserDocumentJobPayload,
-  UserDocumentRebuildReason,
-} from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import { userDocumentOutboxEntries } from "@iam/db/schema";
+import { UserDocumentRebuildReason, userDocumentOutboxEntries } from "@iam/db/schema";
 import { createUserDocumentAffectedUserRepository } from "../../../src/user/invalidation/affected-user.repository";
+import type { RebuildUserDocumentJobPayload } from "../../../src/user/worker";
 import { createCurrentUserDocumentProjectionBundle, createUserDocumentUpdateProcessor } from "../../../src/user/worker";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 

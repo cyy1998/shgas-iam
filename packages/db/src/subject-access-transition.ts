@@ -1,12 +1,13 @@
-import type { DbClient } from "@iam/db";
-import { firstRow } from "@iam/db/query-utils";
-import { subjectAccessTransitions } from "@iam/db/schema";
-import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import type {
+  SubjectAccessMutationReceipt,
   SubjectAccessTransitionRecoveryAuthority,
   SubjectAccessTransitionResolution,
-} from "@iam/subject-access/recovery";
+  SubjectAccessTransitionTarget,
+} from "@iam/contracts/subject-access";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import type { DbClient } from "./index";
+import { firstRow } from "./query-utils";
+import { subjectAccessTransitions } from "./schema/core/subject-access-transitions";
 
 export function createSubjectAccessTransitionRepository(db: DbClient) {
   async function create(receipt: SubjectAccessMutationReceipt) {

@@ -1,6 +1,6 @@
 import * as resp from "@iam/api-core/http";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { getAuditRequestContext } from "@iam/api-core/http/audit-request-context";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
 import type { UnifiedCustomSsoOperations } from "@iam/custom-sso";
 import { CustomSsoExchangeFailure } from "@iam/custom-sso";
 import type { createSubjectAccessOperations } from "@iam/subject-access";
@@ -49,9 +49,9 @@ export function createUnifiedTokenHandler(deps: {
         c.header("X-IAM-Code-Consumption", error.consumption);
         c.header("X-IAM-Client-Session-Revocation", error.revocation.status);
         c.header("X-IAM-Token-Compensation", error.tokenCompensation);
-        throw mapCustomSsoRetryableError(error.failure, { retryAfterSeconds: deps.retryAfterSeconds });
+        throw mapRetryableUnavailableError(error.failure, { retryAfterSeconds: deps.retryAfterSeconds });
       }
-      throw mapCustomSsoRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
   };
 }

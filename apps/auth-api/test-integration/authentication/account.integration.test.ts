@@ -12,7 +12,6 @@ import {
   ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
-  createLoginCredential,
   SubjectClaim,
   UserStatus,
   UserType,
@@ -27,6 +26,7 @@ import { auditLogs, clients, userDocumentOutboxEntries, users } from "@iam/db/sc
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
+import { createLoginCredential } from "@iam/login-credential";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,

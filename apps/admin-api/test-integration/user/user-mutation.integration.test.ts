@@ -40,10 +40,10 @@ import {
   users,
   userWechatExternalBindings,
 } from "@iam/db/schema";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { UserHasOpenEmploymentError, UserNotFoundError, UsernameAlreadyExistsError } from "@iam/domain/user";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createSubjectAccessBarrier, createSubjectAccessOperations } from "@iam/subject-access";

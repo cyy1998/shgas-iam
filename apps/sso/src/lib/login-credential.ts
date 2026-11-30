@@ -1,4 +1,4 @@
-import { createLoginCredential } from "@iam/contracts";
+import { createLoginCredential } from "@iam/login-credential";
 import { LOGIN_CREDENTIAL_KID, LOGIN_CREDENTIAL_PUBLIC_KEY } from "@sso/constants/config";
 
 type PasswordLoginCredentialInput = {

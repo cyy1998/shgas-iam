@@ -10,6 +10,7 @@
     "./schema/role-assignments": "./src/schema/role-assignments.ts",
     "./relations": "./src/relations/index.ts",
     "./client-snapshot": "./src/client-snapshot.ts",
+    "./subject-access-transition": "./src/subject-access-transition.ts",
     "./query-utils": "./src/query-utils.ts",
     "./postgres-error": "./src/postgres-error.ts",
     "./maintenance": "./src/maintenance.ts",

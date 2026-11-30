@@ -1,13 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import {
-  OrganizationStatus,
-  OrganizationType,
-  RebuildUserDocumentsBatchJobPayloadSchema,
-  USER_DOCUMENT_QUEUE_NAME,
-  UserDocumentJobName,
-  type UserDocumentJobPayload,
-} from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts";
 import {
   ORGANIZATION_REBUILD_JOB_NAME,
   OrganizationRebuildJobPayloadSchema,
@@ -18,6 +11,12 @@ import {
   OrganizationDirectoryNotFoundError,
 } from "@iam/documents/organization/query";
 import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
+import {
+  RebuildUserDocumentsBatchJobPayloadSchema,
+  USER_DOCUMENT_QUEUE_NAME,
+  UserDocumentJobName,
+  type UserDocumentJobPayload,
+} from "@iam/documents/user/worker";
 import { createJobQueue } from "@iam/jobs";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
 import type { APIRequestContext } from "@playwright/test";

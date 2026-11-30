@@ -1,17 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
 import type { db as database } from "@iam/db";
-import { createEmploymentRepository, createEmploymentVerifier } from "../../../src/user/worker";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import { createEmploymentRepository } from "@ops/commands/employment/employment.repository";
+import { createEmploymentVerifier } from "@ops/commands/employment/employment-verifier";
+import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
 const START = "2026-08-01";
 
 describe("Employment verifier PostgreSQL contract", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
+  let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
 
   beforeAll(async () => {
-    harness = await createPostgresTestHarness();
+    harness = await createOpsPostgresTestHarness();
   });
 
   beforeEach(async () => {

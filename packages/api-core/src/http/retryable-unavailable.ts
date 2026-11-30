@@ -3,7 +3,7 @@ import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
 import { AuthzMaintenanceError, CustomError } from "@iam/runtime/errors";
 import { SubjectAccessUnavailableError } from "@iam/subject-access";
 
-export interface MapCustomSsoRetryableErrorOptions {
+export interface MapRetryableUnavailableErrorOptions {
   readonly retryAfterSeconds: number;
 }
 
@@ -12,7 +12,7 @@ type RetryableUnavailableCode =
   | ApiErrorCode.SubjectAccessUnavailable
   | ApiErrorCode.SubjectProjectionNotReady;
 
-class CustomSsoRetryableUnavailableError extends CustomError {
+class RetryableUnavailableError extends CustomError {
   public readonly retryAfterSeconds: number;
 
   constructor(code: RetryableUnavailableCode | ApiErrorCode.Maintenance, message: string, retryAfterSeconds: number) {
@@ -20,7 +20,7 @@ class CustomSsoRetryableUnavailableError extends CustomError {
       code,
       httpStatus: SERVICE_UNAVAILABLE,
     });
-    this.name = "CustomSsoRetryableUnavailableError";
+    this.name = "RetryableUnavailableError";
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
@@ -31,17 +31,20 @@ const unavailableMessages: Record<RetryableUnavailableCode, string> = {
   [ApiErrorCode.SubjectProjectionNotReady]: "主体信息暂未就绪",
 };
 
-export function mapCustomSsoRetryableError(error: unknown, { retryAfterSeconds }: MapCustomSsoRetryableErrorOptions) {
+export function mapRetryableUnavailableError(
+  error: unknown,
+  { retryAfterSeconds }: MapRetryableUnavailableErrorOptions,
+) {
   if (error instanceof AuthzMaintenanceError) {
     assertRetryAfterSeconds(retryAfterSeconds);
-    return new CustomSsoRetryableUnavailableError(ApiErrorCode.Maintenance, error.message, retryAfterSeconds);
+    return new RetryableUnavailableError(ApiErrorCode.Maintenance, error.message, retryAfterSeconds);
   }
 
   const code = classifyUnavailable(error);
   if (code === undefined) return error;
 
   assertRetryAfterSeconds(retryAfterSeconds);
-  return new CustomSsoRetryableUnavailableError(code, unavailableMessages[code], retryAfterSeconds);
+  return new RetryableUnavailableError(code, unavailableMessages[code], retryAfterSeconds);
 }
 
 function classifyUnavailable(error: unknown): RetryableUnavailableCode | undefined {
@@ -54,5 +57,5 @@ function classifyUnavailable(error: unknown): RetryableUnavailableCode | undefin
 
 function assertRetryAfterSeconds(retryAfterSeconds: number) {
   if (!Number.isSafeInteger(retryAfterSeconds) || retryAfterSeconds <= 0)
-    throw new Error("Custom SSO retryAfterSeconds must be a positive safe integer");
+    throw new Error("retryAfterSeconds must be a positive safe integer");
 }

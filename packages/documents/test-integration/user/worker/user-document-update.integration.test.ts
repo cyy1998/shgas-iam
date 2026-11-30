@@ -5,9 +5,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
-  type RebuildUserDocumentJobPayload,
   RoleAssignmentTargetType,
-  type UserDocumentOutboxJobPayload,
   UserStatus,
 } from "@iam/contracts";
 import {
@@ -33,6 +31,7 @@ import { createInternalUserDocumentQueryRepository } from "../../../src/user/que
 import { createInternalUserDocumentQueryService } from "../../../src/user/query/internal-user-query.service";
 import type { DocumentFactsCacheRecord } from "../../../src/user/subject-facts";
 import { createDocumentFactsReader, createSubjectFactsReader } from "../../../src/user/subject-facts";
+import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "../../../src/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createSubjectAccessAuthorityRepository,

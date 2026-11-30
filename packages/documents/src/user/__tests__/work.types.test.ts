@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { UserDocumentRebuildReason } from "@iam/db/schema";
 import {
   MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
   RebuildUserDocumentJobPayloadSchema,
   RebuildUserDocumentsBatchJobPayloadSchema,
   USER_DOCUMENT_QUEUE_NAME,
   UserDocumentJobNameSchema,
-  UserDocumentRebuildReason,
-} from "../user-document";
+} from "../work.types";
 
 describe("user-document job contract", () => {
   test("accepts bounded batches with exact per-target versions and rejects oversized or empty wakes", () => {
