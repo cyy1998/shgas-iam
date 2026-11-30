@@ -1,17 +1,18 @@
 #!/usr/bin/env node
-import "./require-linux.mjs";
+import "./require-linux.ts";
 import { execFileSync } from "node:child_process";
 import process from "node:process";
-import { runPnpmCommand } from "./run-pnpm-command.mjs";
+import { parseArgs } from "node:util";
+import { runPnpmCommand } from "./pnpm-command.ts";
 
-function git(...args) {
+function git(...args: string[]) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 const ROOT_DOCUMENTATION_FILES = new Set(["README.md", "AGENTS.md", "GLOSSARY.md"]);
 const WORKSPACE_README_PATTERN = /^(?:apps|packages)\/[^/]+\/README\.md$/;
 
-function isDocumentation(path) {
+function isDocumentation(path: string) {
   return (
     (path.startsWith("docs/") && path.endsWith(".md")) ||
     ROOT_DOCUMENTATION_FILES.has(path) ||
@@ -19,7 +20,9 @@ function isDocumentation(path) {
   );
 }
 
-function inspectDiff(baseRef) {
+function inspectDiff(
+  baseRef: string,
+): { ok: true; base: string; candidate: string; filesToFormat: string[] } | { ok: false; reason: string } {
   const base = git("rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`).trim();
   const candidate = git("rev-parse", "--verify", "HEAD^{commit}").trim();
   if (git("merge-base", base, candidate).trim() !== base) {
@@ -38,8 +41,10 @@ function inspectDiff(baseRef) {
   const fields = changes.split("\0");
   const filesToFormat = [];
   for (let index = 0; index < fields.length - 1; index += 2) {
-    const [previousMode, mode] = fields[index].slice(1).split(" ", 2);
+    const metadata = fields[index];
     const path = fields[index + 1];
+    if (!metadata || !path) throw new Error("Unexpected git diff record.");
+    const [previousMode, mode] = metadata.slice(1).split(" ", 2);
     if (!isDocumentation(path) || ![previousMode, mode].every((value) => value === "000000" || value === "100644")) {
       return {
         ok: false,
@@ -52,12 +57,9 @@ function inspectDiff(baseRef) {
   return { ok: true, base, candidate, filesToFormat };
 }
 
-function classifyDocsOnly(args) {
-  if (args.length !== 2 || args[0] !== "--base" || !args[1]) {
-    throw new Error("Usage: node scripts/verify-docs.mjs --classify --base <target-commit>");
-  }
+function classifyDocsOnly(baseRef: string) {
   try {
-    const inspection = inspectDiff(args[1]);
+    const inspection = inspectDiff(baseRef);
     console.log(inspection.ok ? "true" : "false");
     return 0;
   } catch {
@@ -66,19 +68,13 @@ function classifyDocsOnly(args) {
   }
 }
 
-function verifyDocs(args) {
-  if (args[0] === "--classify") {
-    return classifyDocsOnly(args.slice(1));
-  }
-  if (args.length !== 2 || args[0] !== "--base" || !args[1]) {
-    throw new Error("Usage: node scripts/verify-docs.mjs [--classify] --base <target-commit>");
-  }
+function verifyDocs(baseRef: string) {
   const pnpmCli = process.env.npm_execpath || "pnpm";
   if (git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")) {
     throw new Error("Commit the candidate and use a clean worktree.");
   }
 
-  const inspection = inspectDiff(args[1]);
+  const inspection = inspectDiff(baseRef);
   if (!inspection.ok) {
     throw new Error(inspection.reason);
   }
@@ -102,8 +98,22 @@ function verifyDocs(args) {
 }
 
 try {
-  process.exitCode = verifyDocs(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  const { values, tokens } = parseArgs({
+    args: args[0] === "--" ? args.slice(1) : args,
+    options: { classify: { type: "boolean" }, base: { type: "string" } },
+    tokens: true,
+  });
+  const [first] = tokens;
+  if (
+    !values.base ||
+    tokens.length !== (values.classify ? 2 : 1) ||
+    (values.classify && (first?.kind !== "option" || first.name !== "classify"))
+  ) {
+    throw new Error("Usage: node scripts/verify-docs.ts [--classify] --base <target-commit>");
+  }
+  process.exitCode = values.classify ? classifyDocsOnly(values.base) : verifyDocs(values.base);
 } catch (error) {
-  console.error(`[verify-docs] ${error.message}`);
+  console.error(`[verify-docs] ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 }

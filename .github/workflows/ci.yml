@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
       - id: classify
         name: Classify change scope
         env:
@@ -65,7 +68,7 @@ jobs:
             MODE=unknown
           fi
           if [ -n "$BASE_SHA" ]; then
-            CLASSIFICATION="$(node scripts/verify-docs.mjs --classify --base "$BASE_SHA")"
+            CLASSIFICATION="$(node scripts/verify-docs.ts --classify --base "$BASE_SHA")"
             if [ "$CLASSIFICATION" = "true" ]; then
               DOCS_ONLY=true
               MODE=docs
@@ -88,7 +91,7 @@ jobs:
       - name: Verify documentation-only changes
         env:
           BASE_SHA: ${{ needs.detect.outputs.base_sha }}
-        run: node scripts/verify-docs.mjs --base "$BASE_SHA"
+        run: node scripts/verify-docs.ts --base "$BASE_SHA"
 
   fast:
     name: fast

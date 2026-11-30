@@ -6,7 +6,7 @@ import {
   type OwnedCommandOptions,
   type OwnedCommandResult,
   runOwnedCommand,
-} from "../../../../scripts/owned-command.mjs";
+} from "../../../../scripts/owned-command.ts";
 
 const composeFile = "e2e/system/docker-compose.e2e.yml";
 const projectPattern = /^iam-e2e-[a-f0-9]{32}$/u;
