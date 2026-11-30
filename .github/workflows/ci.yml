@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   push:
     branches: [main]
 
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -123,7 +123,7 @@ jobs:
 
   e2e:
     name: e2e
-    needs: [detect, fast, integration]
+    needs: [detect]
     if: >-
       success() &&
       needs.detect.outputs.docs_only == 'false' &&
@@ -136,6 +136,8 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --filter @iam/e2e-system exec playwright install --with-deps chromium
       - uses: docker/setup-buildx-action@v3
+        with:
+          cleanup: false
       - uses: crazy-max/ghaction-github-runtime@v3
       - name: Run full-system E2E suite
         env:
@@ -146,12 +148,14 @@ jobs:
           IAM_E2E_APISIX_BASE_IMAGE: apache/apisix:3.16.0-debian
           IAM_E2E_BUN_IMAGE: oven/bun:1.4.4-alpine
         run: pnpm test:e2e
-      - name: Upload E2E logs
+      - name: Upload E2E diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-logs-${{ github.run_attempt }}
-          path: test-results/e2e/**/*.log
+          name: e2e-diagnostics-${{ github.run_attempt }}
+          path: |
+            test-results/e2e/**/*.log
+            test-results/e2e/**/playwright/**
           retention-days: 7
           if-no-files-found: ignore
 
@@ -174,6 +178,20 @@ jobs:
           RESULT_E2E: ${{ needs.e2e.result }}
         run: |
           set -euo pipefail
+          write_summary() {
+            printf '%s\n' \
+              '| Field | Value |' \
+              '| --- | --- |' \
+              "| event | ${EVENT_NAME} |" \
+              "| draft | ${PR_DRAFT:-false} |" \
+              "| docs_only | ${DOCS_ONLY:-(unset)} |" \
+              "| detect | ${RESULT_DETECT} |" \
+              "| doc-check | ${RESULT_DOC_CHECK} |" \
+              "| fast | ${RESULT_FAST} |" \
+              "| integration | ${RESULT_INTEGRATION} |" \
+              "| e2e | ${RESULT_E2E} |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap 'write_summary || echo "::warning::Could not write CI gate summary."' EXIT
           fail() { echo "::error::ci-gate failed: $1"; exit 1; }
           echo "[ci-gate] event=${EVENT_NAME} draft=${PR_DRAFT:-false} docs_only=${DOCS_ONLY:-<unset>}"
           echo "[ci-gate] results: detect=${RESULT_DETECT} doc-check=${RESULT_DOC_CHECK} fast=${RESULT_FAST} integration=${RESULT_INTEGRATION} e2e=${RESULT_E2E}"

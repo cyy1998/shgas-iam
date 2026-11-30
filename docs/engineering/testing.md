@@ -77,4 +77,6 @@ expect(failure).toBeInstanceOf(ExpectedError);
   pnpm --filter @iam/e2e-system runtime:cleanup -- --project iam-e2e-<resource-id>
   ```
 - **GitHub Actions `ci-gate`**：[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。纯文档变更由 `scripts/verify-docs.mjs` 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式/软链变更；改 `.agents/`、`.codex/`、脚本或源码均走完整代码路径）。**代码变更的 Draft PR 会被 `ci-gate` 拒绝**（因跳过 `e2e`）。
+  Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。`ci-gate` 在运行摘要中记录触发事件、Draft 状态、`docs_only` 和上游 job 结果。
+- **CI E2E 失败产物**：`e2e-diagnostics-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 PG/Redis 快照留在 runner 上。
 - **Pre-commit `lint-staged` 冲突恢复**：普通提交自动对暂存文件做安全修复、排版与 `git diff --cached --check`。若部分暂存文件的未暂存改动在自动还原时冲突导致提交中止，**保留其输出的备份 stash 并按提示核对恢复，严禁用全仓 `git add` 或清空 stash 掩盖冲突**。

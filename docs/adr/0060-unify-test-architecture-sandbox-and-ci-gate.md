@@ -23,4 +23,4 @@ status: accepted
 
 ## GitHub Actions `ci-gate` 合入门禁
 
-- 公开仓库运行在 GitHub-hosted `ubuntu-latest`（只读 `contents`、PR 不注真实外部 Secret）；`detect` 分流纯文档（`doc-check`）与代码变更（并行 `fast` + `integration`，Ready PR/`main` 接续 `e2e`）。`ci-gate` 作为 `main` Branch Protection 的唯一 Required Check，明确拒绝跳过 `e2e` 的代码变更 Draft PR。
+- 公开仓库运行在 GitHub-hosted `ubuntu-latest`（只读 `contents`、PR 不注真实外部 Secret）。`detect` 分流纯文档（`doc-check`）与代码变更。代码变更的 Ready PR 和 `main` 并行运行 `fast`、`integration`、`e2e`，缩短等待门禁结果的时间。`ci-gate` 作为 `main` Branch Protection 的唯一 Required Check，明确拒绝跳过 `e2e` 的代码变更 Draft PR。
