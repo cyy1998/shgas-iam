@@ -1,5 +1,5 @@
-import { globSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { existsSync, globSync, readFileSync, realpathSync } from "node:fs";
+import { join, posix, relative, resolve, sep } from "node:path";
 
 const workspaceKinds = ["backend", "frontend", "cli", "test-support", "e2e"] as const;
 type WorkspaceKind = (typeof workspaceKinds)[number];
@@ -32,6 +32,7 @@ export type WorkspaceNode = Readonly<{
 }>;
 
 export type WorkspaceGraph = Readonly<{
+  repoRoot: string;
   byName: ReadonlyMap<string, WorkspaceNode>;
   byManifestPath: ReadonlyMap<string, WorkspaceNode>;
   invalidManifests: ReadonlySet<string>;
@@ -102,6 +103,7 @@ function readWorkspaceMetadata(metadata: unknown): WorkspaceMetadata | undefined
 }
 
 export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
+  repoRoot = realpathSync(repoRoot);
   const content = readFileSync(join(repoRoot, "pnpm-workspace.yaml"), "utf8");
   const byName = new Map<string, WorkspaceNode>();
   const byManifestPath = new Map<string, WorkspaceNode>();
@@ -126,14 +128,14 @@ export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
       manifestText,
       iamWorkspace,
       buildDependencies: dependencyEntries(manifest, buildDependencySections).filter(({ specifier }) =>
-        specifier.startsWith("workspace:"),
+        /^(?:workspace|link|file):/u.test(specifier),
       ),
       productionDependencies: dependencyEntries(manifest, productionDependencySections),
     };
     if (node.name) byName.set(node.name, node);
     byManifestPath.set(manifestPath, node);
   }
-  return { byName, byManifestPath, invalidManifests };
+  return { repoRoot, byName, byManifestPath, invalidManifests };
 }
 
 export function resolveWorkspaceDependency(
@@ -142,9 +144,13 @@ export function resolveWorkspaceDependency(
   dependency: WorkspaceDependency,
 ) {
   const { name, specifier } = dependency;
-  const workspacePath = specifier.startsWith("workspace:") ? specifier.slice("workspace:".length) : undefined;
-  if (workspacePath && /^\.\.?(?:\/|$)/u.test(workspacePath)) {
-    const workspace = graph.byManifestPath.get(posix.join(from.directory, workspacePath, "package.json"));
+  const workspacePath =
+    /^(?:link|file):(.+)$/u.exec(specifier)?.[1] ?? /^workspace:(\.{1,2}(?:\/.*)?|\/.*)$/u.exec(specifier)?.[1];
+  if (workspacePath) {
+    const target = resolve(graph.repoRoot, from.directory, workspacePath, "package.json");
+    const workspace = existsSync(target)
+      ? graph.byManifestPath.get(relative(graph.repoRoot, realpathSync(target)).split(sep).join("/"))
+      : undefined;
     return { name: workspace?.name, workspace };
   }
   const targetName =

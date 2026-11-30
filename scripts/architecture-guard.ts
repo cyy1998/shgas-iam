@@ -37,12 +37,14 @@ type StaticDependencyDeclaration =
 type StaticDependency = Readonly<{
   declaration: StaticDependencyDeclaration;
   moduleSpecifier: string;
-  aliasTarget?: string;
+  localTarget?: string;
 }>;
 
+const testSourceDirectories = new Set(["__mocks__", "__tests__", "test", "test-integration", "testing", "tests"]);
+const testSourceFilePattern = /\.(?:spec|test)\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const excludedSourceDirectories = new Set([
+  ...testSourceDirectories,
   "__generated__",
-  "__tests__",
   ".turbo",
   "build",
   "coverage",
@@ -50,9 +52,6 @@ const excludedSourceDirectories = new Set([
   "generated",
   "node_modules",
   "out",
-  "test",
-  "testing",
-  "tests",
 ]);
 
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
@@ -164,7 +163,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     .map(({ directory }) => `${directory}/src`);
   const sourceViolations = workspaces.filter(hasProtectedSources).flatMap((workspace) => {
     const sourceRoot = `${workspace.directory}/src`;
-    const sources = loadWorkspaceSources(repoRoot, sourceRoot, readApplicationAliasResolver(repoRoot, workspace));
+    const sources = loadWorkspaceSources(repoRoot, sourceRoot, readLocalModuleResolver(repoRoot, workspace));
     return [
       ...collectWorkspaceSourceDependencyViolations(sources, sourceRoot, workspace),
       ...collectConsumerOwnedPortViolations(sources),
@@ -196,19 +195,17 @@ function hasProtectedSources(workspace: WorkspaceNode) {
   );
 }
 
-type ResolveApplicationAlias = (specifier: string, from: string) => string | undefined;
-
 function loadWorkspaceSources(
   repoRoot: string,
   sourceRoot: string,
-  resolveAlias: ResolveApplicationAlias | undefined,
+  resolveLocalModule: (specifier: string, from: string) => string | undefined,
 ): readonly IndexedSourceFile[] {
   const sourceFiles = collectSourceFiles(join(repoRoot, sourceRoot));
   return sourceFiles.map((absoluteFile) => {
     const file = toPosixPath(relative(repoRoot, absoluteFile));
     const content = readFileSync(absoluteFile, "utf8");
     const sourceFile = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
-    return indexSourceFile(file, sourceFile, (specifier) => resolveAlias?.(specifier, absoluteFile));
+    return indexSourceFile(file, sourceFile, (specifier) => resolveLocalModule(specifier, absoluteFile));
   });
 }
 
@@ -236,13 +233,13 @@ function collectSourceFiles(root: string): string[] {
 }
 
 function isSourceFile(file: string) {
-  return /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) && !/\.(?:spec|test)\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file);
+  return /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) && !testSourceFilePattern.test(file);
 }
 
 function indexSourceFile(
   file: string,
   sourceFile: ts.SourceFile,
-  resolveAlias: (specifier: string) => string | undefined,
+  resolveLocalModule: (specifier: string) => string | undefined,
 ): IndexedSourceFile {
   const dependencies: StaticDependency[] = [];
   const typeReferences: ts.TypeReferenceNode[] = [];
@@ -274,7 +271,11 @@ function indexSourceFile(
 
   function addDependency(declaration: StaticDependencyDeclaration, specifier: ts.Expression | undefined) {
     if (specifier && ts.isStringLiteralLike(specifier)) {
-      dependencies.push({ declaration, moduleSpecifier: specifier.text, aliasTarget: resolveAlias(specifier.text) });
+      dependencies.push({
+        declaration,
+        moduleSpecifier: specifier.text,
+        localTarget: resolveLocalModule(specifier.text),
+      });
     }
   }
 }
@@ -286,29 +287,40 @@ function collectWorkspaceSourceDependencyViolations(
 ) {
   const productionDependencies = new Set(workspace.productionDependencies.map(({ name }) => name));
   return sources.flatMap((source) => {
-    const isTestHelper = /(?:testing|-fixture)\.ts$/u.test(source.file);
-    return source.dependencies.flatMap(({ declaration, moduleSpecifier, aliasTarget }): ArchitectureViolation[] => {
+    const isTestHelper = isTestSource(source.file);
+    return source.dependencies.flatMap(({ declaration, moduleSpecifier, localTarget }): ArchitectureViolation[] => {
       const location = { file: source.file, line: lineOf(source.sourceFile, declaration) };
-      if (aliasTarget !== undefined) {
-        if (isPathAtOrBelow(aliasTarget, workspace.directory)) return [];
+      if (isRelativeModule(moduleSpecifier)) {
+        const target = posix.join(posix.dirname(source.file), moduleSpecifier);
+        if (!isPathAtOrBelow(target, sourceRoot) || (localTarget && !isPathAtOrBelow(localTarget, sourceRoot))) {
+          return [
+            {
+              ruleId: "workspace-relative-import",
+              ...location,
+              message: `Relative dependency "${moduleSpecifier}" leaves the workspace source root "${sourceRoot}".`,
+            },
+          ];
+        }
+      } else if (localTarget !== undefined && !isPathAtOrBelow(localTarget, workspace.directory)) {
         return [
           {
             ruleId: "workspace-relative-import",
             ...location,
-            message: `Path alias "${moduleSpecifier}" resolves to "${aliasTarget}" outside workspace "${workspace.directory}".`,
+            message: `Path alias "${moduleSpecifier}" resolves to "${localTarget}" outside workspace "${workspace.directory}".`,
           },
         ];
       }
-      if (isRelativeModule(moduleSpecifier)) {
-        const target = posix.join(posix.dirname(source.file), moduleSpecifier);
-        if (isPathAtOrBelow(target, sourceRoot)) return [];
-        return [
-          {
-            ruleId: "workspace-relative-import",
-            ...location,
-            message: `Relative dependency "${moduleSpecifier}" leaves the workspace source root "${sourceRoot}".`,
-          },
-        ];
+      if (localTarget !== undefined || isRelativeModule(moduleSpecifier)) {
+        if (!isTestHelper && localTarget && isTestSource(localTarget.slice(workspace.directory.length + 1))) {
+          return [
+            {
+              ruleId: "undeclared-production-dependency",
+              ...location,
+              message: `Production dependency "${moduleSpecifier}" resolves to test source "${localTarget}".`,
+            },
+          ];
+        }
+        return [];
       }
       if (isTestHelper || isBuiltin(moduleSpecifier)) return [];
       const packageName = modulePackageName(moduleSpecifier);
@@ -324,6 +336,14 @@ function collectWorkspaceSourceDependencyViolations(
   });
 }
 
+function isTestSource(file: string) {
+  return (
+    /(?:testing|-fixture)\.ts$/u.test(file) ||
+    testSourceFilePattern.test(file) ||
+    file.split("/").some((part) => testSourceDirectories.has(part))
+  );
+}
+
 function isRelativeModule(moduleSpecifier: string) {
   return /^\.{1,2}(?:\/|$)/u.test(moduleSpecifier);
 }
@@ -332,31 +352,32 @@ function modulePackageName(moduleSpecifier: string) {
   return moduleSpecifier.split("/", moduleSpecifier.startsWith("@") ? 2 : 1).join("/");
 }
 
-function readApplicationAliasResolver(repoRoot: string, workspace: WorkspaceNode): ResolveApplicationAlias | undefined {
-  if (!isApplicationWorkspace(workspace)) return undefined;
+function readLocalModuleResolver(repoRoot: string, workspace: WorkspaceNode) {
   const configPath = resolve(repoRoot, workspace.directory, "tsconfig.json");
-  if (!existsSync(configPath)) return undefined;
-  const config = ts.getParsedCommandLineOfConfigFile(
-    configPath,
-    {},
-    {
-      ...ts.sys,
-      // Source files are discovered separately.
-      readDirectory: () => [],
-      onUnRecoverableConfigFileDiagnostic: () => {},
-    },
-  );
-  const aliases = Object.keys(config?.options.paths ?? {});
-  if (!config || aliases.length === 0) return undefined;
-  const cache = ts.createModuleResolutionCache(dirname(configPath), (path) => path, config.options);
-  return (specifier, from) => {
-    if (!aliases.some((alias) => matchesPathAlias(specifier, alias))) return undefined;
+  const config =
+    isApplicationWorkspace(workspace) && existsSync(configPath)
+      ? ts.getParsedCommandLineOfConfigFile(
+          configPath,
+          {},
+          {
+            ...ts.sys,
+            // Source files are discovered separately.
+            readDirectory: () => [],
+            onUnRecoverableConfigFileDiagnostic: () => {},
+          },
+        )
+      : undefined;
+  const options = config?.options ?? { moduleResolution: ts.ModuleResolutionKind.Bundler };
+  const aliases = Object.keys(options.paths ?? {});
+  const cache = ts.createModuleResolutionCache(dirname(configPath), (path) => path, options);
+  return (specifier: string, from: string) => {
+    if (!isRelativeModule(specifier) && !aliases.some((alias) => matchesPathAlias(specifier, alias))) return undefined;
     let target: string | undefined;
     try {
       target = Bun.resolveSync(specifier, dirname(from));
     } catch {
-      // Declaration-only aliases may resolve in TypeScript alone.
-      target = ts.resolveModuleName(specifier, from, config.options, ts.sys, cache).resolvedModule?.resolvedFileName;
+      // Declaration-only modules may resolve in TypeScript alone.
+      target = ts.resolveModuleName(specifier, from, options, ts.sys, cache).resolvedModule?.resolvedFileName;
     }
     if (target && existsSync(target)) return toPosixPath(relative(repoRoot, realpathSync(target)));
   };
@@ -379,8 +400,8 @@ function collectConsumerOwnedPortViolations(sources: readonly IndexedSourceFile[
     .filter((source) => source.file.endsWith(".port.ts"))
     .flatMap((source) => {
       const importViolations = source.dependencies.flatMap(
-        ({ declaration, moduleSpecifier }): ArchitectureViolation[] => {
-          if (!ts.isImportDeclaration(declaration) || !isConcreteRepositoryModule(moduleSpecifier)) return [];
+        ({ declaration, moduleSpecifier, localTarget }): ArchitectureViolation[] => {
+          if (!isConcreteRepositoryModule(localTarget ?? moduleSpecifier)) return [];
           return [
             {
               ruleId: "consumer-owned-port",
@@ -450,7 +471,7 @@ function collectCoreSubpathViolations(
       isPathAtOrBelow(source.file, directory),
     );
 
-    return source.dependencies.flatMap(({ declaration, moduleSpecifier, aliasTarget }): ArchitectureViolation[] => {
+    return source.dependencies.flatMap(({ declaration, moduleSpecifier, localTarget }): ArchitectureViolation[] => {
       const packageName = modulePackageName(moduleSpecifier);
       const packageAliasTarget = productionAliases.get(packageName);
       const entry = packageAliasTarget
@@ -460,11 +481,11 @@ function collectCoreSubpathViolations(
 
       if (
         workspace.name === "@iam/auth-api" &&
-        (aliasTarget === undefined
-          ? isPathAtOrBelow(entry, oidcPackage) && entry !== oidcContinuationEntry
-          : oidcDirectory !== undefined &&
-            isPathAtOrBelow(aliasTarget, oidcDirectory) &&
-            aliasTarget !== continuationTarget)
+        ((isPathAtOrBelow(entry, oidcPackage) && entry !== oidcContinuationEntry) ||
+          (localTarget !== undefined &&
+            oidcDirectory !== undefined &&
+            isPathAtOrBelow(localTarget, oidcDirectory) &&
+            localTarget !== continuationTarget))
       ) {
         return [
           {
@@ -475,11 +496,13 @@ function collectCoreSubpathViolations(
         ];
       }
       if (isOidcContinuation) {
-        const target = isRelativeModule(entry)
-          ? posix.join(posix.dirname(source.file), entry)
-          : isPathAtOrBelow(entry, oidcPackage)
-            ? sourceRoot + entry.slice(oidcPackage.length)
-            : undefined;
+        const target =
+          localTarget ??
+          (isRelativeModule(entry)
+            ? posix.join(posix.dirname(source.file), entry)
+            : isPathAtOrBelow(entry, oidcPackage)
+              ? sourceRoot + entry.slice(oidcPackage.length)
+              : undefined);
         if (
           target !== undefined &&
           isPathAtOrBelow(target, sourceRoot) &&
@@ -496,7 +519,7 @@ function collectCoreSubpathViolations(
       }
       if (
         workspace.name === "@iam/sso-api" &&
-        (aliasTarget === undefined ? documentProducerEntries.has(entry) : producerTargets.has(aliasTarget))
+        (documentProducerEntries.has(entry) || (localTarget !== undefined && producerTargets.has(localTarget)))
       ) {
         return [
           {
@@ -508,7 +531,7 @@ function collectCoreSubpathViolations(
       }
       if (
         !canAccessRoleAssignments &&
-        (aliasTarget === undefined ? entry === roleAssignmentSchemaEntry : aliasTarget === roleAssignmentTarget)
+        (entry === roleAssignmentSchemaEntry || (localTarget !== undefined && localTarget === roleAssignmentTarget))
       ) {
         return [
           {
@@ -531,7 +554,11 @@ function workspaceExportTarget(graph: WorkspaceGraph, entry: string) {
   const exports = workspace?.manifest.exports;
   if (!workspace || !exports || typeof exports !== "object" || Array.isArray(exports)) return undefined;
   const target = (exports as Record<string, unknown>)[`.${entry.slice(packageName.length)}`];
-  if (typeof target === "string") return posix.join(workspace.directory, target);
+  if (typeof target === "string") {
+    const repoPath = posix.join(workspace.directory, target);
+    const absolutePath = join(graph.repoRoot, repoPath);
+    return existsSync(absolutePath) ? toPosixPath(relative(graph.repoRoot, realpathSync(absolutePath))) : repoPath;
+  }
 }
 
 function collectSourceDependencyDirectionViolations(
@@ -542,9 +569,12 @@ function collectSourceDependencyDirectionViolations(
   const isCompositionOwner = sourceRoot && isPathAtOrBelow(source.file, `${sourceRoot}/composition`);
   const isRepositoryImplementation =
     sourceRoot && source.file.startsWith(`${sourceRoot}/services/`) && source.file.endsWith(".repository.ts");
-  return source.dependencies.flatMap(({ declaration, moduleSpecifier }): ArchitectureViolation[] => {
-    const normalizedSpecifier = normalizeStaticModulePath(moduleSpecifier);
-    const aliasedModule = resolveAliasedAppModule(normalizedSpecifier, layeredBackendSourceRoots);
+  return source.dependencies.flatMap(({ declaration, moduleSpecifier, localTarget }): ArchitectureViolation[] => {
+    const target =
+      localTarget ??
+      (isRelativeModule(moduleSpecifier) ? posix.join(posix.dirname(source.file), moduleSpecifier) : undefined);
+    const targetRoot = target && layeredBackendSourceRoots.find((root) => isPathAtOrBelow(target, root));
+    const targetPath = target && targetRoot ? normalizeStaticModulePath(posix.relative(targetRoot, target)) : undefined;
     if (
       moduleSpecifier === "@iam/db" &&
       hasValueDependency(declaration) &&
@@ -563,7 +593,11 @@ function collectSourceDependencyDirectionViolations(
         },
       ];
     }
-    if (source.file.includes("/src/services/") && isApplicationUseCaseModule(normalizedSpecifier, aliasedModule)) {
+    if (
+      source.file.includes("/src/services/") &&
+      targetPath !== undefined &&
+      isPathAtOrBelow(targetPath, "use-cases")
+    ) {
       return [
         {
           ruleId: "dependency-direction",
@@ -590,7 +624,11 @@ function collectSourceDependencyDirectionViolations(
           },
         ];
       }
-      if (isAppLocalRepositoryModule(normalizedSpecifier, aliasedModule)) {
+      if (
+        target &&
+        (targetRoot || isPathAtOrBelow(target, "apps/gateway/src")) &&
+        normalizeStaticModulePath(target).endsWith(".repository")
+      ) {
         return [
           {
             ruleId: "dependency-direction",
@@ -605,7 +643,7 @@ function collectSourceDependencyDirectionViolations(
       }
     }
     if (!hasValueDependency(declaration)) return [];
-    const appLocalModule = resolveAppLocalModule(source.file, moduleSpecifier, sourceRoot, aliasedModule);
+    const appLocalModule = targetRoot === sourceRoot ? targetPath : undefined;
     if (appLocalModule === "lib/infra/redis") {
       if (isCompositionOwner || source.file.startsWith(`${sourceRoot}/lib/infra/`)) return [];
       return [
@@ -641,7 +679,7 @@ function collectSourceDependencyDirectionViolations(
         },
       ];
     }
-    if (isConcreteProviderModule(appLocalModule) || isConcreteProviderModule(aliasedModule?.path)) {
+    if (isConcreteProviderModule(targetPath)) {
       if (isCompositionOwner) return [];
       return [
         {
@@ -852,51 +890,8 @@ function valueDependencyOperation(declaration: StaticDependencyDeclaration) {
   return `value-${dependencyOperation(declaration)}`;
 }
 
-type AliasedAppModule = Readonly<{ sourceRoot: string; path: string }>;
-
 function isConcreteProviderModule(path: string | undefined) {
   return /^(?:routes|services)\/.+\.(?:repository|service)$/u.test(path ?? "");
-}
-
-function isApplicationUseCaseModule(normalizedModule: string, aliasedModule: AliasedAppModule | undefined) {
-  return (
-    aliasedModule?.path === "use-cases" ||
-    aliasedModule?.path.startsWith("use-cases/") === true ||
-    (normalizedModule.startsWith(".") && normalizedModule.split("/").includes("use-cases"))
-  );
-}
-
-function resolveAppLocalModule(
-  sourceFile: string,
-  moduleSpecifier: string,
-  sourceRoot: string | undefined,
-  aliasedModule: AliasedAppModule | undefined,
-) {
-  if (!sourceRoot) return undefined;
-  if (aliasedModule?.sourceRoot === sourceRoot) return aliasedModule.path;
-  if (!moduleSpecifier.startsWith(".")) return undefined;
-  const appRelativeFile = sourceFile.slice(sourceRoot.length + 1);
-  return normalizeStaticModulePath(posix.normalize(posix.join(posix.dirname(appRelativeFile), moduleSpecifier)));
-}
-
-function isAppLocalRepositoryModule(normalizedModule: string, aliasedModule: AliasedAppModule | undefined) {
-  return normalizedModule.endsWith(".repository") && (normalizedModule.startsWith(".") || aliasedModule !== undefined);
-}
-
-function resolveAliasedAppModule(
-  normalizedModule: string,
-  layeredBackendSourceRoots: readonly string[],
-): AliasedAppModule | undefined {
-  for (const sourceRoot of layeredBackendSourceRoots) {
-    const app = posix.basename(posix.dirname(sourceRoot));
-    for (const prefix of [`@${app}`, `~${app}/src`]) {
-      if (normalizedModule === prefix) return { sourceRoot, path: "" };
-      if (normalizedModule.startsWith(`${prefix}/`)) {
-        return { sourceRoot, path: normalizedModule.slice(prefix.length + 1) };
-      }
-    }
-  }
-  return undefined;
 }
 
 function normalizeStaticModulePath(modulePath: string) {
@@ -919,8 +914,7 @@ function referencedTypeName(type: ts.TypeNode, sourceFile: ts.SourceFile) {
 
 function isConcreteRepositoryModule(moduleSpecifier: string) {
   return (
-    moduleSpecifier.endsWith(".repository") ||
-    moduleSpecifier.endsWith(".repository.ts") ||
+    normalizeStaticModulePath(moduleSpecifier).endsWith(".repository") ||
     moduleSpecifier.split("/").includes("repositories")
   );
 }

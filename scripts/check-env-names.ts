@@ -84,7 +84,7 @@ export function analyzeRepositoryEnvNames(repoRoot: string): Violation[] {
 
 function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: string): void {
   const path = join(repoRoot, file);
-  const program = ts.createProgram([path], { noResolve: true, noLib: true, types: [] });
+  const program = createSourceProgram([path]);
   const source = program.getSourceFile(path);
   if (!source) {
     add(file, 1, "env schema file was not found");
@@ -157,7 +157,9 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
     for (const property of shape.properties) {
       const name = property.name;
       if (!name) continue;
-      checkKey(staticPropertyName(name), name, "RawEnvSchema");
+      const key = staticPropertyName(name, checker);
+      if (key === undefined) add(file, sourceLine(source, name), "RawEnvSchema keys must be statically known");
+      else checkKey(key, name, "RawEnvSchema");
     }
   }
 
@@ -172,7 +174,7 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
       if (element.dotDotDotToken) continue;
       const key = element.propertyName ?? element.name;
       if (ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key)) continue;
-      checkKey(staticPropertyName(key), key, "environment input");
+      checkKey(staticPropertyName(key, checker), key, "environment input");
     }
   }
 
@@ -204,7 +206,11 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
   }
 }
 
-function isEnvironmentSource(expression: ts.Expression | undefined, checker: ts.TypeChecker): boolean {
+function isEnvironmentSource(
+  expression: ts.Expression | undefined,
+  checker: ts.TypeChecker,
+  includeProcessEnvParameters = true,
+): boolean {
   const seen = new Set<ts.Expression>();
   while (expression && !seen.has(expression)) {
     seen.add(expression);
@@ -213,7 +219,7 @@ function isEnvironmentSource(expression: ts.Expression | undefined, checker: ts.
     if (!ts.isIdentifier(node)) break;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     if (declaration && ts.isParameter(declaration)) {
-      if (isProcessEnvType(declaration.type)) return true;
+      if (includeProcessEnvParameters && isProcessEnvType(declaration.type)) return true;
       expression = declaration.initializer;
     } else {
       expression = initializerOf(node, checker);
@@ -265,7 +271,10 @@ function isProcessEnv(expression: ts.Expression | undefined): boolean {
   const node = unwrapExpression(expression);
   if (!isMemberAccess(node) || memberKey(node) !== "env") return false;
   const receiver = unwrapExpression(node.expression);
-  return ts.isIdentifier(receiver) && receiver.text === "process";
+  if (ts.isIdentifier(receiver)) return receiver.text === "process";
+  if (!isMemberAccess(receiver) || memberKey(receiver) !== "process") return false;
+  const global = unwrapExpression(receiver.expression);
+  return ts.isIdentifier(global) && global.text === "globalThis";
 }
 
 function isViteEnv(node: ts.Node): node is MemberAccess {
@@ -304,10 +313,17 @@ function initializerOf(node: ts.Identifier, checker: ts.TypeChecker) {
   }
 }
 
-function staticPropertyName(node: ts.PropertyName): string | undefined {
+function staticPropertyName(node: ts.PropertyName, checker: ts.TypeChecker): string | undefined {
   if (ts.isComputedPropertyName(node)) {
-    const key = unwrapExpression(node.expression);
-    return ts.isStringLiteralLike(key) ? key.text : undefined;
+    let expression: ts.Expression | undefined = node.expression;
+    const seen = new Set<ts.Expression>();
+    while (expression) {
+      const key = unwrapExpression(expression);
+      if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
+      if (!ts.isIdentifier(key) || seen.has(key)) break;
+      seen.add(key);
+      expression = initializerOf(key, checker);
+    }
   }
   if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
 }
@@ -322,15 +338,40 @@ function sourceLine(source: ts.SourceFile, node: ts.Node): number {
 }
 
 function checkBackendProcessEnvBoundary({ repoRoot, add }: Analysis, envFile: string): void {
-  for (const file of listTypeScriptFiles(repoRoot, dirname(envFile))) {
-    if (file === envFile || file.includes("/__tests__/")) continue;
-    const source = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest, true);
+  const files = listTypeScriptFiles(repoRoot, dirname(envFile)).filter(
+    (file) => file !== envFile && !file.includes("/__tests__/"),
+  );
+  const program = createSourceProgram(files.map((file) => join(repoRoot, file)));
+  const checker = program.getTypeChecker();
+  const isProcessEnvSource = (expression: ts.Expression | undefined) => isEnvironmentSource(expression, checker, false);
+  for (const file of files) {
+    const source = program.getSourceFile(join(repoRoot, file));
+    if (!source) continue;
     visit(source, (node) => {
-      if (isMemberAccess(node) && isProcessEnv(node.expression)) {
+      if (
+        (isMemberAccess(node) && isProcessEnvSource(node.expression)) ||
+        ((ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+          (ts.isObjectBindingPattern(node.name) || ts.isArrayBindingPattern(node.name)) &&
+          isProcessEnvSource(node.initializer)) ||
+        (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          (ts.isObjectLiteralExpression(unwrapExpression(node.left)) ||
+            ts.isArrayLiteralExpression(unwrapExpression(node.left))) &&
+          isProcessEnvSource(node.right))
+      ) {
         add(file, sourceLine(source, node), "backend process.env reads must stay inside src/env.ts");
       }
     });
   }
+}
+
+function createSourceProgram(files: string[]) {
+  return ts.createProgram(files, {
+    noResolve: true,
+    noLib: true,
+    types: [],
+    moduleDetection: ts.ModuleDetectionKind.Force,
+  });
 }
 
 function checkEnvExample(analysis: Analysis, file: string, prefix: string, allowedKeys: readonly string[]): void {
@@ -400,7 +441,7 @@ function listTypeScriptFiles(repoRoot: string, dir: string): string[] {
 
     if (stat.isDirectory()) {
       result.push(...listTypeScriptFiles(repoRoot, relativePath));
-    } else if (/\.tsx?$/.test(entry) && !entry.endsWith(".d.ts")) {
+    } else if (/\.(?:[cm]?ts|tsx)$/u.test(entry) && !/\.d\.[cm]?ts$/u.test(entry)) {
       result.push(relativePath);
     }
   }
