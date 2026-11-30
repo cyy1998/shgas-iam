@@ -38,7 +38,7 @@ PostgreSQL 每个用户只保存一份业务文档与技术元数据，Admin 保
 - **双存储只读门禁** PG gate 在 `REPEATABLE READ READ ONLY` 事务中完整核对源用户、文档与墓碑、Outbox、Rebuild State、处理凭据、待执行的缓存与访问屏障任务、源事实及孤立记录；
   Redis gate 对照同一 PG 快照核验完整 Facts、墓碑与访问屏障。所有只读门禁均不写入、不入队也不触发修复，中途取消或中断不会返回完整核验通过结果。
   任职完整性另由 [Ops 的独立只读诊断](../../apps/ops/README.md#任职只读诊断)检查。
-  [数据维护](../../docs/releases/data-maintenance.md#user-document-全量重建) · [Ops 维护测试](../../apps/ops/test-integration/user-document/user-document-maintenance.integration.test.ts)
+  [数据维护](../../docs/releases/data-maintenance.md#document-全量重建) · [Ops 维护测试](../../apps/ops/test-integration/user-document/user-document-maintenance.integration.test.ts)
 
 ## Organization Search 发布与核验
 
@@ -48,7 +48,7 @@ PostgreSQL 每个用户只保存一份业务文档与技术元数据，Admin 保
 
 独立 verifier 同样在 `REPEATABLE READ READ ONLY` 事务中只读核对源组织、闭包、文档与墓碑、处理版本、Outbox 凭据及孤立记录。
 历史完成凭据可指向较早版本，不能指向未完成的更高版本；核验失败后须重新全量检查。
-[核验测试](test-integration/organization/verification/verification.integration.test.ts) · [组织维护](../../docs/releases/data-maintenance.md#组织搜索全量重建)
+[核验测试](test-integration/organization/verification/verification.integration.test.ts) · [组织维护](../../docs/releases/data-maintenance.md#document-全量重建)
 
 ## Internal 搜索与详情
 
@@ -57,4 +57,4 @@ PostgreSQL 每个用户只保存一份业务文档与技术元数据，Admin 保
 
 用户搜索按认证 Client 生成公开文档并完整校验，再执行 select。角色匹配、计数与输出均使用有效全局角色及当前 Client 的有效应用角色。
 公开结构由 schema 定义；`@iam/filter-engine` 从公开文档 schema 派生校验与参数化 JSONB 条件（先检查语言预算再递归解析），仅拥有语言、作用域与编译，执行、结果预算、排序、超时与错误映射由读模型与入口负责。
-[搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [搜索接入](../../docs/guides/search.md)
+[搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)

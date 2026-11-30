@@ -11,7 +11,7 @@ pnpm --filter @iam/ops iam-ops <group> --help
 
 - 按 [.env.example](.env.example) 准备私有 `apps/ops/.env`；CLI 统一使用 `IAM_OPS_*` 前缀（已有进程变量优先），**不读取 Worker 的 `.env`**，私有配置不得提交到 Git 或进入镜像。
 - 仅按目标命令最小化装配资源：仅访问 PostgreSQL 的命令不要求 Redis，仅访问 Redis 的命令只需 `IAM_OPS_REDIS_URL`。独立 Ops 镜像须与目标应用版本一致，维护编排见[一次性 Ops 维护环境](../../docs/releases/deployment.md#一次性-ops-维护环境)。
-- 运维步骤与停流门禁见[数据维护](../../docs/releases/data-maintenance.md)、[登录与会话](../../docs/releases/authentication-and-session.md)与[新空环境首次初始化](../../docs/releases/initial-installation.md)；数据库迁移仍走 `@iam/db db:migrate`，网关发布仍走 HTTP API。
+- 运维步骤与停流门禁见[数据维护](../../docs/releases/data-maintenance.md)、[登录与会话](../../docs/releases/authentication-and-session.md)与[首次部署初始化](../../docs/releases/deployment.md#首次部署)；数据库迁移仍走 `@iam/db db:migrate`，网关发布仍走 HTTP API。
 
 ## 任职只读诊断
 
@@ -19,4 +19,4 @@ pnpm --filter @iam/ops iam-ops <group> --help
 
 ## 审计规范化
 
-`iam-ops audit-action <inventory|apply|verify>` 显式使用 `IAM_OPS_DATABASE_URL`，`apply` 要求停写并传 `--writers-stopped`（详见[运维操作入口](../../docs/releases/README.md#历史审计规范化)）。
+`iam-ops audit-action <inventory|apply|verify>` 显式使用 `IAM_OPS_DATABASE_URL`，`apply` 要求停写并传 `--writers-stopped`（详见[2026-11 临时升级笔记](../../docs/releases/upgrading-2026-11.md#历史审计-action-规范化)）。

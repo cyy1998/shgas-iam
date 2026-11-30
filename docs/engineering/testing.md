@@ -63,6 +63,10 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 `pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），运行 9 个跨服务旅程（单 Playwright worker，每个 spec 边界在单事务中原地恢复 PG/Redis 种子快照并重置桩状态）。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
 
+### 托管环境验收
+
+对已完成初始化与网关发布的独立托管环境，使用 `pnpm test:e2e:managed`（`IAM_MANAGED_ACCEPTANCE_INPUT_FILE` 指向私有 JSON，含 `environment` [`shrq-srv-test` / `shrq-srv-prod`，须与库名匹配]、`origin`、`database`、`databaseUrl`、`admin.username/password` 与 `redis` 配置）。该模式经真实管理入口执行受控写测并清理恢复（用户临时改名并恢复、组织创建重命名后逐级清理），验收前确认目标环境允许写入，以发布结果与清理完成为通过标准。
+
 ## 命令与 CI 关键约定
 
 完整脚本清单以根 [`package.json`](../../package.json) 为准；6 个核心根命令为 `pnpm check`（7 步只读静态与契约检查）、`pnpm fix`、`pnpm test:unit`、`pnpm test:integration`、`pnpm test:e2e`、`pnpm verify`（本地 `check → test:unit → test:integration → build`，运行前先 `pnpm test:infra:up`）。工具分工：Biome 负责 JS/TS/JSON/CSS，Prettier 负责 Less/YAML/Markdown（YAML 仅排版不引通用 linter，语义由消费工具校验），Stylelint 检查 Less（保留现有样式语言不做迁移）。

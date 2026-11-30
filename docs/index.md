@@ -60,20 +60,19 @@
 
 ### 使用与接入指南
 
-- [使用与接入指南入口](guides/README.md) — 管理员与第三方应用接入总览
-- [管理后台操作](guides/admin.md) — 凭据轮换、破坏性操作边界与失败恢复
+- [使用与接入指南入口](guides/README.md) — 管理员与第三方应用接入总览、凭据速查与 OpenAPI 入口
+- [管理后台操作](guides/admin.md) — 凭据轮换、高影响操作边界、生效延迟与失败升级
 - [OIDC 接入指南](guides/oidc.md) — 端点、最小示例、Scope 披露、CORS 与退出
 - [Custom SSO 接入指南](guides/custom-sso.md) — 业务/托管接入、编码规则、OA/微信登录与错误表
-- [搜索接入](guides/search.md) — 目录 Filter DSL 与精确详情
-- [委托接入](guides/delegation.md) — 委托解析与 M2M 管理
+- [Internal API 接入](guides/internal-api.md) — 目录 Filter DSL 语义避坑、精确详情与 M2M 委托解析
 - [网关配置接入](guides/gateway.md) — 凭据、YAML、校验/预览/发布与失败处理
 
 ### 发布与维护
 
 - [运维操作入口](releases/README.md) — 运维任务导航与通用约定
-- [部署与发布](releases/deployment.md) — 首次部署、常规更新、前端回退与定向停止
-- [新空环境首次初始化](releases/initial-installation.md) — 空库 Ops 初始化与托管验收
-- [数据维护](releases/data-maintenance.md) — Document 修复重建、Subject Access 恢复与周期监控
+- [部署与发布](releases/deployment.md) — 首次部署与空库初始化、常规更新、前端回退与定向停止
+- [2026-11 临时升级笔记](releases/upgrading-2026-11.md) — 2026-11 批次协调升级与历史审计规范化（全环境上线后删除）
+- [数据维护](releases/data-maintenance.md) — Document 修复与全量重建、Subject Access 恢复与周期监控
 - [登录与会话](releases/authentication-and-session.md) — 密码凭证、企微扫码、OIDC 密钥、会话清理与 Snapshot 修复
-- [网关管理](releases/apisix-gateway-release.md) — APISIX 路由配置、HTTP 发布、数据面检查与恢复
+- [网关管理](releases/apisix-gateway-release.md) — APISIX 路由与代理配置、HTTP 发布、数据面检查与恢复
 - [日志与排障](releases/observability-system-logs.md) — 日志栈、Grafana OIDC、Trace 关联与采集恢复
