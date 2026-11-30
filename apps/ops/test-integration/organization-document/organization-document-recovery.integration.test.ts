@@ -16,14 +16,11 @@ import {
 import { createJobQueue, DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
 import { createOrganizationDocumentWorkerModule } from "@iam/jobs/documents/organization";
 import { redisUrlString } from "@iam/runtime/redis/config";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createHangingRedisServer } from "../support/hanging-redis-server";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
-import {
-  overrideOpsRedisTestUrl,
-  resetOpsRedisTestDatabase,
-  resolveOpsRedisTestUrl,
-} from "../support/redis-test-harness";
+import { overrideOpsRedisTestUrl } from "../support/redis-test-url";
 import { runOpsCommand } from "../support/run-ops-command";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
@@ -41,7 +38,7 @@ afterAll(async () => {
 beforeEach(async () => {
   stopExecutors = [];
   await harness.reset();
-  redis = redisUrlString().parse(resolveOpsRedisTestUrl(process.env));
+  redis = redisUrlString().parse(requireDedicatedRedisTestUrl());
   prefix = DEFAULT_QUEUE_PREFIX;
   module = createOrganizationDocumentWorkerModule({
     db: harness.db,
@@ -58,7 +55,7 @@ beforeEach(async () => {
   await harness.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0)`;
 });
 afterEach(async () => {
-  if (stopExecutors.length) await resetOpsRedisTestDatabase(stopExecutors);
+  if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
 });
 
 async function until<T>(read: () => Promise<T | undefined>, timeout = 15_000): Promise<T> {
@@ -138,7 +135,7 @@ function environment(overrides: NodeJS.ProcessEnv = {}) {
     ...process.env,
     NODE_ENV: "test",
     IAM_OPS_DATABASE_URL: harness.databaseUrl,
-    IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+    IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
     IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix,
     IAM_OPS_LOG_FORMAT: "json",
     IAM_OPS_LOG_LEVEL: "info",

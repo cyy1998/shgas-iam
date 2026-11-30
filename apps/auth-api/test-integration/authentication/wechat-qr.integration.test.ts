@@ -27,6 +27,8 @@ import {
   users,
   userWechatExternalBindings,
 } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createOidcAuthorization, OidcProtocolError } from "@iam/oidc";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {
@@ -43,15 +45,9 @@ import pino from "pino";
 import { sm2 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
 import { authTestEnv, externalOrigin, internalOrigin, qrCallback } from "../support/auth-env.fixture";
-import {
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import { useAuthApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
-const getDatabase = useAuthApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 const logger = pino({ enabled: false });
 const redirectUri = "https://rp.example.test/callback";
 const password = "WeCom-fixture-2026!";
@@ -130,7 +126,7 @@ async function setup(
     ...environment,
   });
   const redis = new Redis(env.redis);
-  ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis));
+  authRedis.registerClient(redis);
   const messages: string[] = [];
   const options = {
     env,
@@ -147,7 +143,7 @@ async function setup(
     },
   };
   const auth = suspendWake ? await createAuthWithWakeBarrier(options, suspendWake) : await createAuthApiApp(options);
-  ownAuthApiTestExecutor(auth.close);
+  authRedis.registerStopExecutor(auth.close);
   const subjectIdentifier = randomUUID();
   const [user] = await pg.db
     .insert(users)

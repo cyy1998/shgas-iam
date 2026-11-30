@@ -1,4 +1,4 @@
-import type { WorkerPostgresTestHarness } from "./postgres-test-harness";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import type { WorkerRedisTestHarness } from "./redis-test-harness";
 
 import { startWorker, waitFor } from "./worker-composition.fixture";
@@ -6,7 +6,7 @@ import { startWorker, waitFor } from "./worker-composition.fixture";
 export { waitFor };
 
 export async function startEmploymentWorker(input: {
-  pg: WorkerPostgresTestHarness;
+  pg: DrizzlePostgresTestHarness;
   redis: WorkerRedisTestHarness;
   stopExecutors: Array<() => Promise<void> | void>;
   initialTime: string;
@@ -48,7 +48,7 @@ export async function startEmploymentWorker(input: {
   };
 }
 
-export async function waitForEmploymentWorkerLock(pg: WorkerPostgresTestHarness, blockerPid: number, count = 1) {
+export async function waitForEmploymentWorkerLock(pg: DrizzlePostgresTestHarness, blockerPid: number, count = 1) {
   return await waitFor("Worker waiting for the held PostgreSQL lock", async () => {
     const rows = await pg.sql<{ pid: number }[]>`
       WITH RECURSIVE waiting(pid) AS (
@@ -63,6 +63,6 @@ export async function waitForEmploymentWorkerLock(pg: WorkerPostgresTestHarness,
   });
 }
 
-function workerApplicationName(pg: WorkerPostgresTestHarness) {
+function workerApplicationName(pg: DrizzlePostgresTestHarness) {
   return `iam-sweep-${new URL(pg.databaseUrl).pathname.slice(1)}`;
 }

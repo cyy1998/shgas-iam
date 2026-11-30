@@ -28,16 +28,16 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: AdminApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await harness.reset();

@@ -25,15 +25,15 @@ import {
 } from "@iam/contracts";
 import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { Hono } from "hono";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

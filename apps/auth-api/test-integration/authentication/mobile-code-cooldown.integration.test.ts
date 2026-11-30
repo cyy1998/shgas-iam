@@ -1,35 +1,27 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createMobileService } from "@auth-api/services/mobile/mobile.service";
 import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { ApiErrorCode } from "@iam/contracts";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
-import {
-  cleanupAfterFixtureFailure,
-  closeAuthApiRedisConnection,
-  closeFixtureResources,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 afterEach(resetAuthApiRedisTestDatabase);
 
 async function fixture(cooldownMilliseconds?: number) {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
   const keyPrefix = `sms-cooldown-test:${randomUUID()}:`;
   const clients = [0, 1].map(
-    () => new Redis(url, { keyPrefix, lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null }),
+    () =>
+      new Redis(authRedis.url, { keyPrefix, lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null }),
   );
-  const close = ownAuthApiTestExecutor(() =>
-    closeFixtureResources(clients.map((client) => () => closeAuthApiRedisConnection(client))),
-  );
+  const resources = createTestResourceCleanupStack();
+  for (const client of clients) resources.registerCleanup(authRedis.registerClient(client));
   try {
     await Promise.all(clients.map((client) => client.connect()));
   } catch (error) {
-    return await cleanupAfterFixtureFailure(error, close);
+    return await resources.cleanupAfterFailure(error);
   }
   const sender = mock(async (_phone: string) => ({ success: true, code: "1234" }));
   const services = clients.map((redis) =>
@@ -45,7 +37,7 @@ async function fixture(cooldownMilliseconds?: number) {
     clients,
     services,
     sender,
-    close,
+    close: resources.close,
   };
 }
 

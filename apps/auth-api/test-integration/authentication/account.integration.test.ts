@@ -24,6 +24,8 @@ import {
 } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, clients, userDocumentOutboxEntries, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {
@@ -39,15 +41,9 @@ import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
 import { authTestEnv, internalOrigin } from "../support/auth-env.fixture";
-import {
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import { useAuthApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
-const getDatabase = useAuthApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 const username = "auth-fixture-user";
 const password = "Fixture1-old";
 const newPassword = "Fixture2-new";
@@ -117,9 +113,9 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
     },
   };
   const auth = fault ? await authWithSessionFault(options, fault) : await createAuthApiApp(options);
-  ownAuthApiTestExecutor(auth.close);
+  authRedis.registerStopExecutor(auth.close);
   const redis = new Redis(env.redis);
-  ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis));
+  authRedis.registerClient(redis);
   const subjectIdentifier = randomUUID();
   const [user] = await pg.db
     .insert(users)
@@ -495,7 +491,7 @@ test("recovery verification leaves the delivered proof for one password reset", 
 test("a PostgreSQL connection failure leaves Redis health available and readiness unavailable", async () => {
   const env = authTestEnv("postgresql://fixture:fixture@127.0.0.1:1/unavailable");
   const auth = await createAuthApiApp({ env, logger });
-  ownAuthApiTestExecutor(auth.close);
+  authRedis.registerStopExecutor(auth.close);
   const health = await auth.app.request("/health");
   const ready = await auth.app.request("/ready");
   expect(health.status).toBe(200);

@@ -12,7 +12,7 @@ describe("User Document schema 1 Redis readiness", () => {
   let harness: Awaited<ReturnType<typeof createRedisTestHarness>>;
 
   beforeAll(async () => {
-    harness = await createRedisTestHarness();
+    harness = createRedisTestHarness();
   });
 
   afterAll(async () => {

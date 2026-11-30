@@ -11,16 +11,16 @@ import { createRouter } from "@iam/api-core/core/create-router";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ClientStatus, OrganizationLevel, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
 import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: AdminApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await harness.reset();

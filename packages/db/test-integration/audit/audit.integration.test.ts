@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import { auditLogs } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { eq } from "drizzle-orm";
-import { createMigratedPostgresTestHarness } from "../support/migrated-postgres-harness";
 
-let postgres: Awaited<ReturnType<typeof createMigratedPostgresTestHarness>>;
+let postgres: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  postgres = await createMigratedPostgresTestHarness();
+  postgres = await createDrizzlePostgresTestHarness();
 });
 
 afterAll(async () => {

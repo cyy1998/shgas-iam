@@ -24,6 +24,7 @@ import {
   userDocuments,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
@@ -56,23 +57,15 @@ import appConfig from "@integration-api/testing/internal-http.config";
 import { eq } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
-import {
-  closeIntegrationRedisConnection,
-  ownIntegrationTestExecutor,
-  resetIntegrationRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import {
-  createIntegrationPostgresTestHarness,
-  type IntegrationPostgresTestHarness,
-} from "../support/resources.fixture";
+import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
 
 const now = new Date("2026-10-26T10:00:00Z");
 const adminRoot = fileURLToPath(new URL("../../../admin-api/", import.meta.url));
-let pg: IntegrationPostgresTestHarness;
+let pg: DrizzlePostgresTestHarness;
 let query: ReturnType<typeof createDatabaseResource>;
 let request: ReturnType<typeof createUserRequest>;
 beforeAll(async () => {
-  pg = await createIntegrationPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
   query = createDatabaseResource(pg.databaseUrl, "test-user-query", true);
   request = createUserRequest();
 });
@@ -477,10 +470,8 @@ test("Internal selects published custom attribute objects while preserving legac
 });
 
 function createPublicationFixture() {
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
-  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 0, retryStrategy: () => null });
-  const close = ownIntegrationTestExecutor(() => closeIntegrationRedisConnection(redis));
+  const redis = new Redis(integrationRedis.url, { maxRetriesPerRequest: 0, retryStrategy: () => null });
+  const close = integrationRedis.registerClient(redis);
   const logger = { info() {}, warn() {}, error() {} };
   const outboxJobs: UserDocumentOutboxJobPayload[] = [];
   const rebuilds: RebuildUserDocumentJobPayload[] = [];

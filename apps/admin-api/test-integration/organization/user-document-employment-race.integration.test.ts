@@ -5,18 +5,18 @@ import { createOrganizationService } from "@admin-api/services/organization/orga
 import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
 import { OrganizationLevel, OrganizationType } from "@iam/contracts";
 import { organizationClosures, organizations, positions, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "@iam/documents/user";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const clock = { nowDate: () => observedAt };
 const logger = { info() {}, warn() {}, error() {} };
-let pg: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  pg = await createAdminApiPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await pg.reset();

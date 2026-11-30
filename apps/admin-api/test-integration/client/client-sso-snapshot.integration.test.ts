@@ -26,6 +26,7 @@ import { createSsoRedirectUrlValidator, createUnifiedCustomSsoAuthorization } fr
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, clients, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
@@ -41,15 +42,14 @@ import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
-let pg: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
-let resource: Awaited<ReturnType<typeof createAdminApiRedisTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+let resource: ReturnType<typeof createAdminApiRedisTestHarness>;
 beforeAll(async () => {
-  pg = await createAdminApiPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
   try {
-    resource = await createAdminApiRedisTestHarness();
+    resource = createAdminApiRedisTestHarness();
   } catch (error) {
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => pg.close());

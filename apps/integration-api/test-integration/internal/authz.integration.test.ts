@@ -1,21 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
-import { ownIntegrationTestExecutor, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
+import { testEnvironment } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
 test("checks the current Internal Client and rejects missing, unknown, disabled and deleted credentials", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   const logLines: string[] = [];
   const api = await createIntegrationApiApp({
     env: testEnvironment(pg.databaseUrl),
     logger: pino({ level: "info" }, { write: (line) => logLines.push(line) }),
   });
-  const close = ownIntegrationTestExecutor(api.close);
+  const close = integrationRedis.registerStopExecutor(api.close);
   try {
     await pg.db.insert(clients).values([
       { clientCode: "active", clientName: "Active", extAttributes: {}, clientSecret: "allowed-test-key" },

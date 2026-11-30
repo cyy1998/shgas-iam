@@ -57,6 +57,7 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
@@ -78,15 +79,14 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
-let pg: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
-let barrierHarness: Awaited<ReturnType<typeof createAdminApiRedisTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+let barrierHarness: ReturnType<typeof createAdminApiRedisTestHarness>;
 beforeAll(async () => {
-  pg = await createAdminApiPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
   try {
-    barrierHarness = await createAdminApiRedisTestHarness();
+    barrierHarness = createAdminApiRedisTestHarness();
   } catch (error) {
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => pg.close());
@@ -108,11 +108,8 @@ afterAll(async () => {
 });
 
 async function fixture() {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
-  const scope = await createUnifiedSessionRedisTestScope(url, {}, (stop) => {
-    barrierHarness.registerStopExecutor(stop);
-  });
+  const { url, registerStopExecutor } = barrierHarness;
+  const scope = await createUnifiedSessionRedisTestScope(url, {}, registerStopExecutor);
   const closeKernel = () => scope.close();
   let closeBarrier: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;

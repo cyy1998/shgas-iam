@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { eq } from "drizzle-orm";
 import { createGatewayComposition } from "../../src/composition";
 import { parseGatewayEnv } from "../../src/env";
-import { useGatewayPostgresTestHarness } from "../support/postgres-test-harness";
 
-const getDatabase = useGatewayPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("Gateway HTTP observes current PostgreSQL credentials, lifecycle and datasource failure", async () => {
   const database = getDatabase();

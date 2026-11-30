@@ -8,6 +8,7 @@ import {
   UserStatus,
 } from "@iam/contracts";
 import { organizations, positions } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import {
@@ -18,15 +19,14 @@ import {
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
-import { createWorkerPostgresTestHarness as createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const OBSERVED_AT = new Date("2026-08-22T10:00:00.000Z");
 
 describe("production User Document schema 1 Worker", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
+  let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
   beforeAll(async () => {
-    harness = await createPostgresTestHarness();
+    harness = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
   });
 
   beforeEach(async () => {

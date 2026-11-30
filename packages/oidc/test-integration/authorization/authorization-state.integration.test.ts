@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts";
 import { createOidcAuthorization } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
@@ -9,48 +8,24 @@ import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing"
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@iam/subject-access";
 import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
-import { resetExclusiveRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 
 async function fixture() {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
-  const stopExecutors: Array<() => Promise<void>> = [];
+  const harness = createExclusiveRedisTestHarness();
+  const { url, registerStopExecutor } = harness;
   let closePromise: Promise<void> | undefined;
   function trackConnection(redis: Redis) {
-    let stopPromise: Promise<void> | undefined;
-    stopExecutors.push(() => {
-      stopPromise ??= closeConnection(redis);
-      return stopPromise;
-    });
+    harness.registerClient(redis);
     return redis;
   }
   function close() {
-    closePromise ??= runWithOwnedTestResources(async ({ registerCleanup }) => {
-      const control = new Redis(url!, {
-        lazyConnect: true,
-        enableOfflineQueue: false,
-        maxRetriesPerRequest: 0,
-        retryStrategy: () => null,
-      });
-      registerCleanup(() => closeConnection(control));
-      await resetExclusiveRedisTestDatabase({
-        redis: {
-          async flushdb() {
-            await control.connect();
-            return await control.flushdb();
-          },
-        },
-        stopExecutors,
-      });
-    });
+    closePromise ??= harness.reset();
     return closePromise;
   }
   try {
-    const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, (close) =>
-      stopExecutors.push(close),
-    );
-    const state = await createOidcRedisTestScope(url, (close) => stopExecutors.push(close));
+    const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
+    const state = await createOidcRedisTestScope(url, registerStopExecutor);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const generation = randomUUID();
     let operations: ReturnType<typeof createSubjectAccessOperations>;
@@ -139,16 +114,6 @@ async function fixture() {
       registerCleanup(close);
       throw error;
     });
-  }
-}
-
-async function closeConnection(redis: Redis) {
-  const ended = redis.status === "end" ? Promise.resolve() : new Promise<void>((resolve) => redis.once("end", resolve));
-  try {
-    if (redis.status !== "wait" && redis.status !== "end") await redis.quit();
-  } finally {
-    redis.disconnect();
-    await ended;
   }
 }
 

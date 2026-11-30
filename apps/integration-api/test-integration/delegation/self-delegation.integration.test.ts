@@ -8,31 +8,24 @@ import {
   UserStatus,
 } from "@iam/contracts";
 import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
 import pino from "pino";
-
-import {
-  createIntegrationPostgresTestHarness,
-  type IntegrationPostgresTestHarness,
-  testEnvironment,
-} from "../support/resources.fixture";
+import { testEnvironment } from "../support/resources.fixture";
 import { createSessionFixture } from "../support/session.fixture";
 import { personalDelegationClient } from "./personal-delegation.fixture";
 
 const aliceSubject = "00000000-0000-4000-8000-000000000001";
 const bobSubject = "00000000-0000-4000-8000-000000000002";
-let harness: IntegrationPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 let api: Awaited<ReturnType<typeof createIntegrationApiApp>>;
 let sessionFixture: ReturnType<typeof createSessionFixture>;
 const bearerBySubject = new Map<string, string>();
-const redisHarness = createExclusiveRedisTestHarness({
-  environment: process.env,
-  name: "IAM_TEST_REDIS_URL",
-});
+const redisHarness = createExclusiveRedisTestHarness();
 beforeAll(async () => {
-  harness = await createIntegrationPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 afterAll(async () => {
   await harness?.close();
@@ -46,7 +39,9 @@ beforeEach(async () => {
   await harness.reset();
   const env = testEnvironment(harness.databaseUrl);
   api = await createIntegrationApiApp({ env, logger: pino({ enabled: false }) });
-  const { first: redis } = await redisHarness.openPair();
+  const {
+    clients: { redis },
+  } = await redisHarness.openScope("self-delegation", ["redis"]);
   sessionFixture = createSessionFixture(redis, env);
   await harness.db.insert(users).values([
     { username: "alice", name: "Alice", subjectIdentifier: aliceSubject, password: "secret", mobile: "13800000000" },

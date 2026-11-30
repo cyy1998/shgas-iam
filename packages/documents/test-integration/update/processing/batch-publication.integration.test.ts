@@ -5,18 +5,15 @@ import {
   organizationDocumentRebuildStates,
   organizationDocuments,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { sql } from "drizzle-orm";
 import { createDocumentUpdateProcessor, type PreparedDocumentPublication } from "../../../src/update";
-import {
-  createDocumentsPostgresTestHarness,
-  type DocumentsPostgresTestHarness,
-} from "../../support/postgres-test-harness";
 
 type Document = { name: string };
 type Prepared = PreparedDocumentPublication<Document>;
-let harness: DocumentsPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
   await harness.sql`CREATE TABLE batch_followup (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
 });
 beforeEach(async () => {

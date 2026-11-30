@@ -28,6 +28,7 @@ import {
   userDocumentOutboxEntries,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -44,13 +45,12 @@ import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { type AdminApiPostgresTestHarness, createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await harness.reset();

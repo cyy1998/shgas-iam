@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { createWorkerPostgresTestHarness } from "../support/postgres-test-harness";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 test("the Worker fixture resets tables outside the Client dependency graph in its own public schema", async () => {
-  const pg = await createWorkerPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
   try {
     const [schema] = await pg.sql`SELECT current_schema() AS name`;
     expect(schema?.name).toBe("public");

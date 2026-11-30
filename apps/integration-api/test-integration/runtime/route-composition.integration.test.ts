@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { clients } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "../../src/app";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { testEnvironment } from "../support/resources.fixture";
 
 const production = {
   NODE_ENV: "production",
@@ -9,8 +10,21 @@ const production = {
   IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "smoke-test-key",
 };
 
+test("Integration API test composition refuses to use the runtime Redis database", () => {
+  const previous = process.env.IAM_INTEGRATION_API_REDIS_URL;
+  try {
+    process.env.IAM_INTEGRATION_API_REDIS_URL = process.env.IAM_TEST_REDIS_URL;
+    expect(() => testEnvironment("postgresql://localhost/iam_test")).toThrow(
+      "must not identify the same Redis database as IAM_INTEGRATION_API_REDIS_URL",
+    );
+  } finally {
+    if (previous === undefined) delete process.env.IAM_INTEGRATION_API_REDIS_URL;
+    else process.env.IAM_INTEGRATION_API_REDIS_URL = previous;
+  }
+});
+
 test("the HTTP routes use independent pools and keep OpenAPI closed in production", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   try {
     await pg.db.insert(clients).values({
       clientCode: "smoke-entry",
@@ -56,7 +70,7 @@ test("the HTTP routes use independent pools and keep OpenAPI closed in productio
 });
 
 test("health remains available when PostgreSQL cannot open the database", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   try {
     const missingDatabase = new URL(pg.databaseUrl);
     missingDatabase.pathname += "_missing";

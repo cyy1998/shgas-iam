@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { withGatewayLifecycleFixture } from "../support/gateway-lifecycle.fixture";
-import { useGatewayPostgresTestHarness } from "../support/postgres-test-harness";
 
-const getDatabase = useGatewayPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("a real TCP disconnect leaves the original publish running once and busy until completion", async () => {
   await withGatewayLifecycleFixture(

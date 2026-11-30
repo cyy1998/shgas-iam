@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import type { ApisixFixture } from "./apisix.fixture";
-import { bounded } from "./lifecycle-sync.fixture";
+import { bounded } from "./apisix.fixture";
 
 type Intercept = {
   method: string;

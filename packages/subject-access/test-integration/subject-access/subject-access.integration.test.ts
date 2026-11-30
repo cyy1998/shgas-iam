@@ -38,10 +38,7 @@ async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 
 beforeEach(async () => {

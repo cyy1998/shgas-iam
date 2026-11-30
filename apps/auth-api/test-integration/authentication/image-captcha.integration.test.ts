@@ -4,29 +4,24 @@ import { HumanVerificationAction } from "@auth-api/enums/humanVerification.actio
 import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
 import { ApiErrorCode } from "@iam/contracts";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
-import {
-  cleanupAfterFixtureFailure,
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 afterEach(resetAuthApiRedisTestDatabase);
 
 async function fixture() {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
-  const redis = new Redis(url, {
+  const redis = new Redis(authRedis.url, {
     keyPrefix: `image-captcha-test:${randomUUID()}:`,
     maxRetriesPerRequest: 0,
     lazyConnect: true,
   });
-  const close = ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis));
+  const resources = createTestResourceCleanupStack();
+  resources.registerCleanup(authRedis.registerClient(redis));
   try {
     await redis.connect();
   } catch (error) {
-    return await cleanupAfterFixtureFailure(error, close);
+    return await resources.cleanupAfterFailure(error);
   }
 
   const service = createImageCaptchaService({
@@ -36,7 +31,7 @@ async function fixture() {
     clock: { now: Date.now },
     render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
   });
-  return { service, close };
+  return { service, close: resources.close };
 }
 
 test("allows further answers on the same image while limiting submit frequency", async () => {

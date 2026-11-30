@@ -21,6 +21,7 @@ import { redisUrlString } from "@iam/runtime/redis/config";
 import { createSubjectAccessBarrier } from "@iam/subject-access";
 import { createSubjectAccessRepair } from "@iam/subject-access/recovery";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import { runUserDocumentBackfillCommand } from "@ops/commands/user-document/user-document-backfill";
 import {
   runUserDocumentPostgresGateCommand,
@@ -33,7 +34,6 @@ import { createUserDocumentReadinessCommandComposition } from "@ops/composition/
 import { parseUserDocumentCommandEnv } from "@ops/env";
 import Redis from "ioredis";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
-import { resetOpsRedisTestDatabase, resolveOpsRedisTestUrl } from "../support/redis-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 
 let stopExecutors: Array<() => Promise<void> | void>;
@@ -49,7 +49,7 @@ beforeEach(async () => {
   await pg.reset();
 });
 afterEach(async () => {
-  if (stopExecutors.length) await resetOpsRedisTestDatabase(stopExecutors);
+  if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
 });
 
 test("full User Document maintenance rebuilds every account and repeats both gates after source smoke", async () => {
@@ -287,7 +287,7 @@ test("the User Document verification CLI rejects an invalid batch size and redac
 }, 30_000);
 
 async function createMaintenanceFixture() {
-  const redisUrl = resolveOpsRedisTestUrl(process.env);
+  const redisUrl = requireDedicatedRedisTestUrl();
   const redisConfig = redisUrlString().parse(redisUrl);
   const redis = new Redis(redisUrl);
   stopExecutors.push(async () => {

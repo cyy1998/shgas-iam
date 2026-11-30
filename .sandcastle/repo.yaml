@@ -51,6 +51,6 @@ sandbox:
       timeoutMs: 120000
   smokeCommand: >-
     pnpm test:integration --
-    --file apps/admin-api/test-integration/resources/redis-resource-lifecycle.integration.test.ts
+    --file packages/test-support/test-integration/exclusive-redis/redis-test-harness.contract.integration.test.ts
     --file apps/gateway/test-integration/preview/preview.integration.test.ts
     && test "$(redis-cli -p 56379 -n 31 PING)" = PONG

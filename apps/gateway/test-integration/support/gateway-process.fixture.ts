@@ -10,7 +10,7 @@ import {
   startProcess,
   waitForReadiness,
 } from "@iam/test-support/process-smoke-harness";
-import { bounded } from "./lifecycle-sync.fixture";
+import { bounded } from "./apisix.fixture";
 
 const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 export type GatewayApplyBody = { scope: string; yaml: string; dryRun?: boolean; prune?: boolean };

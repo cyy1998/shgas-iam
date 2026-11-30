@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import { relations } from "@iam/db/relations";
 import { organizationDocuments } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -9,14 +10,10 @@ import {
   createOrganizationDocumentQueryService,
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
 } from "../../../src/organization/index";
-import {
-  createDocumentsPostgresTestHarness,
-  type DocumentsPostgresTestHarness,
-} from "../../support/postgres-test-harness";
 
-let harness: DocumentsPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 });
 beforeEach(async () => {
   await harness.reset();

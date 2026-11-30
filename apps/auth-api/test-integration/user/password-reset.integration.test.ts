@@ -10,25 +10,19 @@ import { createVerifyPasswordResetCodeUseCase } from "@auth-api/use-cases/accoun
 import { ApiErrorCode } from "@iam/contracts";
 import { createAuditLogWriter } from "@iam/db/audit";
 import { auditLogs, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import Redis from "ioredis";
-import {
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import { useAuthApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
-const getDatabase = useAuthApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetAuthApiRedisTestDatabase);
 
 test("a rolled-back password reset spends its code and only one submission can use the next code", async () => {
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
   const pg = getDatabase();
-  const redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 0 });
-  const close = ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis));
+  const redis = new Redis(authRedis.url, { lazyConnect: true, maxRetriesPerRequest: 0 });
+  const close = authRedis.registerClient(redis);
 
   try {
     const username = "reset-user";

@@ -3,12 +3,12 @@ import { createAuditRepository } from "@admin-api/services/audit/audit.repositor
 import { AuditLogPaginationQueryDtoSchema } from "@admin-api/services/audit/audit.schema";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
 import { runAuditActionMaintenance } from "@iam/db/audit";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 describe("Admin audit queries after historical action normalization", () => {
-  let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+  let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
   beforeAll(async () => {
-    harness = await createAdminApiPostgresTestHarness();
+    harness = await createDrizzlePostgresTestHarness();
   });
   beforeEach(async () => {
     await harness.reset();

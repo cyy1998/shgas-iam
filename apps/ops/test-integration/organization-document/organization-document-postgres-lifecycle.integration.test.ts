@@ -2,13 +2,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import { OrganizationStatus, OrganizationType } from "@iam/contracts";
 import { createJobQueue } from "@iam/jobs";
 import { redisUrlString } from "@iam/runtime/redis/config";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+  runWithOwnedTestResources,
+} from "@iam/test-support/external-test-resources";
 import {
   createOpsPostgresTestHarness,
   reserveOpsPostgresConnection,
   waitForOpsPostgresLock,
 } from "../support/postgres-test-harness";
-import { resetOpsRedisTestDatabase, resolveOpsRedisTestUrl } from "../support/redis-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
@@ -24,7 +27,7 @@ afterAll(async () => {
 beforeEach(async () => {
   stopExecutors = [];
   await harness.reset();
-  redis = redisUrlString().parse(resolveOpsRedisTestUrl(process.env));
+  redis = redisUrlString().parse(requireDedicatedRedisTestUrl());
   queue = createJobQueue({ name: "organization-document", redis });
   stopExecutors.push(() => queue.close());
   await harness.sql`INSERT INTO organization (id,org_code,org_name,parent_id,path,level,org_type)
@@ -66,7 +69,7 @@ beforeEach(async () => {
 afterEach(async () => {
   // A failed assertion/observer must not race fixture teardown with a live CLI.
   // Each process harness remains bounded and all started commands are awaited.
-  if (stopExecutors.length) await resetOpsRedisTestDatabase(stopExecutors);
+  if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
 });
 
 for (const mode of ["backfill", "repair"] as const)
@@ -164,7 +167,7 @@ async function command(
         ...process.env,
         NODE_ENV: "test",
         IAM_OPS_DATABASE_URL: harness.databaseUrl,
-        IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+        IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
         IAM_OPS_LOG_FORMAT: "json",
         IAM_OPS_LOG_LEVEL: "info",
       },

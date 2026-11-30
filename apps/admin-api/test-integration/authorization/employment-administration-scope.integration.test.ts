@@ -31,18 +31,18 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@iam/domain/employment";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { asc, eq } from "drizzle-orm";
 import { createTestHrEmploymentAuthorization } from "../../src/testing/hr-employment-authorization";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
-let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 let seeded: Awaited<ReturnType<typeof seedEmploymentGraph>>;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {
