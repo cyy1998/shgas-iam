@@ -25,7 +25,7 @@ test.each([
       `,
     ],
     {
-      env: { ...process.env, FORCE_COLOR: "0" },
+      env: { ...process.env },
       stdout: "pipe",
       stderr: "inherit",
       signal: AbortSignal.timeout(5_000),
@@ -35,7 +35,7 @@ test.each([
   expect(code).toBe(0);
 
   if (expectedFormat === "pretty") {
-    expect(stdout).toMatch(/DEBUG .*logger smoke/);
+    expect(Bun.stripANSI(stdout)).toMatch(/DEBUG .*logger smoke/);
   } else {
     expect(JSON.parse(stdout)).toMatchObject({
       level: 20,
