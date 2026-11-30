@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { check, integer, jsonb, snakeCase, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const USER_MOBILE_UNIQUE_INDEX = "user_mobile_phone_non_deleted_idx";
 export const USER_WX_ID_UNIQUE_INDEX = "user_wx_id_non_deleted_idx";

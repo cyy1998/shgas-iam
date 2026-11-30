@@ -5,7 +5,7 @@ import {
   DocumentFactsCacheRecordSchema,
   PublishedUserDocumentSchema,
   readDocumentFactsRecord,
-} from "../../document";
+} from "../document";
 
 const subjectIdentifier = "11111111-1111-4111-8111-111111111111";
 const published = {

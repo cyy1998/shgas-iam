@@ -3,7 +3,7 @@ import { type Json, sql } from "drizzle-orm";
 import { boolean, check, integer, jsonb, snakeCase, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 const clientStorageExtAttributesSchema = z.record(z.string(), z.unknown());
 

@@ -22,7 +22,6 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "@ant-design/pro-components": "3.1.14-2",
-    "@iam/client-subject-projection": "workspace:*",
     "@iam/contracts": "workspace:*",
     "@iam/custom-sso": "workspace:*",
     "@trpc/client": "^11.28.3",

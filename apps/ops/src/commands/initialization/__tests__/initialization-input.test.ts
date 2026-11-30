@@ -4,7 +4,7 @@ import {
   type InitializationInput,
   InitializationInputSchema,
   resolveInitializationSecrets,
-} from "./initialization-input";
+} from "../initialization-input";
 
 function input(): InitializationInput {
   return {

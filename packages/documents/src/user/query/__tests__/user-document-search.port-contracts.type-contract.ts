@@ -1,5 +1,5 @@
-import type { UserDocumentSearchRepositoryPort } from "../query/user-document-search.port";
-import type { UserDocumentSearchRepository } from "../query/user-document-search.repository";
+import type { UserDocumentSearchRepositoryPort } from "../user-document-search.port";
+import type { UserDocumentSearchRepository } from "../user-document-search.repository";
 
 type AssertAssignable<Port, _Provider extends Port> = true;
 

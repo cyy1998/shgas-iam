@@ -1,8 +1,6 @@
 import type { AuditDetails } from "@iam/domain/audit";
 import { AuditLogDtoSchema, AuditLogWriteDtoSchema, normalizeAuditActor, redactAuditDetails } from "@iam/domain/audit";
-import type { Context } from "hono";
 import type { AuditLogInput } from "./audit.context";
-import { getAdminAuditRequestContext } from "./audit.context";
 import type { AuditRepository } from "./audit.repository";
 import type { AuditLogPaginationQueryDto } from "./audit.type";
 
@@ -73,13 +71,6 @@ export function createAdminAuditService(deps: CreateAdminAuditServiceDeps) {
     await deps.auditRepository.createAuditLog(auditLog);
   }
 
-  async function recordAuditLogFromContext(c: Context, input: AuditLogInput) {
-    await recordAuditLog({
-      ...getAdminAuditRequestContext(c),
-      ...input,
-    });
-  }
-
   async function searchAuditLogsForAdmin(query: AuditLogPaginationQueryDto) {
     const { rows, total } = await deps.auditRepository.searchAuditLogsPaged(normalizeAuditLogQueryActions(query));
     return {
@@ -93,10 +84,9 @@ export function createAdminAuditService(deps: CreateAdminAuditServiceDeps) {
 
   return {
     recordAuditLog,
-    recordAuditLogFromContext,
     searchAuditLogsForAdmin,
   };
 }
 
 export type AdminAuditService = ReturnType<typeof createAdminAuditService>;
-export type AuditLogWriterPort = Pick<AdminAuditService, "recordAuditLog" | "recordAuditLogFromContext">;
+export type AuditLogWriterPort = Pick<AdminAuditService, "recordAuditLog">;

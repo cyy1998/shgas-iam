@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, pgEnum, snakeCase, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 import { clients } from "./clients";
 
 export const roleKindEnum = pgEnum("role_kind", [RoleKind.Basic, RoleKind.Composite]);

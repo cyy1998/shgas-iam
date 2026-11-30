@@ -27,4 +27,4 @@
 
 - Repository 经 factory 接收 root 或 transaction `DbClient`，事务由调用方 UnitOfWork 统一拥有；数据库约束守存储完整性，应用 schema 守输入输出。
 - 修改 PostgreSQL schema、索引、约束或 Drizzle 派生 schema 前必须阅读 [`db-schema` skill](../../.agents/skills/db-schema/SKILL.md)；涉及 Relations v2 或 RQB v2 时叠加阅读 [`drizzle-v1` skill](../../.agents/skills/drizzle-v1/SKILL.md)。
-- **文件约定**：表定义放 `packages/db/src/schema/<domain>/`（列 helper 在 `schema/_shard/`），关系放 `relations/<domain>/`，迁移放 `migrations/`，同步维护领域与顶层导出；使用 `snakeCase.table`/`schema`、TS camelCase、DB snake_case；表派生 Zod 用 `drizzle-orm/zod`，关联表显式声明主键、索引与唯一约束。
+- **文件约定**：表定义放 `packages/db/src/schema/<domain>/`（列 helper 在 `schema/_shared/`），关系放 `relations/<domain>/`，迁移放 `src/migrations/`，同步维护领域与顶层导出；使用 `snakeCase.table`/`schema`、TS camelCase、DB snake_case；表派生 Zod 用 `drizzle-orm/zod`，关联表显式声明主键、索引与唯一约束。

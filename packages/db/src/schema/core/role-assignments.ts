@@ -2,7 +2,7 @@ import { RoleAssignmentTargetType } from "@iam/contracts";
 import { boolean, index, integer, snakeCase, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const roleAssignments = snakeCase.table(
   "role_assignment",

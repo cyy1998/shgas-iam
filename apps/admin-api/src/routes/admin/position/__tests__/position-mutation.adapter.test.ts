@@ -49,7 +49,6 @@ function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[]
       customAttributeDefinitions: { lockForValues: async () => definitions },
       auditService: {
         recordAuditLog,
-        recordAuditLogFromContext: async () => undefined,
       },
       userDocumentInvalidation: { recordChanges: async () => undefined },
     }),

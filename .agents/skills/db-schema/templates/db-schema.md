@@ -86,11 +86,11 @@ export const userRoles = pgTable("user_roles", {
 ## 标准表定义
 
 ```typescript
-// src/db/schema/{tier}/{category}/{feature}.ts
+// packages/db/src/schema/<domain>/<feature>.ts
 import { index, snakeCase, text, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-orm/zod";
-import { baseColumns } from "@/db/schema/_shard/base-columns";
-import { statusEnum } from "@/db/schema/_shard/enums";
+import { baseColumns } from "../_shared/base-columns";
+import { statusEnum } from "../_shared/enums";
 import { Status } from "@/lib/enums";
 import { StatusDescriptions } from "@/lib/schemas";
 
@@ -221,7 +221,7 @@ export type MyStatusType = (typeof MyStatus)[keyof typeof MyStatus];
 ### Step 2: 创建 DB 枚举
 
 ```typescript
-// src/db/schema/_shard/enums.ts
+// packages/db/src/schema/_shared/enums.ts
 import { pgEnum } from "drizzle-orm/pg-core";
 import { MyStatus } from "@/lib/enums";
 

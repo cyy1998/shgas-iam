@@ -9,7 +9,6 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "module": "index.ts",
   "devEngines": {
     "runtime": {
       "name": "bun",

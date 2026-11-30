@@ -2,7 +2,7 @@ import { ClientDelegationStatus } from "@iam/contracts";
 import { index, integer, snakeCase, timestamp, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const clientDelegations = snakeCase.table(
   "client_delegation",

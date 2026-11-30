@@ -63,7 +63,6 @@ function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[]
       responsibilityParentLifecycle: { assertNoOpenAssignmentsTargetingOrganizationSubtree: async () => undefined },
       auditService: {
         recordAuditLog,
-        recordAuditLogFromContext: async () => undefined,
       },
       userDocumentInvalidation: { recordChanges: async () => undefined },
       organizationDocumentInvalidation: { recordChanges: async () => undefined },
