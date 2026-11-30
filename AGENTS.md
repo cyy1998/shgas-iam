@@ -1,6 +1,6 @@
 # 仓库指引入口
 
-本文件是 Antigravity、Codex 及其他 Agent 的仓库级导航入口，规范维护在 `docs/` 下（完整目录见[文档索引](docs/index.md)）。
+本文件是 Agent 的仓库级导航入口，规范维护在 `docs/` 下（完整目录见[文档索引](docs/index.md)）。
 
 ## 阅读顺序
 
@@ -18,10 +18,10 @@
 | Gateway、Docker、observability 配置，或部署、数据维护、运维恢复            | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）              |
 | 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                          |
 
-## Agent 交互与双引擎编排
+## Agent 交互与子代理协作
 
 - 面向用户的回复默认使用自然、地道的中文；代码标识符、命令、文件路径、API 名称和引用源文本保持原语言。
-- 本仓库授权在 T3 Code 下由 Antigravity 与 Codex 使用原生子代理及 `delegate_task` 并行调查或拆分任务，主代理负责整合与串行验证；角色、模型及评审编排见[代码调查与双引擎编排](docs/agents/code-investigation.md)。
+- 当前环境具备子代理或任务委派能力时，允许并行开展只读代码调查、双轴评审或独立任务拆分，主会话负责整合与串行验证；角色职责、升级边界与编排约定见[代码调查与子代理协作](docs/agents/code-investigation.md)。
 
 ## Bun 测试硬约束
 
@@ -30,9 +30,9 @@
 ## 开发方法与 Issue 路由
 
 - **三轨开发流**（详见[工作流补充](docs/agents/workflow.md)）：
-  - **分析与设计（T3 Code）**：调查、澄清、落盘设计与发布 Spec/tickets；交接 AFK 前读[设计与执行交接](docs/agents/sandcastle-afk.md#设计与执行交接)。
+  - **分析与设计（交互式会话）**：由任意交互式 Agent 协助调查、澄清、落盘设计与发布 Spec/tickets；交接 AFK 前读[设计与执行交接](docs/agents/sandcastle-afk.md#设计与执行交接)。
   - **完整 Spec 执行**：默认交由[Sandcastle AFK](docs/agents/sandcastle-afk.md)；仅用户明确指定时手动运行 [`implement-spec`](.agents/skills/implement-spec/SKILL.md)。
-  - **轻量直改与异常介入（Fast Track）**：T3 Code 单会话完成并按 `$pr` 创建 PR 交付；显式调用 [`implement`](.agents/skills/implement/SKILL.md) 时走其 TDD 与双轴评审流程。
+  - **轻量直改与异常介入（Fast Track）**：单会话内直接完成实施、验证并按 `$pr` 创建 PR 交付；显式调用 [`implement`](.agents/skills/implement/SKILL.md) 时走其 TDD 与双轴评审流程。
 - 上游高频流程 skills 需用户点名后直接读取对应 `SKILL.md`：[`to-spec`](.agents/skills/to-spec/SKILL.md)、[`to-tickets`](.agents/skills/to-tickets/SKILL.md)、[`wayfinder`](.agents/skills/wayfinder/SKILL.md)、[`grill-with-docs`](.agents/skills/grill-with-docs/SKILL.md)、[`grill-me`](.agents/skills/grill-me/SKILL.md)、[`triage`](.agents/skills/triage/SKILL.md)；文中 `Call the Skill tool with "<name>"` 等效于直接读取 `.agents/skills/<name>/SKILL.md`。
 
 ## Agent skills

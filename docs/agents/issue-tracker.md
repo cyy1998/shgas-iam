@@ -8,7 +8,6 @@
 - **原生父子与阻塞边**：优先用 GitHub 原生关系 `gh issue create --parent <parent> --blocked-by <n>,<n>` 或 `gh issue edit <n> --add-sub-issue` / `--add-blocked-by`（`gh` 2.94+）。旧版 `gh` 走 REST API 时须传 numeric **database id**（`gh api repos/cyy1998/shgas-iam/issues/<n> --jq .id`，非 `#number` 或 `node_id`）；原生产物不可用时才回退到正文首部 `Part of #<parent>` / `Blocked by: #<n>`。
 - **统计未关闭 blocker**：`gh issue view --json blockedBy` 会包含已关闭项；直接查未关闭数用 `gh api repos/cyy1998/shgas-iam/issues/<n> --jq .issue_dependencies_summary.blocked_by`（`0` 表示可启动）。
 - **关闭前先评论**：先执行 `gh issue comment`，再执行 `gh issue close`（对已关闭 issue 执行 `gh issue close --comment` 会静默丢弃评论且返回退出码 `0`）。
-- **T3 Code 约定**：接手或新建 issue 后（含经 `gh` CLI）补调 `link_issue` 关联当前线程；PR 读写、评审与 CI 排查优先用内置 `pull_request_*`、`ci_logs`、`ci_rerun`；创建 worktree 默认传 `baseRef: "origin/main"`（基于本地分支时设 `startFromOrigin: false`）。
 
 标签字符串与互斥规则见 [Triage Labels](triage-labels.md)。
 

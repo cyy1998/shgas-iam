@@ -4,15 +4,15 @@
 
 ## 设计与执行交接
 
-在 T3 Code 完成分析设计、准备为 Spec 与 tickets 标记 `ready-for-agent` 交接给 AFK 前，按顺序核对：
+完成分析设计、准备为 Spec 与 tickets 标记 `ready-for-agent` 交接给 AFK 前，按顺序核对：
 
-1. **`ready-for-agent` 轻量门禁**：通过 `delegate_task` 启动独立只读 Codex `gpt-6.2-astra` subagent（见[双引擎角色与评审编排](code-investigation.md#双引擎角色与评审编排)）核查 4 项：
+1. **`ready-for-agent` 轻量门禁**：启动独立只读子代理（优先高推理或异构模型，见[角色职责与评审协作](code-investigation.md#角色职责与评审协作)；无子代理能力时另起干净会话或逐项独立核验）核查 4 项：
    - 每张 ticket 验收条件客观可测，明确测试 seam、验证层级与实施档位（`agent:light` / `agent:deep`，缺省 `standard`，两者互斥）；
    - GitHub 原生父子关系（`--parent`）与阻塞边（`--blocked-by`）完整、无环且覆盖全部前置依赖；
    - 阻塞实现的 `ADR`、`GLOSSARY.md` 与设计决策均已提交到候选集成分支；
    - 集成分支满足下方 `linkedBranches` 契约。
 2. **`linkedBranches` 分支契约**：设计阶段已有包含设计产物的分支时，建完 Spec 后执行 `gh issue develop <spec> --name feat/<slug>` 关联到 Development 栏（交接前确保本地外部 worktree 未检出该分支）。未关联时 AFK 默认使用 `sandcastle/spec-<N>`；关联多个分支或关联 `main`/基线分支会报错暂停。runner 启动直接拉取远端基线，不读写也不改动本地当前 checkout。
-3. **`needs-attention` 异常回流**：Spec 暂停时 runner 保留工作树与分支，打上 `needs-attention` 并评论失败阶段与原因。切回 T3 Code 后核对暂停评论与 `git log --first-parent`（复杂根因交给 `deep_researcher`），解除阻塞并移除 `needs-attention` 后重跑 `pnpm sandcastle` 续接，或经用户确认在 T3 单会话按[完成与 PR 交付](workflow.md#完成与-pr-交付)收尾。
+3. **`needs-attention` 异常回流**：Spec 暂停时 runner 保留工作树与分支，打上 `needs-attention` 并评论失败阶段与原因。切回交互式会话后核对暂停评论与 `git log --first-parent`（复杂根因交给深度只读调查），解除阻塞并移除 `needs-attention` 后重跑 `pnpm sandcastle` 续接，或经用户确认在当前单会话按[完成与 PR 交付](workflow.md#完成与-pr-交付)收尾。
 
 ## 授权、安全边界与验证
 

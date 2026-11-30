@@ -2,11 +2,11 @@
 
 本仓库采用**分析设计与执行交付分离**的三轨开发流（采用 `mattpocock/skills` 白名单薄适配，放弃累计 capability-spec 与本地交付状态机，跨会话依赖 GitHub Issues、Git 提交、执行证据与独立评审追溯）：
 
-- **Stage 1：分析与设计（T3 Code）** 负责只读调查、澄清、原型、在候选集成分支落盘设计产物并发布带原生任务图的 Spec/tickets（见[设计与执行交接](sandcastle-afk.md#设计与执行交接)）。
+- **Stage 1：分析与设计（交互式会话）** 由任意交互式 Agent 协助完成只读调查、澄清、原型、在候选集成分支落盘设计产物并发布带原生任务图的 Spec/tickets（见[设计与执行交接](sandcastle-afk.md#设计与执行交接)）。
 - **Stage 2：执行与交付（Sandcastle AFK）** 负责完整 Spec 的无人值守实施、双轴只读评审、推前轻量验证与 PR 交付（见[AFK 工作流](sandcastle-afk.md)）。
-- **Fast Track：轻量直改与异常介入（T3 Code 单会话）** 负责小型明确改动、文档/配置修改、紧急 bugfix、UI 微调与 AFK 暂停后排障，单会话内完成实施、验证与 PR 交付。
+- **Fast Track：轻量直改与异常介入（单会话）** 由任意交互式 Agent 在单会话内负责小型明确改动、文档/配置修改、紧急 bugfix、UI 微调与 AFK 暂停后排障，直接完成实施、验证与 PR 交付。
 
-需额外流程时由用户显式调用 [`implement`](../../.agents/skills/implement/SKILL.md)、[`code-review`](../../.agents/skills/code-review/SKILL.md) 或 [`implement-spec`](../../.agents/skills/implement-spec/SKILL.md)。双引擎编排见[代码调查与双引擎编排](code-investigation.md#双引擎角色与评审编排)，议题跟踪见[GitHub 议题跟踪](issue-tracker.md)，标签约定见[Triage Labels](triage-labels.md)。
+需额外流程时由用户显式调用 [`implement`](../../.agents/skills/implement/SKILL.md)、[`code-review`](../../.agents/skills/code-review/SKILL.md) 或 [`implement-spec`](../../.agents/skills/implement-spec/SKILL.md)。代码调查与子代理协作见[代码调查与子代理协作](code-investigation.md)，议题跟踪见[GitHub 议题跟踪](issue-tracker.md)，标签约定见[Triage Labels](triage-labels.md)。
 
 ## 授权与分支
 
@@ -30,5 +30,5 @@
 
 1. **核对基线**：`git fetch <remote> <target>`；若远端目标分支前进并引起冲突或影响验收，先整合基线、复审并重跑失效验证。
 2. **非强制推送**：`git push -u <remote> <branch>`（远端同名分支非当前候选祖先时立即停止，绝不强推），核验工作区干净且远端 SHA 精确等于候选。
-3. **创建或复用 PR**：T3 Code 下优先用 `pull_request_create` 按 [`$pr`](../../.agents/skills/pr/SKILL.md) 与 [`GLOSSARY.md`](../../GLOSSARY.md) 起草正文（`## Summary`、`## Evidence`、`## Merge Danger` 与 `Closes #<number>`），创建 Ready for Review PR（用户指定时 Draft；同分支同 `HEAD` 幂等复用）。
+3. **创建或复用 PR**：使用当前环境可用的 PR 工具（宿主内置 PR 工具或 `gh pr create`）按 [`$pr`](../../.agents/skills/pr/SKILL.md) 与 [`GLOSSARY.md`](../../GLOSSARY.md) 起草正文（`## Summary`、`## Evidence`、`## Merge Danger` 与 `Closes #<number>`），创建 Ready for Review PR（用户指定时 Draft；同分支同 `HEAD` 幂等复用）。
 4. **更新议题**：有关联 Spec/tickets 时评论 PR 链接与验证摘要并移除 `ready-for-agent`。失败时保留分支与进度并报告恢复点。
