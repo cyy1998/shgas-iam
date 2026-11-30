@@ -3,9 +3,9 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
-import { createManagedIamOutputFilter, managedIamFailure, readManagedIamInput } from "./managed-iam-input.ts";
+import { createManagedIamOutputFilter, managedIamFailure, readManagedIamInput } from "../journeys/managed-iam-input.ts";
 
-export async function runManagedIamJourney(signal?: AbortSignal) {
+export async function runManagedAcceptance(signal: AbortSignal) {
   const inputFile = process.env.IAM_MANAGED_ACCEPTANCE_INPUT_FILE;
   if (!inputFile) throw new Error("IAM_MANAGED_ACCEPTANCE_INPUT_FILE 必须指向本次正式初始化后的私有输入");
   const input = await readManagedIamInput(inputFile);
@@ -24,7 +24,7 @@ export async function runManagedIamJourney(signal?: AbortSignal) {
   });
   try {
     const result = await runOwnedCommand({
-      executable: process.execPath,
+      executable: "node",
       args: [
         resolve(workspace, "node_modules/@playwright/test/cli.js"),
         "test",

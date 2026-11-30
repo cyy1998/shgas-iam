@@ -6,10 +6,10 @@ import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import type { APIResponse } from "@playwright/test";
 import { expect } from "@playwright/test";
-import { formatResourceFailure } from "../../../scripts/owned-command.ts";
+import { formatResourceFailure, runOwnedCommand } from "../../../scripts/owned-command.ts";
 import { loginToAdmin } from "../src/journeys/admin-client-journey.ts";
 import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../src/journeys/oidc-rp.ts";
-import { runE2ECommand, startE2EWorker, stopE2EWorker } from "../src/runtime/e2e-context.ts";
+import { startE2EWorker, stopE2EWorker } from "../src/runtime/e2e-context.ts";
 import { test as gatewayTest } from "../src/runtime/gateway-test.ts";
 
 const publicationTimeoutMs = 45_000;
@@ -56,18 +56,17 @@ const test = gatewayTest.extend<{ withStoppedWorker: RunWithStoppedWorker }>({
           restoreRequired = true;
           await runDuringTest(() => stopE2EWorker(runtime));
           await observeMissedWake((code) =>
-            runDuringTest(() =>
-              runE2ECommand(
-                process.env.IAM_E2E_BUN_EXECUTABLE || "bun",
-                ["--no-env-file", "src/journeys/drop-user-attribute-wake.ts", code],
-                {
-                  cwd: workspaceRoot,
-                  env: { ...process.env, DATABASE_URL: runtime.databaseUrl, IAM_E2E_REDIS_URL: runtime.redisUrl },
-                  signal: controller.signal,
-                  timeoutMs: 25_000,
-                },
-              ),
-            ),
+            runDuringTest(async () => {
+              const result = await runOwnedCommand({
+                executable: process.env.IAM_E2E_BUN_EXECUTABLE || "bun",
+                args: ["--no-env-file", "src/journeys/drop-user-attribute-wake.ts", code],
+                cwd: workspaceRoot,
+                env: { ...process.env, DATABASE_URL: runtime.databaseUrl, IAM_E2E_REDIS_URL: runtime.redisUrl },
+                signal: controller.signal,
+                timeoutMs: 25_000,
+              });
+              if (result.exitCode !== 0) throw new Error(`E2E could not drop User Document wake:\n${result.output}`);
+            }),
           );
           await runDuringTest(() => startE2EWorker(runtime));
           restoreRequired = false;

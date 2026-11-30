@@ -1,10 +1,10 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { allocateLoopbackPort } from "@iam/test-support/process-smoke-harness";
 import Redis from "ioredis";
 import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
 import {
@@ -27,11 +27,13 @@ import {
   runE2EComposeCommand,
   writeAtomicResourceRecord,
 } from "./compose-runtime.ts";
-import { type E2ERedisSnapshotEntry, type E2ERunContext, runE2ECompose } from "./e2e-context.ts";
+import type { E2ERedisSnapshotEntry, E2ERunContext } from "./e2e-context.ts";
 import { iamGatewayManifest, publishGateway } from "./gateway-sync.ts";
 import { waitForHttpRoute } from "./http-probes.ts";
+import { capturePostgresSnapshot } from "./postgres-snapshot.ts";
+import { captureE2EInterruptions } from "./signals.ts";
 
-export interface E2ERuntimeOptions {
+interface E2ERuntimeOptions {
   repositoryRoot: string;
   skipBuild?: boolean;
   keep?: boolean;
@@ -84,22 +86,6 @@ function createComposeBuildEnvironment(project: string, runId: string, imageTag:
   };
 }
 
-function captureE2EInterruptions(externalSignal?: AbortSignal) {
-  const interruption = new AbortController();
-  const signal = externalSignal ? AbortSignal.any([interruption.signal, externalSignal]) : interruption.signal;
-  const interrupt = () => interruption.abort(new Error("E2E runtime received SIGINT"));
-  const terminate = () => interruption.abort(new Error("E2E runtime received SIGTERM"));
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", terminate);
-  return {
-    signal,
-    dispose() {
-      process.off("SIGINT", interrupt);
-      process.off("SIGTERM", terminate);
-    },
-  };
-}
-
 export async function buildE2EImages({
   repositoryRoot,
   signal: externalSignal,
@@ -138,7 +124,6 @@ export async function withE2ERuntime<T>(
   const artifactDirectory = `${resourcePrefix}/${project}`;
   const artifacts = join(repositoryRoot, artifactDirectory);
   const contextPath = join(artifacts, "runtime-context.json");
-  const pgSnapshotPath = join(artifacts, "seed-data.sql");
   const redisSnapshotPath = join(artifacts, "seed-redis.json");
 
   const { signal, dispose } = captureE2EInterruptions(options.signal);
@@ -149,9 +134,9 @@ export async function withE2ERuntime<T>(
   try {
     const startup = AbortSignal.any([signal, deadline.signal]);
     startup.throwIfAborted();
-    const httpPort = await allocateAvailablePort();
-    let httpsPort = await allocateAvailablePort();
-    while (httpsPort === httpPort) httpsPort = await allocateAvailablePort();
+    const httpPort = await allocateLoopbackPort("127.0.0.1");
+    let httpsPort = await allocateLoopbackPort("127.0.0.1");
+    while (httpsPort === httpPort) httpsPort = await allocateLoopbackPort("127.0.0.1");
     const origin = `http://external.iam.localhost:${httpPort}`;
     const internalOrigin = `http://internal.iam.localhost:${httpPort}`;
     const wecomMobileOrigin = `https://external.iam.localhost:${httpsPort}`;
@@ -219,7 +204,6 @@ export async function withE2ERuntime<T>(
         internalOrigin,
         databaseUrl,
         redisUrl,
-        pgSnapshotPath,
         redisSnapshotPath,
         signal: startup,
       });
@@ -238,10 +222,11 @@ export async function withE2ERuntime<T>(
       await verifyRoutes({ origin, internalOrigin, wecomMobileOrigin }, startup);
 
       const context: E2ERunContext = {
-        version: 3,
+        version: 4,
         runId,
         project,
         projectDirectory: repositoryRoot,
+        artifactDirectory: artifacts,
         resourceRecordPath: run.recordPath,
         origin,
         internalOrigin,
@@ -250,7 +235,6 @@ export async function withE2ERuntime<T>(
         stubsToken,
         databaseUrl,
         redisUrl,
-        pgSnapshotPath,
         redisSnapshotPath,
         adminPassword,
         internalApiKey: createE2EScenarioInternalApiKey(references.runId),
@@ -340,25 +324,14 @@ async function startServices(run: E2EComposeRun, services: string[], signal: Abo
   if (result.exitCode !== 0) throw new Error(`E2E could not start ${services.join(", ")} (exit ${result.exitCode})`);
 }
 
-const truncatePublicTables = `SET LOCAL lock_timeout = '10s';
-DO $$
-DECLARE
-  tables text;
-BEGIN
-  SELECT string_agg(format('%I.%I', schemaname, tablename), ', ' ORDER BY tablename)
-    INTO tables FROM pg_catalog.pg_tables WHERE schemaname = 'public';
-  IF tables IS NOT NULL THEN
-    EXECUTE 'TRUNCATE TABLE ' || tables || ' RESTART IDENTITY CASCADE';
-  END IF;
-END $$;
-`;
-
 async function seedAndCapture(
   run: E2EComposeRun,
   options: Pick<
     E2ERunContext,
-    "runId" | "origin" | "internalOrigin" | "databaseUrl" | "redisUrl" | "pgSnapshotPath" | "redisSnapshotPath"
-  > & { signal: AbortSignal },
+    "runId" | "origin" | "internalOrigin" | "databaseUrl" | "redisUrl" | "redisSnapshotPath"
+  > & {
+    signal: AbortSignal;
+  },
 ) {
   const queueRedis = redisUrlString().parse(options.redisUrl);
   const redis = new Redis({
@@ -396,23 +369,7 @@ async function seedAndCapture(
       });
     });
 
-    const dump = await runE2ECompose(
-      run,
-      [
-        "exec",
-        "-T",
-        "postgres",
-        "pg_dump",
-        "-U",
-        "iam_e2e",
-        "--schema=public",
-        "--data-only",
-        "--disable-triggers",
-        "iam_e2e",
-      ],
-      { signal: options.signal, timeoutMs: 30_000 },
-    );
-    await writeFile(options.pgSnapshotPath, truncatePublicTables + dump, { mode: 0o600 });
+    await capturePostgresSnapshot(run, options.signal);
 
     const entries = new Map<string, E2ERedisSnapshotEntry>();
     let cursor = "0";
@@ -499,16 +456,4 @@ async function verifyRoutes(
   }
   const ca = await readFile(new URL("../../test-assets/wecom-mobile-cert.pem", import.meta.url), "utf8");
   await waitForHttpRoute(new URL(wecomMobileCallbackPath, origins.wecomMobileOrigin), 400, signal, ca);
-}
-
-async function allocateAvailablePort() {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-  if (!address || typeof address === "string") throw new Error("E2E could not allocate a loopback port");
-  return address.port;
 }

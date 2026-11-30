@@ -61,11 +61,11 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 ## Full-system E2E
 
-`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），运行 9 个跨服务旅程（单 Playwright worker，每个 spec 边界在单事务中原地恢复 PG/Redis 种子快照并重置桩状态）。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
+`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行 9 个跨服务旅程。播种后，PostgreSQL 容器的临时目录保存一份 SQL 快照，包含全表截断语句和纯数据导出。每个 spec 边界由容器内的 `psql` 在单事务中读取并恢复该文件，Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
 
 ### 托管环境验收
 
-对已完成初始化与网关发布的独立托管环境，使用 `pnpm test:e2e:managed`（`IAM_MANAGED_ACCEPTANCE_INPUT_FILE` 指向私有 JSON，含 `environment` [`shrq-srv-test` / `shrq-srv-prod`，须与库名匹配]、`origin`、`database`、`databaseUrl`、`admin.username/password` 与 `redis` 配置）。该模式经真实管理入口执行受控写测并清理恢复（用户临时改名并恢复、组织创建重命名后逐级清理），验收前确认目标环境允许写入，以发布结果与清理完成为通过标准。
+对已完成初始化与网关发布的独立托管环境，使用 `pnpm test:e2e:managed`（`IAM_MANAGED_ACCEPTANCE_INPUT_FILE` 指向私有 JSON，含 `environment` [`shrq-srv-test` / `shrq-srv-prod`，须与库名匹配]、`origin`、`database`、`databaseUrl`、`admin.username/password` 与 `redis` 配置）。入口使用 Node 启动 `playwright.managed.config.ts`。该模式经真实管理入口执行受控写测并清理恢复（用户临时改名并恢复、组织创建重命名后逐级清理），验收前确认目标环境允许写入，以发布结果与清理完成为通过标准。
 
 ## 命令与 CI 关键约定
 
@@ -79,5 +79,5 @@ expect(failure).toBeInstanceOf(ExpectedError);
 - **GitHub Actions `ci-gate`** 是 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。PR 与正常 `main` push 的纯文档变更由 [`scripts/verify-docs.ts`](../../scripts/verify-docs.ts) 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式或软链变更）。代码变更 Ready PR 跑 `fast`、`integration` 和 `e2e`。代码变更 Draft PR 跳过 `e2e`，由 `ci-gate` 拒绝。Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。
 - **合入后缓存预热与全量验证**。正常 `main` 代码 push 跑 `fast` 和 `e2e-cache-warm`，由 `main-cache-warm-gate` 汇总。预热用 `pnpm --filter @iam/e2e-system runtime:build-images` 单独构建 10 个 Compose 镜像并刷新 GHA 缓存，无需启动容器或安装 Chromium。启用前须核对 `main` Active Ruleset 已要求通过 PR 合入、只要求 GitHub Actions 的 `ci-gate`、开启 Require branches to be up to date，并阻止 force-push 和删除。异常 push 基线、每日北京时间 03:17 的 `schedule`、手动 `workflow_dispatch` 均走 `ci-gate` 全量路径。两种门禁均在运行摘要记录 `mode` 与上游 job 结果。
 - **CI E2E 分片与缓存**。两个分片各用一套独立的 Compose 栈和单个 Playwright worker。直接传入 `pnpm test:e2e --shard=<shard>/2`，镜像构建并发设为 4。缓存预热和 `main` 上非 PR 全量运行的第 1 片使用 `IAM_E2E_BUILDX_CACHE=gha` 读写缓存。其余分片用 `gha-ro` 只读。`off` 或 `none` 禁用 GHA 缓存。未设置时，仅在 `CI=true` 且提供 `ACTIONS_CACHE_URL` 或 `ACTIONS_RESULTS_URL` 时自动使用 `gha`。
-- **CI E2E 失败产物**：`e2e-diagnostics-shard-<shard>-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 PG/Redis 快照留在 runner 上。
+- **CI E2E 失败产物**：`e2e-diagnostics-shard-<shard>-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 Redis 快照留在 runner 上，PostgreSQL 快照随容器清理。
 - **Pre-commit `lint-staged` 冲突恢复**：普通提交自动对暂存文件做安全修复、排版与 `git diff --cached --check`。若部分暂存文件的未暂存改动在自动还原时冲突导致提交中止，**保留其输出的备份 stash 并按提示核对恢复，严禁用全仓 `git add` 或清空 stash 掩盖冲突**。

@@ -279,14 +279,14 @@ function readData(value: unknown) {
   return readRecord(value)?.data;
 }
 
-export function readUsernames(value: unknown) {
+function readUsernames(value: unknown) {
   return readRecords(value).map((item) => {
     if (typeof item.username !== "string") throw new Error("User Document requires a string username");
     return item.username;
   });
 }
 
-export function readRecords(value: unknown) {
+function readRecords(value: unknown) {
   if (!Array.isArray(value)) throw new Error("Expected a response data array");
   return value.map((item) => {
     const record = readRecord(item);

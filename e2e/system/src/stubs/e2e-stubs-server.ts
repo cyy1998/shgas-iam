@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createSmsStub } from "./sms-provider.ts";
 import { createWecomStub } from "./wecom-provider.ts";
 
-export interface E2EStubsServerOptions {
+interface E2EStubsServerOptions {
   runId: string;
   token: string;
   rpTerminalHtml: string;
@@ -83,11 +83,6 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
       }
 
       return new Response(null, { status: 404 });
-    },
-
-    reset(nextRunId?: string) {
-      wecom.reset(nextRunId);
-      sms.reset();
     },
   };
 }

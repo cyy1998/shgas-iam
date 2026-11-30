@@ -9,7 +9,6 @@ export async function publishGateway(
     adminUrl: string;
     adminKey: string;
     signal?: AbortSignal;
-    includeRpTerminals?: boolean;
     wecomMobile?: { authority: string; cert: string; privateKey: string };
   },
   request: (input: string, init?: RequestInit) => Promise<Response> = fetch,
@@ -35,37 +34,35 @@ export async function publishGateway(
 
   const variables: Record<string, string> = { ...input.variables };
   // Route test-owned RP terminals to the isolated e2e-stubs container so the production SSO image stays untouched.
-  if (input.includeRpTerminals !== false) {
-    if (
-      !source.upstreams.some(
-        (upstream: unknown) =>
-          typeof upstream === "object" && upstream !== null && "key" in upstream && upstream.key === "e2e-stubs",
-      )
-    ) {
-      source.upstreams.push({
-        key: "e2e-stubs",
-        type: "roundrobin",
-        nodes: { "${E2E_STUBS_UPSTREAM_HOST}:${E2E_STUBS_UPSTREAM_PORT}": 1 },
-      });
-    }
-    variables.E2E_STUBS_UPSTREAM_HOST ??= "e2e-stubs";
-    variables.E2E_STUBS_UPSTREAM_PORT ??= "8080";
-    for (const [entry, authority] of [
-      ["internal", input.variables.IAM_SSO_INTERNAL_HOST],
-      ["external", input.variables.IAM_SSO_EXTERNAL_HOST],
-    ]) {
-      if (!authority) throw new Error(`E2E Gateway ${entry} authority is missing`);
-      source.routes.push({
-        key: `e2e-rp-${entry}`,
-        uris: ["/e2e/custom-sso/callback", "/e2e/business/callback", "/e2e/business/landing", "/e2e/oidc/callback"],
-        vars: [["http_host", "==", authority]],
-        plugins: {
-          ...frontend.plugins,
-          "proxy-rewrite": { uri: "/portal/e2e-rp.html" },
-        },
-        upstream: "e2e-stubs",
-      });
-    }
+  if (
+    !source.upstreams.some(
+      (upstream: unknown) =>
+        typeof upstream === "object" && upstream !== null && "key" in upstream && upstream.key === "e2e-stubs",
+    )
+  ) {
+    source.upstreams.push({
+      key: "e2e-stubs",
+      type: "roundrobin",
+      nodes: { "${E2E_STUBS_UPSTREAM_HOST}:${E2E_STUBS_UPSTREAM_PORT}": 1 },
+    });
+  }
+  variables.E2E_STUBS_UPSTREAM_HOST ??= "e2e-stubs";
+  variables.E2E_STUBS_UPSTREAM_PORT ??= "8080";
+  for (const [entry, authority] of [
+    ["internal", input.variables.IAM_SSO_INTERNAL_HOST],
+    ["external", input.variables.IAM_SSO_EXTERNAL_HOST],
+  ]) {
+    if (!authority) throw new Error(`E2E Gateway ${entry} authority is missing`);
+    source.routes.push({
+      key: `e2e-rp-${entry}`,
+      uris: ["/e2e/custom-sso/callback", "/e2e/business/callback", "/e2e/business/landing", "/e2e/oidc/callback"],
+      vars: [["http_host", "==", authority]],
+      plugins: {
+        ...frontend.plugins,
+        "proxy-rewrite": { uri: "/portal/e2e-rp.html" },
+      },
+      upstream: "e2e-stubs",
+    });
   }
   const mobileHost = input.wecomMobile?.authority ?? input.variables.IAM_SSO_EXTERNAL_HOST;
   if (!mobileHost) throw new Error("E2E Gateway mobile authority is missing");
