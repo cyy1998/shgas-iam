@@ -14,7 +14,12 @@
 | [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)         | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                    |
 
 - **连接与密钥核对**：Redis 客户端使用 `IAM_<APP>_REDIS_URL`（应用共享 `IAM_REDIS_URL`，Ops 独立 `IAM_OPS_REDIS_URL`），格式 `redis://[user:pass@]host[:port][/db]`（凭据特殊字符须百分号编码，且密码与服务端 `REDIS_PASSWORD` 匹配）。Auth API 与 SSO 前端的 SM2 公私钥及 `kid` 须配对；SSO API 内外网 origin、Gateway host 与 OIDC Client 须一致；Gateway 须独立只读 PG 账号与 APISIX Admin 凭据（见[网关管理](apisix-gateway-release.md)）。
+- **生产 APISIX 配置文件**须先在网关宿主机准备好，并在 `docker/.env` 中显式填写 `APISIX_CONFIG_PATH`（建议使用绝对路径）。缺少此变量时 Compose 解析失败。挂载源须是已存在的文件，Compose 不会为错误路径创建目录。配置要求见[网关管理](apisix-gateway-release.md#服务与首次配置)。
 - **前端构建输入**：Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`（构建时写入静态资源，变更须重建对应镜像；代理构建按需传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，容器访问宿主代理用 `host.docker.internal`）。
+
+本地开发 Compose 默认挂载仓库内的 APISIX 配置。发布开发 manifest 时，从示例准备自己的 `variables.json`，再按网关手册试运行并发布。[开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml) · [开发发布变量 JSON](../../docker/gateway/iam.dev.variables.example.json) · [网关发布步骤](apisix-gateway-release.md#发布配置)
+
+应用内部参数由各应用提供默认值。已有部署若使用自定义批量大小、超时等参数，请在部署自己的 Compose 覆盖文件中通过对应服务的 `environment` 显式传入，或用 `compose run -e` 为一次性 Ops 命令指定。
 
 ## 日志与监控
 
@@ -43,6 +48,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```bash
    docker compose --env-file docker/.env -f docker/compose.prod.data.yaml config --quiet
    docker compose --env-file docker/.env -f docker/compose.prod.data.yaml up -d postgres-primary redis
+   docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml config --quiet
    docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml up -d apisix
    ```
 

@@ -4,7 +4,7 @@
 
 ## 服务与首次配置
 
-1. **环境配置**：调用方保管未入库的 `tmp/gateway-config/apisix/`（含 APISIX 配置、`manifests/<env>/<app>.yaml` 与请求变量）。生产默认挂载 `config.prod.example.yaml`（可用 `APISIX_CONFIG_PATH` 覆盖）。
+1. **环境配置**：生产网关 Compose 要求 `APISIX_CONFIG_PATH` 指向宿主机上已存在的 APISIX 配置文件。建议填绝对路径。发布方另行保管环境 manifest 与请求变量，可放在未入库的 `tmp/gateway-config/apisix/`。
 2. **管理面隔离**：Gateway API 默认仅监听宿主 `127.0.0.1:30004`（首次发布直连此地址）；APISIX Admin API 仅限管理网开放，`APISIX_ADMIN_ALLOW_CIDR` 须含 Gateway 实际源地址且启用 `admin_api_version: v3`。
 3. **服务配置与凭据**：准备启用、未删除的 `iam` Client 及其 Internal API Secret 用于发布 `prod:iam`，并按下表配置 Gateway API；核验 `GET /health` 返回 200 后按[发布配置](#发布配置)先试运行：
 
@@ -14,9 +14,11 @@
 | `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                                             |
 | 执行 / 单次请求 / 关闭超时                                     | 默认 60 / 10 / 70 秒（单次不超过执行预算，关闭须大于执行预算；Compose 310s 宽限覆盖上限），变量名见 [`.env.example`](../../apps/gateway/.env.example) |
 
+本地从开发环境模板准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载仓库内的 APISIX 配置，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。开发 APISIX Admin API 的宿主端口只绑定到 `127.0.0.1`，APISIX 与 Gateway API 共用 `IAM_GATEWAY_APISIX_ADMIN_KEY`。[开发环境模板](../../docker/.env.dev.example) · [开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)
+
 ## IAM 路由与代理配置
 
-路由模板见[开发 manifest](../../docker/gateway/iam.dev.example.yaml)（配合 [`.env.dev.example`](../../docker/.env.dev.example)）。将发布变量传入请求 `variables`（内外网 Host 含实际端口；启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 取公网 HTTPS authority）。
+开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段。内外网 Host 须含实际端口，启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 填公网 HTTPS authority。生产发布变量随目标环境的 manifest 准备。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json)
 
 - **入口头与安全脱敏**：APISIX 按已配置 Host 覆盖 `X-IAM-Entry-Network`（移动扫码回调仅走公网 HTTPS）。APISIX 访问日志须省略 query 与扫码句柄，脱敏规则同时覆盖原始与 rewrite 后路径。
 - **可选追踪**：若启用 OTel，在环境配置中指定外部统一监控平台提供的可达 OTLP 接收端，并对扫码与第三方回调关闭采样。更新已有网关时同步核对挂载配置与已发布的 manifest。
@@ -26,6 +28,8 @@
 ## 发布配置
 
 每次仅向一个环境发布一个 scope，发布窗口暂停其他并发写入并备好已知良好配置。在**同一 Linux Bash 终端**（`curl >= 7.76` + `jq`）注入 `IAM_GATEWAY_URL`、`IAM_GATEWAY_CLIENT_SECRET` 与私有 `variables.json`：
+
+开发发布时，将下例的 scope 改为 `dev:iam`，manifest 路径改为 `docker/gateway/iam.dev.example.yaml`，并使用上文准备的开发变量 JSON。
 
 **1. 试运行并确认计划**（以 `prod:iam` 为例；默认 `prune=false`，确需清理旧受管资源时显式改 `true`）：
 
