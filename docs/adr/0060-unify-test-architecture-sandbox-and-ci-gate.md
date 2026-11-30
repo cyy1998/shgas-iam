@@ -13,7 +13,7 @@ status: accepted
 
 ## 测试分层与 L2 资源解耦
 
-- **三层最小依赖集合 + 6 个根命令**：按外部依赖分为 Unit（L1，含前端 Vitest `node`/`dom` 与 Vite 代理单测，退役前端 Playwright 与手写构建指纹缓存）、Integration（L2，统一归 `pnpm test:integration`）与 Full-system E2E（L3，`pnpm test:e2e`）。面向使用者的根入口收敛为 `check`、`fix`、`test:unit`、`test:integration`、`test:e2e`、`verify`，退役旧路径门禁包装脚本与 Collection Guard；根工具链默认采用一次性行为验证（仅按 [ADR-0059](0059-adopt-native-sandcastle-afk-orchestration.md) 为 `.sandcastle` 保留窄范围常驻边界单测）。
+- **三层最小依赖集合 + 6 个根命令**：按外部依赖分为 Unit（L1，含前端 Vitest `node`/`dom` 与 Vite 代理单测，退役前端 Playwright 与手写构建指纹缓存）、Integration（L2，统一归 `pnpm test:integration`）与 Full-system E2E（L3，`pnpm test:e2e`）。面向使用者的根入口收敛为 `check`、`fix`、`test:unit`、`test:integration`、`test:e2e`、`verify`，退役旧路径门禁包装脚本与 Collection Guard；根工具链默认采用一次性行为验证（[ADR-0059](0059-adopt-native-sandcastle-afk-orchestration.md) 曾为 `.sandcastle` 保留的窄范围常驻边界单测例外已随 [ADR-0061](0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) 编排迁出移除）。
 - **基础设施供给与执行分离**：本地 Compose、AFK 沙箱与 CI 各自提前启停独占服务，根 runner 统一消费 `IAM_TEST_POSTGRES_URL` / `IAM_TEST_REDIS_URL`（替代旧 25 个包级变量），维持容器网络稳定避免宿主 `NETLINK_ROUTE` 中断浏览器连接；PG 建模板前强校验防误连开发/系统库并按文件克隆，Redis 按任务分 `/1`–`/31` 独占槽位。
 
 ## 无特权单容器沙箱与生产容器 E2E

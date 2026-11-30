@@ -21,7 +21,7 @@
 
 ## AFK 执行档位与暂停标签
 
-Sandcastle AFK 在上述准入与类型标签外固定使用三个控制标签（交接与暂停恢复见 [Sandcastle AFK 工作流](sandcastle-afk.md#设计与执行交接) 与 [ADR-0059](../adr/0059-adopt-native-sandcastle-afk-orchestration.md)）：
+Sandcastle AFK 在上述准入与类型标签外固定使用三个控制标签（交接与暂停恢复见 [Sandcastle AFK 工作流](sandcastle-afk.md#设计与执行交接) 与 [ADR-0061](../adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md)）：
 
 | Label             | 适用对象      | 含义                                                                           |
 | ----------------- | ------------- | ------------------------------------------------------------------------------ |

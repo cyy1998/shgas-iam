@@ -16,13 +16,7 @@ type MarkdownDocument = {
 const repoRoot = join(import.meta.dirname, "..");
 const docsRoot = join(repoRoot, "docs");
 const indexPath = join(docsRoot, "index.md");
-const rootMarkdownFiles = [
-  "README.md",
-  "AGENTS.md",
-  "GLOSSARY.md",
-  ".sandcastle/README.md",
-  "e2e/system/test-assets/README.md",
-];
+const rootMarkdownFiles = ["README.md", "AGENTS.md", "GLOSSARY.md", "e2e/system/test-assets/README.md"];
 const workspaceRoots = ["apps", "packages"];
 
 const findings: Finding[] = [];

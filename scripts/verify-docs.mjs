@@ -8,7 +8,7 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-const ROOT_DOCUMENTATION_FILES = new Set(["README.md", "AGENTS.md", "GLOSSARY.md", ".sandcastle/README.md"]);
+const ROOT_DOCUMENTATION_FILES = new Set(["README.md", "AGENTS.md", "GLOSSARY.md"]);
 const WORKSPACE_README_PATTERN = /^(?:apps|packages)\/[^/]+\/README\.md$/;
 
 function isDocumentation(path) {

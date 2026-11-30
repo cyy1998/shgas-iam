@@ -1,7 +1,6 @@
 export default {
   ignoreFiles: [
     ".agents/skills/**",
-    ".sandcastle/{cache,logs,resources,worktrees}/**",
     "apps/admin-api/static/**",
     "apps/sso/public/cap/**",
     "packages/db/src/migrations/**",

@@ -3,7 +3,7 @@
 本仓库采用**分析设计与执行交付分离**的三轨开发流（采用 `mattpocock/skills` 白名单薄适配，放弃累计 capability-spec 与本地交付状态机，跨会话依赖 GitHub Issues、Git 提交、执行证据与独立评审追溯）：
 
 - **Stage 1：分析与设计（交互式会话）** 由任意交互式 Agent 协助完成只读调查、澄清、原型、在候选集成分支落盘设计产物并发布带原生任务图的 Spec/tickets（见[设计与执行交接](sandcastle-afk.md#设计与执行交接)）。
-- **Stage 2：执行与交付（Sandcastle AFK）** 负责完整 Spec 的无人值守实施、双轴只读评审、推前轻量验证与 PR 交付（见[AFK 工作流](sandcastle-afk.md)）。
+- **Stage 2：执行与交付（Sandcastle AFK）** 由独立 `shgas-afk` 服务消费本仓 [`.sandcastle/repo.yaml`](../../.sandcastle/repo.yaml) 薄接入契约，负责完整 Spec 的无人值守实施、双轴只读评审、推前轻量验证与 PR 交付（见[AFK 工作流](sandcastle-afk.md)）。
 - **Fast Track：轻量直改与异常介入（单会话）** 由任意交互式 Agent 在单会话内负责小型明确改动、文档/配置修改、紧急 bugfix、UI 微调与 AFK 暂停后排障，直接完成实施、验证与 PR 交付。
 
 需额外流程时由用户显式调用 [`implement`](../../.agents/skills/implement/SKILL.md)、[`code-review`](../../.agents/skills/code-review/SKILL.md) 或 [`implement-spec`](../../.agents/skills/implement-spec/SKILL.md)。代码调查与子代理协作见[代码调查与子代理协作](code-investigation.md)，议题跟踪见[GitHub 议题跟踪](issue-tracker.md)，标签约定见[Triage Labels](triage-labels.md)。
@@ -12,7 +12,7 @@
 
 - **按授权推进**：在已授权范围内连续推进；要求设计或拆票时止于设计落盘与发票；范围扩大、冲突或关键设计未定时先澄清。
 - **候选集成分支**：设计产物（ADR、`GLOSSARY.md` 等）直接提交在候选集成分支（优先复用已有/指定分支，否则用 `feat/<slug>`），随实现一起经 PR 合入。跨会话恢复保留未知改动，覆盖前先解决重叠。
-- **只读主分支与交付确认**：所有交付均经 GitHub PR 合入，保持本地 `main` 只读、不本地 `git merge --squash`、不强推；合入 PR、手动关票与部署须由维护者另行授权或在 GitHub 完成。手动单会话推送并建 PR 前提出一次交付确认（用户本次已明示建 PR 则直接执行）；AFK 授权在启动 `pnpm sandcastle` 时统一授予。
+- **只读主分支与交付确认**：所有交付均经 GitHub PR 合入，保持本地 `main` 只读、不本地 `git merge --squash`、不强推；合入 PR、手动关票与部署须由维护者另行授权或在 GitHub 完成。手动单会话推送并建 PR 前提出一次交付确认（用户本次已明示建 PR 则直接执行）；AFK 授权在独立 `shgas-afk` 服务启用本仓或显式触发时统一授予。
 
 ## 验证节奏
 

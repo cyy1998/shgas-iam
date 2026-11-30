@@ -1,6 +1,6 @@
 # IAM 文档索引
 
-仓库级 Agent 规则入口见 [AGENTS.md](../AGENTS.md)，本地运行见 [README.md](../README.md)，领域术语见 [GLOSSARY.md](../GLOSSARY.md)，AFK 宿主机配置见 [.sandcastle/README.md](../.sandcastle/README.md)。
+仓库级 Agent 规则入口见 [AGENTS.md](../AGENTS.md)，本地运行见 [README.md](../README.md)，领域术语见 [GLOSSARY.md](../GLOSSARY.md)，AFK 接入契约见 [.sandcastle/repo.yaml](../.sandcastle/repo.yaml)。
 
 ## 维护方式
 
@@ -31,8 +31,9 @@
 - [ADR-0051](adr/0051-enforce-admission-before-issuing-application-login-grants.md) — 新应用授权前准入检查与协议拒绝行为
 - [ADR-0052](adr/0052-complete-wecom-qr-login-at-the-originating-browser.md) — 企微跨设备扫码登录、多身份绑定与旧接口兼容
 - [ADR-0057](adr/0057-split-public-api-by-trust-and-traffic-boundaries.md) — 按信任与流量边界拆分三大公共 API
-- [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排
+- [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排（已由 ADR-0061 取代）
 - [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
+- [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 
 ### Agent 工作流
 

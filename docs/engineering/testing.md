@@ -14,7 +14,7 @@
 
 ## 路径与命名
 
-- **Unit（L1）**：workspace 内 `__tests__/*.test.ts[x]`（Admin/SSO 浏览器 DOM 用例为 `*.dom.test.ts[x]`）及 `.sandcastle/__tests__/*.test.ts`。
+- **Unit（L1）**：workspace 内 `__tests__/*.test.ts[x]`（Admin/SSO 浏览器 DOM 用例为 `*.dom.test.ts[x]`）。
 - **类型契约**：typecheck 收集的 `*.type-contract.ts`（既有例外：[schema-export-contract.typecheck.ts](../../packages/db/src/schema-export-contract.typecheck.ts)），用正向约束与 `@ts-expect-error` 验证边界。
 - **Integration（L2）**：workspace 内 `test-integration/<feature>/**/*.integration.test.ts[x]`，由 Bun 执行。
 - **Full-system E2E（L3）**：`e2e/system/specs/**/*.spec.ts`，由 Playwright 执行。
@@ -45,7 +45,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 ## 收集与编排
 
 - 每个测试归属一个 workspace 的一个 collection（Vitest 不跨 workspace 共享配置）。Turbo 缓存 `build`、`typecheck`、`test:unit`；L2 由根 [`scripts/run-test-integration.mjs`](../../scripts/run-test-integration.mjs) 按各包 `package.json` 的 `iamTest.integration` 布尔依赖收集调度（Bun 关闭自动加载 `.env`，仅读进程环境，单用例默认超时本地 10s / CI 15s，默认并发上限 3、首错取消在途进程树）。
-- **Root 工具链一次性验证**：runner、资源管理、Git hook 与静态守卫默认采用一次性行为验证（正常/失败/退出码/独立临时资源清理），仅 `.sandcastle/__tests__/boundaries.test.ts` 保留窄范围常驻单测（纳入 `pnpm test:unit`），无特权沙箱经 `pnpm sandcastle:smoke` 实测。
+- **Root 工具链一次性验证**：runner、资源管理、Git hook 与静态守卫统一采用一次性行为验证（正常/失败/退出码/独立临时资源清理），不维护常驻根单测；无特权沙箱经独立 `shgas-afk` 的 `shgas-afk smoke --repo shgas-iam` 实测。
 
 ### 架构守卫
 
@@ -76,5 +76,5 @@ expect(failure).toBeInstanceOf(ExpectedError);
   ```bash
   pnpm --filter @iam/e2e-system runtime:cleanup -- --project iam-e2e-<resource-id>
   ```
-- **GitHub Actions `ci-gate`**：[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。纯文档变更由 `scripts/verify-docs.mjs` 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`.sandcastle/README.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式/软链变更；改 `.agents/`、`.codex/`、脚本或源码均走完整代码路径）。**代码变更的 Draft PR 会被 `ci-gate` 拒绝**（因跳过 `e2e`）。
+- **GitHub Actions `ci-gate`**：[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。纯文档变更由 `scripts/verify-docs.mjs` 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式/软链变更；改 `.agents/`、`.codex/`、脚本或源码均走完整代码路径）。**代码变更的 Draft PR 会被 `ci-gate` 拒绝**（因跳过 `e2e`）。
 - **Pre-commit `lint-staged` 冲突恢复**：普通提交自动对暂存文件做安全修复、排版与 `git diff --cached --check`。若部分暂存文件的未暂存改动在自动还原时冲突导致提交中止，**保留其输出的备份 stash 并按提示核对恢复，严禁用全仓 `git add` 或清空 stash 掩盖冲突**。
