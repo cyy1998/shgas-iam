@@ -8,7 +8,7 @@
 | 发布网关配置、检查数据面或处理发布失败                                      | [网关管理](apisix-gateway-release.md)        |
 | 更新登录/企微/OIDC 配置、轮换密钥、清理会话或修复 Client Snapshot           | [登录与会话](authentication-and-session.md)  |
 | 修复积压、全量重建 Document、恢复 Subject Access 或配置周期监控             | [数据维护](data-maintenance.md)              |
-| 启停日志栈、配置 Grafana OIDC、Trace 关联检查或处理采集故障                 | [日志与排障](observability-system-logs.md)   |
+| 接入外部统一监控平台、核对日志采集与请求关联                                | [日志与监控](deployment.md#日志与监控)       |
 | 2026-11 批次协调升级（拆分后端、全局/组合角色、按日任职、自定义属性、审计） | [2026-11 临时升级笔记](upgrading-2026-11.md) |
 
 ## 通用约定

@@ -20,7 +20,7 @@
 | `/api/iam/internal/*`、`/api/iam/delegations` 及子路径                                              | Integration API     |
 | `/api/iam/admin/*`、`/api/iam/rpc/*`                                                                | Admin API           |
 
-- **仓库布局与禁改目录**：`pnpm` workspace 包含 `apps/*`、`packages/*` 与 `e2e/system`；`docker/` 为仓库级运行与观测资产，非 workspace package。**`apps/admin-api/static/` 与 `apps/sso/public/cap/` 为 vendored 静态资源，非任务明确要求禁止手改**（生成产物 `**/dist/`、`**/out/`、`**/coverage/`、`**/test-results/`、`**/node_modules/` 同理）。
+- **仓库布局与禁改目录**：`pnpm` workspace 包含 `apps/*`、`packages/*` 与 `e2e/system`，仓库级部署配置位于工作区包之外的 `docker/`。**`apps/admin-api/static/` 与 `apps/sso/public/cap/` 为 vendored 静态资源，非任务明确要求禁止手改**（生成产物 `**/dist/`、`**/out/`、`**/coverage/`、`**/test-results/`、`**/node_modules/` 同理）。
 
 ## 信任边界
 
@@ -40,7 +40,8 @@
 | Subject Access                       | Redis 请求时屏障（恢复依据为 PG 账号与 transition intent） | 生命周期协调器与 Worker 对照当前 Facts 收敛             |
 | Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                               | `@iam/client-snapshot` 维护，Ops 执行修复与独立核验     |
 | 重建队列                             | PostgreSQL 持久待处理事实                                  | 队列仅负责唤醒，repair 补偿丢失唤醒                     |
-| 审计与运行日志                       | PostgreSQL 审计表、Loki 应用日志                           | 各应用写入，Alloy 采集 stdout/stderr                    |
+| 业务审计                             | PostgreSQL 审计表                                          | 各业务入口按审计契约写入                                |
+| 运行日志                             | 应用 stdout/stderr                                         | 外部统一监控平台负责采集、存储、展示与告警              |
 | Gateway 配置                         | 调用方 YAML、APISIX/etcd 生效配置                          | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复        |
 
 读模型不可反向成为源事实。Redis 同时承载可重建缓存与不可重造登录态，恢复须严格按 owner 区分：Facts 可重建，登录态不可重造，屏障缺失拒绝访问，Snapshot 从备份恢复后须停流全量修复并独立核验。
@@ -59,4 +60,6 @@
 
 ## 部署与观测
 
-生产 Compose 分 `data`、`apps`、`gateway`（共用 `iam-service-prod` project）、独立 `observability` 与一次性 `ops`（见[部署手册](../releases/deployment.md)）。应用日志经 Alloy 入 Loki，APISIX OTLP 当前仅 debug exporter 无持久 trace backend，排查见[日志与排障](../releases/observability-system-logs.md)。
+生产 Compose 分为 `data`、`apps`、`gateway` 和一次性 `ops`。前三者共用 `iam-service-prod` project，队列巡检使用 `apps` 中 `ops` profile 的 `worker-dashboard`。参见[部署手册](../releases/deployment.md)。
+
+IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/stderr，日志包含 `event`、`sourceApp` 与可用的请求关联字段。后端将 `requestId` 和上游提供的 `traceId` 透传至日志与适用的业务审计，`traceId` 仅在收到有效追踪头时记录。管理后台提供业务审计查询与关联 ID 复制。

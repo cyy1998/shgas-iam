@@ -18,7 +18,8 @@
 
 路由模板见[开发 manifest](../../docker/gateway/iam.dev.example.yaml)（配合 [`.env.dev.example`](../../docker/.env.dev.example)）。将发布变量传入请求 `variables`（内外网 Host 含实际端口；启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 取公网 HTTPS authority）。
 
-- **入口头与安全脱敏**：APISIX 按已配置 Host 覆盖 `X-IAM-Entry-Network`（移动扫码回调仅走公网 HTTPS）；扫码与第三方回调关闭 OTel 采样，APISIX 访问日志须省略 query 与扫码句柄，脱敏规则同时覆盖原始与 rewrite 后路径。
+- **入口头与安全脱敏**：APISIX 按已配置 Host 覆盖 `X-IAM-Entry-Network`（移动扫码回调仅走公网 HTTPS）。APISIX 访问日志须省略 query 与扫码句柄，脱敏规则同时覆盖原始与 rewrite 后路径。
+- **可选追踪**：若启用 OTel，在环境配置中指定外部统一监控平台提供的可达 OTLP 接收端，并对扫码与第三方回调关闭采样。更新已有网关时同步核对挂载配置与已发布的 manifest。
 - **共享插件继承**：更新已有 scope 时保留环境现有 `real-ip`（仅信任实际前置代理最小 CIDR）、限流与 CORS，通过 `plugin_config: api` 让高优先级拆分路由继承同一套策略。
 - **规范路径与兼容量**：规范入口为 `/api/iam/sso/user-info`、`/api/iam/sso/authz` 与 `/api/iam/internal/authz`（APISIX 仍为旧路径 `/api/iam/public/user-info`、`/api/iam/auth/authz`、`/api/iam/auth/internal-authz` 提供重写兼容）。
 
@@ -87,11 +88,12 @@ preview_gateway
 
 ## 数据面检查
 
-| 改动                 | 通过标准                                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 路由与 upstream      | 经正式入口验证目标服务、rewrite 与响应；接管已有路由前按 URI/host 查重（`prune` 会保留未受管对象）                        |
-| SSO/OIDC/前端        | 核对内外网域名与入口头，按[OIDC 双入口配置](authentication-and-session.md#oidc-双入口配置)跑通登录回调、拒绝、Cookie/CORS |
-| 真实 IP、限流、Trace | 核对来源 IP 与限流（`policy: local` 按节点计数），按[Trace 关联检查](observability-system-logs.md#trace-关联检查)验证链路 |
+| 改动            | 通过标准                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 路由与 upstream | 经正式入口验证目标服务、rewrite 与响应；接管已有路由前按 URI/host 查重（`prune` 会保留未受管对象）                        |
+| SSO/OIDC/前端   | 核对内外网域名与入口头，按[OIDC 双入口配置](authentication-and-session.md#oidc-双入口配置)跑通登录回调、拒绝、Cookie/CORS |
+| 真实 IP 与限流  | 核对来源 IP 与限流（`policy: local` 按节点计数）                                                                          |
+| 请求关联        | 经正式入口请求受控 API，核对 `X-Request-Id` 与后端日志中的 `requestId`。带有效 `traceparent` 再验证后端记录同一 `traceId` |
 
 Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓放流。
 

@@ -40,11 +40,6 @@ services:
       dockerfile: apps/auth-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: auth-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30000}:30000"
     environment:
@@ -99,11 +94,6 @@ services:
       dockerfile: apps/sso-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: sso-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30002}:30002"
     environment:
@@ -149,11 +139,6 @@ services:
       dockerfile: apps/integration-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: integration-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_PORT:-30005}:30005"
     environment:
@@ -185,11 +170,6 @@ services:
       dockerfile: apps/admin-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: admin-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_PORT:-30001}:30001"
     environment:
@@ -213,11 +193,6 @@ services:
       dockerfile: apps/worker/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: worker-user-document
-      shgas-iam.logs.component: backend-worker
     environment:
       <<: *worker-environment
       IAM_WORKER_ENABLED_MODULES: ${IAM_WORKER_USER_DOCUMENT_ENABLED_MODULES:-user-document}
@@ -239,11 +214,6 @@ services:
       dockerfile: apps/worker/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: worker-organization-document
-      shgas-iam.logs.component: backend-worker
     environment:
       <<: *worker-environment
       IAM_WORKER_ENABLED_MODULES: organization-document
@@ -267,11 +237,6 @@ services:
     restart: unless-stopped
     profiles:
       - ops
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: worker-dashboard
-      shgas-iam.logs.component: backend-worker
     ports:
       - "${IAM_WORKER_DASHBOARD_PUBLISHED_HOST:-127.0.0.1}:${IAM_WORKER_DASHBOARD_PUBLISHED_PORT:-30003}:30003"
     environment:
@@ -316,8 +281,6 @@ services:
         IAM_ADMIN_WEB_SSO_AUTHORIZE_URL: ${IAM_ADMIN_WEB_SSO_AUTHORIZE_URL:-/sso/authorize}
         IAM_ADMIN_WEB_SSO_LOGOUT_URL: ${IAM_ADMIN_WEB_SSO_LOGOUT_URL:-/sso/logout}
         IAM_ADMIN_WEB_CLIENT_CODE: ${IAM_ADMIN_WEB_CLIENT_CODE:-iam-admin}
-        IAM_ADMIN_WEB_GRAFANA_URL: ${IAM_ADMIN_WEB_GRAFANA_URL:?set IAM_ADMIN_WEB_GRAFANA_URL}
-        IAM_ADMIN_WEB_SYSTEM_LOG_ENV: ${IAM_ADMIN_WEB_SYSTEM_LOG_ENV:-prod}
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_PUBLISHED_PORT:-30014}:80"

@@ -1,7 +1,6 @@
 # 生产流量入口：APISIX 与其专属 etcd。Gateway API 位于 compose.prod.apps.yaml。
 # docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml up -d apisix
 # 与 data/apps 共用项目；项目级清理必须加载本机完整文件集，日常维护指定服务 stop/rm。
-# APISIX_OTEL_COLLECTOR_ENDPOINT 必须指向可达的 Alloy 接收端。
 
 name: iam-service-prod
 
@@ -45,11 +44,6 @@ services:
   apisix:
     image: ${APISIX_IMAGE:-docker.xuanyuan.run/apache/apisix:3.16.0-debian}
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: ${IAM_LOG_ENV:-prod}
-      shgas-iam.logs.service: apisix
-      shgas-iam.logs.component: gateway
     ports:
       - "${APISIX_HTTP_PUBLISHED_PORT:-9080}:9080"
       - "${APISIX_HTTPS_PUBLISHED_PORT:-9443}:9443"
@@ -60,7 +54,6 @@ services:
       APISIX_ETCD_ENDPOINT: ${APISIX_ETCD_ENDPOINT:-http://apisix-etcd:2379}
       APISIX_ETCD_USER: ${APISIX_ETCD_USER:-root}
       APISIX_ETCD_PASSWORD: ${APISIX_ETCD_PASSWORD:-${APISIX_ETCD_ROOT_PASSWORD:?set APISIX_ETCD_ROOT_PASSWORD}}
-      APISIX_OTEL_COLLECTOR_ENDPOINT: ${APISIX_OTEL_COLLECTOR_ENDPOINT:?set APISIX_OTEL_COLLECTOR_ENDPOINT}
     volumes:
       - "${APISIX_CONFIG_PATH:-../tmp/gateway-config/apisix/config.prod.example.yaml}:/usr/local/apisix/conf/config.yaml:ro"
     depends_on:

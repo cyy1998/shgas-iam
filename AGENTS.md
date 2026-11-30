@@ -15,7 +15,7 @@
 | Admin/SSO 前端页面、请求、路由、权限展示与恢复                             | [前端架构](docs/engineering/frontend-architecture.md)                                                                                     |
 | 共享包选址、package exports、DTO/schema 演进或数据库 schema/relations/迁移 | [共享契约与数据库](docs/engineering/contracts-and-database.md)（数据库改动按该文档使用 schema 相关 skill）                                |
 | 新增/修改测试、运行命令与 CI 排查、测试收集/隔离、架构守卫                 | [测试与验证](docs/engineering/testing.md)                                                                                                 |
-| Gateway、Docker、observability 配置，或部署、数据维护、运维恢复            | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）              |
+| Gateway、Docker 配置，或部署、日志接入、数据维护、运维恢复                 | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）              |
 | 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                          |
 
 ## Agent 交互与子代理协作
