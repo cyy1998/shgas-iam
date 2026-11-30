@@ -6,7 +6,7 @@
 - **Stage 2：执行与交付（Sandcastle AFK）** 负责完整 Spec 的无人值守实施、双轴只读评审、推前轻量验证与 PR 交付（见[AFK 工作流](sandcastle-afk.md)）。
 - **Fast Track：轻量直改与异常介入（T3 Code 单会话）** 负责小型明确改动、文档/配置修改、紧急 bugfix、UI 微调与 AFK 暂停后排障，单会话内完成实施、验证与 PR 交付。
 
-需额外流程时由用户显式调用 [`implement`](../../.agents/skills/implement/SKILL.md)、[`code-review`](../../.agents/skills/code-review/SKILL.md) 或 [`implement-spec`](../../.agents/skills/implement-spec/SKILL.md)。双引擎编排见[代码调查与双引擎编排](code-investigation.md#双引擎角色与评审编排)，议题与标签见[GitHub 议题跟踪](issue-tracker.md)。
+需额外流程时由用户显式调用 [`implement`](../../.agents/skills/implement/SKILL.md)、[`code-review`](../../.agents/skills/code-review/SKILL.md) 或 [`implement-spec`](../../.agents/skills/implement-spec/SKILL.md)。双引擎编排见[代码调查与双引擎编排](code-investigation.md#双引擎角色与评审编排)，议题跟踪见[GitHub 议题跟踪](issue-tracker.md)，标签约定见[Triage Labels](triage-labels.md)。
 
 ## 授权与分支
 

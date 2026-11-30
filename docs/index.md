@@ -37,8 +37,10 @@
 ### Agent 工作流
 
 - [代码调查与双引擎编排](agents/code-investigation.md) — T3 双引擎角色分工、只读调查升级与双轴评审
-- [GitHub 议题跟踪](agents/issue-tracker.md) — Issue 操作、标签字典、原生任务图、AFK 交接与 Wayfinding
+- [领域文档消费规则](agents/domain.md) — 单上下文领域布局、分层消费顺序、术语一致与 ADR 冲突上报
+- [GitHub 议题跟踪](agents/issue-tracker.md) — Issue 操作约定、原生任务图、AFK 交接与 Wayfinding
 - [Sandcastle AFK 工作流](agents/sandcastle-afk.md) — AFK 设计交接门禁、`linkedBranches`、授权边界与回流
+- [Triage Labels](agents/triage-labels.md) — 上游 5 类 canonical triage labels、Spec/ticket 类型与 AFK 控制标签
 - [开发工作流补充](agents/workflow.md) — 三轨开发流、分支授权、分级验证节奏与 PR 交付
 
 ### 工程文档
