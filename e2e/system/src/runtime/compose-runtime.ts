@@ -6,7 +6,7 @@ import {
   type OwnedCommandOptions,
   type OwnedCommandResult,
   runOwnedCommand,
-} from "../../../../scripts/owned-command.mjs";
+} from "../../../../scripts/owned-command.ts";
 
 const composeFile = "e2e/system/docker-compose.e2e.yml";
 const projectPattern = /^iam-e2e-[a-f0-9]{32}$/u;
@@ -198,8 +198,10 @@ export async function finishE2EComposeRun(
       ["services", ["logs", "--no-color", "--tail", "150"]],
     ] as const) {
       try {
-        const result = await runComposeCommand(run, args, { timeoutMs: 10_000 });
-        await writeFile(join(run.root, run.record.artifactDirectory, `${name}.log`), result.output);
+        await runComposeCommand(run, args, {
+          timeoutMs: 10_000,
+          logFile: join(run.root, run.record.artifactDirectory, `${name}.log`),
+        });
       } catch (error) {
         console.warn(`E2E ${name} diagnostics failed`, error);
       }

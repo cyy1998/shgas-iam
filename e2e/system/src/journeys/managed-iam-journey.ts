@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runOwnedCommand } from "../../../../scripts/owned-command.mjs";
-import { managedIamFailure, readManagedIamInput, redactManagedIamText } from "./managed-iam-input.ts";
+import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
+import { createManagedIamOutputFilter, managedIamFailure, readManagedIamInput } from "./managed-iam-input.ts";
 
 export async function runManagedIamJourney(signal?: AbortSignal) {
   const inputFile = process.env.IAM_MANAGED_ACCEPTANCE_INPUT_FILE;
@@ -35,10 +35,10 @@ export async function runManagedIamJourney(signal?: AbortSignal) {
       env: environment,
       signal,
       timeoutMs: 300_000,
+      logFile: resolve(output, "playwright.log"),
+      filterOutput: createManagedIamOutputFilter(input),
     });
-    const text = redactManagedIamText(result.output, input);
-    await writeFile(resolve(output, "playwright.log"), text, { mode: 0o600 });
-    process.stdout.write(text);
+    process.stdout.write(result.output);
     if (result.exitCode !== 0) throw new Error(`Managed Playwright exited with code ${result.exitCode}`);
     console.log(JSON.stringify({ scope: "managed-iam-login-and-workers", environment: input.environment, output }));
   } catch (error) {

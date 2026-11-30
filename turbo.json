@@ -17,13 +17,26 @@
     "test:unit": {
       "dependsOn": ["transit"]
     },
+    "@iam/test-support#test:unit": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/owned-command.ts",
+        "$TURBO_ROOT$/scripts/test-resources/postgres-template.ts"
+      ]
+    },
+    "@iam/e2e-system#test:unit": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts", "$TURBO_ROOT$/scripts/pnpm-command.ts"]
+    },
     "//#typecheck:root": {
       "inputs": [
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/packages/runtime/package.json",
-        "$TURBO_ROOT$/packages/runtime/src/**"
+        "$TURBO_ROOT$/packages/runtime/src/**",
+        "$TURBO_ROOT$/packages/test-support/src/dedicated-postgres-test-url.*"
       ]
     },
     "test:coverage": {
@@ -32,6 +45,22 @@
     },
     "typecheck": {
       "dependsOn": ["^typecheck"]
+    },
+    "@iam/test-support#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/owned-command.ts",
+        "$TURBO_ROOT$/scripts/test-resources/postgres-template.ts"
+      ]
+    },
+    "@iam/e2e-system#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts", "$TURBO_ROOT$/scripts/pnpm-command.ts"]
+    },
+    "@iam/gateway-apisix#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/test-resources/apisix-admin.ts"]
     }
   }
 }

@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatResourceFailure, runOwnedCommand } from "../../../../scripts/owned-command.mjs";
+import { formatResourceFailure, runOwnedCommand } from "../../../../scripts/owned-command.ts";
 import { runManagedIamJourney } from "../journeys/managed-iam-journey.ts";
 import { readE2ERunContext } from "./e2e-context.ts";
 
@@ -30,7 +30,7 @@ async function runContainerPlaywright(args: string[]) {
       args: [join(workspaceRoot, "node_modules/@playwright/test/cli.js"), "test", ...playwright],
       cwd: workspaceRoot,
       inheritOutput: true,
-      fullLogFile: join(dirname(contextPath), "playwright.log"),
+      logFile: join(dirname(contextPath), "playwright.log"),
       signal,
       env: {
         ...process.env,

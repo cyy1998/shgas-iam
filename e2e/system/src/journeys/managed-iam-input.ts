@@ -1,4 +1,10 @@
 import { readFile } from "node:fs/promises";
+import { StringDecoder } from "node:string_decoder";
+
+const querySecret = /([?&](?:code|token|session|ticket|state|ssoReturn|oidcReturn|loginId)=)[^&#\s"']+/gi;
+const headerName = "(?:authorization|cookie|set-cookie)";
+const headerSecret = new RegExp(`(${headerName}\\s*:\\s*)[^\\r\\n]+`, "gi");
+const unfinishedHeader = new RegExp(`${headerName}(?:\\s*:\\s*|\\s*)$`, "i");
 
 export interface ManagedIamInput {
   environment: "shrq-srv-test" | "shrq-srv-prod";
@@ -72,20 +78,68 @@ export function managedIamFailure(error: unknown, input: ManagedIamInput) {
   return new Error(redactManagedIamText(format(error), input));
 }
 
-export function redactManagedIamText(text: string, input: ManagedIamInput) {
-  let message = text;
+function privateValues(input: ManagedIamInput) {
   const database = new URL(input.databaseUrl);
-  const privateValues = [
-    input.admin.password,
-    JSON.stringify(input.admin.password).slice(1, -1),
-    input.databaseUrl,
-    database.password,
-    decodeURIComponent(database.password),
-    input.redis.password ?? "",
-  ].filter(Boolean);
-  for (const value of privateValues.sort((left, right) => right.length - left.length))
-    message = message.replaceAll(value, "[REDACTED]");
-  return message
-    .replace(/([?&](?:code|token|session|ticket|state|ssoReturn|oidcReturn|loginId)=)[^&#\s"']+/gi, "$1[REDACTED]")
-    .replace(/((?:authorization|cookie|set-cookie)\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]");
+  return [
+    ...new Set(
+      [
+        input.admin.password,
+        JSON.stringify(input.admin.password).slice(1, -1),
+        input.databaseUrl,
+        database.password,
+        decodeURIComponent(database.password),
+        input.redis.password ?? "",
+      ].filter(Boolean),
+    ),
+  ].sort((left, right) => right.length - left.length);
+}
+
+function redactManagedIamText(text: string, input: ManagedIamInput) {
+  for (const value of privateValues(input)) text = text.replaceAll(value, "[REDACTED]");
+  return text.replace(querySecret, "$1[REDACTED]").replace(headerSecret, "$1[REDACTED]");
+}
+
+export function createManagedIamOutputFilter(input: ManagedIamInput) {
+  const values = privateValues(input);
+  return () => {
+    const decoder = new StringDecoder("utf8");
+    const redactValues = values.map(createLiteralRedactor);
+    let partialLine = "";
+    let partialHeader = "";
+    return (chunk: Buffer | null) => {
+      const done = chunk === null;
+      let text = done ? decoder.end() : decoder.write(chunk);
+      for (const redactValue of redactValues) text = redactValue(text, done);
+
+      // Query values end on the same line, and headers can continue after whitespace.
+      text = partialLine + text;
+      const lineEnd = done ? text.length : text.lastIndexOf("\n") + 1;
+      partialLine = text.slice(lineEnd);
+      text = partialHeader + text.slice(0, lineEnd).replace(querySecret, "$1[REDACTED]");
+      let headerEnd = done ? text.length : (unfinishedHeader.exec(text)?.index ?? text.length);
+      for (const match of text.matchAll(headerSecret)) {
+        if (match.index >= headerEnd) break;
+        headerEnd = Math.max(headerEnd, match.index + match[0].length);
+      }
+      partialHeader = text.slice(headerEnd);
+      return text.slice(0, headerEnd).replace(headerSecret, "$1[REDACTED]");
+    };
+  };
+}
+
+function createLiteralRedactor(value: string) {
+  let pending = "";
+  return (text: string, done: boolean) => {
+    text = pending + text;
+    let start = 0;
+    let output = "";
+    for (let index = text.indexOf(value); index !== -1; index = text.indexOf(value, start)) {
+      output += `${text.slice(start, index)}[REDACTED]`;
+      start = index + value.length;
+    }
+    // Keep enough text to detect a private value that crosses a chunk or line boundary.
+    const end = done ? text.length : Math.max(start, text.length - value.length + 1);
+    pending = text.slice(end);
+    return output + text.slice(start, end);
+  };
 }

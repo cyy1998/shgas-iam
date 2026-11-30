@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
-import { pnpmCommand, runOwnedCommand } from "../../../../scripts/owned-command.mjs";
+import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
+import { pnpmCommand } from "../../../../scripts/pnpm-command.ts";
 import {
   createE2EGatewayApiKey,
   createE2EScenarioIdentity,
@@ -292,7 +293,7 @@ async function buildComposeImages(
   const result = await runE2EComposeCommand(compose, [...cacheArgs, "build", ...buildServices], {
     signal,
     timeoutMs: 20 * 60_000,
-    fullLogFile: logPath,
+    logFile: logPath,
     inheritOutput: !logPath,
   });
   if (result.exitCode !== 0) {
