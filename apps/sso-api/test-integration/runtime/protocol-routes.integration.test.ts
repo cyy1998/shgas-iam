@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSsoApiApp } from "../../src/app";
 import { parseSsoApiEnv } from "../../src/env";
 import { createEntryEnvironment } from "../support/api-env.fixture";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 const origin = "http://127.0.0.1:3000";
 
 test.each(["production", "development"])("SSO API protocol route surface in %s", async (nodeEnv) => {

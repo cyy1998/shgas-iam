@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import process from "node:process";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
@@ -7,96 +6,80 @@ import { createClientSecretAuthenticator } from "@iam/client-snapshot/credential
 import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts";
 import { createUnifiedCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
-import { relations } from "@iam/db/relations";
-import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
 import type { OidcAuthorizationOptions } from "@iam/oidc";
 import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@iam/oidc";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
 import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
-import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
-  createSubjectAccessBarrier,
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
+  type SubjectAccessOperation,
+  type SubjectAccessOperationBarrierPort,
   SubjectAccessUnavailableError,
 } from "@iam/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { createCustomSsoComposition } from "@sso-api/composition/custom-sso";
 import { createOidcComposition } from "@sso-api/composition/oidc";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
-import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
-import postgres from "postgres";
 import { createTestUserSession } from "../support/test-user-session.fixture";
 
 export { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
 
-import { ownApiTestExecutor } from "../support/fixture-lifecycle";
+import { apiRedis } from "../support/fixture-lifecycle";
 
 const currentJwkJson = signingKeys();
 const previousJwkJson = signingKeys("previous");
-export async function closeFixtureResources(tasks: Array<() => unknown | Promise<unknown>>) {
-  const failures: unknown[] = [];
-  for (const task of tasks.toReversed()) {
-    try {
-      await task();
-    } catch (failure) {
-      failures.push(failure);
-    }
-  }
-  if (failures.length) throw new AggregateError(failures, "OIDC fixture resource cleanup failed");
-}
-
-export async function cleanupAfterFixtureFailure(failure: unknown, close: () => Promise<void>): Promise<never> {
-  try {
-    await close();
-  } catch (cleanupFailure) {
-    throw new AggregateError([failure, cleanupFailure], "OIDC fixture initialization and cleanup failed", {
-      cause: failure,
-    });
-  }
-  throw failure;
-}
-
-export async function fixture(
-  ttl = { code: 30, continuation: 60 },
-  withTokens = false,
-  networkUrl?: string,
-  tokenTtlSeconds = 45,
-  subjectFacts?: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> },
-  secureCookies = true,
-  clientAuthWindowSeconds?: number,
-  trustProxy = true,
-  joint = false,
-  authorization: {
+export interface OidcFixtureOptions {
+  ttl?: { code: number; continuation: number };
+  withTokens?: boolean;
+  tokenTtlSeconds?: number;
+  subjectIdentifier?: string;
+  barrier?: SubjectAccessOperationBarrierPort;
+  subjectFacts?: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
+  secureCookies?: boolean;
+  clientAuthWindowSeconds?: number;
+  trustProxy?: boolean;
+  joint?: boolean;
+  authorization?: {
     issuers?: { internal: string; external: string };
     admission?: OidcAuthorizationOptions["admission"];
     wechatQr?: boolean;
-  } = {},
-) {
-  const url = networkUrl ?? process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
+  };
+}
+
+export async function fixture({
+  ttl = { code: 30, continuation: 60 },
+  withTokens = false,
+  tokenTtlSeconds = 45,
+  subjectIdentifier = randomUUID(),
+  barrier,
+  subjectFacts,
+  secureCookies = true,
+  clientAuthWindowSeconds,
+  trustProxy = true,
+  joint = false,
+  authorization = {},
+}: OidcFixtureOptions = {}) {
+  const url = apiRedis.url;
   const issuers = authorization.issuers ?? {
     internal: "https://iam.internal/oidc",
     external: "https://iam.example/oidc",
   };
-  const resources: Array<() => unknown | Promise<unknown>> = [];
+  const resources = createTestResourceCleanupStack();
   let stopped = false;
-  const close = ownApiTestExecutor(async () => {
+  const close = apiRedis.registerStopExecutor(async () => {
     stopped = true;
-    await closeFixtureResources(resources);
+    await resources.close();
   });
   try {
-    const trackStop = (stop: () => Promise<void>) => {
-      resources.push(stop);
-    };
+    const trackStop = resources.registerCleanup;
     const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
     const oidcState = await createOidcRedisTestScope(url, trackStop);
     const customState = joint ? await createUnifiedCustomSsoRedisTestScope(url, trackStop) : undefined;
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const clientId = `oidc-${randomUUID()}`;
-    const subjectIdentifier = randomUUID();
     const generation = randomUUID();
     const state = {
       permission: "enabled",
@@ -110,50 +93,9 @@ export async function fixture(
       factFailure: false,
       signFailure: false,
       signatures: 0,
-      signingMs: 0,
-      factsSql: 0,
       loginFailure: false,
       failClientAuthClear: false,
     };
-    const networkPrefix = `${oidcState.namespace}:network:`;
-    const realBarrier =
-      networkUrl &&
-      createSubjectAccessBarrier({
-        store: createRedisSubjectAccessStore({ redis: oidcState.redis, keyPrefix: networkPrefix }),
-        clock: { nowDate: () => new Date() },
-        random: { uuid: randomUUID },
-      });
-    const factsCache =
-      networkUrl && createSubjectFactsRedisCache(oidcState.redis, { keyPrefix: `${networkPrefix}facts:` });
-    const sql = networkUrl
-      ? postgres({
-          host: "127.0.0.1",
-          port: 1,
-          connect_timeout: 1,
-          debug() {
-            state.factsSql++;
-          },
-        })
-      : undefined;
-    if (sql) resources.push(() => sql.end());
-    const realFacts =
-      sql && factsCache && createSubjectFactsReader({ db: drizzle({ client: sql, relations }), cache: factsCache });
-    if (factsCache) {
-      await createSubjectAccessBootstrap({
-        redis: oidcState.redis,
-        keyPrefix: networkPrefix,
-        random: { uuid: () => generation },
-      }).seedMany([{ subjectIdentifier, state: "enabled" }], new Date());
-      await factsCache.publish({
-        kind: "document",
-        userId: 1,
-        schemaVersion: 1,
-        sourceVersion: "1",
-        publishedAt: new Date().toISOString(),
-        subjectIdentifier,
-        facts: { profile: { username: "test", name: "测试", phone: "17721462865" }, employments: [] },
-      });
-    }
     let client: ClientSnapshotValue = {
       clientCode: clientId,
       status: ClientStatus.Enable,
@@ -214,15 +156,17 @@ export async function fixture(
         protocolReports.push(report);
       },
     };
-    const barrier = realBarrier || {
-      async readCommittedTransitionId() {
-        state.reads++;
-        if (state.permission === "disabled") throw new SubjectAccessDisabledError();
-        if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
-        return generation;
+    const operations = createProtocolOperations(
+      kernel,
+      barrier ?? {
+        async readCommittedTransitionId() {
+          state.reads++;
+          if (state.permission === "disabled") throw new SubjectAccessDisabledError();
+          if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
+          return generation;
+        },
       },
-    };
-    const operations = createProtocolOperations(kernel, barrier);
+    );
     const clients = {
       async acquire(code: string) {
         state.acquisitions++;
@@ -230,19 +174,18 @@ export async function fixture(
         return await snapshots.client.acquire(code);
       },
     };
-    const facts = subjectFacts ||
-      realFacts || {
-        async read() {
-          state.factReads++;
-          if (!withTokens || state.factFailure) throw new Error("Subject Facts unavailable");
-          return {
-            subjectIdentifier,
-            sourceVersion: "1",
-            profile: { username: "test", name: "测试", phone: "17721462865" },
-            employments: [],
-          };
-        },
-      };
+    const facts = subjectFacts ?? {
+      async read() {
+        state.factReads++;
+        if (!withTokens || state.factFailure) throw new Error("Subject Facts unavailable");
+        return {
+          subjectIdentifier,
+          sourceVersion: "1",
+          profile: { username: "test", name: "测试", phone: "17721462865" },
+          employments: [],
+        };
+      },
+    };
     const custom =
       customState &&
       createCustomSsoComposition({
@@ -274,7 +217,7 @@ export async function fixture(
       secureCookies,
       issuers,
       wechatQrEnabled: authorization.wechatQr,
-      trustProxy: trustProxy,
+      trustProxy,
       clientAuthRateLimiter:
         clientAuthWindowSeconds === undefined
           ? undefined
@@ -316,10 +259,7 @@ export async function fixture(
                 async sign(claims: Record<string, unknown>) {
                   state.signatures++;
                   if (state.signFailure) throw new Error("Signing unavailable");
-                  const started = performance.now();
-                  const result = await signing.sign(claims);
-                  state.signingMs += performance.now() - started;
-                  return result;
+                  return await signing.sign(claims);
                 },
               },
             },
@@ -349,7 +289,7 @@ export async function fixture(
     if (custom) app.route("/sso", custom.router);
     if (stopped) throw new Error("OIDC fixture stopped during initialization");
     const server = withTokens ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch }) : undefined;
-    if (server) resources.push(() => server.stop(true));
+    if (server) resources.registerCleanup(() => server.stop(true));
     const challenge = createHash("sha256").update("v".repeat(43)).digest("base64url");
     const parameters = (extra: Record<string, string> = {}) =>
       new URLSearchParams({
@@ -437,6 +377,6 @@ export async function fixture(
       },
     };
   } catch (failure) {
-    return await cleanupAfterFixtureFailure(failure, close);
+    return await resources.cleanupAfterFailure(failure);
   }
 }

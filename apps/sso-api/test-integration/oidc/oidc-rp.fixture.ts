@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -8,30 +10,24 @@ import {
   type SubjectAccessOperation,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { parseDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { eq } from "drizzle-orm";
-import Redis from "ioredis";
 import { createSsoApiApp } from "../../src/app";
 import { parseSsoApiEnv } from "../../src/env";
 import { createEntryEnvironment } from "../support/api-env.fixture";
-import { closeApiRedisConnection, ownApiTestExecutor } from "../support/fixture-lifecycle";
-import { createApiPostgresTestHarness } from "../support/postgres-test-harness";
+import { apiRedis } from "../support/fixture-lifecycle";
 import { createTestUserSession } from "../support/test-user-session.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
-import { cleanupAfterFixtureFailure, closeFixtureResources } from "./oidc.fixture";
 
 export async function createOidcRpFixture(redirectUri: string) {
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
-  parseDedicatedRedisTestUrl({ name: "IAM_TEST_REDIS_URL", value: redisUrl });
-  const cleanups: (() => unknown | Promise<unknown>)[] = [];
-  const registerCleanup = (cleanup: () => unknown | Promise<unknown>) => cleanups.push(cleanup);
-  const close = ownApiTestExecutor(() => closeFixtureResources(cleanups.toReversed()));
+  const redisUrl = apiRedis.url;
+  const resources = createTestResourceCleanupStack();
   try {
-    const pg = await createApiPostgresTestHarness(registerCleanup);
-    const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
-    registerCleanup(() => closeApiRedisConnection(redis));
+    const pg = await createDrizzlePostgresTestHarness();
+    resources.registerCleanup(pg.close);
+    const redisScope = await apiRedis.openScope("oidc-rp", ["session"]);
+    resources.registerCleanup(redisScope.close);
+    const redis = redisScope.clients.session;
     const namespace = `oidc-rp:${randomUUID()}`;
     const secret = "rp-synthetic-secret-for-local-testing";
     const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
@@ -83,6 +79,8 @@ export async function createOidcRpFixture(redirectUri: string) {
     }
 
     let runtime: Awaited<ReturnType<typeof createSsoApiApp>> | undefined;
+    // Register the runtime before the listeners even though startup needs their origins.
+    resources.registerCleanup(() => runtime?.close());
     function listen(network: "internal" | "external") {
       const server = Bun.serve({
         hostname: "127.0.0.1",
@@ -106,9 +104,9 @@ export async function createOidcRpFixture(redirectUri: string) {
       return server;
     }
     const internal = listen("internal");
-    registerCleanup(() => internal.stop(true));
+    resources.registerCleanup(() => internal.stop(true));
     const external = listen("external");
-    registerCleanup(() => external.stop(true));
+    resources.registerCleanup(() => external.stop(true));
     const origins = { internal: internal.url.origin, external: external.url.origin };
     const env = parseSsoApiEnv(
       createEntryEnvironment(
@@ -126,8 +124,7 @@ export async function createOidcRpFixture(redirectUri: string) {
       ),
     );
     runtime = await createSsoApiApp({ env });
-    const closeRuntime = runtime.close;
-    cleanups.splice(cleanups.length - 2, 0, closeRuntime);
+    apiRedis.registerStopExecutor(resources.close);
     return {
       origins,
       async createIdentity(publicClientAdmissionFilter?: Record<string, unknown>) {
@@ -142,6 +139,6 @@ export async function createOidcRpFixture(redirectUri: string) {
       },
     };
   } catch (error) {
-    return await cleanupAfterFixtureFailure(error, close);
+    return await resources.cleanupAfterFailure(error);
   }
 }

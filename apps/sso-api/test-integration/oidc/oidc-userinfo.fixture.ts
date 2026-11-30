@@ -1,15 +1,15 @@
 import { expect } from "bun:test";
-import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import type { OidcScope } from "@iam/contracts";
 import { ClientSsoProtocol } from "@iam/contracts";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
-import { cleanupAfterFixtureFailure, fixture } from "./oidc.fixture";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
+import { fixture, type OidcFixtureOptions } from "./oidc.fixture";
 
-export async function userInfoFixture(subjectFacts?: {
-  read: (subject: string) => Promise<SubjectFactsSnapshot | null>;
-}) {
-  const f = await fixture(undefined, true, undefined, 45, subjectFacts);
+export async function userInfoFixture({ subjectFacts }: Pick<OidcFixtureOptions, "subjectFacts"> = {}) {
+  const resources = createTestResourceCleanupStack();
   try {
+    const f = await fixture({ withTokens: true, subjectFacts });
+    resources.registerCleanup(f.close);
     await f.login();
     async function issue(scope = "openid", client = f.clientId) {
       const response = await f.authorize({ scope, client_id: client });
@@ -57,6 +57,6 @@ export async function userInfoFixture(subjectFacts?: {
     }
     return { ...f, issue, scopes, me };
   } catch (failure) {
-    return await cleanupAfterFixtureFailure(failure, f.close);
+    return await resources.cleanupAfterFailure(failure);
   }
 }

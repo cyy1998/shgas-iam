@@ -464,7 +464,7 @@ test("OIDC candidate responds on real loopback HTTP using the formal factory and
 });
 
 test("OIDC Redis TTL expires Code and continuation while positive max_age rejects an older root", async () => {
-  const f = await fixture({ code: 1, continuation: 1 });
+  const f = await fixture({ ttl: { code: 1, continuation: 1 } });
   try {
     const initial = await f.authorize();
     const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
@@ -559,9 +559,7 @@ test.each([
   [true, "external", { decision: "login" }],
   [false, "internal", { decision: "login" }],
 ] as const)("OIDC QR flag %s at %s entry follows the protocol setting", async (enableQr, entry, decision) => {
-  const f = await fixture(undefined, false, undefined, undefined, undefined, true, undefined, true, false, {
-    wechatQr: enableQr,
-  });
+  const f = await fixture({ authorization: { wechatQr: enableQr } });
   try {
     f.setEntry(entry);
     const first = await f.authorize();

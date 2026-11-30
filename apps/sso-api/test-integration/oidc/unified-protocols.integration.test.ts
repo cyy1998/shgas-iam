@@ -13,7 +13,7 @@ import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { fixture } from "./oidc.fixture";
 
 test("joint HTTP original relationship rejects both protocols after a late Token race and missing-index root termination", async () => {
-  const f = await fixture({ code: 30, continuation: 60 }, true, undefined, 45, undefined, true, undefined, true, true);
+  const f = await fixture({ withTokens: true, joint: true });
   let release: (() => void) | undefined;
   let winner: Promise<Response> | undefined;
   try {
