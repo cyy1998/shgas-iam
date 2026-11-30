@@ -29,9 +29,7 @@
   },
   "iamTest": {
     "integration": {
-      "bun": {
-        "redis": true
-      }
+      "redis": true
     }
   }
 }

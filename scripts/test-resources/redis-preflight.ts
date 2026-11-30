@@ -1,6 +1,9 @@
 import Redis from "ioredis";
 
-export function formatRedisSlotUrl(rawUrl, slot) {
+// The root Compose Redis enables 32 logical databases. Slot 0 is reserved.
+export const integrationRedisSlotLimit = 31;
+
+export function formatRedisSlotUrl(rawUrl: string, slot: number): string {
   const url = URL.parse(rawUrl);
   if (url?.protocol !== "redis:" || !url.hostname || /[?#]/u.test(rawUrl) || !/^\/?\d*$/u.test(url.pathname))
     throw new Error("IAM_TEST_REDIS_URL must be a redis:// URL with an optional database number");
@@ -8,7 +11,7 @@ export function formatRedisSlotUrl(rawUrl, slot) {
   return url.href;
 }
 
-export async function verifyRedisDatabaseSlotSupport(rawUrl) {
+export async function verifyRedisDatabaseSlotSupport(rawUrl: string): Promise<void> {
   const redis = new Redis(formatRedisSlotUrl(rawUrl, 0), {
     lazyConnect: true,
     connectTimeout: 2000,
@@ -18,7 +21,7 @@ export async function verifyRedisDatabaseSlotSupport(rawUrl) {
   try {
     await redis.connect();
     await redis.ping();
-    await redis.select(31);
+    await redis.select(integrationRedisSlotLimit);
   } finally {
     redis.disconnect();
   }

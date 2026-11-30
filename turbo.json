@@ -23,7 +23,8 @@
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/packages/runtime/package.json",
-        "$TURBO_ROOT$/packages/runtime/src/**"
+        "$TURBO_ROOT$/packages/runtime/src/**",
+        "$TURBO_ROOT$/packages/test-support/src/dedicated-postgres-test-url.*"
       ]
     },
     "test:coverage": {

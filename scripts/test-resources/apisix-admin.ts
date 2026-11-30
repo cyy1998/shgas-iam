@@ -11,14 +11,22 @@ export const apisixResourceEndpoints = [
   "consumers",
   "ssls",
   "routes",
-];
+] as const;
 
-const isEmptyList = (list) =>
-  Array.isArray(list) ? !list.length : Boolean(list) && typeof list === "object" && !Object.keys(list).length;
-const reqSignal = (signal, ms) =>
+export type ApisixAdminEndpoint = { adminUrl: string; adminKey: string };
+export type ApisixAdminBaselineOptions = {
+  signal?: AbortSignal;
+  requestTimeoutMs?: number;
+  fetch?: typeof globalThis.fetch;
+};
+export type ApisixAdminReadinessOptions = ApisixAdminBaselineOptions & { timeoutMs?: number; pollIntervalMs?: number };
+
+const isEmptyList = (list: unknown) =>
+  Array.isArray(list) ? !list.length : list !== null && typeof list === "object" && !Object.keys(list).length;
+const reqSignal = (signal: AbortSignal | undefined, ms: number) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 
-export function parseApisixAdminConfig(environment = process.env) {
+export function parseApisixAdminConfig(environment = process.env): ApisixAdminEndpoint {
   const [rawUrl, adminKey] = [environment[testApisixAdminUrlEnv]?.trim(), environment[testApisixAdminKeyEnv]?.trim()];
   if (!rawUrl || !adminKey) {
     throw new Error(
@@ -43,7 +51,11 @@ export function parseApisixAdminConfig(environment = process.env) {
 
 class ApisixAdminAuthError extends Error {}
 
-export async function waitForApisixAdmin(adminUrl, adminKey, options = {}) {
+export async function waitForApisixAdmin(
+  adminUrl: string,
+  adminKey: string,
+  options: ApisixAdminReadinessOptions = {},
+): Promise<void> {
   const {
     signal,
     timeoutMs = 15_000,
@@ -53,7 +65,7 @@ export async function waitForApisixAdmin(adminUrl, adminKey, options = {}) {
   } = options;
   const baseUrl = adminUrl.replace(/\/+$/u, "");
   const deadline = performance.now() + timeoutMs;
-  let failure;
+  let failure: unknown;
   while (performance.now() < deadline) {
     signal?.throwIfAborted();
     try {
@@ -78,7 +90,11 @@ export async function waitForApisixAdmin(adminUrl, adminKey, options = {}) {
   throw new Error("APISIX Admin did not become ready", { cause: failure });
 }
 
-export async function assertApisixAdminEmpty(adminUrl, adminKey, options = {}) {
+export async function assertApisixAdminEmpty(
+  adminUrl: string,
+  adminKey: string,
+  options: ApisixAdminBaselineOptions = {},
+): Promise<void> {
   const { signal, requestTimeoutMs = 5000, fetch: fetchImpl = globalThis.fetch } = options;
   const baseUrl = adminUrl.replace(/\/+$/u, "");
   for (const endpoint of apisixResourceEndpoints) {
@@ -89,9 +105,11 @@ export async function assertApisixAdminEmpty(adminUrl, adminKey, options = {}) {
     });
     if (!res.ok)
       throw new Error(`APISIX Admin baseline check failed for ${endpoint}: HTTP ${res.status} ${await res.text()}`);
-    const body = await res.json();
-    if (!body || typeof body !== "object" || body.total !== 0 || !isEmptyList(body.list)) {
-      const count = typeof body?.total === "number" ? ` (total=${body.total})` : "";
+    const payload: unknown = await res.json();
+    const body = payload && typeof payload === "object" ? payload : {};
+    const total = "total" in body ? body.total : undefined;
+    if (total !== 0 || !("list" in body) || !isEmptyList(body.list)) {
+      const count = typeof total === "number" ? ` (total=${total})` : "";
       throw new Error(
         `APISIX Admin baseline is not empty for ${endpoint}${count}; refusing to use a non-empty or unknown-ownership APISIX endpoint`,
       );
@@ -99,7 +117,10 @@ export async function assertApisixAdminEmpty(adminUrl, adminKey, options = {}) {
   }
 }
 
-export async function verifyApisixAdminBaseline(endpoint, options = {}) {
+export async function verifyApisixAdminBaseline(
+  endpoint: ApisixAdminEndpoint,
+  options: ApisixAdminReadinessOptions = {},
+): Promise<void> {
   await waitForApisixAdmin(endpoint.adminUrl, endpoint.adminKey, options);
   await assertApisixAdminEmpty(endpoint.adminUrl, endpoint.adminKey, options);
 }

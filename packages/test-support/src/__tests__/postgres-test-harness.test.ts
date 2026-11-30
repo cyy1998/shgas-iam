@@ -4,7 +4,7 @@ import {
   requireDedicatedPostgresTestUrl,
   TEST_POSTGRES_URL_ENV,
 } from "@iam/test-support/postgres-test-harness";
-import { preparePostgresTemplate } from "../../../../scripts/test-resources/postgres-template.mjs";
+import { preparePostgresTemplate } from "../../../../scripts/test-resources/postgres-template.ts";
 
 const name = TEST_POSTGRES_URL_ENV;
 

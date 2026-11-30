@@ -13,16 +13,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": [
-    "./architecture-guard.ts",
-    "./check-docs-index.ts",
-    "./check-env-names.ts",
-    "./owned-command.ts",
-    "./pnpm-command.ts",
-    "./require-linux.ts",
-    "./verify.ts",
-    "./verify-docs.ts",
-    "./workspace-graph.ts",
-    "./test-resources/*.d.mts"
-  ]
+  "include": ["./**/*.ts"]
 }

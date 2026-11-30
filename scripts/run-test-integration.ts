@@ -6,21 +6,26 @@ import { join } from "node:path";
 import process from "node:process";
 import { formatResourceFailure, runOwnedCommand } from "./owned-command.ts";
 import {
+  type ApisixAdminEndpoint,
   parseApisixAdminConfig,
   testApisixAdminKeyEnv,
   testApisixAdminUrlEnv,
   verifyApisixAdminBaseline,
-} from "./test-resources/apisix-admin.mjs";
+} from "./test-resources/apisix-admin.ts";
 import {
-  integrationRedisSlotLimit,
+  type IntegrationTask,
   parseIntegrationArguments,
   parseIntegrationConcurrency,
   selectIntegrationTasks,
   testPostgresUrlEnv,
   testRedisUrlEnv,
-} from "./test-resources/integration-selection.mjs";
-import { preparePostgresTemplate } from "./test-resources/postgres-template.mjs";
-import { formatRedisSlotUrl, verifyRedisDatabaseSlotSupport } from "./test-resources/redis-preflight.mjs";
+} from "./test-resources/integration-selection.ts";
+import { preparePostgresTemplate } from "./test-resources/postgres-template.ts";
+import {
+  formatRedisSlotUrl,
+  integrationRedisSlotLimit,
+  verifyRedisDatabaseSlotSupport,
+} from "./test-resources/redis-preflight.ts";
 
 const localEndpoints = {
   [testPostgresUrlEnv]: "postgresql://iam_test:iam_test@127.0.0.1:55432/iam_test",
@@ -32,22 +37,22 @@ const localEndpoints = {
 const defaultTestTimeoutMs = process.env.CI ? 15_000 : 10_000;
 
 const taskPriority = [
-  "@iam/auth-api:bun",
-  "@iam/sso-api:bun",
-  "@iam/integration-api:bun",
-  "@iam/admin-api:bun",
-  "@iam/ops:bun",
-  "@iam/documents:bun",
-  "@iam/worker:bun",
-  "@iam/gateway-apisix:bun",
-  "@iam/db:bun",
+  "@iam/auth-api",
+  "@iam/sso-api",
+  "@iam/integration-api",
+  "@iam/admin-api",
+  "@iam/ops",
+  "@iam/documents",
+  "@iam/worker",
+  "@iam/gateway-apisix",
+  "@iam/db",
 ];
-const priority = (task) => {
-  const rank = taskPriority.indexOf(`${task.name}:${task.executor}`);
+const priority = (task: IntegrationTask) => {
+  const rank = taskPriority.indexOf(task.name);
   return rank === -1 ? taskPriority.length : rank;
 };
 
-async function preflight(service, variables, check) {
+async function preflight<T>(service: string, variables: string, check: () => Promise<T>): Promise<T> {
   try {
     return await check();
   } catch (error) {
@@ -58,10 +63,15 @@ async function preflight(service, variables, check) {
   }
 }
 
-async function prepareTaskEnvironments(root, logDirectory, tasks, signal) {
+async function prepareTaskEnvironments(
+  root: string,
+  logDirectory: string,
+  tasks: IntegrationTask[],
+  signal: AbortSignal,
+): Promise<Map<IntegrationTask, NodeJS.ProcessEnv>> {
   const endpoints = { ...localEndpoints };
   const environment = { ...process.env };
-  for (const name of Object.keys(localEndpoints)) {
+  for (const name of Object.keys(localEndpoints) as (keyof typeof localEndpoints)[]) {
     endpoints[name] = environment[name]?.trim() ?? localEndpoints[name];
     delete environment[name];
   }
@@ -69,8 +79,8 @@ async function prepareTaskEnvironments(root, logDirectory, tasks, signal) {
 
   const postgresUrl = endpoints[testPostgresUrlEnv];
   const redisUrl = endpoints[testRedisUrlEnv];
-  let templateName;
-  let apisix;
+  let templateName: string | undefined;
+  let apisix: ApisixAdminEndpoint | undefined;
   if (tasks.some(({ resources }) => resources.postgres)) {
     templateName = await preflight("PostgreSQL", testPostgresUrlEnv, () =>
       preparePostgresTemplate({
@@ -105,31 +115,49 @@ async function prepareTaskEnvironments(root, logDirectory, tasks, signal) {
           IAM_TEST_POSTGRES_TEMPLATE: templateName,
         }),
         ...(task.resources.redis && { [testRedisUrlEnv]: formatRedisSlotUrl(redisUrl, ++redisSlot) }),
-        ...(task.requiresApisix && {
-          [testApisixAdminUrlEnv]: apisix.adminUrl,
-          [testApisixAdminKeyEnv]: apisix.adminKey,
-        }),
+        ...(task.requiresApisix &&
+          apisix && {
+            [testApisixAdminUrlEnv]: apisix.adminUrl,
+            [testApisixAdminKeyEnv]: apisix.adminKey,
+          }),
       },
     ]),
   );
 }
 
-async function executeTasks({ root, logDirectory, tasks, taskEnvironments, options, controller }) {
-  const outcomes = new Map();
+type TaskExecution = {
+  root: string;
+  logDirectory: string;
+  tasks: IntegrationTask[];
+  taskEnvironments: Map<IntegrationTask, NodeJS.ProcessEnv>;
+  options: { concurrency: number; timeoutMs: number; cleanupTimeoutMs: number };
+  controller: AbortController;
+};
+
+type TaskOutcome = {
+  status: "passed" | "failed" | "canceled";
+  durationMs: number;
+  logPath: string;
+  exitCode?: number;
+  failure?: unknown;
+};
+
+async function executeTasks({ root, logDirectory, tasks, taskEnvironments, options, controller }: TaskExecution) {
+  const outcomes = new Map<IntegrationTask, TaskOutcome>();
   const canceledAfterFailure = new Error("Integration canceled after a task failed");
   const cancelRemaining = () => controller.abort(canceledAfterFailure);
   let next = 0;
 
   async function work() {
-    while (!controller.signal.aborted && next < tasks.length) {
+    while (!controller.signal.aborted) {
       const task = tasks[next++];
-      const key = `${task.name}:${task.executor}`;
+      if (!task) return;
       const packageName = encodeURIComponent(task.name.replace(/^@iam\//u, ""));
-      const logPath = join(logDirectory, `${packageName}-${task.executor}.log`);
+      const logPath = join(logDirectory, `${packageName}.log`);
       const start = performance.now();
-      let status = "passed";
-      let exitCode;
-      let failure;
+      let status: TaskOutcome["status"] = "passed";
+      let exitCode: number | undefined;
+      let failure: unknown;
       try {
         const cwd = join(root, task.directory);
         const result = await runOwnedCommand({
@@ -162,7 +190,7 @@ async function executeTasks({ root, logDirectory, tasks, taskEnvironments, optio
         }
         cancelRemaining();
       }
-      outcomes.set(key, { status, durationMs: Math.round(performance.now() - start), logPath, exitCode, failure });
+      outcomes.set(task, { status, durationMs: Math.round(performance.now() - start), logPath, exitCode, failure });
     }
   }
 
@@ -170,15 +198,14 @@ async function executeTasks({ root, logDirectory, tasks, taskEnvironments, optio
   console.log(`[integration] Scheduling ${tasks.length} tasks with concurrency ${concurrency}`);
   await Promise.all(Array.from({ length: concurrency }, work));
 
-  const failures = [];
+  const failures: unknown[] = [];
   for (const task of tasks) {
-    const key = `${task.name}:${task.executor}`;
-    const outcome = outcomes.get(key);
+    const outcome = outcomes.get(task);
     if (!outcome) continue;
     const { status, durationMs, logPath, exitCode, failure } = outcome;
-    console.log(`[integration] ${key} ${status} in ${durationMs} ms; log ${logPath}`);
+    console.log(`[integration] ${task.name} ${status} in ${durationMs} ms; log ${logPath}`);
     if (status === "failed") {
-      failures.push(new Error(`${key} failed; see ${logPath}`, { cause: failure }));
+      failures.push(new Error(`${task.name} failed; see ${logPath}`, { cause: failure }));
       if (exitCode) process.exitCode ||= exitCode;
     }
   }
@@ -194,14 +221,19 @@ const onTerminate = () => controller.abort(new Error("Integration interrupted by
 process.on("SIGINT", onInterrupt);
 process.on("SIGTERM", onTerminate);
 const started = performance.now();
-let timer;
-const failures = [];
+let timer: NodeJS.Timeout | undefined;
+const failures: unknown[] = [];
 try {
-  const options = parseIntegrationArguments(process.argv.slice(2));
-  options.concurrency ??= parseIntegrationConcurrency(
-    process.env.IAM_TEST_INTEGRATION_CONCURRENCY ?? "3",
-    "IAM_TEST_INTEGRATION_CONCURRENCY",
-  );
+  const parsed = parseIntegrationArguments(process.argv.slice(2));
+  const options = {
+    ...parsed,
+    concurrency:
+      parsed.concurrency ??
+      parseIntegrationConcurrency(
+        process.env.IAM_TEST_INTEGRATION_CONCURRENCY ?? "3",
+        "IAM_TEST_INTEGRATION_CONCURRENCY",
+      ),
+  };
   const root = process.cwd();
   const tasks = selectIntegrationTasks(root, options).sort((left, right) => priority(left) - priority(right));
   if (tasks.filter((task) => task.resources.redis).length > integrationRedisSlotLimit) {
