@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
 import Redis from "ioredis";
 
-export { requireDedicatedPostgresTestUrl, TEST_POSTGRES_URL_ENV } from "./dedicated-postgres-test-url";
-
 export const TEST_REDIS_URL_ENV = "IAM_TEST_REDIS_URL";
 
 export interface OwnedTestResourceLifecycle {
@@ -45,17 +43,6 @@ async function collectCleanupFailures(cleanups: readonly Cleanup[]) {
     }
   }
   return failures;
-}
-
-/** 仅用于本例独占的 DB；调用方登记全部执行者，控制连接在 reset 后另行关闭。 */
-export async function resetExclusiveRedisTestDatabase(input: {
-  readonly redis: Pick<Redis, "flushdb">;
-  readonly stopExecutors: readonly Cleanup[];
-}): Promise<void> {
-  const failures = await collectCleanupFailures(input.stopExecutors);
-  if (failures.length > 0)
-    throw new AggregateError(failures, "Exclusive Redis executors failed to stop; database was not reset");
-  await input.redis.flushdb();
 }
 
 export function requireExternalTestUrl(input: {
@@ -137,59 +124,45 @@ export function requireDedicatedRedisTestUrl({
   return value;
 }
 
+/** 仅用于测试独占的 Redis DB，调用方负责登记全部执行者。 */
 export async function resetRedisTestDatabase(
   stopExecutors: readonly Cleanup[],
   resolveUrl: () => string = requireDedicatedRedisTestUrl,
 ) {
-  await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    await resetExclusiveRedisTestDatabase({
-      stopExecutors,
-      redis: {
-        async flushdb() {
-          const control = createRedisClient(resolveUrl());
-          registerCleanup(() => closeRedisTestClient(control));
-          await connectRedis(control);
-          return await control.flushdb();
-        },
-      },
-    });
-  });
-}
+  const failures = await collectCleanupFailures(stopExecutors);
+  if (failures.length > 0)
+    throw new AggregateError(failures, "Exclusive Redis executors failed to stop; database was not reset");
 
-export function createOwnedRedisTestLifecycle(resolveUrl: () => string = requireDedicatedRedisTestUrl) {
-  const stops: Array<() => Promise<void>> = [];
-  return {
-    registerStopExecutor(stop: Cleanup) {
-      let closing: Promise<void> | undefined;
-      const close = () =>
-        (closing ??= Promise.resolve().then(async () => {
-          await stop();
-        }));
-      stops.push(close);
-      return close;
-    },
-    async reset(onlyIfUsed = false) {
-      if (onlyIfUsed && !stops.length) return;
-      await resetRedisTestDatabase(stops, resolveUrl);
-      stops.length = 0;
-    },
-    async close() {
-      await runWithOwnedTestResources(async ({ registerCleanup }) => {
-        for (const stop of stops) registerCleanup(stop);
-      });
-      stops.length = 0;
-    },
-  };
+  await runWithOwnedTestResources(async ({ registerCleanup }) => {
+    const control = createRedisClient(resolveUrl());
+    registerCleanup(() => closeRedisTestClient(control));
+    await connectRedis(control);
+    await control.flushdb();
+  });
 }
 
 export function createExclusiveRedisTestHarness(input: Parameters<typeof requireDedicatedRedisTestUrl>[0] = {}) {
   const url = requireDedicatedRedisTestUrl(input);
-  const lifecycle = createOwnedRedisTestLifecycle(() => url);
+  const stops: Array<() => Promise<void>> = [];
+  function registerStopExecutor(stop: Cleanup) {
+    let closing: Promise<void> | undefined;
+    const close = () =>
+      (closing ??= Promise.resolve().then(async () => {
+        await stop();
+      }));
+    stops.push(close);
+    return close;
+  }
+
   async function openScope<Role extends string>(label: string, roles: readonly Role[]) {
     const entries = roles.map((role) => [role, createRedisClient(url)] as const);
     const clients = Object.fromEntries(entries) as Record<Role, Redis>;
     const scopeClients = entries.map(([, client]) => client);
-    const close = lifecycle.registerStopExecutor(createRedisTestScopeCloser({ clients: scopeClients }));
+    const close = registerStopExecutor(() =>
+      runWithOwnedTestResources(async ({ registerCleanup }) => {
+        for (const client of scopeClients) registerCleanup(() => closeRedisTestClient(client));
+      }),
+    );
     const results = await Promise.allSettled(scopeClients.map(connectRedis));
     const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
     if (failures.length > 0) {
@@ -210,23 +183,22 @@ export function createExclusiveRedisTestHarness(input: Parameters<typeof require
   }
 
   return {
-    ...lifecycle,
     url,
     openScope,
+    registerStopExecutor,
     registerClient(client: Redis) {
-      return lifecycle.registerStopExecutor(() => closeRedisTestClient(client));
+      return registerStopExecutor(() => closeRedisTestClient(client));
     },
-    async openPair() {
-      const { clients, close } = await openScope("redis", ["first", "second"]);
-      return { ...clients, close };
+    async reset(onlyIfUsed = false) {
+      if (onlyIfUsed && !stops.length) return;
+      await resetRedisTestDatabase(stops, () => url);
+      stops.length = 0;
     },
-    async reset(stopsOrOnlyIfUsed: readonly Cleanup[] | boolean = false) {
-      if (typeof stopsOrOnlyIfUsed === "boolean") {
-        await lifecycle.reset(stopsOrOnlyIfUsed);
-      } else {
-        for (const stop of stopsOrOnlyIfUsed) lifecycle.registerStopExecutor(stop);
-        await lifecycle.reset();
-      }
+    async close() {
+      await runWithOwnedTestResources(async ({ registerCleanup }) => {
+        for (const stop of stops) registerCleanup(stop);
+      });
+      stops.length = 0;
     },
   };
 }
@@ -239,16 +211,6 @@ export async function seedRedisTestSentinels(writer: Redis, prefixes: readonly s
     keys.push(key);
   }
   return keys;
-}
-
-export function createRedisTestScopeCloser(input: { clients: readonly Redis[] }) {
-  let closePromise: Promise<void> | undefined;
-  return function close() {
-    closePromise ??= runWithOwnedTestResources(async ({ registerCleanup }) => {
-      for (const client of input.clients) registerCleanup(() => closeRedisTestClient(client));
-    });
-    return closePromise;
-  };
 }
 
 function createRedisClient(redisUrl: string) {

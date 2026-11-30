@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  createDrizzlePostgresTestHarness,
+  createPostgresTestHarness,
   requireDedicatedPostgresTestTemplate,
   requireDedicatedPostgresTestUrl,
   TEST_POSTGRES_URL_ENV,
@@ -150,39 +150,18 @@ test("rejects a template name matching the decoded base database name", () => {
   ).toThrow("IAM_TEST_POSTGRES_TEMPLATE must not identify the same database as IAM_TEST_POSTGRES_URL");
 });
 
-test("createDrizzlePostgresTestHarness validates IAM_TEST_POSTGRES_URL before opening connections", async () => {
+test("createPostgresTestHarness validates IAM_TEST_POSTGRES_URL before opening connections", async () => {
   let failure: unknown;
   try {
-    await createDrizzlePostgresTestHarness({
+    await createPostgresTestHarness({
       environment: {
         IAM_TEST_POSTGRES_URL: "postgres://iam_test:iam_test@127.0.0.1:1/iam_prod",
         IAM_TEST_POSTGRES_TEMPLATE: "iam_test_template",
       },
-      createDb: () => ({}),
     });
   } catch (error) {
     failure = error;
   }
   expect(failure).toBeInstanceOf(Error);
   expect((failure as Error).message).toContain("must name a database containing a test marker");
-});
-
-test("createDrizzlePostgresTestHarness stops before creating a clone when trackStop fires synchronously", async () => {
-  let failure: unknown;
-  try {
-    await createDrizzlePostgresTestHarness({
-      environment: {
-        IAM_TEST_POSTGRES_URL: "postgres://iam_test:iam_test@127.0.0.1:1/iam_test",
-        IAM_TEST_POSTGRES_TEMPLATE: "iam_test_template",
-      },
-      createDb: () => ({}),
-      trackStop(close) {
-        void close();
-      },
-    });
-  } catch (error) {
-    failure = error;
-  }
-  expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain("stopped during initialization");
 });
