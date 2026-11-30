@@ -37,7 +37,7 @@ pnpm sandcastle
 
 - **GitHub**：任务图读取、标签更新、暂停评论与 PR 交付均在宿主完成，上下文经 `promptArgs` 注入沙箱；设计分支 `linkedBranches` 关联见[设计与执行交接](../docs/agents/sandcastle-afk.md#设计与执行交接)。
 - **Codex**：显式配置 `captureSessions: false`。默认使用 ChatGPT 文件凭据（`CODEX_AUTH=chatgpt`，需先在宿主 `codex login`，默认读取 `${CODEX_HOME:-$HOME/.codex}/auth.json`，可由 `CODEX_HOME` / `CODEX_AUTH_FILE` 覆盖）。每次沙箱启动单向只读复制到临时目录并挂载，退出即删（token 过期时在宿主重新登录即可）。API 计费使用 `CODEX_AUTH=api-key` 与 `CODEX_API_KEY`。
-- **沙箱运行时**：可写阶段使用原生 `docker()`，在 `onSandboxReady` 执行[启动脚本](start-test-infra.sh)，于 `/tmp/iam-test-infra` 启动非 root 测试服务并注入专用 loopback 端点。容器隔离与只读评审挂载边界见[分支、工作区与安全边界](../docs/agents/sandcastle-afk.md#分支工作区与安全边界)。
+- **沙箱运行时**：可写阶段使用原生 `docker()`，在 `onSandboxReady` 执行[启动脚本](start-test-infra.sh)，于 `/tmp/iam-test-infra` 启动非 root 测试服务并注入专用 loopback 端点。容器隔离与只读评审挂载边界见[授权、安全边界与验证](../docs/agents/sandcastle-afk.md#授权安全边界与验证)与 [ADR-0059](../docs/adr/0059-adopt-native-sandcastle-afk-orchestration.md)。
 - **依赖、缓存与提交 Hook**：
   - **pnpm store**：默认复用宿主 `${XDG_DATA_HOME:-$HOME/.local/share}/pnpm/store`（可用 `SANDCASTLE_PNPM_STORE_DIR` 覆盖），挂载至 `/home/agent/.pnpm-store`；可写沙箱在 `onSandboxReady` 依次执行 `HUSKY=0 pnpm install --frozen-lockfile --prefer-offline --store-dir /home/agent/.pnpm-store` 与 `bash .sandcastle/start-test-infra.sh`。
   - **Turbo 缓存**：`.sandcastle/cache/turbo` 挂载至 `/home/agent/.turbo-cache`（设 `TURBO_CACHE_DIR`）跨次复用缓存。
@@ -46,7 +46,7 @@ pnpm sandcastle
 ### 暂停处理与恢复
 
 - **单实例互斥**：`flock -n .sandcastle/runner.lock` 由内核在进程退出或被强杀后自动释放；遇锁占用时先核实正在运行的进程，勿手动删除锁文件。
-- **暂停恢复与软停止**：解除阻塞并移除 Spec 的 `needs-attention` 后重跑 `pnpm sandcastle` 即可续接；提前软停止正在推进的 Spec，直接移除 `ready-for-agent` 或添加 `needs-attention`。收尾与恢复见[Spec 交付与清理](../docs/agents/sandcastle-afk.md#spec-交付与清理)。
+- **暂停恢复与软停止**：解除阻塞并移除 Spec 的 `needs-attention` 后重跑 `pnpm sandcastle` 即可续接；提前软停止正在推进的 Spec，直接移除 `ready-for-agent` 或添加 `needs-attention`。交接与回流见[设计与执行交接](../docs/agents/sandcastle-afk.md#设计与执行交接)，交付流程见 [ADR-0059](../docs/adr/0059-adopt-native-sandcastle-afk-orchestration.md)。
 - **日志与强杀后清理**：测试进程与 `/tmp/iam-test-infra` 随沙箱容器回收。启动失败时查看该目录下的服务日志。模型日志位于 `.sandcastle/logs/`，测试任务日志位于各工作树的 `test-results/integration/`。若宿主进程被强杀导致沙箱容器滞留，确认容器归属后清理该容器并核对 `.sandcastle/worktrees/`。
 
 [资源归属与清理](../docs/engineering/testing.md#专用资源与隔离)

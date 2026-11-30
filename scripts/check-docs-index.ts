@@ -3,17 +3,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import GithubSlugger from "github-slugger";
 import MarkdownIt from "markdown-it";
 
-type DocStatus = "Current" | "Needs Review" | "Historical" | "Stale";
-
-type IndexedDoc = {
-  path: string;
-  type: string;
-  status: DocStatus;
-  lastVerified: string;
-  nextReview: string;
-  notes: string;
-};
-
 type Finding = {
   file: string;
   message: string;
@@ -27,16 +16,16 @@ type MarkdownDocument = {
 const repoRoot = join(import.meta.dirname, "..");
 const docsRoot = join(repoRoot, "docs");
 const indexPath = join(docsRoot, "index.md");
-const rootMarkdownFiles = ["README.md", "AGENTS.md", "GLOSSARY.md"];
+const rootMarkdownFiles = [
+  "README.md",
+  "AGENTS.md",
+  "GLOSSARY.md",
+  ".sandcastle/README.md",
+  "e2e/system/test-assets/README.md",
+];
 const workspaceRoots = ["apps", "packages"];
-const validStatuses = new Set<DocStatus>(["Current", "Needs Review", "Historical", "Stale"]);
-const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-const currentDate = new Date();
-const todayUtc = Date.UTC(currentDate.getUTCFullYear(), currentDate.getUTCMonth(), currentDate.getUTCDate());
 
 const findings: Finding[] = [];
-const warnings: Finding[] = [];
 const markdown = new MarkdownIt({ html: true });
 const markdownCache = new Map<string, MarkdownDocument>();
 
@@ -46,12 +35,7 @@ const docs = allDocsFiles.filter((file) => file !== "docs/index.md").sort();
 const linkCheckFiles = collectLinkCheckFiles(allDocsFiles);
 
 checkIndexCoverage(indexedDocs, docs);
-checkIndexFreshness(indexedDocs);
 const checkedFileCount = checkMarkdownLinks(linkCheckFiles);
-
-for (const warning of warnings) {
-  console.warn(`Docs index warning: ${warning.file} ${warning.message}`);
-}
 
 if (findings.length > 0) {
   console.error("Docs index guard failed:");
@@ -63,111 +47,79 @@ if (findings.length > 0) {
 
 console.log(`Docs index guard passed: ${docs.length} docs indexed, ${checkedFileCount} markdown files link-checked.`);
 
-function parseIndex(): Map<string, IndexedDoc> {
+function parseIndex(): Set<string> {
   if (!existsSync(indexPath)) {
     fail("docs/index.md", "missing docs index");
-    return new Map();
+    return new Set();
   }
 
-  const rows = new Map<string, IndexedDoc>();
+  const indexed = new Set<string>();
   const text = read("docs/index.md");
+  let inCatalog = false;
 
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    if (!trimmed.startsWith("| [")) continue;
-
-    const cells = trimmed
-      .slice(1, trimmed.endsWith("|") ? -1 : undefined)
-      .split("|")
-      .map((cell) => cell.trim());
-
-    if (cells.length < 6) {
-      fail("docs/index.md", `invalid index row: ${trimmed}`);
+    if (trimmed === "## 文档清单") {
+      inCatalog = true;
       continue;
     }
+    if (inCatalog && trimmed.startsWith("## ")) {
+      inCatalog = false;
+      continue;
+    }
+    if (!inCatalog) continue;
 
-    const [document = "", type = "", statusCell = "", lastVerified = "", nextReview = "", notes = ""] = cells;
+    let entryCell: string | null = null;
+    if (trimmed.startsWith("- [")) {
+      entryCell = trimmed.slice(2).trim();
+    } else if (trimmed.startsWith("| [")) {
+      const cells = trimmed
+        .slice(1, trimmed.endsWith("|") ? -1 : undefined)
+        .split("|")
+        .map((cell) => cell.trim());
+      entryCell = cells[0] ?? "";
+    }
+    if (entryCell === null) continue;
+
     const linkTarget = markdown
-      .parseInline(document, {})[0]
+      .parseInline(entryCell, {})[0]
       ?.children?.find((token) => token.type === "link_open")
       ?.attrGet("href");
+
     if (typeof linkTarget !== "string" || !linkTarget) {
-      fail("docs/index.md", `document cell must be a markdown link: ${cells[0]}`);
+      fail("docs/index.md", `index entry must start with a markdown link: ${trimmed}`);
       continue;
     }
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(linkTarget)) continue;
 
     const path = toRepoPath(resolveLinkPath("docs/index.md", linkTarget));
-    const status = statusCell as DocStatus;
-
-    if (!validStatuses.has(status)) {
-      fail("docs/index.md", `${path} has invalid status "${cells[2]}"`);
-      continue;
-    }
-
-    if (rows.has(path)) {
+    if (indexed.has(path)) {
       fail("docs/index.md", `${path} is indexed more than once`);
       continue;
     }
 
-    rows.set(path, {
-      path,
-      type,
-      status,
-      lastVerified,
-      nextReview,
-      notes,
-    });
+    indexed.add(path);
   }
 
-  if (rows.size === 0) {
-    fail("docs/index.md", "no document rows found");
+  if (indexed.size === 0) {
+    fail("docs/index.md", "no document entries found under ## 文档清单");
   }
 
-  return rows;
+  return indexed;
 }
 
-function checkIndexCoverage(rows: Map<string, IndexedDoc>, docs: string[]): void {
+function checkIndexCoverage(indexed: Set<string>, docs: string[]): void {
+  const docsSet = new Set(docs);
+
   for (const doc of docs) {
-    if (!rows.has(doc)) {
+    if (!indexed.has(doc)) {
       fail("docs/index.md", `${doc} is missing from the docs index`);
     }
   }
 
-  for (const doc of rows.keys()) {
-    if (!docs.includes(doc)) {
-      fail("docs/index.md", `${doc} is indexed but no file exists`);
-    }
-  }
-}
-
-function checkIndexFreshness(rows: Map<string, IndexedDoc>): void {
-  for (const doc of rows.values()) {
-    if (!doc.type) {
-      fail("docs/index.md", `${doc.path} is missing type`);
-    }
-
-    if (!isDate(doc.lastVerified)) {
-      fail("docs/index.md", `${doc.path} must use YYYY-MM-DD last verified date`);
-    }
-
-    if (doc.status === "Current") {
-      if (!isDate(doc.nextReview)) {
-        fail("docs/index.md", `${doc.path} must use YYYY-MM-DD next review date`);
-      } else if (dateToUtc(doc.nextReview) < todayUtc) {
-        warnings.push({ file: doc.path, message: "next review date is in the past; review the content" });
-      }
-    }
-
-    if (doc.status === "Needs Review") {
-      warnings.push({ file: doc.path, message: "is marked Needs Review" });
-    }
-
-    if ((doc.status === "Historical" || doc.status === "Stale") && doc.nextReview !== "n/a") {
-      fail("docs/index.md", `${doc.path} should use n/a next review for ${doc.status}`);
-    }
-
-    if (doc.status === "Stale" && !doc.notes.trim()) {
-      fail("docs/index.md", `${doc.path} is Stale but has no explanation`);
+  for (const doc of indexed) {
+    if (!docsSet.has(doc)) {
+      fail("docs/index.md", `${doc} is indexed but no file exists under docs/`);
     }
   }
 }
@@ -301,15 +253,6 @@ function listMarkdownFiles(dir: string): string[] {
   }
 
   return result;
-}
-
-function isDate(value: string): boolean {
-  return datePattern.test(value) && !Number.isNaN(dateToUtc(value));
-}
-
-function dateToUtc(value: string): number {
-  const [year = NaN, month = NaN, day = NaN] = value.split("-").map(Number);
-  return Date.UTC(year, month - 1, day);
 }
 
 function toRepoPath(file: string): string {

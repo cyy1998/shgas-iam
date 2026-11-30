@@ -3,7 +3,6 @@
 用于当前版本的首次部署、常规更新和兼容版本回退。先确认目标环境，按[部署输入](#部署输入)核对镜像版本与各主机配置。
 旧 Profile/Organization Search 升级先按[统一 Document 硬切换](data-maintenance.md#统一-document-硬切换)，其他跨代来源见[独立迁移指引](README.md#一次性迁移与旧版本)。
 本地开发见[项目快速开始](../../README.md#快速开始)。网关、登录密钥、数据重建和日志栈按[专题入口](README.md)操作。
-手册状态与复核日期见[索引条目](../index.md#runbook-deployment)。
 
 ## 部署输入
 
@@ -176,7 +175,7 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --n
 
 ### 启用全局角色
 
-按[全局角色决策](../adr/0048-model-global-roles-without-client-ownership.md)协调升级。准备同一候选的 Admin、Admin API、
+按[角色模型与全局角色决策](../adr/0049-compose-roles-across-clients.md)协调升级。准备同一候选的 Admin、Admin API、
 三个公共后端（Auth API、SSO API、Integration API）、User Document Worker 及适用的 Ops 制品，并在停流前确认数据库备份可恢复。
 
 1. 关闭受影响入口和 User Document 消费，排空在途请求、发布任务及相关 Ops 操作。

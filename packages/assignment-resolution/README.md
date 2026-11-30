@@ -5,7 +5,7 @@
 `@iam/assignment-resolution/role-assignment` 负责正向解析有效角色，以及反向查找受变更影响的用户。常规查询由 composition 绑定当前连接，失效展开使用事务实例。
 正向解析校验任职、分配目标和角色的有效性，岗位与直属组织的完整性由 Document builder 校验；反向解析覆盖因角色、岗位或组织失效而受影响的用户。
 管理端直接维护角色分配（assignment），协议层读取已发布的 Facts。
-[公开接口](src/role-assignment/index.ts) · [ADR-0002](../../docs/adr/0002-centralize-role-assignment-resolution.md)
+[公开接口](src/role-assignment/index.ts) · [ADR-0049](../../docs/adr/0049-compose-roles-across-clients.md)
 
 ## 任职结束
 

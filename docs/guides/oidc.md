@@ -122,7 +122,7 @@ IAM 按请求的响应模式向已登记的回调返回 `access_denied`、`iss` 
 具备 UserInfo 调用资格的应用可通过 `iam:custom_attributes` 读取用户已发布的目录自定义属性，仅配置 `openid` 的应用也适用。
 获准披露任职时，直属 `organization` 和 `position` 各自在 `customAttributes` 提供属性值。键使用稳定的属性编码，单选值使用稳定的选项编码。
 未填写的键与空属性对象均省略。值变更和定义启停随目录文档发布生效，已有有效 Token 的后续 UserInfo 查询会读取已发布版本。
-[披露与发布时效](../adr/0054-disclose-directory-custom-attributes-to-all-eligible-clients.md)
+[披露与发布时效](../adr/0032-consume-published-subject-facts-for-authorization.md)
 
 UserInfo 的标准资料、任职和角色声明由 Client 当前 `allowedScopes` 决定。范围变化也适用于旧 Token，无论原请求 `scope` 或调用方传入的 `scope` 为何。
 ID Token 在签名时固定 `iss`、`aud`、`sub`、`iat`、`exp`、`auth_time`，以及可选的 `nonce` 和 `profile`、`phone` 对应的声明。签发 ID Token 时，`profile` 和 `phone` 对应的披露基于已发布的完整用户资料生成；

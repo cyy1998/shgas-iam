@@ -1,103 +1,52 @@
 # GitHub 议题跟踪
 
-本仓库新建的 spec、implementation ticket 和 wayfinding 记录统一存放在
-[`cyy1998/shgas-iam`](https://github.com/cyy1998/shgas-iam) 的 GitHub Issues 中。仓库统一使用 GitHub，默认远端
-remote 为 `origin`（若本地另行命名为 `github` 则按实际名称传递）；所有 `gh` 命令显式传入 `--repo cyy1998/shgas-iam`。
+本仓库新建的 spec、implementation ticket 与 wayfinding 记录存放在 [`cyy1998/shgas-iam`](https://github.com/cyy1998/shgas-iam) 的 GitHub Issues 中（默认远端 `origin`，若本地命名为 `github` 则按实际名传递）。所有 `gh` 命令必须显式传入 `--repo cyy1998/shgas-iam`，多行 Markdown 正文优先使用 `--body-file <path>` 避免 shell quoting 改写。
 
 ## T3 Code 工具与 Remote 约定
 
-- **Issue 创建与任务图维护** 涉及 GitHub 原生父子关系（`--parent`）、阻塞边（`--blocked-by` / `--add-blocked-by`）及依赖 REST API 的操作统一通过 `gh` CLI 执行。
-- **T3 线程绑定** 在 T3 Code 会话中接手或新建 issue 后（包括经 `gh` CLI 操作），补调 `link_issue` 将其关联到当前线程。
-- **PR 操作** 涉及 PR 读取、创建、评审、评论、合入或 CI 日志排查时，在 T3 Code 环境下优先使用 `pull_request_*`、`ci_logs`、
-  `ci_rerun` 等内置工具。
-- **Worktree Remote 基线** 调用 `t3_worktree_handoff` 或 `t3_thread_launch` 创建 worktree 时，默认使用远端基线
-  `baseRef: "origin/main"`（若本地 remote 名为 `github` 则传 `"github/main"`），或基于本地分支设 `startFromOrigin: false`。
+- **Issue 与任务图**：涉及 GitHub 原生父子关系（`--parent`）、阻塞边（`--blocked-by` / `--add-blocked-by`）及 REST API 的操作统一用 `gh` CLI。
+- **T3 线程绑定**：在 T3 Code 会话中接手或新建 issue 后（含经 `gh` CLI 操作），补调 `link_issue` 关联当前线程。
+- **PR 操作**：在 T3 Code 下优先使用 `pull_request_*`、`ci_logs`、`ci_rerun` 等内置工具。
+- **Worktree 基线**：`t3_worktree_handoff` / `t3_thread_launch` 默认传 `baseRef: "origin/main"`（或 `"github/main"`）；基于本地分支时设 `startFromOrigin: false`。
 
-## 常用操作
+## 标签约定
 
-- 创建 issue：`gh issue create --repo cyy1998/shgas-iam --title "..." --body "..."`。多行正文优先使用
-  `--body-file <path>`，避免 shell quoting 改写 Markdown。
-- 读取 issue：`gh issue view <number> --repo cyy1998/shgas-iam --comments`。需要结构化读取时同时请求
-  `number,title,body,state,labels,comments,assignees`。
-- 列出 issue：
-  `gh issue list --repo cyy1998/shgas-iam --state open --json number,title,body,labels,comments,assignees`，再按任务需要使用
-  `--label`、`--state` 或 `--jq` 过滤。
-- 评论：`gh issue comment <number> --repo cyy1998/shgas-iam --body "..."`。
-- 添加或移除标签：
-  `gh issue edit <number> --repo cyy1998/shgas-iam --add-label "..."` /
-  `gh issue edit <number> --repo cyy1998/shgas-iam --remove-label "..."`。
-- 认领：`gh issue edit <number> --repo cyy1998/shgas-iam --add-assignee '@me'`。
-- 关闭：`gh issue close <number> --repo cyy1998/shgas-iam --comment "..."`。
+Skills 使用 5 种 canonical triage roles；本仓库保持原标签字符串，不得因远端暂时缺少标签而静默改用其他名称：
 
-标签定义与使用约束见 [triage-labels.md](triage-labels.md)。
+| Label             | 适用对象      | 含义                                                                               |
+| ----------------- | ------------- | ---------------------------------------------------------------------------------- |
+| `needs-triage`    | Issue         | 待维护者评估                                                                       |
+| `needs-info`      | Issue         | 待提报者补充信息                                                                   |
+| `ready-for-agent` | Spec / Ticket | 已完整明确，可供 AFK Agent 执行                                                    |
+| `ready-for-human` | Issue         | 需人工实现                                                                         |
+| `wontfix`         | Issue         | 不予处理                                                                           |
+| `type:spec`       | Spec          | 完整需求（与 `type:ticket` 互斥）                                                  |
+| `type:ticket`     | Ticket        | 有父 Spec 的实施票（与 `type:spec` 互斥）                                          |
+| `agent:light`     | Ticket        | 设计期指定轻量实施档位，AFK 路由至 `implementer_light`（与 `agent:deep` 互斥）     |
+| `agent:deep`      | Ticket        | 设计期指定深度实施档位，AFK 路由至 `implementer_deep`；未打档位标签默认 `standard` |
+| `needs-attention` | Spec / Ticket | 标记需人工介入暂停的 Spec（亦用于软停止），或在 Ticket 上排除就绪派发              |
 
 ## Pull request 是否进入 triage
 
-**PRs as a request surface: no.** 如果以后要把外部 PR 当作 feature request，可把此标志改为 `yes`；`/triage` 会读取它。
-
-标志为 `yes` 时，PR 使用相同标签和状态，并改用 `gh pr` 对应操作：
-
-- 读取：`gh pr view <number> --repo cyy1998/shgas-iam --comments`，代码差异使用 `gh pr diff`。
-- 列出外部 PR：读取 `authorAssociation`，只保留 `CONTRIBUTOR`、`FIRST_TIME_CONTRIBUTOR` 或 `NONE`，排除
-  `OWNER`、`MEMBER` 和 `COLLABORATOR`。
-- 评论、标签和关闭：分别使用 `gh pr comment`、`gh pr edit` 和 `gh pr close`。
-
-GitHub Issues 与 PR 共用编号空间。遇到裸 `#42` 时，先运行
-`gh pr view 42 --repo cyy1998/shgas-iam`；若不是 PR，再运行
-`gh issue view 42 --repo cyy1998/shgas-iam --comments`。
+**PRs as a request surface: no.** GitHub Issues 与 PR 共用编号空间；遇到裸 `#42` 时先查 `gh pr view 42 --repo cyy1998/shgas-iam`，非 PR 再查 `gh issue view 42`。
 
 ## 当 skill 要求“publish to the issue tracker”
 
-创建 GitHub issue：
-
-- `/to-spec` 把 spec 发布为一个 issue，应用 `type:spec` 与 `ready-for-agent`；
-- `/to-tickets` 按 blockers-first 顺序为每张 implementation ticket 创建独立 issue，并用 GitHub 原生关系或正文中的
-  issue 引用表达来源与阻塞边；有父 Spec 的实施票按下文类型与关系规则发布；
-- `/wayfinder` 按下文的 map/child issue 结构发布决策记录。
-
-需要跨会话恢复时，GitHub issue 自身就是外置记忆：
-
-- spec issue 正文保存 feature 范围、设计和测试决策；跨会话恢复时记录目标分支、功能分支、起始基线及必要上下文链接；
-- ticket 正文保存独立切片、验收条件和 blockers；
-- assignee 表达认领，open/closed 表达是否完成，triage label 表达当前处理角色；
-- 评论只追加重要决策、验证摘要、评审结果和下一安全动作，并链接正式来源，不复制整份 spec 或 ticket。
-
-交付时保持关联 tickets 与父 Spec 为 open，在 PR 正文逐行附加 `Closes #<number>`，由 GitHub 在合并 PR 时自动关票。PR 创建与 `ready-for-agent` 标签移除时机见[完成与 PR 交付](workflow.md#完成与-pr-交付)与[Spec 交付与清理](sandcastle-afk.md#spec-交付与清理)。
-
-### Spec 任务图
-
-Spec 与 implementation ticket 使用[互斥类型标签](triage-labels.md#spec-与实施票类型)，AFK 实施档位与异常暂停使用[执行档位与暂停标签](triage-labels.md#afk-执行档位与暂停标签)。
-`/to-tickets` 为每张有父 Spec 的票应用 `type:ticket` 与 `ready-for-agent`（并在设计期按需打 `agent:light` 或 `agent:deep`，缺省为 standard，两者互斥），
-通过 GitHub 原生父子关系关联到父 Spec，通过原生 blocking 关系登记前置条件。
-机器调度仅以原生父子与阻塞关系为准；正文说明仅供阅读，不得据此推断或改写关系。
-
-当前 GitHub CLI 支持创建时传 `--parent <spec-number>` 与 `--blocked-by <numbers>`，
-修改已有子票时可用 `--parent`、`--add-blocked-by`（仍须显式指定仓库）；原生关系或对应 API 不可用时报告阻塞。
-AFK 的 GraphQL 懒加载、前沿就绪判定与异常暂停规则见[批量实施与按需 Merger](sandcastle-afk.md#批量实施与按需-merger)。
+- `/to-spec` 发布父 Spec，应用 `type:spec` 与 `ready-for-agent`；正文保存范围、设计与测试决策，跨会话恢复记录目标分支、功能分支、基线与上下文链接。
+- `/to-tickets` 按 blockers-first 顺序创建独立实施票，应用 `type:ticket`、`ready-for-agent`（按需加互斥的 `agent:light`/`agent:deep`），通过 `gh issue create --parent <spec> --blocked-by <numbers>`（或编辑 `--add-blocked-by`）建立原生父子与阻塞关系。**机器调度仅认原生父子与阻塞关系**，正文说明仅供阅读；原生 API 不可用时报告阻塞。
+- 评论只追加重要决策、验证摘要、评审结果和下一安全动作，不复制整份正文。交付前关联 tickets 与父 Spec 保持 open，在 PR 正文逐行附加 `Closes #<number>` 由合入自动关票。
 
 ## Sandcastle AFK 交接
 
-设计产物落在候选集成分支时，建完 Spec 后执行 `gh issue develop <spec> --name feat/<slug>` 将分支原生关联到 Spec 的 Development 栏（交接前确保本地外部工作树未检出该分支）。
-交接前的轻量门禁、分支契约与异常回流见[设计与执行交接](sandcastle-afk.md#设计与执行交接)。
+设计产物落在候选集成分支时，建完 Spec 后执行 `gh issue develop <spec> --name feat/<slug>` 将分支原生关联到 Spec 的 Development 栏（交接前确保本地外部 worktree 未检出该分支）。交接门禁与回流见[设计与执行交接](sandcastle-afk.md#设计与执行交接)。
 
 ## 当 skill 要求“fetch the relevant ticket”
 
-运行 `gh issue view <number> --repo cyy1998/shgas-iam --comments`，并读取该 ticket 引用的 spec、blocker issues 及相关标签。
+运行 `gh issue view <number> --repo cyy1998/shgas-iam --comments`，并读取该 ticket 引用的父 Spec、blocker issues 及标签。
 
 ## Wayfinding operations
 
-`/wayfinder` 使用一个 map issue 和多个 child issues：
-
-- **Map**：带 `wayfinder:map` 标签的单个 issue，正文保存 Notes、Decisions so far 和 Fog：
-  `gh issue create --repo cyy1998/shgas-iam --label wayfinder:map ...`。
-- **Child ticket**：使用 GitHub sub-issue 关联到 map，并添加 `wayfinder:<type>` 标签，其中 `<type>` 为
-  `research`、`prototype`、`grilling` 或 `task`。若仓库未启用 sub-issues，则把 child 加入 map 的 task list，并在 child
-  正文首行写 `Part of #<map>`。
-- **Blocking**：优先使用 GitHub 原生 issue dependencies。通过
-  `gh api --method POST repos/cyy1998/shgas-iam/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`
-  添加阻塞边；`<blocker-db-id>` 必须是
-  `gh api repos/cyy1998/shgas-iam/issues/<number> --jq .id` 返回的数据库 ID，而不是 issue number 或 `node_id`。若原生
-  dependencies 不可用，在 child 正文首部写 `Blocked by: #<n>, #<n>`。全部 blocker 关闭后才视为解阻。
-- **Frontier**：按 map 顺序查看 open children，排除仍有 open blocker 或已有 assignee 的 issue，第一个候选即为前沿。
-- **Claim**：用 `gh issue edit <number> --repo cyy1998/shgas-iam --add-assignee '@me'` 认领；这是会话的第一次写操作。
-- **Resolve**：先评论答案，再关闭 child，最后在 map 的 Decisions so far 中追加摘要和上下文链接。
+- **Map**：带 `wayfinder:map` 标签的单 issue，正文维护 Notes、Decisions so far、Fog。
+- **Child ticket**：用 GitHub sub-issue 挂到 map 并加 `wayfinder:<research|prototype|grilling|task>`（无 sub-issues 时加进 map task list 并在首行写 `Part of #<map>`）。
+- **Blocking**：优先原生 issue dependencies：`gh api --method POST repos/cyy1998/shgas-iam/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`，其中 `<blocker-db-id>` 必须是 `gh api repos/cyy1998/shgas-iam/issues/<number> --jq .id` 返回的数据库 ID（不是 issue number 或 `node_id`）；不可用时在首部写 `Blocked by: #<n>`。
+- **Frontier / Claim / Resolve**：按 map 顺序取首个无 open blocker 且无 assignee 的 open child；认领用 `--add-assignee '@me'`（首次写操作）；解决时先评论答案、再关 child，最后在 map 的 Decisions so far 追加摘要与链接。

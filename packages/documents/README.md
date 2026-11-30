@@ -56,5 +56,5 @@ PostgreSQL 每个用户只保存一份业务文档与技术元数据，Admin 保
 详情接口无可读文档时返回 404（表示当前目录中无可读记录，对象可能尚未发布或已删除）；读取损坏文档或查询失败返回 503。
 
 用户搜索按认证 Client 生成公开文档并完整校验，再执行 select。角色匹配、计数与输出均使用有效全局角色及当前 Client 的有效应用角色。
-公开结构由 schema 定义。查询侧负责执行、结果预算、排序和超时，入口负责 HTTP 错误映射。
-[搜索契约](../contracts/src/document-search.ts) · [Filter 引擎](../filter-engine/README.md) · [搜索接入](../../docs/guides/search.md)
+公开结构由 schema 定义；`@iam/filter-engine` 从公开文档 schema 派生校验与参数化 JSONB 条件（先检查语言预算再递归解析），仅拥有语言、作用域与编译，执行、结果预算、排序、超时与错误映射由读模型与入口负责。
+[搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [搜索接入](../../docs/guides/search.md)

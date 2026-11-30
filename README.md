@@ -15,7 +15,7 @@ IAM 提供统一登录、应用接入、组织与任职管理、角色授权和�
 - `packages/` 存放共享能力。
 - `e2e/system/` 存放整套系统的端到端测试。
 
-模块职责、源码入口和共享包清单见[仓库地图](docs/engineering/repository-map.md)。运行时关系和请求路径见[系统架构](docs/engineering/system-architecture.md)。
+运行时拓扑、请求入口与恢复边界见[系统架构](docs/engineering/system-architecture.md)，脚本清单见 [package.json](package.json)。
 
 ## 快速开始
 
@@ -76,7 +76,7 @@ pnpm --filter @iam/sso dev
 - 管理后台：<http://localhost:8001/iam-admin/>
 - SSO 门户：<http://localhost:8000/portal/>
 
-源码开发默认启用 Scalar 首页和 OpenAPI JSON，例如 Auth API 的 `/auth/doc`、SSO API 的 `/oidc/doc`、Integration API 的 `/doc` 和 Admin API 的 `/admin/doc`。
+源码开发默认启用 Scalar 首页和 OpenAPI JSON，例如 Auth API 的 `/auth/doc` 与 `/sso/doc`、SSO API 的 `/oidc/doc`、Integration API 的 `/doc` 和 Admin API 的 `/admin/doc`。
 开发 Compose 默认以生产模式运行这些服务。本地调试时可在 `docker/.env` 中把对应的
 `IAM_AUTH_API_NODE_ENV`、`IAM_SSO_API_NODE_ENV`、`IAM_INTEGRATION_API_NODE_ENV` 或 `IAM_ADMIN_API_NODE_ENV` 设为 `development`。
 
@@ -84,14 +84,14 @@ Gateway 与人工维护命令分别见 [Gateway README](apps/gateway/README.md) 
 
 ## 开发与项目文档
 
-- [构建、测试与开发命令](docs/engineering/commands.md)提供 6 个核心根命令（`pnpm check`、`pnpm fix`、`pnpm test:unit`、`pnpm test:integration`、`pnpm test:e2e`、`pnpm verify`）、定向测试与 GitHub Actions `ci-gate` 说明，[测试与验证](docs/engineering/testing.md)说明各层级选择与资源隔离。
-- [文档索引](docs/index.md)登记工程规范、功能规则、接入指南、运维手册和 ADR。[AGENTS.md](AGENTS.md)按任务指向适用规则。
-- [功能与业务规则](docs/features/README.md)和 [GLOSSARY.md](GLOSSARY.md)维护业务行为与领域术语。
+- [测试与验证](docs/engineering/testing.md)说明验证分层、6 个核心根命令（`pnpm check`、`pnpm fix`、`pnpm test:unit`、`pnpm test:integration`、`pnpm test:e2e`、`pnpm verify`，完整脚本见 [package.json](package.json)）、资源隔离与 GitHub Actions `ci-gate`。
+- [文档索引](docs/index.md)登记工程规范、功能规则、接入指南、运维手册和 ADR；[AGENTS.md](AGENTS.md)按任务指向适用规则。
+- [功能与业务规则](docs/features/README.md)和 [GLOSSARY.md](GLOSSARY.md)维护业务不变量与领域术语。
 - [使用与接入指南](docs/guides/README.md)面向管理员和接入应用，[运维操作入口](docs/releases/README.md)覆盖部署、维护和恢复。
 
 ## 贡献指南
 
-按[编码风格与命名约定](docs/engineering/coding-style.md)修改代码，提交前可运行 `pnpm check` 或 `pnpm verify`。涉及文档时，按[文档索引的维护方式](docs/index.md#维护方式)更新对应出处并运行 `pnpm check:docs`。提交信息使用 Conventional Commits。
+提交前可运行 `pnpm check` 或 `pnpm verify`（工具分工与 pre-commit Hook 见[测试与验证](docs/engineering/testing.md#命令与-ci-关键约定)）。涉及文档时按[文档索引的维护方式](docs/index.md#维护方式)更新对应出处并运行 `pnpm check:docs`。提交信息使用 Conventional Commits。
 
 ## 许可证
 

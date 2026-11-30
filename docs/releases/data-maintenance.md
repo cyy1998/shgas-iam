@@ -2,7 +2,6 @@
 
 用于分别修复、重建和核验 schema 1 的 User Document 和 Organization Document，也用于恢复 Subject Access。
 先核对目标实例，确认 Ops 与目标制品版本匹配，再检查所选操作的 Worker、备份和停流要求。旧代升级或一次性退役见[迁移入口](README.md#一次性迁移与旧版本)。
-手册状态与复核日期见[索引条目](../index.md#runbook-data-maintenance)。
 
 ## 准备资源与选择操作
 

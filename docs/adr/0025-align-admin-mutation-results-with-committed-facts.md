@@ -2,33 +2,17 @@
 status: accepted
 ---
 
-# 使 Admin 写入结果与已提交事实一致
+# 使 Admin 写入结果与已提交事实、引用完整性一致
 
-Admin PostgreSQL 同对象写入由一个 UnitOfWork 持有事务，锁定选中的现存对象后比较业务变化，提交事实、审计与文档 Outbox。
-统一采用同行锁，以免各领域分别维护 CAS miss、重读与 fallback。创建竞争由实际数据库约束裁决。
-公开 `{ changed, result }` 表达业务变化，数据库受影响行数只用于检查持久化结果。
+Admin PostgreSQL 同对象写入在同一 UnitOfWork 内锁定现存目标、重验、比较变化并提交事实、审计与文档 Outbox，统一返回 `{ changed, result }`。加锁顺序、返回契约与恢复细节见[后端架构](../engineering/backend-architecture.md#admin-同对象写入规范)。
 
-## 并发与无变化
+## 并发、幂等与三态恢复
 
-- **行锁协调与字段更新** 普通资料按已提交的修改字段覆盖，接受后保存者覆盖同一字段。生命周期与 Secret 等关联状态使用锁定后的事实。
-  公共模块统一事务与结果，领域仍须明确合法转换、比较规则和锁序。
-  同行锁只保护选中行，跨表父条件、Primary、空槽及请求时 HR 范围继续使用各自校验，保留跨对象并发窗口。
-  Internal 委托的协调锁由 [ADR-0020](0020-provide-fail-closed-privilege-delegation-resolution.md#按委托人协调写入) 拥有。
+- **行锁协调与边界**：统一采用现存目标行锁，省去各领域分散维护 CAS miss、重读与 fallback；创建竞争由数据库唯一约束裁决。普通资料按提交的修改字段覆盖（接受后写覆盖同字段）；同行锁不覆盖跨表父条件、空槽或请求时 HR 范围，这些仍保留乐观预检窗口。
+- **no-op 审计区分**：显式生命周期、安全或授权命令保留 no-op 意图审计，普通同值资料不写审计或 Outbox，既保留安全意图又避免把重复提交误记为事实变化。
+- **区分已提交后失败与不确定 COMMIT**：明确拆分 `ADMIN_MUTATION_COMMITTED`、COMMIT 未知与 `ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT`，让调用方先重读事实并修复剩余作用，防止因报错自动重放已提交业务写入。
 
-- **幂等无变化（no-op）语义** 显式生命周期、安全或授权命令保留 no-op 意图审计，普通同值资料无需写变更审计或文档 Outbox。
-  这个区分保留操作者的安全意图，同时避免把重复资料提交解释为真实变化。
-  同态保留历史时间，领域非法转换仍明确拒绝。传播与残余会话处理按各 owner 契约判断。
+## 显式删除门禁与可读历史
 
-## 提交与恢复
-
-选择分别报告已提交后作用失败、COMMIT 未知与 Redis 作用后审计失败。
-调用方据此重读事实并修复剩余作用，避免因错误响应自动重放已发生的业务写入。
-一次性密码未交付时按重置流程处理。SSO Secret 具有独立审计读取能力，响应丢失可重读。
-[会话与凭据决定](0035-unify-user-and-client-session-lifecycles.md#配置维护与凭据)
-
-[事务与锁序](../engineering/backend-architecture.md#admin-同对象写入规范) · [响应与失败恢复](../engineering/backend-architecture.md#admin-写入结果与失败恢复) ·
-[历史消费者切换](https://github.com/cyy1998/shgas-iam/blob/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs/releases/admin-mutation-contract-cutover.md)
-
-历史来源：[ADR-0025 原文](https://github.com/cyy1998/shgas-iam/blob/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs/adr/0025-align-admin-mutation-results-with-committed-facts.md)、[ADR-0035 原文](https://github.com/cyy1998/shgas-iam/blob/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs/adr/0035-unify-user-and-client-session-lifecycles.md)。原始决定与后续修订按各版本追溯。
-
-固定历史版本：[整理前 ADR-0025](https://github.com/cyy1998/shgas-iam/blob/cbfd4aa60fd6000662026b68576f1aa1409b6ce4/docs/adr/0025-align-admin-mutation-results-with-committed-facts.md)。
+- **开放引用阻断删除**：开放任职、未结束委托（含暂停/未来/自然到期）与未删除角色均显式阻止删除被引用对象，停用账号亦禁止新增任职或转岗；拒绝单条删除命令隐式级联结束业务关系，接受跨对象预检的乐观并发窗口而不引入全局锁。
+- **历史沿关联读当前名**：已结束的任职、责任与委托历史沿保留关联读取当前名称与软删除标记，省去独立名称快照，代价是无法还原历史时刻的旧名称。写入前统一修剪标识与名称首尾空白，保留原有大小写与唯一性语义。
