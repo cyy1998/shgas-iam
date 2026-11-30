@@ -7,7 +7,6 @@ import { redisUrlString } from "@iam/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
-import { pnpmCommand } from "../../../../scripts/pnpm-command.ts";
 import {
   createE2EGatewayApiKey,
   createE2EScenarioIdentity,
@@ -202,7 +201,8 @@ export async function withE2ERuntime<T>(
 
       console.log("[e2e] migrate database");
       const migration = await runOwnedCommand({
-        ...pnpmCommand(process.env.npm_execpath ?? "pnpm", ["--filter", "@iam/db", "db:migrate"]),
+        executable: "pnpm",
+        args: ["--filter", "@iam/db", "db:migrate"],
         cwd: repositoryRoot,
         env: { ...process.env, DATABASE_URL: databaseUrl },
         signal: startup,

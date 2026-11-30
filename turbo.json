@@ -27,7 +27,7 @@
     },
     "@iam/e2e-system#test:unit": {
       "dependsOn": ["transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts", "$TURBO_ROOT$/scripts/pnpm-command.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts"]
     },
     "//#typecheck:root": {
       "inputs": [
@@ -36,7 +36,7 @@
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/packages/runtime/package.json",
         "$TURBO_ROOT$/packages/runtime/src/**",
-        "$TURBO_ROOT$/packages/test-support/src/dedicated-postgres-test-url.*"
+        "$TURBO_ROOT$/packages/test-support/src/dedicated-postgres-test-url.ts"
       ]
     },
     "test:coverage": {
@@ -56,7 +56,7 @@
     },
     "@iam/e2e-system#typecheck": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts", "$TURBO_ROOT$/scripts/pnpm-command.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/owned-command.ts"]
     },
     "@iam/gateway-apisix#typecheck": {
       "dependsOn": ["^typecheck"],

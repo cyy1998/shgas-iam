@@ -36,7 +36,8 @@
   },
   "iamTest": {
     "integration": {
-      "postgres": true
+      "postgres": true,
+      "apisix": true
     }
   }
 }

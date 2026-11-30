@@ -1,9 +1,8 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import "./require-linux.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { runPnpmCommand } from "./pnpm-command.ts";
 
 function git(...args: string[]) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -39,7 +38,7 @@ function inspectDiff(
   }
 
   const fields = changes.split("\0");
-  const filesToFormat = [];
+  const filesToFormat: string[] = [];
   for (let index = 0; index < fields.length - 1; index += 2) {
     const metadata = fields[index];
     const path = fields[index + 1];
@@ -59,25 +58,20 @@ function inspectDiff(
 
 function classifyDocsOnly(baseRef: string) {
   try {
-    const inspection = inspectDiff(baseRef);
-    console.log(inspection.ok ? "true" : "false");
-    return 0;
+    console.log(inspectDiff(baseRef).ok ? "true" : "false");
   } catch {
     console.log("false");
-    return 0;
   }
+  return 0;
 }
 
 function verifyDocs(baseRef: string) {
-  const pnpmCli = process.env.npm_execpath || "pnpm";
   if (git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")) {
     throw new Error("Commit the candidate and use a clean worktree.");
   }
 
   const inspection = inspectDiff(baseRef);
-  if (!inspection.ok) {
-    throw new Error(inspection.reason);
-  }
+  if (!inspection.ok) throw new Error(inspection.reason);
   const { base, candidate, filesToFormat } = inspection;
 
   console.log(`[verify-docs] ${base}..${candidate}`);
@@ -85,7 +79,7 @@ function verifyDocs(baseRef: string) {
   const checks = [["check:docs"]];
   if (filesToFormat.length > 0) checks.unshift(["exec", "prettier", "--check", "--", ...filesToFormat]);
   for (const command of checks) {
-    const result = runPnpmCommand(pnpmCli, command);
+    const result = spawnSync("pnpm", command, { cwd: process.cwd(), env: process.env, stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.signal) {
       process.kill(process.pid, result.signal);
@@ -99,19 +93,12 @@ function verifyDocs(baseRef: string) {
 
 try {
   const args = process.argv.slice(2);
-  const { values, tokens } = parseArgs({
+  const { values } = parseArgs({
     args: args[0] === "--" ? args.slice(1) : args,
-    options: { classify: { type: "boolean" }, base: { type: "string" } },
-    tokens: true,
+    options: { classify: { type: "boolean", default: false }, base: { type: "string" } },
+    allowPositionals: false,
   });
-  const [first] = tokens;
-  if (
-    !values.base ||
-    tokens.length !== (values.classify ? 2 : 1) ||
-    (values.classify && (first?.kind !== "option" || first.name !== "classify"))
-  ) {
-    throw new Error("Usage: node scripts/verify-docs.ts [--classify] --base <target-commit>");
-  }
+  if (!values.base) throw new Error("Usage: bun scripts/verify-docs.ts [--classify] --base <target-commit>");
   process.exitCode = values.classify ? classifyDocsOnly(values.base) : verifyDocs(values.base);
 } catch (error) {
   console.error(`[verify-docs] ${error instanceof Error ? error.message : String(error)}`);

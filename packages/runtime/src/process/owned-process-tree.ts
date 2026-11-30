@@ -1,9 +1,25 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import process from "node:process";
+import type { Readable } from "node:stream";
+
+export type OwnedProcessTree = ChildProcess & {
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  /** Linux owner 有界停止并等待全部继承本次 ancestry 的执行者，包括 detached / reparented 后代。 */
+  readonly closeOwnedProcessTree: (options: { timeoutMs: number; forceAfterMs?: number }) => Promise<void>;
+};
+
+export type OwnedProcessTreeReport = {
+  outcome?: { exitCode: number | null; signal: NodeJS.Signals | null };
+  executionFailure?: { kind: "start" | "abort" | "deadline"; error: unknown };
+  cleanupFailure?: unknown;
+};
 
 const processMarkersEnvironmentKey = "IAM_OWNED_PROCESS_MARKERS";
+const errorCode = (error: unknown) =>
+  error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
 
 function requireLinux() {
   if (process.platform !== "linux") {
@@ -11,49 +27,49 @@ function requireLinux() {
   }
 }
 
-function inheritedMarkers(value) {
+function inheritedMarkers(value: string | undefined): string[] {
   if (!value) return [];
-  const markers = JSON.parse(value);
+  const markers: unknown = JSON.parse(value);
   if (!Array.isArray(markers) || markers.some((marker) => typeof marker !== "string"))
     throw new Error("Invalid owned process ancestry");
   return markers;
 }
 
-async function linuxOwnedProcesses(marker) {
+async function linuxOwnedProcesses(marker: string): Promise<number[]> {
   const entries = await readdir("/proc");
   const processes = await Promise.all(
     entries
       .filter((entry) => /^\d+$/.test(entry))
       .map(async (entry) => {
-        let environment;
+        let environment: string;
         try {
           environment = await readFile(`/proc/${entry}/environ`, "utf8");
         } catch (error) {
-          if (["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code)) return undefined;
+          const code = errorCode(error);
+          if (code && ["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(code)) return undefined;
           throw error;
         }
         const variable = environment.split("\0").find((value) => value.startsWith(`${processMarkersEnvironmentKey}=`));
         if (!variable) return undefined;
-        const value = variable.slice(processMarkersEnvironmentKey.length + 1);
-        let markers;
+        let markers: unknown;
         try {
-          markers = JSON.parse(value);
+          markers = JSON.parse(variable.slice(processMarkersEnvironmentKey.length + 1));
         } catch {
           return undefined;
         }
         return Array.isArray(markers) && markers.includes(marker) ? Number(entry) : undefined;
       }),
   );
-  return processes.filter((pid) => pid !== undefined && pid !== process.pid);
+  return processes.filter((pid): pid is number => pid !== undefined && pid !== process.pid);
 }
 
-async function closeLinuxOwnedProcesses(marker, options) {
+async function closeLinuxOwnedProcesses(marker: string, options: { timeoutMs: number; forceAfterMs?: number }) {
   const started = performance.now();
   const forceAfterMs =
     options.forceAfterMs === undefined
       ? Math.min(250, options.timeoutMs / 2)
       : Math.min(options.forceAfterMs, options.timeoutMs * 0.8);
-  const signaled = new Set();
+  const signaled = new Set<number>();
   while (true) {
     const processes = await linuxOwnedProcesses(marker);
     if (processes.length === 0) return;
@@ -65,7 +81,7 @@ async function closeLinuxOwnedProcesses(marker, options) {
       try {
         process.kill(pid, signal);
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (errorCode(error) !== "ESRCH") throw error;
       }
     }
     if (elapsed >= options.timeoutMs) throw new Error(`Owned process tree did not stop within ${options.timeoutMs}ms`);
@@ -74,7 +90,12 @@ async function closeLinuxOwnedProcesses(marker, options) {
 }
 
 /** Owns Linux descendants, including those that leave the original process group. */
-export function spawnOwnedProcessTree(options) {
+export function spawnOwnedProcessTree(options: {
+  executable: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}): OwnedProcessTree {
   requireLinux();
   const marker = randomUUID();
   const ancestry = [
@@ -91,22 +112,28 @@ export function spawnOwnedProcessTree(options) {
     stdio: ["ignore", "pipe", "pipe"],
   });
   Object.defineProperty(child, "closeOwnedProcessTree", {
-    value: (cleanupOptions) => closeLinuxOwnedProcesses(marker, cleanupOptions),
+    value: (cleanupOptions: { timeoutMs: number; forceAfterMs?: number }) =>
+      closeLinuxOwnedProcesses(marker, cleanupOptions),
   });
-  return child;
+  return child as OwnedProcessTree;
 }
 
-function bounded(operation, timeoutMs, message) {
-  let timer;
+function bounded<T>(operation: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
   return Promise.race([
     operation,
-    new Promise((_, reject) => {
+    new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(message)), timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
 }
 
-async function stopProcessTree(child, closed, timeoutMs, forceAfterMs) {
+async function stopProcessTree(
+  child: OwnedProcessTree,
+  closed: Promise<unknown>,
+  timeoutMs: number,
+  forceAfterMs?: number,
+) {
   if (!child.pid) return;
   const deadline = performance.now() + timeoutMs;
   const remaining = () => Math.max(0, deadline - performance.now());
@@ -115,33 +142,42 @@ async function stopProcessTree(child, closed, timeoutMs, forceAfterMs) {
 }
 
 /** Owns leader exit, interruption and tree shutdown; callers retain output and failure presentation. */
-export async function waitForOwnedProcessTree(child, options = {}) {
-  const closed = new Promise((resolve, reject) => {
+export async function waitForOwnedProcessTree(
+  child: OwnedProcessTree,
+  options: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    cleanupTimeoutMs?: number;
+    forceAfterMs?: number;
+    onExecutionFailure?: () => void;
+  } = {},
+): Promise<OwnedProcessTreeReport> {
+  const closed = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code, signal) => resolve({ exitCode: code, signal }));
   });
   closed.catch(() => {});
   // Linux descendants can retain the leader's pipes after reparenting. Stop them
   // after leader exit and before waiting for close, which depends on those pipes.
-  const exited = new Promise((resolve, reject) => {
+  const exited = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code, signal) => resolve({ exitCode: code, signal }));
   });
-  const completed = exited.then(
+  const completed: Promise<OwnedProcessTreeReport> = exited.then(
     (outcome) => ({ outcome }),
     (error) => ({ executionFailure: { kind: "start", error } }),
   );
-  let onAbort;
-  const interrupted = new Promise((resolve) => {
+  let onAbort: (() => void) | undefined;
+  const interrupted = new Promise<OwnedProcessTreeReport>((resolve) => {
     onAbort = () =>
       resolve({
-        executionFailure: { kind: "abort", error: options.signal.reason ?? new Error("Command interrupted") },
+        executionFailure: { kind: "abort", error: options.signal?.reason ?? new Error("Command interrupted") },
       });
     options.signal?.addEventListener("abort", onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
   });
-  let timer;
-  const deadline = new Promise((resolve) => {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<OwnedProcessTreeReport>((resolve) => {
     if (options.timeoutMs !== undefined)
       timer = setTimeout(
         () => resolve({ executionFailure: { kind: "deadline", error: new Error("Command deadline exceeded") } }),
@@ -151,7 +187,7 @@ export async function waitForOwnedProcessTree(child, options = {}) {
   const report = await Promise.race([completed, interrupted, deadline]);
   clearTimeout(timer);
   try {
-    const didFail = report.executionFailure ? report.executionFailure.kind !== "abort" : report.outcome.exitCode !== 0;
+    const didFail = report.executionFailure ? report.executionFailure.kind !== "abort" : report.outcome?.exitCode !== 0;
     if (didFail) options.onExecutionFailure?.();
   } finally {
     try {
@@ -159,7 +195,7 @@ export async function waitForOwnedProcessTree(child, options = {}) {
     } catch (error) {
       report.cleanupFailure = error;
     } finally {
-      options.signal?.removeEventListener("abort", onAbort);
+      if (onAbort) options.signal?.removeEventListener("abort", onAbort);
     }
   }
   return report;

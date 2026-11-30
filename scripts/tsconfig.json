@@ -6,7 +6,6 @@
     "types": ["bun", "node"],
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
-    "allowJs": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,

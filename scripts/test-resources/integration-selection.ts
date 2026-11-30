@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 export const testPostgresUrlEnv = "IAM_TEST_POSTGRES_URL";
 export const testRedisUrlEnv = "IAM_TEST_REDIS_URL";
 
-type IntegrationResources = { postgres?: true; redis?: true };
+type IntegrationResources = { postgres?: true; redis?: true; apisix?: true };
 type IntegrationManifest = { name: string; iamTest?: { integration?: unknown } };
 type IntegrationSelection = { workspaces: string[]; files: string[] };
 type IntegrationOptions = IntegrationSelection & {
@@ -18,23 +18,16 @@ export type IntegrationTask = {
   directory: string;
   resources: IntegrationResources;
   files: string[];
-  requiresApisix: boolean;
 };
 
-const gatewayApisixWorkspace = "@iam/gateway-apisix";
-const gatewayApisixIntegrationFiles = new Set([
-  "test-integration/preview/preview.integration.test.ts",
-  "test-integration/publication/publication.integration.test.ts",
-  "test-integration/publication/seven-kinds.integration.test.ts",
-  "test-integration/runtime/publication-lifecycle.integration.test.ts",
-]);
+const resourceKeys = new Set(["postgres", "redis", "apisix"]);
 
-export function parseIntegrationConcurrency(value: string, option: string) {
-  const concurrency = Number(value);
-  if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(concurrency)) {
+export function parsePositiveInt(value: string, option: string) {
+  const parsed = Number(value);
+  if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(parsed)) {
     throw new Error(`${option} requires a positive integer`);
   }
-  return concurrency;
+  return parsed;
 }
 
 function integrationResources(manifest: IntegrationManifest): IntegrationResources | undefined {
@@ -45,50 +38,41 @@ function integrationResources(manifest: IntegrationManifest): IntegrationResourc
   }
   const resources: IntegrationResources = {};
   for (const [service, enabled] of Object.entries(declaration)) {
-    if ((service !== "postgres" && service !== "redis") || enabled !== true) {
+    if (!resourceKeys.has(service) || enabled !== true) {
       throw new Error(`Invalid ${service} resource declaration for ${manifest.name}`);
     }
-    resources[service] = true;
+    resources[service as keyof IntegrationResources] = true;
   }
   return resources;
 }
 
 export function parseIntegrationArguments(args: string[]): IntegrationOptions {
-  const { values, tokens } = parseArgs({
+  const { values } = parseArgs({
     args: args[0] === "--" ? args.slice(1) : args,
     options: {
       workspace: { type: "string", multiple: true },
       file: { type: "string", multiple: true },
-      concurrency: { type: "string", multiple: true },
-      "timeout-ms": { type: "string", multiple: true },
-      "cleanup-timeout-ms": { type: "string", multiple: true },
+      concurrency: { type: "string" },
+      "timeout-ms": { type: "string" },
+      "cleanup-timeout-ms": { type: "string" },
     },
-    tokens: true,
+    allowPositionals: false,
   });
-  if (tokens.some((token) => token.kind === "option-terminator"))
-    throw new Error("Unexpected Integration argument: --");
-  const { workspace: workspaces = [], file: files = [], concurrency = [] } = values;
+  const workspaces = values.workspace ?? [];
+  const files = values.file ?? [];
   if (workspaces.includes("")) throw new Error("--workspace requires a value");
   if (files.includes("")) throw new Error("--file requires a value");
-  if (concurrency.length > 1) throw new Error("--concurrency may be supplied once");
-  const [concurrencyValue] = concurrency;
   return {
     workspaces,
     files,
-    concurrency:
-      concurrencyValue === undefined ? undefined : parseIntegrationConcurrency(concurrencyValue, "--concurrency"),
-    timeoutMs: parseTimeouts(values["timeout-ms"], "--timeout-ms") ?? 30 * 60_000,
-    cleanupTimeoutMs: parseTimeouts(values["cleanup-timeout-ms"], "--cleanup-timeout-ms") ?? 30_000,
+    concurrency: values.concurrency === undefined ? undefined : parsePositiveInt(values.concurrency, "--concurrency"),
+    timeoutMs:
+      values["timeout-ms"] === undefined ? 30 * 60_000 : parsePositiveInt(values["timeout-ms"], "--timeout-ms"),
+    cleanupTimeoutMs:
+      values["cleanup-timeout-ms"] === undefined
+        ? 30_000
+        : parsePositiveInt(values["cleanup-timeout-ms"], "--cleanup-timeout-ms"),
   };
-}
-
-function parseTimeouts(values: string[] | undefined, option: string) {
-  let timeout: number | undefined;
-  for (const value of values ?? []) {
-    timeout = Number(value);
-    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error(`${option} requires a positive integer`);
-  }
-  return timeout;
 }
 
 export function selectIntegrationTasks(root: string, options: IntegrationSelection): IntegrationTask[] {
@@ -140,14 +124,11 @@ export function selectIntegrationTasks(root: string, options: IntegrationSelecti
     if (!resources)
       throw new Error(`Integration tests have no resource declaration in ${owner.name}: ${candidates[0]}`);
 
-    const selectedFiles = options.files.length > 0 ? [...files] : candidates;
     tasks.push({
       name: owner.name,
       directory: owner.directory,
       resources,
-      files: selectedFiles,
-      requiresApisix:
-        owner.name === gatewayApisixWorkspace && selectedFiles.some((file) => gatewayApisixIntegrationFiles.has(file)),
+      files: options.files.length > 0 ? [...files] : candidates,
     });
   }
 

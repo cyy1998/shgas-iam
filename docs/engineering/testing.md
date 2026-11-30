@@ -44,7 +44,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 ## 收集与编排
 
-- 每个测试归属一个 workspace 的一个 collection（Vitest 不跨 workspace 共享配置）。Turbo 缓存 `build`、`typecheck`、`test:unit`。L2 由根 [`scripts/run-test-integration.ts`](../../scripts/run-test-integration.ts) 收集调度。含 L2 测试的 workspace 在 `package.json` 的 `iamTest.integration` 对象直接声明所需资源（如 `{ "postgres": true, "redis": true }`），无需外部资源时用 `{}`。Bun 关闭自动加载 `.env`，仅读进程环境，单用例默认超时本地 10s / CI 15s，默认并发上限 3，首错取消在途进程树。
+- 每个测试归属一个 workspace 的一个 collection（Vitest 不跨 workspace 共享配置）。Turbo 缓存 `build`、`typecheck`、`test:unit`。L2 由根 [`scripts/run-test-integration.ts`](../../scripts/run-test-integration.ts) 收集调度。含 L2 测试的 workspace 在 `package.json` 的 `iamTest.integration` 对象直接声明所需资源（如 `{ "postgres": true, "redis": true }`、`{ "postgres": true, "apisix": true }`），无需外部资源时用 `{}`。Bun 关闭自动加载 `.env`，仅读进程环境，单用例默认超时本地 10s / CI 15s，默认并发上限 3，首错取消在途进程树。
 - **Root 工具链一次性验证**：runner、资源管理、Git hook 与静态守卫统一采用一次性行为验证（正常/失败/退出码/独立临时资源清理），不维护常驻根单测；无特权沙箱经独立 `shgas-afk` 的 `shgas-afk smoke --repo shgas-iam` 实测。
 
 ### 架构守卫
