@@ -2,9 +2,55 @@ import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import { auditActionOptions } from "@admin/components/audit/auditLogDisplay";
 import { searchAuditLogs } from "@admin/services/audit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "~admin/test/render";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 
 vi.mock("@admin/services/audit", () => ({ searchAuditLogs: vi.fn() }));
+
+it("copies audit correlation IDs from the detail drawer without a system log link", async () => {
+  const requestId = "req-audit-1";
+  const traceId = "0123456789abcdef0123456789abcdef";
+  vi.mocked(searchAuditLogs).mockResolvedValue({
+    result: [
+      {
+        id: 1,
+        eventTime: "2026-11-01T00:00:00.000Z",
+        action: "admin.user.update",
+        outcome: "success",
+        actorType: "admin",
+        actorUserId: 1,
+        actorUsername: "admin",
+        actorClientCode: null,
+        actorSystemKey: null,
+        targetType: "user",
+        targetId: 2,
+        targetCode: "zhangsan",
+        sourceApp: "iam-admin",
+        requestId,
+        traceId,
+        ip: null,
+        userAgent: null,
+        route: null,
+        method: null,
+        details: {},
+      },
+    ],
+    total: 1,
+    pages: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+
+  const { user } = render(<AuditLogTable />);
+  await user.click(await screen.findByRole("button", { name: "详情" }));
+  const drawer = within(await screen.findByRole("dialog"));
+
+  for (const id of [requestId, traceId]) {
+    const cell = drawer.getByRole("cell", { name: new RegExp(id) });
+    await user.click(within(cell).getByRole("button", { name: "复制" }));
+    expect(await navigator.clipboard.readText()).toBe(id);
+  }
+  expect(drawer.queryByRole("link", { name: /系统日志/ })).not.toBeInTheDocument();
+});
 
 describe("Audit target filters", () => {
   beforeEach(() => {

@@ -208,8 +208,6 @@ services:
         IAM_ADMIN_WEB_SSO_AUTHORIZE_URL: /sso/authorize
         IAM_ADMIN_WEB_SSO_LOGOUT_URL: /sso/logout
         IAM_ADMIN_WEB_CLIENT_CODE: "${E2E_ADMIN_CLIENT_CODE:-iam-admin}"
-        IAM_ADMIN_WEB_GRAFANA_URL: ""
-        IAM_ADMIN_WEB_SYSTEM_LOG_ENV: e2e
     labels: *labels
     healthcheck:
       <<: *app-health
