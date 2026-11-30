@@ -59,9 +59,14 @@ expect(failure).toBeInstanceOf(ExpectedError);
 - **Gateway APISIX 基线与残留恢复**：命中真实 APISIX 测试前验 7 类资源空基线，收尾重置并回读。若命令被强杀或预检发现 APISIX 残留，先确认任务进程树退出，再依次执行 `pnpm test:infra:down && pnpm test:infra:up` 重建本地服务。
 - 进程测试退出/超时后通过 `/proc` 归属标记或 POSIX `-pid` 回收进程树；逐任务日志位于 `test-results/integration/<run-id>/logs/<pkg>.log`。
 
+### 共享测试夹具
+
+- `@iam/test-support` 提供原生 PostgreSQL 克隆与空库夹具、专用 URL 校验、独占 Redis 夹具与数据库重置，以及作用域清理和按登记逆序执行的清理栈。
+- 需要 Drizzle 的集成测试从 `@iam/db/testing` 获取夹具工厂或文件级生命周期钩子。需要发布 User Document 时使用 `@iam/documents/testing` 的发布辅助。两个测试入口都由各自的包维护，数据库和文档包位于测试支撑包的上层。
+
 ## Full-system E2E
 
-`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行 9 个跨服务旅程。播种后，PostgreSQL 容器的临时目录保存一份 SQL 快照，包含全表截断语句和纯数据导出。每个 spec 边界由容器内的 `psql` 在单事务中读取并恢复该文件，Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
+`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行 9 个跨服务旅程。播种后，包含全表截断语句和纯数据导出的 SQL 快照直接生成在 PostgreSQL 容器的临时目录中。每个 spec 边界由容器内的 `psql` 在单事务中原地恢复该快照。Compose 删除容器时一并回收快照文件。Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
 
 ### 托管环境验收
 

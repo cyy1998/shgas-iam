@@ -18,13 +18,7 @@ export interface PostgresTestHarnessOptions {
   readonly client?: TestClientOptions;
 }
 
-export interface DrizzlePostgresTestHarnessOptions<TDatabase> extends PostgresTestHarnessOptions {
-  readonly createDb: (client: ReturnType<typeof postgres>) => TDatabase;
-  readonly trackStop?: (close: () => Promise<void>) => void;
-}
-
 export type PostgresTestHarness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
-export type DrizzlePostgresTestHarness<TDatabase> = PostgresTestHarness & { readonly db: TDatabase };
 
 export async function createPostgresTestHarness(options: PostgresTestHarnessOptions = {}) {
   const environment = options.environment ?? process.env;
@@ -34,40 +28,6 @@ export async function createPostgresTestHarness(options: PostgresTestHarnessOpti
     throw new Error("IAM_TEST_POSTGRES_TEMPLATE must name the prepared PostgreSQL test template");
   }
   return await cloneDatabase(baseUrl, templateName, options.client);
-}
-
-export async function createDrizzlePostgresTestHarness<TDatabase>(
-  options: DrizzlePostgresTestHarnessOptions<TDatabase>,
-): Promise<DrizzlePostgresTestHarness<TDatabase>> {
-  const { createDb, trackStop, ...harnessOptions } = options;
-  if (!trackStop) {
-    const harness = await createPostgresTestHarness(harnessOptions);
-    return { ...harness, db: createDb(harness.sql) };
-  }
-
-  let stopped = false;
-  const ready = Promise.resolve().then(() => {
-    if (stopped) throw new Error("API PostgreSQL fixture stopped during initialization");
-    return createPostgresTestHarness(harnessOptions);
-  });
-  try {
-    trackStop(async () => {
-      stopped = true;
-      // The shared harness cleans up on setup failure. Otherwise wait for the clone before dropping it.
-      const harness = await ready.catch(() => undefined);
-      await harness?.close();
-    });
-  } catch (error) {
-    stopped = true;
-    await ready.catch(() => undefined);
-    throw error;
-  }
-  const harness = await ready;
-  if (stopped) {
-    await harness.close();
-    throw new Error("API PostgreSQL fixture stopped during initialization");
-  }
-  return { ...harness, db: createDb(harness.sql) };
 }
 
 export async function createEmptyPostgresTestHarness(options: PostgresTestHarnessOptions = {}) {

@@ -13,7 +13,7 @@ test("closing one scope preserves another until the case reset stops every scope
       name: "IAM_TEST_REDIS_URL",
     });
     registerCleanup(harness.close);
-    const first = await harness.openPair();
+    const first = await harness.openScope("first", ["writer", "reader"]);
     const second = await harness.openScope("second", ["writer", "reader"]);
     await second.clients.writer.set("fixture-data", "present");
     await first.close();
@@ -21,13 +21,13 @@ test("closing one scope preserves another until the case reset stops every scope
     expect(data).toBe("present");
     await harness.reset();
     expect([
-      first.first.status,
-      first.second.status,
+      first.clients.writer.status,
+      first.clients.reader.status,
       second.clients.writer.status,
       second.clients.reader.status,
     ]).toEqual(["end", "end", "end", "end"]);
-    const nextCase = await harness.openPair();
-    const remaining = await nextCase.first.dbsize();
+    const nextCase = await harness.openScope("next", ["reader"]);
+    const remaining = await nextCase.clients.reader.dbsize();
     expect(remaining).toBe(0);
   });
 });

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { resetExclusiveRedisTestDatabase, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
+import {
+  closeRedisTestClient,
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+} from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 
 async function connection() {
@@ -32,64 +36,47 @@ test("stops the case connection and resets unexpired data before the next case s
 
 test("a failed executor stop preserves the data until that executor can be stopped", async () => {
   const writer = await connection();
-  const control = await connection();
   const stopFailure = new Error("executor is still active");
   let caught: unknown;
   try {
     await writer.set("active-executor-data", "present");
     try {
-      await resetExclusiveRedisTestDatabase({
-        redis: control,
-        stopExecutors: [
-          async () => {
-            throw stopFailure;
-          },
-        ],
-      });
+      await resetRedisTestDatabase([
+        () => {
+          throw stopFailure;
+        },
+      ]);
     } catch (error) {
       caught = error;
     }
     const data = await writer.get("active-executor-data");
     expect(caught instanceof AggregateError ? caught.errors : []).toEqual([stopFailure]);
     expect(data).toBe("present");
-    await resetExclusiveRedisTestDatabase({
-      redis: control,
-      stopExecutors: [
-        async () => {
-          await writer.quit();
-        },
-      ],
-    });
+    await resetRedisTestDatabase([() => writer.quit()]);
   } finally {
     writer.disconnect();
-    await control.quit();
   }
 });
 
-test("a Redis reset failure remains an operation failure after the executor has stopped", async () => {
+test("a failed Redis reset connection is reported after the executor has stopped", async () => {
+  const unavailableControlUrl = new URL(requireDedicatedRedisTestUrl());
+  unavailableControlUrl.username = `iam-test-disabled-${crypto.randomUUID()}`;
+  unavailableControlUrl.password = "unused-test-password";
   const writer = await connection();
-  const control = await connection();
-  let stopped = false;
+  let statusAtReset: string | undefined;
   let caught: unknown;
   try {
-    await control.quit();
     try {
-      await resetExclusiveRedisTestDatabase({
-        redis: control,
-        stopExecutors: [
-          async () => {
-            await writer.quit();
-            stopped = true;
-          },
-        ],
+      await resetRedisTestDatabase([() => closeRedisTestClient(writer)], () => {
+        statusAtReset = writer.status;
+        return unavailableControlUrl.href;
       });
     } catch (error) {
       caught = error;
     }
-    expect(stopped).toBe(true);
+    expect(statusAtReset).toBe("end");
     expect(caught).toBeInstanceOf(Error);
   } finally {
     writer.disconnect();
-    control.disconnect();
   }
 });
