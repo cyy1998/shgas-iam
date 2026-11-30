@@ -3,7 +3,11 @@ import process from "node:process";
 import postgres from "postgres";
 import { requireDedicatedPostgresTestUrl, TEST_POSTGRES_URL_ENV } from "./dedicated-postgres-test-url";
 
-export { requireDedicatedPostgresTestUrl, TEST_POSTGRES_URL_ENV } from "./dedicated-postgres-test-url";
+export {
+  requireDedicatedPostgresTestTemplate,
+  requireDedicatedPostgresTestUrl,
+  TEST_POSTGRES_URL_ENV,
+} from "./dedicated-postgres-test-url";
 
 type TestClientOptions = Pick<postgres.Options<Record<string, never>>, "max" | "debug" | "onnotice">;
 

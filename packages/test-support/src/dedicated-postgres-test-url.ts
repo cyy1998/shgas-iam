@@ -37,6 +37,26 @@ export function requireDedicatedPostgresTestUrl(input: {
   return input.value;
 }
 
+export function requireDedicatedPostgresTestTemplate(input: {
+  readonly databaseUrl: string;
+  readonly templateName: string;
+  readonly environment: Readonly<Record<string, string | undefined>>;
+}): string {
+  const { databaseUrl, templateName, environment } = input;
+  requireDedicatedPostgresTestUrl({ value: databaseUrl, environment });
+  if (!/^[a-z][a-z0-9_]{0,62}$/u.test(templateName)) {
+    throw new Error(`Invalid PostgreSQL test template name: ${templateName}`);
+  }
+  const templateUrl = new URL(databaseUrl);
+  templateUrl.pathname = `/${templateName}`;
+  return requireDedicatedPostgresTestUrl({
+    name: "IAM_TEST_POSTGRES_TEMPLATE",
+    value: templateUrl.href,
+    environment,
+    forbidden: [{ name: TEST_POSTGRES_URL_ENV, value: databaseUrl }],
+  });
+}
+
 function collectForbiddenEntries(
   name: string,
   environment: Readonly<Record<string, string | undefined>> | undefined,
