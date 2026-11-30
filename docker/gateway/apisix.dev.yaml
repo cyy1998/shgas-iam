@@ -1,0 +1,56 @@
+# Local development only. The Compose bridge connects Gateway API to port 9180.
+deployment:
+  role: traditional
+  role_traditional:
+    config_provider: etcd
+  admin:
+    admin_api_version: v3
+    admin_listen:
+      ip: 0.0.0.0
+      port: 9180
+    allow_admin:
+      - 0.0.0.0/0
+    admin_key:
+      - name: dev
+        key: ${{IAM_GATEWAY_APISIX_ADMIN_KEY}}
+        role: admin
+  etcd:
+    host:
+      - http://apisix-etcd:2379
+
+apisix:
+  node_listen: 9080
+  enable_admin: true
+  ssl:
+    enable: true
+    listen:
+      - ip: 0.0.0.0
+        port: 9443
+
+nginx_config:
+  worker_processes: 2
+  # Raw Nginx request lines and Referer headers can contain sensitive query values.
+  error_log: /dev/shm/iam-dev-apisix-error.log
+  error_log_level: warn
+  http_configuration_snippet: |
+    # Match both original and rewritten paths. Use the normalized path without the query.
+    map $uri $iam_log_path {
+      default $uri;
+      ~^/sso/wechat-qr/mobile/confirm/[^/]+/?$ /sso/wechat-qr/mobile/confirm/:flowId;
+      ~^/sso/wechat-qr/mobile/(callback|decision)$ $uri;
+      ~^/sso/wechat-qr/mobile/[^/]+/?$ /sso/wechat-qr/mobile/:requestId;
+      ~^(?:/api/iam)?/auth/wechat-qr/[^/]+/(?<qr_action>status|events|complete|bind/(?:password|sms(?:/send)?))/?$ /api/iam/auth/wechat-qr/:requestId/${qr_action};
+      ~^(?:/api/iam)?/auth/wechat-qr/?$ /api/iam/auth/wechat-qr;
+      ~^(?:/api/iam)?/auth/wechat-qr/ /api/iam/auth/wechat-qr/*;
+      ~^/sso/thirdparty/ /sso/thirdparty/:clientCode;
+      ~^/sso/wechat-qr/ /sso/wechat-qr/*;
+      ~^/oidc/wechat-qr/ /oidc/wechat-qr/*;
+    }
+  http:
+    access_log_format: '$remote_addr [$time_local] $http_host "$request_method $iam_log_path" $status $request_time "$apisix_request_id"'
+
+plugins:
+  - request-id
+  - proxy-rewrite
+  - redirect
+  - cors

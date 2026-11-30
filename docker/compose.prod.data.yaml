@@ -17,7 +17,7 @@ x-postgres-environment: &postgres-environment
   POSTGRES_REPLICATION_CIDR: ${POSTGRES_REPLICATION_CIDR:-0.0.0.0/0}
 
 x-postgres-common: &postgres-common
-  image: ${POSTGRES_IMAGE:-docker.xuanyuan.run/postgres:18.4}
+  image: ${POSTGRES_IMAGE:-docker.xuanyuan.run/library/postgres:18.4}
   restart: unless-stopped
   environment: *postgres-environment
   healthcheck:
