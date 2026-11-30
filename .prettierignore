@@ -7,10 +7,6 @@ out/
 playwright-report/
 test-results/
 .agents/skills/
-.sandcastle/cache/
-.sandcastle/logs/
-.sandcastle/resources/
-.sandcastle/worktrees/
 packages/db/src/migrations/
 apps/sso/public/cap/
 apps/admin-api/static/

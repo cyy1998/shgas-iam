@@ -1,6 +1,0 @@
-.env
-cache/
-logs/
-worktrees/
-# External flock file for single-instance runs.
-runner.lock

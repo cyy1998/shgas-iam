@@ -10,9 +10,6 @@
     "includes": [
       "**/*.{cjs,css,cts,js,json,jsonc,jsx,mjs,mts,ts,tsx}",
       "!!.agents/skills",
-      "!!.sandcastle/cache",
-      "!!.sandcastle/logs",
-      "!!.sandcastle/worktrees",
       "!!apps/admin-api/static",
       "!!apps/sso/public/cap",
       "!!packages/db/src/migrations",

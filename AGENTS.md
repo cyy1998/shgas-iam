@@ -31,7 +31,7 @@
 
 - **三轨开发流**（详见[工作流补充](docs/agents/workflow.md)）：
   - **分析与设计（交互式会话）**：由任意交互式 Agent 协助调查、澄清、落盘设计与发布 Spec/tickets；交接 AFK 前读[设计与执行交接](docs/agents/sandcastle-afk.md#设计与执行交接)。
-  - **完整 Spec 执行**：默认交由[Sandcastle AFK](docs/agents/sandcastle-afk.md)；仅用户明确指定时手动运行 [`implement-spec`](.agents/skills/implement-spec/SKILL.md)。
+  - **完整 Spec 执行**：默认交由独立 `shgas-afk` 服务的[Sandcastle AFK](docs/agents/sandcastle-afk.md)；仅用户明确指定时手动运行 [`implement-spec`](.agents/skills/implement-spec/SKILL.md)。
   - **轻量直改与异常介入（Fast Track）**：单会话内直接完成实施、验证并按 `$pr` 创建 PR 交付；显式调用 [`implement`](.agents/skills/implement/SKILL.md) 时走其 TDD 与双轴评审流程。
 - 上游高频流程 skills 需用户点名后直接读取对应 `SKILL.md`：[`to-spec`](.agents/skills/to-spec/SKILL.md)、[`to-tickets`](.agents/skills/to-tickets/SKILL.md)、[`wayfinder`](.agents/skills/wayfinder/SKILL.md)、[`grill-with-docs`](.agents/skills/grill-with-docs/SKILL.md)、[`grill-me`](.agents/skills/grill-me/SKILL.md)、[`triage`](.agents/skills/triage/SKILL.md)；文中 `Call the Skill tool with "<name>"` 等效于直接读取 `.agents/skills/<name>/SKILL.md`。
 
