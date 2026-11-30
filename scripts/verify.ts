@@ -1,15 +1,25 @@
 #!/usr/bin/env node
-import "./require-linux.mjs";
+import "./require-linux.ts";
 import process from "node:process";
-import { runPnpmCommand } from "./run-pnpm-command.mjs";
+import { parseArgs } from "node:util";
+import { runPnpmCommand } from "./pnpm-command.ts";
 
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
+let isCheckOnly: boolean;
+try {
+  const { values, tokens } = parseArgs({
+    args: args[0] === "--" ? args.slice(1) : args,
+    options: { check: { type: "boolean", default: false } },
+    tokens: true,
+  });
+  if (tokens.length !== Number(values.check)) throw new Error("Expected at most one --check option.");
+  isCheckOnly = values.check;
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
   console.error("Usage: pnpm check | pnpm verify");
   process.exit(1);
 }
 
-const isCheckOnly = args[0] === "--check";
 const checkStage = {
   name: "check",
   commands: [

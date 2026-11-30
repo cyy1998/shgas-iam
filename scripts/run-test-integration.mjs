@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import "./require-linux.mjs";
+import "./require-linux.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-import { formatResourceFailure, runOwnedCommand } from "./owned-command.mjs";
+import { formatResourceFailure, runOwnedCommand } from "./owned-command.ts";
 import {
   parseApisixAdminConfig,
   testApisixAdminKeyEnv,
@@ -148,7 +148,7 @@ async function executeTasks({ root, logDirectory, tasks, taskEnvironments, optio
             "--bail",
             ...task.files.map((file) => `./${file}`),
           ],
-          fullLogFile: logPath,
+          logFile: logPath,
         });
         if (result.exitCode !== 0) {
           exitCode = result.exitCode;

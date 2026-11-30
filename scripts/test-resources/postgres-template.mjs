@@ -4,7 +4,7 @@ import {
   requireDedicatedPostgresTestUrl,
   TEST_POSTGRES_URL_ENV,
 } from "../../packages/test-support/src/dedicated-postgres-test-url.mjs";
-import { runOwnedCommand } from "../owned-command.mjs";
+import { runOwnedCommand } from "../owned-command.ts";
 
 export async function preparePostgresTemplate({
   databaseUrl,

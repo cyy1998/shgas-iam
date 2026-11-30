@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "types": ["bun", "node"],
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "allowJs": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -12,5 +13,15 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["./architecture-guard.ts", "./check-docs-index.ts", "./workspace-graph.d.mts", "./test-resources/*.d.mts"]
+  "include": [
+    "./architecture-guard.ts",
+    "./check-docs-index.ts",
+    "./owned-command.ts",
+    "./pnpm-command.ts",
+    "./require-linux.ts",
+    "./verify.ts",
+    "./verify-docs.ts",
+    "./workspace-graph.d.mts",
+    "./test-resources/*.d.mts"
+  ]
 }

@@ -1,5 +1,6 @@
 {
   "name": "iam-monorepo",
+  "type": "module",
   "packageManager": "pnpm@12.21.0",
   "private": true,
   "engines": {
@@ -13,10 +14,10 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --no-error-on-unmatched-pattern --check",
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
     "lint:fix": "biome check --formatter-enabled=false --write . && stylelint \"**/*.less\" --allow-empty-input",
-    "check": "node scripts/verify.mjs --check",
+    "check": "node scripts/verify.ts --check",
     "fix": "pnpm format && pnpm lint:fix",
     "test": "pnpm test:unit",
-    "test:unit": "node scripts/require-linux.mjs && turbo test:unit --concurrency=2",
+    "test:unit": "node scripts/require-linux.ts && turbo test:unit --concurrency=2",
     "test:integration": "node scripts/run-test-integration.mjs",
     "test:e2e": "pnpm --filter @iam/e2e-system test:e2e",
     "test:e2e:managed": "pnpm --filter @iam/e2e-system test:e2e:managed",
@@ -27,7 +28,7 @@
     "check:architecture": "bun scripts/check-architecture.ts",
     "check:docs": "bun scripts/check-docs-index.ts",
     "check:env-names": "bun scripts/check-env-names.ts",
-    "verify": "node scripts/verify.mjs",
+    "verify": "node scripts/verify.ts",
     "test:infra:up": "docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml up -d --build --wait",
     "test:infra:down": "docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml down --volumes --remove-orphans"
   },
