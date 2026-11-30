@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { resolveBuildCacheOverlays } from "../runtime/e2e-runtime.ts";
 
 type Compose = {
   services: Record<
@@ -17,6 +18,9 @@ const compose = Bun.YAML.parse(
 ) as Compose;
 const cache = Bun.YAML.parse(
   readFileSync(new URL("../../docker-compose.e2e.gha-cache.yml", import.meta.url), "utf8"),
+) as Compose;
+const cacheExport = Bun.YAML.parse(
+  readFileSync(new URL("../../docker-compose.e2e.gha-cache-export.yml", import.meta.url), "utf8"),
 ) as Compose;
 const buildServices = [
   "apisix",
@@ -123,8 +127,9 @@ const officialContextsByService: Record<string, Record<string, string>> = {
   sso: officialWebContexts,
 };
 
-test("isolates GHA caching and official registry contexts to an override for the ten images built per project", () => {
+test("separates GHA cache imports and official registry contexts from exports for the ten E2E images", () => {
   expect(Object.keys(cache.services).sort()).toEqual([...buildServices].sort());
+  expect(Object.keys(cacheExport.services).sort()).toEqual([...buildServices].sort());
   for (const service of buildServices) {
     expect(compose.services[service]?.image).toBe(`iam-e2e-${service}:\${E2E_IMAGE_TAG:-local}`);
     expect(compose.services[service]?.build).toBeDefined();
@@ -136,8 +141,31 @@ test("isolates GHA caching and official registry contexts to an override for the
       build: {
         ...(contexts ? { additional_contexts: contexts } : {}),
         cache_from: [`type=gha,scope=e2e-${service}`],
+      },
+    });
+    expect(cacheExport.services[service]).toEqual({
+      build: {
         cache_to: [`type=gha,mode=max,scope=e2e-${service}`],
       },
     });
   }
+});
+
+const readOverlay = "e2e/system/docker-compose.e2e.gha-cache.yml";
+const exportOverlay = "e2e/system/docker-compose.e2e.gha-cache-export.yml";
+
+test("selects and orders the overlays for explicit GHA cache modes", () => {
+  expect(resolveBuildCacheOverlays({ IAM_E2E_BUILDX_CACHE: "gha" })).toEqual([readOverlay, exportOverlay]);
+  const ciCacheEnvironment = { CI: "true", ACTIONS_RESULTS_URL: "https://example.test/results" };
+  expect(resolveBuildCacheOverlays({ ...ciCacheEnvironment, IAM_E2E_BUILDX_CACHE: " GHA-RO " })).toEqual([readOverlay]);
+  expect(resolveBuildCacheOverlays({ ...ciCacheEnvironment, IAM_E2E_BUILDX_CACHE: "off" })).toEqual([]);
+  expect(resolveBuildCacheOverlays({ ...ciCacheEnvironment, IAM_E2E_BUILDX_CACHE: "none" })).toEqual([]);
+  expect(() => resolveBuildCacheOverlays({ IAM_E2E_BUILDX_CACHE: "invalid" })).toThrow("IAM_E2E_BUILDX_CACHE");
+});
+
+test.each(["ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL"])("auto-enables GHA read and write in CI with %s", (key) => {
+  const cacheEnvironment = { [key]: "https://example.test/cache" };
+  expect(resolveBuildCacheOverlays({ ...cacheEnvironment, CI: "true" })).toEqual([readOverlay, exportOverlay]);
+  expect(resolveBuildCacheOverlays(cacheEnvironment)).toEqual([]);
+  expect(resolveBuildCacheOverlays({ CI: "true" })).toEqual([]);
 });

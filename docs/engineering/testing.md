@@ -78,5 +78,6 @@ expect(failure).toBeInstanceOf(ExpectedError);
   ```
 - **GitHub Actions `ci-gate`**：[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。纯文档变更由 `scripts/verify-docs.mjs` 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式/软链变更；改 `.agents/`、`.codex/`、脚本或源码均走完整代码路径）。**代码变更的 Draft PR 会被 `ci-gate` 拒绝**（因跳过 `e2e`）。
   Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。`ci-gate` 在运行摘要中记录触发事件、Draft 状态、`docs_only` 和上游 job 结果。
-- **CI E2E 失败产物**：`e2e-diagnostics-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 PG/Redis 快照留在 runner 上。
+- **CI E2E 分片与缓存**：两个分片各用一套独立的 Compose 栈和单个 Playwright worker。直接传入 `pnpm test:e2e --shard=<shard>/2`，镜像构建并发设为 4。`IAM_E2E_BUILDX_CACHE=gha` 读写缓存，仅用于 `main` push 的第 1 片。其余分片使用 `gha-ro` 读取缓存。`off` 或 `none` 禁用 GHA 缓存。未设置时，仅在 `CI=true` 且提供 `ACTIONS_CACHE_URL` 或 `ACTIONS_RESULTS_URL` 时自动使用 `gha`。
+- **CI E2E 失败产物**：`e2e-diagnostics-shard-<shard>-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 PG/Redis 快照留在 runner 上。
 - **Pre-commit `lint-staged` 冲突恢复**：普通提交自动对暂存文件做安全修复、排版与 `git diff --cached --check`。若部分暂存文件的未暂存改动在自动还原时冲突导致提交中止，**保留其输出的备份 stash 并按提示核对恢复，严禁用全仓 `git add` 或清空 stash 掩盖冲突**。
