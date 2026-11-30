@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import process from "node:process";
-import { TEST_POSTGRES_URL_ENV } from "../../packages/test-support/src/dedicated-postgres-test-url.ts";
-import { runOwnedCommand } from "../owned-command.ts";
+import { TEST_POSTGRES_URL_ENV } from "@iam/test-support/dedicated-postgres-test-url";
+import { runOwnedCommand } from "@iam/test-support/owned-command";
 
 type PostgresTemplateOptions = {
   databaseUrl: string;

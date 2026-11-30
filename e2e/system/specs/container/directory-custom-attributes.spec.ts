@@ -4,16 +4,16 @@ import { fileURLToPath } from "node:url";
 import { UserDocumentSchema } from "@iam/contracts";
 import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { formatResourceFailure, runOwnedCommand } from "@iam/test-support/owned-command";
 import type { APIResponse } from "@playwright/test";
 import { expect } from "@playwright/test";
-import { formatResourceFailure, runOwnedCommand } from "../../../scripts/owned-command.ts";
-import { loginToAdmin } from "../src/journeys/admin-client-journey.ts";
-import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../src/journeys/oidc-rp.ts";
-import { startE2EWorker, stopE2EWorker } from "../src/runtime/e2e-context.ts";
-import { test as gatewayTest } from "../src/runtime/gateway-test.ts";
+import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
+import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
+import { startE2EWorker, stopE2EWorker } from "../../src/runtime/e2e-context.ts";
+import { test as gatewayTest } from "../../src/runtime/e2e-test.ts";
 
 const publicationTimeoutMs = 45_000;
-const workspaceRoot = fileURLToPath(new URL("../", import.meta.url));
+const workspaceRoot = fileURLToPath(new URL("../../", import.meta.url));
 const definitionPath = "/api/iam/admin/custom-attribute-definitions";
 const attributes = [
   { entityType: "user", code: "on_call", displayName: "On call", valueType: "boolean" },
@@ -59,7 +59,7 @@ const test = gatewayTest.extend<{ withStoppedWorker: RunWithStoppedWorker }>({
             runDuringTest(async () => {
               const result = await runOwnedCommand({
                 executable: process.env.IAM_E2E_BUN_EXECUTABLE || "bun",
-                args: ["--no-env-file", "src/journeys/drop-user-attribute-wake.ts", code],
+                args: ["--no-env-file", "src/faults/drop-user-attribute-wake.ts", code],
                 cwd: workspaceRoot,
                 env: { ...process.env, DATABASE_URL: runtime.databaseUrl, IAM_E2E_REDIS_URL: runtime.redisUrl },
                 signal: controller.signal,

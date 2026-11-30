@@ -3,7 +3,7 @@ FROM ${BUN_IMAGE}
 WORKDIR /app
 COPY src/stubs/ ./src/stubs/
 COPY docker/e2e-stubs/entrypoint.ts ./docker/e2e-stubs/entrypoint.ts
-COPY docker/rp-terminal.html ./docker/rp-terminal.html
+COPY docker/e2e-stubs/rp-terminal.html ./docker/e2e-stubs/rp-terminal.html
 COPY test-assets/e2e-stubs-cert.pem ./test-assets/e2e-stubs-cert.pem
 COPY test-assets/e2e-stubs-key.pem ./test-assets/e2e-stubs-key.pem
 EXPOSE 443 8080

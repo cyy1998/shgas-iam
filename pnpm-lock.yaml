@@ -189,6 +189,9 @@ importers:
       '@iam/runtime':
         specifier: workspace:*
         version: link:packages/runtime
+      '@iam/test-support':
+        specifier: workspace:*
+        version: link:packages/test-support
       '@types/bun':
         specifier: 1.4.4
         version: 1.4.4

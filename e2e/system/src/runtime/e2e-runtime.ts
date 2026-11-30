@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { runOwnedCommand } from "@iam/test-support/owned-command";
 import { allocateLoopbackPort } from "@iam/test-support/process-smoke-harness";
 import Redis from "ioredis";
-import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
 import {
   createE2EGatewayApiKey,
   createE2EScenarioIdentity,

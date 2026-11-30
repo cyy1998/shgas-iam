@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatResourceFailure, runOwnedCommand } from "../../../../scripts/owned-command.ts";
+import { formatResourceFailure, runOwnedCommand } from "@iam/test-support/owned-command";
 import { readE2ERunContext } from "./e2e-context.ts";
 import { runManagedAcceptance } from "./managed-acceptance.ts";
 import { captureE2EInterruptions } from "./signals.ts";

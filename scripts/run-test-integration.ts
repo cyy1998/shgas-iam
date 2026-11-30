@@ -4,14 +4,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-import { formatResourceFailure, runOwnedCommand } from "./owned-command.ts";
 import {
   type ApisixAdminEndpoint,
   parseApisixAdminConfig,
   testApisixAdminKeyEnv,
   testApisixAdminUrlEnv,
   verifyApisixAdminBaseline,
-} from "./test-resources/apisix-admin.ts";
+} from "@iam/test-support/apisix-admin";
+import { formatResourceFailure, runOwnedCommand } from "@iam/test-support/owned-command";
 import {
   type IntegrationTask,
   parseIntegrationArguments,

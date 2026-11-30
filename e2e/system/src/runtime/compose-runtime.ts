@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
-import { type OwnedCommandOptions, runOwnedCommand } from "../../../../scripts/owned-command.ts";
+import { type OwnedCommandOptions, runOwnedCommand } from "@iam/test-support/owned-command";
 
 const composeFile = "e2e/system/docker-compose.e2e.yml";
 const projectPattern = /^iam-e2e-[a-f0-9]{32}$/u;

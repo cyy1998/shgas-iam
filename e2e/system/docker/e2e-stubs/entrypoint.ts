@@ -8,7 +8,7 @@ const httpPort = Number(process.env.IAM_E2E_STUBS_HTTP_PORT ?? "8080");
 const httpsPort = Number(process.env.IAM_E2E_STUBS_HTTPS_PORT ?? "443");
 const runId = process.env.IAM_E2E_WECOM_RUN_ID ?? "";
 
-const rpTerminalHtml = readFileSync(new URL("../rp-terminal.html", import.meta.url), "utf8");
+const rpTerminalHtml = readFileSync(new URL("./rp-terminal.html", import.meta.url), "utf8");
 const cert = readFileSync(new URL("../../test-assets/e2e-stubs-cert.pem", import.meta.url), "utf8");
 const key = readFileSync(new URL("../../test-assets/e2e-stubs-key.pem", import.meta.url), "utf8");
 
