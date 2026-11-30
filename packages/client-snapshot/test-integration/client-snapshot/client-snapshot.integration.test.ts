@@ -1,42 +1,32 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
 import { clientSnapshotKeys, createClientSnapshotMaintenanceTestFixture } from "@iam/client-snapshot/testing";
 import { ClientStatus } from "@iam/contracts";
-import { createExclusiveRedisTestHarness, createRedisTestScopeCloser } from "@iam/test-support/external-test-resources";
-import Redis from "ioredis";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import type Redis from "ioredis";
 
 let redis: Redis;
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
-const stopExecutors: Array<() => Promise<void>> = [];
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 beforeEach(async () => {
-  redis = trackRedis(
-    new Redis(harness.url, {
-      lazyConnect: true,
-      maxRetriesPerRequest: 0,
-      retryStrategy: () => null,
-    }),
-  );
-  await redis.connect();
+  const scope = await harness.openScope("client-snapshot", ["redis"]);
+  redis = scope.clients.redis;
 });
 afterEach(async () => {
-  await harness?.reset(stopExecutors);
-  stopExecutors.length = 0;
+  await harness?.reset(true);
 });
 afterAll(async () => {
   await harness?.close();
 });
 function trackRedis(client: Redis) {
-  stopExecutors.push(createRedisTestScopeCloser({ clients: [client] }));
+  harness.registerClient(client);
   return client;
 }
 function fixture() {
@@ -388,7 +378,9 @@ test("bad payload rebuilds; bad control clears both payloads; Redis failure neve
     }),
   );
   await disconnected.connect();
+  const ended = once(disconnected, "end");
   disconnected.disconnect();
+  await ended;
   const before = f.counts();
   const unavailable = createClientSnapshots({
     redis: disconnected,
@@ -425,7 +417,7 @@ test("targeted and full repair preserve non-target data, independent scan-only v
   const password = randomUUID();
   // ioredis selects the assigned logical database before running the scan-only verifier.
   await redis.acl("SETUSER", username, "on", `>${password}`, "~*", "-@all", "+select", "+scan");
-  stopExecutors.push(async () => {
+  harness.registerStopExecutor(async () => {
     await redis.acl("DELUSER", username);
   });
   const scanOnly = trackRedis(redis.duplicate({ username, password, lazyConnect: true, enableReadyCheck: false }));

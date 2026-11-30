@@ -3,15 +3,15 @@ import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { createJobQueue, createJobWorker } from "@iam/jobs";
 import { redisUrlString } from "@iam/runtime/redis/config";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import type { WorkerEnv } from "@worker/env";
 import { createWorkerHttpApp } from "@worker/http/server";
 import Redis from "ioredis";
-import { resetWorkerRedisTestDatabase, resolveWorkerRedisTestUrl } from "../support/redis-test-harness";
 
 let stopExecutors: Array<() => Promise<void> | void>;
 beforeEach(async () => {
   stopExecutors = [];
-  const observer = new Redis(resolveWorkerRedisTestUrl(process.env), {
+  const observer = new Redis(requireDedicatedRedisTestUrl(), {
     connectTimeout: 2_000,
     enableOfflineQueue: false,
     lazyConnect: true,
@@ -26,11 +26,11 @@ beforeEach(async () => {
   }
 });
 afterEach(async () => {
-  if (stopExecutors.length) await resetWorkerRedisTestDatabase(stopExecutors);
+  if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
 });
 
 function createFixture(readOnly = true) {
-  const redis = redisUrlString().parse(resolveWorkerRedisTestUrl(process.env));
+  const redis = redisUrlString().parse(requireDedicatedRedisTestUrl());
   const name = `test-${randomUUID()}`;
   const queue = createJobQueue<{ value: number }, number>({
     name,

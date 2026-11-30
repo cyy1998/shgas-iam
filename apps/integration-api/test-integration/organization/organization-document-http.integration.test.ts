@@ -3,6 +3,7 @@ import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { ClientStatus, OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import { customAttributeDefinitions, organizationClosures, organizationDocuments, organizations } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -21,10 +22,6 @@ import { createOrganizationRoute } from "@integration-api/routes/internal/organi
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
-import {
-  createIntegrationPostgresTestHarness,
-  type IntegrationPostgresTestHarness,
-} from "../support/resources.fixture";
 
 const now = new Date("2026-10-14T00:00:00.000Z");
 const internalClient: GenericClientRuntimeDto = {
@@ -40,12 +37,12 @@ const internalClient: GenericClientRuntimeDto = {
   createTime: now,
   updateTime: now,
 };
-let harness: IntegrationPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 let queryResource: ReturnType<typeof createDatabaseResource>;
 let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
-  harness = await createIntegrationPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
   queryResource = createDatabaseResource(harness.databaseUrl, "test-organization-query", true);
   const app = createOrganizationApp();
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });

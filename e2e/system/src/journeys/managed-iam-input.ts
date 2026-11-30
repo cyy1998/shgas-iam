@@ -6,7 +6,7 @@ const headerName = "(?:authorization|cookie|set-cookie)";
 const headerSecret = new RegExp(`(${headerName}\\s*:\\s*)[^\\r\\n]+`, "gi");
 const unfinishedHeader = new RegExp(`${headerName}(?:\\s*:\\s*|\\s*)$`, "i");
 
-export interface ManagedIamInput {
+interface ManagedIamInput {
   environment: "shrq-srv-test" | "shrq-srv-prod";
   origin: string;
   database: string;

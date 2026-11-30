@@ -1,15 +1,18 @@
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import Redis from "ioredis";
 import type { E2EScenarioReferences } from "../seed/seed.ts";
 import { type E2EComposeRun, readE2EComposeRun, runComposeCommand } from "./compose-runtime.ts";
+import { restorePostgresSnapshot } from "./postgres-snapshot.ts";
 
 export interface E2ERunContext {
-  version: 3;
+  version: 4;
   runId: string;
   project: string;
   projectDirectory: string;
+  artifactDirectory: string;
   resourceRecordPath: string;
   origin: string;
   internalOrigin: string;
@@ -18,7 +21,6 @@ export interface E2ERunContext {
   stubsToken: string;
   databaseUrl: string;
   redisUrl: string;
-  pgSnapshotPath: string;
   redisSnapshotPath: string;
   adminPassword: string;
   internalApiKey: string;
@@ -30,35 +32,18 @@ export type E2ERedisSnapshotEntry = { key: string; ttlMs: number; valueBase64: s
 export async function readE2ERunContext(path = process.env.IAM_E2E_CONTEXT_PATH): Promise<E2ERunContext> {
   if (!path) throw new Error("IAM_E2E_CONTEXT_PATH is required for Container E2E");
   const context: E2ERunContext = JSON.parse(await readFile(path, "utf8"));
-  if (context?.version !== 3) throw new Error("Unsupported E2E runtime context");
+  if (context?.version !== 4) throw new Error("Unsupported E2E runtime context");
   return context;
 }
 
 export async function resetE2EState(context: E2ERunContext) {
   const run = await readE2EResourceRun(context);
-  const sql = await readFile(context.pgSnapshotPath);
   const entries: E2ERedisSnapshotEntry[] = JSON.parse(await readFile(context.redisSnapshotPath, "utf8"));
-  const running = await runE2ECompose(run, ["ps", "--status", "running", "-q", "worker"]);
-  if (!running.trim()) await startWorker(run);
-  await runE2ECompose(
-    run,
-    [
-      "exec",
-      "-T",
-      "postgres",
-      "psql",
-      "--no-psqlrc",
-      "-U",
-      "iam_e2e",
-      "-d",
-      "iam_e2e",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "--single-transaction",
-      "--file=-",
-    ],
-    { input: sql, timeoutMs: 40_000 },
-  );
+  const running = await runComposeCommand(run, ["ps", "--status", "running", "-q", "worker"], { timeoutMs: 10_000 });
+  if (running.exitCode !== 0) throw new Error(`E2E could not check Worker status:\n${running.output}`);
+  // The managed runner also captures Compose warnings from stderr.
+  if (!/^[a-f0-9]{12}(?:[a-f0-9]{52})?$/mu.test(running.output)) await startWorker(run);
+  await restorePostgresSnapshot(run);
 
   const redis = new Redis(context.redisUrl, {
     lazyConnect: true,
@@ -86,7 +71,8 @@ export async function resetE2EState(context: E2ERunContext) {
 }
 
 export async function stopE2EWorker(context: E2ERunContext) {
-  await runE2ECompose(await readE2EResourceRun(context), ["stop", "worker"], { timeoutMs: 30_000 });
+  const result = await runComposeCommand(await readE2EResourceRun(context), ["stop", "worker"], { timeoutMs: 30_000 });
+  if (result.exitCode !== 0) throw new Error(`E2E could not stop Worker:\n${result.output}`);
 }
 
 export async function startE2EWorker(context: E2ERunContext) {
@@ -94,11 +80,12 @@ export async function startE2EWorker(context: E2ERunContext) {
 }
 
 async function startWorker(run: E2EComposeRun) {
-  await runE2ECompose(
+  const result = await runComposeCommand(
     run,
     ["up", "--detach", "--no-build", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "40", "worker"],
     { timeoutMs: 45_000 },
   );
+  if (result.exitCode !== 0) throw new Error(`E2E could not start Worker:\n${result.output}`);
 }
 
 async function readE2EResourceRun(context: E2ERunContext) {
@@ -107,65 +94,13 @@ async function readE2EResourceRun(context: E2ERunContext) {
   return run;
 }
 
-interface E2ECommandOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  signal?: AbortSignal;
-  timeoutMs?: number;
-  input?: Buffer;
-}
-
-export function runE2ECommand(executable: string, args: readonly string[], options: E2ECommandOptions = {}) {
-  options.signal?.throwIfAborted();
-  const { cwd, env, signal, timeoutMs = 10_000, input } = options;
-  return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-    const child = execFile(
-      executable,
-      args,
-      { cwd, env, signal, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(
-            new Error(
-              `${executable} ${args.join(" ")} failed
-${(stderr || stdout || error.message).slice(-4096)}`,
-              { cause: error },
-            ),
-          );
-        } else {
-          resolve({ stdout, stderr });
-        }
-      },
-    );
-    child.stdin?.on("error", (error) => {
-      if ((error as NodeJS.ErrnoException).code !== "EPIPE") reject(error);
-    });
-    child.stdin?.end(input);
-  });
-}
-
-export async function runE2ECompose(
-  run: E2EComposeRun,
-  args: string[],
-  options: Pick<E2ECommandOptions, "signal" | "timeoutMs" | "input"> & { includeStderr?: boolean } = {},
-) {
-  const { output } = await runComposeCommand(run, args, {
-    runCommand: async ({ executable, args = [], cwd, env }) => {
-      const { stdout, stderr } = await runE2ECommand(executable, args, { ...options, cwd, env });
-      return { exitCode: 0, signal: null, output: options.includeStderr ? stdout + stderr : stdout };
-    },
-  });
-  return output;
-}
-
-export async function resetE2EStubs(stubsOrigin: string, stubsToken: string, runId: string, signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(10_000);
+async function resetE2EStubs(stubsOrigin: string, stubsToken: string, runId: string) {
   const response = await fetch(new URL("/_stubs/reset", stubsOrigin), {
     method: "POST",
     headers: { authorization: `Bearer ${stubsToken}`, "content-type": "application/json" },
     body: JSON.stringify({ runId }),
     redirect: "error",
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: AbortSignal.timeout(10_000),
   });
   await response.body?.cancel();
   if (response.status !== 204) {
@@ -207,13 +142,20 @@ export async function readDeliveredSmsCode(
 export async function readE2EServiceLogs(
   context: E2ERunContext,
   service: string,
-  options: { since?: Date; tail?: number; signal?: AbortSignal } = {},
+  options: { since?: Date; tail?: number } = {},
 ) {
   const args = ["logs", "--no-color", "--no-log-prefix"];
   if (options.since !== undefined) args.push("--since", options.since.toISOString());
   if (options.tail !== undefined) args.push("--tail", String(options.tail));
-  return await runE2ECompose(await readE2EResourceRun(context), [...args, service], {
-    signal: options.signal,
-    includeStderr: true,
+  const run = await readE2EResourceRun(context);
+  return await withOwnedTemporaryDirectory({
+    prefix: "iam-e2e-service-logs-",
+    async run(directory) {
+      // Redaction assertions need the full requested log range, and the file is removed before returning.
+      const logFile = join(directory, "service.log");
+      const result = await runComposeCommand(run, [...args, service], { timeoutMs: 10_000, logFile });
+      if (result.exitCode !== 0) throw new Error(`E2E could not read ${service} logs (exit ${result.exitCode})`);
+      return await readFile(logFile, "utf8");
+    },
   });
 }

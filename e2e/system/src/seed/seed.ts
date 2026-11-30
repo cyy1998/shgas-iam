@@ -54,7 +54,7 @@ export type E2EScenarioGeneratedReferences = Pick<
 
 export type E2EScenarioSeedReferences = Omit<E2EScenarioReferences, keyof E2EScenarioGeneratedReferences>;
 
-export type E2EScenarioIdentity = Pick<
+type E2EScenarioIdentity = Pick<
   E2EScenarioReferences,
   | "adminUsername"
   | "hrAdminUsername"
@@ -90,7 +90,7 @@ export interface E2EScenarioOwner {
   ) => Promise<E2EScenarioGeneratedReferences>;
 }
 
-export interface SeedE2EScenarioInput {
+interface SeedE2EScenarioInput {
   adminPassword: string;
   canonicalOrigin: string;
   internalOrigin?: string;

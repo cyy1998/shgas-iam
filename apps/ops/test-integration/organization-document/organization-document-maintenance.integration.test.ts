@@ -13,9 +13,9 @@ import { createJobQueue, DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
 import { createOrganizationDocumentWorkerModule } from "@iam/jobs/documents/organization";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { redisUrlString } from "@iam/runtime/redis/config";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
-import { resetOpsRedisTestDatabase, resolveOpsRedisTestUrl } from "../support/redis-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 import { createOrganizationFixtureRuntime } from "./organization-worker-runtime";
 
@@ -24,13 +24,13 @@ beforeEach(() => {
   stopExecutors = [];
 });
 afterEach(async () => {
-  if (stopExecutors.length) await resetOpsRedisTestDatabase(stopExecutors);
+  if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
 });
 
 test("first build and incompatible schema recovery require a fresh full verification while other read models remain independent", async () => {
   const harness = await createOpsPostgresTestHarness();
   stopExecutors.push(harness.close);
-  const redisUrl = resolveOpsRedisTestUrl(process.env);
+  const redisUrl = requireDedicatedRedisTestUrl();
   const redis = redisUrlString().parse(redisUrl);
   const observer = new Redis(redisUrl);
   stopExecutors.push(async () => {
@@ -52,7 +52,7 @@ test("first build and incompatible schema recovery require a fresh full verifica
     {
       NODE_ENV: "test",
       IAM_OPS_DATABASE_URL: harness.databaseUrl,
-      IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+      IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
     },
     createLogger({ nodeEnv: "test", logLevel: "silent", logFormat: "json", sourceApp: LoggerSourceApp.Ops }),
   );
@@ -182,7 +182,7 @@ test("first build and incompatible schema recovery require a fresh full verifica
         ...process.env,
         NODE_ENV: "test",
         IAM_OPS_DATABASE_URL: harness.databaseUrl,
-        IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+        IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
         IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix,
         IAM_OPS_LOG_LEVEL: "info",
         IAM_OPS_LOG_FORMAT: "json",

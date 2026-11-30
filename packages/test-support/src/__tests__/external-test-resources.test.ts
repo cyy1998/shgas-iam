@@ -1,37 +1,72 @@
 import { expect, test } from "bun:test";
 import {
   createExclusiveRedisTestHarness,
+  createTestResourceCleanupStack,
   parseDedicatedRedisTestUrl,
-  requireDedicatedPostgresTestUrl,
   requireExternalTestUrl,
-  resetExclusiveRedisTestDatabase,
+  resetRedisTestDatabase,
   runWithOwnedTestResources,
 } from "@iam/test-support/external-test-resources";
 
-test("resets the exclusive Redis DB after all executors have stopped in reverse order", async () => {
-  const events: string[] = [];
-  const keys = new Set(["case-data", "unexpired-lock"]);
-  await resetExclusiveRedisTestDatabase({
-    redis: {
-      async flushdb() {
-        events.push("reset");
-        keys.clear();
-        return "OK";
-      },
-    },
-    stopExecutors: [
-      async () => {
-        events.push("connection stopped");
-      },
-      async () => {
-        events.push("consumer stopped");
-      },
-    ],
+test("closes dependencies in reverse registration order without repeating cleanup", async () => {
+  const resources = createTestResourceCleanupStack();
+  const stopped: string[] = [];
+  resources.registerCleanup(() => stopped.push("database"));
+  resources.registerCleanup(async () => {
+    await Promise.resolve();
+    stopped.push("runtime");
   });
-  expect({ events, keys: [...keys] }).toEqual({
-    events: ["consumer stopped", "connection stopped", "reset"],
-    keys: [],
+  resources.registerCleanup(() => stopped.push("HTTP server"));
+
+  await Promise.all([resources.close(), resources.close()]);
+
+  expect(stopped).toEqual(["HTTP server", "runtime", "database"]);
+});
+
+test("attempts all cleanups and reports failures in cleanup order", async () => {
+  const resources = createTestResourceCleanupStack();
+  const databaseFailure = new Error("database close failed");
+  const serverFailure = new Error("HTTP server close failed");
+  resources.registerCleanup(() => {
+    throw databaseFailure;
   });
+  resources.registerCleanup(async () => {
+    throw serverFailure;
+  });
+
+  let failure: unknown;
+  try {
+    await resources.close();
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect((failure as AggregateError).errors).toEqual([serverFailure, databaseFailure]);
+});
+
+test("cleans up partial initialization and reports the original failure as the cause", async () => {
+  const resources = createTestResourceCleanupStack();
+  const initializationFailure = new Error("runtime initialization failed");
+  const cleanupFailure = new Error("Redis close failed");
+  const stopped: string[] = [];
+  resources.registerCleanup(() => stopped.push("database"));
+  resources.registerCleanup(() => {
+    stopped.push("Redis");
+    throw cleanupFailure;
+  });
+
+  let failure: unknown;
+  try {
+    await resources.cleanupAfterFailure(initializationFailure);
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(stopped).toEqual(["Redis", "database"]);
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect((failure as AggregateError).cause).toBe(initializationFailure);
+  expect((failure as AggregateError).errors).toEqual([initializationFailure, cleanupFailure]);
 });
 
 test("attempts every executor stop, preserves stop errors and refuses to reset an uncertain DB", async () => {
@@ -40,27 +75,25 @@ test("attempts every executor stop, preserves stop errors and refuses to reset a
   const events: string[] = [];
   let caught: unknown;
   try {
-    await resetExclusiveRedisTestDatabase({
-      redis: {
-        async flushdb() {
-          events.push("reset");
-          return "OK";
-        },
-      },
-      stopExecutors: [
-        async () => {
+    await resetRedisTestDatabase(
+      [
+        () => {
           events.push("connection stop");
           throw firstFailure;
         },
-        async () => {
+        () => {
           events.push("other stop");
         },
-        async () => {
+        () => {
           events.push("consumer stop");
           throw secondFailure;
         },
       ],
-    });
+      () => {
+        events.push("resolve reset URL");
+        throw new Error("Redis reset URL should not be resolved");
+      },
+    );
   } catch (error) {
     caught = error;
   }
@@ -151,7 +184,7 @@ test("test Redis URLs preserve ACL identities and reject options that override c
   expect(failure).not.toContain("secret-password");
 });
 
-test("requires a dedicated PostgreSQL URL without falling back to a runtime database", () => {
+test("requires an explicit URL for external test resources", () => {
   const name = "IAM_TEST_POSTGRES_URL";
   const lane = "the explicit example external lane";
   const missing = captureErrorMessage(() =>
@@ -166,22 +199,9 @@ test("requires a dedicated PostgreSQL URL without falling back to a runtime data
     lane,
     name,
   });
-  const runtimeIdentity = captureErrorMessage(() =>
-    requireDedicatedPostgresTestUrl({
-      forbidden: [
-        {
-          name: "IAM_EXAMPLE_DATABASE_URL",
-          value: "postgresql://runtime-secret@db.test:5432/iam_test",
-        },
-      ],
-      name,
-      value: "postgres://test-secret@DB.TEST/iam_test",
-    }),
-  );
 
-  expect({ missing, runtimeIdentity, value }).toEqual({
+  expect({ missing, value }).toEqual({
     missing: `${name} is required for ${lane}; provide dedicated disposable test resources`,
-    runtimeIdentity: `${name} must not identify the same database as IAM_EXAMPLE_DATABASE_URL`,
     value: "postgres://test@db.test/iam_test",
   });
 });

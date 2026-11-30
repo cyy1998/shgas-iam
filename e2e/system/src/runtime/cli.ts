@@ -1,8 +1,9 @@
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatResourceFailure, runOwnedCommand } from "../../../../scripts/owned-command.ts";
-import { runManagedIamJourney } from "../journeys/managed-iam-journey.ts";
 import { readE2ERunContext } from "./e2e-context.ts";
+import { runManagedAcceptance } from "./managed-acceptance.ts";
+import { captureE2EInterruptions } from "./signals.ts";
 
 const workspaceRoot = fileURLToPath(new URL("../../", import.meta.url));
 const repositoryRoot = resolve(workspaceRoot, "../..");
@@ -30,7 +31,7 @@ async function runContainerPlaywright(args: string[]) {
       args: [join(workspaceRoot, "node_modules/@playwright/test/cli.js"), "test", ...playwright],
       cwd: workspaceRoot,
       inheritOutput: true,
-      logFile: join(dirname(contextPath), "playwright.log"),
+      logFile: join(context.artifactDirectory, "playwright.log"),
       signal,
       env: {
         ...process.env,
@@ -55,27 +56,18 @@ async function cleanupProject(args: string[]) {
   console.log(JSON.stringify({ status: "exact-project-cleaned", project }));
 }
 
-async function withCapturableSignals(operation: (signal: AbortSignal) => Promise<void>) {
-  const controller = new AbortController();
-  const onSigint = () => controller.abort(new Error("received SIGINT"));
-  const onSigterm = () => controller.abort(new Error("received SIGTERM"));
-  process.on("SIGINT", onSigint);
-  process.on("SIGTERM", onSigterm);
-  try {
-    await operation(controller.signal);
-  } finally {
-    process.removeListener("SIGINT", onSigint);
-    process.removeListener("SIGTERM", onSigterm);
-  }
-}
-
 if (import.meta.main) {
   const [command, ...args] = process.argv.slice(2);
   try {
     if (command === "e2e" && args.join(" ") !== "--managed" && args.join(" ") !== "-- --managed") {
       await runContainerPlaywright(args);
     } else if ((command === "managed" && args.length === 0) || command === "e2e") {
-      await withCapturableSignals(runManagedIamJourney);
+      const { signal, dispose } = captureE2EInterruptions();
+      try {
+        await runManagedAcceptance(signal);
+      } finally {
+        dispose();
+      }
     } else if (command === "cleanup") {
       await cleanupProject(args);
     } else if (command === "build-images") {

@@ -11,16 +11,17 @@ import {
   userDocumentOutboxEntries,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
 import pino from "pino";
-import { ownIntegrationTestExecutor, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
+import { testEnvironment } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
 test("legacy writes persist source facts, audit and Outbox before sending the synchronous production welcome SMS", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   const observed: unknown[] = [];
   const api = await createIntegrationApiApp({
     env: testEnvironment(pg.databaseUrl, {
@@ -40,7 +41,7 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
       return new Response(null, { status: 502 });
     },
   });
-  const close = ownIntegrationTestExecutor(api.close);
+  const close = integrationRedis.registerStopExecutor(api.close);
   try {
     const [parent] = await pg.db
       .insert(organizations)

@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createGenericClientCache, createGenericClientCacheInvalidation } from "@iam/client-snapshot/generic-cache";
 import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
-import { createExclusiveRedisTestHarness, createRedisTestScopeCloser } from "@iam/test-support/external-test-resources";
-import Redis from "ioredis";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import type Redis from "ioredis";
 import { z } from "zod";
 
 const schema = z.strictObject({
@@ -23,23 +23,16 @@ const secretKey = "cache:client:secret:internal-secret";
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
 let readerRedis: Redis;
 let adminRedis: Redis;
-let closeRedis: () => Promise<void>;
 
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 beforeEach(async () => {
-  const connect = { lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null };
-  readerRedis = new Redis(harness.url, connect);
-  adminRedis = new Redis(harness.url, connect);
-  closeRedis = createRedisTestScopeCloser({ clients: [readerRedis, adminRedis] });
-  await Promise.all([readerRedis.connect(), adminRedis.connect()]);
+  const scope = await harness.openScope("generic-client-cache", ["readerRedis", "adminRedis"]);
+  ({ readerRedis, adminRedis } = scope.clients);
 });
 afterEach(async () => {
-  await harness.reset([closeRedis]);
+  await harness?.reset(true);
 });
 afterAll(async () => {
   await harness.close();

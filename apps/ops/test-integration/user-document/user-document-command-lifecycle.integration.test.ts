@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { UserStatus } from "@iam/contracts";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
-import { resolveOpsRedisTestUrl } from "../support/redis-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
@@ -104,7 +104,7 @@ async function runVerify(
   interruptWhen?: (signal: AbortSignal) => Promise<void>,
 ) {
   const readiness = operation.startsWith("verify-");
-  const redisUrl = resolveOpsRedisTestUrl(process.env);
+  const redisUrl = requireDedicatedRedisTestUrl();
   return await runOpsCommand(
     {
       args: ["user-document", operation, ...args],

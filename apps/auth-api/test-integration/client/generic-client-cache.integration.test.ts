@@ -4,31 +4,23 @@ import { createGenericClientCache } from "@iam/client-snapshot/generic-cache";
 import { ClientStatus } from "@iam/contracts";
 import { createGenericClientRepository } from "@iam/db/client-snapshot";
 import { clients } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
-import { requireExternalTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
-import Redis from "ioredis";
-import {
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import { createAuthApiPostgresTestHarness } from "../support/postgres-test-harness";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 afterEach(resetAuthApiRedisTestDatabase);
 
 test("the API reader warms both Redis aliases with only the generic Client DTO", async () => {
-  await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const pg = await createAuthApiPostgresTestHarness(registerCleanup);
-    const redis = new Redis(
-      requireExternalTestUrl({
-        environment: process.env,
-        lane: "API Integration",
-        name: "IAM_TEST_REDIS_URL",
-      }),
-      { lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null },
-    );
-    registerCleanup(ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis)));
-    await redis.connect();
+  const resources = createTestResourceCleanupStack();
+  try {
+    const pg = await createDrizzlePostgresTestHarness();
+    resources.registerCleanup(pg.close);
+    const {
+      clients: { redis },
+      close,
+    } = await authRedis.openScope("generic-client-cache", ["redis"]);
+    resources.registerCleanup(close);
 
     const clientCode = `portal-${randomUUID()}`;
     const clientSecret = "internal-secret";
@@ -74,5 +66,8 @@ test("the API reader warms both Redis aliases with only the generic Client DTO",
       JSON.parse(JSON.stringify(expected)),
       JSON.parse(JSON.stringify(expected)),
     ]);
-  });
+  } catch (error) {
+    return await resources.cleanupAfterFailure(error);
+  }
+  await resources.close();
 });

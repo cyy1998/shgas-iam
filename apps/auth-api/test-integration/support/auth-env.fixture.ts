@@ -1,5 +1,5 @@
 import { type Env, parseAuthApiEnv } from "@auth-api/env";
-import { requireExternalTestUrl } from "@iam/test-support/external-test-resources";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 
 export const internalOrigin = "https://internal.example";
 export const externalOrigin = "https://external.example";
@@ -9,11 +9,7 @@ export function authTestEnv(databaseUrl: string, overrides: NodeJS.ProcessEnv = 
   return parseAuthApiEnv({
     NODE_ENV: "test",
     IAM_AUTH_API_DATABASE_URL: databaseUrl,
-    IAM_AUTH_API_REDIS_URL: requireExternalTestUrl({
-      environment: process.env,
-      lane: "Auth API Integration",
-      name: "IAM_TEST_REDIS_URL",
-    }),
+    IAM_AUTH_API_REDIS_URL: requireDedicatedRedisTestUrl(),
     IAM_AUTH_API_SMS_URL: "https://sms.example.test/send",
     IAM_AUTH_API_SMS_SIGNATURE_KEY: "fixture",
     IAM_AUTH_API_WECHAT_CORP_ID: "fixture",

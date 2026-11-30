@@ -134,7 +134,7 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
 );
 
 test("managed continuation keeps its original callback after allowlist edits and expires without renewal", async () => {
-  const f = await fixture(30, undefined, 45, 1);
+  const f = await fixture({ continuationTtlSeconds: 1 });
   try {
     const redirectUrl = "https://app.example/work/order?order=1";
     configure(f, ["https://app.example/work/*"]);
@@ -166,7 +166,7 @@ test("managed continuation keeps its original callback after allowlist edits and
 });
 
 test("expired managed Code cannot deliver a Cookie or Token", async () => {
-  const f = await fixture(1);
+  const f = await fixture({ codeTtlSeconds: 1 });
   try {
     const redirectUrl = "https://app.example/work";
     configure(f, [redirectUrl]);

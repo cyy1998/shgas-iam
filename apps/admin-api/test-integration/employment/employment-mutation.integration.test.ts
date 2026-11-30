@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import type { AdminApiTxPorts } from "@admin-api/composition/tx";
@@ -42,6 +42,7 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
@@ -54,25 +55,14 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { withTestFullOrganizationResponsibilityAuthorization } from "../../src/testing/admin-authorization";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import {
   createUserDocumentSourceConsumer,
   expectCompletedUserDocumentSources,
 } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness;
+const getHarness = useDrizzlePostgresTestHarness();
 const now = new Date("2026-09-06T16:00:00Z");
 const today = "2026-09-07";
-beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
 
 function commands(
   decorate: (tx: TransactionContext<AdminApiTxPorts>) => AdminApiTxPorts = (tx) => tx,
@@ -84,7 +74,7 @@ function commands(
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["employment-job"] }));
   const uow = mapUnitOfWork(
     createAdminApiUnitOfWork({
-      db: harness.db,
+      db: getHarness().db,
       clock,
       logger: { error: mock(() => undefined), warn: mock(() => undefined) },
       organizationDocumentJobProducer: {
@@ -92,7 +82,7 @@ function commands(
           return { enqueued: 0 };
         },
       },
-      userDocumentJobProducer: createUserDocumentSourceConsumer(harness.db, enqueueRebuildJobs, clock),
+      userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, clock),
     }),
     decorate,
   );
@@ -103,7 +93,7 @@ function commands(
     responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
     userDocumentInvalidation: tx.userDocumentInvalidation,
   }));
-  const repositories = createAdminApiRepositories(harness.db);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const store = createInMemorySubjectAccessStore(
     initialSubjectIdentifier
       ? [
@@ -139,7 +129,7 @@ function commands(
           : barrier,
         logger: { warn: mock(() => undefined) },
         random,
-        transitionIntent: createSubjectAccessTransitionRepository(harness.db),
+        transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
       }),
       uow: mapUnitOfWork(uow, (tx) => ({
         employmentStore: tx.repositories.employment,
@@ -273,12 +263,12 @@ async function employmentAuthorization(organizationId: number, scoped: boolean) 
 }
 
 async function seed(withEmployment = true) {
-  const [user] = await harness.db
-    .insert(users)
+  const [user] = await getHarness()
+    .db.insert(users)
     .values({ username: "holder", name: "Holder", userType: UserType.Formal })
     .returning();
-  const [org] = await harness.db
-    .insert(organizations)
+  const [org] = await getHarness()
+    .db.insert(organizations)
     .values({
       orgCode: "ORG",
       orgName: "Org",
@@ -287,8 +277,11 @@ async function seed(withEmployment = true) {
       orgType: OrganizationType.Department,
     })
     .returning();
-  await harness.db.insert(organizationClosures).values({ ancestorId: org!.id, descendantId: org!.id, depth: 0 });
-  const [position] = await harness.db.insert(positions).values({ posCode: "POS", posName: "Position" }).returning();
+  await getHarness().db.insert(organizationClosures).values({ ancestorId: org!.id, descendantId: org!.id, depth: 0 });
+  const [position] = await getHarness()
+    .db.insert(positions)
+    .values({ posCode: "POS", posName: "Position" })
+    .returning();
   const value = {
     userId: user!.id,
     orgId: org!.id,
@@ -296,12 +289,14 @@ async function seed(withEmployment = true) {
     startTime: "2026-01-01",
     status: EmploymentStatus.Enable,
   };
-  const employment = withEmployment ? (await harness.db.insert(employments).values(value).returning())[0]! : undefined;
+  const employment = withEmployment
+    ? (await getHarness().db.insert(employments).values(value).returning())[0]!
+    : undefined;
   return { user: user!, org: org!, position: position!, employment, value };
 }
 async function seedAssignments(employmentId: number, targetOrganizationId: number) {
-  return await harness.db
-    .insert(assignments)
+  return await getHarness()
+    .db.insert(assignments)
     .values([
       {
         employmentId,
@@ -322,12 +317,12 @@ async function seedAssignments(employmentId: number, targetOrganizationId: numbe
 }
 async function facts() {
   return {
-    users: await harness.db.select().from(users).orderBy(users.id),
-    employments: await harness.db.select().from(employments).orderBy(employments.id),
-    assignments: await harness.db.select().from(assignments).orderBy(assignments.id),
-    audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await harness.db.select().from(userDocumentRebuildStates),
-    outbox: await harness.db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
+    users: await getHarness().db.select().from(users).orderBy(users.id),
+    employments: await getHarness().db.select().from(employments).orderBy(employments.id),
+    assignments: await getHarness().db.select().from(assignments).orderBy(assignments.id),
+    audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
+    dirty: await getHarness().db.select().from(userDocumentRebuildStates),
+    outbox: await getHarness().db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
   };
 }
 async function failure(operation: () => Promise<unknown>) {
@@ -341,7 +336,7 @@ async function failure(operation: () => Promise<unknown>) {
 async function waitForLock(table: string, minimum = 1) {
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
-    const rows = await harness.sql<{ blocked: boolean }[]>`select count(*) >= ${minimum} as blocked
+    const rows = await getHarness().sql<{ blocked: boolean }[]>`select count(*) >= ${minimum} as blocked
       from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
       and application_name = current_setting('application_name') and pid <> pg_backend_pid()
       and query like ${`%${table}%`}`;
@@ -353,16 +348,18 @@ async function waitForLock(table: string, minimum = 1) {
 describe("Employment lifecycle reads through production PostgreSQL", () => {
   test("filters users independently from broad employment keywords before counting and paging", async () => {
     const fixture = await seed();
-    const [otherUser] = await harness.db
-      .insert(users)
+    const [otherUser] = await getHarness()
+      .db.insert(users)
       .values({
         username: "other_account%7",
         name: "Other User",
         userType: UserType.Formal,
       })
       .returning();
-    await harness.db.insert(employments).values({ ...fixture.value, userId: otherUser!.id });
-    const repository = createAdminApiRepositories(harness.db).employment;
+    await getHarness()
+      .db.insert(employments)
+      .values({ ...fixture.value, userId: otherUser!.id });
+    const repository = createAdminApiRepositories(getHarness().db).employment;
     const search = (userText: string, exactConditions = {}) =>
       repository.searchEmploymentsFuzzyForAdminPaged(
         EmploymentAdminPaginationQueryDtoSchema.parse({
@@ -427,19 +424,19 @@ describe("Employment lifecycle reads through production PostgreSQL", () => {
     },
   ])("returns $name without hiding lifecycle facts", async ({ organizationStatus, positionStatus, isDelete }) => {
     const fixture = await seed();
-    const [organization] = await harness.db
-      .update(organizations)
+    const [organization] = await getHarness()
+      .db.update(organizations)
       .set({ status: organizationStatus, isDelete })
       .where(eq(organizations.id, fixture.org.id))
       .returning();
-    const [position] = await harness.db
-      .update(positions)
+    const [position] = await getHarness()
+      .db.update(positions)
       .set({ status: positionStatus, isDelete })
       .where(eq(positions.id, fixture.position.id))
       .returning();
 
     if (!fixture.employment || !organization || !position) throw new Error("Expected seeded lifecycle records");
-    const repository = createAdminApiRepositories(harness.db).employment;
+    const repository = createAdminApiRepositories(getHarness().db).employment;
     const context = await repository.getEmploymentLifecycleContextById(fixture.employment.id);
 
     expect(context).toEqual({ employment: fixture.employment, organization, position });
@@ -485,15 +482,15 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       const fixture = await seed();
       const app = employmentApp(commands(), fixture.user.id);
       for (const status of [EmploymentStatus.Enable, EmploymentStatus.Pending, EmploymentStatus.Pause] as const) {
-        const [position] = await harness.db
-          .insert(positions)
+        const [position] = await getHarness()
+          .db.insert(positions)
           .values({
             posCode: `EDIT-${status}`,
             posName: "Date edit",
           })
           .returning();
-        const [employment] = await harness.db
-          .insert(employments)
+        const [employment] = await getHarness()
+          .db.insert(employments)
           .values({
             ...fixture.value,
             posId: position!.id,
@@ -545,8 +542,8 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     test(`${protocol} clears dates and never restores a responsibility paused by a date edit`, async () => {
       const fixture = await seed();
       const id = fixture.employment!.id;
-      const [outside] = await harness.db
-        .insert(organizations)
+      const [outside] = await getHarness()
+        .db.insert(organizations)
         .values({
           orgCode: "OUTSIDE",
           orgName: "Outside HR",
@@ -556,8 +553,8 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         })
         .returning();
       const children = await seedAssignments(id, outside!.id);
-      await harness.db
-        .update(assignments)
+      await getHarness()
+        .db.update(assignments)
         .set({ status: AssignmentStatus.Pause })
         .where(eq(assignments.id, children[1]!.id));
       const app = employmentApp(commands(), fixture.user.id, fixture.org.id);
@@ -573,7 +570,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         { action: "admin.organization_responsibility_assignment.pause", targetId: children[0]!.id, eventTime: now },
         { action: "admin.employment.update", targetId: id, eventTime: now },
       ]);
-      await expectCompletedUserDocumentSources(harness.db, fixture.user.id, [
+      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
         "employment",
         "organization-responsibility-assignment",
       ]);
@@ -606,10 +603,10 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     test(`${protocol} HR edit ends an in-scope Employment and uses the submitted start and actual cutoff day`, async () => {
       const fixture = await seed();
       const id = fixture.employment!.id;
-      await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
+      await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
       const children = await seedAssignments(id, fixture.org.id);
-      await harness.db
-        .update(assignments)
+      await getHarness()
+        .db.update(assignments)
         .set({ status: AssignmentStatus.Pause })
         .where(eq(assignments.id, children[1]!.id));
       const app = employmentApp(commands(), fixture.user.id, fixture.org.id);
@@ -646,7 +643,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
           finalPeriod: { startTime: "2026-08-30", endTime: today },
         },
       });
-      await expectCompletedUserDocumentSources(harness.db, fixture.user.id, [
+      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
         "employment",
         "organization-responsibility-assignment",
       ]);
@@ -655,7 +652,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
   test("A note edit leaves an overdue Enable Employment and its responsibilities unchanged", async () => {
     const fixture = await seed();
     const id = fixture.employment!.id;
-    await harness.db.update(employments).set({ endTime: today }).where(eq(employments.id, id));
+    await getHarness().db.update(employments).set({ endTime: today }).where(eq(employments.id, id));
     await seedAssignments(id, fixture.org.id);
     const app = employmentApp(commands(), fixture.user.id);
     const before = await facts();
@@ -788,13 +785,13 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       const id = fixture.employment!.id;
       const children = await seedAssignments(id, fixture.org.id);
       if (command === "resume") {
-        await harness.db
-          .update(employments)
+        await getHarness()
+          .db.update(employments)
           .set({ status: EmploymentStatus.Pause, endTime: today })
           .where(eq(employments.id, id));
       }
-      await harness.db
-        .update(assignments)
+      await getHarness()
+        .db.update(assignments)
         .set({ status: AssignmentStatus.Pause })
         .where(eq(assignments.id, children[0]!.id));
       const locked = Promise.withResolvers<void>();
@@ -803,7 +800,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       const clock = { nowDate: () => instant };
       const subject = commands(undefined, undefined, undefined, undefined, clock);
       const app = employmentApp(subject, fixture.user.id);
-      const otherTransaction = harness.sql.begin(async (tx) => {
+      const otherTransaction = getHarness().sql.begin(async (tx) => {
         await tx`select id from organization_responsibility_assignment where id = ${children[1]!.id} for update`;
         locked.resolve();
         await release.promise;
@@ -829,7 +826,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       try {
         await waitForLock("organization_responsibility_assignment");
         const lockedEmployment = await failure(() =>
-          harness.sql.begin(async (tx) => {
+          getHarness().sql.begin(async (tx) => {
             await tx`select id from employment where id = ${id} for update nowait`;
           }),
         );
@@ -874,7 +871,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     await expectEmploymentDetail(app, "tRPC", id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
     const after = await facts();
     expect(after.audits).toMatchObject([{ action: "admin.employment.update", details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(harness.db, fixture.user.id);
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id);
   });
 });
 describe("Employment mutations through production PostgreSQL UnitOfWork", () => {
@@ -909,8 +906,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       async ({ startTime, endTime, target }) => {
         const fixture = await seed(false);
         const initiallyPending = target === EmploymentStatus.Pending;
-        const [row] = await harness.db
-          .insert(employments)
+        const [row] = await getHarness()
+          .db.insert(employments)
           .values({
             ...fixture.value,
             startTime,
@@ -979,8 +976,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
 
     test(protocol + " transfers a Pending Employment immediately with an independent cutoff date", async () => {
       const fixture = await seed(false);
-      const [row] = await harness.db
-        .insert(employments)
+      const [row] = await getHarness()
+        .db.insert(employments)
         .values({
           ...fixture.value,
           startTime: tomorrow,
@@ -989,7 +986,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           status: EmploymentStatus.Pending,
         })
         .returning();
-      await harness.db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+      await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
       const app = employmentApp(commands(), fixture.user.id);
       const data = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: false };
       const before = await facts();
@@ -1009,13 +1006,16 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
 
     test(protocol + " lets HR set an in-scope Pending Primary and includes it in resignation", async () => {
       const fixture = await seed();
-      const [position] = await harness.db
-        .insert(positions)
+      const [position] = await getHarness()
+        .db.insert(positions)
         .values({ posCode: "SECOND", posName: "Second" })
         .returning();
-      await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, fixture.employment!.id));
-      const [pending] = await harness.db
-        .insert(employments)
+      await getHarness()
+        .db.update(employments)
+        .set({ isPrimary: true })
+        .where(eq(employments.id, fixture.employment!.id));
+      const [pending] = await getHarness()
+        .db.insert(employments)
         .values({
           ...fixture.value,
           posId: position!.id,
@@ -1048,8 +1048,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
 
     test(protocol + " conceals a Pending Employment outside HR scope without writing", async () => {
       const fixture = await seed(false);
-      const [row] = await harness.db
-        .insert(employments)
+      const [row] = await getHarness()
+        .db.insert(employments)
         .values({
           ...fixture.value,
           startTime: tomorrow,
@@ -1144,7 +1144,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
       test(`New tenures by ${scoped ? "HR" : "Full"} respect User status ${status}`, async () => {
         const fixture = await seed(false);
-        await harness.db.update(users).set({ status }).where(eq(users.id, fixture.user.id));
+        await getHarness().db.update(users).set({ status }).where(eq(users.id, fixture.user.id));
         const authorization = await employmentAuthorization(fixture.org.id, scoped);
         const subject = commands();
         const before = await facts();
@@ -1174,7 +1174,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           expect(after.users).toEqual(before.users);
           expect(after.audits).toMatchObject([{ action: "admin.employment.create" }]);
           expect(after.dirty).toHaveLength(1);
-          await harness.db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+          await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
           const transferred = await subject.transfer.execute(
             {
               employmentId: result.result.id,
@@ -1197,16 +1197,18 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const fixture = await seed();
       const id = fixture.employment!.id;
       await seedAssignments(id, fixture.org.id);
-      await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
-      await harness.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
-      const [otherPosition] = await harness.db
-        .insert(positions)
+      await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
+      await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
+      const [otherPosition] = await getHarness()
+        .db.insert(positions)
         .values([
           { posCode: "OTHER", posName: "Other primary" },
           { posCode: "DEST", posName: "Destination" },
         ])
         .returning();
-      await harness.db.insert(employments).values({ ...fixture.value, posId: otherPosition!.id, isPrimary: true });
+      await getHarness()
+        .db.insert(employments)
+        .values({ ...fixture.value, posId: otherPosition!.id, isPrimary: true });
       const authorization = await employmentAuthorization(fixture.org.id, scoped);
       const subject = commands();
       const before = await facts();
@@ -1228,7 +1230,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const fixture = await seed();
       const id = fixture.employment!.id;
       await seedAssignments(id, fixture.org.id);
-      await harness.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
+      await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
       const authorization = await employmentAuthorization(fixture.org.id, scoped);
       const subject = commands();
       const edit = await subject.update.execute(
@@ -1274,21 +1276,21 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     test(`${protocol} ends, transfers and resigns using the same Beijing date and retains original dates in audit`, async () => {
       const fixture = await seed();
       const original = fixture.employment;
-      const [secondPosition] = await harness.db
-        .insert(positions)
+      const [secondPosition] = await getHarness()
+        .db.insert(positions)
         .values([
           { posCode: "SECOND", posName: "Second" },
           { posCode: "DEST", posName: "Destination" },
         ])
         .returning();
       if (!original || !secondPosition) throw new Error("Missing Employment fixture");
-      const [second] = await harness.db
-        .insert(employments)
+      const [second] = await getHarness()
+        .db.insert(employments)
         .values({ ...fixture.value, posId: secondPosition.id, isPrimary: true, startTime: today })
         .returning();
       if (!second) throw new Error("Missing second Employment fixture");
-      await harness.db
-        .update(employments)
+      await getHarness()
+        .db.update(employments)
         .set({ startTime: "2026-10-01", endTime: "2026-10-31" })
         .where(eq(employments.id, original.id));
       await seedAssignments(original.id, fixture.org.id);
@@ -1336,13 +1338,13 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         const mutation = { changed: true, result: action.result };
         expect(result).toMatchObject(protocol === "REST" ? { data: mutation } : { result: { data: mutation } });
         if (action !== actions[2]) {
-          const [user] = await harness.db.select().from(users).where(eq(users.id, fixture.user.id));
+          const [user] = await getHarness().db.select().from(users).where(eq(users.id, fixture.user.id));
           expect(user?.status).toBe(UserStatus.Enable);
           expect(subject.revokeUserSessions).not.toHaveBeenCalled();
         }
         if (action === actions[1]) {
-          const [created] = await harness.db
-            .select()
+          const [created] = await getHarness()
+            .db.select()
             .from(employments)
             .where(eq(employments.status, EmploymentStatus.Enable));
           expect(created).toMatchObject({ startTime: today, endTime: null, isPrimary: true });
@@ -1392,7 +1394,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         { status: AssignmentStatus.Disable, endTime: now },
         { status: AssignmentStatus.Disable, endTime: now },
       ]);
-      await expectCompletedUserDocumentSources(harness.db, fixture.user.id, [
+      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
         "employment",
         "organization-responsibility-assignment",
         "user",
@@ -1402,13 +1404,13 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     test(`${protocol} uses the current User status for stale create/transfer requests and returns a stable rejection`, async () => {
       const fixture = await seed();
       await seedAssignments(fixture.employment!.id, fixture.org.id);
-      await harness.db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+      await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
       const subject = commands();
       const app = employmentApp(subject, fixture.user.id);
       const visible = await app.request(`/admin/employments/${fixture.employment!.id}`);
       const visibleBody = await visible.json();
       expect(visibleBody).toMatchObject({ data: { allowedActions: { transfer: { allowed: true } } } });
-      await harness.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
+      await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
       const before = await facts();
       for (const command of ["create", "transfer"] as const) {
         const body =
@@ -1493,21 +1495,21 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     test(`${command} waits for the lower Primary before locking its higher URL target`, async () => {
       const fixture = await seed();
       const lowId = fixture.employment!.id;
-      await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, lowId));
-      const [otherPosition, destination] = await harness.db
-        .insert(positions)
+      await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, lowId));
+      const [otherPosition, destination] = await getHarness()
+        .db.insert(positions)
         .values([
           { posCode: "OTHER", posName: "Other" },
           { posCode: "DEST", posName: "Destination" },
         ])
         .returning();
-      const [higher] = await harness.db
-        .insert(employments)
+      const [higher] = await getHarness()
+        .db.insert(employments)
         .values({ ...fixture.value, posId: otherPosition!.id })
         .returning();
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const blocker = harness.sql.begin(async (tx) => {
+      const blocker = getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${lowId} for update`;
         entered.resolve();
         await release.promise;
@@ -1527,7 +1529,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       try {
         await waitForLock("employment");
         // If the command locks its URL target first, this real NOWAIT fails.
-        await harness.sql.begin(async (tx) => {
+        await getHarness().sql.begin(async (tx) => {
           await tx`select id from employment where id = ${higher!.id} for update nowait`;
           await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
           await tx`select id from organization where id = ${fixture.org.id} for update nowait`;
@@ -1552,17 +1554,17 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
   test("Primary Create and Transfer share ascending locks for their existing multirow write sets", async () => {
     const fixture = await seed();
     const lowId = fixture.employment!.id;
-    await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, lowId));
-    const [higherPosition] = await harness.db
-      .insert(positions)
+    await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, lowId));
+    const [higherPosition] = await getHarness()
+      .db.insert(positions)
       .values([
         { posCode: "HIGH", posName: "Higher existing Primary" },
         { posCode: "CREATE", posName: "Created position" },
         { posCode: "TRANSFER", posName: "Transferred position" },
       ])
       .returning();
-    const [higher] = await harness.db
-      .insert(employments)
+    const [higher] = await getHarness()
+      .db.insert(employments)
       .values({
         ...fixture.value,
         posId: higherPosition!.id,
@@ -1571,7 +1573,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       .returning();
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const blocker = harness.sql.begin(async (tx) => {
+    const blocker = getHarness().sql.begin(async (tx) => {
       await tx`select id from employment where id = ${lowId} for update`;
       entered.resolve();
       await release.promise;
@@ -1595,7 +1597,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       });
       await waitForLock("employment", 2);
       // Both commands selected the same two existing rows. Neither may prelock the higher row.
-      await harness.sql.begin(async (tx) => {
+      await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${higher!.id} for update nowait`;
         await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
         await tx`select id from organization where id = ${fixture.org.id} for update nowait`;
@@ -1635,7 +1637,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       "admin.employment.transfer",
     ]);
     expect(after.audits.map((row) => row.details)).toMatchObject([{ changed: true }, { changed: true }]);
-    await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
     expect(subject.enqueueRebuildJobs).toHaveBeenCalledTimes(2);
   });
 
@@ -1644,15 +1646,15 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     async (expired) => {
       const fixture = await seed();
       const id = fixture.employment!.id;
-      await harness.db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
-      await harness.db.insert(positions).values({ posCode: "NEW", posName: "New Position" });
+      await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
+      await getHarness().db.insert(positions).values({ posCode: "NEW", posName: "New Position" });
       const before = await facts();
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       let instant = new Date("2026-09-07T15:59:59Z");
       const subject = commands(undefined, undefined, undefined, undefined, { nowDate: () => instant });
       const app = employmentApp(subject, fixture.user.id);
-      const blocker = harness.sql.begin(async (tx) => {
+      const blocker = getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${id} for update`;
         entered.resolve();
         await release.promise;
@@ -1720,14 +1722,16 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     test(`Transfer ${stage} failure rolls back old tenure, responsibilities, prior Primary, audit and dirty`, async () => {
       const fixture = await seed();
       await seedAssignments(fixture.employment!.id, fixture.org.id);
-      const [primaryPosition, destination] = await harness.db
-        .insert(positions)
+      const [primaryPosition, destination] = await getHarness()
+        .db.insert(positions)
         .values([
           { posCode: "PRIMARY", posName: "Primary" },
           { posCode: "DEST", posName: "Destination" },
         ])
         .returning();
-      await harness.db.insert(employments).values({ ...fixture.value, posId: primaryPosition!.id, isPrimary: true });
+      await getHarness()
+        .db.insert(employments)
+        .values({ ...fixture.value, posId: primaryPosition!.id, isPrimary: true });
       const sentinel = new Error(`transfer ${stage}`);
       let contenderId: number | undefined;
       const subject = commands((tx) => ({
@@ -1761,8 +1765,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
                   ...tx.repositories.employment,
                   createEmploymentRecord: async (input) => {
                     // The competing committed insert happens after the production duplicate precheck.
-                    const [contender] = await harness.db
-                      .insert(employments)
+                    const [contender] = await getHarness()
+                      .db.insert(employments)
                       .values({ ...fixture.value, posId: destination!.id })
                       .returning();
                     contenderId = contender!.id;
@@ -1794,11 +1798,11 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const fixture = await seed();
     const children = await seedAssignments(fixture.employment!.id, fixture.org.id);
     const historicalEnd = new Date("2026-07-01T00:00:00Z");
-    await harness.db
-      .update(assignments)
+    await getHarness()
+      .db.update(assignments)
       .set({ status: AssignmentStatus.Disable, endTime: historicalEnd })
       .where(eq(assignments.id, children[0]!.id));
-    await harness.db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+    await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
     const subject = commands();
     const input = {
       employmentId: fixture.employment!.id,
@@ -1822,7 +1826,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
     expect(after.assignments.map((row) => row.endTime)).toEqual([historicalEnd, now]);
     expect(after.audits).toHaveLength(2);
-    await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
     const retry = await failure(() => subject.transfer.execute(input));
     expect(retry).toBeInstanceOf(EmploymentNotEditableError);
     const afterRetry = await facts();
@@ -1857,7 +1861,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             : second.availability.execute({ employmentId: id, command: "pause" });
       try {
         await waitForLock("employment");
-        await harness.sql.begin(async (tx) => {
+        await getHarness().sql.begin(async (tx) => {
           await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
           await tx`select id from organization where id = ${fixture.org.id} for update nowait`;
           await tx`select id from position where id = ${fixture.position.id} for update nowait`;
@@ -1877,7 +1881,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       });
       expect(after.audits).toHaveLength(2);
       expect(after.audits[1]!.details).toMatchObject({ changed: secondCommand !== "pause" });
-      await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+      await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
     });
   }
 
@@ -1975,17 +1979,17 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const children = await seedAssignments(fixture.employment!.id, fixture.org.id);
       let secondEmploymentId: number | undefined;
       if (parentCommand === "resign") {
-        const [position] = await harness.db
-          .insert(positions)
+        const [position] = await getHarness()
+          .db.insert(positions)
           .values({ posCode: "SECOND", posName: "Second" })
           .returning();
-        const [second] = await harness.db
-          .insert(employments)
+        const [second] = await getHarness()
+          .db.insert(employments)
           .values({ ...fixture.value, posId: position!.id })
           .returning();
         secondEmploymentId = second!.id;
-        await harness.db
-          .update(assignments)
+        await getHarness()
+          .db.update(assignments)
           .set({ employmentId: secondEmploymentId })
           .where(eq(assignments.id, children[1]!.id));
       }
@@ -2018,7 +2022,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           },
         },
       }));
-      await harness.db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+      await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
       const parentPending =
         parentCommand === "resign"
           ? parent.resign.execute({ username: "holder" })
@@ -2034,11 +2038,11 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         await waitForLock("organization_responsibility_assignment");
         for (const query of [
           () =>
-            harness.sql.begin(async (tx) => {
+            getHarness().sql.begin(async (tx) => {
               await tx`select id from employment where id = ${fixture.employment!.id} for update nowait`;
             }),
           () =>
-            harness.sql.begin(async (tx) => {
+            getHarness().sql.begin(async (tx) => {
               await tx`select id from organization_responsibility_assignment where id = ${children[0]!.id} for update nowait`;
             }),
         ]) {
@@ -2047,7 +2051,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         }
         if (secondEmploymentId !== undefined) {
           const blocked = await failure(() =>
-            harness.sql.begin(async (tx) => {
+            getHarness().sql.begin(async (tx) => {
               await tx`select id from employment where id = ${secondEmploymentId} for update nowait`;
             }),
           );
@@ -2091,7 +2095,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             targetType === "organization_responsibility_assignment" && targetId === children[0]!.id,
         )?.eventTime,
       ).toEqual(now);
-      await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+      await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
     });
   }
 
@@ -2184,7 +2188,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
     expect(after.employments[0]!.endTime).toEqual(today);
     expect(after.audits).toMatchObject([{ action: "admin.employment.resign_user", details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
   });
 
   test("Resignation reports confirmed lifecycle failure after committing", async () => {
@@ -2195,14 +2199,14 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const after = await facts();
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
     expect(after.audits).toMatchObject([{ action: "admin.employment.resign_user", details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
+    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
   });
 
   test("Resignation waits for User lock before locking its durable transition intent or Employments", async () => {
     const fixture = await seed();
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const blocker = harness.sql.begin(async (tx) => {
+    const blocker = getHarness().sql.begin(async (tx) => {
       await tx`select id from "user" where id = ${fixture.user.id} for update`;
       entered.resolve();
       await release.promise;
@@ -2212,12 +2216,12 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const pending = subject.resign.execute({ username: "holder" });
     try {
       await waitForLock('"user"');
-      await harness.sql.begin(async (tx) => {
+      await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${fixture.employment!.id} for update nowait`;
       });
-      const intents = await harness.db.select().from(subjectAccessTransitions);
+      const intents = await getHarness().db.select().from(subjectAccessTransitions);
       expect(intents).toMatchObject([{ status: "pending" }]);
-      await harness.sql.begin(async (tx) => {
+      await getHarness().sql.begin(async (tx) => {
         await tx`select id from subject_access_transition where id = ${intents[0]!.id} for update nowait`;
       });
     } finally {
@@ -2230,14 +2234,17 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
 
   test("Resignation locks User then all Employments in ascending order before writing", async () => {
     const fixture = await seed();
-    const [position] = await harness.db.insert(positions).values({ posCode: "SECOND", posName: "Second" }).returning();
-    const [higher] = await harness.db
-      .insert(employments)
+    const [position] = await getHarness()
+      .db.insert(positions)
+      .values({ posCode: "SECOND", posName: "Second" })
+      .returning();
+    const [higher] = await getHarness()
+      .db.insert(employments)
       .values({ ...fixture.value, posId: position!.id, status: EmploymentStatus.Pause })
       .returning();
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const blocker = harness.sql.begin(async (tx) => {
+    const blocker = getHarness().sql.begin(async (tx) => {
       await tx`select id from employment where id = ${fixture.employment!.id} for update`;
       entered.resolve();
       await release.promise;
@@ -2248,12 +2255,12 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     try {
       await waitForLock("employment");
       const userBlocked = await failure(() =>
-        harness.sql.begin(async (tx) => {
+        getHarness().sql.begin(async (tx) => {
           await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
         }),
       );
       expect(extractPostgresError(userBlocked)?.code).toBe("55P03");
-      await harness.sql.begin(async (tx) => {
+      await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${higher!.id} for update nowait`;
       });
       const visible = await facts();
@@ -2299,8 +2306,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const after = await facts();
     expect(after.employments).toMatchObject([{ status: EmploymentStatus.Pending }]);
     expect(after.audits).toMatchObject([{ details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(harness.db, after.dirty[0]!.userId);
-    const raw = await failure(() => harness.db.insert(employments).values(fixture.value));
+    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+    const raw = await failure(() => getHarness().db.insert(employments).values(fixture.value));
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)).toEqual({
       code: "23505",

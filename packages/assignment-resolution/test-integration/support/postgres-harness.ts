@@ -1,6 +1,4 @@
-import { relations } from "@iam/db/relations";
-import { createDrizzlePostgresTestHarness } from "@iam/test-support/postgres-test-harness";
-import { drizzle } from "drizzle-orm/postgres-js";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 export type PostgresTestHarness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
@@ -14,7 +12,6 @@ export async function createPostgresTestHarness() {
         if (isMeasuringQueries) queryCount += 1;
       },
     },
-    createDb: (client) => drizzle({ client, relations }),
   });
   return {
     ...pg,

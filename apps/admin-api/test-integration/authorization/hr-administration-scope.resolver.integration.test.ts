@@ -14,13 +14,13 @@ import {
 import type { DbClient } from "@iam/db";
 import { clients, employments, organizationClosures, organizations, positions, roles } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { eq } from "drizzle-orm";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

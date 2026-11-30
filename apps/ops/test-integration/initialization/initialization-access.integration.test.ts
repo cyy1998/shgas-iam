@@ -6,16 +6,17 @@ import { DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-fact
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { SubjectAccessRecordSchema } from "@iam/subject-access";
 import { SUBJECT_ACCESS_REDIS_KEY_PREFIX } from "@iam/subject-access/redis";
-
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import type Redis from "ioredis";
 import { initializeSourceFacts } from "../../src/commands/initialization/initialization-source";
 import { completePublishedInitializationAccess } from "../../src/composition/initialization-access";
 import { createOpsSubjectAccess } from "../../src/composition/subject-access";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
-import { createOpsRedisTestHarness } from "../support/redis-test-harness";
 import { fixtureInput } from "./fixtures";
 
 let pg: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
-let redis: Awaited<ReturnType<typeof createOpsRedisTestHarness>> | undefined;
+const redisHarness = createExclusiveRedisTestHarness();
+let redis: { writer: Redis; observer: Redis } | undefined;
 let source: Awaited<ReturnType<typeof initializeSourceFacts>>;
 let factsKey: string;
 let barrierKey: string;
@@ -30,7 +31,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await pg.reset();
-  redis = await createOpsRedisTestHarness();
+  const scope = await redisHarness.openScope("ops-initialization", ["writer", "observer"]);
+  redis = scope.clients;
   const { input, secrets } = fixtureInput();
   source = await initializeSourceFacts(pg.db, input, secrets);
   factsKey = `user-document:subject-facts:${source.subjectIdentifier}`;
@@ -42,7 +44,7 @@ afterEach(async () => {
     if (redis && factsKey && barrierKey) await redis.writer.del(factsKey, barrierKey);
   } finally {
     try {
-      await redis?.close();
+      await redisHarness.close();
     } finally {
       redis = undefined;
       factsKey = "";

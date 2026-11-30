@@ -24,6 +24,8 @@ import {
   userDocumentOutboxEntries,
   users,
 } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -46,8 +48,6 @@ import { createOrganizationService } from "@integration-api/services/organizatio
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq } from "drizzle-orm";
 import pino from "pino";
-import type { IntegrationPostgresTestHarness } from "../support/resources.fixture";
-import { createIntegrationPostgresTestHarness } from "../support/resources.fixture";
 
 const now = new Date("2026-09-22T00:00:00.000Z");
 const adminRoot = fileURLToPath(new URL("../../../admin-api/", import.meta.url));
@@ -65,10 +65,10 @@ const internalClient: GenericClientRuntimeDto = {
   updateTime: now,
 };
 
-let harness: IntegrationPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 
 beforeAll(async () => {
-  harness = await createIntegrationPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

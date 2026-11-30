@@ -35,6 +35,8 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { StoredUserDocumentSchema } from "@iam/documents/user/document";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -55,14 +57,12 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 const now = new Date("2026-09-07T00:00:00Z");
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await harness.reset();

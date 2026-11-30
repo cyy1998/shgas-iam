@@ -22,27 +22,20 @@ const principal = { subjectId: subject };
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
 let barrier: SubjectAccessRedisTestScope;
 let scope: Awaited<ReturnType<typeof createUnifiedSessionRedisTestScope>>;
-let stopScope: (() => Promise<void>) | undefined;
 let kernel: ReturnType<typeof scope.createFactoryForOperations<SubjectAccessOperation>>;
 let operations: ReturnType<typeof createSubjectAccessOperations>;
 let revocation: ReturnType<typeof createUnifiedSubjectAccessSessionRevocation>;
 let reads: number;
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 beforeEach(async () => {
-  stopScope = undefined;
   reads = 0;
   barrier = await createSubjectAccessRedisTestScope(harness, {
     writerTransitionIds: Array.from({ length: 20 }, () => randomUUID()),
     observerTransitionIds: Array.from({ length: 20 }, () => randomUUID()),
   });
-  scope = await createUnifiedSessionRedisTestScope(harness.url, {}, (close) => {
-    stopScope = close;
-  });
+  scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
   kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
   revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
@@ -59,10 +52,10 @@ beforeEach(async () => {
   await transition("enabled");
 });
 afterEach(async () => {
-  await harness.reset([() => stopScope?.()]);
+  await harness?.reset(true);
 });
 afterAll(async () => {
-  await harness.close();
+  await harness?.close();
 });
 async function transition(state: "enabled" | "disabled") {
   const receipt = await barrier.writer.beginBlocking(subject);

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { testEnvironment } from "../support/resources.fixture";
 
 test("OpenAPI covers the standalone probes, M2M contracts and root-only personal delegation", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   const api = await createIntegrationApiApp({ env: testEnvironment(pg.databaseUrl), logger: pino({ enabled: false }) });
   try {
     const response = await api.app.request("/doc");

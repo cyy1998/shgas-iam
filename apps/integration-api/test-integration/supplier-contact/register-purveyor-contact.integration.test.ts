@@ -12,6 +12,8 @@ import {
 import type { AuditLogInput } from "@iam/contracts/audit";
 import type { DbClient } from "@iam/db";
 import { employments, organizationClosures, organizations, positions, users } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
@@ -23,8 +25,6 @@ import type { RegisterPurveyorContactTransactionPorts } from "@integration-api/u
 import { createRegisterPurveyorContactUseCase } from "@integration-api/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import type { IntegrationPostgresTestHarness } from "../support/resources.fixture";
-import { createIntegrationPostgresTestHarness } from "../support/resources.fixture";
 
 const mobile = "13800000000";
 const subjectAccessMutationReceipts = [
@@ -40,7 +40,7 @@ const subjectAccessMutationReceipts = [
   },
 ] satisfies readonly SubjectAccessMutationReceipt[];
 
-let harness: IntegrationPostgresTestHarness | undefined;
+let harness: DrizzlePostgresTestHarness | undefined;
 
 const contactOptions = {
   actor: {
@@ -53,7 +53,7 @@ const contactOptions = {
 };
 
 beforeAll(async () => {
-  harness = await createIntegrationPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

@@ -12,6 +12,8 @@ import { ApiErrorCode, ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleT
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { auditLogs, clients, positions, roles, userDocumentRebuildStates } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@iam/domain/client";
 import { RoleHasAssignmentError } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
@@ -19,13 +21,11 @@ import { mapUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await harness.reset();

@@ -6,15 +6,15 @@ import { createOrganizationService } from "@admin-api/services/organization/orga
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { organizationClosures, organizations } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { and, eq } from "drizzle-orm";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

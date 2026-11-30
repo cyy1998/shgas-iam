@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import { relations } from "@iam/db/relations";
 import { organizationDocuments } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -9,21 +10,8 @@ import {
   createOrganizationDocumentQueryService,
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
 } from "../../../src/organization/index";
-import {
-  createDocumentsPostgresTestHarness,
-  type DocumentsPostgresTestHarness,
-} from "../../support/postgres-test-harness";
 
-let harness: DocumentsPostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test.each([
   { initialCount: 1, page: 1 },
@@ -34,7 +22,7 @@ test.each([
   async ({ initialCount, page }) => {
     let generation = initialCount;
     await publishGeneration(generation);
-    const reader = postgres(harness.databaseUrl, {
+    const reader = postgres(getHarness().databaseUrl, {
       max: 1,
       connection: { statement_timeout: 2_000 },
       onnotice() {},
@@ -77,7 +65,7 @@ function expectedPage(count: number, page: number) {
 
 async function publishGeneration(count: number) {
   // The fixture atomically publishes valid rows; Worker publication mechanics have their own coverage.
-  await harness.db.transaction(async (tx) => {
+  await getHarness().db.transaction(async (tx) => {
     await tx.execute("SET LOCAL statement_timeout = '2s'");
     await tx.delete(organizationDocuments);
     if (!count) return;

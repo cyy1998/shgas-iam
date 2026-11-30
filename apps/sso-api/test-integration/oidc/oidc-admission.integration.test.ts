@@ -1,16 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { ClientSsoProtocol, OidcScope, UserType } from "@iam/contracts";
 import { userDocuments, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import type { OidcAuthorizationOptions } from "@iam/oidc";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
-import { ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
-import { cleanupAfterFixtureFailure, closeFixtureResources, fixture } from "./oidc.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { fixture } from "./oidc.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
 
 const policy = {
@@ -24,9 +25,15 @@ function redirect(response: Response, base?: string) {
   return new URL(location, base);
 }
 
-async function admissionFixture(admissionEnabled = true, beforeEvaluation?: () => Promise<void>) {
-  const resources: Array<() => Promise<void>> = [];
-  const close = ownApiTestExecutor(() => closeFixtureResources(resources));
+async function admissionFixture({
+  admissionEnabled = true,
+  beforeEvaluation,
+}: {
+  admissionEnabled?: boolean;
+  beforeEvaluation?: () => Promise<void>;
+} = {}) {
+  const resources = createTestResourceCleanupStack();
+  const close = apiRedis.registerStopExecutor(resources.close);
   try {
     const { db } = getDatabase();
     const evaluator = createApplicationAdmissionEvaluator(db);
@@ -36,8 +43,8 @@ async function admissionFixture(admissionEnabled = true, beforeEvaluation?: () =
         return evaluator.evaluate(input);
       },
     };
-    const f = await fixture(undefined, true, undefined, 45, undefined, true, undefined, true, false, { admission });
-    resources.push(f.close);
+    const f = await fixture({ withTokens: true, authorization: { admission } });
+    resources.registerCleanup(f.close);
     await db.insert(users).values({
       id: 1,
       subjectIdentifier: f.subjectIdentifier,
@@ -48,7 +55,7 @@ async function admissionFixture(admissionEnabled = true, beforeEvaluation?: () =
     await f.setClient((value) => ({ ...value, ...policy, admissionEnabled }));
     return { ...f, db, close };
   } catch (error) {
-    return await cleanupAfterFixtureFailure(error, close);
+    return await resources.cleanupAfterFailure(error);
   }
 }
 
@@ -184,10 +191,13 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
   const resumeEvaluation = Promise.withResolvers<void>();
   let competing = false;
   let evaluations = 0;
-  const f = await admissionFixture(false, async () => {
-    if (!competing) return;
-    if (++evaluations === 2) bothEvaluating.resolve();
-    await resumeEvaluation.promise;
+  const f = await admissionFixture({
+    admissionEnabled: false,
+    beforeEvaluation: async () => {
+      if (!competing) return;
+      if (++evaluations === 2) bothEvaluating.resolve();
+      await resumeEvaluation.promise;
+    },
   });
   try {
     const initial = await f.authorize({ nonce: "original", response_mode: "fragment" });
@@ -272,7 +282,7 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
 });
 
 test("OIDC new authorization uses the last valid publication and preserves earlier Code and ClientSession", async () => {
-  const f = await admissionFixture(false);
+  const f = await admissionFixture({ admissionEnabled: false });
   try {
     const root = await f.login();
     const first = await f.authorize();

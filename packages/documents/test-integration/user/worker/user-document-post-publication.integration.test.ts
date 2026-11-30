@@ -17,7 +17,7 @@ let redis: Awaited<ReturnType<typeof createRedisTestHarness>>;
 beforeAll(async () => {
   pg = await createPostgresTestHarness();
   try {
-    redis = await createRedisTestHarness();
+    redis = createRedisTestHarness();
   } catch (error) {
     await pg.close();
     throw error;

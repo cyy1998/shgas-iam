@@ -5,6 +5,7 @@ import {
   organizationDocumentRebuildStates,
   organizationDocuments,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { eq, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
@@ -12,14 +13,10 @@ import {
   type DocumentRebuildRequest,
   persistDocumentOutboxEntries,
 } from "../../../src/update";
-import {
-  createDocumentsPostgresTestHarness,
-  type DocumentsPostgresTestHarness,
-} from "../../support/postgres-test-harness";
 
-let harness: DocumentsPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
   await harness.sql`CREATE TABLE followup (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
   await harness.sql`CREATE TABLE source_metadata (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
 });

@@ -1,18 +1,17 @@
 import { connect } from "node:net";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { stringify } from "yaml";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
-import { withApisixFixture } from "./apisix.fixture";
+import { bounded, withApisixFixture } from "./apisix.fixture";
 import { createApisixFaultProxy } from "./apisix-fault-proxy.fixture";
 import {
   createGatewayProcessFixture,
   type GatewayApplyBody,
   type GatewayProcessFixture,
 } from "./gateway-process.fixture";
-import { bounded } from "./lifecycle-sync.fixture";
-import type { GatewayPostgresTestHarness } from "./postgres-test-harness";
 
 function body(version: string): GatewayApplyBody {
   return {
@@ -38,7 +37,7 @@ async function observeAvailability(gateway: GatewayProcessFixture) {
 type LifecycleContext = {
   proxy: Awaited<ReturnType<typeof createApisixFaultProxy>>;
   remote: ApisixAdminClient;
-  database: GatewayPostgresTestHarness;
+  database: DrizzlePostgresTestHarness;
   startGateway(options?: { operationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<GatewayProcessFixture>;
   connectCaller(
     gateway: GatewayProcessFixture,
@@ -49,7 +48,7 @@ type LifecycleContext = {
 };
 
 export async function withGatewayLifecycleFixture<T>(
-  database: GatewayPostgresTestHarness,
+  database: DrizzlePostgresTestHarness,
   exercise: (context: LifecycleContext) => Promise<T>,
 ) {
   return withApisixFixture((apisix) =>

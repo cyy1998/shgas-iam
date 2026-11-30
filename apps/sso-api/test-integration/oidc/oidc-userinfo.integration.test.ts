@@ -277,15 +277,17 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
     release = resolve;
   });
   const f = await userInfoFixture({
-    async read(subject) {
-      entered();
-      await gate;
-      return {
-        subjectIdentifier: subject,
-        sourceVersion: "1",
-        profile: { username: "old", name: "已发布", phone: null },
-        employments: [],
-      };
+    subjectFacts: {
+      async read(subject) {
+        entered();
+        await gate;
+        return {
+          subjectIdentifier: subject,
+          sourceVersion: "1",
+          profile: { username: "old", name: "已发布", phone: null },
+          employments: [],
+        };
+      },
     },
   });
   try {
@@ -308,41 +310,43 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
   const other = `other-${randomUUID()}`;
   let first = "";
   const f = await userInfoFixture({
-    async read(subject): Promise<SubjectFactsSnapshot> {
-      return {
-        subjectIdentifier: subject,
-        sourceVersion: "1",
-        profile: { username: "old", name: "已发布角色", phone: null },
-        employments: [
-          {
-            isPrimary: true,
-            organization: {
-              code: "org",
-              name: "组织",
-              type: OrganizationType.Department,
-              path: [{ code: "org", name: "组织", type: OrganizationType.Department, level: 1, distanceToTarget: 0 }],
-            },
-            position: { code: "position", name: "岗位" },
-            responsibilities: [
-              {
-                type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
-                targetOrganization: {
-                  code: "org",
-                  name: "组织",
-                  type: OrganizationType.Department,
-                  path: [
-                    { code: "org", name: "组织", type: OrganizationType.Department, level: 1, distanceToTarget: 0 },
-                  ],
-                },
+    subjectFacts: {
+      async read(subject): Promise<SubjectFactsSnapshot> {
+        return {
+          subjectIdentifier: subject,
+          sourceVersion: "1",
+          profile: { username: "old", name: "已发布角色", phone: null },
+          employments: [
+            {
+              isPrimary: true,
+              organization: {
+                code: "org",
+                name: "组织",
+                type: OrganizationType.Department,
+                path: [{ code: "org", name: "组织", type: OrganizationType.Department, level: 1, distanceToTarget: 0 }],
               },
-            ],
-            clientAuthorizations: [
-              { clientCode: first, roles: [{ code: "a" }] },
-              { clientCode: other, roles: [{ code: "b" }] },
-            ],
-          },
-        ],
-      };
+              position: { code: "position", name: "岗位" },
+              responsibilities: [
+                {
+                  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+                  targetOrganization: {
+                    code: "org",
+                    name: "组织",
+                    type: OrganizationType.Department,
+                    path: [
+                      { code: "org", name: "组织", type: OrganizationType.Department, level: 1, distanceToTarget: 0 },
+                    ],
+                  },
+                },
+              ],
+              clientAuthorizations: [
+                { clientCode: first, roles: [{ code: "a" }] },
+                { clientCode: other, roles: [{ code: "b" }] },
+              ],
+            },
+          ],
+        };
+      },
     },
   });
   try {

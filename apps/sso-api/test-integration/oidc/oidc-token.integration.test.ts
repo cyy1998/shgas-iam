@@ -1,37 +1,28 @@
 import { afterEach, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
-import { connect, createServer } from "node:net";
-import process from "node:process";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts";
 import { createOidcClientAuthRateLimiter, OidcExchangeFailure, OidcStateUnavailableError } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance, createOidcVerifier } from "@iam/oidc/maintenance";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
-import Redis from "ioredis";
-import { closeApiRedisConnection, ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { cleanupAfterFixtureFailure, closeFixtureResources, fixture } from "./oidc.fixture";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { createWarmSubjectFixture } from "../support/warm-subject.fixture";
+import { fixture, type OidcFixtureOptions } from "./oidc.fixture";
 
-async function setup(
+async function setup({
   confidential = false,
-  ttl = 30,
-  networkUrl?: string,
-  tokenTtlSeconds = 45,
-  beforeInitialize?: (value: Awaited<ReturnType<typeof fixture>>) => void,
-  clientAuthWindowSeconds?: number,
-  trustProxy = true,
-) {
-  const f = await fixture(
-    { code: ttl, continuation: 60 },
-    true,
-    networkUrl,
-    tokenTtlSeconds,
-    undefined,
-    true,
-    clientAuthWindowSeconds,
-    trustProxy,
-  );
+  beforeInitialize,
+  ...options
+}: Omit<OidcFixtureOptions, "withTokens"> & {
+  confidential?: boolean;
+  beforeInitialize?: (value: Awaited<ReturnType<typeof fixture>>) => void | Promise<void>;
+} = {}) {
+  const resources = createTestResourceCleanupStack();
   try {
-    beforeInitialize?.(f);
+    const f = await fixture({ ...options, withTokens: true });
+    resources.registerCleanup(f.close);
+    await beforeInitialize?.(f);
     if (confidential) {
       await f.setClient((value) => ({
         ...value,
@@ -88,13 +79,13 @@ async function setup(
     }
     return { ...f, authorizeCode: authorize, exchange, resolve, basic };
   } catch (failure) {
-    return await cleanupAfterFixtureFailure(failure, f.close);
+    return await resources.cleanupAfterFailure(failure);
   }
 }
 
 for (const confidential of [false, true]) {
   test(`OIDC real token HTTP ${confidential ? "Basic" : "Public"} signs current RSA and stores fixed original identity`, async () => {
-    const f = await setup(confidential);
+    const f = await setup({ confidential });
     try {
       const issued = await f.authorizeCode({
         nonce: "bound-nonce",
@@ -212,7 +203,7 @@ for (const failure of [
   "wrong-root",
 ] as const) {
   test(`OIDC ${failure} never passes authentication/location and preserves Code/session`, async () => {
-    const f = await setup(true);
+    const f = await setup({ confidential: true });
     try {
       const issued = await f.authorizeCode();
       const before = await f.scope.inspect(issued.target);
@@ -261,7 +252,7 @@ const failures = [
 ] as const;
 for (const failure of failures) {
   test(`OIDC post-gate ${failure} reports consumption and actual original-session revocation`, async () => {
-    const f = await setup(true, failure === "expired" ? 1 : 30);
+    const f = await setup({ confidential: true, ttl: { code: failure === "expired" ? 1 : 30, continuation: 60 } });
     try {
       const issued = await f.authorizeCode();
       const extra: Record<string, string> = {};
@@ -527,8 +518,10 @@ test("OIDC Token ignores mutable protocol marker, uses current config and denies
 
 test("OIDC Token maintenance clears a Token without TTL and unknown state while preserving session owner state", async () => {
   const f = await setup();
-  const independent = new Redis(process.env.IAM_TEST_REDIS_URL!, { maxRetriesPerRequest: 0 });
-  const closeIndependent = ownApiTestExecutor(() => closeApiRedisConnection(independent));
+  const {
+    clients: { inspector: independent },
+    close: closeIndependent,
+  } = await apiRedis.openScope("oidc-token", ["inspector"]);
   try {
     const issued = await f.authorizeCode();
     const value: OidcTokenResponse = await (await f.exchange(issued.code)).json();
@@ -623,89 +616,36 @@ test("OIDC scoped Code lookup never consumes another root/ClientSession Code ID"
   }
 });
 
-test("OIDC complete HTTP warm samples reuse Snapshot Secret Barrier Facts and record socket chunk samples", async () => {
-  const url = new URL(process.env.IAM_TEST_REDIS_URL!);
-  const upstreamAddress = { host: url.hostname, port: Number(url.port) };
-  let requestChunks = 0;
-  let responseChunks = 0;
-  const events: string[] = [];
-  const proxy = createServer((downstream) => {
-    const upstream = connect(upstreamAddress);
-    downstream.on("data", (data) => {
-      requestChunks++;
-      events.push("request");
-      upstream.write(data);
-    });
-    upstream.on("data", (data) => {
-      responseChunks++;
-      events.push("response");
-      downstream.write(data);
-    });
-    downstream.on("end", () => upstream.end());
-    upstream.on("end", () => downstream.end());
-    downstream.on("close", () => upstream.destroy());
-    upstream.on("error", () => downstream.destroy());
+test("OIDC authorization and Token exchange reuse warm Redis data without source reads", async () => {
+  const warm = await createWarmSubjectFixture({
+    profile: { username: "test", name: "测试", phone: "17721462865" },
   });
-  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-  const closeProxy = ownApiTestExecutor(
-    () => new Promise<void>((resolve, reject) => proxy.close((error) => (error ? reject(error) : resolve()))),
-  );
-  const address = proxy.address();
-  if (!address || typeof address === "string") throw new Error("Missing proxy port");
-  url.hostname = "127.0.0.1";
-  url.port = String(address.port);
-  let f: Awaited<ReturnType<typeof setup>> | undefined;
-  let bodyFailure: unknown;
-  let bodyFailed = false;
+  const f = await setup({ confidential: true, ...warm.subject });
   try {
-    f = await setup(true, 30, url.toString());
-    const warm = await f.authorizeCode();
-    const warmResponse = await f.exchange(warm.code);
-    expect(warmResponse.status).toBe(200);
-    await warmResponse.text();
-    const sourceBefore = {
-      client: f.state.sourceReads,
-      credential: f.state.credentialReads,
-      factsSql: f.state.factsSql,
-    };
-    const samples = [];
+    const issued = await f.authorizeCode({ scope: "openid profile phone" });
+    const response = await f.exchange(issued.code);
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(f.state.sourceReads).toBe(1);
+    expect(f.state.credentialReads).toBe(1);
+    const before = { ...warm.observations };
+    f.state.sourceReads = 0;
+    f.state.credentialReads = 0;
+
     for (const scope of ["openid", "openid profile phone", "openid profile phone"]) {
       const issued = await f.authorizeCode({ scope });
-      requestChunks = 0;
-      responseChunks = 0;
-      events.length = 0;
-      const signingBefore = f.state.signingMs;
-      const started = performance.now();
       const response = await f.exchange(issued.code);
-      await response.text();
-      const sample = {
-        scope,
-        requestChunks,
-        responseChunks,
-        chunkAlternations: events.filter(
-          (event, index) => event === "request" && (index === 0 || events[index - 1] === "response"),
-        ).length,
-        ms: performance.now() - started,
-        signingMs: f.state.signingMs - signingBefore,
-      };
       expect(response.status).toBe(200);
-      samples.push(sample);
+      await response.text();
     }
-    expect({
-      client: f.state.sourceReads,
-      credential: f.state.credentialReads,
-      factsSql: f.state.factsSql,
-    }).toEqual(sourceBefore);
-    expect(f.state.factsSql).toBe(0);
-    const report = JSON.stringify({ samples, sourceDuringSamples: { client: 0, credential: 0, factsSql: 0 } });
-    process.stdout.write(`OIDC candidate actual HTTP network samples ${report}\n`);
-  } catch (failure) {
-    bodyFailed = true;
-    bodyFailure = failure;
+
+    expect(f.state.sourceReads).toBe(0);
+    expect(f.state.credentialReads).toBe(0);
+    expect(warm.observations.barrierHits).toBeGreaterThan(before.barrierHits);
+    expect(warm.observations.factsHits).toBeGreaterThan(before.factsHits);
+    expect(warm.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
   } finally {
-    const close = () => closeFixtureResources([closeProxy, async () => await f?.close()]);
-    if (bodyFailed) await cleanupAfterFixtureFailure(bodyFailure, close);
-    else await close();
+    await f.close();
   }
 });
 
@@ -739,7 +679,7 @@ test("OIDC same-root Client isolation preserves the other client Code and Token"
 
 for (const fault of ["expired", "corrupt"] as const) {
   test(`OIDC Token ${fault} is resolved from the digest authority without renewal`, async () => {
-    const f = await setup(false, 30, undefined, fault === "expired" ? 1 : 45);
+    const f = await setup({ tokenTtlSeconds: fault === "expired" ? 1 : 45 });
     try {
       const issued = await f.authorizeCode();
       const value: OidcTokenResponse = await (await f.exchange(issued.code)).json();
@@ -762,8 +702,10 @@ for (const fault of ["expired", "corrupt"] as const) {
 
 test("OIDC Token maintenance reports unlink failure and rerun clears all clients while preserving session state", async () => {
   const f = await setup();
-  const independent = new Redis(process.env.IAM_TEST_REDIS_URL!, { maxRetriesPerRequest: 0 });
-  const closeIndependent = ownApiTestExecutor(() => closeApiRedisConnection(independent));
+  const {
+    clients: { inspector: independent },
+    close: closeIndependent,
+  } = await apiRedis.openScope("oidc-token", ["inspector"]);
   try {
     const first = await f.authorizeCode();
     const value: OidcTokenResponse = await (await f.exchange(first.code)).json();
@@ -806,7 +748,7 @@ test("OIDC Token maintenance reports unlink failure and rerun clears all clients
 });
 
 test("OIDC required token parameters retain standard errors and Secret takes precedence over Gate", async () => {
-  const f = await setup(true);
+  const f = await setup({ confidential: true });
   try {
     const issued = await f.authorizeCode();
     await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
@@ -831,47 +773,41 @@ test("OIDC required token parameters retain standard errors and Secret takes pre
 });
 
 for (const fault of ["login", "configuration"] as const) {
-  test(`OIDC setup ${fault} closes real HTTP/Redis resources and lets its proxy finish`, async () => {
-    const url = new URL(process.env.IAM_TEST_REDIS_URL!);
-    const upstreamAddress = { host: url.hostname, port: Number(url.port) };
-    let acceptedConnections = 0;
-    const proxy = createServer((downstream) => {
-      acceptedConnections++;
-      const upstream = connect(upstreamAddress);
-      downstream.pipe(upstream);
-      upstream.pipe(downstream);
-      downstream.on("close", () => upstream.destroy());
-      upstream.on("close", () => downstream.destroy());
-      downstream.on("error", () => upstream.destroy());
-      upstream.on("error", () => downstream.destroy());
-    });
-    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-    const address = proxy.address();
-    if (!address || typeof address === "string") throw new Error("Missing proxy port");
-    url.hostname = "127.0.0.1";
-    url.port = String(address.port);
+  test(`OIDC setup ${fault} closes its HTTP listener and both Redis connections`, async () => {
+    const observerScope = await apiRedis.openScope("oidc-setup", ["observer"]);
+    const observer = observerScope.clients.observer;
+    async function connectionIds() {
+      const connections = await observer.client("LIST");
+      if (typeof connections !== "string") throw new Error("Expected Redis client list");
+      return connections
+        .trim()
+        .split("\n")
+        .filter((connection) => connection.split(" ").includes(`db=${observer.options.db}`))
+        .map((connection) => connection.split(" ").find((field) => field.startsWith("id=")))
+        .sort();
+    }
+    const before = await connectionIds();
+    let during: Awaited<ReturnType<typeof connectionIds>> | undefined;
     let initialized: Awaited<ReturnType<typeof fixture>> | undefined;
-    let redisEnded: Promise<void> | undefined;
     let failure: unknown;
     try {
-      await setup(fault === "configuration", 30, url.toString(), 45, (f) => {
-        initialized = f;
-        redisEnded = new Promise<void>((resolve) => f.oidcState.redis.once("end", resolve));
-        if (fault === "login") f.state.loginFailure = true;
-        else f.oidcState.redis.disconnect();
+      await setup({
+        confidential: fault === "configuration",
+        async beforeInitialize(f) {
+          initialized = f;
+          during = await connectionIds();
+          if (fault === "login") f.state.loginFailure = true;
+          else f.oidcState.redis.disconnect();
+        },
       });
     } catch (error) {
       failure = error;
-    } finally {
-      // close waits for the actual accepted Redis sockets; leaked setup resources would prevent completion.
-      await new Promise<void>((resolve, reject) => proxy.close((error) => (error ? reject(error) : resolve())));
     }
-    expect(acceptedConnections).toBeGreaterThanOrEqual(2);
-    expect(failure).toBeDefined();
-    // The proxy's close callback can precede the client's local socket close event.
-    await redisEnded;
+    expect(during).toHaveLength(before.length + 2);
+    expect(during).toEqual(expect.arrayContaining(before));
     expect(initialized?.oidcState.redis.status).toBe("end");
-    expect(proxy.listening).toBe(false);
+    const after = await connectionIds();
+    expect(after).toEqual(before);
     let httpFailure: unknown;
     try {
       await fetch(`${initialized!.httpOrigin}/oidc/jwks`);
@@ -882,13 +818,13 @@ for (const fault of ["login", "configuration"] as const) {
     if (fault === "configuration") {
       expect(failure).toMatchObject({ message: "Client Snapshot invalidation failed" });
     } else {
-      expect(failure).not.toBeInstanceOf(AggregateError);
+      expect(failure).toMatchObject({ message: "OIDC fixture session setup failed" });
     }
   });
 }
 
 test("Confidential HTTP blocks Client plus IP after five failures without consuming Code or revoking, then recovers", async () => {
-  const f = await setup(true, 30, undefined, 45, undefined, 2);
+  const f = await setup({ confidential: true, clientAuthWindowSeconds: 2 });
   try {
     const issued = await f.authorizeCode();
     const before = await f.scope.inspect(issued.target);
@@ -928,7 +864,7 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
 });
 
 test("Confidential successful HTTP exchange clears the accumulated failures", async () => {
-  const f = await setup(true, 30, undefined, 45, undefined, 60);
+  const f = await setup({ confidential: true, clientAuthWindowSeconds: 60 });
   try {
     const ip = { "X-Forwarded-For": "192.0.2.20" };
     for (let round = 0; round < 2; round++) {
@@ -1013,7 +949,7 @@ test("live Client authentication failures are outside the OIDC artifact inventor
 
 for (const trustProxy of [true, false]) {
   test(`Confidential limiter uses the real HTTP peer without trusted XFF (trustProxy=${trustProxy})`, async () => {
-    const f = await setup(true, 30, undefined, 45, undefined, 60, trustProxy);
+    const f = await setup({ confidential: true, clientAuthWindowSeconds: 60, trustProxy });
     try {
       const issued = await f.authorizeCode();
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -1048,7 +984,7 @@ for (const trustProxy of [true, false]) {
 }
 
 test("Confidential HTTP clear failure revokes the original ClientSession after Code consumption and Token preparation", async () => {
-  const f = await setup(true, 30, undefined, 45, undefined, 60);
+  const f = await setup({ confidential: true, clientAuthWindowSeconds: 60 });
   try {
     const first = await f.authorizeCode();
     const firstResponse = await f.exchange(first.code);

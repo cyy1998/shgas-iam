@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { UserDocumentWorkStatus } from "@iam/contracts";
 import { userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
-import { createMigratedPostgresTestHarness } from "../support/migrated-postgres-harness";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
-let harness: Awaited<ReturnType<typeof createMigratedPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+const notices: (string | undefined)[] = [];
 
 beforeAll(async () => {
-  harness = await createMigratedPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness({
+    client: { onnotice: (notice) => notices.push(notice.message) },
+  });
   const accounts = await harness.db
     .insert(users)
     .values([
@@ -31,6 +34,11 @@ beforeAll(async () => {
     { userId: 10, version: "10", status: UserDocumentWorkStatus.Processed },
     { userId: 11, version: "11", status: UserDocumentWorkStatus.Processed },
   ]);
+});
+
+test("passes PostgreSQL notices from the fixture connection to the supplied callback", async () => {
+  await harness.sql`DO $$ BEGIN RAISE NOTICE 'fixture notice'; END $$`;
+  expect(notices).toContain("fixture notice");
 });
 
 afterAll(async () => {

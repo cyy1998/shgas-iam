@@ -6,10 +6,10 @@ import { runWithOwnedTestResources } from "@iam/test-support/external-test-resou
 import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
 describe("Admin client cache Redis contract", () => {
-  let harness: Awaited<ReturnType<typeof createAdminApiRedisTestHarness>>;
+  let harness: ReturnType<typeof createAdminApiRedisTestHarness>;
 
   beforeAll(async () => {
-    harness = await createAdminApiRedisTestHarness();
+    harness = createAdminApiRedisTestHarness();
   });
 
   afterAll(async () => {
@@ -50,7 +50,7 @@ describe("Admin client cache Redis contract", () => {
       const env = readAdminApiEnv({
         NODE_ENV: "test",
         IAM_ADMIN_API_DATABASE_URL: "postgresql://iam:password@127.0.0.1:1/iam",
-        IAM_ADMIN_API_REDIS_URL: harness.redisUrl,
+        IAM_ADMIN_API_REDIS_URL: harness.url,
       });
       const logger = createLogger({ nodeEnv: "test", logLevel: "silent" });
       const runtime = createAdminApiRuntime({ env, logger, redis: scope.redis });

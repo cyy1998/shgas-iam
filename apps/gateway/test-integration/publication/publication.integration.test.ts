@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { stringify } from "yaml";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
 import { createGatewayApp } from "../../src/http/app";
@@ -10,7 +11,6 @@ import { getResourceId, resourceDefinitions } from "../../src/resources";
 import { createGatewayService } from "../../src/services/gateway/gateway.service";
 import type { ManifestObject, ResourceKind } from "../../src/types";
 import { withApisixFixture } from "../support/apisix.fixture";
-import { useGatewayPostgresTestHarness } from "../support/postgres-test-harness";
 import { certificate, privateKey } from "../support/tls.fixture";
 
 function source(version: string) {
@@ -44,7 +44,7 @@ function comparable(state: Record<ResourceKind, ManifestObject[]>) {
   );
 }
 
-const getDatabase = useGatewayPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("real APISIX restores seven writable pre-states after prune failure and preserves unrelated resources", async () => {
   await withApisixFixture(async (fixture) => {

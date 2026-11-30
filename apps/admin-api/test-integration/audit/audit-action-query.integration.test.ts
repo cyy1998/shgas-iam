@@ -1,25 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
 import { AuditLogPaginationQueryDtoSchema } from "@admin-api/services/audit/audit.schema";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
 import { runAuditActionMaintenance } from "@iam/db/audit";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 describe("Admin audit queries after historical action normalization", () => {
-  let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
-  beforeAll(async () => {
-    harness = await createAdminApiPostgresTestHarness();
-  });
-  beforeEach(async () => {
-    await harness.reset();
-  });
-  afterAll(async () => {
-    if (harness) await harness.close();
-  });
+  const getHarness = useDrizzlePostgresTestHarness();
 
   test("searches targets by exact numeric ID or fuzzy code before counting and pagination", async () => {
-    const service = createAdminAuditService({ auditRepository: createAuditRepository(harness.db) });
-    await harness.sql`INSERT INTO audit_log (action, outcome, actor_type, target_type, target_id, target_code,
+    const service = createAdminAuditService({ auditRepository: createAuditRepository(getHarness().db) });
+    await getHarness().sql`INSERT INTO audit_log (action, outcome, actor_type, target_type, target_id, target_code,
       source_app, event_time, details) VALUES
       ('admin.employment.pause', 'success', 'admin', 'employment', 9870, NULL, 'iam-admin', '2026-01-01', '{}'),
       ('admin.employment.resume', 'success', 'admin', 'employment', 9870, NULL, 'iam-admin', '2026-01-02', '{}'),
@@ -64,7 +55,7 @@ describe("Admin audit queries after historical action normalization", () => {
   });
 
   test("migrates mixed actions then preserves exact filters, outcomes, counts, pagination and facts", async () => {
-    const service = createAdminAuditService({ auditRepository: createAuditRepository(harness.db) });
+    const service = createAdminAuditService({ auditRepository: createAuditRepository(getHarness().db) });
     const fixtures = [
       ["auth.login.success", "success"],
       ["auth.login.password.success", "success"],
@@ -79,7 +70,7 @@ describe("Admin audit queries after historical action normalization", () => {
       ["external.import.success", "failure"],
     ];
     for (const [action, outcome] of fixtures) {
-      await harness.sql`INSERT INTO audit_log (action, outcome, actor_type, target_type, source_app,
+      await getHarness().sql`INSERT INTO audit_log (action, outcome, actor_type, target_type, source_app,
         event_time, actor_username, target_code, request_id, details)
         VALUES (${action!}, ${outcome!}, 'user', 'user', 'iam-api',
           '2026-01-01', 'fixture', 'target', 'audit-query-fixture', '{"fixture":true}')`;
@@ -95,13 +86,13 @@ describe("Admin audit queries after historical action normalization", () => {
     }
     const before = await search();
     expect(before).toMatchObject({ total: 11, pageNum: 1, pageSize: 20, pages: 1 });
-    const inventory = await runAuditActionMaintenance(harness.sql, "inventory");
+    const inventory = await runAuditActionMaintenance(getHarness().sql, "inventory");
     expect(inventory).toMatchObject({ version: 1, totalRows: "11", legacyRows: "8" });
-    const applied = await runAuditActionMaintenance(harness.sql, "apply");
+    const applied = await runAuditActionMaintenance(getHarness().sql, "apply");
     expect(applied).toMatchObject({ updatedRows: "8" });
-    const repeated = await runAuditActionMaintenance(harness.sql, "apply");
+    const repeated = await runAuditActionMaintenance(getHarness().sql, "apply");
     expect(repeated).toMatchObject({ updatedRows: "0" });
-    const verified = await runAuditActionMaintenance(harness.sql, "verify");
+    const verified = await runAuditActionMaintenance(getHarness().sql, "verify");
     expect(verified).toMatchObject({ status: "completed", legacyRows: "0", totalRows: "11" });
     const after = await search();
     expect(after.total).toBe(11);

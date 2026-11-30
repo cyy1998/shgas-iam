@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
@@ -28,6 +28,7 @@ import {
   userDocumentOutboxEntries,
   users,
 } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -44,26 +45,16 @@ import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { type AdminApiPostgresTestHarness, createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness;
-beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 function createTestApp(hrOrganizationId?: number) {
-  const repositories = createAdminApiRepositories(harness.db);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const logger = { info() {}, warn() {}, error() {} };
   const uow = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger,
     clock: { nowDate: () => new Date("2026-11-22T00:00:00Z") },
     userDocumentJobProducer: {
@@ -227,9 +218,9 @@ async function defineGrade(app: Hono, entityType: "organization" | "position") {
 
 async function committedChanges() {
   const [audits, organizationChanges, userChanges] = await Promise.all([
-    harness.db.select().from(auditLogs).orderBy(asc(auditLogs.id)),
-    harness.db.select().from(organizationDocumentOutboxEntries),
-    harness.db.select().from(userDocumentOutboxEntries),
+    getHarness().db.select().from(auditLogs).orderBy(asc(auditLogs.id)),
+    getHarness().db.select().from(organizationDocumentOutboxEntries),
+    getHarness().db.select().from(userDocumentOutboxEntries),
   ]);
   return { audits, organizationChanges, userChanges };
 }
@@ -355,13 +346,13 @@ test("republishes attributes for direct employments and responsibility holders a
     const created = await write(app, "POST", "positions", { posCode, posName: posCode, status: PositionStatus.Enable });
     expect(created.status).toBe(200);
   }
-  const root = await harness.db.query.organizations.findFirst({ where: { orgCode: "ORG" } });
-  const child = await harness.db.query.organizations.findFirst({ where: { orgCode: "CHILD" } });
-  const pos = await harness.db.query.positions.findFirst({ where: { posCode: "POS" } });
-  const otherPos = await harness.db.query.positions.findFirst({ where: { posCode: "OTHER" } });
+  const root = await getHarness().db.query.organizations.findFirst({ where: { orgCode: "ORG" } });
+  const child = await getHarness().db.query.organizations.findFirst({ where: { orgCode: "CHILD" } });
+  const pos = await getHarness().db.query.positions.findFirst({ where: { posCode: "POS" } });
+  const otherPos = await getHarness().db.query.positions.findFirst({ where: { posCode: "OTHER" } });
   if (!root || !child || !pos || !otherPos) throw new Error("Missing directory fixtures");
-  const [direct, descendant, samePosition] = await harness.db
-    .insert(users)
+  const [direct, descendant, samePosition] = await getHarness()
+    .db.insert(users)
     .values([
       { username: "direct", name: "Direct" },
       { username: "descendant", name: "Descendant" },
@@ -369,8 +360,8 @@ test("republishes attributes for direct employments and responsibility holders a
     ])
     .returning({ id: users.id, subjectIdentifier: users.subjectIdentifier });
   if (!direct || !descendant || !samePosition) throw new Error("Missing user fixtures");
-  const employmentRows = await harness.db
-    .insert(employments)
+  const employmentRows = await getHarness()
+    .db.insert(employments)
     .values([
       { userId: direct.id, orgId: root.id, posId: pos.id, startTime: "2026-01-01", status: EmploymentStatus.Enable },
       {
@@ -392,28 +383,30 @@ test("republishes attributes for direct employments and responsibility holders a
   const responsibilityHolder = employmentRows.find(({ userId }) => userId === samePosition.id);
   const descendantHolder = employmentRows.find(({ userId }) => userId === descendant.id);
   if (!responsibilityHolder || !descendantHolder) throw new Error("Missing responsibility employments");
-  await harness.db.insert(organizationResponsibilityAssignments).values([
-    {
-      employmentId: responsibilityHolder.id,
-      targetOrganizationId: root.id,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
-      status: OrganizationResponsibilityAssignmentStatus.Enable,
-      startTime: new Date("2026-01-01T00:00:00Z"),
-    },
-    {
-      employmentId: descendantHolder.id,
-      targetOrganizationId: child.id,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
-      status: OrganizationResponsibilityAssignmentStatus.Enable,
-      startTime: new Date("2026-01-01T00:00:00Z"),
-    },
-  ]);
+  await getHarness()
+    .db.insert(organizationResponsibilityAssignments)
+    .values([
+      {
+        employmentId: responsibilityHolder.id,
+        targetOrganizationId: root.id,
+        typeCode: OrganizationResponsibilityTypeCode.Head,
+        status: OrganizationResponsibilityAssignmentStatus.Enable,
+        startTime: new Date("2026-01-01T00:00:00Z"),
+      },
+      {
+        employmentId: descendantHolder.id,
+        targetOrganizationId: child.id,
+        typeCode: OrganizationResponsibilityTypeCode.Head,
+        status: OrganizationResponsibilityAssignmentStatus.Enable,
+        startTime: new Date("2026-01-01T00:00:00Z"),
+      },
+    ]);
 
-  const user = createUserDocumentPublicationFixture(harness.db);
+  const user = createUserDocumentPublicationFixture(getHarness().db);
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
   const rebuildJobs: OrganizationRebuildJobPayload[] = [];
   const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
+    db: getHarness().db,
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         sourceJobs.push(...payloads);
@@ -426,7 +419,7 @@ test("republishes attributes for direct employments and responsibility holders a
     },
   });
   const org = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
+    repository: createOrganizationDocumentQueryRepository(getHarness().db),
   });
   async function publishOrganizations(expectedOutboxCount?: number) {
     const report = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 20 });
@@ -443,12 +436,14 @@ test("republishes attributes for direct employments and responsibility holders a
   await publishOrganizations();
 
   // Existing assignment changes seed a published version before the first attribute write.
-  await harness.db.insert(userDocumentOutboxEntries).values(
-    [direct, descendant, samePosition].map(({ id }) => ({
-      id: crypto.randomUUID(),
-      source: { change: { kind: "employment", userId: id } },
-    })),
-  );
+  await getHarness()
+    .db.insert(userDocumentOutboxEntries)
+    .values(
+      [direct, descendant, samePosition].map(({ id }) => ({
+        id: crypto.randomUUID(),
+        source: { change: { kind: "employment", userId: id } },
+      })),
+    );
   await user.publishPending();
   const holderSubjectIdentifier = samePosition.subjectIdentifier;
   function readResponsibilityTarget() {
@@ -562,7 +557,7 @@ test("republishes attributes for direct employments and responsibility holders a
   const emptyUsers = await user.publishPending();
   expect(emptyOrganizations).toEqual([]);
   expect(emptyUsers).toEqual([]);
-  const verification = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const verification = await createOrganizationDocumentVerifier({ db: getHarness().db }).verify();
   expect(verification.status).toBe("passed");
 });
 
@@ -573,12 +568,13 @@ test("rolls back a definition change when either document source cannot be recor
   const before = await committedChanges();
 
   for (const table of ["user_document_outbox", "organization_document_outbox"]) {
-    await harness.sql`ALTER TABLE ${harness.sql(table)} ADD CONSTRAINT fail_test_definition_work CHECK (false) NOT VALID`;
+    await getHarness()
+      .sql`ALTER TABLE ${getHarness().sql(table)} ADD CONSTRAINT fail_test_definition_work CHECK (false) NOT VALID`;
     try {
       const failed = await write(app, "POST", "custom-attribute-definitions/enabled", change);
       expect(failed.status).toBe(500);
     } finally {
-      await harness.sql`ALTER TABLE ${harness.sql(table)} DROP CONSTRAINT fail_test_definition_work`;
+      await getHarness().sql`ALTER TABLE ${getHarness().sql(table)} DROP CONSTRAINT fail_test_definition_work`;
     }
     const afterFailure = await committedChanges();
     expect(afterFailure).toEqual(before);
@@ -642,7 +638,8 @@ test.each(entries)(
     const created = await write(app, "POST", collection, { ...entry.create, customAttributes: { grade: "original" } });
     expect(created.status).toBe(200);
     const before = await committedChanges();
-    await harness.sql`ALTER TABLE user_document_outbox ADD CONSTRAINT fail_test_outbox_write CHECK (false) NOT VALID`;
+    await getHarness()
+      .sql`ALTER TABLE user_document_outbox ADD CONSTRAINT fail_test_outbox_write CHECK (false) NOT VALID`;
     try {
       const failed = await write(app, "PUT", `${collection}/${code}`, {
         [nameKey]: "Rolled back",
@@ -650,7 +647,7 @@ test.each(entries)(
       });
       expect(failed.status).toBe(500);
     } finally {
-      await harness.sql`ALTER TABLE user_document_outbox DROP CONSTRAINT fail_test_outbox_write`;
+      await getHarness().sql`ALTER TABLE user_document_outbox DROP CONSTRAINT fail_test_outbox_write`;
     }
     expect(await committedChanges()).toEqual(before);
     const detail = await app.request(`/admin/${collection}/${code}`);

@@ -94,8 +94,9 @@ test.each([
     // The capture is one JSON line per Docker invocation.
     const call = JSON.parse(await readFile(capture, "utf8"));
     const project = call.args[2];
+    const buildIndex = call.args.indexOf("build");
     expect(project).toMatch(/^iam-e2e-build-[0-9a-f]{32}$/u);
-    expect(call.args).toEqual([
+    expect(call.args.slice(0, buildIndex + 1)).toEqual([
       "compose",
       "--project-name",
       project,
@@ -107,16 +108,18 @@ test.each([
       join(root, "e2e/system/docker-compose.e2e.yml"),
       ...overlays.flatMap((overlay) => ["--file", join(root, `e2e/system/docker-compose.e2e.${overlay}.yml`)]),
       "build",
-      "apisix",
-      "e2e-stubs",
-      "worker",
-      "auth-api",
-      "sso-api",
-      "integration-api",
-      "admin-api",
-      "gateway-api",
+    ]);
+    expect(call.args.slice(buildIndex + 1).sort()).toEqual([
       "admin",
+      "admin-api",
+      "apisix",
+      "auth-api",
+      "e2e-stubs",
+      "gateway-api",
+      "integration-api",
       "sso",
+      "sso-api",
+      "worker",
     ]);
     expect(call.cwd).toBe(root);
     expect(call.envFileContents).toBe("");

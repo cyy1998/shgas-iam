@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { OrganizationLevel, OrganizationType, UserStatus } from "@iam/contracts";
 import { organizationClosures, organizations, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createOrganizationDocumentInvalidation } from "@iam/documents/organization/producer";
 import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
-import { useWorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import { createWorkerRedisTestHarness, resetWorkerRedisTestDatabase } from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 import { observeWorker, startWorker } from "../support/worker-composition.fixture";
 
 const logger = { warn() {}, error() {} };
@@ -237,13 +237,13 @@ test("a real repair cleanup failure stops only that schedule and leaves the othe
   });
 }, 30000);
 
-const getPostgres = useWorkerPostgresTestHarness();
+const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 async function withFixture(work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   const stopExecutors: Array<() => Promise<void> | void> = [];
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
     registerCleanup(async () => {
-      if (stopExecutors.length) await resetWorkerRedisTestDatabase(stopExecutors);
+      if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
     });
     await work(await createFixture(stopExecutors));
   });

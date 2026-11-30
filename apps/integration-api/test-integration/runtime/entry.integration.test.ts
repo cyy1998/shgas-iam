@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
   captureProcessOutput,
   createProcessSmokeEnvironment,
@@ -8,7 +10,6 @@ import {
   spawnOwnedProcessTree,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
-import { createIntegrationPostgresTestHarness, requireIntegrationRedisUrl } from "../support/resources.fixture";
 
 const workspace = fileURLToPath(new URL("../../", import.meta.url));
 const entryOptions = {
@@ -22,7 +23,7 @@ function entryEnvironment(port: number, databaseUrl: string): NodeJS.ProcessEnv 
     NODE_ENV: "production",
     IAM_INTEGRATION_API_PORT: String(port),
     IAM_INTEGRATION_API_DATABASE_URL: databaseUrl,
-    IAM_INTEGRATION_API_REDIS_URL: requireIntegrationRedisUrl(),
+    IAM_INTEGRATION_API_REDIS_URL: requireDedicatedRedisTestUrl(),
     IAM_INTEGRATION_API_SMS_URL: "https://sms.example.test/send",
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "smoke-test-key",
   };
@@ -44,7 +45,7 @@ async function readProbes(origin: string, signal: AbortSignal) {
 test(
   "starts with only integration service configuration and shuts down on SIGTERM",
   async () => {
-    const pg = await createIntegrationPostgresTestHarness();
+    const pg = await createDrizzlePostgresTestHarness();
     let capture: ReturnType<typeof captureProcessOutput> | undefined;
     try {
       const result = await withReadyProcess({

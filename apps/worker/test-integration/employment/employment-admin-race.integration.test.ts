@@ -14,10 +14,15 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { type DrizzlePostgresTestHarness, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import { encodeSubjectAccessContext } from "@iam/subject-access";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+  runWithOwnedTestResources,
+} from "@iam/test-support/external-test-resources";
 import {
   allocateLoopbackPort,
   createProcessSmokeEnvironment,
@@ -28,13 +33,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { startEmploymentWorker, waitFor, waitForEmploymentWorkerLock } from "../support/employment-worker";
-import { useWorkerPostgresTestHarness, type WorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import {
-  createWorkerRedisTestHarness,
-  resetWorkerRedisTestDatabase,
-  resolveWorkerRedisTestUrl,
-  type WorkerRedisTestHarness,
-} from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness, type WorkerRedisTestHarness } from "../support/redis-test-harness";
 
 const adminApiRoot = fileURLToPath(new URL("../../../admin-api/", import.meta.url));
 const clientCode = "iam-admin";
@@ -68,14 +67,14 @@ const cases = [
   },
 ] as const;
 
-const getPostgres = useWorkerPostgresTestHarness();
+const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 for (const scenario of cases) {
   test(scenario.name, async () => {
     await runWithOwnedTestResources(async ({ registerCleanup }) => {
       const stopExecutors: Array<() => Promise<void> | void> = [];
       registerCleanup(async () => {
-        if (stopExecutors.length > 0) await resetWorkerRedisTestDatabase(stopExecutors);
+        if (stopExecutors.length > 0) await resetRedisTestDatabase(stopExecutors);
       });
       const redis = await createWorkerRedisTestHarness();
       stopExecutors.push(redis.close);
@@ -167,7 +166,7 @@ for (const scenario of cases) {
   }, 45_000);
 }
 
-async function seedAdmin(pg: WorkerPostgresTestHarness, redis: WorkerRedisTestHarness) {
+async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestHarness) {
   const subjectIdentifier = randomUUID();
   const [actor] = await pg.db
     .insert(users)
@@ -261,7 +260,7 @@ async function seedAdmin(pg: WorkerPostgresTestHarness, redis: WorkerRedisTestHa
 }
 
 async function startAdmin(
-  pg: WorkerPostgresTestHarness,
+  pg: DrizzlePostgresTestHarness,
   stopExecutors: Array<() => Promise<void> | void>,
   authorization: string,
 ) {
@@ -279,7 +278,7 @@ async function startAdmin(
         overrides: {
           NODE_ENV: "test",
           IAM_ADMIN_API_DATABASE_URL: pg.databaseUrl,
-          IAM_ADMIN_API_REDIS_URL: resolveWorkerRedisTestUrl(process.env),
+          IAM_ADMIN_API_REDIS_URL: requireDedicatedRedisTestUrl(),
           IAM_ADMIN_API_PORT: String(port),
           IAM_ADMIN_API_ADMIN_CLIENT_CODES: clientCode,
           IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespace,

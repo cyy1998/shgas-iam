@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbTransaction } from "@iam/db";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { sql } from "drizzle-orm";
 import {
@@ -17,21 +18,8 @@ import {
   type OrganizationOutboxJobPayload,
   type OrganizationRebuildJobPayload,
 } from "../../../src/organization/worker";
-import {
-  createDocumentsPostgresTestHarness,
-  type DocumentsPostgresTestHarness,
-} from "../../support/postgres-test-harness";
 
-let harness: DocumentsPostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test.each([
   { id: 2, label: "parent branch", name: "Renamed company", rootName: "Root", companyName: "Renamed company" },
@@ -109,7 +97,7 @@ test("concurrent changes to two ancestors both advance the shared descendant and
     await root.commit();
   }
 
-  const blocker = await harness.sql.reserve();
+  const blocker = await getHarness().sql.reserve();
   const expansions: Promise<unknown>[] = [];
   try {
     await blocker.unsafe("BEGIN");
@@ -139,7 +127,7 @@ test("an older expansion cannot acknowledge away a new change committed while it
   await recordChange(work, 2, ["name"], async (sourceDb) => {
     await sourceDb.execute(sql`UPDATE organization SET org_name='Intermediate company' WHERE id=2`);
   });
-  const blocker = await harness.sql.reserve();
+  const blocker = await getHarness().sql.reserve();
   const expansions: Promise<unknown>[] = [];
   try {
     await blocker.unsafe("BEGIN");
@@ -211,10 +199,10 @@ test("a failed expansion retries over newly committed descendants and repeated d
     await sourceDb.execute(sql`UPDATE organization SET org_name='Recovered company' WHERE id=2`);
   });
   const ancestorChange = work.sourceJobs.shift()!;
-  await harness.sql.unsafe(`CREATE FUNCTION interrupt_ancestor_expansion() RETURNS trigger LANGUAGE plpgsql AS $$
+  await getHarness().sql.unsafe(`CREATE FUNCTION interrupt_ancestor_expansion() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN IF NEW.organization_id=3 THEN RAISE EXCEPTION 'controlled ancestor expansion interruption'; END IF;
       RETURN NEW; END $$`);
-  await harness.sql.unsafe(`CREATE TRIGGER interrupt_ancestor_expansion BEFORE INSERT OR UPDATE
+  await getHarness().sql.unsafe(`CREATE TRIGGER interrupt_ancestor_expansion BEFORE INSERT OR UPDATE
     ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION interrupt_ancestor_expansion()`);
   try {
     const failure = await captureRejection(work.processor.processOutbox(ancestorChange));
@@ -224,8 +212,8 @@ test("a failed expansion retries over newly committed descendants and repeated d
     const retainedVersion = await readPublicationVersion(3);
     expect(retainedVersion).toEqual({ version: "1", sourceVersion: "1", status: "processed" });
   } finally {
-    await harness.sql.unsafe("DROP TRIGGER interrupt_ancestor_expansion ON organization_document_rebuild_state");
-    await harness.sql.unsafe("DROP FUNCTION interrupt_ancestor_expansion()");
+    await getHarness().sql.unsafe("DROP TRIGGER interrupt_ancestor_expansion ON organization_document_rebuild_state");
+    await getHarness().sql.unsafe("DROP FUNCTION interrupt_ancestor_expansion()");
   }
 
   // This descendant did not exist in the rolled-back expansion's closure snapshot.
@@ -249,11 +237,11 @@ test("a failed expansion retries over newly committed descendants and repeated d
 });
 
 async function createPublishedTree() {
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
+  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
     VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Company}, ${OrganizationStatus.Pause}),
       (2, 'COMPANY', 'Company', 1, '/1/2', 2, ${OrganizationType.Company}, ${OrganizationStatus.Disable}),
       (3, 'DEPARTMENT', 'Department', 2, '/1/2/3', 3, ${OrganizationType.Department}, ${OrganizationStatus.Pause})`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
+  await getHarness().sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
     VALUES (1,1,0), (1,2,1), (1,3,2), (2,2,0), (2,3,1), (3,3,0)`;
   const work = createWork();
   await work.processor.backfillAllOrganizations();
@@ -274,12 +262,12 @@ function createWork() {
       return { enqueued: payloads.length };
     },
   };
-  const processor = createOrganizationDocumentProcessor({ db: harness.db, jobProducer: producer });
+  const processor = createOrganizationDocumentProcessor({ db: getHarness().db, jobProducer: producer });
   const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
+    repository: createOrganizationDocumentQueryRepository(getHarness().db),
   });
   const uow = createUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { warn() {}, error() {} },
     createTxPorts(sourceDb, lifecycle) {
       return {
@@ -414,7 +402,7 @@ function newDescendantDocument(
 }
 
 async function readPublicationVersion(organizationId: number) {
-  const [row] = await harness.sql<{ version: string; sourceVersion: string; status: string }[]>`
+  const [row] = await getHarness().sql<{ version: string; sourceVersion: string; status: string }[]>`
     SELECT dirty.version::text AS version, document.source_version::text AS "sourceVersion", dirty.status
     FROM organization_document_rebuild_state dirty
     JOIN organization_document document USING (organization_id)
@@ -425,7 +413,7 @@ async function readPublicationVersion(organizationId: number) {
 async function waitForDirtyLockWaiters(count: number) {
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
-    const [row] = await harness.sql<{ waiters: number }[]>`SELECT COUNT(*)::int AS waiters FROM pg_stat_activity
+    const [row] = await getHarness().sql<{ waiters: number }[]>`SELECT COUNT(*)::int AS waiters FROM pg_stat_activity
       WHERE datname=current_database() AND wait_event_type='Lock'
         AND query LIKE '%organization_document_rebuild_state%'`;
     if (row && row.waiters >= count) return;

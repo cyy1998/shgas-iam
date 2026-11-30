@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
+import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
 import { managedIamFailure, parseManagedIamInput } from "../journeys/managed-iam-input";
 
 function fixture() {
   return {
     environment: "shrq-srv-test" as const,
-    origin: "http://176.169.99.150:18031",
+    origin: "http://managed-iam.example.invalid",
     database: "iam_shrq_srv_test",
     databaseUrl: "postgresql://controlled:DUMMY_PG@127.0.0.1:23033/iam_shrq_srv_test",
     admin: { username: "controlled", password: "DUMMY_LOGIN" },
@@ -43,3 +48,44 @@ test("managed browser failures retain native reasons while removing private inpu
   expect(error.message).toContain("state=[REDACTED]");
   expect(error.message).not.toMatch(/DUMMY_|postgresql:\/\//);
 });
+
+test("managed CLI starts the managed Playwright config through node on PATH", async () => {
+  await withOwnedTemporaryDirectory({
+    prefix: "iam-e2e-managed-cli-",
+    async run(directory) {
+      const inputFile = join(directory, "input.json");
+      const workspace = fileURLToPath(new URL("../../", import.meta.url));
+      await writeFile(inputFile, JSON.stringify(fixture()), { mode: 0o600 });
+      await writeFile(
+        join(directory, "node"),
+        `#!/bin/sh
+printf 'node received: %s\n' "$@"
+`,
+        { mode: 0o700 },
+      );
+
+      const result = await runOwnedCommand({
+        executable: process.execPath,
+        args: ["--no-env-file", join(workspace, "src/runtime/cli.ts"), "managed"],
+        cwd: directory,
+        env: {
+          PATH: directory,
+          IAM_MANAGED_ACCEPTANCE_INPUT_FILE: inputFile,
+          PLAYWRIGHT_BROWSERS_PATH: join(directory, "no-installed-browsers"),
+        },
+        timeoutMs: 10_000,
+      });
+      expect(result.output).toContain(
+        [
+          `node received: ${join(workspace, "node_modules/@playwright/test/cli.js")}`,
+          "node received: test",
+          "node received: --config",
+          `node received: ${join(workspace, "playwright.managed.config.ts")}`,
+        ].join("\n"),
+      );
+      expect(result.exitCode).toBe(0);
+      const artifacts = await readdir(join(directory, "test-results"));
+      expect(artifacts).toEqual([expect.stringMatching(/^managed-iam-/)]);
+    },
+  });
+}, 15_000);

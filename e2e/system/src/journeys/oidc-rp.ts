@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 
-export interface OidcCallbackExpectation {
+interface OidcCallbackExpectation {
   redirectUri: string;
   state: string;
 }

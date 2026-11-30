@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 
 type ParseWorkerEnv = typeof import("../env").parseWorkerEnv;
 type ParseDocumentRepairInvocation = typeof import("../env").parseDocumentRepairInvocation;
@@ -175,4 +176,31 @@ describe("worker environment", () => {
       password: "secret",
     });
   });
+});
+
+test("Worker test Redis URL is required even when the runtime URL is configured", () => {
+  expect(() => requireDedicatedRedisTestUrl({ environment: validEnv() })).toThrow("IAM_TEST_REDIS_URL is required");
+});
+
+test("Worker test Redis URL cannot select the runtime database with different credentials or omitted defaults", () => {
+  expect(() =>
+    requireDedicatedRedisTestUrl({
+      environment: {
+        IAM_TEST_REDIS_URL: "redis://test-user:test-secret@LOCALHOST/0",
+        IAM_WORKER_REDIS_URL: "redis://runtime-user:runtime-secret@localhost:6379",
+      },
+    }),
+  ).toThrow("must not identify the same Redis database as IAM_WORKER_REDIS_URL");
+});
+
+test("Worker test Redis URL retains a distinct database and its complete credentials", () => {
+  const testUrl = "redis://test-user:p%40ss%3Aword@[::1]:6379/1";
+  expect(
+    requireDedicatedRedisTestUrl({
+      environment: {
+        IAM_TEST_REDIS_URL: testUrl,
+        IAM_WORKER_REDIS_URL: "redis://runtime-user:runtime-secret@[::1]:6379/0",
+      },
+    }),
+  ).toBe(testUrl);
 });

@@ -11,10 +11,7 @@ let writer: LoginRestriction;
 let observer: LoginRestriction;
 
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 beforeEach(async () => {
   scope = await createLoginRestrictionRedisTestScope(harness);
