@@ -11,7 +11,7 @@
 | 时间与防重放 | `IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS`（毫秒）与 `IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS`（秒）逐副本核对及校时 |
 | Cap          | SSO 的 `IAM_SSO_WEB_CAP_ENDPOINT`、`SITE_KEY`、`WASM_URL`、`PAKO_URL`                                                         |
 
-> **生产防重放警示**：当前校验接受 `abs(now - ts) <= MAX_SKEW_MS`（跨度接近 2 倍偏移），而默认值 300000ms / 360s 存在重放缺口且 env 不做交叉校验；生产须将 `NONCE_TTL_SECONDS` 配置为**严格大于 `2 × MAX_SKEW_MS`（换算为秒）并叠加副本时钟差与在途延迟**。
+> **生产防重放警示**：校验接受 `abs(now - ts) <= MAX_SKEW_MS`，应用自身的默认值（300000ms / 360s）存在重放缺口。生产 Compose 默认使用 300000ms / 660s，并透传两项部署覆盖值。上线前逐副本核对 `NONCE_TTL_SECONDS` **严格大于 `2 × MAX_SKEW_MS`（换算为秒）并叠加副本时钟差与在途延迟**。调整偏移时须同步核对保留期，应用 env 不做交叉校验。
 
 更新顺序：停流排空密码登录 → 全量更新 Auth API 副本并核验启动 → 部署匹配公钥构建的 SSO 前端并刷新 CDN → 受控验证有效密码登录、错密+Cap 触发、无效/过期/重放凭证拒绝及时间边界 → 放流。回退须配对恢复 Auth API 与 SSO 前端并清 CDN；严禁批量清空 `login-credential-nonce:<digest>`。
 

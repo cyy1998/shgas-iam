@@ -27,6 +27,24 @@ IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/
 
 由外部统一监控平台采集、存储、展示日志并配置告警。验收时经正式入口发起一条受控请求，在平台上按时间窗口、`sourceApp` 与 `requestId` 查到对应日志。请求携带有效追踪头时，同时核对 `traceId`。网关侧的请求关联与脱敏要求见[网关数据面检查](apisix-gateway-release.md#数据面检查)。
 
+### 退役旧观测项目
+
+从自建观测栈升级时，业务项目重建后，`iam-service-observability` 的 Alloy、Grafana 和 Loki 容器仍会运行，Alloy 仍可访问宿主 Docker socket。先按上一段核验外部采集与告警，再在观测宿主机使用留存的旧 Compose 文件和私有 env 定向停止三个服务。下面的路径须指向实际留存的文件。
+
+```bash
+docker compose -p iam-service-observability --env-file /path/to/old/.env \
+  -f /path/to/old/compose.prod.observability.yaml stop alloy grafana loki
+```
+
+再次发起受控请求，确认外部平台独立采集正常后，定向移除已停止的容器。
+
+```bash
+docker compose -p iam-service-observability --env-file /path/to/old/.env \
+  -f /path/to/old/compose.prod.observability.yaml rm -f alloy grafana loki
+```
+
+核对该项目已无上述容器，保留宿主数据目录、持久卷和受控的旧配置供历史留存与恢复。
+
 ## 一次性 Ops 维护环境
 
 从 [Ops 模板](../../docker/.env.ops.example) 准备私有 `docker/.env.ops`，将 `IAM_OPS_IMAGE` 设为与目标应用同版本镜像，仅填本次命令所需的 `IAM_OPS_*` 变量（不提交 Git 或打入镜像）：
@@ -101,9 +119,17 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
    完成[完成检查与回退](#完成检查与回退)核验后恢复流量。
 
+## Admin 协调更新和回退
+
+跨越移除 `systemLog` 的版本时，在同一发布窗口切流排空 Admin。新版 Admin 会拒绝旧版 Admin API 为完整管理员返回的能力摘要，相关受保护页面会进入 403。
+
+1. 先升级所有 `admin-api` 副本，确认负载均衡入口仅指向新版副本，再发布新版 `admin` 并刷新静态资源缓存。
+2. 放流前经实际入口以完整管理员（`iam:admin`）登录，确认能力摘要请求成功、`visibleModules` 已移除 `systemLog`，并打开受保护的业务审计页。
+3. 配对回退时先切流排空，恢复旧版 `admin` 并刷新缓存，再回退所有 `admin-api` 副本。以完整管理员核对旧版能力摘要和受保护页面后恢复流量。
+
 ## 独立更新和回退前端
 
-Admin 与 SSO 分别对应 `IAM_ADMIN_IMAGE` / `IAM_SSO_IMAGE`（以 `admin` 为例，SSO 换服务名 `sso`）：
+前后端契约兼容时可独立更新前端。下面以 `admin`（`IAM_ADMIN_IMAGE`）为例。更新 SSO 时使用服务名 `sso` 和 `IAM_SSO_IMAGE`。
 
 ```bash
 docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml config --quiet
@@ -111,7 +137,7 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml pull admi
 docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --no-deps --no-build --force-recreate admin
 ```
 
-源码发布将 `pull` 换 `build`。经实际入口刷新子路径深链接，核对登录回跳、HTML `Cache-Control: no-store` 与哈希静态资源长期缓存。回退时用上一版本保存的镜像与 env 执行同一 `up -d --no-deps --no-build --force-recreate` 并核验。
+源码发布将 `pull` 换 `build`。经实际入口刷新子路径深链接，核对登录回跳、HTML `Cache-Control: no-store`、成功返回的哈希静态资源长期缓存，以及缺失资源返回 404 和 `Cache-Control: no-store`。回退时用上一版本保存的镜像与 env 执行同一 `up -d --no-deps --no-build --force-recreate` 并核验。
 
 ## 完成检查与回退
 

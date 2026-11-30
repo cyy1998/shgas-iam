@@ -507,6 +507,77 @@ function checkProductionDependencies(
   }
 }
 
+type DockerStage = {
+  workdir: string;
+  dependencies: Set<DockerStage>;
+  contextSources: Set<string>;
+  testSupportPaths: Set<string>;
+  testSupportImports: Array<{ line: number; source?: string }>;
+};
+
+function readDockerStages(dockerfile: string, testSupportDir: string | undefined) {
+  const stages: DockerStage[] = [];
+  const namedStages = new Map<string, DockerStage>();
+  const findCopyStage = (ref: string) =>
+    namedStages.get(ref.toLowerCase()) ?? (/^\d+$/u.test(ref) ? stages[Number(ref)] : undefined);
+  const contextTestSupportPaths = testSupportDir ? [posix.resolve("/", testSupportDir)] : [];
+  let stage: DockerStage | undefined;
+
+  for (const instruction of dockerfile.matchAll(/^[^\S\n]*([a-z]+)[^\S\n]+((?:[^\n]*\\\r?\n)*[^\n]*)/gimu)) {
+    const [, command = "", rawArgs = ""] = instruction;
+    const operation = command.toUpperCase();
+    const args = rawArgs.replaceAll(/\\\r?\n/gu, " ").trim();
+    const line = dockerfile.slice(0, instruction.index).split("\n").length;
+
+    if (operation === "FROM") {
+      const [, image, alias] = /^(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?$/iu.exec(args) ?? [];
+      if (!image) continue;
+      const base = namedStages.get(image.toLowerCase());
+      stage = {
+        workdir: base?.workdir ?? "/",
+        dependencies: new Set(base ? [base] : []),
+        contextSources: new Set(),
+        testSupportPaths: new Set(base?.testSupportPaths),
+        testSupportImports: base?.testSupportPaths.size ? [{ line }] : [],
+      };
+      stages.push(stage);
+      if (alias) namedStages.set(alias.toLowerCase(), stage);
+    } else if (stage && operation === "WORKDIR") {
+      stage.workdir = posix.resolve(stage.workdir, args);
+    } else if (stage && operation === "COPY") {
+      const [, options = "", operands] = /^((?:--\S+\s+)*)(.+)$/u.exec(args) ?? [];
+      if (!operands) continue;
+      const from = /(?:^|\s)--from=(\S+)/u.exec(options)?.[1];
+      const sourceStage = from ? findCopyStage(from) : undefined;
+      if (sourceStage) stage.dependencies.add(sourceStage);
+      const paths = operands.startsWith("[") ? (JSON.parse(operands) as string[]) : operands.split(/\s+/u);
+      const target = paths.pop();
+      if (!target) continue;
+      const destination = posix.resolve(stage.workdir, target);
+
+      for (const path of paths) {
+        const source = posix.resolve("/", path);
+        if (!from) stage.contextSources.add(source.slice(1) || ".");
+        const supportPaths = from ? (sourceStage?.testSupportPaths ?? []) : contextTestSupportPaths;
+        let includesTestSupport = false;
+        for (const supportPath of supportPaths) {
+          const relative = posix.relative(source, supportPath);
+          if (relative !== ".." && !relative.startsWith("../")) {
+            stage.testSupportPaths.add(posix.join(destination, relative));
+          } else if (isAtOrBelow(source, supportPath)) {
+            stage.testSupportPaths.add(destination);
+          } else {
+            continue;
+          }
+          includesTestSupport = true;
+        }
+        if (includesTestSupport) stage.testSupportImports.push({ line, source: path });
+      }
+    }
+  }
+  return stages.at(-1);
+}
+
 function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report: Report) {
   const ruleId = "docker-build-closure";
   const testSupportDir = graph.byName.get("@iam/test-support")?.directory;
@@ -515,38 +586,20 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
     const dockerFile = join(repoRoot, file);
     if (!existsSync(dockerFile)) continue;
 
-    const lines = readFileSync(dockerFile, "utf8").split(/\r?\n/u);
-    const runnerStart = lines.findLastIndex((line) => /^\s*FROM\s/iu.test(line));
+    const runner = readDockerStages(readFileSync(dockerFile, "utf8"), testSupportDir);
     const buildCopySources = new Set<string>();
+    const reachable = new Set(runner?.dependencies);
+    for (const stage of reachable) {
+      for (const dependency of stage.dependencies) reachable.add(dependency);
+      for (const source of stage.contextSources) buildCopySources.add(source);
+    }
+
     const imageName = app.name ?? `@iam/${posix.basename(app.directory)}`;
-    for (const [index, line] of lines.entries()) {
-      const copy = /^\s*COPY\s+((?:--\S+\s+)*)(\S.*?)\s*$/iu.exec(line);
-      if (!copy) continue;
-      const [, options = "", operands = ""] = copy;
-      const fromStage = options.split(/\s+/u).some((option) => option.startsWith("--from="));
-      const paths = operands.startsWith("[") ? (JSON.parse(operands) as string[]) : operands.split(/\s+/u);
-      for (const path of paths.slice(0, -1)) {
-        const source = posix.normalize(path).replace(/^\/+|\/+$/gu, "") || ".";
-        if (index < runnerStart) {
-          if (!fromStage) buildCopySources.add(source);
-          continue;
-        }
-        const workspaceSource = fromStage ? /(?:^|\/)(packages(?:\/.*)?)$/u.exec(source)?.[1] : source;
-        if (
-          testSupportDir &&
-          workspaceSource &&
-          (workspaceSource === "." ||
-            isAtOrBelow(testSupportDir, workspaceSource) ||
-            isAtOrBelow(workspaceSource, testSupportDir))
-        ) {
-          report(
-            ruleId,
-            file,
-            index + 1,
-            `Docker image ${imageName} copies test-support into its runner via "${path}".`,
-          );
-        }
-      }
+    for (const { line, source } of runner?.testSupportImports ?? []) {
+      const transfer = source
+        ? `copies test-support into its runner via "${source}"`
+        : "includes test-support in its runner base";
+      report(ruleId, file, line, `Docker image ${imageName} ${transfer}.`);
     }
 
     for (const manifestPath of expandWorkspaceClosure(graph, [app.manifestPath])) {

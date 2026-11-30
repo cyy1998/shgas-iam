@@ -257,11 +257,13 @@ function validateIamLoggingPolicy(manifest: LoadedManifest): ValidationIssue[] {
 
   for (const [index, route] of manifest.resources.routes.entries()) {
     const routePlugins = getPlugins(route);
-    collectForbiddenLoggerPluginIssues(manifest.manifest, `routes[${index}].plugins`, routePlugins, issues);
-
     const pluginConfig =
       typeof route.plugin_config_id === "string" ? pluginConfigsById.get(route.plugin_config_id) : undefined;
-    if (!hasPlugin(routePlugins, "request-id") && !hasPlugin(getPlugins(pluginConfig), "request-id")) {
+    const requestId =
+      routePlugins && Object.hasOwn(routePlugins, "request-id")
+        ? routePlugins["request-id"]
+        : getPlugins(pluginConfig)?.["request-id"];
+    if (!isRecord(requestId) || (isRecord(requestId._meta) && requestId._meta.disable === true)) {
       issues.push({
         code: "IAM_REQUEST_ID_REQUIRED",
         file: manifest.manifest,
@@ -270,13 +272,10 @@ function validateIamLoggingPolicy(manifest: LoadedManifest): ValidationIssue[] {
     }
   }
 
-  for (const [index, pluginConfig] of manifest.resources.plugin_configs.entries()) {
-    collectForbiddenLoggerPluginIssues(
-      manifest.manifest,
-      `plugin_configs[${index}].plugins`,
-      getPlugins(pluginConfig),
-      issues,
-    );
+  for (const kind of ["routes", "plugin_configs", "services", "consumers"] as const) {
+    for (const [index, resource] of manifest.resources[kind].entries()) {
+      collectForbiddenLoggerPluginIssues(manifest.manifest, `${kind}[${index}].plugins`, getPlugins(resource), issues);
+    }
   }
 
   return issues;
@@ -288,10 +287,6 @@ function getPlugins(resource: unknown): Record<string, unknown> | undefined {
   return isRecord(plugins) ? plugins : undefined;
 }
 
-function hasPlugin(plugins: Record<string, unknown> | undefined, pluginName: string): boolean {
-  return plugins !== undefined && Object.hasOwn(plugins, pluginName);
-}
-
 function collectForbiddenLoggerPluginIssues(
   file: string,
   basePath: string,
@@ -300,7 +295,7 @@ function collectForbiddenLoggerPluginIssues(
 ) {
   if (!plugins) return;
   for (const pluginName of ["loki-logger", "http-logger", "file-logger"]) {
-    if (hasPlugin(plugins, pluginName)) {
+    if (Object.hasOwn(plugins, pluginName)) {
       issues.push({
         code: "IAM_LOGGER_FORBIDDEN",
         file,

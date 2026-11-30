@@ -72,6 +72,8 @@ services:
     labels: *labels
     environment:
       TZ: UTC
+    configs:
+      - { source: apisix-log-path, target: /usr/local/apisix/conf/iam-log-path.conf }
     depends_on:
       apisix-etcd:
         condition: service_healthy
@@ -241,5 +243,7 @@ volumes:
   etcd-data:
     labels: *labels
 configs:
+  apisix-log-path:
+    file: docker/gateway/iam-log-path.conf
   e2e-stubs-ca:
     file: e2e/system/test-assets/e2e-stubs-ca.pem
