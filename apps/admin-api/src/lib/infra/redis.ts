@@ -1,6 +1,6 @@
 import env from "@admin-api/runtime-env";
-import { createRedisClient } from "@iam/runtime/redis/connection";
+import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
 
-const redis = createRedisClient(env.redis);
+const redis = createOwnedRedisClient(env.redis);
 
 export default redis;

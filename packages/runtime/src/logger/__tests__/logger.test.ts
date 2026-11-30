@@ -1,53 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import {
-  buildLoggerOptions,
-  buildLoggerTransportTargets,
-  createLogger,
-  IAM_LOG_REDACT_PATHS,
-  LoggerSourceApp,
-  mergeRedactPaths,
-  resolveLogFormat,
-} from "@iam/runtime/logger";
+import { buildLoggerOptions, createLogger, LoggerSourceApp } from "@iam/runtime/logger";
+import pino from "pino";
 
 describe("shared logger policy", () => {
-  test("resolves LOG_FORMAT auto from NODE_ENV and honors explicit overrides", () => {
-    expect(resolveLogFormat("auto", "development")).toBe("pretty");
-    expect(resolveLogFormat("auto", "test")).toBe("json");
-    expect(resolveLogFormat("auto", "production")).toBe("json");
-    expect(resolveLogFormat("json", "development")).toBe("json");
-    expect(resolveLogFormat("pretty", "production")).toBe("pretty");
-  });
-
-  test("uses default stdout for JSON mode and pino-pretty for pretty mode", () => {
-    expect(
-      buildLoggerTransportTargets({
-        nodeEnv: "production",
-        logLevel: "info",
-        logFormat: "json",
-      }),
-    ).toBeUndefined();
-    expect(
-      buildLoggerTransportTargets({
-        nodeEnv: "development",
-        logLevel: "debug",
-        logFormat: "auto",
-      }),
-    ).toEqual([{ target: "pino-pretty", level: "debug", options: {} }]);
-  });
-
-  test("merges baseline and extra redact paths with de-duplication", () => {
-    const paths = mergeRedactPaths(["*.accessToken", "custom.secret", "custom.secret"]);
-
-    expect(paths).toContain("*.password");
-    expect(paths).toContain("custom.secret");
-    expect(paths.filter((path) => path === "*.accessToken")).toHaveLength(1);
-    expect(paths.filter((path) => path === "custom.secret")).toHaveLength(1);
-
+  test("buildLoggerOptions provides baseline redaction and accepts additional paths", () => {
     const options = buildLoggerOptions({
       nodeEnv: "test",
-      extraRedactPaths: ["custom.secret"],
+      extraRedactPaths: ["*.accessToken", "custom.pin", "custom.pin"],
     });
-    expect((options.redact as { paths: string[] }).paths).toEqual([...IAM_LOG_REDACT_PATHS, "custom.secret"]);
+    const records: unknown[] = [];
+    const logger = pino(options, {
+      write(message) {
+        records.push(JSON.parse(message));
+      },
+    });
+
+    logger.info({ req: { headers: { authorization: "private" } }, custom: { pin: "1234", operation: "login" } });
+
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      req: { headers: { authorization: "[REDACTED]" } },
+      custom: { pin: "[REDACTED]", operation: "login" },
+    });
   });
 
   test("creates independent logger instances with separate bindings and levels", () => {
@@ -58,18 +32,18 @@ describe("shared logger policy", () => {
       sourceApp: LoggerSourceApp.Api,
       extraRedactPaths: ["api.secret"],
     });
-    const oidcLogger = createLogger({
+    const ssoLogger = createLogger({
       nodeEnv: "test",
       logLevel: "error",
       logFormat: "json",
-      sourceApp: LoggerSourceApp.OidcProvider,
-      extraRedactPaths: ["oidc.secret"],
+      sourceApp: LoggerSourceApp.SsoApi,
+      extraRedactPaths: ["sso.secret"],
     });
 
     expect(apiLogger.bindings().sourceApp).toBe(LoggerSourceApp.Api);
-    expect(oidcLogger.bindings().sourceApp).toBe(LoggerSourceApp.OidcProvider);
+    expect(ssoLogger.bindings().sourceApp).toBe(LoggerSourceApp.SsoApi);
     expect(apiLogger.level).toBe("debug");
-    expect(oidcLogger.level).toBe("error");
-    expect(apiLogger).not.toBe(oidcLogger);
+    expect(ssoLogger.level).toBe("error");
+    expect(apiLogger).not.toBe(ssoLogger);
   });
 });

@@ -8,7 +8,7 @@ import type { SubjectClaimName } from "@iam/contracts";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts";
 import type { AuditRequestContext } from "@iam/domain/audit";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
-import { observabilityLogFields } from "@iam/runtime/observability";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import type { ClientSessionObservation, RevocationResult, UnifiedSessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
@@ -273,7 +273,7 @@ export function createUnifiedCustomSsoOperations(options: UnifiedCustomSsoOperat
                   clientCode: input.clientCode,
                   operation: "gateway_login_audit",
                   outcome: "audit_failed",
-                  ...observabilityLogFields(input.requestContext),
+                  ...pickObservabilityContext(input.requestContext),
                 },
                 "custom sso Gateway login audit after-effect failed",
               );
@@ -380,7 +380,7 @@ export function createUnifiedCustomSsoOperations(options: UnifiedCustomSsoOperat
                     clientCode: input.clientCode,
                     operation: "independent_login_audit",
                     outcome: "audit_failed",
-                    ...observabilityLogFields(input.requestContext),
+                    ...pickObservabilityContext(input.requestContext),
                   },
                   "custom sso independent login audit after-effect failed",
                 );

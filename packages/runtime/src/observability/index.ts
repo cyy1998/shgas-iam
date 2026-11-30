@@ -19,7 +19,3 @@ export function pickObservabilityContext(input: ObservabilityContext | null | un
     traceId: normalizeObservabilityValue(input?.traceId),
   };
 }
-
-export function observabilityLogFields(input: ObservabilityContext | null | undefined): ObservabilityLogFields {
-  return pickObservabilityContext(input);
-}
