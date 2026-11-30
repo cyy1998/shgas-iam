@@ -25,7 +25,7 @@
 
 1. **企微后台与服务配置**：企微自建应用配置公网 HTTPS 可信域名，确认 Auth API 可出网 HTTPS 访问 `qyapi.weixin.qq.com`。Auth API 全副本配齐 `IAM_AUTH_API_WECHAT_CORP_ID`/`CORP_SECRET`/`WECHAT_QR_AGENT_ID`/`WECHAT_QR_CALLBACK_URL`（使用 `IAM_AUTH_API_SSO_EXTERNAL_ORIGIN` 域名 + 固定路径 `/sso/wechat-qr/mobile/callback`），SSO API 设 `IAM_SSO_API_WECHAT_QR_ENABLED=true`；内外网须使用不同 hostname。
 2. **前置 NGINX 与 APISIX 隔离**：前置 NGINX 终止公网 TLS，仅向公网 HTTPS 开放 `/sso/wechat-qr/mobile/*`（公网 HTTP 拒绝转发，禁绕过直连）。APISIX 配置高优先级扫码路由：手机端仅匹配公网域名并覆盖 `X-IAM-Entry-Network: external`，桌面端 `/api/iam/auth/wechat-qr*` 仅走内网并覆盖 `internal`；SSE 保留流式与 `X-Accel-Buffering: no`（读超时长于心跳）。
-3. **日志与追踪脱敏**：扫码路由 OTel sampler 固定 `always_off`，访问/错误日志省略 query、Cookie、表单与 Referer，防止授权码、state 与续接句柄入日志。
+3. **日志与追踪脱敏**：若启用 OTel，扫码路由的 sampler 设为 `always_off`。访问与错误日志须省略 query、Cookie、表单与 Referer，防止授权码、state 与续接句柄入日志。
 4. **部署与核验**：先应用 NGINX 规则，再按常规更新迁移并部署 Auth API、SSO API、Admin API、Admin、SSO 与网关路由（须确保处理用户删除的全部 Admin API 副本已同步更新，以同事务释放外部绑定；回退 Auth API 时保留新版 Admin API）。核验公网不出码、手机无 `global_session`、SSE 断连重连可读结果、公网 HTTP 与伪造入口头均被拦截后放流。关闭时将 SSO API 开关置 `false` 并清空 Auth API 扫码配置重建；Redis 备份恢复时关闭扫码入口等待在途请求过期后再开放。
 
 ## OIDC 双入口配置

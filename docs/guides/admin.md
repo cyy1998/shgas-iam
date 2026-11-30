@@ -27,4 +27,4 @@
 
 - **应用配置同步未确认**：数据库已保存但缓存未同步，旧配置或旧凭据可能仍有效。刷新详情或重读凭据不能修复缓存——记录应用 `clientCode` 联系运维执行 [Client Snapshot 修复](../releases/authentication-and-session.md#client-snapshot-修复)。
 - **操作已生效但审计保存失败**：会话终止或解除限制已生效但审计未落盘，先刷新确认实际状态，保留提示联系运维核对补齐，切勿重放操作。
-- **异常排障**：按时间窗口、服务与 `requestId`/`traceId` 结合[日志与排障](../releases/observability-system-logs.md)定位；全量会话清理与数据修复见[登录与会话运维](../releases/authentication-and-session.md)与[数据维护](../releases/data-maintenance.md)。
+- **异常排障**：在管理后台查询业务审计，从详情复制已记录的 Request ID 或 Trace ID，再到外部统一监控平台按时间窗口、服务与关联 ID 检索运行日志。全量会话清理与数据修复见[登录与会话运维](../releases/authentication-and-session.md)与[数据维护](../releases/data-maintenance.md)。

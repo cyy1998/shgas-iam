@@ -88,17 +88,10 @@ services:
   apisix:
     image: ${APISIX_IMAGE:-docker.xuanyuan.run/apache/apisix:3.16.0-debian}
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: apisix
-      shgas-iam.logs.component: gateway
     ports:
       - "${APISIX_HTTP_PUBLISHED_PORT:-30080}:9080"
       - "${APISIX_HTTPS_PUBLISHED_PORT:-30443}:9443"
       - "${APISIX_ADMIN_PUBLISHED_PORT:-9180}:9180"
-    environment:
-      APISIX_OTEL_COLLECTOR_ENDPOINT: ${APISIX_OTEL_COLLECTOR_ENDPOINT:-alloy:4318}
     volumes:
       - ../tmp/gateway-config/apisix/config.dev.yaml:/usr/local/apisix/conf/config.yaml:ro
     depends_on:
@@ -172,8 +165,6 @@ services:
         IAM_ADMIN_WEB_SSO_AUTHORIZE_URL: ${IAM_ADMIN_WEB_SSO_AUTHORIZE_URL:-/sso/authorize}
         IAM_ADMIN_WEB_SSO_LOGOUT_URL: ${IAM_ADMIN_WEB_SSO_LOGOUT_URL:-/sso/logout}
         IAM_ADMIN_WEB_CLIENT_CODE: ${IAM_ADMIN_WEB_CLIENT_CODE:-iam-admin}
-        IAM_ADMIN_WEB_GRAFANA_URL: ${IAM_ADMIN_WEB_GRAFANA_URL:-http://localhost:30030}
-        IAM_ADMIN_WEB_SYSTEM_LOG_ENV: ${IAM_ADMIN_WEB_SYSTEM_LOG_ENV:-dev}
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_PUBLISHED_PORT:-30014}:80"
@@ -184,11 +175,6 @@ services:
       dockerfile: apps/auth-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: auth-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30011}:30000"
     environment:
@@ -247,11 +233,6 @@ services:
       dockerfile: apps/sso-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: sso-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30017}:30002"
     environment:
@@ -301,11 +282,6 @@ services:
       dockerfile: apps/integration-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: integration-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_PORT:-30018}:30005"
     environment:
@@ -341,11 +317,6 @@ services:
       dockerfile: apps/admin-api/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: admin-api
-      shgas-iam.logs.component: backend
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_PORT:-30012}:30001"
     environment: *admin-api-env
@@ -361,11 +332,6 @@ services:
       dockerfile: apps/worker/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: worker-user-document
-      shgas-iam.logs.component: backend-worker
     environment:
       <<: *worker-env
       IAM_WORKER_ENABLED_MODULES: ${IAM_WORKER_USER_DOCUMENT_ENABLED_MODULES:-user-document}
@@ -388,11 +354,6 @@ services:
       dockerfile: apps/worker/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: worker-organization-document
-      shgas-iam.logs.component: backend-worker
     environment:
       <<: *worker-env
       IAM_WORKER_ENABLED_MODULES: organization-document
@@ -415,11 +376,6 @@ services:
       dockerfile: apps/worker/Dockerfile
       args: *build-proxy-args
     restart: unless-stopped
-    labels:
-      shgas-iam.logs.enabled: "true"
-      shgas-iam.logs.env: dev
-      shgas-iam.logs.service: worker-dashboard
-      shgas-iam.logs.component: backend-worker
     ports:
       - "${IAM_WORKER_DASHBOARD_PUBLISHED_PORT:-30016}:30003"
     environment:
@@ -433,90 +389,7 @@ services:
       redis:
         condition: service_healthy
 
-  loki:
-    image: ${LOKI_IMAGE:-docker.xuanyuan.run/grafana/loki:3.5.1}
-    restart: unless-stopped
-    profiles:
-      - observability
-    command:
-      - -config.file=/etc/loki/loki.yaml
-      - -config.expand-env=true
-    ports:
-      - "${LOKI_HTTP_PUBLISHED_PORT:-3100}:3100"
-    volumes:
-      - ./observability/loki/loki.dev.yaml:/etc/loki/loki.yaml:ro
-      - loki_data:/loki
-
-  grafana:
-    image: ${GRAFANA_IMAGE:-docker.xuanyuan.run/grafana/grafana-oss:12.0.2}
-    restart: unless-stopped
-    profiles:
-      - observability
-    ports:
-      - "${GRAFANA_HTTP_PUBLISHED_PORT:-30030}:3000"
-    environment:
-      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:30030}
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-      GF_AUTH_ANONYMOUS_ENABLED: ${GRAFANA_AUTH_ANONYMOUS_ENABLED:-true}
-      GF_AUTH_ANONYMOUS_ORG_ROLE: ${GRAFANA_AUTH_ANONYMOUS_ORG_ROLE:-Admin}
-      GF_AUTH_DISABLE_LOGIN_FORM: ${GRAFANA_AUTH_DISABLE_LOGIN_FORM:-false}
-      GF_AUTH_GENERIC_OAUTH_ENABLED: ${GRAFANA_OIDC_ENABLED:-false}
-      GF_AUTH_GENERIC_OAUTH_NAME: ${GRAFANA_OIDC_NAME:-IAM}
-      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: ${GRAFANA_OIDC_ALLOW_SIGN_UP:-true}
-      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ${GRAFANA_OIDC_CLIENT_ID:-grafana}
-      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${GRAFANA_OIDC_CLIENT_SECRET:-}
-      GF_AUTH_GENERIC_OAUTH_SCOPES: ${GRAFANA_OIDC_SCOPES:-openid profile}
-      GF_AUTH_GENERIC_OAUTH_AUTH_URL: ${GRAFANA_OIDC_AUTH_URL:-http://iam-sso.internal.localhost:30080/oidc/auth}
-      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: ${GRAFANA_OIDC_TOKEN_URL:-http://iam-sso.internal.localhost:30080/oidc/token}
-      GF_AUTH_GENERIC_OAUTH_API_URL: ${GRAFANA_OIDC_USERINFO_URL:-http://iam-sso.internal.localhost:30080/oidc/me}
-      GF_AUTH_GENERIC_OAUTH_USE_PKCE: ${GRAFANA_OIDC_USE_PKCE:-true}
-      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: ${GRAFANA_OIDC_LOGIN_ATTRIBUTE_PATH:-preferred_username}
-      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: ${GRAFANA_OIDC_NAME_ATTRIBUTE_PATH:-name}
-      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: ${GRAFANA_OIDC_EMAIL_ATTRIBUTE_PATH:-preferred_username}
-      GF_USERS_ALLOW_SIGN_UP: ${GRAFANA_USERS_ALLOW_SIGN_UP:-true}
-      GF_USERS_AUTO_ASSIGN_ORG_ROLE: ${GRAFANA_AUTO_ASSIGN_ORG_ROLE:-Admin}
-      GRAFANA_LOKI_URL: ${GRAFANA_LOKI_URL:-http://loki:3100}
-      GRAFANA_DEV_ALERT_WEBHOOK_URL: ${GRAFANA_DEV_ALERT_WEBHOOK_URL:-http://127.0.0.1:9/iam-dev-null}
-    extra_hosts:
-      - host.docker.internal:host-gateway
-      - iam-sso.internal.localhost:host-gateway
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    depends_on:
-      - loki
-
-  alloy:
-    image: ${GRAFANA_ALLOY_IMAGE:-grafana/alloy:v1.9.2}
-    restart: unless-stopped
-    profiles:
-      - observability
-    command:
-      - run
-      - --stability.level=experimental
-      - /etc/alloy/iam-logs.alloy
-      - --server.http.listen-addr=0.0.0.0:12345
-      - --storage.path=/var/lib/alloy/data
-    ports:
-      - "${ALLOY_HTTP_PUBLISHED_PORT:-12345}:12345"
-      - "${ALLOY_OTLP_HTTP_PUBLISHED_PORT:-4318}:4318"
-    environment:
-      ALLOY_LOG_LEVEL: ${ALLOY_LOG_LEVEL:-info}
-      IAM_LOG_HOST: ${IAM_LOG_HOST:-dev-docker}
-      LOKI_PUSH_URL: ${LOKI_PUSH_URL:-http://loki:3100/loki/api/v1/push}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - alloy_data:/var/lib/alloy/data
-      - ./observability/alloy/iam-logs.dev.alloy:/etc/alloy/iam-logs.alloy:ro
-    depends_on:
-      - loki
-
 volumes:
   db_data:
   redis_data:
   apisix_etcd_data:
-  loki_data:
-  grafana_data:
-  alloy_data:
