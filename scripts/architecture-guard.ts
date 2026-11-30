@@ -6,9 +6,7 @@ import ts from "typescript";
 import {
   collectWorkspaceGraph,
   expandWorkspaceClosure,
-  resolveWorkspaceDependency,
   selectWorkspaces,
-  type WorkspaceDependency,
   type WorkspaceGraph,
   type WorkspaceNode,
 } from "./workspace-graph.ts";
@@ -27,7 +25,7 @@ type IndexedFile = Readonly<{
   dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
   typeReferences: readonly ts.TypeReferenceNode[];
 }>;
-type PathAlias = Readonly<{ prefix: string; suffix: string; targetPrefix: string; targetSuffix: string }>;
+type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
 type WorkspaceRule = Readonly<{
   ruleId: string;
   forbiddenPackages?: readonly string[];
@@ -53,7 +51,7 @@ const excludedDirs = new Set([
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
-const serviceForbiddenPackages = new Map<string, readonly string[]>([
+const publicApiForbiddenPackages = new Map<string, readonly string[]>([
   ["@iam/auth-api", ["@iam/delegation"]],
   ["@iam/sso-api", ["@iam/sms", "@iam/delegation", "@iam/jobs", "bullmq", ...loginIntegrationPackages]],
   ["@iam/integration-api", ["@iam/oidc", "@iam/custom-sso", ...loginIntegrationPackages]],
@@ -73,7 +71,6 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
     "@iam/client-snapshot",
     { ruleId: "client-snapshot-owner", forbiddenPackages: ["@iam/db", "hono"], forbiddenScopes: ["@hono"] },
   ],
-  ["@iam/login-restriction", { ruleId: "login-restriction-ownership" }],
   ["@iam/oidc", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/custom-sso", "@iam/db", "hono"] }],
   [
     "@iam/subject-access",
@@ -94,24 +91,12 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
     "@iam/client-subject-projection",
     {
       ruleId: "client-subject-projection-owner",
-      forbiddenPackages: [
-        "@iam/runtime",
-        "@iam/client-snapshot",
-        "@iam/session-kernel",
-        "@iam/subject-access",
-        "@iam/db",
-        "@iam/domain",
-        "@iam/documents",
-        "@iam/custom-sso",
-        "hono",
-        "ioredis",
-      ],
-      forbiddenScopes: ["@hono"],
+      forbiddenPackages: ["hono", "ioredis"],
+      forbiddenScopes: ["@iam", "@hono"],
+      allowedPackages: ["@iam/contracts", "@iam/client-subject-projection"],
     },
   ],
   ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/oidc", "@iam/db", "hono"] }],
-  ["@iam/worker", { ruleId: "worker-ownership" }],
-  ["@iam/ops", { ruleId: "ops-ownership" }],
 ]);
 
 const publicApiRuleId = "public-api-dependency-boundary";
@@ -130,10 +115,12 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     throw new Error(`Invalid workspace manifests: ${[...graph.invalidManifests].join(", ")}`);
   }
   const workspaces = [...graph.byManifestPath.values()];
-  const publicApiApps = selectWorkspaces(graph, { tier: "public-api" }).filter(isApp);
-  const layeredBackendRoots = selectWorkspaces(graph, { tier: "layered-backend" })
-    .filter(isApp)
-    .map(({ directory }) => `${directory}/src`);
+  const publicApiApps = selectWorkspaces(graph, "public-api").filter(isApp);
+  const layeredBackendRoots = new Set(
+    selectWorkspaces(graph, "layered-backend")
+      .filter(isApp)
+      .map(({ directory }) => `${directory}/src`),
+  );
 
   const violations: ArchitectureViolation[] = [];
   const report = (ruleId: string, file: string, line: number, message: string) =>
@@ -145,11 +132,12 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     const sources = loadWorkspaceSources(repoRoot, sourceRoot);
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
     checkConsumerOwnedPorts(sources, report);
-    checkDependencyDirection(sources, sourceRoot, layeredBackendRoots, aliases, report);
+    if (layeredBackendRoots.has(sourceRoot) || sourceRoot === "apps/gateway/src") {
+      checkDependencyDirection(sources, sourceRoot, workspace, aliases, report);
+    }
     checkCoreSubpaths(workspace, sourceRoot, sources, report);
   }
-  checkProductionDependencyMatrix(graph, workspaces, report);
-  checkPublicApiProductionClosure(graph, publicApiApps, report);
+  checkProductionDependencies(graph, workspaces, publicApiApps, report);
   checkDockerBuildClosure(repoRoot, graph, report);
 
   return violations.sort(compareViolations);
@@ -165,33 +153,21 @@ const hasProtectedSources = (workspace: WorkspaceNode) =>
 function readWorkspacePathAliases(repoRoot: string, workspace: WorkspaceNode): PathAlias[] {
   const configPath = join(repoRoot, workspace.directory, "tsconfig.json");
   if (!existsSync(configPath)) return [];
-  const parsed = ts.parseConfigFileTextToJson(configPath, readFileSync(configPath, "utf8")).config;
-  const paths = parsed?.compilerOptions?.paths as Record<string, unknown> | undefined;
+  const paths = ts.parseConfigFileTextToJson(configPath, readFileSync(configPath, "utf8")).config?.compilerOptions
+    ?.paths as Record<string, unknown> | undefined;
   if (!paths || typeof paths !== "object") return [];
-  const aliases: PathAlias[] = [];
-  for (const [pattern, targets] of Object.entries(paths)) {
+  return Object.entries(paths).flatMap(([pattern, targets]) => {
     const target = Array.isArray(targets) && typeof targets[0] === "string" ? targets[0] : undefined;
-    if (!target) continue;
-    const star = pattern.indexOf("*");
-    const targetStar = target.indexOf("*");
-    const prefix = star === -1 ? pattern : pattern.slice(0, star);
-    const suffix = star === -1 ? "" : pattern.slice(star + 1);
-    const targetPrefix = targetStar === -1 ? target : target.slice(0, targetStar);
-    const targetSuffix = targetStar === -1 ? "" : target.slice(targetStar + 1);
-    aliases.push({ prefix, suffix, targetPrefix, targetSuffix });
-  }
-  return aliases;
+    if (!target) return [];
+    const exact = !pattern.endsWith("*");
+    return [{ prefix: exact ? pattern : pattern.slice(0, -1), target: target.replace(/\*$/u, ""), exact }];
+  });
 }
 
 function resolveAliasTarget(workspace: WorkspaceNode, specifier: string, aliases: readonly PathAlias[]) {
-  for (const { prefix, suffix, targetPrefix, targetSuffix } of aliases) {
-    if (
-      specifier.length >= prefix.length + suffix.length &&
-      specifier.startsWith(prefix) &&
-      specifier.endsWith(suffix)
-    ) {
-      const wildcard = specifier.slice(prefix.length, specifier.length - suffix.length);
-      return posix.join(workspace.directory, `${targetPrefix}${wildcard}${targetSuffix}`);
+  for (const { prefix, target, exact } of aliases) {
+    if (exact ? specifier === prefix : specifier.startsWith(prefix)) {
+      return posix.join(workspace.directory, `${target}${exact ? "" : specifier.slice(prefix.length)}`);
     }
   }
 }
@@ -242,7 +218,7 @@ function checkWorkspaceSourceDependencies(
   aliases: readonly PathAlias[],
   report: Report,
 ) {
-  const prodDeps = new Set(workspace.productionDependencies.map(({ name }) => name));
+  const prodDeps = new Set(workspace.productionDependencies);
   for (const source of sources) {
     const isTestHelper = /(?:testing|-fixture)\.ts$/u.test(source.file);
     for (const { declaration, moduleSpecifier } of source.dependencies) {
@@ -324,14 +300,10 @@ function checkConsumerOwnedPorts(sources: readonly IndexedFile[], report: Report
 function checkDependencyDirection(
   sources: readonly IndexedFile[],
   sourceRoot: string,
-  layeredBackendRoots: readonly string[],
+  workspace: WorkspaceNode,
   aliases: readonly PathAlias[],
   report: Report,
 ) {
-  const isLayered = layeredBackendRoots.includes(sourceRoot);
-  if (!isLayered && sourceRoot !== "apps/gateway/src") return;
-  const workspace = { directory: posix.dirname(sourceRoot) } as WorkspaceNode;
-
   for (const source of sources) {
     const isComposition = isAtOrBelow(source.file, `${sourceRoot}/composition`);
     const isRepo = source.file.startsWith(`${sourceRoot}/services/`) && source.file.endsWith(".repository.ts");
@@ -470,7 +442,12 @@ function checkCoreSubpaths(
   }
 }
 
-function checkProductionDependencyMatrix(graph: WorkspaceGraph, workspaces: readonly WorkspaceNode[], report: Report) {
+function checkProductionDependencies(
+  graph: WorkspaceGraph,
+  workspaces: readonly WorkspaceNode[],
+  publicApiApps: readonly WorkspaceNode[],
+  report: Report,
+) {
   for (const workspace of workspaces) {
     const ownerRule = workspace.name ? workspaceDependencyMatrix.get(workspace.name) : undefined;
     const isNonHttp =
@@ -478,72 +455,52 @@ function checkProductionDependencyMatrix(graph: WorkspaceGraph, workspaces: read
       workspace.name === "@iam/worker" ||
       workspace.name === "@iam/ops";
 
-    for (const dependency of workspace.productionDependencies) {
-      const target = resolveWorkspaceDependency(graph, workspace, dependency);
-      const names = [dependency.name, target.name ?? dependency.name];
-      const ruleIds: string[] = [];
-      if (names.includes("@iam/test-support") || target.workspace?.iamWorkspace?.kind === "test-support") {
-        ruleIds.push("test-support-ownership");
-      }
-      if (isNonHttp && names.includes("@iam/api-core")) ruleIds.push("http-owner");
-      if (ownerRule) {
-        const forbiddenWs =
-          target.workspace &&
-          target.workspace !== workspace &&
-          (isApp(target.workspace) ||
-            (ownerRule.allowedPackages && !ownerRule.allowedPackages.includes(target.name ?? "")));
-        const forbiddenPkg = names.some(
-          (name) =>
-            !ownerRule.allowedPackages?.includes(name) &&
-            (ownerRule.forbiddenPackages?.includes(name) ||
-              ownerRule.forbiddenScopes?.some((scope) => name.startsWith(`${scope}/`))),
-        );
-        if (forbiddenWs || forbiddenPkg) ruleIds.push(ownerRule.ruleId);
-      }
-      if (ruleIds.length === 0) continue;
-      const line = dependencyDeclarationLine(workspace, dependency);
-      for (const ruleId of ruleIds) {
+    for (const dep of workspace.productionDependencies) {
+      const target = graph.byName.get(dep);
+      const line = dependencyLine(workspace.manifestText, dep);
+      const fail = (ruleId: string) =>
         report(
           ruleId,
           workspace.manifestPath,
           line,
-          `Forbidden production dependency: ${workspace.name ?? workspace.directory} -> ${dependency.name}.`,
+          `Forbidden production dependency: ${workspace.name ?? workspace.directory} -> ${dep}.`,
         );
+
+      if (dep === "@iam/test-support" || target?.iamWorkspace?.kind === "test-support") fail("test-support-ownership");
+      if (target && target !== workspace && isApp(target)) fail("app-dependency-boundary");
+      if (isNonHttp && dep === "@iam/api-core") fail("http-owner");
+      if (ownerRule && !ownerRule.allowedPackages?.includes(dep)) {
+        const forbidden =
+          ownerRule.forbiddenPackages?.includes(dep) ||
+          ownerRule.forbiddenScopes?.some((scope) => dep.startsWith(`${scope}/`));
+        if (forbidden) fail(ownerRule.ruleId);
       }
     }
   }
-}
 
-function checkPublicApiProductionClosure(
-  graph: WorkspaceGraph,
-  publicApiApps: readonly WorkspaceNode[],
-  report: Report,
-) {
   for (const app of publicApiApps) {
-    const peers = new Set(publicApiApps.filter((peer) => peer !== app));
-    const forbidden = new Set(app.name ? serviceForbiddenPackages.get(app.name) : undefined);
-    for (const peer of peers) if (peer.name) forbidden.add(peer.name);
-
+    const forbidden = new Set(app.name ? publicApiForbiddenPackages.get(app.name) : undefined);
+    if (forbidden.size === 0) continue;
     const visited = new Set([app]);
     const pending = [{ workspace: app, path: [app.name ?? app.directory] }];
     const reported = new Set<string>();
     for (const { workspace, path } of pending) {
-      for (const dependency of workspace.productionDependencies) {
-        const target = resolveWorkspaceDependency(graph, workspace, dependency);
-        const hit = [dependency.name, target.name].find((name) => name && forbidden.has(name));
-        if (hit || (target.workspace && peers.has(target.workspace))) {
-          const label = hit ?? target.workspace?.directory ?? dependency.name;
-          if (reported.has(label)) continue;
-          reported.add(label);
+      for (const dep of workspace.productionDependencies) {
+        if (forbidden.has(dep)) {
+          if (reported.has(dep)) continue;
+          reported.add(dep);
           report(
             publicApiRuleId,
             workspace.manifestPath,
-            dependencyDeclarationLine(workspace, dependency),
-            `Forbidden production dependency: ${[...path, label].join(" -> ")}.`,
+            dependencyLine(workspace.manifestText, dep),
+            `Forbidden production dependency: ${[...path, dep].join(" -> ")}.`,
           );
-        } else if (target.workspace && !visited.has(target.workspace)) {
-          visited.add(target.workspace);
-          pending.push({ workspace: target.workspace, path: [...path, target.name ?? target.workspace.directory] });
+          continue;
+        }
+        const target = graph.byName.get(dep);
+        if (target && !visited.has(target)) {
+          visited.add(target);
+          pending.push({ workspace: target, path: [...path, dep] });
         }
       }
     }
@@ -567,8 +524,10 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
           return source ? [source] : [];
         }),
     );
-    const copiedManifests = [...copySources].filter((src) => graph.byManifestPath.has(src));
-    const closure = expandWorkspaceClosure(graph, [app.manifestPath, ...copiedManifests]);
+    const closure = expandWorkspaceClosure(graph, [
+      app.manifestPath,
+      ...[...copySources].filter((src) => graph.byManifestPath.has(src)),
+    ]);
     const imageName = app.name ?? `@iam/${posix.basename(app.directory)}`;
 
     for (const manifestPath of closure) {
@@ -605,22 +564,6 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
   }
 }
 
-function dependencyDeclarationLine(workspace: WorkspaceNode, dependency: WorkspaceDependency) {
-  const source = ts.parseJsonText(workspace.manifestPath, workspace.manifestText);
-  const findProp = (expr: ts.Expression | undefined, name: string) =>
-    expr && ts.isObjectLiteralExpression(expr)
-      ? expr.properties.findLast(
-          (p): p is ts.PropertyAssignment =>
-            ts.isPropertyAssignment(p) && ts.isStringLiteral(p.name) && p.name.text === name,
-        )
-      : undefined;
-  const [stmt] = source.statements;
-  const section = stmt && ts.isExpressionStatement(stmt) ? findProp(stmt.expression, dependency.section) : undefined;
-  const decl = findProp(section?.initializer, dependency.name);
-  if (decl) return lineOf(source, decl);
-  throw new Error(`Could not locate ${dependency.section}.${dependency.name} in ${workspace.manifestPath}`);
-}
-
 function hasValueDependency(declaration: DependencyDecl) {
   if (ts.isExportDeclaration(declaration)) {
     if (declaration.isTypeOnly) return false;
@@ -634,6 +577,8 @@ function hasValueDependency(declaration: DependencyDecl) {
   return Boolean(clause.namedBindings?.elements.some((el) => !el.isTypeOnly));
 }
 
+const dependencyLine = (manifestText: string, name: string) =>
+  manifestText.split("\n").findIndex((line) => line.includes(`"${name}"`)) + 1 || 1;
 const depOp = (decl: DependencyDecl) => (ts.isExportDeclaration(decl) ? "re-export" : "import");
 const isRelative = (spec: string) => /^\.{1,2}(?:\/|$)/u.test(spec);
 const modulePackageName = (spec: string) => spec.split("/", spec.startsWith("@") ? 2 : 1).join("/");

@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import "./require-linux.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -15,7 +15,7 @@ import {
 import {
   type IntegrationTask,
   parseIntegrationArguments,
-  parseIntegrationConcurrency,
+  parsePositiveInt,
   selectIntegrationTasks,
   testPostgresUrlEnv,
   testRedisUrlEnv,
@@ -94,7 +94,7 @@ async function prepareTaskEnvironments(
   if (tasks.some(({ resources }) => resources.redis)) {
     await preflight("Redis", testRedisUrlEnv, () => verifyRedisDatabaseSlotSupport(redisUrl));
   }
-  if (tasks.some(({ requiresApisix }) => requiresApisix)) {
+  if (tasks.some(({ resources }) => resources.apisix)) {
     apisix = await preflight("APISIX", `${testApisixAdminUrlEnv} and ${testApisixAdminKeyEnv}`, async () => {
       const external =
         process.env[testApisixAdminUrlEnv] !== undefined || process.env[testApisixAdminKeyEnv] !== undefined;
@@ -115,7 +115,7 @@ async function prepareTaskEnvironments(
           IAM_TEST_POSTGRES_TEMPLATE: templateName,
         }),
         ...(task.resources.redis && { [testRedisUrlEnv]: formatRedisSlotUrl(redisUrl, ++redisSlot) }),
-        ...(task.requiresApisix &&
+        ...(task.resources.apisix &&
           apisix && {
             [testApisixAdminUrlEnv]: apisix.adminUrl,
             [testApisixAdminKeyEnv]: apisix.adminKey,
@@ -229,10 +229,7 @@ try {
     ...parsed,
     concurrency:
       parsed.concurrency ??
-      parseIntegrationConcurrency(
-        process.env.IAM_TEST_INTEGRATION_CONCURRENCY ?? "3",
-        "IAM_TEST_INTEGRATION_CONCURRENCY",
-      ),
+      parsePositiveInt(process.env.IAM_TEST_INTEGRATION_CONCURRENCY ?? "3", "IAM_TEST_INTEGRATION_CONCURRENCY"),
   };
   const root = process.cwd();
   const tasks = selectIntegrationTasks(root, options).sort((left, right) => priority(left) - priority(right));

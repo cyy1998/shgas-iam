@@ -3,7 +3,7 @@ import process from "node:process";
 import {
   requireDedicatedPostgresTestUrl,
   TEST_POSTGRES_URL_ENV,
-} from "../../packages/test-support/src/dedicated-postgres-test-url.mjs";
+} from "../../packages/test-support/src/dedicated-postgres-test-url.ts";
 import { runOwnedCommand } from "../owned-command.ts";
 
 type PostgresTemplateOptions = {

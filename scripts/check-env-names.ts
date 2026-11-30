@@ -6,31 +6,22 @@ import { collectWorkspaceGraph } from "./workspace-graph.ts";
 
 export type EnvNameViolation = Readonly<{ file: string; line: number; message: string }>;
 
-const backendPrefixes = new Map([
-  ["apps/auth-api", "IAM_AUTH_API_"],
-  ["apps/sso-api", "IAM_SSO_API_"],
-  ["apps/integration-api", "IAM_INTEGRATION_API_"],
-  ["apps/admin-api", "IAM_ADMIN_API_"],
-  ["apps/worker", "IAM_WORKER_"],
-  ["apps/ops", "IAM_OPS_"],
-  ["apps/gateway", "IAM_GATEWAY_"],
-]);
+type AppEnvConfig = Readonly<{
+  kind: "backend" | "frontend";
+  prefix: string;
+  allowedKeys?: readonly string[];
+}>;
 
-const frontendPrefixes = new Map([
-  ["apps/admin", "IAM_ADMIN_WEB_"],
-  ["apps/sso", "IAM_SSO_WEB_"],
-]);
-
-const envExampleAllowedKeys = new Map<string, readonly string[]>([
-  ["apps/auth-api", ["NODE_ENV"]],
-  ["apps/sso-api", ["NODE_ENV"]],
-  ["apps/integration-api", ["NODE_ENV"]],
-  ["apps/admin-api", ["NODE_ENV"]],
-  ["apps/worker", ["NODE_ENV"]],
-  ["apps/ops", ["NODE_ENV"]],
-  ["apps/gateway", []],
-  ["apps/admin", ["PORT"]],
-  ["apps/sso", ["PORT"]],
+const appEnvConfigs = new Map<string, AppEnvConfig>([
+  ["apps/auth-api", { kind: "backend", prefix: "IAM_AUTH_API_" }],
+  ["apps/sso-api", { kind: "backend", prefix: "IAM_SSO_API_" }],
+  ["apps/integration-api", { kind: "backend", prefix: "IAM_INTEGRATION_API_" }],
+  ["apps/admin-api", { kind: "backend", prefix: "IAM_ADMIN_API_" }],
+  ["apps/worker", { kind: "backend", prefix: "IAM_WORKER_" }],
+  ["apps/ops", { kind: "backend", prefix: "IAM_OPS_" }],
+  ["apps/gateway", { kind: "backend", prefix: "IAM_GATEWAY_", allowedKeys: [] }],
+  ["apps/admin", { kind: "frontend", prefix: "IAM_ADMIN_WEB_" }],
+  ["apps/sso", { kind: "frontend", prefix: "IAM_SSO_WEB_" }],
 ]);
 
 const viteBuiltInEnvKeys = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR"]);
@@ -46,23 +37,21 @@ export function analyzeRepositoryEnvNames(repoRoot: string): EnvNameViolation[] 
     const kind = iamWorkspace?.kind;
     if (!directory.startsWith("apps/") && kind !== "backend" && kind !== "cli" && kind !== "frontend") continue;
 
-    const backendPrefix = backendPrefixes.get(directory);
-    const frontendPrefix = frontendPrefixes.get(directory);
-    const prefix = backendPrefix ?? frontendPrefix;
-    const allowedKeys = envExampleAllowedKeys.get(directory);
-    if (!prefix) add(manifestPath, 1, "application workspace is missing an env prefix registration");
-    if (!allowedKeys) add(manifestPath, 1, "application workspace is missing a .env.example registration");
-
-    if (backendPrefix) {
+    const config = appEnvConfigs.get(directory);
+    if (!config) {
+      add(manifestPath, 1, "application workspace is missing an env prefix registration");
+      continue;
+    }
+    const allowedKeys = config.allowedKeys ?? (config.kind === "frontend" ? ["PORT"] : ["NODE_ENV"]);
+    if (config.kind === "backend") {
       const envFile = `${directory}/src/env.ts`;
-      checkRawEnvSchema(root, envFile, backendPrefix, add);
+      checkRawEnvSchema(root, envFile, config.prefix, add);
       checkBackendProcessEnvBoundary(root, envFile, add);
+    } else {
+      checkFrontendEnvReads(root, `${directory}/src`, config.prefix, add);
+      checkFrontendDockerfile(root, `${directory}/Dockerfile`, config.prefix, add);
     }
-    if (frontendPrefix) {
-      checkFrontendEnvReads(root, `${directory}/src`, frontendPrefix, add);
-      checkFrontendDockerfile(root, `${directory}/Dockerfile`, frontendPrefix, add);
-    }
-    if (prefix && allowedKeys) checkEnvExample(root, `${directory}/.env.example`, prefix, allowedKeys, add);
+    checkEnvExample(root, `${directory}/.env.example`, config.prefix, allowedKeys, add);
   }
   return violations;
 }

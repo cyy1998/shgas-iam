@@ -9,7 +9,7 @@
     "./logger": "./src/logger/index.ts",
     "./maintenance": "./src/maintenance/index.ts",
     "./observability": "./src/observability/index.ts",
-    "./process": "./src/process/owned-process-tree.mjs",
+    "./process": "./src/process/owned-process-tree.ts",
     "./redis/config": "./src/redis/config.ts",
     "./redis/connection": "./src/redis/connection.ts"
   },
