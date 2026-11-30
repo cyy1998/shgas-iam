@@ -70,14 +70,3 @@ export function createWecomStub(initialRunId: string) {
     },
   };
 }
-
-export function createWecomProvider(runId: string): typeof fetch {
-  const stub = createWecomStub(runId);
-  const request = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-    stub.handle(new Request(input, init));
-  return Object.assign(request, {
-    preconnect() {
-      throw new Error("E2E WeCom provider does not open network connections");
-    },
-  });
-}

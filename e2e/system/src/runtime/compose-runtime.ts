@@ -2,11 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
-import {
-  type OwnedCommandOptions,
-  type OwnedCommandResult,
-  runOwnedCommand,
-} from "../../../../scripts/owned-command.ts";
+import { type OwnedCommandOptions, runOwnedCommand } from "../../../../scripts/owned-command.ts";
 
 const composeFile = "e2e/system/docker-compose.e2e.yml";
 const projectPattern = /^iam-e2e-[a-f0-9]{32}$/u;
@@ -26,9 +22,7 @@ type ComposeCommandContext = {
   envFile: string;
   environment: Record<string, string>;
 };
-type ComposeCommandOptions = Omit<OwnedCommandOptions, "executable" | "args" | "cwd" | "env"> & {
-  runCommand?: (options: OwnedCommandOptions) => Promise<OwnedCommandResult>;
-};
+type ComposeCommandOptions = Omit<OwnedCommandOptions, "executable" | "args" | "cwd" | "env">;
 
 export async function writeAtomicResourceRecord(destination: string, record: unknown) {
   const temporary = `${destination}.${randomUUID()}.tmp`;
@@ -97,9 +91,8 @@ export async function runE2EComposeCommand(
   args: readonly string[],
   options: ComposeCommandOptions = {},
 ) {
-  const { runCommand = runOwnedCommand, ...commandOptions } = options;
-  return await runCommand({
-    ...commandOptions,
+  return await runOwnedCommand({
+    ...options,
     executable: "docker",
     args: [
       "compose",

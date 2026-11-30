@@ -1,5 +1,5 @@
 import { open } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { test as base } from "@playwright/test";
 import { type E2ERunContext, readE2ERunContext, resetE2EState } from "./e2e-context.ts";
 import { installGatewayDns } from "./gateway-dns.ts";
@@ -9,7 +9,7 @@ let lastResetKey: string | undefined;
 async function claimPristineState(context: E2ERunContext) {
   try {
     // A new Playwright worker or a rerun in UI mode can share this same stack.
-    const marker = await open(join(dirname(context.pgSnapshotPath), "playwright-started"), "wx", 0o600);
+    const marker = await open(join(context.artifactDirectory, "playwright-started"), "wx", 0o600);
     await marker.close();
     return true;
   } catch (error) {

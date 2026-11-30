@@ -5,7 +5,7 @@ import { readCreatedResourceId } from "./admin-client-journey.ts";
 
 const publicationTimeoutMs = 45_000;
 
-export interface ResponsibilityExpectation {
+interface ResponsibilityExpectation {
   positionCode: string;
   targetOrganizationCode: string;
 }
@@ -120,7 +120,7 @@ export function oidcUserInfoHasResponsibility(value: unknown, expectation: Respo
   return employmentsHaveResponsibility(claims?.["iam:employments"], expectation);
 }
 
-export async function readInternalResponsibility(input: ResponsibilityJourneyInput) {
+async function readInternalResponsibility(input: ResponsibilityJourneyInput) {
   const response = await input.request.get(
     `${input.origin}/api/iam/internal/users/${encodeURIComponent(input.adminUsername)}`,
     { headers: { apikey: input.internalApiKey } },
