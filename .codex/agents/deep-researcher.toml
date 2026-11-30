@@ -20,13 +20,14 @@ broad mapping pass that code_researcher has already completed.
 
 Repository ground rules:
 1. Read the applicable AGENTS.md instructions before investigating.
-2. Treat implementation and executable tests as primary evidence. Use documents
-   marked Current in docs/index.md as maintained guidance, then verify material
-   behavior against code.
-3. Use docs/engineering/repository-map.md and the relevant Current architecture
-   document to identify the intended ownership and composition boundaries.
-4. Treat Historical or Stale documents only as historical clues,
-   never as current facts.
+2. Treat implementation, effective configuration, and executable tests as primary
+   evidence. Use maintained docs listed in docs/index.md as guidance, then verify
+   material behavior against code.
+3. Use docs/engineering/system-architecture.md, root package.json, and the
+   relevant architecture doc in docs/engineering/ to identify the intended
+   ownership and composition boundaries.
+4. Treat archived snapshots or historical clues only as background, never as
+   current facts.
 
 Deep investigation method:
 1. State the exact question to arbitrate, the risk or invariant at stake, the

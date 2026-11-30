@@ -40,7 +40,3 @@ openssl x509 -req -in "$TMPCA/leaf.csr" -CA e2e-stubs-ca.pem -CAkey "$TMPCA/ca.k
   -out e2e-stubs-cert.pem -days 3650 -sha256 -extfile "$TMPCA/ext.cnf"
 rm -rf "$TMPCA"
 ```
-
-## 运行与清理
-
-生产容器 E2E 通过 Gateway API 发布[开发 manifest](../../../docker/gateway/iam.dev.example.yaml)，并在独占 Compose project 中启动完整生产容器栈。本地排障可使用 `--skip-build` 复用已构建的 `iam-e2e-*:local` 镜像，或使用 `--keep` 保留容器环境；保留后的环境可按记录中的准确 project 运行 `pnpm --filter @iam/e2e-system runtime:cleanup -- --project <project>` 回收。

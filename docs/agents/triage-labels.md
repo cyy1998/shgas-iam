@@ -1,6 +1,6 @@
 # Triage Labels
 
-Skills 使用五种 canonical triage roles；本仓库保持原标签字符串，不得因远端暂时缺少标签而静默改用其他名称。
+工程 skills 使用 5 种 canonical triage roles；本文件映射为本仓库 GitHub Issues 使用的实际标签字符串。本仓库保持与上游一致的原标签名，不得因远端暂时缺少标签而静默改用其他名称。
 
 | Label in mattpocock/skills | Label in our tracker | Meaning                                  |
 | -------------------------- | -------------------- | ---------------------------------------- |
@@ -10,17 +10,21 @@ Skills 使用五种 canonical triage roles；本仓库保持原标签字符串�
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
+当 skill 要求应用某个 triage role（例如“apply the AFK-ready triage label”）时，使用上表对应字符串。
+
 ## Spec 与实施票类型
 
-`type:spec` 表示完整需求，`type:ticket` 表示有父 Spec 的 implementation ticket；两者互斥，独立于上表的准入状态。
-原生父子/阻塞关系及准入校验规则见[Spec 任务图](issue-tracker.md#spec-任务图)。
+- `type:spec`：完整需求（父 Spec）；
+- `type:ticket`：有父 Spec 的实施票。
+
+两者互斥且独立于上表 triage 状态；原生父子与阻塞关系见 [Spec 任务图](issue-tracker.md#spec-任务图)。
 
 ## AFK 执行档位与暂停标签
 
-Sandcastle AFK 在上述准入与类型标签之外，固定使用三个额外标签控制实施档位与异常暂停（详见 [Sandcastle AFK 工作流](sandcastle-afk.md) 与 [ADR-0059](../adr/0059-adopt-native-sandcastle-afk-orchestration.md)）：
+Sandcastle AFK 在上述准入与类型标签外固定使用三个控制标签（交接与暂停恢复见 [Sandcastle AFK 工作流](sandcastle-afk.md#设计与执行交接) 与 [ADR-0059](../adr/0059-adopt-native-sandcastle-afk-orchestration.md)）：
 
-| Label             | Scope         | Meaning                                                                                                                                                 |
-| ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent:light`     | Ticket        | 设计期指定的轻量实施档位，AFK 路由至 `implementer_light`；与 `agent:deep` 互斥（同时存在时暂停 Spec 并显式报错）                                        |
-| `agent:deep`      | Ticket        | 设计期指定的深度实施档位，AFK 路由至 `implementer_deep`；未打档位标签的 ticket 默认路由至 `implementer_standard`                                        |
-| `needs-attention` | Spec / Ticket | 标记需人工介入暂停的 Spec（也可用于主动软停止，或在 Ticket 上排除就绪派发）；暂停与续跑流程见 [Sandcastle AFK 工作流](sandcastle-afk.md#设计与执行交接) |
+| Label             | 适用对象      | 含义                                                                           |
+| ----------------- | ------------- | ------------------------------------------------------------------------------ |
+| `agent:light`     | Ticket        | 设计期指定轻量档位，AFK 路由至 `implementer_light`（与 `agent:deep` 互斥）     |
+| `agent:deep`      | Ticket        | 设计期指定深度档位，AFK 路由至 `implementer_deep`；未打档位标签默认 `standard` |
+| `needs-attention` | Spec / Ticket | 标记需人工介入暂停的 Spec（亦用于主动软停止），或在 Ticket 上排除就绪派发      |

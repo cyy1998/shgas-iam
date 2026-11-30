@@ -1,122 +1,65 @@
 # 日志与排障
 
-用于部署日志栈、关联请求与 Trace、处理采集故障。先确认目标环境、主机和服务。部署前按[日志栈部署](#日志栈部署)准备私有 `docker/.env`。
-手册状态与复核日期见[索引条目](../index.md#runbook-observability)。
-
-系统日志经 Docker stdout/stderr → Alloy → Loki → Grafana，采集带 `shgas-iam.logs.enabled=true` 的容器。
-当前包括 Auth API、SSO API、Integration API、Admin API、两个 Worker、Worker dashboard 与 APISIX；Admin/SSO 前端未启用采集。
-三个公共后端的 `sourceApp` 与 Docker `shgas-iam.logs.service` 同名，分别为 `auth-api`、`sso-api`、`integration-api`。Alloy 将 Docker 服务标签写入 Loki 的 `service`。PostgreSQL 业务审计独立保留。应用字段与脱敏规则见[系统日志](../engineering/backend-architecture.md#系统日志)。
+系统日志经 Docker stdout/stderr → Alloy → Loki → Grafana，采集带 `shgas-iam.logs.enabled=true` 的容器（Auth API、SSO API、Integration API、Admin API、两类 Worker、Worker dashboard 与 APISIX，前端不采集）；`sourceApp` 与 Docker `shgas-iam.logs.service` 同名，Alloy 将其映射为 Loki `service` 标签。PostgreSQL 业务审计独立存储。
 
 ## 日志栈部署
 
-从对应 `.env.dev.example` 或 `.env.prod.example` 准备私有 `docker/.env`，补齐所选 Compose 的必填项。
-生产部署一组集中 Loki/Grafana，每台运行目标容器的主机部署 Alloy。
+从对应 `.env.prod.example`（或 `.env.dev.example`）准备私有 `docker/.env`。生产在中心主机部署 Loki/Grafana，在每台运行目标容器的主机部署 Alloy：
 
-| 配置                                                     | 核对内容                                                                   |
-| -------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `LOKI_IMAGE`、`GRAFANA_IMAGE`、`GRAFANA_ALLOY_IMAGE`     | 固定的兼容镜像版本                                                         |
-| `LOKI_PUSH_URL`、`GRAFANA_LOKI_URL`                      | Alloy 推送地址、Grafana 数据源地址可达；跨主机检查 DNS、路由及管理网络限制 |
-| `LOKI_HTTP_PUBLISHED_HOST`                               | 默认 loopback 不能供远端 Alloy 使用，需受控可达地址或代理                  |
-| `IAM_LOG_ENV`、`IAM_LOG_HOST`                            | 环境和每台 Alloy 的稳定主机标签                                            |
-| `LOKI_DATA_PATH`、`GRAFANA_DATA_PATH`、`ALLOY_DATA_PATH` | 实际持久化目录、权限与容量                                                 |
-| Grafana root URL、管理员凭据与 OIDC                      | 与实际访问地址及下节登录设置一致                                           |
+| 配置项                                                   | 核对内容                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------- |
+| `LOKI_IMAGE`、`GRAFANA_IMAGE`、`GRAFANA_ALLOY_IMAGE`     | 固定兼容镜像版本                                              |
+| `LOKI_PUSH_URL`、`GRAFANA_LOKI_URL`                      | 推送与查询地址可达；跨主机核对 DNS 与管理网                   |
+| `LOKI_HTTP_PUBLISHED_HOST`                               | 默认 loopback 不供远端 Alloy 访问，跨主机改受控可达地址或代理 |
+| `IAM_LOG_ENV`、`IAM_LOG_HOST`                            | 环境与稳定主机标签                                            |
+| `LOKI_DATA_PATH`、`GRAFANA_DATA_PATH`、`ALLOY_DATA_PATH` | 持久化目录、权限与磁盘容量                                    |
 
-- **开发环境启动**
+```bash
+# 生产：中心主机与采集主机分别启动
+docker compose --env-file docker/.env -f docker/compose.prod.observability.yaml up -d loki grafana
+docker compose --env-file docker/.env -f docker/compose.prod.observability.yaml up -d alloy
+```
 
-  ```bash
-  docker compose --env-file docker/.env -f docker/compose.dev.yaml --profile observability up -d loki grafana alloy
-  ```
+> **开发环境差异**：统一用 `docker compose --env-file docker/.env -f docker/compose.dev.yaml --profile observability`（默认 Loki `:3100`、Grafana `:30030`、Alloy `:12345`，Grafana OIDC 默认指向 `http://iam-sso.internal.localhost:30080/oidc/{auth,token,me}` 并经 `host-gateway` 解析，告警为 null webhook）。
 
-  开发默认 Loki `http://localhost:3100`、Grafana `http://localhost:30030`、Alloy `http://localhost:12345`。
+**保留期警示**：Loki 保留期当前固定 **30 天（`720h`）**，Compose 未透传 `LOKI_RETENTION_PERIOD`，仅改宿主 `.env` 不会生效；宿主须另配磁盘容量告警。
 
-- **生产环境启动** 分别在中心主机和各采集主机启动。
-
-  ```bash
-  docker compose --env-file docker/.env -f docker/compose.prod.observability.yaml up -d loki grafana
-  docker compose --env-file docker/.env -f docker/compose.prod.observability.yaml up -d alloy
-  ```
-
-Loki 默认保留期 30 天（`720h`）；当前 Compose 未透传 `LOKI_RETENTION_PERIOD`，只改宿主 `.env` 不会生效。
-需覆盖时先落实配置接线并检查容器实际生效值，见[问题 #262](https://github.com/cyy1998/shgas-iam/issues/262)。
-宿主另行监控磁盘容量，采集失败告警不能代替容量告警。
-
-**完成检查：** 用同一 Compose 的 `ps` 检查服务稳定运行；Grafana 的 `iam-loki` 数据源和三个 dashboard 加载成功；
-按实际环境、主机和 service 查询新日志，例如 `{env="prod", host="prod-host-01"} | json`，用一条已知请求确认采集到达。
-启用 OIDC 时验证真实登录与 dashboard 权限，生产还要验证通知路由。
+完成检查：确认 `ps` 稳定、Grafana `iam-loki` 数据源与三个 dashboard 加载正常、按 `{env="<env>", host="<host>"} | json` 查到已知请求新日志，并验证 OIDC 登录与生产告警通知路由。
 
 ## Grafana 登录与告警
 
-通过现有 Client 管理流程创建 `grafana` confidential OIDC Client：
+在 IAM 创建 `grafana` confidential OIDC Client（回调 `${GRAFANA_ROOT_URL}/login/generic_oauth`，scope `openid profile`），读取 SSO Secret 注入 `GRAFANA_OIDC_CLIENT_SECRET`，设 `GRAFANA_OIDC_ENABLED=true`、`GRAFANA_AUTH_ANONYMOUS_ENABLED=false`：
 
-- **回调与范围** Redirect URI 为 `${GRAFANA_ROOT_URL}/login/generic_oauth`，scope 为 `openid profile`。
-- **密钥与开关** 经[授权读取](../features/application-integration.md#查看和轮换凭据)取得 SSO Secret，注入 `GRAFANA_OIDC_CLIENT_SECRET`。
-  设置 `GRAFANA_OIDC_ENABLED=true`、`GRAFANA_AUTH_ANONYMOUS_ENABLED=false`。
-- **端点一致性** `GRAFANA_OIDC_AUTH_URL`、`GRAFANA_OIDC_TOKEN_URL`、`GRAFANA_OIDC_USERINFO_URL` 分别指向同一 issuer 的 `/auth`、`/token`、`/me`。
-  浏览器与 Grafana 容器都须可达该入口，可使用不同 DNS 解析，但请求 authority 必须命中同一 Gateway issuer。
-- **属性映射** 当前 login/name/email attribute path 保持 `preferred_username`、`name`、`preferred_username`，不要假设 IAM 已签发 email claim。
-
-开发 Compose 默认将三项 URL 统一指向 `http://iam-sso.internal.localhost:30080/oidc/{auth,token,me}` 并通过 `extra_hosts` 映射 `iam-sso.internal.localhost:host-gateway`；非默认或生产部署应按实际网关覆盖三项 URL 并配置容器解析，确保浏览器与 Grafana 命中同一 Gateway issuer。
-更新后重建 Grafana，例如开发环境：
-
-```bash
-docker compose --env-file docker/.env -f docker/compose.dev.yaml --profile observability up -d --force-recreate grafana
-```
-
-完成一次登录和 UserInfo 获取，确认实际授权；失败时按[OIDC 双入口](authentication-and-session.md#oidc-双入口配置)检查 URI、issuer、Secret 和网络。
-Grafana 自己负责 dashboard/datasource 授权，Admin 只提供链接，不通过 iframe 或 Admin API 代理查询。
-
-Provisioning 位于 [grafana/provisioning](../../docker/observability/grafana/provisioning/)。
-三个公共后端及 Admin API 的错误突增告警按日志的 `env` 和 `service` 分别计算，规则直接评估 Loki 数据。随附规则还覆盖 APISIX 5xx、SSO API 的 OIDC server error 和采集失败。
-Worker 积压需按[数据维护](data-maintenance.md#周期任务与监控)补充。
-开发默认 null webhook；生产用环境管理的 provisioning 替换 contact point，并实际测试通知。
+- `GRAFANA_OIDC_{AUTH,TOKEN,USERINFO}_URL` 指向同一 issuer 的 `/auth`、`/token`、`/me`，浏览器与 Grafana 容器须命中同一 Gateway issuer；属性映射固定 `preferred_username` / `name` / `preferred_username`（IAM 不签发 `email` claim）。
+- 更新配置后 `--force-recreate grafana`，完成一次真实登录与 UserInfo 核验（失败按[OIDC 双入口配置](authentication-and-session.md#oidc-双入口配置)排查）。Grafana 自主管理权限，Admin 仅提供外链不代理。
+- Provisioning 位于 [`docker/observability/grafana/provisioning/`](../../docker/observability/grafana/provisioning/)，内置各 API 错误突增、APISIX 5xx、SSO API `oidc_server_error` 与采集失败规则（Worker 积压另见[周期任务与监控](data-maintenance.md#周期任务与监控)）；生产须替换 contact point 并实测通知。
 
 ## 查询错误与关联请求
 
-| Dashboard                                         | 使用方式                                                  |
-| ------------------------------------------------- | --------------------------------------------------------- |
-| `IAM Overview` / `iam-overview`                   | 选时间窗口，从错误率、4xx/5xx、耗时和活跃服务判断异常范围 |
-| `IAM Error Center` / `iam-error-center`           | 按服务、事件、错误类型/代码聚合，找到相关请求             |
-| `IAM Request Drilldown` / `iam-request-drilldown` | 使用 requestId 或 traceId 查询关联详情与网关/后端时间线   |
+| Dashboard                                         | 用途                                             |
+| ------------------------------------------------- | ------------------------------------------------ |
+| `IAM Overview` / `iam-overview`                   | 选时间窗看错误率、4xx/5xx、耗时与活跃服务        |
+| `IAM Error Center` / `iam-error-center`           | 按服务、事件与错误码聚合定位异常请求             |
+| `IAM Request Drilldown` / `iam-request-drilldown` | 用 `requestId` 或 `traceId` 串联网关与后端时间线 |
 
-- **OIDC 事件区分** 在 `service=sso-api` 中查询 OIDC 事件。`oidc_server_error` 为依赖/服务失败，`oidc_protocol_error` 为已知协议拒绝。
-- **Alloy 标签** 仅用 `env`、`service`、`component`、`level`、`host`，不把请求 ID 或业务标识作为标签。Loki 自动 `service_name` 发现已禁用。
-- **Grafana deep link** 仅携带 env、service、requestId、traceId 和时间范围，不放业务查询参数、用户资料、Token 或请求原文。
+- OIDC 事件在 `service=sso-api` 查询：`oidc_server_error` 为服务/依赖故障，`oidc_protocol_error` 为预期协议拒绝。
+- Alloy 仅打低基数标签 `env`/`service`/`component`/`level`/`host`（禁用自动 `service_name` 发现）；Grafana deep link 仅传环境、服务、`requestId`/`traceId` 与时间窗，禁放敏感参数。
 
 ## Trace 关联检查
 
-修改 APISIX OpenTelemetry、Alloy、日志格式、dashboard 或审计 trace 查询时执行。
-当前 Alloy 使用 debug exporter，没有持久化 trace backend；这里检查日志关联。
+当前 Alloy OTLP 使用 debug exporter（无持久化 trace backend），仅核验网关与后端日志关联：确认 manifest 的 `opentelemetry` metadata 已设 `set_ngx_var: true`、APISIX `APISIX_OTEL_COLLECTOR_ENDPOINT` 与 Alloy `otelcol.receiver.otlp` 连通（`ALLOY_OTLP_HTTP_PUBLISHED_PORT`）：
 
-执行前确认 manifest 的 `opentelemetry` metadata 设置 `set_ngx_var: true`，APISIX 使用正确的
-`APISIX_OTEL_COLLECTOR_ENDPOINT`，Alloy 开启 `otelcol.receiver.otlp "apisix"` 和 OTLP HTTP receiver。
-开发通常指向 `alloy:4318`，宿主映射由 `ALLOY_OTLP_HTTP_PUBLISHED_PORT` 控制。
-APISIX access log 应包含 traceId、spanId、traceparent；配置与 Gateway 发布使用配对版本。
-
-1. 带合法 `traceparent` 经 APISIX 访问受控 IAM API，在 Loki 用 requestId/traceId 找到 `gateway.request.completed`。
-2. 确认其 traceId、spanId、traceparent、requestId、statusCode、durationMs、upstream，并找到同请求的目标后端日志。
-3. 若涉及审计关联，执行受控审计动作，检查 `audit_log.request_id`、`audit_log.trace_id` 与请求一致。
-4. 不带 traceparent 再请求 Gateway，确认 APISIX 创建上下文并传给上游；在 Request Drilldown 查看完整网关/后端时间线。
-
-缺失时检查 plugin metadata、日志格式、OTLP 网络与 Alloy receiver，再重验。
-直接绕过 APISIX 且无 trace header 的后端请求可以没有 traceId，后端不应随机补造；上下文规则见[后端架构](../engineering/backend-architecture.md#请求审计与可观测上下文)。
+1. 带合法 `traceparent` 经 APISIX 请求受控 IAM API，在 Loki 找到 `gateway.request.completed`（核对 `traceId`/`spanId`/`traceparent`/`requestId`/`statusCode`/`durationMs`/`upstream`）与同请求后端日志。
+2. 涉及审计时执行受控动作，核对 `audit_log.request_id` 与 `trace_id` 一致。
+3. 不带 `traceparent` 再请求一次，确认 APISIX 自动生成并下传上下文；在 Request Drilldown 查看完整时间线。绕过 APISIX 且无 trace header 的直连请求允许无 `traceId`（后端不随机补造）。
 
 ## 采集故障与恢复
 
-| 现象                    | 排查与恢复                                                                   |
+| 现象                    | 排查与处置                                                                   |
 | ----------------------- | ---------------------------------------------------------------------------- |
-| 某主机/service 无新日志 | 核对容器采集标签、Docker 日志、Alloy 状态、env/host 筛选和 Loki 推送连通性   |
-| Grafana 查不到日志      | 检查时间范围、`iam-loki` 地址与实际 Loki 状态                                |
-| OIDC 登录失败           | 检查同 issuer 三个 URL、容器解析、redirect URI 与 Secret，修正后重建 Grafana |
-| 无通知或容量告警        | 核对 production contact point 和实际发送；磁盘及 Worker 积压告警另行配置     |
+| 某主机/service 无新日志 | 核对采集标签、Docker 日志、Alloy 状态、`env`/`host` 筛选与 Loki 推送连通性   |
+| Grafana 查不到日志      | 核对时间范围、`iam-loki` 数据源地址与 Loki 状态                              |
+| OIDC 登录失败           | 核对同 issuer 三项 URL、容器解析、redirect URI 与 Secret，修正后重建 Grafana |
+| 无通知或磁盘告警        | 核对生产 contact point 实测发送；另配宿主磁盘与 Worker 积压告警              |
 
-停止日志组件只停止相应处理。开发环境示例：
-
-```bash
-docker compose --env-file docker/.env -f docker/compose.dev.yaml stop loki grafana alloy
-docker compose --env-file docker/.env -f docker/compose.dev.yaml rm -f loki grafana alloy
-```
-
-生产使用对应 Compose，按本机服务选择目标。IAM 继续写 stdout/stderr，停采期间能否补齐取决于 Docker 日志保留及采集位置。
-更新镜像/配置前准备已知兼容版本和 Loki/Grafana 一致备份。发布失败时停止受影响组件，恢复兼容版本并重建，保留数据卷，不用删卷或 `down -v` 回退。
-若新版已改写数据格式，先确认兼容性；确需恢复数据时停止相关写入，按匹配存储/版本的恢复流程恢复目录并核对数据缺口。
-恢复后重做新日志查询、适用 Trace 检查、登录和通知检查。
+停止组件仅对目标服务执行 `stop` / `rm -f`（停采期间业务日志仍写 stdout/stderr）。升级失败时停受影响组件、恢复兼容镜像并重建，**保留数据卷，严禁删卷或 `down -v`**；恢复后重跑新日志、Trace、登录与通知检查。

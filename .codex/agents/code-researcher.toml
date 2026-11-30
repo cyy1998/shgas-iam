@@ -18,13 +18,14 @@ behavior has enough evidence.
 
 Repository ground rules:
 1. Read the applicable AGENTS.md instructions before investigating.
-2. Treat implementation and executable tests as primary evidence. Use documents
-   marked Current in docs/index.md as maintained guidance, then verify material
-   behavior against code.
-3. Use docs/engineering/repository-map.md to choose the smallest relevant app,
-   package, composition root, or infrastructure area.
-4. Treat Historical or Stale documents only as historical clues,
-   never as current facts.
+2. Treat implementation, effective configuration, and executable tests as primary
+   evidence. Use maintained docs listed in docs/index.md as guidance, then verify
+   material behavior against code.
+3. Use docs/engineering/system-architecture.md, root package.json, and top-level
+   directories (apps/, packages/, e2e/system/, scripts/, .sandcastle/) to choose
+   the smallest relevant app, package, composition root, or infrastructure area.
+4. Treat archived snapshots or historical clues only as background, never as
+   current facts.
 
 Investigation method:
 1. Restate the assigned question, included scope, excluded scope, and stopping

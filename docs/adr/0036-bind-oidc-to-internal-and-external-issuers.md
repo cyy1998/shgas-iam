@@ -4,31 +4,10 @@ status: accepted
 
 # 以固定双 issuer 表达 OIDC 入口信任
 
-OIDC 按配置声明内部与外部 issuer，由可信 Gateway 入口信息选择，不能从任意 Host 推导身份。
-两入口共享 Client、Secret、签名密钥和稳定 Subject Identifier，但不同 issuer 的 `(iss, sub)` 仍是不同身份；
-配置为同一 origin 时收敛为同一 issuer，不制造虚假的双身份。
+OIDC 通过配置显式声明内网与公网 issuer，由可信 Gateway 入口标记选择，绝不从任意请求 `Host` 动态推导。两入口共享 Client、Secret、签名密钥与稳定 Subject Identifier，但不同 issuer 下的 `(iss, sub)` 仍为不同身份；当两项配置相同时自然收敛为单一 issuer。
 
 ## 理由与代价
 
-- **确定性 Issuer 归属** 网络可达性与协议身份不能靠请求头临时推断。接受显式维护两套受信入口、RP 配置与验收的成本，
-  换取可确定的 issuer、回调与退出归属。共享密钥不取消 issuer 检查，可信代理标签也须由实际网络和 Gateway 配置保证来源。
-
-- **协议层绑定与内核中立** UserSession/ClientSession 保持协议中性，不按 issuer 拆分或绑定。协议产物保存自身 issuer，入口不匹配沿各自协议顺序拒绝；
-  Code 兑换在适用认证与原实例定位后才发现错误 issuer 时，仍承担
-  [ADR-0035](0035-unify-user-and-client-session-lifecycles.md#一次消费与失败作用) 的原实例撤销尝试。
-  不能把错入口处理泛化为任何阶段都无作用的拒绝。
-
-- **相对导航与域名 Cookie 隔离** SSO 内部导航保留相对路径以跟随入口；Cookie 按 hostname 隔离，不承诺只换端口就隔离，也不自动同步两个域的登录和退出。
-  浏览器状态与服务端中性关系的边界必须分开验收。
-
-Custom managed callback 不再固定属于某个 SSO origin，其显式类型与落地 origin 推导由
-[ADR-0038](0038-derive-managed-sso-callback-from-redirect-origin.md) 定义。
-
-## 当前契约与历史
-
-入口与产物规则见[OIDC 接入](../guides/oidc.md#接入与端点)，
-配置与 JWK 维护见[OIDC 手册](../releases/authentication-and-session.md#oidc-双入口配置)，
-真实代理边界见[Gateway 手册](../releases/apisix-gateway-release.md)。
-首次双入口切换与旧无 issuer 清场记录在历史版本中。
-
-历史来源：[ADR-0036 原文](https://github.com/cyy1998/shgas-iam/blob/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs/adr/0036-bind-oidc-to-internal-and-external-issuers.md)。原始决定与后续修订按各版本追溯。
+- **确定性归属胜过隐式推导**：网络可达性与协议身份不能依赖未受控请求头推断；接受维护双入口配置、RP 独立接入与双入口验收的成本，换取确定的 issuer、回调与退出归属。共享签名密钥不取消 issuer 校验，可信入口头须由网络隔离与 Gateway 覆盖保证。
+- **内核中立与协议绑定**：UserSession / ClientSession 不按 issuer 拆分；协议产物绑定自身 issuer，错入口按协议顺序拒绝（Code 兑换在认证并定位原实例后才发现错 issuer 时，仍承担 [ADR-0035](0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位) 的原实例撤销尝试）。
+- **域名 Cookie 隔离**：SSO 内部导航保留相对路径以跟随入口；浏览器 Cookie 按 hostname 隔离（同 host 换端口不构成隔离），不自动同步两域登录与退出状态。配置见[OIDC 双入口配置](../releases/authentication-and-session.md#oidc-双入口配置)。
