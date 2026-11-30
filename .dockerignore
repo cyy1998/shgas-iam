@@ -27,18 +27,11 @@ build
 tmp
 .superpowers
 
-# Environment files
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+# Private environment files. Keep the checked-in examples.
 **/.env
-**/.env.local
-**/.env.development.local
-**/.env.test.local
-**/.env.production.local
-**/.env.ops
+**/.env.*
+!**/.env.example
+!**/.env.*.example
 
 # IDE and editors
 .vscode
@@ -84,9 +77,6 @@ coverage
 
 # Yarn Integrity file
 .yarn-integrity
-
-# dotenv environment variables file
-.env
 
 # Testing
 .vitest

@@ -49,7 +49,9 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 ### 架构守卫
 
-静态规则实现见 [`scripts/architecture-guard.ts`](../../scripts/architecture-guard.ts)（`pnpm check:architecture`）。新增永久规则须满足：对应维护文档中的依赖或模块归属约束、可由静态 import/re-export、`*.port.ts` 的 `Pick<...>`、workspace 依赖闭包或 Dockerfile 字面量 `COPY` 完整表达，且现有类型或行为检查无法更直接覆盖；验证时用临时允许/违规 fixture 调 `analyzeRepositoryArchitecture(repoRoot)`。Docker 依赖闭包要求非 `test-support` 依赖包复制清单与源码，中间节点仅复制清单。
+静态规则实现见 [`scripts/architecture-guard.ts`](../../scripts/architecture-guard.ts)（`pnpm check:architecture`）。新增永久规则须满足：对应维护文档中的依赖或模块归属约束、可由静态 import/re-export、`*.port.ts` 的 `Pick<...>`、workspace 依赖闭包或 Dockerfile 字面量 `COPY` 完整表达，且现有类型或行为检查无法更直接覆盖。验证时用临时允许与违规 fixture 调 `analyzeRepositoryArchitecture(repoRoot)`，验证后清理临时目录。
+
+应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再复制共享 `packages/`、目标应用和所需的跨应用编译期依赖（例如 Admin 的 `apps/admin-api/`），通过 `--filter <target>...` 离线安装。架构守卫沿最终阶段的 `FROM` 与 `COPY --from` 追踪参与构建的阶段，并将其中的 `COPY packages/` 计入共享包闭包。守卫追踪字面量 `COPY` 中测试支撑包的位置，拦截最终阶段继承该包或复制包含它的父目录。后端最终阶段只接收 `pnpm deploy --prod` 的产物，前端最终阶段接收静态资源与 Nginx 配置。实际镜像构建由 L3 E2E 和宿主机的 Ops 镜像冒烟验证。
 
 ### 专用资源与隔离
 

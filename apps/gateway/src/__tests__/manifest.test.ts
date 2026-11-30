@@ -286,32 +286,22 @@ describe("real-ip trusted addresses", () => {
 });
 
 describe("IAM manifest observability policy", () => {
-  it.each([
-    {
-      missing: "request-id",
-      plugins: { opentelemetry: { sampler: { name: "always_on" } } },
-      code: "IAM_REQUEST_ID_REQUIRED",
-    },
-    {
-      missing: "opentelemetry",
-      plugins: { "request-id": { header_name: "X-Request-Id", include_in_response: true } },
-      code: "IAM_TRACING_REQUIRED",
-    },
-  ])("rejects a route missing $missing", ({ plugins, code }) => {
+  it("rejects a route missing request-id", () => {
     const manifest = materializeManifest(
       {
         service: {},
         upstreams: [sourceUpstream()],
-        plugin_metadata: [sourceOpenTelemetryPluginMetadata()],
-        routes: [sourceRoute({ plugins })],
+        routes: [sourceRoute()],
       },
       "test:iam",
     );
 
-    expect(validateManifest(manifest)).toEqual([{ code, file: "request", path: "routes[0]" }]);
+    expect(validateManifest(manifest)).toEqual([
+      { code: "IAM_REQUEST_ID_REQUIRED", file: "request", path: "routes[0]" },
+    ]);
   });
 
-  it("rejects a manifest without opentelemetry plugin metadata", () => {
+  it("accepts a manifest with request-id and no OpenTelemetry configuration", () => {
     const manifest = materializeManifest(
       {
         service: { plugin_configs: [sourcePluginConfig()] },
@@ -321,19 +311,77 @@ describe("IAM manifest observability policy", () => {
       "test:iam",
     );
 
-    expect(validateManifest(manifest)).toEqual([
-      { code: "IAM_TELEMETRY_REQUIRED", file: "request", path: "plugin_metadata" },
+    expect(validateManifest(manifest)).toEqual([]);
+  });
+
+  const disabledRequestId = { _meta: { disable: true } };
+
+  it.each([
+    { name: "the shared plugin is disabled", shared: disabledRequestId, route: {}, codes: ["IAM_REQUEST_ID_REQUIRED"] },
+    {
+      name: "the route disables the shared plugin",
+      shared: {},
+      route: { "request-id": disabledRequestId },
+      codes: ["IAM_REQUEST_ID_REQUIRED"],
+    },
+    { name: "the route re-enables the plugin", shared: disabledRequestId, route: { "request-id": {} }, codes: [] },
+  ])("uses the effective request-id configuration when $name", ({ shared, route, codes }) => {
+    const manifest = materializeManifest(
+      {
+        service: { plugin_configs: [sourcePluginConfig({ plugins: { "request-id": shared } })] },
+        upstreams: [sourceUpstream()],
+        routes: [sourceRoute({ plugin_config: "api-plugin", plugins: route })],
+      },
+      "test:iam",
+    );
+
+    expect(validateManifest(manifest).map(({ code }) => code)).toEqual([...codes]);
+  });
+
+  it("passes through explicitly configured OpenTelemetry metadata and route plugin", () => {
+    const manifest = materializeManifest(
+      {
+        service: {},
+        upstreams: [sourceUpstream()],
+        plugin_metadata: [sourceOpenTelemetryPluginMetadata()],
+        routes: [sourceRoute({ plugins: { "request-id": {}, opentelemetry: { sampler: { name: "always_on" } } } })],
+      },
+      "test:iam",
+    );
+
+    expect(validateManifest(manifest)).toEqual([]);
+    expect(manifest.resources.plugin_metadata).toMatchObject([
+      { id: "opentelemetry", collector: { address: "collector.example.test:4318", request_timeout: 3 } },
+    ]);
+    expect(manifest.resources.routes).toMatchObject([
+      { plugins: { opentelemetry: { sampler: { name: "always_on" } } } },
     ]);
   });
 
   const forbiddenLoggers = ["loki-logger", "http-logger", "file-logger"];
+
+  it.each(forbiddenLoggers)("rejects %s on services and consumers", (name) => {
+    const manifest = materializeManifest(
+      {
+        service: { plugin_configs: [sourcePluginConfig()], plugins: { [name]: {} } },
+        upstreams: [sourceUpstream()],
+        routes: [sourceRoute({ plugin_config: "api-plugin" })],
+        consumers: [{ key: "client", plugins: { [name]: {} } }],
+      },
+      "test:iam",
+    );
+
+    expect(validateManifest(manifest)).toEqual([
+      { code: "IAM_LOGGER_FORBIDDEN", file: "request", path: `services[0].plugins.${name}` },
+      { code: "IAM_LOGGER_FORBIDDEN", file: "request", path: `consumers[0].plugins.${name}` },
+    ]);
+  });
 
   it.each(forbiddenLoggers)("rejects %s on a route", (name) => {
     const manifest = materializeManifest(
       {
         service: { plugin_configs: [sourcePluginConfig()] },
         upstreams: [sourceUpstream()],
-        plugin_metadata: [sourceOpenTelemetryPluginMetadata()],
         routes: [sourceRoute({ plugin_config: "api-plugin", plugins: { [name]: {} } })],
       },
       "test:iam",
@@ -351,7 +399,6 @@ describe("IAM manifest observability policy", () => {
       {
         service: { plugin_configs: [{ ...pluginConfig, plugins: { ...pluginConfig.plugins, [name]: {} } }] },
         upstreams: [sourceUpstream()],
-        plugin_metadata: [sourceOpenTelemetryPluginMetadata()],
         routes: [sourceRoute({ plugin_config: "api-plugin" })],
       },
       "test:iam",

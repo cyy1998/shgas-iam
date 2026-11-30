@@ -6,16 +6,44 @@
 
 从 [生产环境模板](../../docker/.env.prod.example) 准备每台主机私有的 `docker/.env`（Compose 解析会校验所选文件全部必填项；用 `config --quiet` 校验而不泄露秘密）。
 
-| 编排                                                                            | 服务与部署要求                                                                                                        |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [compose.prod.data.yaml](../../docker/compose.prod.data.yaml)                   | PostgreSQL primary、两个 replica、Redis；replica 默认与 primary 同端口，分主机部署或改端口                            |
-| [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)                   | Auth API、SSO API、Integration API、Admin API、SSO、Admin、两个独立 Worker 与 Gateway API；dashboard 用 `ops` profile |
-| [compose.prod.gateway.yaml](../../docker/compose.prod.gateway.yaml)             | APISIX、etcd 与初始化服务                                                                                             |
-| [compose.prod.observability.yaml](../../docker/compose.prod.observability.yaml) | Loki、Grafana 与各主机 Alloy（见[日志与排障](observability-system-logs.md)）                                          |
-| [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)                     | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                    |
+| 编排                                                                | 服务与部署要求                                                                                                        |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [compose.prod.data.yaml](../../docker/compose.prod.data.yaml)       | PostgreSQL primary、两个 replica、Redis；replica 默认与 primary 同端口，分主机部署或改端口                            |
+| [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)       | Auth API、SSO API、Integration API、Admin API、SSO、Admin、两个独立 Worker 与 Gateway API；dashboard 用 `ops` profile |
+| [compose.prod.gateway.yaml](../../docker/compose.prod.gateway.yaml) | APISIX、etcd 与初始化服务                                                                                             |
+| [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)         | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                    |
 
 - **连接与密钥核对**：Redis 客户端使用 `IAM_<APP>_REDIS_URL`（应用共享 `IAM_REDIS_URL`，Ops 独立 `IAM_OPS_REDIS_URL`），格式 `redis://[user:pass@]host[:port][/db]`（凭据特殊字符须百分号编码，且密码与服务端 `REDIS_PASSWORD` 匹配）。Auth API 与 SSO 前端的 SM2 公私钥及 `kid` 须配对；SSO API 内外网 origin、Gateway host 与 OIDC Client 须一致；Gateway 须独立只读 PG 账号与 APISIX Admin 凭据（见[网关管理](apisix-gateway-release.md)）。
+- **生产 APISIX 配置文件**须先在网关宿主机准备好，并在 `docker/.env` 中显式填写 `APISIX_CONFIG_PATH`（建议使用绝对路径）。缺少此变量时 Compose 解析失败。挂载源须是已存在的文件，Compose 不会为错误路径创建目录。配置要求见[网关管理](apisix-gateway-release.md#服务与首次配置)。
 - **前端构建输入**：Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`（构建时写入静态资源，变更须重建对应镜像；代理构建按需传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，容器访问宿主代理用 `host.docker.internal`）。
+
+本地开发 Compose 默认挂载仓库内的 APISIX 配置。发布开发 manifest 时，从示例准备自己的 `variables.json`，再按网关手册试运行并发布。[开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml) · [开发发布变量 JSON](../../docker/gateway/iam.dev.variables.example.json) · [网关发布步骤](apisix-gateway-release.md#发布配置)
+
+应用内部参数由各应用提供默认值。已有部署若使用自定义批量大小、超时等参数，请在部署自己的 Compose 覆盖文件中通过对应服务的 `environment` 显式传入，或用 `compose run -e` 为一次性 Ops 命令指定。
+
+## 日志与监控
+
+IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/stderr。后端将 `requestId` 与上游提供的 `traceId` 透传至日志与适用的业务审计。管理后台提供业务审计查询，可从详情复制关联 ID。
+
+由外部统一监控平台采集、存储、展示日志并配置告警。验收时经正式入口发起一条受控请求，在平台上按时间窗口、`sourceApp` 与 `requestId` 查到对应日志。请求携带有效追踪头时，同时核对 `traceId`。网关侧的请求关联与脱敏要求见[网关数据面检查](apisix-gateway-release.md#数据面检查)。
+
+### 退役旧观测项目
+
+从自建观测栈升级时，业务项目重建后，`iam-service-observability` 的 Alloy、Grafana 和 Loki 容器仍会运行，Alloy 仍可访问宿主 Docker socket。先按上一段核验外部采集与告警，再在观测宿主机使用留存的旧 Compose 文件和私有 env 定向停止三个服务。下面的路径须指向实际留存的文件。
+
+```bash
+docker compose -p iam-service-observability --env-file /path/to/old/.env \
+  -f /path/to/old/compose.prod.observability.yaml stop alloy grafana loki
+```
+
+再次发起受控请求，确认外部平台独立采集正常后，定向移除已停止的容器。
+
+```bash
+docker compose -p iam-service-observability --env-file /path/to/old/.env \
+  -f /path/to/old/compose.prod.observability.yaml rm -f alloy grafana loki
+```
+
+核对该项目已无上述容器，保留宿主数据目录、持久卷和受控的旧配置供历史留存与恢复。
 
 ## 一次性 Ops 维护环境
 
@@ -38,6 +66,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```bash
    docker compose --env-file docker/.env -f docker/compose.prod.data.yaml config --quiet
    docker compose --env-file docker/.env -f docker/compose.prod.data.yaml up -d postgres-primary redis
+   docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml config --quiet
    docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml up -d apisix
    ```
 
@@ -90,9 +119,17 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
    完成[完成检查与回退](#完成检查与回退)核验后恢复流量。
 
+## Admin 协调更新和回退
+
+跨越移除 `systemLog` 的版本时，在同一发布窗口切流排空 Admin。新版 Admin 会拒绝旧版 Admin API 为完整管理员返回的能力摘要，相关受保护页面会进入 403。
+
+1. 先升级所有 `admin-api` 副本，确认负载均衡入口仅指向新版副本，再发布新版 `admin` 并刷新静态资源缓存。
+2. 放流前经实际入口以完整管理员（`iam:admin`）登录，确认能力摘要请求成功、`visibleModules` 已移除 `systemLog`，并打开受保护的业务审计页。
+3. 配对回退时先切流排空，恢复旧版 `admin` 并刷新缓存，再回退所有 `admin-api` 副本。以完整管理员核对旧版能力摘要和受保护页面后恢复流量。
+
 ## 独立更新和回退前端
 
-Admin 与 SSO 分别对应 `IAM_ADMIN_IMAGE` / `IAM_SSO_IMAGE`（以 `admin` 为例，SSO 换服务名 `sso`）：
+前后端契约兼容时可独立更新前端。下面以 `admin`（`IAM_ADMIN_IMAGE`）为例。更新 SSO 时使用服务名 `sso` 和 `IAM_SSO_IMAGE`。
 
 ```bash
 docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml config --quiet
@@ -100,7 +137,7 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml pull admi
 docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --no-deps --no-build --force-recreate admin
 ```
 
-源码发布将 `pull` 换 `build`。经实际入口刷新子路径深链接，核对登录回跳、HTML `Cache-Control: no-store` 与哈希静态资源长期缓存。回退时用上一版本保存的镜像与 env 执行同一 `up -d --no-deps --no-build --force-recreate` 并核验。
+源码发布将 `pull` 换 `build`。经实际入口刷新子路径深链接，核对登录回跳、HTML `Cache-Control: no-store`、成功返回的哈希静态资源长期缓存，以及缺失资源返回 404 和 `Cache-Control: no-store`。回退时用上一版本保存的镜像与 env 执行同一 `up -d --no-deps --no-build --force-recreate` 并核验。
 
 ## 完成检查与回退
 
@@ -108,7 +145,7 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --n
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 服务与依赖 | 目标副本镜像与配置匹配且稳定运行；三个公共后端 `/ready` 通过 PG/Redis 检查，Worker 健康检查正常（Gateway `/health` 仅查 HTTP） |
 | 受影响功能 | 经正式入口验证前端加载、路由抵达正确后端、有效登录/授权成功且无效身份被拒绝                                                    |
-| 专项核验   | 触及网关、密钥、数据或日志时满足对应手册标准                                                                                   |
+| 专项核验   | 触及网关、密钥或数据时满足对应手册标准，日志接入按[日志与监控](#日志与监控)核验                                                |
 
 **回退红线**：回退前先切流排空并确认旧版兼容当前 schema、读模型、协议状态与密钥集合。若新版已改写格式、写入旧版无法解析的数据或签发新 key Token，**禁止直接回退镜像**——优先在维护窗口修复新版，确需回退须整体恢复相互匹配的旧制品、配置与一致数据备份，并另行处理备份后的业务变更与撤销；**严禁通过恢复登录态备份重新启用已撤销会话**。
 
@@ -120,5 +157,3 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --n
 docker compose --env-file docker/.env \
   -f docker/compose.prod.data.yaml -f docker/compose.prod.apps.yaml -f docker/compose.prod.gateway.yaml down
 ```
-
-观测栈属独立 `iam-service-observability` project，按[日志与排障](observability-system-logs.md)单独启停。

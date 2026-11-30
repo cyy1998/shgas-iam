@@ -78,4 +78,3 @@
 - [数据维护](releases/data-maintenance.md) — Document 修复与全量重建、Subject Access 恢复与周期监控
 - [登录与会话](releases/authentication-and-session.md) — 密码凭证、企微扫码、OIDC 密钥、会话清理与 Snapshot 修复
 - [网关管理](releases/apisix-gateway-release.md) — APISIX 路由与代理配置、HTTP 发布、数据面检查与恢复
-- [日志与排障](releases/observability-system-logs.md) — 日志栈、Grafana OIDC、Trace 关联与采集恢复

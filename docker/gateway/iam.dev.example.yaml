@@ -3,20 +3,10 @@ service:
   desc: IAM development
   plugin_configs:
     - key: api
-      plugins: &telemetry
+      plugins: &request-id-plugins
         request-id:
           header_name: X-Request-Id
           include_in_response: true
-        opentelemetry:
-          sampler:
-            name: always_on
-
-plugin_metadata:
-  - key: opentelemetry
-    set_ngx_var: true
-    collector:
-      address: ${APISIX_OTEL_COLLECTOR_ENDPOINT}
-      request_timeout: 1
 
 upstreams:
   - key: auth-api
@@ -101,9 +91,6 @@ routes:
     upstream: auth-api
     plugin_config: api
     plugins:
-      opentelemetry: &private-telemetry
-        sampler:
-          name: always_off
       proxy-rewrite:
         regex_uri: *strip-iam-prefix
         headers:
@@ -117,7 +104,6 @@ routes:
     upstream: auth-api
     plugin_config: api
     plugins:
-      opentelemetry: *private-telemetry
       proxy-rewrite:
         headers:
           set:
@@ -130,7 +116,6 @@ routes:
     upstream: auth-api
     plugin_config: api
     plugins:
-      opentelemetry: *private-telemetry
       proxy-rewrite:
         regex_uri: *strip-iam-prefix
         headers:
@@ -144,7 +129,6 @@ routes:
     upstream: auth-api
     plugin_config: api
     plugins:
-      opentelemetry: *private-telemetry
       proxy-rewrite:
         headers:
           set:
@@ -159,7 +143,6 @@ routes:
     upstream: auth-api
     plugin_config: api
     plugins:
-      opentelemetry: *private-telemetry
       proxy-rewrite:
         headers:
           set:
@@ -226,7 +209,7 @@ routes:
   - key: sso-frontend
     uris: [/portal, /portal/*]
     upstream: sso-frontend
-    plugins: *telemetry
+    plugins: *request-id-plugins
   - key: admin-frontend
     uris: [/iam-admin, /iam-admin/*]
     upstream: admin-frontend

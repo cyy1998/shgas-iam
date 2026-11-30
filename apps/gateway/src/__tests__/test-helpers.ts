@@ -70,11 +70,6 @@ export function sourcePluginConfig(value: Record<string, unknown> = {}): Manifes
         header_name: "X-Request-Id",
         include_in_response: true,
       },
-      opentelemetry: {
-        sampler: {
-          name: "always_on",
-        },
-      },
     },
     ...value,
   };
@@ -88,7 +83,7 @@ export function sourceOpenTelemetryPluginMetadata(value: Record<string, unknown>
       "service.name": "shgas-iam-apisix",
     },
     collector: {
-      address: "alloy:4318",
+      address: "collector.example.test:4318",
       request_timeout: 3,
     },
     ...value,

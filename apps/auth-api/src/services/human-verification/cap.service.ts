@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import { SystemLogEvent } from "@iam/runtime/logger";
-import { observabilityLogFields } from "@iam/runtime/observability";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import { HumanVerificationRequiredError } from "./human-verification.error";
 import type { CapServiceDeps } from "./human-verification.port";
 import type { HumanVerificationContext } from "./human-verification.type";
@@ -25,7 +25,7 @@ function verificationLogFields(
   return {
     event,
     action,
-    ...observabilityLogFields(context),
+    ...pickObservabilityContext(context),
     ip: context?.ip,
     subject: context?.subject,
   };

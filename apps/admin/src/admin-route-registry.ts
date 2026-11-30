@@ -14,7 +14,6 @@ export const ADMIN_MODULE_ACCESS_KEYS = {
   delegation: "canAccessDelegation",
   sessionManagement: "canAccessSessionManagement",
   audit: "canAccessAudit",
-  systemLog: "canAccessSystemLog",
 } as const satisfies Record<AdminModuleCode, string>;
 
 export const ADMIN_MANAGEMENT_ROUTE_REGISTRY = {
@@ -32,7 +31,6 @@ export const ADMIN_MANAGEMENT_ROUTE_REGISTRY = {
   "/delegations": "delegation",
   "/sessions": "sessionManagement",
   "/audit-logs": "audit",
-  "/system-logs": "systemLog",
 } as const satisfies Record<string, AdminModuleCode>;
 
 export type AdminManagementPath = keyof typeof ADMIN_MANAGEMENT_ROUTE_REGISTRY;

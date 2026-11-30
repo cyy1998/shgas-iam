@@ -1,4 +1,3 @@
-import redis from "@admin-api/lib/infra/redis";
 import { logger } from "@admin-api/lib/logger";
 import env from "@admin-api/runtime-env";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
@@ -10,6 +9,7 @@ import type { DbClient } from "@iam/db";
 import db from "@iam/db";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
+import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
 import { createAdminApiMiddlewares } from "./middlewares";
 import { createAdminApiRepositories } from "./repositories";
 import { createAdminApiRouteComposition } from "./routes";
@@ -36,6 +36,7 @@ export interface AdminApiComposition {
   useCases: ReturnType<typeof createAdminApiUseCases>;
   routes: CreateAppOptions["routes"];
   middlewares: CreateAppOptions["middlewares"];
+  close: () => Promise<void>;
 }
 
 export interface CreateAdminApiCompositionOptions {
@@ -50,81 +51,113 @@ export async function createAdminApiComposition(
   const compositionEnv = options.env ?? env;
   const compositionLogger = options.logger ?? logger;
   const compositionDb = options.db ?? db;
-  const runtime = createAdminApiRuntime({ env: compositionEnv, logger: compositionLogger, redis });
-  const session = createAdminApiSession({ runtime });
-  const roleAssignmentResolver = createRoleAssignmentResolver(compositionDb);
-  const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
-    db: compositionDb,
-    roleAssignmentResolver,
-  });
-  const repositories = createAdminApiRepositories(compositionDb);
-  const auditService = createAdminAuditService({ auditRepository: repositories.audit });
-  const authorizationPolicy = createAdminAuthorizationPolicy({
-    hrAdministrationScopeResolver,
-    logger: runtime.logger,
-  });
-  const userDocumentWrites = createUserDocumentWriteResources({
-    redis: runtime.config.env.redis,
-    logger: runtime.logger,
-  });
-  const userDocumentQueue = userDocumentWrites.queue;
-  const userDocumentJobProducer = userDocumentWrites.jobProducer;
-  const organizationDocumentWrites = createOrganizationDocumentWriteResources({
-    redis: runtime.config.env.redis,
-    logger: runtime.logger,
-  });
-  const unitOfWork = createAdminApiUnitOfWork({
-    db: compositionDb,
-    logger: runtime.afterCommitLogger,
-    userDocumentJobProducer,
-    organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
-    clock: runtime.clock,
-  });
-  const services = createAdminApiServices({
-    db: compositionDb,
-    auditService,
-    roleAssignmentResolver,
-    repositories,
-    runtime,
-    session,
-    unitOfWork,
-  });
-  const useCases = createAdminApiUseCases({
-    clock: runtime.clock,
-    sessionRevocation: session.revocation,
-    subjectAccessLifecycle: session.subjectAccessLifecycle,
-    unitOfWork,
-    userReader: repositories.user,
-  });
-  const routeComposition = createAdminApiRouteComposition({
-    auditService,
-    runtime,
-    services,
-    useCases,
-  });
+  const cleanups: Array<() => void | Promise<void>> = [];
+  let closing: Promise<void> | undefined;
 
-  return {
-    env: compositionEnv,
-    logger: compositionLogger,
-    runtime,
-    session,
-    repositories,
-    roleAssignmentResolver,
-    auditService,
-    authorizationPolicy,
-    userDocumentQueue,
-    userDocumentJobProducer,
-    organizationDocumentWrites,
-    unitOfWork,
-    services,
-    useCases,
-    routes: routeComposition.routes,
-    middlewares: await createAdminApiMiddlewares({
-      authorizationPolicy,
-      restOperationSurface: routeComposition.restOperationSurface,
+  function close() {
+    closing ??= (async () => {
+      const results = await Promise.allSettled(cleanups.map(async (cleanup) => cleanup()));
+      const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+      if (failures.length) throw new AggregateError(failures, "Admin API resource shutdown failed");
+    })();
+    return closing;
+  }
+
+  try {
+    const redis = createOwnedRedisClient(compositionEnv.redis);
+    cleanups.push(() => redis.disconnect());
+    redis.on("error", (error) =>
+      compositionLogger.warn(
+        { event: "admin.redis.connection_failed", errorType: error.name },
+        "Redis connection failed",
+      ),
+    );
+    const runtime = createAdminApiRuntime({ env: compositionEnv, logger: compositionLogger, redis });
+    const session = createAdminApiSession({ runtime });
+    const roleAssignmentResolver = createRoleAssignmentResolver(compositionDb);
+    const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
+      db: compositionDb,
+      roleAssignmentResolver,
+    });
+    const repositories = createAdminApiRepositories(compositionDb);
+    const auditService = createAdminAuditService({ auditRepository: repositories.audit });
+    const authorizationPolicy = createAdminAuthorizationPolicy({
+      hrAdministrationScopeResolver,
+      logger: runtime.logger,
+    });
+    const userDocumentWrites = createUserDocumentWriteResources({
+      redis: runtime.config.env.redis,
+      logger: runtime.logger,
+    });
+    cleanups.push(userDocumentWrites.close);
+    const userDocumentQueue = userDocumentWrites.queue;
+    const userDocumentJobProducer = userDocumentWrites.jobProducer;
+    const organizationDocumentWrites = createOrganizationDocumentWriteResources({
+      redis: runtime.config.env.redis,
+      logger: runtime.logger,
+    });
+    cleanups.push(organizationDocumentWrites.close);
+    const unitOfWork = createAdminApiUnitOfWork({
+      db: compositionDb,
+      logger: runtime.afterCommitLogger,
+      userDocumentJobProducer,
+      organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
+      clock: runtime.clock,
+    });
+    const services = createAdminApiServices({
+      db: compositionDb,
+      auditService,
+      roleAssignmentResolver,
+      repositories,
+      runtime,
+      session,
+      unitOfWork,
+    });
+    const useCases = createAdminApiUseCases({
+      clock: runtime.clock,
+      sessionRevocation: session.revocation,
+      subjectAccessLifecycle: session.subjectAccessLifecycle,
+      unitOfWork,
+      userReader: repositories.user,
+    });
+    const routeComposition = createAdminApiRouteComposition({
+      auditService,
       runtime,
       services,
-      subjectAccess: session.subjectAccessOperations,
-    }),
-  };
+      useCases,
+    });
+
+    return {
+      close,
+      env: compositionEnv,
+      logger: compositionLogger,
+      runtime,
+      session,
+      repositories,
+      roleAssignmentResolver,
+      auditService,
+      authorizationPolicy,
+      userDocumentQueue,
+      userDocumentJobProducer,
+      organizationDocumentWrites,
+      unitOfWork,
+      services,
+      useCases,
+      routes: routeComposition.routes,
+      middlewares: await createAdminApiMiddlewares({
+        authorizationPolicy,
+        restOperationSurface: routeComposition.restOperationSurface,
+        runtime,
+        services,
+        subjectAccess: session.subjectAccessOperations,
+      }),
+    };
+  } catch (error) {
+    try {
+      await close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Admin API composition and cleanup failed");
+    }
+    throw error;
+  }
 }

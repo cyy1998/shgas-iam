@@ -3,13 +3,18 @@ import {
   ADMIN_AUTHORIZATION_REASON_CODES,
   ADMIN_MODULE_CODES,
   AdminCapabilitySummarySchema,
+  AdminModuleCodeSchema,
   AdminOrganizationAllowedActionsSchema,
   AdminOrganizationResponsibilityAllowedActionsSchema,
   AdminUserAllowedActionsSchema,
 } from "../admin-authorization";
 
 describe("Admin authorization contract", () => {
-  test("accepts a complete explicit capability summary", () => {
+  test("rejects the retired systemLog module code", () => {
+    expect(AdminModuleCodeSchema.safeParse("systemLog").success).toBe(false);
+  });
+
+  test("accepts a complete capability summary with current modules and rejects retired modules", () => {
     const result = AdminCapabilitySummarySchema.parse({
       visibleModules: [...ADMIN_MODULE_CODES],
       collectionActions: {
@@ -30,6 +35,12 @@ describe("Admin authorization contract", () => {
     });
 
     expect(result.visibleModules).toEqual([...ADMIN_MODULE_CODES]);
+    expect(
+      AdminCapabilitySummarySchema.safeParse({
+        ...result,
+        visibleModules: [...result.visibleModules, "systemLog"],
+      }).success,
+    ).toBe(false);
     expect(ADMIN_AUTHORIZATION_REASON_CODES).toEqual([
       "ACTION_NOT_GRANTED",
       "RESOURCE_OUT_OF_SCOPE",

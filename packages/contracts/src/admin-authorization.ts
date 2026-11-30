@@ -23,7 +23,6 @@ export const ADMIN_MODULE_CODES = [
   "delegation",
   "sessionManagement",
   "audit",
-  "systemLog",
 ] as const;
 
 export const AdminAuthorizationReasonCodeSchema = z.enum(ADMIN_AUTHORIZATION_REASON_CODES);

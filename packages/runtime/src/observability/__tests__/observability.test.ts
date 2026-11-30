@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { observabilityLogFields, pickObservabilityContext } from "@iam/runtime/observability";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 
 describe("observability helpers", () => {
   test("picks only request and trace identifiers with null fallbacks", () => {
@@ -20,7 +20,7 @@ describe("observability helpers", () => {
   });
 
   test("builds stable log fields with explicit nulls", () => {
-    expect(observabilityLogFields({ requestId: "", traceId: undefined })).toEqual({
+    expect(pickObservabilityContext({ requestId: "", traceId: undefined })).toEqual({
       requestId: null,
       traceId: null,
     });

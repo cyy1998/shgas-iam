@@ -1,0 +1,44 @@
+# Local development only. The Compose bridge connects Gateway API to port 9180.
+deployment:
+  role: traditional
+  role_traditional:
+    config_provider: etcd
+  admin:
+    admin_api_version: v3
+    admin_listen:
+      ip: 0.0.0.0
+      port: 9180
+    allow_admin:
+      - 0.0.0.0/0
+    admin_key:
+      - name: dev
+        key: ${{IAM_GATEWAY_APISIX_ADMIN_KEY}}
+        role: admin
+  etcd:
+    host:
+      - http://apisix-etcd:2379
+
+apisix:
+  node_listen: 9080
+  enable_admin: true
+  ssl:
+    enable: true
+    listen:
+      - ip: 0.0.0.0
+        port: 9443
+
+nginx_config:
+  worker_processes: 2
+  # Raw Nginx request lines and Referer headers can contain sensitive query values.
+  error_log: /dev/null
+  error_log_level: warn
+  http_configuration_snippet: |
+    include /usr/local/apisix/conf/iam-log-path.conf;
+  http:
+    access_log_format: '$remote_addr [$time_local] $http_host "$request_method $iam_log_path" $status $request_time "$apisix_request_id"'
+
+plugins:
+  - request-id
+  - proxy-rewrite
+  - redirect
+  - cors

@@ -5,13 +5,26 @@ import { logger } from "./lib/logger";
 import env from "./runtime-env";
 
 const composition = await createAdminApiComposition({ env, logger });
+export const closeAdminApi = composition.close;
+export const adminApiLogger = composition.logger;
 
-const app = createApp(appConfig, {
-  env,
-  logger,
-  routes: composition.routes,
-  middlewares: composition.middlewares,
-});
+const app = await Promise.resolve()
+  .then(() =>
+    createApp(appConfig, {
+      env,
+      logger,
+      routes: composition.routes,
+      middlewares: composition.middlewares,
+    }),
+  )
+  .catch(async (error: unknown) => {
+    try {
+      await closeAdminApi();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Admin API app initialization and cleanup failed");
+    }
+    throw error;
+  });
 
 export type AdminApiAppType = typeof app;
 export default app;

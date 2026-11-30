@@ -417,7 +417,6 @@ async function publishContainerRoutes(options: {
     adminKey: apisixAdminKey,
     wecomMobile: { authority: new URL(options.wecomMobileOrigin).host, cert, privateKey },
     variables: {
-      APISIX_OTEL_COLLECTOR_ENDPOINT: "127.0.0.1:9",
       IAM_SSO_INTERNAL_HOST: new URL(options.internalOrigin).host,
       IAM_SSO_EXTERNAL_HOST: new URL(options.origin).host,
       DEV_IAM_AUTH_API_UPSTREAM_HOST: "auth-api",

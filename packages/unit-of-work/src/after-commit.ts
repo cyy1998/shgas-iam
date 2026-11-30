@@ -1,5 +1,5 @@
 import type { ObservabilityContext } from "@iam/runtime/observability";
-import { observabilityLogFields } from "@iam/runtime/observability";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import { AfterCommitRequiredTaskError } from "./errors";
 
 export type AfterCommitTaskMode = "required" | "bestEffort";
@@ -59,7 +59,7 @@ export async function runAfterCommitTasks(
         afterCommit: task.name,
         mode: task.mode,
         err,
-        ...observabilityLogFields(observability),
+        ...pickObservabilityContext(observability),
       };
       if (task.mode === "required") {
         logger.error(logFields, "required afterCommit task failed");

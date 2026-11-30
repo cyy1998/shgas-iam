@@ -40,7 +40,18 @@ describe("Admin Authorization Policy", () => {
 
     const summary = await policy.getCapabilitySummary(actor(["iam:user", "iam:admin"]));
 
-    expect(summary.visibleModules).toEqual([...ADMIN_MODULE_CODES]);
+    expect(summary.visibleModules).toEqual([
+      "user",
+      "organization",
+      "organizationResponsibility",
+      "position",
+      "employment",
+      "client",
+      "role",
+      "delegation",
+      "sessionManagement",
+      "audit",
+    ]);
     expect(summary.collectionActions).toEqual({
       delegation: { create: { allowed: true, reason: null } },
       user: { create: { allowed: true, reason: null } },

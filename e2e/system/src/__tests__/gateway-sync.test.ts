@@ -57,7 +57,7 @@ test("publishes the E2E topology with RP terminals routed to e2e-stubs and verif
   expect(JSON.stringify(result)).not.toMatch(/synthetic-/);
 });
 
-test("publishes the mobile TLS material through Gateway variables and keeps QR routes unsampled", async () => {
+test("publishes the development routes without OpenTelemetry and supplies mobile TLS through Gateway variables", async () => {
   let publication: { yaml: string; variables: Record<string, string> } | undefined;
   await publishGateway(
     {
@@ -88,7 +88,11 @@ test("publishes the mobile TLS material through Gateway variables and keeps QR r
     IAM_E2E_WECHAT_QR_TLS_PRIVATE_KEY: "fixture-key",
   });
   expect(publication.yaml).not.toContain("fixture-key");
+  expect(publication.yaml).not.toContain("opentelemetry");
   expect(Bun.YAML.parse(publication.yaml)).toMatchObject({
+    service: {
+      plugin_configs: [{ key: "api", plugins: { "request-id": { header_name: "X-Request-Id" } } }],
+    },
     ssls: [
       {
         key: "wecom-mobile",
@@ -103,7 +107,7 @@ test("publishes the mobile TLS material through Gateway variables and keeps QR r
           ["http_host", "==", "${IAM_WECHAT_MOBILE_HOST}"],
           ["scheme", "==", "https"],
         ],
-        plugins: expect.objectContaining({ opentelemetry: { sampler: { name: "always_off" } } }),
+        plugin_config: "api",
       }),
     ]),
   });

@@ -1,7 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createAdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
-import { ADMIN_MODULE_CODES } from "@iam/contracts";
 import type { Context } from "hono";
 
 function createContext(roles: string[]) {
@@ -34,9 +33,10 @@ test("publishes the same Admin Capability Summary through REST and tRPC", async 
 
   expect(restResult).toMatchObject({
     code: 200,
-    data: { visibleModules: [...ADMIN_MODULE_CODES] },
+    data: { visibleModules: trpcResult.visibleModules },
   });
-  expect(trpcResult.visibleModules).toEqual([...ADMIN_MODULE_CODES]);
+  expect(trpcResult.visibleModules).toContain("audit");
+  expect(trpcResult.visibleModules).not.toContain("systemLog");
 });
 
 test("denies the capability contract to a role with no Admin capability", async () => {
