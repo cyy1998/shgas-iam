@@ -20,6 +20,7 @@ import { createSmsTransport, type SmsTransportOptions } from "@iam/sms";
 import type { SubjectAccessBarrier } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { mapUnitOfWork } from "@iam/unit-of-work";
+import { createClientDelegationResolutionRepository } from "@integration-api/services/delegation/client-delegation-resolution.repository";
 import type { Logger } from "pino";
 import type { Env } from "../env";
 import { createDelegationHandlers } from "../routes/internal/delegation/delegation.handlers";
@@ -33,7 +34,6 @@ import { createUserDocumentSearchAdapter } from "../services/user-document-searc
 import { createRegisterPurveyorContactUseCase } from "../use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 import { createResolveClientDelegationsUseCase } from "../use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import type { IntegrationRepositories } from "./repositories";
-import { createClientDelegationResolutionRepository } from "./repositories/client-delegation-resolution.repository";
 import type { createIntegrationUnitOfWork } from "./tx";
 
 interface InternalRoutesOptions {

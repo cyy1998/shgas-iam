@@ -1,8 +1,8 @@
 import { useAccess } from "@admin/admin-access";
+import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import StatusTag from "@admin/components/StatusTag";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
-import EmploymentFormModal from "@admin/pages/employments/components/EmploymentFormModal";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";

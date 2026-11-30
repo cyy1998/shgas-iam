@@ -1,8 +1,8 @@
 import { LogoutOutlined } from "@ant-design/icons";
 import logo from "@sso/assets/logo.png";
-import { buildLogoutUrl } from "@sso/lib/sso";
 import { useSso } from "@sso/models/sso-context";
 import { assignBrowserLocation } from "@sso/utils/navigation";
+import { buildLogoutUrl } from "@sso/utils/sso";
 import { getQuery } from "@sso/utils/url";
 import { Avatar, Dropdown, message } from "antd";
 

@@ -1,6 +1,6 @@
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
+import { request } from "@sso/lib/request";
 import type { LoginPasswordResult } from "@sso/types/api";
-import { request } from "@sso/utils/request";
 import { imageCaptchaProofOptions } from "./image-captcha";
 
 export function login(

@@ -3,8 +3,9 @@ import AuthorizationActionButton from "@admin/components/AuthorizationActionButt
 import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentLifecycleActions from "@admin/components/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/EmploymentPrimaryActions";
+import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/components/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
@@ -18,7 +19,6 @@ import { StopOutlined, SwapOutlined } from "@ant-design/icons";
 import { Alert, Descriptions, Drawer, Empty, message, Skeleton, Space, Tabs, Tag, Typography, theme } from "antd";
 import { useEffect, useState } from "react";
 import EmploymentEditForm from "./EmploymentEditForm";
-import TransferModal from "./TransferModal";
 
 type Props = {
   open: boolean;

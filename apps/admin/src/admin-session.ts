@@ -1,7 +1,7 @@
-import type { CurrentAdminUser } from "@admin/lib/current-admin-user";
 import { getAdminCapabilitySummary } from "@admin/services/authorization";
 import { loadCurrentAdminUser } from "@admin/services/current-user";
 import { redirectToLogin } from "@admin/utils/auth";
+import type { CurrentAdminUser } from "@admin/utils/current-admin-user";
 import type { AdminCapabilitySummary } from "@iam/contracts";
 import { useRouteLoaderData } from "react-router";
 

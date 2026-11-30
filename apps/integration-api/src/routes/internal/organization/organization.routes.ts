@@ -14,8 +14,8 @@ import {
   OrganizationCreateDtoSchema,
   OrganizationUpdateDtoSchema,
 } from "@integration-api/services/organization/organization.schema";
-import { OrganizationDocumentTransportRequestSchema } from "@integration-api/services/organization-document/organization-document.schema";
 import { internalClientSecurity } from "../authz";
+import { OrganizationDocumentTransportRequestSchema } from "./organization.schema";
 
 const tags = ["Internal/Organization"];
 // Add transport metadata without depending on when the shared Zod schema was created.

@@ -1,13 +1,13 @@
+import type {
+  ClientDelegationResolutionMissingInputs,
+  ClientDelegationResolutionResult,
+} from "@integration-api/services/delegation/client-delegation-resolution.type";
 import {
   ClientDelegationResolutionInputNotFoundError,
   ClientDelegationResolutionUnavailableError,
 } from "./resolve-client-delegations.error";
 import type { ResolveClientDelegationsUseCaseDeps } from "./resolve-client-delegations.port";
-import type {
-  ClientDelegationResolutionMissingInputs,
-  ClientDelegationResolutionResult,
-  ResolveClientDelegationsInput,
-} from "./resolve-client-delegations.type";
+import type { ResolveClientDelegationsInput } from "./resolve-client-delegations.type";
 
 function hasMissingInputs(input: ClientDelegationResolutionMissingInputs) {
   return input.usernames.length > 0 || input.orgCodes.length > 0;

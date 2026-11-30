@@ -1,5 +1,5 @@
 import { API_PREFIX, SSO_CLIENT_CODE } from "@admin/constants/config";
-import { type CurrentAdminUser, mapCurrentAdminUser } from "@admin/lib/current-admin-user";
+import { type CurrentAdminUser, mapCurrentAdminUser } from "@admin/utils/current-admin-user";
 import { UNAUTHORIZED } from "@iam/contracts/http";
 import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
 import { z } from "zod";

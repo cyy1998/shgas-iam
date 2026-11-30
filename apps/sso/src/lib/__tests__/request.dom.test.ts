@@ -2,8 +2,8 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../../../test/mocks/server";
 import { registerMswLifecycle } from "../../../test/setup-msw";
+import { restoreLoginRedirectState } from "../../utils/url";
 import { request } from "../request";
-import { restoreLoginRedirectState } from "../url";
 
 describe("request retry metadata", () => {
   it("preserves the server retry delay on a failed SMS request", async () => {

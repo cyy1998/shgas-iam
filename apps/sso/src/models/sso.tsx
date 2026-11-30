@@ -1,5 +1,5 @@
+import { getCurrentUserInfo } from "@sso/services/account";
 import { fetchAuthenticationConfig } from "@sso/services/authentication-config";
-import { getCurrentUserInfo } from "@sso/services/public";
 import type { AuthConfig, UserInfo } from "@sso/types/api";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { SsoContext } from "./sso-context";

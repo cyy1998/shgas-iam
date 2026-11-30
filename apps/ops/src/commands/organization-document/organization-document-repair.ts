@@ -5,7 +5,7 @@ import type {
 } from "@iam/documents/organization/maintenance";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 
 export async function runOrganizationDocumentRepairCommand(
   deps: {
@@ -29,7 +29,7 @@ async function main(args: string[], context: CommandContext) {
     strict: true,
     options: { limit: { type: "string" }, "stale-before": { type: "string" }, "deadline-ms": { type: "string" } },
   });
-  const deadlineMs = parseDocumentCommandDeadline(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const { parseOrganizationDocumentBackfillCommandEnv } = await import("@ops/env");
   const env = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
   const limit = values.limit === undefined ? env.organizationDocument.backfillBatchSize : Number(values.limit);

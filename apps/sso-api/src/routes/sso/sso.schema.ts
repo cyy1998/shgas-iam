@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { LoginPageGuardDecision } from "@iam/contracts";
-import { CustomSsoSubjectProjectionSchema } from "@sso-api/services/sso/transport/custom-sso-subject.schema";
+import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
 
 export const LoginPageGuardResultSchema = z
   .object({

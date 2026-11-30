@@ -2,15 +2,15 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { ClientCodeSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
-import { CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME } from "@sso-api/services/sso/transport/custom-sso-delivery.security";
 import {
+  CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
   GatewayAuthzRequestHeadersSchema,
-} from "@sso-api/services/sso/transport/custom-sso-delivery-request.schema";
-import { createCustomSsoUnavailableResponse } from "@sso-api/services/sso/transport/custom-sso-retryable.openapi";
-import { CustomSsoSubjectProjectionSchema } from "@sso-api/services/sso/transport/custom-sso-subject.schema";
+} from "@iam/api-core/http/custom-sso-delivery-openapi";
+import { ClientCodeSchema } from "@iam/contracts";
+import { HttpStatusCodes } from "@iam/contracts/http";
+import { createCustomSsoUnavailableResponse } from "./custom-sso-retryable.openapi";
+import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
 import { LoginPageGuardResultSchema, SSOMetaInfoSchema, SsoTokenResultSchema } from "./sso.schema";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "./sso.security";
 

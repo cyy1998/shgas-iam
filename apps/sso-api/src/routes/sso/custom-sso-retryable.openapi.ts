@@ -1,5 +1,5 @@
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
-import { CustomSsoUnavailableResponseSchema } from "@sso-api/services/sso/transport/custom-sso-subject.schema";
+import { CustomSsoUnavailableResponseSchema } from "./custom-sso-subject.schema";
 
 export function createCustomSsoUnavailableResponse(
   description: string,

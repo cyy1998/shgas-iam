@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import type { OrganizationDocumentVerificationReport } from "@iam/documents/organization/maintenance";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 
 export async function runOrganizationDocumentVerifyCommand(
   deps: {
@@ -25,7 +25,7 @@ async function main(args: string[], context: CommandContext) {
     strict: true,
     options: { "deadline-ms": { type: "string" } },
   });
-  const deadlineMs = parseDocumentCommandDeadline(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const { parseOrganizationDocumentVerifyCommandEnv } = await import("@ops/env");
   const env = parseOrganizationDocumentVerifyCommandEnv(context.env, context.stderr);
   const { LoggerSourceApp } = await import("@iam/runtime/logger");

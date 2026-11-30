@@ -1,11 +1,11 @@
-import { buildAuthorizeUrl } from "@sso/lib/sso";
 import { useSso } from "@sso/models/sso-context";
 import { clientStatus } from "@sso/services/open";
 import { replaceBrowserLocation } from "@sso/utils/navigation";
+import { buildAuthorizeUrl } from "@sso/utils/sso";
 import { getQuery } from "@sso/utils/url";
 import { message } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { isValidOidcReturnHandle } from "./oidc-return";
+import { isValidOidcReturnHandle } from "../oidc-return";
 
 export function useLoginRedirect() {
   const { authConfig, authConfigStatus, loadAuthConfig } = useSso();

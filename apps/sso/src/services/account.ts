@@ -1,5 +1,5 @@
 import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
-import { request } from "@sso/utils/request";
+import { request } from "@sso/lib/request";
 import { submitSmsCode } from "./submit-sms-code";
 
 export async function getCurrentUserInfo() {

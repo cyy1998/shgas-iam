@@ -55,7 +55,7 @@ vi.mock("@admin/services/organization-responsibility", () => ({
 vi.mock("@admin/components/audit/AuditLogTable", () => ({
   default: () => null,
 }));
-vi.mock("@admin/pages/employments/components/TransferModal", () => ({
+vi.mock("@admin/components/employment/TransferModal", () => ({
   default: () => null,
 }));
 const now = new Date("2026-08-20T00:00:00.000Z");

@@ -4,12 +4,12 @@ import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDr
 import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentLifecycleActions from "@admin/components/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/EmploymentPrimaryActions";
+import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
+import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/components/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
-import EmploymentFormModal from "@admin/pages/employments/components/EmploymentFormModal";
-import TransferModal from "@admin/pages/employments/components/TransferModal";
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { resignUser } from "@admin/services/employment";
 import {

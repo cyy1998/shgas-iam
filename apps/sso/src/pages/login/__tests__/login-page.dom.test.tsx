@@ -1,6 +1,6 @@
 import { ApiErrorCode, LoginPageGuardDecision } from "@iam/contracts";
+import { ServiceError } from "@sso/lib/request";
 import LoginPage from "@sso/pages/login";
-import { ServiceError } from "@sso/utils/request";
 import { Modal } from "antd";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";

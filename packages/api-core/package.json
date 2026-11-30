@@ -17,6 +17,7 @@
     "./core/request-context": "./src/core/request-context.ts",
     "./http": "./src/http/response.ts",
     "./http/audit-request-context": "./src/http/audit-request-context.ts",
+    "./http/custom-sso-delivery-openapi": "./src/http/custom-sso-delivery.openapi.ts",
     "./http/custom-sso-retryable": "./src/http/custom-sso-retryable.ts",
     "./http/custom-sso-transport": "./src/http/custom-sso-transport.ts",
     "./http/request-log": "./src/http/request-log.ts",

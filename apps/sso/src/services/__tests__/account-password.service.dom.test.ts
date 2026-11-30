@@ -1,4 +1,4 @@
-import { passwordChange } from "@sso/services/public";
+import { passwordChange } from "@sso/services/account";
 import { HttpResponse, http } from "msw";
 import { expect, test } from "vitest";
 import { server } from "~sso/test/mocks/server";

@@ -10,8 +10,8 @@ import { ClientCodeSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { CustomSsoRequestMismatchError } from "@iam/custom-sso";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
-import type { CustomSsoSubjectProjectionDto } from "@sso-api/services/sso/transport/custom-sso-subject.schema";
 import { getCookie } from "hono/cookie";
+import type { CustomSsoSubjectProjectionDto } from "./custom-sso-subject.schema";
 import type { DeliveryRouteHandler } from "./sso.type";
 
 const subjectAccessHttp = createSubjectAccessHttpAdapter();

@@ -1,4 +1,4 @@
-import EmploymentFormModal from "@admin/pages/employments/components/EmploymentFormModal";
+import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { UserStatus } from "@iam/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

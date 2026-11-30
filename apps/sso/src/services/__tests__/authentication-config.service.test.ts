@@ -1,5 +1,5 @@
-import { buildAuthorizeUrl, buildLogoutUrl } from "@sso/lib/sso";
 import { fetchAuthenticationConfig } from "@sso/services/authentication-config";
+import { buildAuthorizeUrl, buildLogoutUrl } from "@sso/utils/sso";
 import { HttpResponse, http } from "msw";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { server } from "~sso/test/mocks/server";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { renderEnvPlaceholders, renderEnvValue } from "../env";
 import { isRecord, materializeManifest } from "../manifest";
+import { renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
 import { validateManifest } from "../validators";
 import { createManifestSource, createManifestVariables } from "./manifest-fixture";
 import { sourceOpenTelemetryPluginMetadata, sourcePluginConfig, sourceRoute, sourceUpstream } from "./test-helpers";

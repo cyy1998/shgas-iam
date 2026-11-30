@@ -1,5 +1,5 @@
-import { requestEmploymentOptions } from "@admin/components/employment-select-options";
 import { type ClientVo, searchClients } from "@admin/services/client";
+import { requestEmploymentOptions } from "@admin/services/employment-select-options";
 import { type PositionVo, searchPositions } from "@admin/services/position";
 import type { RoleAssignmentCreateInput } from "@admin/services/role";
 import { PositionStatus, RoleAssignmentTargetType } from "@iam/contracts";

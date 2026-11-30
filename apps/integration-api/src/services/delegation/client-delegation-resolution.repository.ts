@@ -1,13 +1,13 @@
 import { ClientDelegationStatus } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { clientDelegations, organizationClosures, organizations, users } from "@iam/db/schema";
+import { sql } from "drizzle-orm";
 import type {
   ClientDelegationResolutionIntegrityViolation,
   ClientDelegationResolutionObservation,
   ClientDelegationResolutionQuery,
   ClientDelegationResolutionResult,
-} from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.type";
-import { sql } from "drizzle-orm";
+} from "./client-delegation-resolution.type";
 
 interface ClientDelegationResolutionRow extends ClientDelegationResolutionResult, Record<string, unknown> {
   delegationId: number | null;

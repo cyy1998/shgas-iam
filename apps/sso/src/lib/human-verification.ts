@@ -1,7 +1,7 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { CAP_API_ENDPOINT, CAP_PAKO_URL, CAP_WASM_URL } from "@sso/constants/config";
+import { ServiceError } from "@sso/lib/request";
 import type { HumanVerificationAction } from "@sso/types/api";
-import { ServiceError } from "@sso/utils/request";
 import { message } from "antd";
 
 type Operation<T> = (capToken?: string, imageCaptchaProof?: string) => Promise<T>;

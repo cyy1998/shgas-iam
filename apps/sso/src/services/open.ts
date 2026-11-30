@@ -1,5 +1,5 @@
+import { request } from "@sso/lib/request";
 import type { ClientStatusResult, MaskedMobile, SmsUsage } from "@sso/types/api";
-import { request } from "@sso/utils/request";
 import { toQueryString } from "@sso/utils/url";
 import { imageCaptchaProofOptions } from "./image-captcha";
 import { submitSmsCode } from "./submit-sms-code";

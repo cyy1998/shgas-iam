@@ -1,4 +1,4 @@
-import TransferModal from "@admin/pages/employments/components/TransferModal";
+import TransferModal from "@admin/components/employment/TransferModal";
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { EmploymentStatus } from "@iam/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";

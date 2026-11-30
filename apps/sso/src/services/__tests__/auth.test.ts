@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const request = vi.hoisted(() => vi.fn());
 const createPasswordLoginCredential = vi.hoisted(() => vi.fn());
 
-vi.mock("@sso/utils/request", () => ({
+vi.mock("@sso/lib/request", () => ({
   request,
 }));
 
