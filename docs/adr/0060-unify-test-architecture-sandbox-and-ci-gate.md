@@ -23,4 +23,8 @@ status: accepted
 
 ## GitHub Actions `ci-gate` 合入门禁
 
-- 公开仓库运行在 GitHub-hosted `ubuntu-latest`（只读 `contents`、PR 不注真实外部 Secret）。`detect` 分流纯文档（`doc-check`）与代码变更。代码变更的 Ready PR 和 `main` 并行运行 `fast`、`integration`、`e2e`，缩短等待门禁结果的时间。`ci-gate` 作为 `main` Branch Protection 的唯一 Required Check，明确拒绝跳过 `e2e` 的代码变更 Draft PR。
+- 公开仓库运行在 GitHub-hosted `ubuntu-latest`（只读 `contents`、PR 不注真实外部 Secret）。纯文档 PR 与纯文档 `main` push 运行 `doc-check`，代码变更的 Ready PR 并行运行 `fast`、`integration`、`e2e`。`ci-gate` 是 `main` 的唯一 Required Check，明确拒绝跳过 `e2e` 的代码变更 Draft PR。
+- **重开 ADR-0060 原先每次 `main` 代码 push 都跑全量 E2E 的决定。** Ready PR 的 `ci-gate` 已在最新 `main` 基线上验证代码。正常合入后运行 `fast` 和 `e2e-cache-warm`，减少重复运行，同时为后续 PR 刷新 `main` 上可共享的 BuildKit GHA 缓存。这个路径由独立检查 `main-cache-warm-gate` 汇总。
+- **启用前提**为覆盖 `refs/heads/main` 的 Active Ruleset。要求通过 PR 合入，唯一 Required Check 为 GitHub Actions 的 `ci-gate`，开启 Require branches to be up to date、阻止 force-push 和限制删除，且任何可用 bypass 都不能绕过这些前提。无法确认 push 的前序 SHA 是当前提交祖先时，自动回退到全量验证。
+- **合入后全量兜底**由每日北京时间 03:17 的 `schedule` 和手动 `workflow_dispatch` 触发，两者都走 `ci-gate` 的全量路径。CI E2E 固定两个 Playwright 分片，每片有独立 Compose 栈。全量 E2E 只有 `main` 上非 PR 运行的第 1 片可导出 BuildKit GHA 缓存，其余分片只读。
+- **接受合入后延迟发现 E2E 回归的风险。** 类似 Run #21 的偶发 E2E 超时，可能延至次日定时全量才暴露。若 Ruleset 无法持续保证最新基线上的 PR 全量检查，或夜间验证持续漏跑、合入后反复发现回归且延迟已影响处置，恢复每次 `main` 代码 push 的全量验证。

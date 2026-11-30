@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
@@ -19,9 +20,11 @@ import {
   createE2EComposeRun,
   type E2EComposeRun,
   finishE2EComposeRun,
+  readE2EComposeCommandContext,
   readE2EComposeRun,
   resolveComposeEndpoint,
   runComposeCommand,
+  runE2EComposeCommand,
   writeAtomicResourceRecord,
 } from "./compose-runtime.ts";
 import { type E2ERedisSnapshotEntry, type E2ERunContext, runE2ECompose } from "./e2e-context.ts";
@@ -63,6 +66,67 @@ export function resolveBuildCacheOverlays(env: Readonly<Record<string, string | 
   }
 }
 
+function createComposeBuildEnvironment(project: string, runId: string, imageTag: string) {
+  const concurrency = process.env.IAM_E2E_BUILD_CONCURRENCY?.trim() || "2";
+  if (!/^[1-4]$/u.test(concurrency)) throw new Error("IAM_E2E_BUILD_CONCURRENCY requires an integer from 1 to 4");
+  return {
+    COMPOSE_DISABLE_ENV_FILE: "1",
+    DOCKER_BUILDKIT: "1",
+    COMPOSE_PARALLEL_LIMIT: concurrency,
+    E2E_PROJECT: project,
+    E2E_IMAGE_TAG: imageTag,
+    E2E_ADMIN_CLIENT_CODE: createE2EScenarioIdentity(runId).adminClientCode,
+    IAM_E2E_POSTGRES_IMAGE: process.env.IAM_E2E_POSTGRES_IMAGE ?? "",
+    IAM_E2E_REDIS_IMAGE: process.env.IAM_E2E_REDIS_IMAGE ?? "",
+    IAM_E2E_ETCD_IMAGE: process.env.IAM_E2E_ETCD_IMAGE ?? "",
+    IAM_E2E_APISIX_BASE_IMAGE: process.env.IAM_E2E_APISIX_BASE_IMAGE ?? "",
+    IAM_E2E_BUN_IMAGE: process.env.IAM_E2E_BUN_IMAGE ?? "",
+  };
+}
+
+function captureE2EInterruptions(externalSignal?: AbortSignal) {
+  const interruption = new AbortController();
+  const signal = externalSignal ? AbortSignal.any([interruption.signal, externalSignal]) : interruption.signal;
+  const interrupt = () => interruption.abort(new Error("E2E runtime received SIGINT"));
+  const terminate = () => interruption.abort(new Error("E2E runtime received SIGTERM"));
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  return {
+    signal,
+    dispose() {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+    },
+  };
+}
+
+export async function buildE2EImages({
+  repositoryRoot,
+  signal: externalSignal,
+}: {
+  repositoryRoot: string;
+  signal?: AbortSignal;
+}) {
+  if (process.platform !== "linux") throw new Error(`Container E2E requires Linux (current: ${process.platform})`);
+  const runId = randomUUID();
+  const project = `iam-e2e-build-${runId.replaceAll("-", "")}`;
+  const environment = createComposeBuildEnvironment(project, runId, project);
+  const { signal, dispose } = captureE2EInterruptions(externalSignal);
+  try {
+    signal.throwIfAborted();
+    const temporary = await mkdtemp(join(tmpdir(), "iam-e2e-build-"));
+    try {
+      const envFile = join(temporary, "empty.env");
+      await writeFile(envFile, "", { mode: 0o600 });
+      await buildComposeImages({ root: repositoryRoot, project, envFile, environment }, signal);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  } finally {
+    dispose();
+  }
+}
+
 export async function withE2ERuntime<T>(
   options: E2ERuntimeOptions,
   use: (contextPath: string, signal: AbortSignal) => Promise<T>,
@@ -77,12 +141,7 @@ export async function withE2ERuntime<T>(
   const pgSnapshotPath = join(artifacts, "seed-data.sql");
   const redisSnapshotPath = join(artifacts, "seed-redis.json");
 
-  const interruption = new AbortController();
-  const signal = AbortSignal.any([interruption.signal, ...(options.signal ? [options.signal] : [])]);
-  const interrupt = () => interruption.abort(new Error("E2E runtime received SIGINT"));
-  const terminate = () => interruption.abort(new Error("E2E runtime received SIGTERM"));
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", terminate);
+  const { signal, dispose } = captureE2EInterruptions(options.signal);
 
   const deadline = new AbortController();
   const timeoutMs = options.startupTimeoutMs ?? 25 * 60_000;
@@ -99,9 +158,7 @@ export async function withE2ERuntime<T>(
     const stubsToken = randomBytes(32).toString("base64url");
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const jwk = { ...privateKey.export({ format: "jwk" }), kid: "e2e-runtime-rs256", alg: "RS256", use: "sig" };
-    const concurrency = process.env.IAM_E2E_BUILD_CONCURRENCY?.trim() || "2";
-    if (!/^[1-4]$/u.test(concurrency)) throw new Error("IAM_E2E_BUILD_CONCURRENCY requires an integer from 1 to 4");
-
+    const buildEnvironment = createComposeBuildEnvironment(project, runId, options.skipBuild ? "local" : project);
     await mkdir(artifacts, { recursive: true, mode: 0o700 });
     const run = await createE2EComposeRun({
       root: repositoryRoot,
@@ -110,10 +167,7 @@ export async function withE2ERuntime<T>(
       removeLocalImages: !options.skipBuild,
       keep: Boolean(options.keep),
       composeEnvironment: {
-        COMPOSE_DISABLE_ENV_FILE: "1",
-        DOCKER_BUILDKIT: "1",
-        COMPOSE_PARALLEL_LIMIT: concurrency,
-        E2E_PROJECT: project,
+        ...buildEnvironment,
         E2E_HTTP_PORT: String(httpPort),
         E2E_HTTPS_PORT: String(httpsPort),
         E2E_ORIGIN: origin,
@@ -122,13 +176,6 @@ export async function withE2ERuntime<T>(
         E2E_RUN_ID: runId,
         E2E_STUBS_TOKEN: stubsToken,
         E2E_OIDC_JWK_JSON: JSON.stringify(jwk),
-        E2E_IMAGE_TAG: options.skipBuild ? "local" : project,
-        E2E_ADMIN_CLIENT_CODE: createE2EScenarioIdentity(runId).adminClientCode,
-        IAM_E2E_POSTGRES_IMAGE: process.env.IAM_E2E_POSTGRES_IMAGE ?? "",
-        IAM_E2E_REDIS_IMAGE: process.env.IAM_E2E_REDIS_IMAGE ?? "",
-        IAM_E2E_ETCD_IMAGE: process.env.IAM_E2E_ETCD_IMAGE ?? "",
-        IAM_E2E_APISIX_BASE_IMAGE: process.env.IAM_E2E_APISIX_BASE_IMAGE ?? "",
-        IAM_E2E_BUN_IMAGE: process.env.IAM_E2E_BUN_IMAGE ?? "",
       },
     });
     console.log(`[e2e] Project ${project}; diagnostics ${artifacts}`);
@@ -138,7 +185,7 @@ export async function withE2ERuntime<T>(
       registerCleanup(() =>
         finishE2EComposeRun(run, { cleanupTimeoutMs: 120_000, diagnostics: !passed || signal.aborted }),
       );
-      await prepareImages(run, options.skipBuild, concurrency, startup);
+      await prepareImages(run, options.skipBuild, startup);
 
       await startServices(run, infrastructureServices, startup);
       const endpoint = (service: string, containerPort: number) =>
@@ -218,8 +265,7 @@ export async function withE2ERuntime<T>(
     });
   } finally {
     clearTimeout(timer);
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", terminate);
+    dispose();
   }
 }
 
@@ -233,12 +279,29 @@ export async function cleanupE2EProject(repositoryRoot: string, project: string)
   await cleanupComposeRun(run, { timeoutMs: 120_000 });
 }
 
-async function prepareImages(
-  run: E2EComposeRun,
-  skipBuild: boolean | undefined,
-  concurrency: string,
+async function buildComposeImages(
+  compose: Parameters<typeof runE2EComposeCommand>[0],
   signal: AbortSignal,
+  logPath?: string,
 ) {
+  const cacheArgs = resolveBuildCacheOverlays(process.env).flatMap((file) => ["--file", join(compose.root, file)]);
+  const logHint = logPath ? `; log ${logPath}` : "";
+  console.log(
+    `[e2e] build ${buildServices.length} images (concurrency ${compose.environment.COMPOSE_PARALLEL_LIMIT})${logHint}`,
+  );
+  const result = await runE2EComposeCommand(compose, [...cacheArgs, "build", ...buildServices], {
+    signal,
+    timeoutMs: 20 * 60_000,
+    fullLogFile: logPath,
+    inheritOutput: !logPath,
+  });
+  if (result.exitCode !== 0) {
+    const tail = result.output.trimEnd().split("\n").slice(-40).join("\n");
+    throw new Error(`E2E image build failed (exit ${result.exitCode})${logHint}\n${tail}`);
+  }
+}
+
+async function prepareImages(run: E2EComposeRun, skipBuild: boolean | undefined, signal: AbortSignal) {
   const docker = (args: string[]) =>
     runOwnedCommand({ executable: "docker", args, cwd: run.root, signal, timeoutMs: 10_000 });
   const localImages = buildServices.map((service) => `iam-e2e-${service}:local`);
@@ -257,16 +320,8 @@ async function prepareImages(
     return;
   }
 
-  const cacheArgs = resolveBuildCacheOverlays(process.env).flatMap((file) => ["--file", join(run.root, file)]);
   const logPath = join(run.root, run.record.artifactDirectory, "build.log");
-  console.log(`[e2e] build ${buildServices.length} images (concurrency ${concurrency}); log ${logPath}`);
-  const result = await runComposeCommand(run, [...cacheArgs, "build", ...buildServices], {
-    signal,
-    timeoutMs: 20 * 60_000,
-    fullLogFile: logPath,
-  });
-  if (result.exitCode !== 0)
-    throw new Error(`E2E image build failed; inspect ${logPath}\n${result.output.split("\n").slice(-40).join("\n")}`);
+  await buildComposeImages(await readE2EComposeCommandContext(run), signal, logPath);
   for (const service of buildServices) {
     const local = `iam-e2e-${service}:local`;
     const tag = await docker(["tag", `iam-e2e-${service}:${run.record.project}`, local]);

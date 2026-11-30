@@ -19,6 +19,7 @@
     "ioredis": "^6.0.0"
   },
   "scripts": {
+    "runtime:build-images": "bun src/runtime/cli.ts build-images",
     "runtime:cleanup": "bun src/runtime/cli.ts cleanup",
     "test:e2e": "bun src/runtime/cli.ts e2e",
     "test:e2e:managed": "bun src/runtime/cli.ts managed",
