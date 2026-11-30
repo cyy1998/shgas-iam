@@ -1,6 +1,6 @@
 # Build context: monorepo root
 
-FROM docker.xuanyuan.run/node:24.22.3-alpine AS base
+FROM docker.xuanyuan.run/node:24.22.3-alpine AS deps
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 ARG HTTP_PROXY
@@ -14,64 +14,22 @@ ENV NODE_USE_ENV_PROXY=1
 ENV COREPACK_NPM_REGISTRY="https://registry.npmmirror.com"
 ENV NPM_CONFIG_REGISTRY="https://registry.npmmirror.com"
 ENV npm_config_registry="https://registry.npmmirror.com"
-# Warm up pnpm's native binary in the shared base layer so Stage 2 never redownloads it on manifest changes.
 RUN corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm --version
 
-FROM base AS deps
 WORKDIR /app
-ENV HUSKY=0
-COPY .npmrc pnpm-workspace.yaml package.json pnpm-lock.yaml ./
-# pnpm reads patchedDependencies before --prod; this is build metadata, not a runtime dependency.
-COPY .husky/install.mjs ./.husky/install.mjs
-COPY packages/client-subject-projection/package.json ./packages/client-subject-projection/
-COPY packages/contracts/package.json ./packages/contracts/
-COPY packages/db/package.json ./packages/db/
-COPY packages/api-core/package.json ./packages/api-core/
-COPY packages/subject-access/package.json ./packages/subject-access/
-COPY packages/unit-of-work/package.json ./packages/unit-of-work/
-COPY packages/client-snapshot/package.json ./packages/client-snapshot/
-COPY packages/login-restriction/package.json ./packages/login-restriction/
-COPY packages/runtime/package.json ./packages/runtime/
-COPY packages/test-support/package.json ./packages/test-support/
-COPY packages/session-kernel/package.json ./packages/session-kernel/
-COPY packages/custom-sso/package.json ./packages/custom-sso/
-COPY packages/domain/package.json ./packages/domain/
-COPY packages/delegation/package.json ./packages/delegation/
-COPY packages/jobs/package.json ./packages/jobs/
-COPY packages/assignment-resolution/package.json ./packages/assignment-resolution/
-COPY packages/documents/package.json ./packages/documents/
-COPY packages/filter-engine/package.json ./packages/filter-engine/
-COPY apps/admin-api/package.json ./apps/admin-api/
-ARG HTTP_PROXY
-ARG HTTPS_PROXY
-ARG NO_PROXY
-ARG http_proxy
-ARG https_proxy
-ARG no_proxy
-RUN --mount=type=cache,id=iam-pnpm-v12,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod
+COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./
+# Keep the package store in this layer for offline builds after a cache restore.
+RUN --mount=type=cache,id=iam-pnpm-v12-cache,target=/pnpm/cache \
+    PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --prod --config.ignore-scripts=true
 
 FROM deps AS builder
-COPY packages/client-subject-projection/ ./packages/client-subject-projection/
-COPY packages/contracts/ ./packages/contracts/
-COPY packages/db/ ./packages/db/
-COPY packages/api-core/ ./packages/api-core/
-COPY packages/subject-access/ ./packages/subject-access/
-COPY packages/unit-of-work/ ./packages/unit-of-work/
-COPY packages/client-snapshot/ ./packages/client-snapshot/
-COPY packages/login-restriction/ ./packages/login-restriction/
-COPY packages/runtime/ ./packages/runtime/
-COPY packages/session-kernel/ ./packages/session-kernel/
-COPY packages/custom-sso/ ./packages/custom-sso/
-COPY packages/domain/ ./packages/domain/
-COPY packages/delegation/ ./packages/delegation/
-COPY packages/jobs/ ./packages/jobs/
-COPY packages/assignment-resolution/ ./packages/assignment-resolution/
-COPY packages/documents/ ./packages/documents/
-COPY packages/filter-engine/ ./packages/filter-engine/
+ENV HUSKY=0
+COPY package.json ./
+COPY .husky/install.mjs ./.husky/install.mjs
+COPY packages/ ./packages/
 COPY apps/admin-api/ ./apps/admin-api/
-RUN --mount=type=cache,id=iam-pnpm-v12,target=/pnpm/store \
-    pnpm --config.inject-workspace-packages=true --filter @iam/admin-api deploy --prod /deploy/admin-api
+RUN pnpm install --offline --frozen-lockfile --filter @iam/admin-api... --prod \
+    && pnpm --config.inject-workspace-packages=true --filter @iam/admin-api deploy --prod --offline /deploy/admin-api
 
 FROM docker.xuanyuan.run/oven/bun:1.4.4-alpine AS runner
 ENV NODE_ENV=production

@@ -508,58 +508,63 @@ function checkProductionDependencies(
 }
 
 function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report: Report) {
-  const protectedManifests = new Set(
-    [...graph.byManifestPath.values()].filter(isProtectedPackage).map(({ manifestPath }) => manifestPath),
-  );
+  const ruleId = "docker-build-closure";
+  const testSupportDir = graph.byName.get("@iam/test-support")?.directory;
   for (const app of [...graph.byManifestPath.values()].filter(isApp)) {
     const file = `${app.directory}/Dockerfile`;
     const dockerFile = join(repoRoot, file);
     if (!existsSync(dockerFile)) continue;
 
-    const copySources = new Set(
-      readFileSync(dockerFile, "utf8")
-        .split(/\r?\n/u)
-        .flatMap((line) => {
-          const source = /^\s*COPY\s+(\S+)\s+\S+\s*$/u.exec(line)?.[1]?.replace(/^\.\//u, "");
-          return source ? [source] : [];
-        }),
-    );
-    const closure = expandWorkspaceClosure(graph, [
-      app.manifestPath,
-      ...[...copySources].filter((src) => graph.byManifestPath.has(src)),
-    ]);
+    const lines = readFileSync(dockerFile, "utf8").split(/\r?\n/u);
+    const runnerStart = lines.findLastIndex((line) => /^\s*FROM\s/iu.test(line));
+    const buildCopySources = new Set<string>();
     const imageName = app.name ?? `@iam/${posix.basename(app.directory)}`;
-
-    for (const manifestPath of closure) {
-      const workspace = graph.byManifestPath.get(manifestPath);
-      if (!workspace) continue;
-      const wsName = workspace.name ?? workspace.directory;
-      const isImageApp = manifestPath === app.manifestPath;
-
-      if (isImageApp || protectedManifests.has(manifestPath)) {
-        const dirSrc = `${workspace.directory}/`;
-        const required = [manifestPath, ...(!isImageApp || !copySources.has(`${dirSrc}src/`) ? [dirSrc] : [])];
-        for (const src of required) {
-          if (!copySources.has(src)) {
-            report(
-              "docker-build-closure",
-              file,
-              1,
-              `Docker image ${imageName} consumes ${wsName} but does not COPY "${src}" from the workspace.`,
-            );
-          }
+    for (const [index, line] of lines.entries()) {
+      const copy = /^\s*COPY\s+((?:--\S+\s+)*)(\S.*?)\s*$/iu.exec(line);
+      if (!copy) continue;
+      const [, options = "", operands = ""] = copy;
+      const fromStage = options.split(/\s+/u).some((option) => option.startsWith("--from="));
+      const paths = operands.startsWith("[") ? (JSON.parse(operands) as string[]) : operands.split(/\s+/u);
+      for (const path of paths.slice(0, -1)) {
+        const source = posix.normalize(path).replace(/^\/+|\/+$/gu, "") || ".";
+        if (index < runnerStart) {
+          if (!fromStage) buildCopySources.add(source);
+          continue;
         }
-      } else if (
-        !copySources.has(manifestPath) &&
-        [...expandWorkspaceClosure(graph, [manifestPath])].some((dep) => protectedManifests.has(dep))
-      ) {
-        report(
-          "docker-build-closure",
-          file,
-          1,
-          `Docker image ${imageName} reaches protected architecture workspaces through ${wsName} but does not COPY "${manifestPath}" from the workspace.`,
-        );
+        const workspaceSource = fromStage ? /(?:^|\/)(packages(?:\/.*)?)$/u.exec(source)?.[1] : source;
+        if (
+          testSupportDir &&
+          workspaceSource &&
+          (workspaceSource === "." ||
+            isAtOrBelow(testSupportDir, workspaceSource) ||
+            isAtOrBelow(workspaceSource, testSupportDir))
+        ) {
+          report(
+            ruleId,
+            file,
+            index + 1,
+            `Docker image ${imageName} copies test-support into its runner via "${path}".`,
+          );
+        }
       }
+    }
+
+    for (const manifestPath of expandWorkspaceClosure(graph, [app.manifestPath])) {
+      const workspace = graph.byManifestPath.get(manifestPath);
+      if (!workspace || (!isApp(workspace) && !isProtectedPackage(workspace))) continue;
+      const directory = workspace.directory;
+      if (
+        buildCopySources.has(directory) ||
+        (isProtectedPackage(workspace) && buildCopySources.has("packages")) ||
+        (workspace === app && buildCopySources.has(manifestPath) && buildCopySources.has(`${directory}/src`))
+      )
+        continue;
+      report(
+        ruleId,
+        file,
+        1,
+        `Docker image ${imageName} consumes ${workspace.name ?? directory} but does not COPY "${directory}/" from the workspace.`,
+      );
     }
   }
 }
