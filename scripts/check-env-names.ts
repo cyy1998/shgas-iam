@@ -1,23 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-
-type AppEnvSchemaCheck = {
-  file: string;
-  prefix: string;
-};
-
-type EnvExampleCheck = {
-  file: string;
-  allowedPrefixes: string[];
-  allowedKeys?: string[];
-};
-
-type FrontendCheck = {
-  appDir: string;
-  boundaryFile: string;
-  dockerfile: string;
-  prefix: string;
-};
+import { dirname, join, relative, resolve } from "node:path";
+import process from "node:process";
+import ts from "typescript";
+import { collectWorkspaceGraph } from "./workspace-graph.ts";
 
 type Violation = {
   file: string;
@@ -25,164 +10,329 @@ type Violation = {
   message: string;
 };
 
-const repoRoot = join(import.meta.dirname, "..");
+type Analysis = {
+  repoRoot: string;
+  add: (file: string, line: number, message: string) => void;
+};
 
-const appEnvSchemaChecks: AppEnvSchemaCheck[] = [
-  { file: "apps/auth-api/src/env.ts", prefix: "IAM_AUTH_API_" },
-  { file: "apps/sso-api/src/env.ts", prefix: "IAM_SSO_API_" },
-  { file: "apps/integration-api/src/env.ts", prefix: "IAM_INTEGRATION_API_" },
-  { file: "apps/admin-api/src/env.ts", prefix: "IAM_ADMIN_API_" },
-  { file: "apps/worker/src/env.ts", prefix: "IAM_WORKER_" },
-  { file: "apps/ops/src/env.ts", prefix: "IAM_OPS_" },
-  { file: "apps/gateway/src/env.ts", prefix: "IAM_GATEWAY_" },
-];
+const backendPrefixes = new Map([
+  ["apps/auth-api", "IAM_AUTH_API_"],
+  ["apps/sso-api", "IAM_SSO_API_"],
+  ["apps/integration-api", "IAM_INTEGRATION_API_"],
+  ["apps/admin-api", "IAM_ADMIN_API_"],
+  ["apps/worker", "IAM_WORKER_"],
+  ["apps/ops", "IAM_OPS_"],
+  ["apps/gateway", "IAM_GATEWAY_"],
+]);
 
-const envExampleChecks: EnvExampleCheck[] = [
-  { file: "apps/auth-api/.env.example", allowedPrefixes: ["IAM_AUTH_API_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/sso-api/.env.example", allowedPrefixes: ["IAM_SSO_API_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/integration-api/.env.example", allowedPrefixes: ["IAM_INTEGRATION_API_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/admin-api/.env.example", allowedPrefixes: ["IAM_ADMIN_API_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/worker/.env.example", allowedPrefixes: ["IAM_WORKER_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/ops/.env.example", allowedPrefixes: ["IAM_OPS_"], allowedKeys: ["NODE_ENV"] },
-  { file: "apps/gateway/.env.example", allowedPrefixes: ["IAM_GATEWAY_"] },
-  { file: "apps/admin/.env.example", allowedPrefixes: ["IAM_ADMIN_WEB_"], allowedKeys: ["PORT"] },
-  { file: "apps/sso/.env.example", allowedPrefixes: ["IAM_SSO_WEB_"], allowedKeys: ["PORT"] },
-];
+const frontendPrefixes = new Map([
+  ["apps/admin", "IAM_ADMIN_WEB_"],
+  ["apps/sso", "IAM_SSO_WEB_"],
+]);
 
-const frontendChecks: FrontendCheck[] = [
-  {
-    appDir: "apps/admin/src",
-    boundaryFile: "apps/admin/src/constants/config.ts",
-    dockerfile: "apps/admin/Dockerfile",
-    prefix: "IAM_ADMIN_WEB_",
-  },
-  {
-    appDir: "apps/sso/src",
-    boundaryFile: "apps/sso/src/constants/config.ts",
-    dockerfile: "apps/sso/Dockerfile",
-    prefix: "IAM_SSO_WEB_",
-  },
-];
+const envExampleAllowedKeys = new Map([
+  ["apps/auth-api", ["NODE_ENV"]],
+  ["apps/sso-api", ["NODE_ENV"]],
+  ["apps/integration-api", ["NODE_ENV"]],
+  ["apps/admin-api", ["NODE_ENV"]],
+  ["apps/worker", ["NODE_ENV"]],
+  ["apps/ops", ["NODE_ENV"]],
+  ["apps/gateway", []],
+  ["apps/admin", ["PORT"]],
+  ["apps/sso", ["PORT"]],
+]);
 
 const viteBuiltInEnvKeys = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR"]);
-const violations: Violation[] = [];
 
-for (const check of appEnvSchemaChecks) {
-  checkRawEnvSchema(check);
-  checkBackendProcessEnvBoundary(check.file);
-}
+export function analyzeRepositoryEnvNames(repoRoot: string): Violation[] {
+  const violations: Violation[] = [];
+  const analysis: Analysis = {
+    repoRoot: resolve(repoRoot),
+    add: (file, line, message) => violations.push({ file, line, message }),
+  };
 
-for (const check of envExampleChecks) {
-  checkEnvExample(check);
-}
+  const graph = collectWorkspaceGraph(analysis.repoRoot);
+  for (const { directory, manifestPath, iamWorkspace } of graph.byManifestPath.values()) {
+    const kind = iamWorkspace?.kind;
+    if (!directory.startsWith("apps/") && kind !== "backend" && kind !== "cli" && kind !== "frontend") continue;
 
-for (const check of frontendChecks) {
-  checkFrontendEnvReads(check);
-  checkFrontendDockerfile(check);
-}
+    const backendPrefix = backendPrefixes.get(directory);
+    const frontendPrefix = frontendPrefixes.get(directory);
+    const prefix = backendPrefix ?? frontendPrefix;
+    if (prefix === undefined)
+      analysis.add(manifestPath, 1, "application workspace is missing an env prefix registration");
+    const allowedKeys = envExampleAllowedKeys.get(directory);
+    if (allowedKeys === undefined)
+      analysis.add(manifestPath, 1, "application workspace is missing a .env.example registration");
 
-if (violations.length > 0) {
-  console.error("Env name guard failed:");
-  for (const violation of violations) {
-    console.error(`- ${violation.file}:${violation.line} ${violation.message}`);
-  }
-  process.exit(1);
-}
-
-console.log("Env name guard passed.");
-
-function checkRawEnvSchema(check: AppEnvSchemaCheck): void {
-  const text = read(check.file);
-  const block = extractRawEnvSchemaBlock(text, check.file);
-  if (!block) return;
-
-  for (const match of block.text.matchAll(/^[\t ]+([A-Z][A-Z0-9_]*)\s*:/gm)) {
-    const key = match[1];
-    if (key !== "NODE_ENV" && !key.startsWith(check.prefix)) {
-      add(check.file, lineNumber(text, block.start + match.index), `${key} must use ${check.prefix} in RawEnvSchema`);
+    if (backendPrefix !== undefined) {
+      const envFile = join(directory, "src/env.ts");
+      checkRawEnvSchema(analysis, envFile, backendPrefix);
+      checkBackendProcessEnvBoundary(analysis, envFile);
+    }
+    if (frontendPrefix !== undefined) {
+      checkFrontendEnvReads(analysis, join(directory, "src"), frontendPrefix);
+      checkFrontendDockerfile(analysis, join(directory, "Dockerfile"), frontendPrefix);
+    }
+    if (prefix !== undefined && allowedKeys !== undefined) {
+      checkEnvExample(analysis, join(directory, ".env.example"), prefix, allowedKeys);
     }
   }
+  return violations;
 }
 
-function checkBackendProcessEnvBoundary(envFile: string): void {
-  const appSrcDir = envFile.replace(/\/env\.ts$/, "");
-  for (const file of listFiles(appSrcDir, isTypeScriptFile)) {
-    if (file === envFile || file.includes("/__tests__/")) continue;
-    const text = read(file);
-    for (const match of text.matchAll(/process\.env(?:\.([A-Z][A-Z0-9_]*)|\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\])/g)) {
-      add(file, lineNumber(text, match.index), "backend process.env reads must stay inside src/env.ts");
-    }
+function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: string): void {
+  const path = join(repoRoot, file);
+  const program = ts.createProgram([path], { noResolve: true, noLib: true, types: [] });
+  const source = program.getSourceFile(path);
+  if (!source) {
+    add(file, 1, "env schema file was not found");
+    return;
   }
-}
+  const checker = program.getTypeChecker();
+  const shapes = new Set<ts.ObjectLiteralExpression>();
+  const schemas = new Set<ts.Expression>();
+  const shapeExpressions = new Set<ts.Expression>();
+  const calls: ts.CallExpression[] = [];
+  const parserParameters = new Map<ts.Node, Set<number>>();
 
-function checkEnvExample(check: EnvExampleCheck): void {
-  const text = read(check.file);
-  const allowedKeys = new Set(check.allowedKeys ?? []);
+  visit(source, (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      /^Raw[A-Za-z]*EnvSchema$/.test(node.name.text)
+    ) {
+      collectSchema(node.initializer);
+    }
+    if (!ts.isCallExpression(node)) return;
+    calls.push(node);
+    const callee = unwrapExpression(node.expression);
+    if (!isMemberAccess(callee)) return;
+    const method = memberKey(callee);
+    if ((method !== "parse" && method !== "safeParse") || !isEnvironmentSource(node.arguments[0], checker)) {
+      return;
+    }
 
-  text.split("\n").forEach((line, index) => {
-    const match = line.match(/^\s*(?:#\s*)?(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/);
-    if (!match) return;
-
-    const key = match[1];
-    if (allowedKeys.has(key) || check.allowedPrefixes.some((prefix) => key.startsWith(prefix))) return;
-
-    add(check.file, index + 1, `${key} must use one of ${check.allowedPrefixes.join(", ")}`);
+    const receiver = unwrapExpression(callee.expression);
+    const declaration = ts.isIdentifier(receiver) && checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+    if (declaration && ts.isParameter(declaration)) {
+      const parser = declaration.parent;
+      const indexes = parserParameters.get(parser) ?? new Set<number>();
+      indexes.add(parser.parameters.indexOf(declaration));
+      parserParameters.set(parser, indexes);
+    } else {
+      collectSchema(receiver);
+    }
   });
-}
 
-function checkFrontendEnvReads(check: FrontendCheck): void {
-  for (const file of listFiles(check.appDir, isTypeScriptFile)) {
-    const text = read(file);
-    for (const match of text.matchAll(/\bprocess(?:\s*\.\s*env\b|\s*\[\s*["']env["']\s*\])/g)) {
-      add(file, lineNumber(text, match.index), "frontend source must read Vite env instead of process.env");
-    }
+  // Follow same-file helpers that parse a ProcessEnv through one of their schema parameters.
+  for (const call of calls) {
+    const callee = unwrapExpression(call.expression);
+    if (!ts.isIdentifier(callee)) continue;
+    const parser = initializerOf(callee, checker) ?? checker.getSymbolAtLocation(callee)?.valueDeclaration;
+    if (!parser) continue;
+    for (const index of parserParameters.get(parser) ?? []) collectSchema(call.arguments[index]);
+  }
 
-    for (const match of text.matchAll(/\bimport\s*\.\s*meta\s*\.\s*env\b(?:\s*\.\s*([A-Z][A-Z0-9_]*)\b)?/g)) {
-      const key = match[1];
-      if (key && viteBuiltInEnvKeys.has(key)) continue;
-
-      const line = lineNumber(text, match.index);
-      if (!key) {
-        add(file, line, "frontend Vite env reads must name a static property");
-      } else if (file !== check.boundaryFile) {
-        add(file, line, "frontend build env reads must stay inside constants/config.ts");
-      } else if (!key.startsWith(check.prefix)) {
-        add(file, line, `${key} must use ${check.prefix}`);
+  if (shapes.size === 0) add(file, 1, "Raw env schema was not found");
+  for (const shape of shapes) {
+    for (const property of shape.properties) {
+      const name = property.name;
+      if (!name) continue;
+      const key = staticPropertyName(name);
+      if (key !== undefined && key !== "NODE_ENV" && !key.startsWith(prefix)) {
+        add(file, sourceLine(source, name), `${key} must use ${prefix} in RawEnvSchema`);
       }
     }
   }
-}
 
-function checkFrontendDockerfile(check: FrontendCheck): void {
-  const text = read(check.dockerfile);
-  for (const match of text.matchAll(/\b((?:IAM|UMI_APP)_[A-Z0-9_]+)\b/g)) {
-    const key = match[1];
-    if (!key.startsWith(check.prefix)) {
-      add(check.dockerfile, lineNumber(text, match.index), `${key} must use ${check.prefix}`);
+  function collectSchema(expression: ts.Expression | undefined): void {
+    if (!expression) return;
+    const node = unwrapExpression(expression);
+    if (schemas.has(node)) return;
+    schemas.add(node);
+    if (ts.isIdentifier(node)) collectSchema(initializerOf(node, checker));
+    if (!ts.isCallExpression(node) || !isMemberAccess(node.expression)) return;
+    const receiver = unwrapExpression(node.expression.expression);
+    const method = memberKey(node.expression);
+    if (method === "object" && ts.isIdentifier(receiver) && receiver.text === "z") collectShape(node.arguments[0]);
+    if (method === "extend") collectShape(node.arguments[0]);
+    collectSchema(receiver);
+  }
+
+  function collectShape(expression: ts.Expression | undefined): void {
+    if (!expression) return;
+    const node = unwrapExpression(expression);
+    if (shapeExpressions.has(node)) return;
+    shapeExpressions.add(node);
+    if (ts.isIdentifier(node)) collectShape(initializerOf(node, checker));
+    if (!ts.isObjectLiteralExpression(node)) return;
+    shapes.add(node);
+    for (const property of node.properties) {
+      if (ts.isSpreadAssignment(property)) collectShape(property.expression);
     }
   }
 }
 
-function extractRawEnvSchemaBlock(text: string, file: string): { start: number; text: string } | undefined {
-  const schemaStartMatch = text.match(/const\s+Raw[A-Za-z]*EnvSchema\s*=\s*z\s*\.object\s*\(\s*\{/);
-  const start = schemaStartMatch?.index;
-  if (start === undefined) {
-    add(file, 1, "Raw env schema was not found");
-    return undefined;
-  }
-
-  const endMatch = /\)\s*\.superRefine|\}\s*,?\s*\);/.exec(text.slice(start));
-  const end = endMatch ? start + endMatch.index : undefined;
-
-  if (end === undefined) {
-    add(file, lineNumber(text, start), "RawEnvSchema end was not found");
-    return undefined;
-  }
-
-  return { start, text: text.slice(start, end) };
+function isEnvironmentSource(expression: ts.Expression | undefined, checker: ts.TypeChecker): boolean {
+  if (!expression) return false;
+  const node = unwrapExpression(expression);
+  if (isProcessEnv(node)) return true;
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!declaration || !ts.isParameter(declaration)) return false;
+  const type = declaration.type;
+  return (
+    isProcessEnv(declaration.initializer) ||
+    (type !== undefined &&
+      ts.isTypeReferenceNode(type) &&
+      ts.isQualifiedName(type.typeName) &&
+      ts.isIdentifier(type.typeName.left) &&
+      type.typeName.left.text === "NodeJS" &&
+      type.typeName.right.text === "ProcessEnv")
+  );
 }
 
-function listFiles(dir: string, predicate: (file: string) => boolean): string[] {
+function isExpressionWrapper(node: ts.Node) {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSatisfiesExpression(node)
+  );
+}
+
+function unwrapExpression(node: ts.Expression): ts.Expression {
+  while (isExpressionWrapper(node)) node = node.expression;
+  return node;
+}
+
+type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+function isMemberAccess(node: ts.Node): node is MemberAccess {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+function memberKey(node: MemberAccess): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  const key = unwrapExpression(node.argumentExpression);
+  return ts.isStringLiteralLike(key) ? key.text : undefined;
+}
+
+function isProcessEnv(expression: ts.Expression | undefined): boolean {
+  if (!expression) return false;
+  const node = unwrapExpression(expression);
+  if (!isMemberAccess(node) || memberKey(node) !== "env") return false;
+  const receiver = unwrapExpression(node.expression);
+  return ts.isIdentifier(receiver) && receiver.text === "process";
+}
+
+function isViteEnv(node: ts.Node): node is MemberAccess {
+  if (!isMemberAccess(node) || memberKey(node) !== "env") return false;
+  const receiver = unwrapExpression(node.expression);
+  return ts.isMetaProperty(receiver) && receiver.keywordToken === ts.SyntaxKind.ImportKeyword;
+}
+
+function enclosingMemberAccess(node: MemberAccess): MemberAccess | undefined {
+  let expression: ts.Expression = node;
+  while (isExpressionWrapper(expression.parent) && expression.parent.expression === expression) {
+    expression = expression.parent;
+  }
+  const parent = expression.parent;
+  if (isMemberAccess(parent) && parent.expression === expression) return parent;
+}
+
+function initializerOf(node: ts.Identifier, checker: ts.TypeChecker) {
+  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const) {
+    return declaration.initializer;
+  }
+}
+
+function staticPropertyName(node: ts.PropertyName): string | undefined {
+  if (ts.isComputedPropertyName(node)) {
+    const key = unwrapExpression(node.expression);
+    return ts.isStringLiteralLike(key) ? key.text : undefined;
+  }
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
+}
+
+function visit(node: ts.Node, callback: (node: ts.Node) => void): void {
+  callback(node);
+  ts.forEachChild(node, (child) => visit(child, callback));
+}
+
+function sourceLine(source: ts.SourceFile, node: ts.Node): number {
+  return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+}
+
+function checkBackendProcessEnvBoundary({ repoRoot, add }: Analysis, envFile: string): void {
+  for (const file of listTypeScriptFiles(repoRoot, dirname(envFile))) {
+    if (file === envFile || file.includes("/__tests__/")) continue;
+    const source = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest, true);
+    visit(source, (node) => {
+      if (isMemberAccess(node) && isProcessEnv(node.expression)) {
+        add(file, sourceLine(source, node), "backend process.env reads must stay inside src/env.ts");
+      }
+    });
+  }
+}
+
+function checkEnvExample(analysis: Analysis, file: string, prefix: string, allowedKeys: readonly string[]): void {
+  const text = readRequiredFile(analysis, file);
+  text?.split("\n").forEach((line, index) => {
+    const key = line.match(/^\s*(?:#\s*)?(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/)?.[1];
+    if (key !== undefined && !allowedKeys.includes(key) && !key.startsWith(prefix)) {
+      analysis.add(file, index + 1, `${key} must use ${prefix}`);
+    }
+  });
+}
+
+function checkFrontendEnvReads({ repoRoot, add }: Analysis, srcDir: string, prefix: string): void {
+  const boundaryFile = join(srcDir, "constants/config.ts");
+  for (const file of listTypeScriptFiles(repoRoot, srcDir)) {
+    const source = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest, true);
+    visit(source, (node) => {
+      if (isMemberAccess(node) && isProcessEnv(node)) {
+        add(file, sourceLine(source, node), "frontend source must read Vite env instead of process.env");
+        return;
+      }
+      if (!isViteEnv(node)) return;
+
+      const access = enclosingMemberAccess(node);
+      const key = access && memberKey(access);
+      if (key !== undefined && viteBuiltInEnvKeys.has(key)) return;
+
+      const line = sourceLine(source, node);
+      if (key === undefined) {
+        add(file, line, "frontend Vite env reads must name a static property");
+      } else if (file !== boundaryFile) {
+        add(file, line, "frontend build env reads must stay inside constants/config.ts");
+      } else if (!key.startsWith(prefix)) {
+        add(file, line, `${key} must use ${prefix}`);
+      }
+    });
+  }
+}
+
+function checkFrontendDockerfile(analysis: Analysis, file: string, prefix: string): void {
+  const text = readRequiredFile(analysis, file);
+  if (text === undefined) return;
+  for (const match of text.matchAll(/\bIAM_[A-Z0-9_]+\b/g)) {
+    if (!match[0].startsWith(prefix)) {
+      analysis.add(file, lineNumber(text, match.index), `${match[0]} must use ${prefix}`);
+    }
+  }
+}
+
+function readRequiredFile({ repoRoot, add }: Analysis, file: string): string | undefined {
+  const path = join(repoRoot, file);
+  if (existsSync(path)) return readFileSync(path, "utf8");
+  add(file, 1, "required env guard file was not found");
+}
+
+function listTypeScriptFiles(repoRoot: string, dir: string): string[] {
   const absoluteDir = join(repoRoot, dir);
   if (!existsSync(absoluteDir)) return [];
 
@@ -195,8 +345,8 @@ function listFiles(dir: string, predicate: (file: string) => boolean): string[] 
     const stat = statSync(absolutePath);
 
     if (stat.isDirectory()) {
-      result.push(...listFiles(relativePath, predicate));
-    } else if (predicate(relativePath)) {
+      result.push(...listTypeScriptFiles(repoRoot, relativePath));
+    } else if (/\.tsx?$/.test(entry) && !entry.endsWith(".d.ts")) {
       result.push(relativePath);
     }
   }
@@ -204,18 +354,20 @@ function listFiles(dir: string, predicate: (file: string) => boolean): string[] 
   return result;
 }
 
-function isTypeScriptFile(file: string): boolean {
-  return /\.(?:ts|tsx)$/.test(file) && !file.endsWith(".d.ts");
-}
-
-function read(file: string): string {
-  return readFileSync(join(repoRoot, file), "utf8");
-}
-
-function add(file: string, line: number, message: string): void {
-  violations.push({ file, line, message });
-}
-
 function lineNumber(text: string, index: number): number {
   return text.slice(0, index).split("\n").length;
+}
+
+if (import.meta.main) {
+  const repoRoot = process.argv[2] ?? join(import.meta.dirname, "..");
+  const violations = analyzeRepositoryEnvNames(repoRoot);
+  if (violations.length > 0) {
+    console.error("Env name guard failed:");
+    for (const { file, line, message } of violations) {
+      console.error(`- ${file}:${line} ${message}`);
+    }
+    process.exitCode = 1;
+  } else {
+    console.log("Env name guard passed.");
+  }
 }
