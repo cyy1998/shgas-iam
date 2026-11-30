@@ -5,12 +5,20 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   push:
     branches: [main]
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{ github.event_name }}-${{
+      github.event_name == 'pull_request' && github.event.pull_request.number ||
+      github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.ref, github.run_id) ||
+      github.ref
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -21,6 +29,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
       base_sha: ${{ steps.classify.outputs.base_sha }}
+      mode: ${{ steps.classify.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,31 +44,40 @@ jobs:
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
           BASE_SHA=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          DOCS_ONLY=false
+          MODE=full
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            :
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
             if git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
               BASE_SHA="$(git rev-parse HEAD^1)"
             elif [ -n "$PR_BASE_SHA" ] && [ "$PR_BASE_SHA" != "$ZERO_SHA" ]; then
               BASE_SHA="$(git merge-base "$PR_BASE_SHA" HEAD || true)"
             fi
-          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ]; then
-            if git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null && [ "$(git merge-base "$PUSH_BEFORE_SHA" HEAD || true)" = "$PUSH_BEFORE_SHA" ]; then
+          elif [ "$EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if [[ "$PUSH_BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ] &&
+              [ "$(git cat-file -t "$PUSH_BEFORE_SHA" 2>/dev/null || true)" = "commit" ] &&
+              git merge-base --is-ancestor "$PUSH_BEFORE_SHA" HEAD 2>/dev/null; then
               BASE_SHA="$PUSH_BEFORE_SHA"
+              MODE=main_warm
+            fi
+          else
+            MODE=unknown
+          fi
+          if [ -n "$BASE_SHA" ]; then
+            CLASSIFICATION="$(node scripts/verify-docs.mjs --classify --base "$BASE_SHA")"
+            if [ "$CLASSIFICATION" = "true" ]; then
+              DOCS_ONLY=true
+              MODE=docs
             fi
           fi
-          if [ -z "$BASE_SHA" ]; then
-            printf 'base_sha=\ndocs_only=false\n' >> "$GITHUB_OUTPUT"
-            echo "[detect] Base SHA unavailable or unexpected; defaulting docs_only=false"
-            exit 0
-          fi
-          DOCS_ONLY="$(node scripts/verify-docs.mjs --classify --base "$BASE_SHA")"
-          [ "$DOCS_ONLY" = "true" ] || DOCS_ONLY="false"
-          printf 'base_sha=%s\ndocs_only=%s\n' "$BASE_SHA" "$DOCS_ONLY" >> "$GITHUB_OUTPUT"
-          echo "[detect] base_sha=${BASE_SHA} docs_only=${DOCS_ONLY}"
+          printf 'base_sha=%s\ndocs_only=%s\nmode=%s\n' "$BASE_SHA" "$DOCS_ONLY" "$MODE" >> "$GITHUB_OUTPUT"
+          echo "[detect] base_sha=${BASE_SHA:-<unavailable>} docs_only=${DOCS_ONLY} mode=${MODE}"
 
   doc-check:
     name: doc-check
     needs: [detect]
-    if: success() && needs.detect.outputs.docs_only == 'true'
+    if: success() && needs.detect.outputs.mode == 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,7 +93,7 @@ jobs:
   fast:
     name: fast
     needs: [detect]
-    if: success() && needs.detect.outputs.docs_only == 'false'
+    if: success() && (needs.detect.outputs.mode == 'full' || needs.detect.outputs.mode == 'main_warm')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -93,7 +111,7 @@ jobs:
   integration:
     name: integration
     needs: [detect]
-    if: success() && needs.detect.outputs.docs_only == 'false'
+    if: success() && needs.detect.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -126,8 +144,8 @@ jobs:
     needs: [detect]
     if: >-
       success() &&
-      needs.detect.outputs.docs_only == 'false' &&
-      (github.event_name == 'push' || github.event.pull_request.draft == false)
+      needs.detect.outputs.mode == 'full' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +164,7 @@ jobs:
       - name: Run full-system E2E suite
         env:
           IAM_E2E_BUILD_CONCURRENCY: "4"
-          IAM_E2E_BUILDX_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && 'gha' || 'gha-ro' }}
+          IAM_E2E_BUILDX_CACHE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && matrix.shard == 1 && 'gha' || 'gha-ro' }}
           IAM_E2E_POSTGRES_IMAGE: postgres:18.4
           IAM_E2E_REDIS_IMAGE: redis:8.8.0
           IAM_E2E_ETCD_IMAGE: bitnamilegacy/etcd:3.5.11
@@ -164,10 +182,34 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  e2e-cache-warm:
+    name: e2e-cache-warm
+    needs: [detect]
+    if: success() && needs.detect.outputs.mode == 'main_warm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - uses: docker/setup-buildx-action@v3
+        with:
+          cleanup: false
+      - uses: crazy-max/ghaction-github-runtime@v3
+      - name: Warm E2E image build cache
+        env:
+          IAM_E2E_BUILD_CONCURRENCY: "4"
+          IAM_E2E_BUILDX_CACHE: gha
+          IAM_E2E_POSTGRES_IMAGE: postgres:18.4
+          IAM_E2E_REDIS_IMAGE: redis:8.8.0
+          IAM_E2E_ETCD_IMAGE: bitnamilegacy/etcd:3.5.11
+          IAM_E2E_APISIX_BASE_IMAGE: apache/apisix:3.16.0-debian
+          IAM_E2E_BUN_IMAGE: oven/bun:1.4.4-alpine
+        run: pnpm --filter @iam/e2e-system runtime:build-images
+
   ci-gate:
     name: ci-gate
-    needs: [detect, doc-check, fast, integration, e2e]
-    if: always()
+    needs: [detect, doc-check, fast, integration, e2e, e2e-cache-warm]
+    if: always() && !(github.event_name == 'push' && needs.detect.outputs.mode == 'main_warm')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -175,12 +217,14 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
+          MODE: ${{ needs.detect.outputs.mode }}
           DOCS_ONLY: ${{ needs.detect.outputs.docs_only }}
           RESULT_DETECT: ${{ needs.detect.result }}
           RESULT_DOC_CHECK: ${{ needs.doc-check.result }}
           RESULT_FAST: ${{ needs.fast.result }}
           RESULT_INTEGRATION: ${{ needs.integration.result }}
           RESULT_E2E: ${{ needs.e2e.result }}
+          RESULT_E2E_CACHE_WARM: ${{ needs.e2e-cache-warm.result }}
         run: |
           set -euo pipefail
           write_summary() {
@@ -189,26 +233,35 @@ jobs:
               '| --- | --- |' \
               "| event | ${EVENT_NAME} |" \
               "| draft | ${PR_DRAFT:-false} |" \
+              "| mode | ${MODE:-(unset)} |" \
               "| docs_only | ${DOCS_ONLY:-(unset)} |" \
               "| detect | ${RESULT_DETECT} |" \
               "| doc-check | ${RESULT_DOC_CHECK} |" \
               "| fast | ${RESULT_FAST} |" \
               "| integration | ${RESULT_INTEGRATION} |" \
-              "| e2e | ${RESULT_E2E} |" >> "$GITHUB_STEP_SUMMARY"
+              "| e2e | ${RESULT_E2E} |" \
+              "| e2e-cache-warm | ${RESULT_E2E_CACHE_WARM} |" >> "$GITHUB_STEP_SUMMARY"
           }
           trap 'write_summary || echo "::warning::Could not write CI gate summary."' EXIT
           fail() { echo "::error::ci-gate failed: $1"; exit 1; }
-          echo "[ci-gate] event=${EVENT_NAME} draft=${PR_DRAFT:-false} docs_only=${DOCS_ONLY:-<unset>}"
-          echo "[ci-gate] results: detect=${RESULT_DETECT} doc-check=${RESULT_DOC_CHECK} fast=${RESULT_FAST} integration=${RESULT_INTEGRATION} e2e=${RESULT_E2E}"
+          echo "[ci-gate] event=${EVENT_NAME} draft=${PR_DRAFT:-false} mode=${MODE:-<unset>} docs_only=${DOCS_ONLY:-<unset>}"
+          echo "[ci-gate] results: detect=${RESULT_DETECT} doc-check=${RESULT_DOC_CHECK} fast=${RESULT_FAST} integration=${RESULT_INTEGRATION} e2e=${RESULT_E2E} e2e-cache-warm=${RESULT_E2E_CACHE_WARM}"
           [ "$RESULT_DETECT" = "success" ] || fail "detect job result is '${RESULT_DETECT}' (expected 'success')."
-          if [ "$DOCS_ONLY" = "true" ]; then
+          case "$EVENT_NAME" in
+            pull_request|push|schedule|workflow_dispatch) ;;
+            *) fail "unexpected event '${EVENT_NAME}'." ;;
+          esac
+          [ "$RESULT_E2E_CACHE_WARM" = "skipped" ] || fail "e2e-cache-warm must be skipped (got '${RESULT_E2E_CACHE_WARM}')."
+          if [ "$MODE" = "docs" ]; then
+            [ "$DOCS_ONLY" = "true" ] || fail "docs mode requires docs_only='true' (got '${DOCS_ONLY}')."
             [ "$RESULT_DOC_CHECK" = "success" ] || fail "docs-only change requires doc-check='success' (got '${RESULT_DOC_CHECK}')."
             [ "$RESULT_FAST" = "skipped" ] && [ "$RESULT_INTEGRATION" = "skipped" ] && [ "$RESULT_E2E" = "skipped" ] || \
               fail "docs-only change requires fast/integration/e2e='skipped' (got fast='${RESULT_FAST}', integration='${RESULT_INTEGRATION}', e2e='${RESULT_E2E}')."
             echo "[ci-gate] passed (docs-only path)."
             exit 0
           fi
-          [ "$DOCS_ONLY" = "false" ] || fail "unexpected docs_only output '${DOCS_ONLY}' (expected 'true' or 'false')."
+          [ "$MODE" = "full" ] || fail "unexpected mode '${MODE}'."
+          [ "$DOCS_ONLY" = "false" ] || fail "full mode requires docs_only='false' (got '${DOCS_ONLY}')."
           if [ "$EVENT_NAME" = "pull_request" ] && [ "${PR_DRAFT:-false}" = "true" ]; then
             fail "Draft code PRs skip e2e and cannot pass ci-gate. Mark the PR Ready for Review to run e2e."
           fi
@@ -216,3 +269,48 @@ jobs:
           [ "$RESULT_FAST" = "success" ] && [ "$RESULT_INTEGRATION" = "success" ] && [ "$RESULT_E2E" = "success" ] || \
             fail "code change requires fast, integration, and e2e to all succeed (got fast='${RESULT_FAST}', integration='${RESULT_INTEGRATION}', e2e='${RESULT_E2E}')."
           echo "[ci-gate] passed (full code path)."
+
+  main-cache-warm-gate:
+    name: main-cache-warm-gate
+    needs: [detect, doc-check, fast, integration, e2e, e2e-cache-warm]
+    if: always() && github.event_name == 'push' && needs.detect.outputs.mode == 'main_warm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate main cache warm gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MODE: ${{ needs.detect.outputs.mode }}
+          DOCS_ONLY: ${{ needs.detect.outputs.docs_only }}
+          RESULT_DETECT: ${{ needs.detect.result }}
+          RESULT_DOC_CHECK: ${{ needs.doc-check.result }}
+          RESULT_FAST: ${{ needs.fast.result }}
+          RESULT_INTEGRATION: ${{ needs.integration.result }}
+          RESULT_E2E: ${{ needs.e2e.result }}
+          RESULT_E2E_CACHE_WARM: ${{ needs.e2e-cache-warm.result }}
+        run: |
+          set -euo pipefail
+          write_summary() {
+            printf '%s\n' \
+              '| Field | Value |' \
+              '| --- | --- |' \
+              "| event | ${EVENT_NAME} |" \
+              "| mode | ${MODE:-(unset)} |" \
+              "| docs_only | ${DOCS_ONLY:-(unset)} |" \
+              "| detect | ${RESULT_DETECT} |" \
+              "| doc-check | ${RESULT_DOC_CHECK} |" \
+              "| fast | ${RESULT_FAST} |" \
+              "| integration | ${RESULT_INTEGRATION} |" \
+              "| e2e | ${RESULT_E2E} |" \
+              "| e2e-cache-warm | ${RESULT_E2E_CACHE_WARM} |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap 'write_summary || echo "::warning::Could not write CI gate summary."' EXIT
+          fail() { echo "::error::main-cache-warm-gate failed: $1"; exit 1; }
+          [ "$EVENT_NAME" = "push" ] && [ "$MODE" = "main_warm" ] || fail "unexpected event '${EVENT_NAME}' or mode '${MODE}'."
+          [ "$RESULT_DETECT" = "success" ] || fail "detect job result is '${RESULT_DETECT}' (expected 'success')."
+          [ "$DOCS_ONLY" = "false" ] || fail "main_warm mode requires docs_only='false' (got '${DOCS_ONLY}')."
+          [ "$RESULT_FAST" = "success" ] && [ "$RESULT_E2E_CACHE_WARM" = "success" ] || \
+            fail "main_warm mode requires fast and e2e-cache-warm to succeed (got fast='${RESULT_FAST}', e2e-cache-warm='${RESULT_E2E_CACHE_WARM}')."
+          [ "$RESULT_DOC_CHECK" = "skipped" ] && [ "$RESULT_INTEGRATION" = "skipped" ] && [ "$RESULT_E2E" = "skipped" ] || \
+            fail "main_warm mode requires doc-check/integration/e2e='skipped' (got doc-check='${RESULT_DOC_CHECK}', integration='${RESULT_INTEGRATION}', e2e='${RESULT_E2E}')."
+          echo "[main-cache-warm-gate] passed."

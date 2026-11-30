@@ -78,8 +78,12 @@ if (import.meta.main) {
       await withCapturableSignals(runManagedIamJourney);
     } else if (command === "cleanup") {
       await cleanupProject(args);
+    } else if (command === "build-images") {
+      if (args.length > 0) throw new Error("build-images does not accept arguments");
+      const { buildE2EImages } = await import("./e2e-runtime.ts");
+      await buildE2EImages({ repositoryRoot });
     } else {
-      throw new Error("expected command: e2e | managed | cleanup");
+      throw new Error("expected command: e2e | managed | cleanup | build-images");
     }
   } catch (error) {
     console.error(formatResourceFailure(error));

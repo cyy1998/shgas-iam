@@ -20,6 +20,12 @@ type ComposeRecord = {
 };
 
 export type E2EComposeRun = { root: string; recordPath: string; record: ComposeRecord };
+type ComposeCommandContext = {
+  root: string;
+  project: string;
+  envFile: string;
+  environment: Record<string, string>;
+};
 type ComposeCommandOptions = Omit<OwnedCommandOptions, "executable" | "args" | "cwd" | "env"> & {
   runCommand?: (options: OwnedCommandOptions) => Promise<OwnedCommandResult>;
 };
@@ -69,7 +75,10 @@ export async function runComposeCommand(
   args: readonly string[],
   options: ComposeCommandOptions = {},
 ) {
-  const { runCommand = runOwnedCommand, ...commandOptions } = options;
+  return await runE2EComposeCommand(await readE2EComposeCommandContext(run), args, options);
+}
+
+export async function readE2EComposeCommandContext(run: E2EComposeRun): Promise<ComposeCommandContext> {
   const artifacts = join(run.root, run.record.artifactDirectory);
   const environment = JSON.parse(await readFile(join(artifacts, "compose-environment.json"), "utf8"));
   if (
@@ -80,22 +89,31 @@ export async function runComposeCommand(
   )
     throw new Error("Invalid E2E Compose environment");
 
+  return { root: run.root, project: run.record.project, envFile: join(artifacts, "empty.env"), environment };
+}
+
+export async function runE2EComposeCommand(
+  { root, project, envFile, environment }: ComposeCommandContext,
+  args: readonly string[],
+  options: ComposeCommandOptions = {},
+) {
+  const { runCommand = runOwnedCommand, ...commandOptions } = options;
   return await runCommand({
     ...commandOptions,
     executable: "docker",
     args: [
       "compose",
       "--project-name",
-      run.record.project,
+      project,
       "--project-directory",
-      run.root,
+      root,
       "--env-file",
-      join(artifacts, "empty.env"),
+      envFile,
       "--file",
-      join(run.root, composeFile),
+      join(root, composeFile),
       ...args,
     ],
-    cwd: run.root,
+    cwd: root,
     env: { ...process.env, ...environment },
   });
 }
