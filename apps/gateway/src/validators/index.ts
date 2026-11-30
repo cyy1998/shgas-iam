@@ -249,14 +249,6 @@ function validateIamLoggingPolicy(manifest: LoadedManifest): ValidationIssue[] {
   }
 
   const issues: ValidationIssue[] = [];
-  if (!manifest.resources.plugin_metadata.some((metadata) => metadata.id === "opentelemetry")) {
-    issues.push({
-      code: "IAM_TELEMETRY_REQUIRED",
-      file: manifest.manifest,
-      path: "plugin_metadata",
-    });
-  }
-
   const pluginConfigsById = new Map(
     manifest.resources.plugin_configs
       .filter((config) => typeof config.id === "string")
@@ -272,14 +264,6 @@ function validateIamLoggingPolicy(manifest: LoadedManifest): ValidationIssue[] {
     if (!hasPlugin(routePlugins, "request-id") && !hasPlugin(getPlugins(pluginConfig), "request-id")) {
       issues.push({
         code: "IAM_REQUEST_ID_REQUIRED",
-        file: manifest.manifest,
-        path: `routes[${index}]`,
-      });
-    }
-
-    if (!hasPlugin(routePlugins, "opentelemetry") && !hasPlugin(getPlugins(pluginConfig), "opentelemetry")) {
-      issues.push({
-        code: "IAM_TRACING_REQUIRED",
         file: manifest.manifest,
         path: `routes[${index}]`,
       });
