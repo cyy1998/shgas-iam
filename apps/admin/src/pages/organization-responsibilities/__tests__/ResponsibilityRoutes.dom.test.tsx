@@ -201,6 +201,6 @@ it("keeps the two directories readable under HR and issues no requests for denie
   expect(await screen.findByText("抱歉，你无权访问该页面")).toBeVisible();
   expect(rpc.collectMutationRequests()).toEqual([]);
   expect(
-    rpc.requests.filter(({ procedure }) => /^admin\.(client|role|sessionManagement|audit|systemLog)\./.test(procedure)),
+    rpc.requests.filter(({ procedure }) => /^admin\.(client|role|sessionManagement|audit)\./.test(procedure)),
   ).toEqual([]);
 });

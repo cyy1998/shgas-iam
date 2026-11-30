@@ -1,7 +1,5 @@
-import { buildAuditLogGrafanaUrl } from "@admin/lib/grafana";
 import type { AuditLogVo } from "@admin/services/audit";
-import { ExportOutlined } from "@ant-design/icons";
-import { Button, Descriptions, Divider, Drawer, Space, Tag, Typography } from "antd";
+import { Descriptions, Divider, Drawer, Space, Tag, Typography } from "antd";
 import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./auditLogDisplay";
 
 function formatDate(value: AuditLogVo["eventTime"]) {
@@ -29,30 +27,9 @@ export default function AuditLogDetailDrawer({ open, auditLog, onClose }: Props)
   const details = (auditLog?.details ?? {}) as Record<string, unknown>;
   const actor = auditLog ? getActorDisplay(auditLog) : null;
   const target = auditLog ? getTargetDisplay(auditLog) : null;
-  const grafanaUrl = auditLog
-    ? buildAuditLogGrafanaUrl({
-        requestId: auditLog.requestId,
-        traceId: auditLog.traceId,
-        sourceApp: auditLog.sourceApp,
-        eventTime: auditLog.eventTime,
-      })
-    : null;
 
   return (
-    <Drawer
-      size={720}
-      open={open}
-      onClose={onClose}
-      destroyOnHidden
-      title="审计日志详情"
-      extra={
-        grafanaUrl ? (
-          <Button icon={<ExportOutlined />} href={grafanaUrl} target="_blank" rel="noreferrer">
-            系统日志
-          </Button>
-        ) : null
-      }
-    >
+    <Drawer size={720} open={open} onClose={onClose} destroyOnHidden title="审计日志详情">
       {!auditLog ? null : (
         <>
           <Descriptions column={2} size="small" bordered>

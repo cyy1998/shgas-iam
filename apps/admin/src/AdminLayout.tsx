@@ -3,7 +3,6 @@ import AvatarDropdown from "@admin/components/RightContent/AvatarDropdown";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
-  BugOutlined,
   ClusterOutlined,
   FileSearchOutlined,
   HistoryOutlined,
@@ -45,7 +44,6 @@ const menu: MenuRoute[] = [
   { path: "/sessions", name: "会话管理", icon: <HistoryOutlined /> },
   { path: "/delegations", name: "委托管理", icon: <SwapOutlined /> },
   { path: "/audit-logs", name: "审计日志", icon: <FileSearchOutlined /> },
-  { path: "/system-logs", name: "系统日志", icon: <BugOutlined /> },
 ];
 
 function visibleMenu(items: MenuRoute[], access: ReturnType<typeof useAccess>): MenuDataItem[] {

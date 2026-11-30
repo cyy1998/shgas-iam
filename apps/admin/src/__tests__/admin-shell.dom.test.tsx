@@ -13,11 +13,16 @@ registerAdminAppLifecycle();
 
 const emptyCapabilities = { ...hrAdminCapabilitySummary, visibleModules: [] };
 
-it("redirects a route absent from the Admin registry to the forbidden page", async () => {
+it.each(["unknown", "system-logs"])("redirects the unavailable /%s route to the forbidden page", async (path) => {
   server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
-  const { router } = renderAdminApp("/iam-admin/unknown");
-  await screen.findByText("无访问权限");
-  expect(router.state.location.pathname).toBe("/iam-admin/403");
+  const { router } = renderAdminApp(`/iam-admin/${path}`);
+  await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/403"));
+  const menu = await screen.findByRole("menu");
+  const destinations = within(menu)
+    .getAllByRole("link")
+    .map((link) => link.getAttribute("href"));
+  expect(destinations).toContain("/iam-admin/audit-logs");
+  expect(destinations).not.toContain("/iam-admin/system-logs");
 });
 
 it.each([

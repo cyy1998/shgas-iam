@@ -15,13 +15,3 @@ export const SSO_LOGOUT_URL = import.meta.env.IAM_ADMIN_WEB_SSO_LOGOUT_URL || "/
 
 // 当前应用在 SSO 系统中注册的 client code。
 export const SSO_CLIENT_CODE = import.meta.env.IAM_ADMIN_WEB_CLIENT_CODE || "iam-admin";
-
-function normalizeExternalUrl(value?: string) {
-  const url = value?.trim() ?? "";
-  return url.endsWith("/") ? url.slice(0, -1) : url;
-}
-
-// Grafana system-log entry. Admin links out to Grafana; it does not embed or proxy Loki.
-export const GRAFANA_URL = normalizeExternalUrl(import.meta.env.IAM_ADMIN_WEB_GRAFANA_URL || "http://localhost:30030");
-
-export const SYSTEM_LOG_ENV = import.meta.env.IAM_ADMIN_WEB_SYSTEM_LOG_ENV || "dev";
