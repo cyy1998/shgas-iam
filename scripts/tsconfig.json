@@ -21,7 +21,7 @@
     "./require-linux.ts",
     "./verify.ts",
     "./verify-docs.ts",
-    "./workspace-graph.d.mts",
+    "./workspace-graph.ts",
     "./test-resources/*.d.mts"
   ]
 }

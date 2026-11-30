@@ -25,7 +25,7 @@
     "e2e:install:browsers": "pnpm --filter @iam/e2e-system exec playwright install chromium",
     "typecheck": "turbo typecheck typecheck:root --concurrency=1",
     "typecheck:root": "tsc --project scripts/tsconfig.json",
-    "check:architecture": "bun scripts/check-architecture.ts",
+    "check:architecture": "bun scripts/architecture-guard.ts",
     "check:docs": "bun scripts/check-docs-index.ts",
     "check:env-names": "bun scripts/check-env-names.ts",
     "verify": "node scripts/verify.ts",
