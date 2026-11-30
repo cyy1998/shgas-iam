@@ -10,7 +10,7 @@ export async function runManagedAcceptance(signal: AbortSignal) {
   if (!inputFile) throw new Error("IAM_MANAGED_ACCEPTANCE_INPUT_FILE 必须指向本次正式初始化后的私有输入");
   const input = await readManagedIamInput(inputFile);
   const workspace = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-  const output = resolve(workspace, "test-results", `managed-iam-${randomUUID()}`);
+  const output = resolve("test-results", `managed-iam-${randomUUID()}`);
   await mkdir(output, { recursive: true });
   const environment: NodeJS.ProcessEnv = {};
   for (const name of ["PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"]) {

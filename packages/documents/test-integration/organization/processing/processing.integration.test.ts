@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbTransaction } from "@iam/db";
-import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { sql } from "drizzle-orm";
 import {
@@ -11,30 +11,23 @@ import {
 import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/work.types";
 import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test("backfill publishes an independent organization and its complete ordered path through normal work", async () => {
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
+  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
     VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}, ${OrganizationStatus.Pause}),
       (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department}, ${OrganizationStatus.Disable})`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
+  await getHarness()
+    .sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
   const { processor, sourceJobs, rebuildJobs } = createProcessor();
 
   const backfill = await processor.backfillAllOrganizations({ batchSize: 1 });
   for (const payload of sourceJobs) await processor.processOutbox(payload);
   for (const payload of rebuildJobs) await processor.processRebuild(payload);
-  const rows =
-    await harness.sql`SELECT document, source_version, search_visible FROM organization_document ORDER BY organization_id`;
-  const pending = await harness.sql`SELECT status FROM organization_document_rebuild_state ORDER BY organization_id`;
+  const rows = await getHarness()
+    .sql`SELECT document, source_version, search_visible FROM organization_document ORDER BY organization_id`;
+  const pending = await getHarness()
+    .sql`SELECT status FROM organization_document_rebuild_state ORDER BY organization_id`;
 
   expect(backfill).toMatchObject({ registered: 2, enqueued: 2 });
   expect(rows[1]).toMatchObject({
@@ -61,7 +54,7 @@ function createProcessor() {
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
   const rebuildJobs: OrganizationRebuildJobPayload[] = [];
   const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
+    db: getHarness().db,
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         sourceJobs.push(...payloads);
@@ -91,8 +84,8 @@ test("source writes and change registration roll back together without deliverin
   } catch (error) {
     failure = error;
   }
-  const source = await harness.sql`SELECT id FROM organization`;
-  const changes = await harness.sql`SELECT id FROM organization_document_outbox`;
+  const source = await getHarness().sql`SELECT id FROM organization`;
+  const changes = await getHarness().sql`SELECT id FROM organization_document_outbox`;
 
   expect(failure).toBeInstanceOf(Error);
   expect([...source]).toEqual([]);
@@ -116,8 +109,10 @@ test("path changes expand the committed subtree and duplicate event delivery nev
   const expansion = await processor.processOutbox(payload);
   const repeated = await processor.processOutbox(payload);
   for (const rebuild of rebuildJobs) await processor.processRebuild(rebuild);
-  const row = await harness.sql`SELECT document, source_version FROM organization_document WHERE organization_id = 2`;
-  const dirty = await harness.sql`SELECT version FROM organization_document_rebuild_state ORDER BY organization_id`;
+  const row = await getHarness()
+    .sql`SELECT document, source_version FROM organization_document WHERE organization_id = 2`;
+  const dirty = await getHarness()
+    .sql`SELECT version FROM organization_document_rebuild_state ORDER BY organization_id`;
 
   expect(expansion).toMatchObject({ status: "expanded", registered: 2 });
   expect(repeated).toEqual({ status: "replayed" });
@@ -135,15 +130,15 @@ test("path changes expand the committed subtree and duplicate event delivery nev
 
 test("a large committed subtree registers every target once and replays its complete original receipt", async () => {
   const targetCount = 21_846;
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
+  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
     SELECT id, 'ORG-' || id, 'Organization ' || id, CASE WHEN id=1 THEN -1 ELSE 1 END,
       CASE WHEN id=1 THEN '/1' ELSE '/1/' || id END, CASE WHEN id=1 THEN 1 ELSE 2 END,
       ${OrganizationType.Department}
     FROM generate_series(1, ${targetCount}) AS target(id)`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
+  await getHarness().sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
     SELECT id, id, 0 FROM generate_series(1, ${targetCount}) AS target(id)
     UNION ALL SELECT 1, id, 1 FROM generate_series(2, ${targetCount}) AS target(id)`;
-  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version)
+  await getHarness().sql`INSERT INTO organization_document_rebuild_state (organization_id, version)
     VALUES (1,7), (1001,7), (${targetCount},7)`;
   const { processor, sourceJobs, rebuildJobs } = createProcessor();
   await recordChange([{ kind: "updated", organizationId: 1, changedFields: ["name"] }], sourceJobs, async (tx) => {
@@ -153,9 +148,9 @@ test("a large committed subtree registers every target once and replays its comp
 
   const expanded = await processor.processOutbox(payload);
   const replayed = await processor.processOutbox(payload);
-  const states = await harness.sql`SELECT organization_id, version, status
+  const states = await getHarness().sql`SELECT organization_id, version, status
     FROM organization_document_rebuild_state ORDER BY organization_id`;
-  const [receipt] = await harness.sql`SELECT status, rebuild_requests FROM organization_document_outbox
+  const [receipt] = await getHarness().sql`SELECT status, rebuild_requests FROM organization_document_outbox
     WHERE id=${payload.outboxId}`;
   const expectedJobs = Array.from({ length: targetCount }, (_, index) => {
     const organizationId = index + 1;
@@ -192,10 +187,10 @@ test("newer deletion publication retains its version and rejects a late visible 
   await processor.processOutbox(sourceJobs.at(-1)!);
   const removed = await processor.processRebuild({ organizationId: 2, version: "2" });
   const late = await processor.publishPrepared(oldCandidate!);
-  const rows =
-    await harness.sql`SELECT document, search_visible, source_version FROM organization_document WHERE organization_id = 2`;
-  const dirty =
-    await harness.sql`SELECT version, status FROM organization_document_rebuild_state WHERE organization_id = 2`;
+  const rows = await getHarness()
+    .sql`SELECT document, search_visible, source_version FROM organization_document WHERE organization_id = 2`;
+  const dirty = await getHarness()
+    .sql`SELECT version, status FROM organization_document_rebuild_state WHERE organization_id = 2`;
 
   expect(removed).toEqual({ status: "published" });
   expect(late).toEqual({ status: "stale" });
@@ -208,7 +203,7 @@ test("broken source paths fail rebuilding while retaining the last legal publish
   const { processor, sourceJobs, rebuildJobs } = createProcessor();
   await processor.backfillAllOrganizations();
   await drain(processor, sourceJobs, rebuildJobs);
-  await harness.sql`DELETE FROM organization_closure WHERE ancestor_id=1 AND descendant_id=2`;
+  await getHarness().sql`DELETE FROM organization_closure WHERE ancestor_id=1 AND descendant_id=2`;
   await recordChange([{ kind: "updated", organizationId: 2, changedFields: ["status"] }], sourceJobs);
   await processor.processOutbox(sourceJobs.at(-1)!);
   let failure: unknown;
@@ -217,9 +212,10 @@ test("broken source paths fail rebuilding while retaining the last legal publish
   } catch (error) {
     failure = error;
   }
-  const row = await harness.sql`SELECT document, source_version FROM organization_document WHERE organization_id=2`;
-  const dirty =
-    await harness.sql`SELECT version, status, processing_token FROM organization_document_rebuild_state WHERE organization_id=2`;
+  const row = await getHarness()
+    .sql`SELECT document, source_version FROM organization_document WHERE organization_id=2`;
+  const dirty = await getHarness()
+    .sql`SELECT version, status, processing_token FROM organization_document_rebuild_state WHERE organization_id=2`;
 
   expect(failure).toBeInstanceOf(Error);
   expect(row[0]).toMatchObject({
@@ -234,7 +230,7 @@ test("normal build reads target and ancestors from one consistent source snapsho
   const { processor, sourceJobs } = createProcessor();
   await processor.backfillAllOrganizations();
   for (const payload of sourceJobs) await processor.processOutbox(payload);
-  const blocker = await harness.sql.reserve();
+  const blocker = await getHarness().sql.reserve();
   let preparedPromise: ReturnType<typeof processor.prepareRebuild> | undefined;
   try {
     await blocker.unsafe("BEGIN");
@@ -242,13 +238,14 @@ test("normal build reads target and ancestors from one consistent source snapsho
     preparedPromise = processor.prepareRebuild({ organizationId: 2, version: "1" });
     const deadline = Date.now() + 2000;
     while (true) {
-      const rows = await harness.sql`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+      const rows = await getHarness().sql`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
         AND wait_event_type='Lock' AND query LIKE '%organization_closure%') AS blocked`;
       if (rows[0]?.blocked === true) break;
       if (Date.now() > deadline) throw new Error("Build did not reach the controlled closure read");
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    await harness.sql`UPDATE organization SET org_name=CASE WHEN id=1 THEN 'Concurrent root' ELSE 'Concurrent child' END WHERE id IN (1,2)`;
+    await getHarness()
+      .sql`UPDATE organization SET org_name=CASE WHEN id=1 THEN 'Concurrent root' ELSE 'Concurrent child' END WHERE id IN (1,2)`;
     await blocker.unsafe("COMMIT");
     const prepared = await preparedPromise;
     expect(prepared?.document).toMatchObject({
@@ -263,7 +260,7 @@ test("normal build reads target and ancestors from one consistent source snapsho
 });
 
 test("a missing source row fails rebuilding instead of manufacturing a deletion tombstone", async () => {
-  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id,version) VALUES (999,1)`;
+  await getHarness().sql`INSERT INTO organization_document_rebuild_state (organization_id,version) VALUES (999,1)`;
   const { processor } = createProcessor();
   let failure: unknown;
   try {
@@ -271,22 +268,24 @@ test("a missing source row fails rebuilding instead of manufacturing a deletion 
   } catch (error) {
     failure = error;
   }
-  const publications = await harness.sql`SELECT document FROM organization_document WHERE organization_id=999`;
-  const state = await harness.sql`SELECT status FROM organization_document_rebuild_state WHERE organization_id=999`;
+  const publications = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=999`;
+  const state = await getHarness()
+    .sql`SELECT status FROM organization_document_rebuild_state WHERE organization_id=999`;
   expect(failure).toBeInstanceOf(Error);
   expect([...publications]).toEqual([]);
   expect(state[0]?.status).toBe("failed");
 });
 
 async function seedTree() {
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
+  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
     VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}), (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department})`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
+  await getHarness()
+    .sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
 }
 
 function createSourceUnitOfWork(sourceJobs: OrganizationOutboxJobPayload[]) {
   return createUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { warn() {}, error() {} },
     createTxPorts(sourceDb, lifecycle) {
       return {

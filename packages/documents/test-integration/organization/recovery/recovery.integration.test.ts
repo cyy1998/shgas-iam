@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema } from "@iam/contracts";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createOrganizationDocumentInvalidation } from "../../../src/organization/producer";
 import {
@@ -10,22 +10,13 @@ import {
 import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/work.types";
 import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 function work() {
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
   const rebuildJobs: OrganizationRebuildJobPayload[] = [];
   const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
+    db: getHarness().db,
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         sourceJobs.push(...payloads);
@@ -41,15 +32,16 @@ function work() {
 }
 
 test("repair recovers a committed subtree change whose wakeup never reached the queue", async () => {
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
+  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
     VALUES (1,'ROOT','Root',-1,'/1',1,'部门'), (2,'CHILD','Child',1,'/1/2',2,'部门')`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0)`;
+  await getHarness()
+    .sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0)`;
   const { processor, sourceJobs, rebuildJobs } = work();
   await processor.backfillAllOrganizations();
   for (const payload of sourceJobs.splice(0)) await processor.processOutbox(payload);
   for (const payload of rebuildJobs.splice(0)) await processor.processRebuild(payload);
   const uow = createUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { warn() {}, error() {} },
     createTxPorts(db, lifecycle) {
       return {
@@ -77,14 +69,14 @@ test("repair recovers a committed subtree change whose wakeup never reached the 
   const documents = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 10 });
   for (const payload of rebuildJobs.splice(0)) await processor.processRebuild(payload);
   const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
+    repository: createOrganizationDocumentQueryRepository(getHarness().db),
   });
   const result = await query.search({
     select: Object.keys(OrganizationDocumentSchema.shape),
     filter: { field: "code", op: "eq", value: "CHILD" },
   });
-  const versions =
-    await harness.sql`SELECT version,status FROM organization_document_rebuild_state ORDER BY organization_id`;
+  const versions = await getHarness()
+    .sql`SELECT version,status FROM organization_document_rebuild_state ORDER BY organization_id`;
   expect(repair.outbox).toEqual({ selected: 1, enqueued: 1, failed: 0 });
   expect(documents.rebuilds).toEqual({ selected: 2, enqueued: 2, failed: 0 });
   expect(result.items[0]?.path).toMatchObject([{ name: "Recovered root" }, { name: "Child" }]);

@@ -1,24 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminClientMutation } from "@admin-api/services/client/client-mutation";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-
-beforeEach(async () => {
-  await harness?.reset();
-});
-afterAll(async () => {
-  await harness.close();
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 describe("Admin Client target-bound mutation PostgreSQL contract", () => {
   test("confirmed rollback keeps the Client row absent and skips Runtime invalidation", async () => {
@@ -40,8 +29,8 @@ describe("Admin Client target-bound mutation PostgreSQL contract", () => {
       rejected = error;
     }
 
-    const rows = await harness.db
-      .select({ clientCode: clients.clientCode })
+    const rows = await getHarness()
+      .db.select({ clientCode: clients.clientCode })
       .from(clients)
       .where(eq(clients.clientCode, clientCode));
     expect(rejected).toBe(rollbackFailure);
@@ -67,8 +56,8 @@ describe("Admin Client target-bound mutation PostgreSQL contract", () => {
       rejected = error;
     }
 
-    const rows = await harness.db
-      .select({ clientCode: clients.clientCode })
+    const rows = await getHarness()
+      .db.select({ clientCode: clients.clientCode })
       .from(clients)
       .where(eq(clients.clientCode, clientCode));
     expect(rejected).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
@@ -79,7 +68,7 @@ describe("Admin Client target-bound mutation PostgreSQL contract", () => {
 
 function createMutation(invalidateClient: (clientCode: string) => Promise<unknown>) {
   const unitOfWork = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: {
       error: mock(() => undefined),
       warn: mock(() => undefined),

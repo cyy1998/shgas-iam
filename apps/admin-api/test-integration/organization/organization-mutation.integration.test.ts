@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import type { AdminOrganizationAuthorization } from "@admin-api/services/admin-authorization/admin-organization-authorization.type";
@@ -28,8 +28,7 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -52,16 +51,7 @@ import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 function createCommand(
   decorate: (tx: AdminOrganizationTransactionPorts) => AdminOrganizationTransactionPorts = (tx) => tx,
@@ -69,10 +59,10 @@ function createCommand(
 ) {
   const warn = mock(() => undefined);
   const uow = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { error: mock(() => undefined), warn },
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(harness.db, enqueueRebuildJobs, {
+    userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, {
       nowDate: () => new Date("2026-09-07T00:00:00Z"),
     }),
     organizationDocumentJobProducer: {
@@ -85,9 +75,9 @@ function createCommand(
     enqueueRebuildJobs,
     warn,
     service: createOrganizationService({
-      organizationRepository: createAdminApiRepositories(harness.db).organization,
-      customAttributeDefinitions: createAdminApiRepositories(harness.db).customAttribute,
-      responsibilityReader: createAdminApiRepositories(harness.db).organizationResponsibility,
+      organizationRepository: createAdminApiRepositories(getHarness().db).organization,
+      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
+      responsibilityReader: createAdminApiRepositories(getHarness().db).organizationResponsibility,
       uow: mapUnitOfWork(uow, (tx) =>
         decorate({
           organizationRepository: tx.repositories.organization,
@@ -103,8 +93,8 @@ function createCommand(
 }
 
 async function seedOrganization(orgCode = "ORGANIZATION") {
-  const [organization] = await harness.db
-    .insert(organizations)
+  const [organization] = await getHarness()
+    .db.insert(organizations)
     .values({
       orgCode,
       orgName: orgCode,
@@ -114,13 +104,13 @@ async function seedOrganization(orgCode = "ORGANIZATION") {
       orgType: OrganizationType.Department,
     })
     .returning();
-  await harness.db.insert(organizationClosures).values({
+  await getHarness().db.insert(organizationClosures).values({
     ancestorId: organization!.id,
     descendantId: organization!.id,
     depth: 0,
   });
-  const [persisted] = await harness.db
-    .update(organizations)
+  const [persisted] = await getHarness()
+    .db.update(organizations)
     .set({ path: `/${organization!.id}` })
     .where(eq(organizations.id, organization!.id))
     .returning();
@@ -129,8 +119,8 @@ async function seedOrganization(orgCode = "ORGANIZATION") {
 
 test("an expired open direct Delegation blocks Organization deletion until explicitly ended", async () => {
   const organization = await seedOrganization();
-  const [delegation] = await harness.db
-    .insert(clientDelegations)
+  const [delegation] = await getHarness()
+    .db.insert(clientDelegations)
     .values({
       delegatorUserId: 900,
       delegateeUserId: 901,
@@ -148,24 +138,24 @@ test("an expired open direct Delegation blocks Organization deletion until expli
     rejected = error;
   }
   expect(rejected).toMatchObject({ code: "ORG.HAS_OPEN_DELEGATION", httpStatus: 409 });
-  await harness.db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
+  await getHarness().db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const result = await command.service.deleteOrganization(organization.orgCode);
   expect(result).toEqual({ changed: true, result: null });
 });
 
 async function seedEmployment(organizationId: number, status = EmploymentStatus.Enable) {
-  const [user] = await harness.db
-    .insert(users)
+  const [user] = await getHarness()
+    .db.insert(users)
     .values({ username: "holder", name: "Holder", userType: UserType.Formal })
     .returning();
-  const [position] = await harness.db
-    .insert(positions)
+  const [position] = await getHarness()
+    .db.insert(positions)
     .values({
       posCode: "POSITION",
       posName: "Position",
     })
     .returning();
-  await harness.db.insert(employments).values({
+  await getHarness().db.insert(employments).values({
     userId: user!.id,
     orgId: organizationId,
     posId: position!.id,
@@ -177,23 +167,23 @@ async function seedEmployment(organizationId: number, status = EmploymentStatus.
 
 async function facts() {
   return {
-    organizations: await harness.db.select().from(organizations).orderBy(organizations.id),
-    closures: await harness.db
-      .select()
+    organizations: await getHarness().db.select().from(organizations).orderBy(organizations.id),
+    closures: await getHarness()
+      .db.select()
       .from(organizationClosures)
       .orderBy(organizationClosures.ancestorId, organizationClosures.descendantId),
-    audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await harness.db.select().from(userDocumentRebuildStates),
-    searchChanges: await harness.db.select().from(organizationDocumentOutboxEntries),
-    searchDirty: await harness.db.select().from(organizationDocumentRebuildStates),
-    searchDocuments: await harness.db.select().from(organizationDocuments),
+    audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
+    dirty: await getHarness().db.select().from(userDocumentRebuildStates),
+    searchChanges: await getHarness().db.select().from(organizationDocumentOutboxEntries),
+    searchDirty: await getHarness().db.select().from(organizationDocumentRebuildStates),
+    searchDocuments: await getHarness().db.select().from(organizationDocuments),
   };
 }
 
 async function publishOrganizationChanges() {
   const rebuilds: OrganizationRebuildJobPayload[] = [];
   const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
+    db: getHarness().db,
     jobProducer: {
       async enqueueOutboxEntries() {
         return { enqueued: 0 };
@@ -204,8 +194,8 @@ async function publishOrganizationChanges() {
       },
     },
   });
-  const changes = await harness.db
-    .select()
+  const changes = await getHarness()
+    .db.select()
     .from(organizationDocumentOutboxEntries)
     .where(eq(organizationDocumentOutboxEntries.status, "pending"));
   for (const change of changes) await processor.processOutbox({ outboxId: change.id });
@@ -214,7 +204,7 @@ async function publishOrganizationChanges() {
 
 async function searchOrganizations(codes: string[]) {
   const { items } = await createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
+    repository: createOrganizationDocumentQueryRepository(getHarness().db),
   }).search({
     filter: { field: "code", op: "in", value: codes },
     select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
@@ -561,7 +551,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   for (const status of [OrganizationStatus.Pause, OrganizationStatus.Disable]) {
     test(`non-enabled code ${status} stays occupied for create and rename`, async () => {
       const occupied = await seedOrganization("OCCUPIED");
-      await harness.db.update(organizations).set({ status }).where(eq(organizations.id, occupied.id));
+      await getHarness().db.update(organizations).set({ status }).where(eq(organizations.id, occupied.id));
       await seedOrganization();
       const { service } = createCommand();
       const before = await facts();
@@ -587,26 +577,30 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   test("children and cross-tree Open Responsibility retain their lifecycle blockers", async () => {
     const target = await seedOrganization();
     const child = await seedOrganization("CHILD");
-    await harness.db.update(organizations).set({ parentId: target.id }).where(eq(organizations.id, child.id));
-    await harness.db.insert(organizationClosures).values({ ancestorId: target.id, descendantId: child.id, depth: 1 });
+    await getHarness().db.update(organizations).set({ parentId: target.id }).where(eq(organizations.id, child.id));
+    await getHarness()
+      .db.insert(organizationClosures)
+      .values({ ancestorId: target.id, descendantId: child.id, depth: 1 });
     const { service } = createCommand();
     const childrenError = await failure(() => service.deleteOrganization("ORGANIZATION"));
     expect(childrenError).toBeInstanceOf(OrganizationHasChildrenError);
     const holder = await seedOrganization("HOLDER");
     await seedEmployment(holder.id);
-    const [employment] = await harness.db.select().from(employments);
+    const [employment] = await getHarness().db.select().from(employments);
     const openStatuses = [
       OrganizationResponsibilityAssignmentStatus.Enable,
       OrganizationResponsibilityAssignmentStatus.Pause,
     ];
     for (const status of openStatuses) {
-      await harness.db.insert(organizationResponsibilityAssignments).values({
-        employmentId: employment!.id,
-        targetOrganizationId: child.id,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-        status,
-        startTime: new Date("2026-08-01T00:00:00Z"),
-      });
+      await getHarness()
+        .db.insert(organizationResponsibilityAssignments)
+        .values({
+          employmentId: employment!.id,
+          targetOrganizationId: child.id,
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+          status,
+          startTime: new Date("2026-08-01T00:00:00Z"),
+        });
       const before = await facts();
       for (const command of [
         () => service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause),
@@ -617,7 +611,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       }
       const after = await facts();
       expect(after).toEqual(before);
-      await harness.db.delete(organizationResponsibilityAssignments);
+      await getHarness().db.delete(organizationResponsibilityAssignments);
     }
   });
 
@@ -659,7 +653,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         const deadline = Date.now() + 2000;
         let blocked = false;
         while (Date.now() < deadline && !blocked) {
-          const rows = await harness.sql<{ blocked: boolean }[]>`
+          const rows = await getHarness().sql<{ blocked: boolean }[]>`
             select exists (select 1 from pg_stat_activity
               where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
               and application_name = current_setting('application_name')
@@ -715,7 +709,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         const deadline = Date.now() + 2000;
         let blocked = false;
         while (Date.now() < deadline && !blocked) {
-          const rows = await harness.sql<{ blocked: boolean }[]>`
+          const rows = await getHarness().sql<{ blocked: boolean }[]>`
             select exists (
               select 1 from pg_stat_activity
               where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
@@ -1000,7 +994,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
     await seedOrganization();
     const raw = await failure(() =>
-      harness.db.insert(organizations).values({
+      getHarness().db.insert(organizations).values({
         orgCode: "ORGANIZATION",
         orgName: "Other",
         path: "",
@@ -1010,7 +1004,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     );
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: "organization_org_code_key" });
-    await harness.sql`create unique index organization_test_name_unique on organization (org_name)`;
+    await getHarness().sql`create unique index organization_test_name_unique on organization (org_name)`;
     try {
       const { service } = createCommand();
       const error = await failure(() =>
@@ -1033,7 +1027,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       expect(after.audits).toEqual([]);
       expect(after.dirty).toEqual([]);
     } finally {
-      await harness.sql`drop index organization_test_name_unique`;
+      await getHarness().sql`drop index organization_test_name_unique`;
     }
   });
 
@@ -1090,16 +1084,18 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 test("an ancestor Delegation does not block deleting an indirectly covered descendant", async () => {
   const root = await seedOrganization("ROOT");
   const child = await seedOrganization("CHILD");
-  await harness.db.update(organizations).set({ parentId: root.id }).where(eq(organizations.id, child.id));
-  await harness.db.insert(organizationClosures).values({ ancestorId: root.id, descendantId: child.id, depth: 1 });
-  await harness.db.insert(clientDelegations).values({
-    delegatorUserId: 900,
-    delegateeUserId: 901,
-    clientId: 900,
-    organizationScopeId: root.id,
-    startTime: new Date("2000-01-01"),
-    endTime: new Date("2100-01-01"),
-  });
+  await getHarness().db.update(organizations).set({ parentId: root.id }).where(eq(organizations.id, child.id));
+  await getHarness().db.insert(organizationClosures).values({ ancestorId: root.id, descendantId: child.id, depth: 1 });
+  await getHarness()
+    .db.insert(clientDelegations)
+    .values({
+      delegatorUserId: 900,
+      delegateeUserId: 901,
+      clientId: 900,
+      organizationScopeId: root.id,
+      startTime: new Date("2000-01-01"),
+      endTime: new Date("2100-01-01"),
+    });
   const result = await createCommand().service.deleteOrganization("CHILD");
   expect(result).toEqual({ changed: true, result: null });
 });

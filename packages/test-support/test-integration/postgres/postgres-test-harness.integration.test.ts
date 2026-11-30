@@ -62,6 +62,8 @@ test("reset discovers fixture tables, restarts identities on empty tables and pr
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
     const clone = await createPostgresTestHarness(options);
     registerCleanup(clone.close);
+    const [schema] = await clone.sql`SELECT current_schema() AS name`;
+    expect(schema?.name).toBe("public");
     await clone.sql`CREATE TABLE "new.events" (id int GENERATED ALWAYS AS IDENTITY, label text)`;
     await clone.sql`CREATE TABLE new_accounts (name text)`;
     await clone.sql`CREATE TABLE public.__drizzle_migrations (marker text)`;

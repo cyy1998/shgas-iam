@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
@@ -44,8 +44,7 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@iam/domain/organization";
 import {
@@ -68,20 +67,7 @@ import {
   expectCompletedUserDocumentSources,
 } from "../support/user-document-workflow";
 
-let harness: DrizzlePostgresTestHarness | undefined;
-
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-
-beforeEach(async () => {
-  await harness!.reset();
-});
-
-afterAll(async () => {
-  await harness?.close();
-  harness = undefined;
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 describe("Organization Responsibility Assignment PostgreSQL command", () => {
   test("commits Assignment, create audit, Profile Dirty, and then wakes the rebuild queue", async () => {
@@ -108,7 +94,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     );
     expect(result).toEqual({ changed: true, result: { id: 1 } });
 
-    expect(await harness!.db.select().from(organizationResponsibilityAssignments)).toEqual([
+    expect(await getHarness().db.select().from(organizationResponsibilityAssignments)).toEqual([
       expect.objectContaining({
         id: 1,
         employmentId: fixture.employmentId,
@@ -119,14 +105,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         endTime: null,
       }),
     ]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([
       expect.objectContaining({
         action: "admin.organization_responsibility_assignment.create",
         targetType: "organization_responsibility_assignment",
         targetId: 1,
       }),
     ]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([
       expect.objectContaining({
         userId: fixture.userId,
         reasonCodes: [UserDocumentRebuildReason.OrganizationResponsibilityAssignmentUpdated],
@@ -135,7 +121,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(enqueueRebuildJobs).toHaveBeenCalledWith([expect.objectContaining({ userId: fixture.userId })]);
 
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     const page = await service.listAssignments({
       orgCode: "TARGET",
@@ -228,9 +214,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       expect(failure).toBeInstanceOf(OrganizationResponsibilityAssignmentNotFoundError);
     }
 
-    const assignmentRows = await harness!.db.select().from(organizationResponsibilityAssignments);
-    const auditRows = await harness!.db.select().from(auditLogs);
-    const dirtyRows = await harness!.db.select().from(userDocumentRebuildStates);
+    const assignmentRows = await getHarness().db.select().from(organizationResponsibilityAssignments);
+    const auditRows = await getHarness().db.select().from(auditLogs);
+    const dirtyRows = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(assignmentRows).toHaveLength(2);
     expect(assignmentRows.map((row) => row.typeCode).sort()).toEqual([
       OrganizationResponsibilityTypeCode.Head,
@@ -254,9 +240,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    const beforeAssignments = await harness!.db.select().from(organizationResponsibilityAssignments);
-    const beforeAudits = await harness!.db.select().from(auditLogs);
-    const beforeDirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const beforeAssignments = await getHarness().db.select().from(organizationResponsibilityAssignments);
+    const beforeAudits = await getHarness().db.select().from(auditLogs);
+    const beforeDirty = await getHarness().db.select().from(userDocumentRebuildStates);
     const policy = createAdminAuthorizationPolicy({
       logger: { warn: mock() },
       hrAdministrationScopeResolver: {
@@ -292,15 +278,15 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(JSON.stringify(createFailure)).not.toContain(String(hidden.result.id));
     expect(JSON.stringify(createFailure)).not.toContain(String(outside.employmentId));
 
-    const afterAssignments = await harness!.db.select().from(organizationResponsibilityAssignments);
-    const afterAudits = await harness!.db.select().from(auditLogs);
-    const afterDirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const afterAssignments = await getHarness().db.select().from(organizationResponsibilityAssignments);
+    const afterAudits = await getHarness().db.select().from(auditLogs);
+    const afterDirty = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(afterAssignments).toEqual(beforeAssignments);
     expect(afterAudits).toEqual(beforeAudits);
     expect(afterDirty).toEqual(beforeDirty);
 
     const unitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const repositories = createAdminApiRepositories(harness!.db);
+    const repositories = createAdminApiRepositories(getHarness().db);
     const organizationService = createOrganizationService({
       organizationRepository: repositories.organization,
       customAttributeDefinitions: repositories.customAttribute,
@@ -364,9 +350,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       }),
     );
     expect(caught).toBe(sentinel);
-    expect(await harness!.db.select().from(organizationResponsibilityAssignments)).toEqual([]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(await getHarness().db.select().from(organizationResponsibilityAssignments)).toEqual([]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
@@ -386,9 +372,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
 
     expect(result.result.id).toBeGreaterThan(0);
-    expect(await harness!.db.select().from(organizationResponsibilityAssignments)).toHaveLength(1);
-    expect(await harness!.db.select().from(auditLogs)).toHaveLength(1);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toHaveLength(1);
+    expect(await getHarness().db.select().from(organizationResponsibilityAssignments)).toHaveLength(1);
+    expect(await getHarness().db.select().from(auditLogs)).toHaveLength(1);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         afterCommit: "user_document.outbox.wake_up",
@@ -426,8 +412,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
 
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           status: organizationResponsibilityAssignments.status,
           startTime: organizationResponsibilityAssignments.startTime,
           endTime: organizationResponsibilityAssignments.endTime,
@@ -440,7 +426,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         endTime: fixture.now,
       },
     ]);
-    expect((await harness!.db.select({ action: auditLogs.action }).from(auditLogs)).map((row) => row.action)).toEqual([
+    expect(
+      (await getHarness().db.select({ action: auditLogs.action }).from(auditLogs)).map((row) => row.action),
+    ).toEqual([
       "admin.organization_responsibility_assignment.create",
       "admin.organization_responsibility_assignment.pause",
       "admin.organization_responsibility_assignment.pause",
@@ -448,24 +436,24 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       "admin.organization_responsibility_assignment.end",
       "admin.organization_responsibility_assignment.end",
     ]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toHaveLength(1);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toHaveLength(1);
     expect(enqueueRebuildJobs).toHaveBeenCalledTimes(3);
-    const dirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const dirty = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(dirty[0]!.version).toBe("4");
-    const audits = await harness!.db.select().from(auditLogs);
+    const audits = await getHarness().db.select().from(auditLogs);
     expect(audits).toMatchObject([true, true, false, true, true, false].map((changed) => ({ details: { changed } })));
     for (const command of ["pause", "resume"] as const) {
       const error = await captureFailure(() => lifecycle.execute({ id: created.result.id, command }));
       expect(error).toMatchObject({ httpStatus: 409 });
     }
-    const afterInvalidAudits = await harness!.db.select().from(auditLogs);
+    const afterInvalidAudits = await getHarness().db.select().from(auditLogs);
     expect(afterInvalidAudits).toEqual(audits);
     const later = createLifecycleUseCase(new Date(fixture.now.getTime() + 60_000), enqueueRebuildJobs);
     const retry = await later.execute({ id: created.result.id, command: "end" });
     expect(retry).toEqual({ changed: false, result: null });
-    const ended = await harness!.db.select().from(organizationResponsibilityAssignments);
+    const ended = await getHarness().db.select().from(organizationResponsibilityAssignments);
     expect(ended[0]!.endTime).toEqual(fixture.now);
-    const afterDirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const afterDirty = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(afterDirty).toEqual(dirty);
   });
 
@@ -480,8 +468,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     const lifecycle = createRawLifecycleUseCase(fixture.now, enqueueRebuildJobs);
     const crossRootAuthorization = await createHrOrganizationResponsibilityAuthorization(
@@ -498,16 +486,16 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
 
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Disable }]);
-    expect(await harness!.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
+    expect(await getHarness().db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
       { action: "admin.organization_responsibility_assignment.pause" },
       { action: "admin.organization_responsibility_assignment.resume" },
       { action: "admin.organization_responsibility_assignment.end" },
     ]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toHaveLength(1);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toHaveLength(1);
     expect(enqueueRebuildJobs).toHaveBeenCalledTimes(3);
 
     for (const organizationIds of [[fixture.holderOrganizationId], [fixture.targetOrganizationId], []]) {
@@ -524,8 +512,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       .execute({ id: created.result.id + 10_000, command: "pause" }, { authorization: crossRootAuthorization })
       .catch((error) => error);
     expect(guessedIdFailure).toBeInstanceOf(OrganizationResponsibilityAssignmentNotFoundError);
-    expect(await harness!.db.select({ action: auditLogs.action }).from(auditLogs)).toHaveLength(3);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toHaveLength(1);
+    expect(await getHarness().db.select({ action: auditLogs.action }).from(auditLogs)).toHaveLength(3);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toHaveLength(1);
     expect(enqueueRebuildJobs).toHaveBeenCalledTimes(3);
   });
 
@@ -540,8 +528,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     const lifecycle = createLifecycleUseCase(fixture.now, enqueueRebuildJobs);
 
@@ -553,15 +541,15 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(results.map((result) => result.result)).toEqual([null, null]);
 
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Pause }]);
-    expect(await harness!.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
+    expect(await getHarness().db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
       { action: "admin.organization_responsibility_assignment.pause" },
       { action: "admin.organization_responsibility_assignment.pause" },
     ]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toHaveLength(1);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toHaveLength(1);
     expect(enqueueRebuildJobs).toHaveBeenCalled();
   });
 
@@ -571,22 +559,24 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       enqueued: 1,
       jobIds: ["job-1"],
     }));
-    await harness!.db.insert(organizationResponsibilityAssignments).values([
-      {
-        employmentId: fixture.employmentId,
-        targetOrganizationId: fixture.targetOrganizationId,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-        status: OrganizationResponsibilityAssignmentStatus.Enable,
-        startTime: fixture.now,
-      },
-      {
-        employmentId: fixture.employmentId,
-        targetOrganizationId: fixture.targetOrganizationId,
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
-        status: OrganizationResponsibilityAssignmentStatus.Enable,
-        startTime: fixture.now,
-      },
-    ]);
+    await getHarness()
+      .db.insert(organizationResponsibilityAssignments)
+      .values([
+        {
+          employmentId: fixture.employmentId,
+          targetOrganizationId: fixture.targetOrganizationId,
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+          status: OrganizationResponsibilityAssignmentStatus.Enable,
+          startTime: fixture.now,
+        },
+        {
+          employmentId: fixture.employmentId,
+          targetOrganizationId: fixture.targetOrganizationId,
+          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          status: OrganizationResponsibilityAssignmentStatus.Enable,
+          startTime: fixture.now,
+        },
+      ]);
     // postgres.js releases an awaited bare seed query on the next event-loop turn.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -605,20 +595,22 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(paused).toEqual({ changed: true, result: null });
 
     expect(
-      await harness!.db
-        .select({ status: employments.status })
+      await getHarness()
+        .db.select({ status: employments.status })
         .from(employments)
         .where(eq(employments.id, fixture.employmentId)),
     ).toEqual([{ status: EmploymentStatus.Pause }]);
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments),
     ).toEqual([
       { status: OrganizationResponsibilityAssignmentStatus.Pause },
       { status: OrganizationResponsibilityAssignmentStatus.Pause },
     ]);
-    expect(await harness!.db.select({ action: auditLogs.action, details: auditLogs.details }).from(auditLogs)).toEqual([
+    expect(
+      await getHarness().db.select({ action: auditLogs.action, details: auditLogs.details }).from(auditLogs),
+    ).toEqual([
       expect.objectContaining({
         action: "admin.organization_responsibility_assignment.pause",
         details: expect.objectContaining({
@@ -641,7 +633,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       }),
       expect.objectContaining({ action: "admin.employment.pause" }),
     ]);
-    await expectCompletedUserDocumentSources(harness!.db, fixture.userId, [
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.userId, [
       "employment",
       "organization-responsibility-assignment",
     ]);
@@ -659,8 +651,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
     const expected = new Error("parent audit unavailable");
@@ -691,19 +683,19 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
     expect(caught).toBe(expected);
     expect(
-      await harness!.db
-        .select({ status: employments.status })
+      await getHarness()
+        .db.select({ status: employments.status })
         .from(employments)
         .where(eq(employments.id, fixture.employmentId)),
     ).toEqual([{ status: EmploymentStatus.Enable }]);
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments)
         .where(eq(organizationResponsibilityAssignments.id, created.result.id)),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Enable }]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
@@ -718,8 +710,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -768,8 +760,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
 
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           endTime: organizationResponsibilityAssignments.endTime,
           status: organizationResponsibilityAssignments.status,
         })
@@ -781,7 +773,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         status: OrganizationResponsibilityAssignmentStatus.Disable,
       },
     ]);
-    expect(await harness!.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
+    expect(await getHarness().db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([
       { action: "admin.organization_responsibility_assignment.end" },
       { action: "admin.employment.pause" },
     ]);
@@ -798,8 +790,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -814,14 +806,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }).execute({ employmentId: fixture.employmentId });
 
     expect(
-      await harness!.db
-        .select({ endTime: employments.endTime, status: employments.status })
+      await getHarness()
+        .db.select({ endTime: employments.endTime, status: employments.status })
         .from(employments)
         .where(eq(employments.id, fixture.employmentId)),
     ).toEqual([{ endTime: "2026-08-20", status: EmploymentStatus.Disable }]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           endTime: organizationResponsibilityAssignments.endTime,
           status: organizationResponsibilityAssignments.status,
         })
@@ -833,7 +825,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         status: OrganizationResponsibilityAssignmentStatus.Disable,
       },
     ]);
-    expect(await harness!.db.select({ action: auditLogs.action, details: auditLogs.details }).from(auditLogs)).toEqual([
+    expect(
+      await getHarness().db.select({ action: auditLogs.action, details: auditLogs.details }).from(auditLogs),
+    ).toEqual([
       expect.objectContaining({
         action: "admin.organization_responsibility_assignment.end",
         details: expect.objectContaining({
@@ -846,7 +840,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       }),
       expect.objectContaining({ action: "admin.employment.end" }),
     ]);
-    await expectCompletedUserDocumentSources(harness!.db, fixture.userId, [
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.userId, [
       "employment",
       "organization-responsibility-assignment",
     ]);
@@ -864,8 +858,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Supervising,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -888,20 +882,20 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
 
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments)
         .where(eq(organizationResponsibilityAssignments.id, created.result.id)),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Disable }]);
     expect(
-      await harness!.db
-        .select({ id: organizationResponsibilityAssignments.id })
+      await getHarness()
+        .db.select({ id: organizationResponsibilityAssignments.id })
         .from(organizationResponsibilityAssignments)
         .where(eq(organizationResponsibilityAssignments.employmentId, result.result.id)),
     ).toEqual([]);
     expect(
-      await harness!.db
-        .select({ details: auditLogs.details })
+      await getHarness()
+        .db.select({ details: auditLogs.details })
         .from(auditLogs)
         .where(eq(auditLogs.action, "admin.organization_responsibility_assignment.end")),
     ).toEqual([
@@ -920,16 +914,16 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
   test("rejects scoped HR resignation when production readers find any out-of-scope Open Employment", async () => {
     const fixture = await seedScenario();
-    const [outsidePosition] = await harness!.db
-      .insert(positions)
+    const [outsidePosition] = await getHarness()
+      .db.insert(positions)
       .values({
         posCode: "OUTSIDE",
         posName: "Outside Position",
         status: PositionStatus.Enable,
       })
       .returning({ id: positions.id });
-    const [outsideEmployment] = await harness!.db
-      .insert(employments)
+    const [outsideEmployment] = await getHarness()
+      .db.insert(employments)
       .values({
         userId: fixture.userId,
         orgId: fixture.targetOrganizationId,
@@ -942,7 +936,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       enqueued: 1,
       jobIds: ["job-1"],
     }));
-    const userRepository = createAdminApiRepositories(harness!.db).user;
+    const userRepository = createAdminApiRepositories(getHarness().db).user;
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("mixed-scope resignation fixture user is missing");
     const revokeUserSessions = mock(async () => undefined);
@@ -970,8 +964,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
     expect(caught).toMatchObject({ httpStatus: 403 });
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           endTime: employments.endTime,
           id: employments.id,
           status: employments.status,
@@ -991,41 +985,41 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         status: EmploymentStatus.Enable,
       },
     ]);
-    expect(await harness!.db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId))).toEqual([
-      { status: UserStatus.Enable },
-    ]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
-    expect(await harness!.db.select().from(subjectAccessTransitions)).toEqual([]);
+    expect(
+      await getHarness().db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId)),
+    ).toEqual([{ status: UserStatus.Enable }]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(await getHarness().db.select().from(subjectAccessTransitions)).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("rejects every zero-Open non-retry User through production readers without writes", async () => {
     const fixture = await seedScenario();
-    await harness!.db
-      .update(employments)
+    await getHarness()
+      .db.update(employments)
       .set({
         endTime: "2026-08-20",
         status: EmploymentStatus.Disable,
       })
       .where(eq(employments.id, fixture.employmentId));
-    await harness!.db
-      .update(employments)
+    await getHarness()
+      .db.update(employments)
       .set({
         endTime: "2026-08-20",
         orgId: fixture.targetOrganizationId,
         status: EmploymentStatus.Disable,
       })
       .where(eq(employments.id, fixture.secondEmploymentId));
-    await harness!.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.secondUserId));
+    await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.secondUserId));
 
     const enqueueRebuildJobs = mock(async () => ({
       enqueued: 1,
       jobIds: ["job-1"],
     }));
     const revokeUserSessions = mock(async () => undefined);
-    const userRepository = createAdminApiRepositories(harness!.db).user;
+    const userRepository = createAdminApiRepositories(getHarness().db).user;
     const holder = await userRepository.getUserByUsernameForAdmin("holder");
     const secondHolder = await userRepository.getUserByUsernameForAdmin("second-holder");
     if (holder === null || secondHolder === null) throw new Error("zero-Open resignation fixture user is missing");
@@ -1049,7 +1043,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const enableFailure = await captureFailure(() =>
       createResign(holder.subjectIdentifier).execute({ username: "holder" }, { authorization }),
     );
-    await harness!.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, fixture.userId));
+    await getHarness().db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, fixture.userId));
     const pauseFailure = await captureFailure(() =>
       createResign(holder.subjectIdentifier).execute({ username: "holder" }, { authorization }),
     );
@@ -1060,29 +1054,29 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(enableFailure).toMatchObject({ httpStatus: 403 });
     expect(pauseFailure).toMatchObject({ httpStatus: 403 });
     expect(disableWithoutInScopeHistoryFailure).toMatchObject({ httpStatus: 403 });
-    expect(await harness!.db.select({ id: users.id, status: users.status }).from(users).orderBy(users.id)).toEqual([
+    expect(await getHarness().db.select({ id: users.id, status: users.status }).from(users).orderBy(users.id)).toEqual([
       { id: fixture.userId, status: UserStatus.Pause },
       { id: fixture.secondUserId, status: UserStatus.Disable },
     ]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
-    expect(await harness!.db.select().from(subjectAccessTransitions)).toEqual([]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(await getHarness().db.select().from(subjectAccessTransitions)).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("atomically commits scoped HR resignation through production Subject Access and accepts only its completed retry", async () => {
     const fixture = await seedScenario();
-    const [secondResignationPosition] = await harness!.db
-      .insert(positions)
+    const [secondResignationPosition] = await getHarness()
+      .db.insert(positions)
       .values({
         posCode: "RESIGN_SECOND",
         posName: "Second Resignation Position",
         status: PositionStatus.Enable,
       })
       .returning({ id: positions.id });
-    const [secondResignationEmployment] = await harness!.db
-      .insert(employments)
+    const [secondResignationEmployment] = await getHarness()
+      .db.insert(employments)
       .values({
         userId: fixture.userId,
         orgId: fixture.holderRootOrganizationId,
@@ -1111,12 +1105,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Supervising,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const userRepository = createAdminApiRepositories(harness!.db).user;
+    const userRepository = createAdminApiRepositories(getHarness().db).user;
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("resignation fixture user is missing");
     const authorization = await createHolderRootUserAuthorization(fixture);
@@ -1125,13 +1119,13 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       userStatus: UserStatus;
     }> = [];
     const revokeUserSessions = mock(async () => {
-      const employmentRows = await harness!.db
-        .select({ status: employments.status })
+      const employmentRows = await getHarness()
+        .db.select({ status: employments.status })
         .from(employments)
         .where(eq(employments.userId, fixture.userId))
         .orderBy(employments.id);
-      const [userRow] = await harness!.db
-        .select({ status: users.status })
+      const [userRow] = await getHarness()
+        .db.select({ status: users.status })
         .from(users)
         .where(eq(users.id, fixture.userId));
       committedSnapshots.push({
@@ -1159,20 +1153,20 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(firstResult).toEqual({ changed: true, result: null });
 
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments),
     ).toEqual([
       { status: OrganizationResponsibilityAssignmentStatus.Disable },
       { status: OrganizationResponsibilityAssignmentStatus.Disable },
       { status: OrganizationResponsibilityAssignmentStatus.Disable },
     ]);
-    expect(await harness!.db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId))).toEqual([
-      { status: UserStatus.Disable },
-    ]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness().db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId)),
+    ).toEqual([{ status: UserStatus.Disable }]);
+    expect(
+      await getHarness()
+        .db.select({
           endTime: employments.endTime,
           isPrimary: employments.isPrimary,
           status: employments.status,
@@ -1193,8 +1187,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       },
     ]);
     expect(
-      await harness!.db
-        .select({ details: auditLogs.details })
+      await getHarness()
+        .db.select({ details: auditLogs.details })
         .from(auditLogs)
         .where(eq(auditLogs.action, "admin.organization_responsibility_assignment.end")),
     ).toEqual([
@@ -1214,14 +1208,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         }),
       }),
     ]);
-    await expectCompletedUserDocumentSources(harness!.db, fixture.userId, [
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.userId, [
       "user",
       "employment",
       "organization-responsibility-assignment",
     ]);
     expect(
-      await harness!.db
-        .select({ action: auditLogs.action })
+      await getHarness()
+        .db.select({ action: auditLogs.action })
         .from(auditLogs)
         .where(eq(auditLogs.action, "admin.employment.resign_user")),
     ).toEqual([{ action: "admin.employment.resign_user" }]);
@@ -1233,26 +1227,26 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       },
     ]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           status: subjectAccessTransitions.status,
           targetState: subjectAccessTransitions.targetState,
         })
         .from(subjectAccessTransitions),
     ).toEqual([{ status: "committed", targetState: "disabled" }]);
 
-    const auditRowsBeforeRetry = await harness!.db.select().from(auditLogs);
-    const dirtyRowsBeforeRetry = await harness!.db.select().from(userDocumentRebuildStates);
+    const auditRowsBeforeRetry = await getHarness().db.select().from(auditLogs);
+    const dirtyRowsBeforeRetry = await getHarness().db.select().from(userDocumentRebuildStates);
     const retryResult = await resign.execute({ username: "holder" }, { authorization });
 
     expect(retryResult).toEqual({ changed: false, result: null });
-    const auditRowsAfterRetry = await harness!.db.select().from(auditLogs);
+    const auditRowsAfterRetry = await getHarness().db.select().from(auditLogs);
     expect(auditRowsAfterRetry).toHaveLength(auditRowsBeforeRetry.length + 1);
     expect(auditRowsAfterRetry.at(-1)).toMatchObject({
       action: "admin.employment.resign_user",
       details: { changed: false },
     });
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual(dirtyRowsBeforeRetry);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual(dirtyRowsBeforeRetry);
     expect(enqueueRebuildJobs).toHaveBeenCalled();
     expect(revokeUserSessions).toHaveBeenCalledTimes(2);
     expect(committedSnapshots).toEqual([
@@ -1266,8 +1260,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       },
     ]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           status: subjectAccessTransitions.status,
           targetState: subjectAccessTransitions.targetState,
         })
@@ -1289,12 +1283,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const userRepository = createAdminApiRepositories(harness!.db).user;
+    const userRepository = createAdminApiRepositories(getHarness().db).user;
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("resignation rollback fixture user is missing");
     const authorization = await createHolderRootUserAuthorization(fixture);
@@ -1329,8 +1323,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
     expect(caught).toBe(expected);
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           endTime: employments.endTime,
           status: employments.status,
         })
@@ -1338,8 +1332,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         .where(eq(employments.id, fixture.employmentId)),
     ).toEqual([{ endTime: null, status: EmploymentStatus.Enable }]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness()
+        .db.select({
           endTime: organizationResponsibilityAssignments.endTime,
           status: organizationResponsibilityAssignments.status,
         })
@@ -1351,14 +1345,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         status: OrganizationResponsibilityAssignmentStatus.Enable,
       },
     ]);
-    expect(await harness!.db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId))).toEqual([
-      { status: UserStatus.Enable },
-    ]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
     expect(
-      await harness!.db
-        .select({
+      await getHarness().db.select({ status: users.status }).from(users).where(eq(users.id, fixture.userId)),
+    ).toEqual([{ status: UserStatus.Enable }]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(
+      await getHarness()
+        .db.select({
           status: subjectAccessTransitions.status,
           targetState: subjectAccessTransitions.targetState,
         })
@@ -1370,13 +1364,13 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
   test("guards an Organization by all descendant Open targets while ignoring enabled descendants and Ended history", async () => {
     const fixture = await seedScenario();
-    const repository = createAdminApiRepositories(harness!.db).organizationResponsibility;
+    const repository = createAdminApiRepositories(getHarness().db).organizationResponsibility;
 
     expect(await repository.hasOpenAssignmentTargetingOrganizationSubtree(fixture.holderRootOrganizationId)).toBe(
       false,
     );
-    const [created] = await harness!.db
-      .insert(organizationResponsibilityAssignments)
+    const [created] = await getHarness()
+      .db.insert(organizationResponsibilityAssignments)
       .values({
         employmentId: fixture.employmentId,
         targetOrganizationId: fixture.holderOrganizationId,
@@ -1386,8 +1380,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       })
       .returning({ id: organizationResponsibilityAssignments.id });
     expect(await repository.hasOpenAssignmentTargetingOrganizationSubtree(fixture.holderRootOrganizationId)).toBe(true);
-    await harness!.db
-      .update(organizationResponsibilityAssignments)
+    await getHarness()
+      .db.update(organizationResponsibilityAssignments)
       .set({
         endTime: fixture.now,
         status: OrganizationResponsibilityAssignmentStatus.Disable,
@@ -1408,8 +1402,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
     const lifecycle = createLifecycleUseCase(fixture.now, producer);
     await lifecycle.execute({ id: created.result.id, command: "pause" });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     producer.mockClear();
     const entered = deferred<void>();
     const release = deferred<void>();
@@ -1435,7 +1429,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       await waitForGateOrOperationFailure(entered.promise, resume, "Resume did not reach its audit gate");
       pause = lifecycle.execute({ id: created.result.id, command: "pause" });
       await waitForBlockedPostgresQuery("organization_responsibility_assignment");
-      await harness!.sql.begin(async (tx) => {
+      await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${fixture.employmentId} for update nowait`;
         await tx`select id from organization where id in (${fixture.holderOrganizationId}, ${fixture.targetOrganizationId}) for update nowait`;
         await tx`select id from "user" where id = ${fixture.userId} for update nowait`;
@@ -1446,14 +1440,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
     expect(await resume).toEqual({ changed: true, result: null });
     expect(await pause).toEqual({ changed: true, result: null });
-    const rows = await harness!.db.select().from(organizationResponsibilityAssignments);
+    const rows = await getHarness().db.select().from(organizationResponsibilityAssignments);
     expect(rows[0]!.status).toBe(OrganizationResponsibilityAssignmentStatus.Pause);
-    const audits = await harness!.db.select().from(auditLogs);
+    const audits = await getHarness().db.select().from(auditLogs);
     expect(audits.map((row) => row.action)).toEqual([
       "admin.organization_responsibility_assignment.resume",
       "admin.organization_responsibility_assignment.pause",
     ]);
-    const dirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const dirty = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(dirty[0]!.version).toBe("2");
     expect(producer).toHaveBeenCalledTimes(2);
   });
@@ -1513,20 +1507,20 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     }
 
     expect(
-      await harness!.db
-        .select({ status: employments.status })
+      await getHarness()
+        .db.select({ status: employments.status })
         .from(employments)
         .where(eq(employments.id, fixture.employmentId)),
     ).toEqual([{ status: EmploymentStatus.Pause }]);
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments)
         .where(eq(organizationResponsibilityAssignments.id, created.result.id)),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Enable }]);
 
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     await expectAssignmentReadsToFailClosed(service, created.result.id, "parent lifecycle is invalid");
   });
@@ -1540,12 +1534,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const parentReachedMutation = deferred<void>();
     const releaseParent = deferred<void>();
     const parentUnitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const organizationRepository = createAdminApiRepositories(harness!.db).organization;
+    const organizationRepository = createAdminApiRepositories(getHarness().db).organization;
     let guardCalls = 0;
     const organizationService = createOrganizationService({
       organizationRepository,
-      customAttributeDefinitions: createAdminApiRepositories(harness!.db).customAttribute,
-      responsibilityReader: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
+      responsibilityReader: createAdminApiRepositories(getHarness().db).organizationResponsibility,
       uow: mapUnitOfWork(parentUnitOfWork, (tx) => ({
         auditService: tx.auditService,
         responsibilityParentLifecycle: {
@@ -1566,7 +1560,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
 
     const inventory = async () => {
-      const [row] = await harness!.sql`SELECT
+      const [row] = await getHarness().sql`SELECT
         (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM organization t) AS organizations,
         (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM audit_log t) AS audits,
         (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM user_document_outbox t) AS user_outbox,
@@ -1607,13 +1601,13 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(afterParent).toEqual(committedBeforeParent!);
     expect(createdId).toBeNumber();
     expect(
-      await harness!.db
-        .select({ status: organizations.status })
+      await getHarness()
+        .db.select({ status: organizations.status })
         .from(organizations)
         .where(eq(organizations.id, fixture.targetOrganizationId)),
     ).toEqual([{ status: OrganizationStatus.Enable }]);
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     const detail = await service.detailAssignment({ id: createdId! });
     expect(detail.id).toBe(createdId!);
@@ -1628,12 +1622,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const parentReachedMutation = deferred<void>();
     const releaseParent = deferred<void>();
     const parentUnitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const organizationRepository = createAdminApiRepositories(harness!.db).organization;
+    const organizationRepository = createAdminApiRepositories(getHarness().db).organization;
     let guardCalls = 0;
     const organizationService = createOrganizationService({
       organizationRepository,
-      customAttributeDefinitions: createAdminApiRepositories(harness!.db).customAttribute,
-      responsibilityReader: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
+      responsibilityReader: createAdminApiRepositories(getHarness().db).organizationResponsibility,
       uow: mapUnitOfWork(parentUnitOfWork, (tx) => ({
         auditService: tx.auditService,
         responsibilityParentLifecycle: {
@@ -1678,14 +1672,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
     expect(createdId).toBeNumber();
     expect(
-      await harness!.db
-        .select({ status: organizations.status })
+      await getHarness()
+        .db.select({ status: organizations.status })
         .from(organizations)
         .where(eq(organizations.id, fixture.targetOrganizationId)),
     ).toEqual([{ status: OrganizationStatus.Pause }]);
 
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     await expectAssignmentReadsToFailClosed(service, createdId!, "parent lifecycle is invalid");
   });
@@ -1702,8 +1696,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(auditLogs);
-    await harness!.db.delete(userDocumentRebuildStates);
+    await getHarness().db.delete(auditLogs);
+    await getHarness().db.delete(userDocumentRebuildStates);
     enqueueRebuildJobs.mockClear();
     const auditFailure = new Error("audit unavailable");
     const unitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
@@ -1739,12 +1733,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(caught).toBe(auditFailure);
 
     expect(
-      await harness!.db
-        .select({ status: organizationResponsibilityAssignments.status })
+      await getHarness()
+        .db.select({ status: organizationResponsibilityAssignments.status })
         .from(organizationResponsibilityAssignments),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Enable }]);
-    expect(await harness!.db.select().from(auditLogs)).toEqual([]);
-    expect(await harness!.db.select().from(userDocumentRebuildStates)).toEqual([]);
+    expect(await getHarness().db.select().from(auditLogs)).toEqual([]);
+    expect(await getHarness().db.select().from(userDocumentRebuildStates)).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
@@ -1756,9 +1750,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    const beforeAssignments = await harness!.db.select().from(organizationResponsibilityAssignments);
-    const beforeAudits = await harness!.db.select().from(auditLogs);
-    const beforeDirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const beforeAssignments = await getHarness().db.select().from(organizationResponsibilityAssignments);
+    const beforeAudits = await getHarness().db.select().from(auditLogs);
+    const beforeDirty = await getHarness().db.select().from(userDocumentRebuildStates);
     producer.mockClear();
     const sentinel = new Error("fail after real dirty write");
     const command = withTestFullOrganizationResponsibilityAuthorization(
@@ -1778,9 +1772,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     );
     const failure = await captureFailure(() => command.execute({ id: created.result.id, command: "end" }));
     expect(failure).toBe(sentinel);
-    const assignments = await harness!.db.select().from(organizationResponsibilityAssignments);
-    const audits = await harness!.db.select().from(auditLogs);
-    const dirty = await harness!.db.select().from(userDocumentRebuildStates);
+    const assignments = await getHarness().db.select().from(organizationResponsibilityAssignments);
+    const audits = await getHarness().db.select().from(auditLogs);
+    const dirty = await getHarness().db.select().from(userDocumentRebuildStates);
     expect(assignments).toEqual(beforeAssignments);
     expect(audits).toEqual(beforeAudits);
     expect(dirty).toEqual(beforeDirty);
@@ -1799,7 +1793,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       });
     }
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     const firstPage = await service.listAssignments({
@@ -1820,16 +1814,16 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
   test("filters holders by name or account before counting, paging and applying HR scope", async () => {
     const fixture = await seedScenario();
-    await harness!.db
-      .update(users)
+    await getHarness()
+      .db.update(users)
       .set({ name: "王小明", username: "account_A%7" })
       .where(eq(users.id, fixture.userId));
-    await harness!.db
-      .update(users)
+    await getHarness()
+      .db.update(users)
       .set({ name: "李小红", username: "account-B" })
       .where(eq(users.id, fixture.secondUserId));
-    const [head, secondHolder, ended, outsideTarget] = await harness!.db
-      .insert(organizationResponsibilityAssignments)
+    const [head, secondHolder, ended, outsideTarget] = await getHarness()
+      .db.insert(organizationResponsibilityAssignments)
       .values([
         {
           employmentId: fixture.employmentId,
@@ -1863,7 +1857,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       ])
       .returning({ id: organizationResponsibilityAssignments.id });
     const service = createOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     const scope = await createHrOrganizationResponsibilityAuthorization([
       fixture.holderOrganizationId,
@@ -1922,8 +1916,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
   test("searches globally by target, Employment, Type, lifecycle, and cursor", async () => {
     const fixture = await seedScenario();
-    const [head, paused, ended] = await harness!.db
-      .insert(organizationResponsibilityAssignments)
+    const [head, paused, ended] = await getHarness()
+      .db.insert(organizationResponsibilityAssignments)
       .values([
         {
           employmentId: fixture.employmentId,
@@ -1950,7 +1944,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       ])
       .returning({ id: organizationResponsibilityAssignments.id });
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     const globalDetail = await service.detailAssignment({ id: ended!.id });
@@ -2005,24 +1999,24 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
   test("filters scoped HR reads by both endpoints before pagination and current-scope detail", async () => {
     const fixture = await seedScenario();
-    const [outsideHolder] = await harness!.db
-      .insert(users)
+    const [outsideHolder] = await getHarness()
+      .db.insert(users)
       .values({
         username: "outside-holder",
         name: "Outside Holder",
         userType: UserType.Formal,
       })
       .returning();
-    const [outsidePosition] = await harness!.db
-      .insert(positions)
+    const [outsidePosition] = await getHarness()
+      .db.insert(positions)
       .values({
         posCode: "OUTSIDE",
         posName: "Outside Position",
         status: PositionStatus.Enable,
       })
       .returning();
-    const [outsideEmployment] = await harness!.db
-      .insert(employments)
+    const [outsideEmployment] = await getHarness()
+      .db.insert(employments)
       .values({
         userId: outsideHolder!.id,
         orgId: fixture.holderRootOrganizationId,
@@ -2031,8 +2025,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         startTime: "2026-08-20",
       })
       .returning();
-    const [visibleCrossRoot, holderOnly, targetOnly, visibleHead, outside, ended] = await harness!.db
-      .insert(organizationResponsibilityAssignments)
+    const [visibleCrossRoot, holderOnly, targetOnly, visibleHead, outside, ended] = await getHarness()
+      .db.insert(organizationResponsibilityAssignments)
       .values([
         {
           employmentId: fixture.employmentId,
@@ -2080,7 +2074,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       ])
       .returning({ id: organizationResponsibilityAssignments.id });
     const service = createOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     const authorization = await createHrOrganizationResponsibilityAuthorization([
       fixture.holderOrganizationId,
@@ -2203,8 +2197,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const visibleDetail = await service.detailAssignment({ id: ended!.id }, authorization);
     expect(visibleDetail.id).toBe(ended!.id);
 
-    const [orphanTarget] = await harness!.db
-      .insert(organizations)
+    const [orphanTarget] = await getHarness()
+      .db.insert(organizations)
       .values({
         orgCode: "ORPHAN_TARGET",
         orgName: "Orphan Target",
@@ -2214,23 +2208,23 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         status: OrganizationStatus.Enable,
       })
       .returning();
-    await harness!.db
-      .update(organizations)
+    await getHarness()
+      .db.update(organizations)
       .set({ path: `/${orphanTarget!.id}` })
       .where(eq(organizations.id, orphanTarget!.id));
-    await harness!.db.insert(organizationClosures).values({
+    await getHarness().db.insert(organizationClosures).values({
       ancestorId: orphanTarget!.id,
       descendantId: orphanTarget!.id,
       depth: 0,
     });
-    await harness!.db.insert(organizationResponsibilityAssignments).values({
+    await getHarness().db.insert(organizationResponsibilityAssignments).values({
       employmentId: outsideEmployment!.id,
       targetOrganizationId: orphanTarget!.id,
       typeCode: OrganizationResponsibilityTypeCode.Supervising,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime: fixture.now,
     });
-    await harness!.db.delete(organizations).where(eq(organizations.id, orphanTarget!.id));
+    await getHarness().db.delete(organizations).where(eq(organizations.id, orphanTarget!.id));
     const visibleTargetDespiteHiddenOrphan = await service.listAssignments(
       {
         orgCode: "TARGET",
@@ -2282,7 +2276,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
     const endedAt = new Date(fixture.now.getTime() + 1_000);
     await createLifecycleUseCase(endedAt, producer).execute({ id: created.result.id, command: "end" });
-    const repositories = createAdminApiRepositories(harness!.db);
+    const repositories = createAdminApiRepositories(getHarness().db);
     const organizationService = createHistoryParentCommands(fixture, endedAt, producer).organization;
     await organizationService.updateOrganization("TARGET", { orgName: "Renamed Target" });
     const deleted = await organizationService.deleteOrganization("TARGET");
@@ -2333,7 +2327,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
             : await commands.organization.deleteOrganization("HOLDER");
       expect(deletion).toEqual({ changed: true, result: null });
       const service = createFullAdminOrganizationResponsibilityService({
-        repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+        repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
       });
       const detail = await service.detailAssignment({ id: created.result.id });
       expect(detail).toMatchObject({
@@ -2348,7 +2342,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       });
       if (deletedRelation !== "organization") {
         const scopedService = createOrganizationResponsibilityService({
-          repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+          repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
         });
         for (const organizationIds of [
           [fixture.holderOrganizationId, fixture.targetOrganizationId],
@@ -2409,26 +2403,29 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       const fixture = await seedScenario();
       const producer = mock(async () => ({ enqueued: 1, jobIds: ["job-1"] }));
       // Both endpoints are children of the actor's scope root; the actor's own Employment remains open.
-      await harness!.db
-        .update(organizations)
+      await getHarness()
+        .db.update(organizations)
         .set({
           parentId: fixture.holderRootOrganizationId,
           level: OrganizationLevel.Two,
           path: `/${fixture.holderRootOrganizationId}/${fixture.targetOrganizationId}`,
         })
         .where(eq(organizations.id, fixture.targetOrganizationId));
-      await harness!.db.insert(organizationClosures).values({
+      await getHarness().db.insert(organizationClosures).values({
         ancestorId: fixture.holderRootOrganizationId,
         descendantId: fixture.targetOrganizationId,
         depth: 1,
       });
-      const [actor] = await harness!.db
-        .insert(users)
+      const [actor] = await getHarness()
+        .db.insert(users)
         .values({ username: "hr", name: "HR", userType: UserType.Formal })
         .returning();
-      const [actorPosition] = await harness!.db.insert(positions).values({ posCode: "HR", posName: "HR" }).returning();
-      const [actorEmployment] = await harness!.db
-        .insert(employments)
+      const [actorPosition] = await getHarness()
+        .db.insert(positions)
+        .values({ posCode: "HR", posName: "HR" })
+        .returning();
+      const [actorEmployment] = await getHarness()
+        .db.insert(employments)
         .values({
           userId: actor!.id,
           orgId: fixture.holderRootOrganizationId,
@@ -2437,8 +2434,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
           startTime: "2020-01-01",
         })
         .returning();
-      const [client] = await harness!.db
-        .insert(clients)
+      const [client] = await getHarness()
+        .db.insert(clients)
         .values({
           clientCode: "iam-admin",
           clientName: "Admin",
@@ -2446,15 +2443,15 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
           extAttributes: {},
         })
         .returning();
-      const [role] = await harness!.db
-        .insert(roles)
+      const [role] = await getHarness()
+        .db.insert(roles)
         .values({
           clientId: client!.id,
           roleCode: "iam:hr-admin",
           roleName: "HR",
         })
         .returning();
-      await harness!.db.insert(roleAssignments).values({
+      await getHarness().db.insert(roleAssignments).values({
         roleId: role!.id,
         targetType: RoleAssignmentTargetType.Employment,
         targetId: actorEmployment!.id,
@@ -2462,8 +2459,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       const policy = createAdminAuthorizationPolicy({
         logger: { warn: mock() },
         hrAdministrationScopeResolver: createHrAdministrationScopeResolver({
-          db: harness!.db,
-          roleAssignmentResolver: createRoleAssignmentResolver(harness!.db),
+          db: getHarness().db,
+          roleAssignmentResolver: createRoleAssignmentResolver(getHarness().db),
         }),
       });
       const getAuthorization = () =>
@@ -2473,7 +2470,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
           roles: ["iam:hr-admin"],
         });
       const service = createOrganizationResponsibilityService({
-        repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+        repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
       });
       const created = await createUseCase(fixture.now, producer).execute({
         employmentId: fixture.employmentId,
@@ -2534,12 +2531,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         if (status === OrganizationResponsibilityAssignmentStatus.Pause)
           await createLifecycleUseCase(fixture.now, producer).execute({ id: created.result.id, command: "pause" });
         if (relation === "User") {
-          await harness!.db.update(users).set({ isDelete: true }).where(eq(users.id, fixture.userId));
+          await getHarness().db.update(users).set({ isDelete: true }).where(eq(users.id, fixture.userId));
         } else if (relation === "Position") {
-          await harness!.db.update(positions).set({ isDelete: true }).where(eq(positions.posCode, "POSITION"));
+          await getHarness().db.update(positions).set({ isDelete: true }).where(eq(positions.posCode, "POSITION"));
         } else {
-          await harness!.db
-            .update(organizations)
+          await getHarness()
+            .db.update(organizations)
             .set({ isDelete: true })
             .where(
               eq(
@@ -2549,7 +2546,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
             );
         }
         const service = createFullAdminOrganizationResponsibilityService({
-          repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+          repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
         });
         await expectAssignmentReadsToFailClosed(service, created.result.id, `has no valid ${relation}`);
       });
@@ -2564,12 +2561,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db
-      .update(organizations)
+    await getHarness()
+      .db.update(organizations)
       .set({ isDelete: true })
       .where(eq(organizations.id, fixture.targetOrganizationId));
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     await expectAssignmentReadsToFailClosed(service, created.result.id, "has no valid target Organization");
@@ -2589,9 +2586,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "HOLDER",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db.delete(organizations).where(eq(organizations.id, fixture.targetOrganizationId));
+    await getHarness().db.delete(organizations).where(eq(organizations.id, fixture.targetOrganizationId));
     const service = createOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
     const full = testFullOrganizationResponsibilityAuthorization;
 
@@ -2636,12 +2633,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db
-      .update(employments)
+    await getHarness()
+      .db.update(employments)
       .set({ status: EmploymentStatus.Pending })
       .where(eq(employments.id, fixture.secondEmploymentId));
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     const numberedPage = await service.listAssignments({ orgCode: "TARGET", limit: 1, pageNum: 1, pageSize: 1 });
@@ -2662,16 +2659,16 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db
-      .update(organizationResponsibilityAssignments)
+    await getHarness()
+      .db.update(organizationResponsibilityAssignments)
       .set({
         status: OrganizationResponsibilityAssignmentStatus.Disable,
         endTime: new Date(fixture.now.getTime() + 1_000),
       })
       .where(eq(organizationResponsibilityAssignments.id, created.result.id));
-    await harness!.db.delete(organizations).where(eq(organizations.id, fixture.targetOrganizationId));
+    await getHarness().db.delete(organizations).where(eq(organizations.id, fixture.targetOrganizationId));
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     let caught: unknown;
@@ -2692,8 +2689,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db
-      .delete(organizationClosures)
+    await getHarness()
+      .db.delete(organizationClosures)
       .where(
         and(
           eq(organizationClosures.ancestorId, fixture.holderRootOrganizationId),
@@ -2701,7 +2698,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         ),
       );
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     await expectAssignmentReadsToFailClosed(service, created.result.id, "has no valid holder Organization path");
@@ -2715,8 +2712,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       targetOrganizationCode: "TARGET",
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
-    await harness!.db
-      .delete(organizationClosures)
+    await getHarness()
+      .db.delete(organizationClosures)
       .where(
         and(
           eq(organizationClosures.ancestorId, fixture.targetOrganizationId),
@@ -2724,7 +2721,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         ),
       );
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
     await expectAssignmentReadsToFailClosed(service, created.result.id, "has no valid target Organization path");
@@ -2739,21 +2736,21 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       typeCode: OrganizationResponsibilityTypeCode.Head,
     });
     const service = createFullAdminOrganizationResponsibilityService({
-      repository: createAdminApiRepositories(harness!.db).organizationResponsibility,
+      repository: createAdminApiRepositories(getHarness().db).organizationResponsibility,
     });
 
-    await harness!.db
-      .update(employments)
+    await getHarness()
+      .db.update(employments)
       .set({ status: EmploymentStatus.Pending })
       .where(eq(employments.id, fixture.employmentId));
     await expectAssignmentReadsToFailClosed(service, created.result.id, "parent lifecycle is invalid");
 
-    await harness!.db
-      .update(employments)
+    await getHarness()
+      .db.update(employments)
       .set({ status: EmploymentStatus.Enable })
       .where(eq(employments.id, fixture.employmentId));
-    await harness!.db
-      .update(organizations)
+    await getHarness()
+      .db.update(organizations)
       .set({ status: OrganizationStatus.Pause })
       .where(eq(organizations.id, fixture.targetOrganizationId));
     await expectAssignmentReadsToFailClosed(service, created.result.id, "parent lifecycle is invalid");
@@ -2804,7 +2801,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
             resultsPending,
             "both creates did not finish ordinary prechecks",
           );
-          await harness!.sql.begin(async (tx) => {
+          await getHarness().sql.begin(async (tx) => {
             await tx`select id from employment where id in (${fixture.employmentId}, ${fixture.secondEmploymentId}) for update nowait`;
             await tx`select id from organization where id = ${fixture.targetOrganizationId} for update nowait`;
           });
@@ -2826,9 +2823,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         );
         expect(rejection.reason).toMatchObject({ httpStatus: 409 });
         expect(JSON.stringify(rejection.reason)).not.toContain("constraint");
-        const assignments = await harness!.db.select().from(organizationResponsibilityAssignments);
-        const audits = await harness!.db.select().from(auditLogs);
-        const dirty = await harness!.db.select().from(userDocumentRebuildStates);
+        const assignments = await getHarness().db.select().from(organizationResponsibilityAssignments);
+        const audits = await getHarness().db.select().from(auditLogs);
+        const dirty = await getHarness().db.select().from(userDocumentRebuildStates);
         expect(assignments).toHaveLength(1);
         expect(audits).toHaveLength(1);
         expect(audits[0]).toMatchObject({ targetId: assignments[0]!.id, details: { changed: true } });
@@ -2896,7 +2893,7 @@ function createUnitOfWork(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = harness!.db,
+  db: DbClient = getHarness().db,
 ) {
   return createAdminApiUnitOfWork({
     db,
@@ -2906,7 +2903,9 @@ function createUnitOfWork(
         return { enqueued: 0 };
       },
     },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(harness!.db, enqueueRebuildJobs, { nowDate: () => now }),
+    userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, {
+      nowDate: () => now,
+    }),
     clock: { nowDate: () => now },
   });
 }
@@ -2978,7 +2977,7 @@ function createLifecycleUseCase(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = harness!.db,
+  db: DbClient = getHarness().db,
 ) {
   return withTestFullOrganizationResponsibilityAuthorization(
     createRawLifecycleUseCase(now, enqueueRebuildJobs, warn, db),
@@ -2989,7 +2988,7 @@ function createRawLifecycleUseCase(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = harness!.db,
+  db: DbClient = getHarness().db,
 ) {
   const unitOfWork = createUnitOfWork(now, enqueueRebuildJobs, warn, db);
   return createManageOrganizationResponsibilityAssignmentLifecycleUseCase({
@@ -3022,7 +3021,7 @@ function createEmploymentAvailabilityUseCase(
 async function waitForBlockedPostgresQuery(queryFragment: string) {
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline) {
-    const [activity] = await harness!.sql<{ found: boolean }[]>`
+    const [activity] = await getHarness().sql<{ found: boolean }[]>`
       select exists(
         select 1
         from pg_stat_activity
@@ -3066,7 +3065,7 @@ function createPostgresSubjectAccessLifecycle(subjectIdentifier: string, now: Da
     barrier,
     logger: { warn: mock() },
     random,
-    transitionIntent: createSubjectAccessTransitionRepository(harness!.db),
+    transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
   });
 }
 
@@ -3092,8 +3091,8 @@ async function createHolderRootUserAuthorization(fixture: {
 
 async function seedScenario() {
   const now = new Date("2026-08-20T00:00:00.000Z");
-  const [user, secondUser] = await harness!.db
-    .insert(users)
+  const [user, secondUser] = await getHarness()
+    .db.insert(users)
     .values([
       { username: "holder", name: "Holder", userType: UserType.Formal },
       {
@@ -3103,8 +3102,8 @@ async function seedScenario() {
       },
     ])
     .returning();
-  const [holderRootOrganization, holderOrganization, targetOrganization] = await harness!.db
-    .insert(organizations)
+  const [holderRootOrganization, holderOrganization, targetOrganization] = await getHarness()
+    .db.insert(organizations)
     .values([
       {
         orgCode: "HOLDER_ROOT",
@@ -3132,49 +3131,51 @@ async function seedScenario() {
       },
     ])
     .returning();
-  await harness!.db
-    .update(organizations)
+  await getHarness()
+    .db.update(organizations)
     .set({
       path: `/${holderRootOrganization!.id}`,
     })
     .where(eq(organizations.id, holderRootOrganization!.id));
-  await harness!.db
-    .update(organizations)
+  await getHarness()
+    .db.update(organizations)
     .set({
       parentId: holderRootOrganization!.id,
       path: `/${holderRootOrganization!.id}/${holderOrganization!.id}`,
     })
     .where(eq(organizations.id, holderOrganization!.id));
-  await harness!.db
-    .update(organizations)
+  await getHarness()
+    .db.update(organizations)
     .set({
       path: `/${targetOrganization!.id}`,
     })
     .where(eq(organizations.id, targetOrganization!.id));
-  await harness!.db.insert(organizationClosures).values([
-    {
-      ancestorId: holderRootOrganization!.id,
-      descendantId: holderRootOrganization!.id,
-      depth: 0,
-    },
-    {
-      ancestorId: holderRootOrganization!.id,
-      descendantId: holderOrganization!.id,
-      depth: 1,
-    },
-    {
-      ancestorId: holderOrganization!.id,
-      descendantId: holderOrganization!.id,
-      depth: 0,
-    },
-    {
-      ancestorId: targetOrganization!.id,
-      descendantId: targetOrganization!.id,
-      depth: 0,
-    },
-  ]);
-  const [position, secondPosition] = await harness!.db
-    .insert(positions)
+  await getHarness()
+    .db.insert(organizationClosures)
+    .values([
+      {
+        ancestorId: holderRootOrganization!.id,
+        descendantId: holderRootOrganization!.id,
+        depth: 0,
+      },
+      {
+        ancestorId: holderRootOrganization!.id,
+        descendantId: holderOrganization!.id,
+        depth: 1,
+      },
+      {
+        ancestorId: holderOrganization!.id,
+        descendantId: holderOrganization!.id,
+        depth: 0,
+      },
+      {
+        ancestorId: targetOrganization!.id,
+        descendantId: targetOrganization!.id,
+        depth: 0,
+      },
+    ]);
+  const [position, secondPosition] = await getHarness()
+    .db.insert(positions)
     .values([
       {
         posCode: "POSITION",
@@ -3188,8 +3189,8 @@ async function seedScenario() {
       },
     ])
     .returning();
-  const [employment, secondEmployment] = await harness!.db
-    .insert(employments)
+  const [employment, secondEmployment] = await getHarness()
+    .db.insert(employments)
     .values([
       {
         userId: user!.id,
@@ -3226,7 +3227,7 @@ function createHistoryParentCommands(
   now: Date,
   producer: Parameters<typeof createUserDocumentSourceConsumer>[1],
 ) {
-  const repositories = createAdminApiRepositories(harness!.db);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const uow = createUnitOfWork(now, producer);
   return {
     endEmployment: createEndEmploymentUseCase({
@@ -3285,16 +3286,16 @@ function createHistoryParentCommands(
 
 async function seedOutsideEmployment(now: Date) {
   const suffix = randomUUID().slice(0, 8);
-  const [outsideUser] = await harness!.db
-    .insert(users)
+  const [outsideUser] = await getHarness()
+    .db.insert(users)
     .values({
       username: `outside-${suffix}`,
       name: "Outside Holder",
       userType: UserType.Formal,
     })
     .returning();
-  const [outsideOrganization] = await harness!.db
-    .insert(organizations)
+  const [outsideOrganization] = await getHarness()
+    .db.insert(organizations)
     .values({
       orgCode: `OUTSIDE_${suffix}`,
       orgName: "Outside Organization",
@@ -3304,25 +3305,25 @@ async function seedOutsideEmployment(now: Date) {
       status: OrganizationStatus.Enable,
     })
     .returning();
-  await harness!.db
-    .update(organizations)
+  await getHarness()
+    .db.update(organizations)
     .set({ path: `/${outsideOrganization!.id}` })
     .where(eq(organizations.id, outsideOrganization!.id));
-  await harness!.db.insert(organizationClosures).values({
+  await getHarness().db.insert(organizationClosures).values({
     ancestorId: outsideOrganization!.id,
     descendantId: outsideOrganization!.id,
     depth: 0,
   });
-  const [outsidePosition] = await harness!.db
-    .insert(positions)
+  const [outsidePosition] = await getHarness()
+    .db.insert(positions)
     .values({
       posCode: `OUT_${suffix}`,
       posName: "Outside Position",
       status: PositionStatus.Enable,
     })
     .returning();
-  const [outsideEmployment] = await harness!.db
-    .insert(employments)
+  const [outsideEmployment] = await getHarness()
+    .db.insert(employments)
     .values({
       userId: outsideUser!.id,
       orgId: outsideOrganization!.id,

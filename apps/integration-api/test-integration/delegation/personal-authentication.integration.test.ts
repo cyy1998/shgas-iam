@@ -5,7 +5,7 @@ import { ApiErrorCode, ClientStatus } from "@iam/contracts";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clients, users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
 import pino from "pino";
@@ -14,14 +14,20 @@ import { createSessionFixture } from "../support/session.fixture";
 import { personalDelegationClient } from "./personal-delegation.fixture";
 
 test("personal delegation accepts the root cookie and token while enforcing Client and Subject Access", async () => {
-  const pg = await createDrizzlePostgresTestHarness();
-  const env = testEnvironment(pg.databaseUrl);
-  const redisHarness = createExclusiveRedisTestHarness();
-  const api = await createIntegrationApiApp({ env, logger: pino({ enabled: false }) });
-  try {
+  await runWithOwnedTestResources(async ({ registerCleanup }) => {
+    const pg = await createDrizzlePostgresTestHarness();
+    registerCleanup(pg.close);
+    const env = testEnvironment(pg.databaseUrl);
+    const redisHarness = createExclusiveRedisTestHarness();
+    let disposeRedis = redisHarness.close;
+    registerCleanup(() => disposeRedis());
     const {
       clients: { redis },
     } = await redisHarness.openScope("personal-authentication", ["redis"]);
+    const api = await createIntegrationApiApp({ env, logger: pino({ enabled: false }) });
+    redisHarness.registerStopExecutor(api.close);
+    // Reset after successful setup, with the API registered as the first executor to stop.
+    disposeRedis = redisHarness.reset;
     const subjectIdentifier = randomUUID();
     await pg.db.insert(clients).values(personalDelegationClient);
     await pg.db.insert(users).values({ username: "root-owner", name: "Root Owner", subjectIdentifier });
@@ -87,9 +93,5 @@ test("personal delegation accepts the root cookie and token while enforcing Clie
     const blocked = await search({ Client: "iam", Cookie: `global_session=${root.bearer}` });
     expect(blocked.status).toBe(401);
     expect(blocked.headers.get("Set-Cookie")).toContain("global_session=;");
-  } finally {
-    await api.close();
-    await redisHarness.reset();
-    await pg.close();
-  }
+  });
 });

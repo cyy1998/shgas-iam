@@ -144,7 +144,25 @@ export async function resetRedisTestDatabase(
 export function createExclusiveRedisTestHarness(input: Parameters<typeof requireDedicatedRedisTestUrl>[0] = {}) {
   const url = requireDedicatedRedisTestUrl(input);
   const stops: Array<() => Promise<void>> = [];
+  let cleaning = false;
+
+  function requireIdle() {
+    if (cleaning) throw new Error("Exclusive Redis test harness cleanup is in progress");
+  }
+
+  async function clean(operation: () => Promise<void>) {
+    requireIdle();
+    cleaning = true;
+    try {
+      await operation();
+      stops.length = 0;
+    } finally {
+      cleaning = false;
+    }
+  }
+
   function registerStopExecutor(stop: Cleanup) {
+    requireIdle();
     let closing: Promise<void> | undefined;
     const close = () =>
       (closing ??= Promise.resolve().then(async () => {
@@ -155,6 +173,7 @@ export function createExclusiveRedisTestHarness(input: Parameters<typeof require
   }
 
   async function openScope<Role extends string>(label: string, roles: readonly Role[]) {
+    requireIdle();
     const entries = roles.map((role) => [role, createRedisClient(url)] as const);
     const clients = Object.fromEntries(entries) as Record<Role, Redis>;
     const scopeClients = entries.map(([, client]) => client);
@@ -190,15 +209,16 @@ export function createExclusiveRedisTestHarness(input: Parameters<typeof require
       return registerStopExecutor(() => closeRedisTestClient(client));
     },
     async reset(onlyIfUsed = false) {
+      requireIdle();
       if (onlyIfUsed && !stops.length) return;
-      await resetRedisTestDatabase(stops, () => url);
-      stops.length = 0;
+      await clean(() => resetRedisTestDatabase(stops, () => url));
     },
     async close() {
-      await runWithOwnedTestResources(async ({ registerCleanup }) => {
-        for (const stop of stops) registerCleanup(stop);
-      });
-      stops.length = 0;
+      await clean(() =>
+        runWithOwnedTestResources(async ({ registerCleanup }) => {
+          for (const stop of stops) registerCleanup(stop);
+        }),
+      );
     },
   };
 }

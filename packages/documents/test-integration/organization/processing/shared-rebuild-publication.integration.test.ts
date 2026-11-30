@@ -1,25 +1,16 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { OrganizationType } from "@iam/contracts";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/producer";
 import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test("the shared publisher bounds an Organization row lock wait and leaves skipped locked work recoverable", async () => {
   const { processor, request, rebuildJobs } = await readyWork();
   const prepared = await processor.prepareRebuild(request);
   if (!prepared) throw new Error("The pending Organization rebuild could not be claimed");
-  const blocker = await harness.sql.reserve();
+  const blocker = await getHarness().sql.reserve();
   let publication: ReturnType<typeof observePublication> | undefined;
   try {
     await blocker.unsafe("BEGIN");
@@ -31,9 +22,9 @@ test("the shared publisher bounds an Organization row lock wait and leaves skipp
     expect(performance.now() - started).toBeLessThan(6_500);
     // The external owner still holds the row. Failure cleanup must skip it
     // instead of starting another unbounded wait after lock_timeout rolls back.
-    const [held] = await harness.sql`SELECT version,status,processing_token
+    const [held] = await getHarness().sql`SELECT version,status,processing_token
       FROM organization_document_rebuild_state WHERE organization_id=1`;
-    const documents = await harness.sql`SELECT document FROM organization_document WHERE organization_id=1`;
+    const documents = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
     expect(held).toEqual({ version: "1", status: "processing", processing_token: prepared.processingToken });
     expect(documents).toHaveLength(0);
   } finally {
@@ -68,9 +59,9 @@ test("a reclaimed Organization version rejects the former token without completi
   expect(newCandidate.processingToken).not.toBe(oldCandidate.processingToken);
 
   const late = await processor.publishPrepared(oldCandidate);
-  const [owned] = await harness.sql`SELECT version,status,processing_token
+  const [owned] = await getHarness().sql`SELECT version,status,processing_token
     FROM organization_document_rebuild_state WHERE organization_id=1`;
-  const prematureDocuments = await harness.sql`SELECT document FROM organization_document WHERE organization_id=1`;
+  const prematureDocuments = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
   expect(late).toEqual({ status: "stale" });
   expect(owned).toEqual({ version: "1", status: "processing", processing_token: newCandidate.processingToken });
   expect(prematureDocuments).toHaveLength(0);
@@ -89,23 +80,23 @@ test("a reclaimed Organization version rejects the former token without completi
 
 test("Organization Document and processed status roll back together when completion fails, then repair publishes both", async () => {
   const { processor, request, rebuildJobs } = await readyWork();
-  await harness.sql.unsafe(`CREATE FUNCTION reject_organization_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+  await getHarness().sql.unsafe(`CREATE FUNCTION reject_organization_completion() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN IF NEW.status='processed' THEN
       RAISE EXCEPTION 'controlled Organization completion failure' USING ERRCODE='23514';
     END IF; RETURN NEW; END $$`);
-  await harness.sql.unsafe(`CREATE TRIGGER reject_organization_completion BEFORE UPDATE
+  await getHarness().sql.unsafe(`CREATE TRIGGER reject_organization_completion BEFORE UPDATE
     ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_organization_completion()`);
   try {
     const failed = await observePublication(processor.processRebuild(request));
-    const documents = await harness.sql`SELECT document FROM organization_document WHERE organization_id=1`;
-    const [state] = await harness.sql`SELECT version,status,processing_token
+    const documents = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
+    const [state] = await getHarness().sql`SELECT version,status,processing_token
       FROM organization_document_rebuild_state WHERE organization_id=1`;
     expect(failed.error).toBeInstanceOf(Error);
     expect(documents).toHaveLength(0);
     expect(state).toEqual({ version: "1", status: "failed", processing_token: null });
   } finally {
-    await harness.sql.unsafe("DROP TRIGGER reject_organization_completion ON organization_document_rebuild_state");
-    await harness.sql.unsafe("DROP FUNCTION reject_organization_completion()");
+    await getHarness().sql.unsafe("DROP TRIGGER reject_organization_completion ON organization_document_rebuild_state");
+    await getHarness().sql.unsafe("DROP FUNCTION reject_organization_completion()");
   }
 
   const repair = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 10 });
@@ -125,13 +116,13 @@ test("Organization Document and processed status roll back together when complet
 });
 
 async function readyWork() {
-  await harness.sql`INSERT INTO organization (id,org_code,org_name,parent_id,path,level,org_type)
+  await getHarness().sql`INSERT INTO organization (id,org_code,org_name,parent_id,path,level,org_type)
     VALUES (1,'ROOT','Before',-1,'/1',1,${OrganizationType.Department})`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0)`;
+  await getHarness().sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0)`;
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
   const rebuildJobs: OrganizationRebuildJobPayload[] = [];
   const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
+    db: getHarness().db,
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         sourceJobs.push(...payloads);
@@ -151,7 +142,7 @@ async function readyWork() {
 }
 
 async function publishedState() {
-  const [row] = await harness.sql`SELECT document->>'name' AS name,source_version,version,status,processing_token
+  const [row] = await getHarness().sql`SELECT document->>'name' AS name,source_version,version,status,processing_token
     FROM organization_document JOIN organization_document_rebuild_state USING (organization_id) WHERE organization_id=1`;
   return row;
 }

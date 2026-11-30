@@ -3,15 +3,19 @@ import {
   closeRedisTestClient,
   requireDedicatedRedisTestUrl,
   resetRedisTestDatabase,
+  runWithOwnedTestResources,
 } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 
-async function connection() {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("Managed Test Support Redis URL is required");
+async function connection(url = requireDedicatedRedisTestUrl()) {
   const redis = new Redis(url, { lazyConnect: true, enableOfflineQueue: false, retryStrategy: () => null });
-  await redis.connect();
-  return redis;
+  try {
+    await redis.connect();
+    return redis;
+  } catch (error) {
+    redis.disconnect();
+    throw error;
+  }
 }
 
 test("stops the case connection and resets unexpired data before the next case starts", async () => {
@@ -58,25 +62,49 @@ test("a failed executor stop preserves the data until that executor can be stopp
   }
 });
 
-test("a failed Redis reset connection is reported after the executor has stopped", async () => {
-  const unavailableControlUrl = new URL(requireDedicatedRedisTestUrl());
-  unavailableControlUrl.username = `iam-test-disabled-${crypto.randomUUID()}`;
-  unavailableControlUrl.password = "unused-test-password";
-  const writer = await connection();
-  let statusAtReset: string | undefined;
-  let caught: unknown;
-  try {
+test("reports a denied FLUSHDB after stopping the executor and preserves its data", async () => {
+  await runWithOwnedTestResources(async ({ registerCleanup }) => {
+    const url = requireDedicatedRedisTestUrl();
+    const restrictedUrl = new URL(url);
+    const username = `iam-test-flush-denied-${crypto.randomUUID()}`;
+    const password = crypto.randomUUID();
+    restrictedUrl.username = username;
+    restrictedUrl.password = password;
+    const admin = await connection(url);
+    registerCleanup(() => closeRedisTestClient(admin));
+    registerCleanup(async () => {
+      await admin.acl("DELUSER", username);
+    });
+    await admin.acl("SETUSER", username, "on", `>${password}`, "+select", "+info", "+ping", "+quit");
+
+    const probe = await connection(restrictedUrl.href);
+    registerCleanup(() => closeRedisTestClient(probe));
+    const pong = await probe.ping();
+    expect(pong).toBe("PONG");
+    await closeRedisTestClient(probe);
+
+    const writer = await connection(url);
+    registerCleanup(() => closeRedisTestClient(writer));
+    const key = `flush-denied-data:${crypto.randomUUID()}`;
+    registerCleanup(async () => {
+      await admin.del(key);
+    });
+    await writer.set(key, "present");
+
+    let statusAtReset: string | undefined;
+    let caught: unknown;
     try {
       await resetRedisTestDatabase([() => closeRedisTestClient(writer)], () => {
         statusAtReset = writer.status;
-        return unavailableControlUrl.href;
+        return restrictedUrl.href;
       });
     } catch (error) {
       caught = error;
     }
+    const data = await admin.get(key);
     expect(statusAtReset).toBe("end");
     expect(caught).toBeInstanceOf(Error);
-  } finally {
-    writer.disconnect();
-  }
+    expect((caught as Error).message).toMatch(/NOPERM.*\bflushdb\b/i);
+    expect(data).toBe("present");
+  });
 });

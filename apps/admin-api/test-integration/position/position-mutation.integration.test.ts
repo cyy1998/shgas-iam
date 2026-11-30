@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.port";
@@ -6,23 +6,13 @@ import { createPositionService } from "@admin-api/services/position/position.ser
 import { EmploymentStatus, OrganizationLevel, OrganizationType, PositionStatus, UserType } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { auditLogs, employments, organizations, positions, userDocumentRebuildStates, users } from "@iam/db/schema";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { PositionCodeExistsError, PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 function createCommand(
   decorate: (tx: AdminPositionTransactionPorts) => AdminPositionTransactionPorts = (tx) => tx,
@@ -30,7 +20,7 @@ function createCommand(
 ) {
   const warn = mock(() => undefined);
   const uow = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { error: mock(() => undefined), warn },
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
     organizationDocumentJobProducer: {
@@ -38,7 +28,7 @@ function createCommand(
         return { enqueued: 0 };
       },
     },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(harness.db, enqueueRebuildJobs, {
+    userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, {
       nowDate: () => new Date("2026-09-07T00:00:00Z"),
     }),
   });
@@ -46,8 +36,8 @@ function createCommand(
     enqueueRebuildJobs,
     warn,
     service: createPositionService({
-      positionRepository: createAdminApiRepositories(harness.db).position,
-      customAttributeDefinitions: createAdminApiRepositories(harness.db).customAttribute,
+      positionRepository: createAdminApiRepositories(getHarness().db).position,
+      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
       uow: mapUnitOfWork(uow, (tx) =>
         decorate({
           positionRepository: tx.repositories.position,
@@ -61,8 +51,8 @@ function createCommand(
 }
 
 async function seedPosition(posCode = "POSITION") {
-  const [position] = await harness.db
-    .insert(positions)
+  const [position] = await getHarness()
+    .db.insert(positions)
     .values({
       posCode,
       posName: posCode,
@@ -73,12 +63,12 @@ async function seedPosition(posCode = "POSITION") {
 }
 
 async function seedEmployment(positionId: number, status = EmploymentStatus.Enable) {
-  const [user] = await harness.db
-    .insert(users)
+  const [user] = await getHarness()
+    .db.insert(users)
     .values({ username: "holder", name: "Holder", userType: UserType.Formal })
     .returning();
-  const [organization] = await harness.db
-    .insert(organizations)
+  const [organization] = await getHarness()
+    .db.insert(organizations)
     .values({
       orgCode: "ORG",
       orgName: "Organization",
@@ -87,7 +77,7 @@ async function seedEmployment(positionId: number, status = EmploymentStatus.Enab
       orgType: OrganizationType.Department,
     })
     .returning();
-  await harness.db.insert(employments).values({
+  await getHarness().db.insert(employments).values({
     userId: user!.id,
     orgId: organization!.id,
     posId: positionId,
@@ -99,9 +89,9 @@ async function seedEmployment(positionId: number, status = EmploymentStatus.Enab
 
 async function facts() {
   return {
-    positions: await harness.db.select().from(positions).orderBy(positions.id),
-    audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await harness.db.select().from(userDocumentRebuildStates),
+    positions: await getHarness().db.select().from(positions).orderBy(positions.id),
+    audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
+    dirty: await getHarness().db.select().from(userDocumentRebuildStates),
   };
 }
 
@@ -226,7 +216,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
         const deadline = Date.now() + 2000;
         let blocked = false;
         while (Date.now() < deadline && !blocked) {
-          const rows = await harness.sql<{ blocked: boolean }[]>`
+          const rows = await getHarness().sql<{ blocked: boolean }[]>`
             select exists (
               select 1 from pg_stat_activity
               where datname = current_database() and wait_event_type = 'Lock' and query like '%"position"%'
@@ -455,10 +445,12 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
     await seedPosition();
-    const raw = await failure(() => harness.db.insert(positions).values({ posCode: "POSITION", posName: "Other" }));
+    const raw = await failure(() =>
+      getHarness().db.insert(positions).values({ posCode: "POSITION", posName: "Other" }),
+    );
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: "position_post_code_key" });
-    await harness.sql`create unique index position_test_name_unique on position (post_name)`;
+    await getHarness().sql`create unique index position_test_name_unique on position (post_name)`;
     try {
       const { service } = createCommand();
       const error = await failure(() =>
@@ -471,7 +463,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
       expect(after.audits).toEqual([]);
       expect(after.dirty).toEqual([]);
     } finally {
-      await harness.sql`drop index position_test_name_unique`;
+      await getHarness().sql`drop index position_test_name_unique`;
     }
   });
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
@@ -54,47 +54,38 @@ test("managed CLI starts the managed Playwright config through node on PATH", as
     prefix: "iam-e2e-managed-cli-",
     async run(directory) {
       const inputFile = join(directory, "input.json");
-      const outputRecord = join(directory, "playwright-output");
       const workspace = fileURLToPath(new URL("../../", import.meta.url));
       await writeFile(inputFile, JSON.stringify(fixture()), { mode: 0o600 });
       await writeFile(
         join(directory, "node"),
         `#!/bin/sh
-printf '%s' "$IAM_E2E_PLAYWRIGHT_OUTPUT_DIR" > "\${0%/*}/playwright-output"
 printf 'node received: %s\n' "$@"
 `,
         { mode: 0o700 },
       );
 
-      try {
-        const result = await runOwnedCommand({
-          executable: process.execPath,
-          args: ["--no-env-file", join(workspace, "src/runtime/cli.ts"), "managed"],
-          cwd: directory,
-          env: {
-            PATH: directory,
-            IAM_MANAGED_ACCEPTANCE_INPUT_FILE: inputFile,
-            PLAYWRIGHT_BROWSERS_PATH: join(directory, "no-installed-browsers"),
-          },
-          timeoutMs: 10_000,
-        });
-        expect(result.output).toContain(
-          [
-            `node received: ${join(workspace, "node_modules/@playwright/test/cli.js")}`,
-            "node received: test",
-            "node received: --config",
-            `node received: ${join(workspace, "playwright.managed.config.ts")}`,
-          ].join("\n"),
-        );
-        expect(result.exitCode).toBe(0);
-      } finally {
-        if (await Bun.file(outputRecord).exists()) {
-          const output = dirname(await readFile(outputRecord, "utf8"));
-          if (dirname(output) === join(workspace, "test-results")) {
-            await rm(output, { recursive: true, force: true });
-          }
-        }
-      }
+      const result = await runOwnedCommand({
+        executable: process.execPath,
+        args: ["--no-env-file", join(workspace, "src/runtime/cli.ts"), "managed"],
+        cwd: directory,
+        env: {
+          PATH: directory,
+          IAM_MANAGED_ACCEPTANCE_INPUT_FILE: inputFile,
+          PLAYWRIGHT_BROWSERS_PATH: join(directory, "no-installed-browsers"),
+        },
+        timeoutMs: 10_000,
+      });
+      expect(result.output).toContain(
+        [
+          `node received: ${join(workspace, "node_modules/@playwright/test/cli.js")}`,
+          "node received: test",
+          "node received: --config",
+          `node received: ${join(workspace, "playwright.managed.config.ts")}`,
+        ].join("\n"),
+      );
+      expect(result.exitCode).toBe(0);
+      const artifacts = await readdir(join(directory, "test-results"));
+      expect(artifacts).toEqual([expect.stringMatching(/^managed-iam-/)]);
     },
   });
 }, 15_000);
