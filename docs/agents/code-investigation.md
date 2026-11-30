@@ -1,6 +1,6 @@
 # 代码调查与子代理协作
 
-本页面向交互式主会话，定义只读调查分层、独立评审角色与子代理协作约定，不绑定特定 Agent 或客户端。仓库在 `.codex/agents/*.toml` 维护了 7 个角色提示与推理档位参考（Sandcastle AFK 与 Codex 直接读取该目录，其他 Agent 可按同职责复用；Fast Track 轻量直改由主会话单线完成）。
+本页面向交互式主会话，定义只读调查分层、独立评审角色与子代理协作约定，不绑定特定 Agent 或客户端。仓库在 `.codex/agents/*.toml` 维护了 7 个角色提示与推理档位参考（Codex 直接读取完整角色文件，其他交互式 Agent 可按同职责复用；`shgas-afk` 仅从该目录读取 `model` 与 `model_reasoning_effort`，忽略其中的 `developer_instructions` / `description` / `sandbox_mode`——AFK 阶段提示词由 `.sandcastle/prompts/*.md` 与宿主注入边界提供，且因未单独配置 `repair.toml`，`repair` 槽位默认回退复用 `implementer-deep.toml` 或控制面 `defaultRoles.repair`；Fast Track 轻量直改由主会话单线完成）。
 
 ## 角色职责与评审协作
 
