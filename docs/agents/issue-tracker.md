@@ -21,8 +21,9 @@ GitHub Issues 与 PR 共用编号空间；遇到裸 `#42` 时先查 `gh pr view 
 
 创建 GitHub Issue，并把 issue 本身作为跨会话外置记忆（评论只追加关键决策、验证摘要、评审结果和下一安全动作，不复制整份正文）：
 
-- `/to-spec` 发布父 Spec，应用 `type:spec` 与 `ready-for-agent`；正文保存范围、设计与测试决策，跨会话恢复记录目标分支、功能分支、基线与上下文链接。
-- `/to-tickets` 按 blockers-first 顺序创建独立实施票，应用 `type:ticket`、`ready-for-agent`（按需加互斥的 `agent:light` / `agent:deep`）。
+- `/to-spec` 发布父 Spec，先仅应用 `type:spec`（**覆盖上游 skill 建完即贴 `ready-for-agent` 的默认行为**，避免常驻 `shgas-afk` 抢跑空 Spec）；正文保存范围、设计与测试决策，跨会话恢复记录目标分支、功能分支、基线与上下文链接。
+- `/to-tickets` 按 blockers-first 顺序创建独立实施票，先仅应用 `type:ticket`（按需加互斥的 `agent:light` / `agent:deep`）并挂好原生 `--parent` 与 `--blocked-by`。
+- 待任务图、`linkedBranches` 与远端推送及轻量门禁全部完成后，按**先全部子票、最后父 Spec**的顺序补打 `ready-for-agent`（见[设计与执行交接](sandcastle-afk.md#设计与执行交接)）。
 - 交付前保持关联 tickets 与父 Spec 为 `open`，在 PR 正文逐行附加 `Closes #<number>`，由 GitHub 合入 PR 时自动关票。
 
 ### Spec 任务图
@@ -31,7 +32,7 @@ GitHub Issues 与 PR 共用编号空间；遇到裸 `#42` 时先查 `gh pr view 
 
 ## Sandcastle AFK 交接
 
-设计产物落在候选集成分支时，建完 Spec 后执行 `gh issue develop <spec> --name feat/<slug>` 将分支原生关联到 Spec 的 Development 栏（交接前确保本地外部 worktree 未检出该分支）。交接门禁与异常回流见[设计与执行交接](sandcastle-afk.md#设计与执行交接)。
+设计产物需落在候选集成分支时，优先在建完父 Spec（未打 `ready-for-agent`）后执行 `gh issue develop <spec> --repo cyy1998/shgas-iam --name feat/<slug> --checkout`，提交设计产物并推送到远端；若设计分支已推送到远端，则改用 `--base <pushed-branch> --name feat/<integration>` 派生关联分支。完整交接顺序、门禁与异常回流见[设计与执行交接](sandcastle-afk.md#设计与执行交接)。
 
 ## When a skill says "fetch the relevant ticket"
 
