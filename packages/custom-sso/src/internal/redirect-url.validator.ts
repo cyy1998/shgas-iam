@@ -6,7 +6,7 @@ import {
   RedirectUrlPatternSyntaxError,
 } from "@iam/domain/client";
 import { SystemLogEvent } from "@iam/runtime/logger";
-import { observabilityLogFields } from "@iam/runtime/observability";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import type { CustomSsoLoggerPort as LoggerPort } from "../custom-sso.port";
 
 export interface SsoRedirectUrlValidatorDeps {
@@ -46,7 +46,7 @@ export function createSsoRedirectUrlValidator(deps: SsoRedirectUrlValidatorDeps)
               error instanceof RedirectUrlPatternSyntaxError
                 ? error.reason
                 : RedirectUrlPatternFailureReasons.InvalidUrl,
-            ...observabilityLogFields(options.requestContext),
+            ...pickObservabilityContext(options.requestContext),
           },
           "invalid client redirect url pattern",
         );
