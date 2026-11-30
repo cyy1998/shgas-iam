@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
@@ -11,24 +10,19 @@ import {
 import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
-const stopScopes: Array<() => Promise<void>> = [];
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
 beforeAll(() => {
-  harness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  harness = createExclusiveRedisTestHarness();
 });
 afterEach(async () => {
-  await harness.reset(stopScopes);
-  stopScopes.length = 0;
+  await harness?.reset(true);
 });
 afterAll(async () => {
-  await harness.close();
+  await harness?.close();
 });
 
 async function fixture() {
-  const scope = await createUnifiedSessionRedisTestScope(harness.url, {}, (close) => stopScopes.push(close));
+  const scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
   const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
   let generation = randomUUID();
   const subject = randomUUID();

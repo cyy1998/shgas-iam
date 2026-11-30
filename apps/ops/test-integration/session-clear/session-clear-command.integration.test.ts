@@ -10,47 +10,41 @@ import { createCustomSsoMaintenanceTestFixture } from "@iam/custom-sso/testing";
 import { createOidcMaintenanceTestFixture } from "@iam/oidc/testing";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
+import { createExclusiveRedisTestHarness, seedRedisTestSentinels } from "@iam/test-support/external-test-resources";
 import { runClientSnapshotMaintenance } from "@ops/commands/client-runtime/client-snapshot-maintenance";
 import { parseSessionClearArgs } from "@ops/commands/session-clear/arguments";
 import { createSessionClearMaintenance } from "@ops/composition/session-clear-maintenance";
 import { parseOfflineMaintenanceEnv } from "@ops/env";
 import Redis from "ioredis";
-import {
-  createOpsRedisTestHarness,
-  overrideOpsRedisTestUrl,
-  resetOpsRedisTestDatabase,
-  resolveOpsRedisTestUrl,
-} from "../support/redis-test-harness";
+import { overrideOpsRedisTestUrl } from "../support/redis-test-url";
 import { runOpsCommand } from "../support/run-ops-command";
 
-let harness: Awaited<ReturnType<typeof createOpsRedisTestHarness>>;
-const cleanups: Array<() => Promise<void>> = [];
-let stopHarness: (() => Promise<void>) | undefined;
+const harness = createExclusiveRedisTestHarness();
+let writer: Redis;
+let observer: Redis;
 beforeEach(async () => {
-  stopHarness = undefined;
-  harness = await createOpsRedisTestHarness();
-  stopHarness = harness.close;
+  const scope = await harness.openScope("ops-session-clear", ["writer", "observer"]);
+  ({ writer, observer } = scope.clients);
 });
 afterEach(async () => {
-  const stops = cleanups.splice(0);
-  if (stopHarness) await resetOpsRedisTestDatabase([stopHarness, ...stops]);
+  await harness.reset(true);
 });
 
 async function observation(keys: string[]) {
   return await Promise.all(
     keys.map(async (key) => ({
-      value: await harness.observer.dump(key),
-      expiry: await harness.observer.pexpiretime(key),
+      value: await observer.dump(key),
+      expiry: await observer.pexpiretime(key),
     })),
   );
 }
 async function command(operation: string, args: string[], expectedExitCode = 0, overrides: NodeJS.ProcessEnv = {}) {
   const pending = runOpsCommand({
     args: ["session", operation, ...args],
-    env: { ...harness.commandEnvironment(), ...overrides },
+    env: { NODE_ENV: "test", IAM_OPS_REDIS_URL: harness.url, ...overrides },
     expectedExitCode,
   });
-  cleanups.push(async () => {
+  harness.registerStopExecutor(async () => {
     await pending;
   });
   void pending.catch(() => {});
@@ -58,7 +52,7 @@ async function command(operation: string, args: string[], expectedExitCode = 0, 
   const line = result.output.split(/\r?\n/u).find((line) => line.includes('{"version":1,'));
   if (!line) throw new Error(`Safe report missing for session ${operation}`);
   const report = JSON.parse(line.slice(line.indexOf('{"version":1,')));
-  expect(result.output).not.toContain(resolveOpsRedisTestUrl(process.env));
+  expect(result.output).not.toContain(harness.url);
   expect(result.output).not.toContain("sensitive-fixture");
   return { ...result, report };
 }
@@ -72,13 +66,13 @@ async function runSessionOwners(mode: "inventory" | "apply" | "verify", args: st
   return reports;
 }
 
-async function maintainSessions(mode: "inventory" | "apply" | "verify", args: string[], redis = harness.writer) {
+async function maintainSessions(mode: "inventory" | "apply" | "verify", args: string[], redis = writer) {
   const reports = await runSessionOwners(mode, args, redis);
   expect(reports.reduce((total, report) => total + report.unknown, 0)).toBe(0);
   return reports;
 }
 
-async function verifySessions(args: string[], expectedMatching = 0, redis = harness.writer) {
+async function verifySessions(args: string[], expectedMatching = 0, redis = writer) {
   const reports = await maintainSessions("verify", args, redis);
   expect(reports.reduce((total, report) => total + report.matching, 0)).toBe(expectedMatching);
 }
@@ -105,7 +99,7 @@ function verifySnapshots(redis: Redis) {
 }
 
 async function restrictedRedis(username: string) {
-  const redis = new Redis(resolveOpsRedisTestUrl(process.env), {
+  const redis = new Redis(harness.url, {
     username,
     password: "scan-password",
     lazyConnect: true,
@@ -113,7 +107,7 @@ async function restrictedRedis(username: string) {
     enableOfflineQueue: false,
     maxRetriesPerRequest: 0,
   });
-  cleanups.push(async () => {
+  harness.registerStopExecutor(async () => {
     try {
       if (redis.status === "ready") await redis.quit();
     } finally {
@@ -139,9 +133,9 @@ function target(ns: string) {
 }
 function fixtures(ns: string) {
   return {
-    kernel: createSessionMaintenanceTestFixture(harness.writer, ns),
-    custom: createCustomSsoMaintenanceTestFixture(harness.writer, ns),
-    oidc: createOidcMaintenanceTestFixture(harness.writer, ns),
+    kernel: createSessionMaintenanceTestFixture(writer, ns),
+    custom: createCustomSsoMaintenanceTestFixture(writer, ns),
+    oidc: createOidcMaintenanceTestFixture(writer, ns),
   };
 }
 async function seedUnified(ns: string) {
@@ -163,7 +157,7 @@ for (const variant of ["leading-and-trailing-whitespace", "only-whitespace", "re
         : variant === "reserved-url-characters"
           ? `opaque-@:/?#%${randomUUID()}`
           : `  opaque-${randomUUID()}  `;
-    await harness.writer.call(
+    await writer.call(
       "ACL",
       "SETUSER",
       username,
@@ -176,8 +170,8 @@ for (const variant of ["leading-and-trailing-whitespace", "only-whitespace", "re
       "+client",
       "+quit",
     );
-    cleanups.push(async () => {
-      await harness.writer.call("ACL", "DELUSER", username);
+    harness.registerStopExecutor(async () => {
+      await writer.call("ACL", "DELUSER", username);
     });
     const targetKeys = await seedUnified(ns);
     const peerKeys = await fixtures(`peer:${ns}`).kernel.seedUnified();
@@ -190,7 +184,7 @@ for (const variant of ["leading-and-trailing-whitespace", "only-whitespace", "re
     expect(denied.reduce((total, owner) => total + owner.unknown, 0)).toBe(targetKeys.length);
     const after = await observation([...targetKeys, ...peerKeys]);
     expect(after).toEqual(before);
-    const connections = await harness.observer.client("LIST");
+    const connections = await observer.client("LIST");
     expect(connections).not.toContain(`user=${username}`);
   }, 15000);
 }
@@ -200,7 +194,7 @@ test("session clear counts and removes all owned records while preserving other 
   const keys = await seedUnified(ns);
   const retained = [
     ...(await fixtures(`other:${ns}`).kernel.seedUnified()),
-    ...(await harness.seedNonOwnerSentinels([
+    ...(await seedRedisTestSentinels(writer, [
       `${ns}:subject-access:`,
       `${ns}:client-runtime-snapshot:v1:foreign:`,
       `${ns}:subject-facts:`,
@@ -222,7 +216,7 @@ test("session clear counts and removes all owned records while preserving other 
   const cleared = await command("apply", target(ns));
   expect(cleared.report).toMatchObject({ mode: "apply", status: "completed" });
   await verifySessions(target(ns));
-  const remaining = await harness.observer.exists(...keys);
+  const remaining = await observer.exists(...keys);
   const after = await observation(retained);
   expect(remaining).toBe(0);
   expect(after).toEqual(before.slice(keys.length));
@@ -249,7 +243,7 @@ test("session clear ignores payload versions, malformed records, unknown key fam
   expect(afterRead).toEqual(before);
   await maintainSessions("apply", target(ns));
   await verifySessions(target(ns));
-  const remaining = await harness.observer.exists(...keys);
+  const remaining = await observer.exists(...keys);
   expect(remaining).toBe(0);
 }, 45_000);
 
@@ -270,7 +264,7 @@ test("single owner clears every Client and preserves other owners and exact name
   const scope = ["--layout", "unified", "--owner", "custom-sso", "--custom-namespace", ns, ...stopped];
   await maintainSessions("apply", scope);
   await verifySessions(scope);
-  const remaining = await harness.observer.exists(...own);
+  const remaining = await observer.exists(...own);
   const after = await observation(retained);
   expect(remaining).toBe(0);
   expect(after).toEqual(before);
@@ -287,7 +281,7 @@ test("session clear paginates whole keys and removes large indexes without inspe
   expect(inventory.reduce((total, report) => total + report.matching, 0)).toBe(keys.length + 1);
   await maintainSessions("apply", target(ns));
   await verifySessions(target(ns));
-  const remaining = await harness.observer.exists(...keys);
+  const remaining = await observer.exists(...keys);
   const members = await index.count();
   expect(remaining).toBe(0);
   expect(members).toBe(0);
@@ -296,7 +290,7 @@ test("session clear paginates whole keys and removes large indexes without inspe
 test("inventory and verify need only SCAN; clear needs only SCAN and UNLINK", async () => {
   const ns = `session-clear:${randomUUID()}`;
   const user = `session-clear-${randomUUID()}`;
-  await harness.writer.call(
+  await writer.call(
     "ACL",
     "SETUSER",
     user,
@@ -309,8 +303,8 @@ test("inventory and verify need only SCAN; clear needs only SCAN and UNLINK", as
     "+client",
     "+quit",
   );
-  cleanups.push(async () => {
-    await harness.writer.call("ACL", "DELUSER", user);
+  harness.registerStopExecutor(async () => {
+    await writer.call("ACL", "DELUSER", user);
   });
   const reader = await restrictedRedis(user);
   await verifySessions(target(ns), 0, reader);
@@ -320,16 +314,16 @@ test("inventory and verify need only SCAN; clear needs only SCAN and UNLINK", as
   await verifySessions(target(ns), 1, reader);
   const denied = await runSessionOwners("apply", target(ns), reader);
   expect(denied.reduce((total, owner) => total + owner.unknown, 0)).toBe(1);
-  const preserved = await harness.observer.get(dirty);
+  const preserved = await observer.get(dirty);
   expect(preserved).toBe("sensitive-fixture");
-  await harness.writer.call("ACL", "SETUSER", user, "+unlink");
+  await writer.call("ACL", "SETUSER", user, "+unlink");
   await maintainSessions("apply", target(ns), reader);
   await verifySessions(target(ns), 0, reader);
 }, 30_000);
 
 test("Snapshot verification reports remaining inventory through a read-only ACL", async () => {
   const user = `snapshot-readonly-${randomUUID()}`;
-  await harness.writer.call(
+  await writer.call(
     "ACL",
     "SETUSER",
     user,
@@ -342,12 +336,12 @@ test("Snapshot verification reports remaining inventory through a read-only ACL"
     "+client",
     "+quit",
   );
-  cleanups.push(async () => {
-    await harness.writer.call("ACL", "DELUSER", user);
+  harness.registerStopExecutor(async () => {
+    await writer.call("ACL", "DELUSER", user);
   });
   const environment = { IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ username: user, password: "scan-password" }) };
   const scope = ["--all", ...stopped];
-  const cache = await createClientSnapshotMaintenanceTestFixture(harness.writer).seedInvalidClientPayload(
+  const cache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
     `snapshot-${randomUUID()}`,
   );
   const before = await observation([cache]);
@@ -362,7 +356,7 @@ test("Snapshot verification reports remaining inventory through a read-only ACL"
   expect(afterDeniedRepair).toEqual(before);
 
   const repaired = await runClientSnapshotMaintenance(["repair", ...scope], {
-    IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+    IAM_OPS_REDIS_URL: harness.url,
   });
   expect(repaired).toMatchObject({
     exitCode: 0,
@@ -380,7 +374,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
   const credentialId = randomUUID();
   const updatedAt = new Date().toISOString();
   const snapshots = createClientSnapshots({
-    redis: harness.writer,
+    redis: writer,
     source: {
       async loadClient(code) {
         return {
@@ -397,7 +391,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
       },
     },
   });
-  const snapshotFixture = createClientSnapshotMaintenanceTestFixture(harness.writer);
+  const snapshotFixture = createClientSnapshotMaintenanceTestFixture(writer);
   const otherKeys = snapshotFixture.trackClient(other);
   const beforeClient = await snapshots.client.acquire(clientCode);
   const beforeSecret = await snapshots.credential.acquire(clientCode);
@@ -408,7 +402,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
   const sessionBefore = await observation(sessions);
   enabled = false;
   const repaired = await runClientSnapshotMaintenance(["repair", "--client-code", clientCode], {
-    IAM_OPS_REDIS_URL: resolveOpsRedisTestUrl(process.env),
+    IAM_OPS_REDIS_URL: harness.url,
   });
   expect(repaired).toMatchObject({
     exitCode: 0,
@@ -428,13 +422,13 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
 test("Snapshot full repair clears invalid payloads without changing sessions", async () => {
   const sessions = await fixtures(`session-clear:${randomUUID()}`).kernel.seedUnified();
   const sessionBefore = await observation(sessions);
-  const badCache = await createClientSnapshotMaintenanceTestFixture(harness.writer).seedInvalidClientPayload(
+  const badCache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
     `session-clear-${randomUUID()}`,
   );
-  await createClientSnapshotMaintenance(harness.writer).repairAllAfterRedisRestore({ protocolTrafficStopped: true });
-  const verified = await verifySnapshots(harness.writer);
+  await createClientSnapshotMaintenance(writer).repairAllAfterRedisRestore({ protocolTrafficStopped: true });
+  const verified = await verifySnapshots(writer);
   expect(verified.matchingKeys).toBe(0);
-  const remaining = await harness.observer.exists(badCache);
+  const remaining = await observer.exists(badCache);
   const finalSessions = await observation(sessions);
   expect(remaining).toBe(0);
   expect(finalSessions).toEqual(sessionBefore);
@@ -456,7 +450,7 @@ test("cleanup reports invalid Redis configuration as an operation failure", asyn
 
 async function listen(server: ReturnType<typeof createServer>, sockets: Set<Socket>) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(async () => {
+  harness.registerStopExecutor(async () => {
     sockets.forEach((socket) => {
       socket.destroy();
     });
@@ -485,7 +479,7 @@ test("nonresponding Redis is bounded by the cleanup deadline", async () => {
 test("clear reports failure when the UNLINK reply is lost and safely reruns after partial deletion", async () => {
   const ns = `session-clear:${randomUUID()}`;
   const keys = await seedUnified(ns);
-  const url = new URL(resolveOpsRedisTestUrl(process.env));
+  const url = new URL(harness.url);
   const sockets = new Set<Socket>();
   let drop = false;
   let committed = false;
@@ -523,7 +517,7 @@ test("clear reports failure when the UNLINK reply is lost and safely reruns afte
   expect(report).toMatchObject({ removed: 0 });
   expect(report?.unknown).toBeGreaterThan(0);
   expect(committed).toBe(true);
-  const remaining = await harness.observer.exists(...keys);
+  const remaining = await observer.exists(...keys);
   expect(remaining).toBeGreaterThan(0);
   expect(remaining).toBeLessThan(keys.length);
   await verifySessions(target(ns), remaining);

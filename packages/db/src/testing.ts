@@ -15,8 +15,10 @@ export async function createDrizzlePostgresTestHarness(options: PostgresTestHarn
   }
 }
 
+export type DrizzlePostgresTestHarness = Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+
 export function useDrizzlePostgresTestHarness(options: PostgresTestHarnessOptions = {}) {
-  let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+  let harness: DrizzlePostgresTestHarness;
   beforeAll(async () => {
     harness = await createDrizzlePostgresTestHarness(options);
   });

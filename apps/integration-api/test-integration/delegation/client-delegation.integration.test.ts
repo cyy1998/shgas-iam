@@ -19,6 +19,8 @@ import {
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createClientDelegationResolutionRepository } from "@integration-api/composition/repositories/client-delegation-resolution.repository";
@@ -30,16 +32,14 @@ import appConfig from "@integration-api/testing/internal-http.config";
 import { createResolveClientDelegationsUseCase } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
-import type { IntegrationPostgresTestHarness } from "../support/resources.fixture";
-import { createIntegrationPostgresTestHarness } from "../support/resources.fixture";
 
 const startTime = new Date("2026-08-24T08:00:00Z");
 const observedAt = new Date("2026-08-25T08:00:00Z");
 const endTime = new Date("2026-08-26T08:00:00Z");
 const context = { actionPrefix: "internal" as const, actor: { actorType: "client" as const, actorClientCode: "one" } };
-let harness: IntegrationPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
-  harness = await createIntegrationPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 afterAll(async () => {
   await harness?.close();

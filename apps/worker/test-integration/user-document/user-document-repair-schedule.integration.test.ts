@@ -3,17 +3,17 @@ import { randomUUID } from "node:crypto";
 import { UserStatus } from "@iam/contracts";
 import { closeMaintenancePostgresInvocation, createMaintenancePostgresResources } from "@iam/db/maintenance";
 import { users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { createSubjectAccessBarrier } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { startDocumentRepairSchedule } from "@worker/composition/document-repair-schedule";
-import { useWorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import { createWorkerRedisTestHarness, resetWorkerRedisTestDatabase } from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 import { observeWorker, parseFixtureWorkerEnv, startWorker } from "../support/worker-composition.fixture";
 
 const logger = createLogger({
@@ -299,7 +299,7 @@ test("Worker shutdown reports a failure when it cannot cancel the repair databas
   });
 }, 25000);
 
-const getPostgres = useWorkerPostgresTestHarness();
+const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 async function withFixture(
   work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>,
@@ -308,7 +308,7 @@ async function withFixture(
   const stopExecutors: Array<() => Promise<void> | void> = [];
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
     registerCleanup(async () => {
-      if (stopExecutors.length) await resetWorkerRedisTestDatabase(stopExecutors);
+      if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
     });
     await work(await createFixture(stopExecutors, initialAccessState));
   });

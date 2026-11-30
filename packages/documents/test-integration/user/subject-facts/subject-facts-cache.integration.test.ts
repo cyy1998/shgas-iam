@@ -9,7 +9,7 @@ describe("Subject Facts Redis publisher", () => {
   let harness: Awaited<ReturnType<typeof createRedisTestHarness>>;
 
   beforeAll(async () => {
-    harness = await createRedisTestHarness();
+    harness = createRedisTestHarness();
   });
 
   afterAll(async () => {

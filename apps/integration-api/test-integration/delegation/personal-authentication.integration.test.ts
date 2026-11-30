@@ -4,24 +4,24 @@ import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { ApiErrorCode, ClientStatus } from "@iam/contracts";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clients, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
 import pino from "pino";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { testEnvironment } from "../support/resources.fixture";
 import { createSessionFixture } from "../support/session.fixture";
 import { personalDelegationClient } from "./personal-delegation.fixture";
 
 test("personal delegation accepts the root cookie and token while enforcing Client and Subject Access", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   const env = testEnvironment(pg.databaseUrl);
-  const redisHarness = createExclusiveRedisTestHarness({
-    environment: process.env,
-    name: "IAM_TEST_REDIS_URL",
-  });
+  const redisHarness = createExclusiveRedisTestHarness();
   const api = await createIntegrationApiApp({ env, logger: pino({ enabled: false }) });
   try {
-    const { first: redis } = await redisHarness.openPair();
+    const {
+      clients: { redis },
+    } = await redisHarness.openScope("personal-authentication", ["redis"]);
     const subjectIdentifier = randomUUID();
     await pg.db.insert(clients).values(personalDelegationClient);
     await pg.db.insert(users).values({ username: "root-owner", name: "Root Owner", subjectIdentifier });

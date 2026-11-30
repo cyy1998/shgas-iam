@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { ApisixAdminClient, loadRemoteState } from "../../src/apisix-admin-client";
 import { createGatewayComposition } from "../../src/composition";
@@ -9,10 +10,9 @@ import { createGatewayApp } from "../../src/http/app";
 import { resourceDefinitions } from "../../src/resources";
 import { createGatewayService } from "../../src/services/gateway/gateway.service";
 import { withApisixFixture } from "../support/apisix.fixture";
-import { useGatewayPostgresTestHarness } from "../support/postgres-test-harness";
 import { certificate, privateKey } from "../support/tls.fixture";
 
-const getDatabase = useGatewayPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("authenticated HTTP preview reads seven real APISIX resource kinds and leaves their values intact", async () => {
   await withApisixFixture(async (fixture) => {

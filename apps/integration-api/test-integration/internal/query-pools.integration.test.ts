@@ -1,16 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { clients } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
-import { ownIntegrationTestExecutor, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
-import { createIntegrationPostgresTestHarness, testEnvironment } from "../support/resources.fixture";
+import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
+import { testEnvironment } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
 test("the dedicated query deadlines fail closed and the remaining service stays available", async () => {
-  const pg = await createIntegrationPostgresTestHarness();
+  const pg = await createDrizzlePostgresTestHarness();
   const api = await createIntegrationApiApp({ env: testEnvironment(pg.databaseUrl), logger: pino({ enabled: false }) });
-  const close = ownIntegrationTestExecutor(api.close);
+  const close = integrationRedis.registerStopExecutor(api.close);
   const locked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   let holder: Promise<unknown> | undefined;

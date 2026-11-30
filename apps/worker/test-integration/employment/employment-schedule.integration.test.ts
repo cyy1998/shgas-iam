@@ -21,13 +21,13 @@ import {
   userDocuments,
   users,
 } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectFactsRedisInspector } from "@iam/documents/user/worker";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { asc, eq } from "drizzle-orm";
 import { startEmploymentWorker, waitFor, waitForEmploymentWorkerLock } from "../support/employment-worker";
-import { useWorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import { createWorkerRedisTestHarness, resetWorkerRedisTestDatabase } from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 
 const beforeMidnight = "2026-11-30T15:59:58.000Z";
 const midnight = "2026-11-30T16:00:00.000Z";
@@ -330,13 +330,13 @@ test("User Document repair publishes a committed Employment transition after a p
   });
 }, 45_000);
 
-const getPostgres = useWorkerPostgresTestHarness();
+const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 async function withFixture(work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
     const stopExecutors: Array<() => Promise<void> | void> = [];
     registerCleanup(async () => {
-      if (stopExecutors.length > 0) await resetWorkerRedisTestDatabase(stopExecutors);
+      if (stopExecutors.length > 0) await resetRedisTestDatabase(stopExecutors);
     });
     await work(await createFixture(stopExecutors));
   });

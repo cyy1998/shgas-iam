@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { OrganizationDocumentSchema } from "@iam/contracts";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createOrganizationDocumentInvalidation } from "../../../src/organization/producer";
 import {
@@ -8,11 +9,10 @@ import {
 } from "../../../src/organization/query";
 import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/work.types";
 import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
-import { createDocumentsPostgresTestHarness } from "../../support/postgres-test-harness";
 
-let harness: Awaited<ReturnType<typeof createDocumentsPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 beforeAll(async () => {
-  harness = await createDocumentsPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 });
 beforeEach(async () => {
   await harness.reset();

@@ -6,6 +6,7 @@ import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { OrganizationType } from "@iam/contracts";
 import { organizationDocumentOutboxEntries, organizations } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -18,15 +19,14 @@ import { OrganizationCreateDtoSchema } from "@iam/domain/organization";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
-let pg: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
-let redisHarness: Awaited<ReturnType<typeof createAdminApiRedisTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+let redisHarness: ReturnType<typeof createAdminApiRedisTestHarness>;
 beforeAll(async () => {
-  pg = await createAdminApiPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
   try {
-    redisHarness = await createAdminApiRedisTestHarness();
+    redisHarness = createAdminApiRedisTestHarness();
   } catch (error) {
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => pg.close());
@@ -62,9 +62,7 @@ async function withDeadline<T>(pending: Promise<T>, milliseconds: number) {
 }
 
 async function createPausedRedisProxy() {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required; no fallback is allowed");
-  const redis = new URL(url);
+  const redis = new URL(redisHarness.url);
   if (redis.protocol !== "redis:") throw new Error("This TCP fault fixture requires a dedicated redis: URL");
   const sockets = new Set<Socket>();
   const fronts = new Set<Socket>();

@@ -41,7 +41,7 @@ export interface RedisTestHarness {
   readonly close: () => Promise<void>;
 }
 
-export async function createRedisTestHarness(): Promise<RedisTestHarness> {
+export function createRedisTestHarness(): RedisTestHarness {
   const harness = createExclusiveRedisTestHarness();
 
   return {

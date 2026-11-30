@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   captureProcessOutput,
   createProcessSmokeEnvironment,
   spawnOwnedProcessTree,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
-import { useGatewayPostgresTestHarness } from "../support/postgres-test-harness";
 
 const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 const entryOptions = { label: "Gateway entry", temporaryDirectoryPrefix: "iam-gateway-entry-" };
 
-const getDatabase = useGatewayPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("the Gateway process serves health and shuts down on SIGTERM", async () => {
   const database = getDatabase();

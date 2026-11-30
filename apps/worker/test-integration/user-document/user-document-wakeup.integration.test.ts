@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import type { UserDocumentJobName, UserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@iam/contracts";
 import { userDocumentOutboxEntries, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { type CreateUserDocumentInvalidationDeps, createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createSubjectFactsRedisPublisher, DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
 import {
@@ -13,21 +14,21 @@ import { createJobWorker } from "@iam/jobs";
 import { createUserDocumentJobProcessor, createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import {
   parseDedicatedRedisTestUrl,
-  requireExternalTestUrl,
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
   runWithOwnedTestResources,
 } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
-import { createWorkerPostgresTestHarness as createPostgresTestHarness } from "../support/postgres-test-harness";
-import { createWorkerRedisTestHarness, resetWorkerRedisTestDatabase } from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 
 const subjectIdentifier = "10000000-0000-4000-8000-000000000296";
 const clock = { nowDate: () => new Date() };
 const logger = { info() {}, warn() {}, error() {} };
-let pg: Awaited<ReturnType<typeof createPostgresTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  pg = await createPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
 });
 
 beforeEach(async () => {
@@ -36,7 +37,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await resetWorkerRedisTestDatabase([]);
+  await resetRedisTestDatabase([]);
 });
 
 afterAll(async () => {
@@ -183,11 +184,7 @@ test("a silent Redis peer bounds the committed save and repair publishes it afte
 
     const redisConfig = parseDedicatedRedisTestUrl({
       name: "IAM_TEST_REDIS_URL",
-      value: requireExternalTestUrl({
-        environment: process.env,
-        lane: "User Document wake-up integration",
-        name: "IAM_TEST_REDIS_URL",
-      }),
+      value: requireDedicatedRedisTestUrl(),
     });
     const redis = await createWorkerRedisTestHarness();
     registerCleanup(redis.close);

@@ -16,17 +16,17 @@ import {
 } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { auditLogs, employments, organizations, positions, users } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { asc, eq, inArray } from "drizzle-orm";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 
 type AdminSessionRevocationPort = ReturnType<typeof createUnifiedAdminLifecycleRevocation>;
 
-let harness: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

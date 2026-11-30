@@ -11,17 +11,13 @@ import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-bin
 import { ApiErrorCode, UserStatus } from "@iam/contracts";
 import { createAuditLogWriter } from "@iam/db/audit";
 import { auditLogs, userDocumentOutboxEntries, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { UserNotFoundError } from "@iam/domain/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import Redis from "ioredis";
-import {
-  closeAuthApiRedisConnection,
-  ownAuthApiTestExecutor,
-  resetAuthApiRedisTestDatabase,
-} from "../support/fixture-lifecycle";
-import { useAuthApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
+import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
-const getDatabase = useAuthApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetAuthApiRedisTestDatabase);
 
 function unused(): never {
@@ -119,10 +115,8 @@ function makeUserService(mobileService: UserMobileBindingPort) {
 }
 
 function createSmsFixture(code: string) {
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
-  const redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 0 });
-  const closeRedis = ownAuthApiTestExecutor(() => closeAuthApiRedisConnection(redis));
+  const redis = new Redis(authRedis.url, { lazyConnect: true, maxRetriesPerRequest: 0 });
+  const closeRedis = authRedis.registerClient(redis);
   const mobileService = createMobileService({
     cooldown: createMobileCodeCooldown(redis),
     redis,

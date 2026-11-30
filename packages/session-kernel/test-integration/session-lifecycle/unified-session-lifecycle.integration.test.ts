@@ -3,25 +3,19 @@ import { createConnection, createServer, type Socket } from "node:net";
 import type { ClientSessionObservation, UserSessionObservation } from "@iam/session-kernel";
 import { SessionObservationRequiredError, SessionStorageError } from "@iam/session-kernel";
 import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
-import Redis from "ioredis";
-import { closeRedisTestClient, resetRedisTestCase } from "../support/redis-test-harness";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
 let scope: Awaited<ReturnType<typeof createUnifiedSessionRedisTestScope>>;
-let stopScope: (() => Promise<void>) | undefined;
+const harness = createExclusiveRedisTestHarness();
 beforeEach(async () => {
-  stopScope = undefined;
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL must point to a dedicated Redis instance");
-  scope = await createUnifiedSessionRedisTestScope(url, {}, (close) => {
-    stopScope = close;
-  });
+  scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
 });
 afterEach(async () => {
-  await resetRedisTestCase(() => stopScope?.());
+  await harness.reset(true);
 });
 
 test("an initializing scope registers its stop before readiness and cannot return after being stopped", async () => {
-  const upstreamUrl = new URL(process.env.IAM_TEST_REDIS_URL!);
+  const upstreamUrl = new URL(harness.url);
   const sockets = new Set<Socket>();
   let observeReply!: () => void;
   let rejectReply!: (error: unknown) => void;
@@ -84,16 +78,13 @@ test("an initializing scope registers its stop before readiness and cannot retur
 test("scope close stops its connection while case data remains for the outer reset", async () => {
   const op = operation();
   await op.api.createUserSession(authentication);
-  const observer = new Redis(process.env.IAM_TEST_REDIS_URL!, {
-    maxRetriesPerRequest: 0,
-    retryStrategy: () => null,
-  });
+  const observer = await harness.openScope("session-lifecycle", ["redis"]);
   try {
     await scope.close();
-    const remaining = await observer.dbsize();
+    const remaining = await observer.clients.redis.dbsize();
     expect(remaining).toBeGreaterThan(0);
   } finally {
-    await closeRedisTestClient(observer);
+    await observer.close();
     op.close();
   }
 });

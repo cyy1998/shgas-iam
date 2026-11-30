@@ -2,13 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { createUserRepository } from "@auth-api/services/user/user.repository";
 import { UserStatus } from "@iam/contracts";
 import { users } from "@iam/db/schema";
-import type { AuthApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAuthApiPostgresTestHarness } from "../support/postgres-test-harness";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
-let harness: AuthApiPostgresTestHarness;
+let harness: DrizzlePostgresTestHarness;
 
 beforeAll(async () => {
-  harness = await createAuthApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

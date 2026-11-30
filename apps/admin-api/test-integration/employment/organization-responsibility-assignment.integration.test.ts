@@ -44,6 +44,8 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@iam/domain/organization";
 import {
@@ -61,17 +63,15 @@ import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
 } from "../../src/testing/admin-authorization";
-import type { AdminApiPostgresTestHarness } from "../support/postgres-test-harness";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import {
   createUserDocumentSourceConsumer,
   expectCompletedUserDocumentSources,
 } from "../support/user-document-workflow";
 
-let harness: AdminApiPostgresTestHarness | undefined;
+let harness: DrizzlePostgresTestHarness | undefined;
 
 beforeAll(async () => {
-  harness = await createAdminApiPostgresTestHarness();
+  harness = await createDrizzlePostgresTestHarness();
 });
 
 beforeEach(async () => {

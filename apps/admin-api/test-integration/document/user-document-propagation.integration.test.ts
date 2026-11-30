@@ -34,6 +34,7 @@ import {
   userDocuments,
   users,
 } from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { StoredUserDocumentSchema } from "@iam/documents/user/document";
 import {
   createSubjectFactsReader,
@@ -50,15 +51,14 @@ import {
   addTestAdminAuthorizationMiddleware,
   testFullOrganizationResponsibilityAuthorization,
 } from "../../src/testing/admin-authorization";
-import { createAdminApiPostgresTestHarness } from "../support/postgres-test-harness";
 import { type AdminApiRedisTestScope, createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
-let pg: Awaited<ReturnType<typeof createAdminApiPostgresTestHarness>>;
+let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
 beforeAll(async () => {
-  pg = await createAdminApiPostgresTestHarness();
+  pg = await createDrizzlePostgresTestHarness();
 });
 beforeEach(async () => {
   await pg.reset();
@@ -580,7 +580,7 @@ test.each([
   { targetType: RoleAssignmentTargetType.Organization, orgCode: "ROOT" },
 ] as const)("Admin publishes and revokes Global Roles through $targetType assignments", async (target) => {
   await runWithOwnedTestResources(async (lifecycle) => {
-    const redis = await createAdminApiRedisTestHarness();
+    const redis = createAdminApiRedisTestHarness();
     lifecycle.registerCleanup(() => redis.close());
     const scope = await redis.createScope();
     const context = runtime(undefined, { factsRedis: scope.redis });

@@ -6,14 +6,14 @@ import {
   OrganizationType,
 } from "@iam/contracts";
 import { employments, organizationResponsibilityAssignments, organizations, positions, users } from "@iam/db/schema";
-import { createMigratedPostgresTestHarness } from "../support/migrated-postgres-harness";
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 describe("Employment and responsibility relations through PostgreSQL", () => {
-  let harness: Awaited<ReturnType<typeof createMigratedPostgresTestHarness>>;
+  let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
   let assignmentId: number;
 
   beforeAll(async () => {
-    harness = await createMigratedPostgresTestHarness();
+    harness = await createDrizzlePostgresTestHarness();
     await harness.db.insert(users).values([
       { id: 10, username: "holder", name: "Holder" },
       { id: 11, username: "other", name: "Other" },

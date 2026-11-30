@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import {
   createUnifiedSessionInventory,
   createUnifiedSessionMaintenance,
@@ -8,17 +7,16 @@ import {
   type UnifiedSessionInventoryRedis,
 } from "@iam/session-kernel/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
-import Redis from "ioredis";
-import { closeRedisTestClient, resetRedisTestCase } from "../support/redis-test-harness";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
 test("maintenance clears all owner versions and Redis types using only SCAN and UNLINK", async () => {
-  const url = process.env.IAM_TEST_REDIS_URL;
-  if (!url) throw new Error("IAM_TEST_REDIS_URL is required");
-  const redis = new Redis(url, { maxRetriesPerRequest: 0, retryStrategy: () => null });
+  const harness = createExclusiveRedisTestHarness();
+  const {
+    clients: { redis },
+  } = await harness.openScope("session-maintenance", ["redis"]);
   const namespace = `test:maintenance:${randomUUID()}:`;
   let failure: unknown;
   try {
-    await redis.ping();
     const fixture = createSessionMaintenanceTestFixture(redis, namespace);
     const targetKeys = await fixture.seedVersionedKeys();
     const sentinel = `${namespace.slice(0, -1)}:unified:v1:untouched`;
@@ -56,7 +54,7 @@ test("maintenance clears all owner versions and Redis types using only SCAN and 
     failure = error;
   }
   try {
-    await resetRedisTestCase(() => closeRedisTestClient(redis));
+    await harness.reset();
   } catch (error) {
     if (failure !== undefined) throw new AggregateError([failure, error], "Kernel maintenance test and reset failed");
     throw error;

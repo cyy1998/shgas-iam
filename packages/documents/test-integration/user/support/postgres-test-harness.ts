@@ -1,11 +1,11 @@
+import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import postgres from "postgres";
-import { createDocumentsPostgresTestHarness } from "../../support/postgres-test-harness";
 
 export type PostgresTestHarness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
 export async function createPostgresTestHarness(max = 4) {
-  const pg = await createDocumentsPostgresTestHarness(max);
+  const pg = await createDrizzlePostgresTestHarness({ client: { max, onnotice() {} } });
   // Keep lock holders and lock observation independent of the client under test,
   // including the test that pins its session settings to one connection.
   const blocker = postgres(pg.databaseUrl, { max: 2, connect_timeout: 5 });

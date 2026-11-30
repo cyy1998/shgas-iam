@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { requireExternalTestUrl } from "@iam/test-support/external-test-resources";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
   captureProcessOutput,
   createProcessSmokeEnvironment,
@@ -8,20 +9,15 @@ import {
   spawnOwnedProcessTree,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
-import { useAuthApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
 
-const getDatabase = useAuthApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 const entryOptions = {
   label: "Auth API production entry",
   temporaryDirectoryPrefix: "iam-auth-api-entry-",
   hostname: "localhost",
 };
 
-const redisUrl = requireExternalTestUrl({
-  environment: process.env,
-  lane: "Auth API entry",
-  name: "IAM_TEST_REDIS_URL",
-});
+const redisUrl = requireDedicatedRedisTestUrl();
 
 test(
   "starts with authentication settings alone, checks dependencies and stops on SIGTERM",

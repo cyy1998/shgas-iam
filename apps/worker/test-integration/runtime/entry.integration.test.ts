@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
   createProcessSmokeEnvironment,
   spawnOwnedProcessTree,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
-import { useWorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import { resolveWorkerRedisTestUrl } from "../support/redis-test-harness";
 
-const getDatabase = useWorkerPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 test("Worker starts its consumer, reports readiness and shuts down", async () => {
   const result = await withReadyProcess({
@@ -25,7 +25,7 @@ test("Worker starts its consumer, reports readiness and shuts down", async () =>
           overrides: {
             NODE_ENV: "test",
             IAM_WORKER_DATABASE_URL: getDatabase().databaseUrl,
-            IAM_WORKER_REDIS_URL: resolveWorkerRedisTestUrl(process.env),
+            IAM_WORKER_REDIS_URL: requireDedicatedRedisTestUrl(),
             IAM_WORKER_ENABLED_MODULES: "organization-document",
             IAM_WORKER_HTTP_ENABLED: "true",
             IAM_WORKER_HTTP_HOSTNAME: context.hostname,

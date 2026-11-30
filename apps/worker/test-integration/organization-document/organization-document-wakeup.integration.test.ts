@@ -3,6 +3,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import process from "node:process";
 import { OrganizationLevel, OrganizationType } from "@iam/contracts";
 import { organizationClosures, organizations } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   type CreateOrganizationDocumentInvalidationInput,
   createOrganizationDocumentInvalidation,
@@ -12,15 +13,15 @@ import {
   createOrganizationDocumentWorkerModule,
   createOrganizationDocumentWriteResources,
 } from "@iam/jobs/documents/organization";
-import { parseDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  parseDedicatedRedisTestUrl,
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+  runWithOwnedTestResources,
+} from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
-import { useWorkerPostgresTestHarness } from "../support/postgres-test-harness";
-import {
-  createWorkerRedisTestHarness,
-  resetWorkerRedisTestDatabase,
-  resolveWorkerRedisTestUrl,
-} from "../support/redis-test-harness";
+import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 
 const logger = { info() {}, warn() {}, error() {} };
 
@@ -166,13 +167,13 @@ test("a ready Redis connection that becomes silent times out, releases its socke
   });
 }, 20_000);
 
-const getPostgres = useWorkerPostgresTestHarness();
+const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 async function withFixture(work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   const stopExecutors: Array<() => Promise<void> | void> = [];
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
     registerCleanup(async () => {
-      if (stopExecutors.length) await resetWorkerRedisTestDatabase(stopExecutors);
+      if (stopExecutors.length) await resetRedisTestDatabase(stopExecutors);
     });
     await work(await createFixture(stopExecutors));
   });
@@ -184,7 +185,7 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
   stopExecutors.push(redis.close);
   const redisConfig = parseDedicatedRedisTestUrl({
     name: "IAM_TEST_REDIS_URL",
-    value: resolveWorkerRedisTestUrl(process.env),
+    value: requireDedicatedRedisTestUrl(),
   });
   await pg.db.insert(organizations).values({
     id: 1,

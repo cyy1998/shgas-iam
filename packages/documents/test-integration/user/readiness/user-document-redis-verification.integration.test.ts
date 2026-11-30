@@ -13,7 +13,7 @@ let pg: Awaited<ReturnType<typeof createPostgresTestHarness>>;
 let redis: Awaited<ReturnType<typeof createRedisTestHarness>>;
 beforeAll(async () => {
   pg = await createPostgresTestHarness();
-  redis = await createRedisTestHarness();
+  redis = createRedisTestHarness();
 });
 afterAll(async () => {
   await redis?.close();
