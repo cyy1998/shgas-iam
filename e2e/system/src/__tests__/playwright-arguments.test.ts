@@ -25,3 +25,10 @@ test("preserves the delimiter and every subsequent argument as a Playwright posi
     playwright: ["--", "--skip-build", "--keep"],
   });
 });
+
+test.each(["--shard=1/2", "--shard=2/2"])("forwards %s as a Playwright option", (shard) => {
+  expect(parsePlaywrightArguments([shard])).toEqual({
+    runtime: { skipBuild: false, keep: false },
+    playwright: [shard],
+  });
+});

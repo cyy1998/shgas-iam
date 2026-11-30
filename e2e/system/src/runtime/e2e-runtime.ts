@@ -38,12 +38,30 @@ export interface E2ERuntimeOptions {
 
 const resourcePrefix = "test-results/e2e";
 const cacheComposeFile = "e2e/system/docker-compose.e2e.gha-cache.yml";
+const cacheExportComposeFile = "e2e/system/docker-compose.e2e.gha-cache-export.yml";
 const infrastructureServices = ["postgres", "redis", "apisix-etcd", "apisix", "e2e-stubs"];
 const applicationServices = ["auth-api", "sso-api", "integration-api", "admin-api", "gateway-api", "admin", "sso"];
 const buildServices = ["apisix", "e2e-stubs", "worker", ...applicationServices];
 const e2eStubsHttpPort = 8080;
 const apisixAdminKey = "dev-local-admin-key-change-me";
 const adminPassword = "iam-e2e-admin-password-local-only";
+
+export function resolveBuildCacheOverlays(env: Readonly<Record<string, string | undefined>>): string[] {
+  const cache =
+    env.IAM_E2E_BUILDX_CACHE?.trim().toLowerCase() ||
+    (env.CI === "true" && (env.ACTIONS_CACHE_URL || env.ACTIONS_RESULTS_URL) ? "gha" : "off");
+  switch (cache) {
+    case "gha":
+      return [cacheComposeFile, cacheExportComposeFile];
+    case "gha-ro":
+      return [cacheComposeFile];
+    case "off":
+    case "none":
+      return [];
+    default:
+      throw new Error("IAM_E2E_BUILDX_CACHE must be gha, gha-ro, off, or none");
+  }
+}
 
 export async function withE2ERuntime<T>(
   options: E2ERuntimeOptions,
@@ -239,20 +257,14 @@ async function prepareImages(
     return;
   }
 
-  const cache = process.env.IAM_E2E_BUILDX_CACHE?.trim().toLowerCase();
-  if (cache && !["gha", "off", "none"].includes(cache)) {
-    throw new Error("IAM_E2E_BUILDX_CACHE must be gha, off, or none");
-  }
-  const useGhaCache =
-    cache === "gha" ||
-    (!cache && process.env.CI === "true" && Boolean(process.env.ACTIONS_CACHE_URL || process.env.ACTIONS_RESULTS_URL));
+  const cacheArgs = resolveBuildCacheOverlays(process.env).flatMap((file) => ["--file", join(run.root, file)]);
   const logPath = join(run.root, run.record.artifactDirectory, "build.log");
   console.log(`[e2e] build ${buildServices.length} images (concurrency ${concurrency}); log ${logPath}`);
-  const result = await runComposeCommand(
-    run,
-    [...(useGhaCache ? ["--file", join(run.root, cacheComposeFile)] : []), "build", ...buildServices],
-    { signal, timeoutMs: 20 * 60_000, fullLogFile: logPath },
-  );
+  const result = await runComposeCommand(run, [...cacheArgs, "build", ...buildServices], {
+    signal,
+    timeoutMs: 20 * 60_000,
+    fullLogFile: logPath,
+  });
   if (result.exitCode !== 0)
     throw new Error(`E2E image build failed; inspect ${logPath}\n${result.output.split("\n").slice(-40).join("\n")}`);
   for (const service of buildServices) {
