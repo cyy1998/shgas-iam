@@ -1,4 +1,8 @@
 import { createRouter } from "@iam/api-core/core/create-router";
+import {
+  CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
+  CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
+} from "@iam/api-core/http/custom-sso-delivery-openapi";
 import type { PublicBindings } from "@iam/api-core/types";
 import {
   createPermittedClientSubjectProjectionService,
@@ -27,10 +31,6 @@ import { createUnifiedAuthorizationHandlers } from "@sso-api/routes/sso/unified-
 import { createUnifiedCallbackHandler } from "@sso-api/routes/sso/unified-callback.handler";
 import { createUnifiedTokenHandler } from "@sso-api/routes/sso/unified-token.handler";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@sso-api/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
-import {
-  CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
-  CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
-} from "@sso-api/services/sso/transport/custom-sso-delivery.security";
 
 export interface CustomSsoCompositionOptions {
   authorization: Omit<UnifiedCustomSsoAuthorizationOptions, "redirectUrls">;

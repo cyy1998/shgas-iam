@@ -10,8 +10,8 @@ import {
 } from "@iam/contracts";
 import { API_PREFIX } from "@sso/constants/config";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
+import { readRetryAfter, ServiceError } from "@sso/lib/request";
 import { imageCaptchaProofOptions } from "@sso/services/image-captcha";
-import { readRetryAfter, ServiceError } from "@sso/utils/request";
 
 export type WechatQrContinuation =
   | { oidcReturn: string }

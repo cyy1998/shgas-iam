@@ -5,7 +5,7 @@ import type {
   DelegationUpdateInput,
 } from "@iam/delegation/wire";
 import { DelegationDetailSchema } from "@iam/delegation/wire";
-import { request } from "@sso/utils/request";
+import { request } from "@sso/lib/request";
 
 export type { DelegationDetail } from "@iam/delegation/wire";
 export type DelegationDirection = "outgoing" | "incoming";

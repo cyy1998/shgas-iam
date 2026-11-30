@@ -8,7 +8,6 @@
     "module": "Preserve",
     "moduleResolution": "bundler",
     "paths": {
-      "@ops/test/*": ["./src/testing/*"],
       "@ops/*": ["./src/*"],
       "~ops/*": ["./*"]
     },

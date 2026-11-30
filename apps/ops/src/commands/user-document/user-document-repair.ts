@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import type { UserDocumentRepairOptions } from "@iam/documents/user/maintenance";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 
 interface UserDocumentRepairCliOptions extends UserDocumentRepairOptions {
   deadlineMs: number;
@@ -45,7 +45,7 @@ export function parseUserDocumentRepairArgs(argv: string[]): UserDocumentRepairC
   )
     throw new RangeError("repair requires a positive safe limit and valid stale-before");
   return {
-    deadlineMs: parseDocumentCommandDeadline(values["deadline-ms"]),
+    deadlineMs: parseCommandDeadline(values["deadline-ms"]),
     staleBefore: values["stale-before"] === undefined ? undefined : new Date(values["stale-before"]),
     limit: values.limit === undefined ? undefined : Number(values.limit),
     subjectAccessOnly: values["subject-access-only"],

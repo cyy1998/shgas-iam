@@ -1,5 +1,5 @@
 import { IMAGE_CAPTCHA_PROOF_HEADER, type ImageCaptchaAnswer, type ImageCaptchaChallenge } from "@iam/contracts";
-import { request } from "@sso/utils/request";
+import { request } from "@sso/lib/request";
 
 export function imageCaptchaProofOptions(proof?: string): RequestInit {
   return proof ? { mode: "same-origin", headers: { [IMAGE_CAPTCHA_PROOF_HEADER]: proof } } : {};

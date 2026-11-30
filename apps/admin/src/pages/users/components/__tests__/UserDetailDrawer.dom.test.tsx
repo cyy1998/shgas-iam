@@ -36,10 +36,10 @@ vi.mock("@admin/components/StatusTag", () => ({
 vi.mock("@admin/components/audit/AuditLogTable", () => ({
   default: () => null,
 }));
-vi.mock("@admin/pages/employments/components/EmploymentFormModal", () => ({
+vi.mock("@admin/components/employment/EmploymentFormModal", () => ({
   default: () => null,
 }));
-vi.mock("@admin/pages/employments/components/TransferModal", () => ({
+vi.mock("@admin/components/employment/TransferModal", () => ({
   default: ({ employment, open }: { employment: { id: number } | null; open: boolean }) =>
     open ? (
       <div aria-label="转岗任职" role="dialog">

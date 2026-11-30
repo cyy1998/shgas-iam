@@ -7,7 +7,7 @@ import {
 import { sql } from "drizzle-orm";
 import { boolean, check, integer, jsonb, snakeCase, text, unique, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const CUSTOM_ATTRIBUTE_DEFINITION_CODE_UNIQUE = "custom_attribute_definition_entity_code_unique";
 

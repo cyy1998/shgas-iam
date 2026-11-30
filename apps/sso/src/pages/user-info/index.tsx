@@ -10,12 +10,12 @@ import {
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
+import { ServiceError } from "@sso/lib/request";
 import { useSso } from "@sso/models/sso-context";
+import { mobileSet, passwordChange } from "@sso/services/account";
 import { selfMobileSendMsg } from "@sso/services/open";
-import { mobileSet, passwordChange } from "@sso/services/public";
 import type { Employment } from "@sso/types/api";
 import { confirmPasswordRule, passwordRule, phoneRule } from "@sso/utils/form-check";
-import { ServiceError } from "@sso/utils/request";
 import { getQuery } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
 import { useEffect, useState } from "react";

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, snakeCase, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const employments = snakeCase.table(
   "employment",

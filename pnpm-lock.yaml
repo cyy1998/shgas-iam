@@ -189,6 +189,9 @@ importers:
       '@iam/runtime':
         specifier: workspace:*
         version: link:packages/runtime
+      '@iam/test-support':
+        specifier: workspace:*
+        version: link:packages/test-support
       '@types/bun':
         specifier: 1.4.4
         version: 1.4.4
@@ -240,9 +243,6 @@ importers:
       '@ant-design/pro-components':
         specifier: 3.1.14-2
         version: 3.1.14-2(antd@6.7.1(date-fns@2.0.0)(luxon@3.7.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)
-      '@iam/client-subject-projection':
-        specifier: workspace:*
-        version: link:../../packages/client-subject-projection
       '@iam/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

@@ -1,7 +1,7 @@
 import { ReloadOutlined } from "@ant-design/icons";
 import { ApiErrorCode, type ImageCaptchaChallenge } from "@iam/contracts";
+import { ServiceError } from "@sso/lib/request";
 import { fetchImageCaptcha, verifyImageCaptcha } from "@sso/services/image-captcha";
-import { ServiceError } from "@sso/utils/request";
 import { Button, Input, type InputRef, Space, Spin } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import "./ImageCaptchaField.less";

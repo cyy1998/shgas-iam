@@ -33,7 +33,7 @@ vi.mock("@admin/pages/employments/components/EmploymentDetailDrawer", () => ({
     return props.open ? <div>employment-{props.employmentId}</div> : null;
   },
 }));
-vi.mock("@admin/pages/employments/components/EmploymentFormModal", () => ({
+vi.mock("@admin/components/employment/EmploymentFormModal", () => ({
   default: () => null,
 }));
 vi.mock("@admin/services/employment", () => ({ searchEmployments: vi.fn() }));

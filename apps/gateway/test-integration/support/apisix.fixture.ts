@@ -2,7 +2,7 @@ import {
   assertApisixAdminEmpty,
   parseApisixAdminConfig,
   verifyApisixAdminBaseline,
-} from "../../../../scripts/test-resources/apisix-admin.ts";
+} from "@iam/test-support/apisix-admin";
 import { ApisixWriteError } from "../../src/apisix.error";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
 import { deleteOrder, getDefinition, getResourceId } from "../../src/resources";

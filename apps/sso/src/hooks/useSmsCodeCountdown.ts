@@ -1,5 +1,5 @@
 import { ApiErrorCode } from "@iam/contracts";
-import { ServiceError } from "@sso/utils/request";
+import { ServiceError } from "@sso/lib/request";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const DEFAULT_COUNTDOWN_SECONDS = 60;

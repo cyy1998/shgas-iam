@@ -9,12 +9,12 @@ import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
 import * as ssoRoutes from "@auth-api/routes/sso/sso.routes";
 import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
+import type { CreateAppOptions } from "@iam/api-core/core/create-app";
+import { createRouter } from "@iam/api-core/core/create-router";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
-} from "@auth-api/services/sso/transport/custom-sso-delivery.security";
-import type { CreateAppOptions } from "@iam/api-core/core/create-app";
-import { createRouter } from "@iam/api-core/core/create-router";
+} from "@iam/api-core/http/custom-sso-delivery-openapi";
 import type { PublicBindings } from "@iam/api-core/types";
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";

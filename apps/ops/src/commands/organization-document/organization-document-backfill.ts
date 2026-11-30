@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 
 export interface OrganizationDocumentBackfillCommandDeps {
   processor: {
@@ -34,7 +34,7 @@ async function main(args: string[], context: CommandContext) {
     options: { "batch-size": { type: "string" }, "deadline-ms": { type: "string" } },
     strict: true,
   });
-  const deadlineMs = parseDocumentCommandDeadline(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const { parseOrganizationDocumentBackfillCommandEnv } = await import("@ops/env");
   const env = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
   const batchSize =

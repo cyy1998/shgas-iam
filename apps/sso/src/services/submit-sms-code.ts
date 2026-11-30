@@ -1,6 +1,6 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
-import { request, ServiceError } from "@sso/utils/request";
+import { request, ServiceError } from "@sso/lib/request";
 import { message } from "antd";
 
 export async function submitSmsCode(path: string, body: { code: string }, getNewCode: string) {

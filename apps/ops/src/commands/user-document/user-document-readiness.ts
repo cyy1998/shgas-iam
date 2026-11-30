@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 
 interface UserDocumentGateReport {
   version: number;
@@ -73,7 +73,7 @@ function parseReadinessArgs(argv: string[]) {
   if (positionals.length !== 1) throw new Error("User Document readiness accepts exactly one operation");
   return {
     operation,
-    deadlineMs: parseDocumentCommandDeadline(values["deadline-ms"]),
+    deadlineMs: parseCommandDeadline(values["deadline-ms"]),
     batchSize: values["batch-size"] === undefined ? undefined : Number(values["batch-size"]),
   };
 }

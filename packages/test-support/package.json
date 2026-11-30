@@ -7,7 +7,10 @@
     "kind": "test-support"
   },
   "exports": {
+    "./apisix-admin": "./src/apisix-admin.ts",
+    "./dedicated-postgres-test-url": "./src/dedicated-postgres-test-url.ts",
     "./external-test-resources": "./src/external-test-resources.ts",
+    "./owned-command": "./src/owned-command.ts",
     "./postgres-test-harness": "./src/postgres-test-harness.ts",
     "./process-smoke-harness": "./src/process-smoke-harness.ts"
   },

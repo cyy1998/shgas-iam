@@ -1,3 +1,4 @@
+import { ServiceError } from "@sso/lib/request";
 import {
   createPersonalDelegation,
   type DelegationClientChoice,
@@ -9,7 +10,6 @@ import {
   getDelegationUsers,
   updatePersonalDelegation,
 } from "@sso/services/delegation";
-import { ServiceError } from "@sso/utils/request";
 import { Alert, DatePicker, Form, Input, Modal, Select } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useRef, useState } from "react";

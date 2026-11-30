@@ -1,7 +1,7 @@
 import type {
   ClientDelegationResolutionObservation,
   ClientDelegationResolutionQuery,
-} from "./resolve-client-delegations.type";
+} from "@integration-api/services/delegation/client-delegation-resolution.type";
 
 export interface ClientDelegationResolutionPort {
   resolveCurrent: (query: ClientDelegationResolutionQuery) => Promise<ClientDelegationResolutionObservation>;

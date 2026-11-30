@@ -1,5 +1,5 @@
-import { requestEmploymentOptionsWithoutId } from "@admin/components/employment-select-options";
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import { requestEmploymentOptionsWithoutId } from "@admin/services/employment-select-options";
 import { createOrganizationResponsibilityAssignment } from "@admin/services/organization-responsibility";
 import { ModalForm, ProForm, ProFormSelect } from "@ant-design/pro-components";
 import {

@@ -1,11 +1,11 @@
 import { ClientDelegationStatus } from "@iam/delegation/wire";
+import { ServiceError } from "@sso/lib/request";
 import {
   type DelegationDetail,
   type DelegationDirection,
   searchPersonalDelegations,
   updatePersonalDelegation,
 } from "@sso/services/delegation";
-import { ServiceError } from "@sso/utils/request";
 import { Alert, Button, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import DelegationEditor from "./DelegationEditor";

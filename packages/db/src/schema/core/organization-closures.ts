@@ -1,6 +1,6 @@
 import { index, integer, snakeCase, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const organizationClosures = snakeCase.table(
   "organization_closure",

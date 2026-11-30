@@ -15,7 +15,7 @@ import {
   parseUserDocumentCommandEnv,
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "@ops/env";
-import { parseDocumentCommandDeadline } from "../document-command-lifecycle";
+import { parseCommandDeadline } from "../deadline-option";
 import { InitializationInputSchema, resolveInitializationSecrets } from "./initialization-input";
 import { initializeSourceFacts, verifyInitializationSource } from "./initialization-source";
 
@@ -30,7 +30,7 @@ async function main(args: string[]) {
     throw new Error("initialization-invalid-arguments");
   const input = InitializationInputSchema.parse(await Bun.file(values.input).json());
   const secrets = resolveInitializationSecrets(process.env);
-  const deadlineMs = parseDocumentCommandDeadline(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const env = parseUserDocumentPostgresReadinessCommandEnv(process.env);
   const logger = createLogger({
     nodeEnv: env.nodeEnv,

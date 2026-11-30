@@ -15,21 +15,13 @@ argument-hint: "[tier/category/feature-name]"
 ## 文件结构
 
 ```
-src/db/schema/
-├── _shard/              # 共享定义
-│   ├── base-columns.ts  # 基础列（id/createdAt/updatedAt/createdBy/updatedBy）
-│   ├── enums.ts         # 数据库枚举定义
-│   └── types/           # 共享类型
-├── _infra/              # 基础设施表（非业务表）
-│   └── queue/           # 队列任务
-├── admin/               # 管理端表
-│   ├── system/          # 系统管理
-│   └── auth/            # 认证相关
-├── client/              # 客户端表
-└── index.ts             # 统一导出
+packages/db/src/schema/
+├── _shared/
+│   └── base-columns.ts  # 基础列（id/createTime/updateTime/isDelete）
+├── core/                # 业务表
+├── log/                 # 审计日志表
+└── index.ts             # Drizzle Kit 的 schema 入口
 ```
-
-> `_infra` 目录使用下划线前缀，存放基础设施相关的表（如审计日志、队列任务记录等），与业务表分开管理。
 
 ## 核心规则
 
@@ -80,9 +72,8 @@ export const users = adminSchema.table("users", {
 
 ### 表定义边界
 
-- 业务表放在 `src/db/schema/{tier}/{category}/`
-- 基础设施表放在 `src/db/schema/_infra/`
-- 共享列、枚举、JSON 类型放在 `src/db/schema/_shard/`
+- 表定义放在 `packages/db/src/schema/<domain>/`
+- 共享列、枚举、JSON 类型放在 `packages/db/src/schema/_shared/`。领域表通过 `../_shared/base-columns` 导入 `baseColumns`
 - 每个 schema 文件只定义当前业务聚合需要的表、索引、约束和 Zod schema
 - 不要把 Relations v2 写在表定义文件中；关系放到 `src/db/relations/`，具体写法参考 `drizzle-v1` skill
 
@@ -175,10 +166,10 @@ for (const item of items) {
 
 ### 创建新表
 
-1. 在 `src/db/schema/{tier}/{category}/` 下创建文件
+1. 在 `packages/db/src/schema/<domain>/` 下创建文件
 2. 使用 `snakeCase.table` 定义表结构（继承 baseColumns）
 3. 创建 selectSchema、insertSchema、updateSchema
-4. 在 `src/db/schema/index.ts` 中导出
+4. 同步维护领域导出与 `packages/db/src/schema/index.ts` 的顶层导出
 5. 如有关系，新增 `src/db/relations/{tier}/{feature}.ts` 并在 relations index 注册
 6. 运行 `pnpm push`（开发环境）
 

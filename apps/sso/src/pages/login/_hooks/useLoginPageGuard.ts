@@ -1,6 +1,6 @@
 import { checkCustomSsoLoginPageGuard, checkOidcLoginPageGuard } from "@sso/services/login-page-guard";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isValidOidcReturnHandle } from "./oidc-return";
+import { isValidOidcReturnHandle } from "../oidc-return";
 
 export type LoginPageGuardStatus = "checking" | "continuing" | "invalid_request" | "login" | "unavailable" | "unsafe";
 

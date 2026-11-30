@@ -46,7 +46,7 @@ for entry in mime.types debug.yaml cert; do
   if [[ -e "$install/conf/$entry" ]]; then ln -s "$install/conf/$entry" "$prefix/conf/"; fi
 done
 if [[ -d "$install/ui" ]]; then ln -s "$install/ui" "$prefix/"; fi
-# Keep plugins and plugin_attr in sync with apps/gateway/test-integration/support/apisix.config.yaml.
+# Keep plugins and plugin_attr in sync with scripts/test-resources/apisix/apisix.config.yaml.
 cat > "$prefix/conf/config.yaml" <<'YAML'
 deployment:
   role: traditional

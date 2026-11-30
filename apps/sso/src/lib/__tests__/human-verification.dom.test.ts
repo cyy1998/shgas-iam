@@ -1,8 +1,8 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ServiceError } from "../../utils/request";
 import { withHumanVerification } from "../human-verification";
+import { ServiceError } from "../request";
 
 const capSolve = vi.hoisted(() => vi.fn());
 

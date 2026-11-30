@@ -4,7 +4,7 @@ import { CustomError } from "@iam/runtime/errors";
 import type {
   ClientDelegationResolutionIntegrityViolation,
   ClientDelegationResolutionMissingInputs,
-} from "./resolve-client-delegations.type";
+} from "@integration-api/services/delegation/client-delegation-resolution.type";
 
 export const CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE = "委托解析输入无法识别";
 export const CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE = "委托解析暂时不可用";

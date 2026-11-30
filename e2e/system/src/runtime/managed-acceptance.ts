@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
-import { createManagedIamOutputFilter, managedIamFailure, readManagedIamInput } from "../journeys/managed-iam-input.ts";
+import { runOwnedCommand } from "@iam/test-support/owned-command";
+import { createManagedIamOutputFilter, managedIamFailure, readManagedIamInput } from "./managed-iam-input.ts";
 
 export async function runManagedAcceptance(signal: AbortSignal) {
   const inputFile = process.env.IAM_MANAGED_ACCEPTANCE_INPUT_FILE;

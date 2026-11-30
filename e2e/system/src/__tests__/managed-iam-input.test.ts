@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runOwnedCommand } from "@iam/test-support/owned-command";
 import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
-import { runOwnedCommand } from "../../../../scripts/owned-command.ts";
-import { managedIamFailure, parseManagedIamInput } from "../journeys/managed-iam-input";
+import { managedIamFailure, parseManagedIamInput } from "../runtime/managed-iam-input";
 
 function fixture() {
   return {

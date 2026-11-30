@@ -1,7 +1,7 @@
 import { type Json, sql } from "drizzle-orm";
 import { bigint, check, index, integer, jsonb, snakeCase, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema, jsonSchema } from "drizzle-orm/zod";
-import { baseColumns } from "../_shard/base-columns";
+import { baseColumns } from "../_shared/base-columns";
 
 export const userDocuments = snakeCase.table(
   "user_document",
