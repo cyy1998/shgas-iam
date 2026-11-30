@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import {
   ApiErrorCode,
   ClientSsoCallbackType,
@@ -9,15 +10,15 @@ import {
 } from "@iam/contracts";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clients, userDocuments, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
-import { cleanupAfterFixtureFailure, closeFixtureResources } from "../oidc/oidc.fixture";
-import { ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { fixture } from "./custom-sso.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
 
 const client = "expense";
@@ -28,16 +29,22 @@ const policy = {
   admissionFilter: { field: "userType", op: "eq", value: UserType.Formal },
 };
 
-async function admissionFixture(callbackType = ClientSsoCallbackType.Business, admissionEnabled = true) {
-  const resources: Array<() => Promise<void>> = [];
-  const close = ownApiTestExecutor(() => closeFixtureResources(resources));
+async function admissionFixture({ callbackType = ClientSsoCallbackType.Business, admissionEnabled = true } = {}) {
+  const resources = createTestResourceCleanupStack();
+  const close = apiRedis.registerStopExecutor(resources.close);
   try {
     const { db } = getDatabase();
-    const f = await fixture(30, undefined, 45, 60, undefined, {
-      evaluator: createApplicationAdmissionEvaluator(db),
+    const scope = await apiRedis.openScope("custom-sso-admission", ["snapshots"]);
+    resources.registerCleanup(scope.close);
+    const snapshots = createClientSnapshots({
+      redis: scope.clients.snapshots,
       source: createClientSnapshotRepository(db),
     });
-    resources.push(f.close);
+    const f = await fixture({
+      admission: createApplicationAdmissionEvaluator(db),
+      clients: snapshots.client,
+    });
+    resources.registerCleanup(f.close);
     await db.insert(clients).values({
       clientCode: client,
       clientName: "费用报销",
@@ -72,19 +79,18 @@ async function admissionFixture(callbackType = ClientSsoCallbackType.Business, a
     }
     async function enablePolicy() {
       await db.update(clients).set({ admissionEnabled: true }).where(eq(clients.clientCode, client));
-      if (!f.invalidateClient) throw new Error("Missing admission snapshot invalidation fixture");
-      await f.invalidateClient(client);
+      await snapshots.invalidateClient(client);
     }
     return { ...f, db, close, authorize, enablePolicy };
   } catch (error) {
-    return await cleanupAfterFixtureFailure(error, close);
+    return await resources.cleanupAfterFailure(error);
   }
 }
 
 test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
   "%s authorization sends a nonmatching user to the same IAM entry without an application session or Code",
   async (callbackType) => {
-    const f = await admissionFixture(callbackType);
+    const f = await admissionFixture({ callbackType });
     try {
       await publishUserDocument(f.db, 1);
       const root = await f.login();
@@ -120,7 +126,7 @@ test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
 );
 
 test("closed admission skips document lookup; missing and corrupt documents return a retryable result", async () => {
-  const f = await admissionFixture(ClientSsoCallbackType.Business, false);
+  const f = await admissionFixture({ admissionEnabled: false });
   try {
     const root = await f.login();
     const granted = await f.authorize(root);

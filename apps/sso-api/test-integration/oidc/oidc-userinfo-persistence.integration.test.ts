@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import {
   OidcScope,
   OrganizationLevel,
@@ -26,32 +25,29 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "@iam/documents/user/document";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import Redis from "ioredis";
-import { closeApiRedisConnection, ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
-import { cleanupAfterFixtureFailure, closeFixtureResources } from "./oidc.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+
 import { userInfoFixture } from "./oidc-userinfo.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
 
 test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallback and transient I/O boundaries", async () => {
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
-  const resources: Array<() => unknown | Promise<unknown>> = [];
-  const close = ownApiTestExecutor(() => closeFixtureResources(resources));
+  const resources = createTestResourceCleanupStack();
+  const close = apiRedis.registerStopExecutor(resources.close);
   try {
     const pg = getDatabase();
-    const redis = new Redis(redisUrl, { maxRetriesPerRequest: 0, retryStrategy: () => null });
-    resources.push(() => closeApiRedisConnection(redis));
-    const cleanup = new Redis(redisUrl);
+    const scope = await apiRedis.openScope("oidc-userinfo", ["reader", "cleanup"]);
+    resources.registerCleanup(scope.close);
+    const { reader: redis, cleanup } = scope.clients;
     const ownedKeys = new Set<string>();
-    resources.push(() => closeApiRedisConnection(cleanup));
     const cache = createSubjectFactsRedisCache(
       {
         async get(key) {
@@ -75,8 +71,8 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       }),
       cache,
     });
-    const f = await userInfoFixture(reader);
-    resources.push(() => f.close());
+    const f = await userInfoFixture({ subjectFacts: reader });
+    resources.registerCleanup(() => f.close());
     const otherClientCode = "other-app";
     f.addClient(otherClientCode);
     const issued = await f.issue();
@@ -332,7 +328,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     expect(await pgFailure.json()).toMatchObject({ error: "temporarily_unavailable" });
     expect(await f.oidcState.readToken(issued.access_token)).not.toBeNull();
   } catch (failure) {
-    await cleanupAfterFixtureFailure(failure, close);
+    await resources.cleanupAfterFailure(failure);
   }
   await close();
 });

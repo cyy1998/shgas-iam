@@ -89,7 +89,7 @@ async function confirm(f: Fixture, entry: Entry, xsrf: string, yes: boolean) {
 for (const entry of entries) {
   for (const confidential of [false, true]) {
     test(`${entry} issuer completes Discovery, shared-key Code/Token and UserInfo for ${confidential ? "Confidential" : "Public"}`, async () => {
-      const f = await fixture(undefined, true);
+      const f = await fixture({ withTokens: true });
       try {
         if (confidential) {
           await f.setClient((value) => ({
@@ -156,7 +156,7 @@ for (const entry of entries) {
 
   for (const mode of ["query", "fragment", "form_post"]) {
     test(`${entry} ${mode} safe authorization errors identify the accepted issuer`, async () => {
-      const f = await fixture(undefined, true);
+      const f = await fixture({ withTokens: true });
       try {
         const response = await f.request(
           `/oidc/auth?${f.parameters({ response_mode: mode, response_type: "token" })}`,
@@ -188,7 +188,7 @@ for (const entry of entries) {
   }
 
   test(`${entry} an unregistered authorization redirect is rejected locally without state or Cookie effects`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       const response = await f.request(`/oidc/auth?${f.parameters({ redirect_uri: "https://attacker.example/cb" })}`, {
         headers: { "X-IAM-Entry-Network": entry },
@@ -208,7 +208,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} continuation rejects the other issuer before permission, completion, consumption or Cookie effects`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       f.setEntry(entry);
       const start = await f.authorize({ prompt: "login" });
@@ -244,7 +244,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} wrong-issuer Code is consumed, revokes only the shared original relationship and cannot be retried`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       await f.login();
       const first = await token(f, entry);
@@ -288,7 +288,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} UserInfo mismatch does not acquire session facts or change online state`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       await f.login();
       const issued = await token(f, entry);
@@ -309,7 +309,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} logout hint mismatch does not acquire session facts or change online state`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       await f.login();
       const issued = await token(f, entry);
@@ -333,7 +333,7 @@ for (const entry of entries) {
 
   for (const yes of [false, true]) {
     test(`${entry} logout choice confirm=${yes} cannot consume or act through another issuer`, async () => {
-      const f = await fixture(undefined, true);
+      const f = await fixture({ withTokens: true });
       try {
         await f.login();
         const issued = await token(f, entry);
@@ -364,7 +364,7 @@ for (const entry of entries) {
 
 for (const entry of [undefined, "", "external, internal", "INTERNAL", "unknown"]) {
   test(`missing or illegal trusted entry ${String(entry)} fails before all OIDC state effects`, async () => {
-    const f = await fixture(undefined, true);
+    const f = await fixture({ withTokens: true });
     try {
       await f.login();
       const issued = await authorize(f, "external");
@@ -413,9 +413,7 @@ for (const entry of [undefined, "", "external, internal", "INTERNAL", "unknown"]
 
 test("equal configured origins allow opposite entry labels throughout continuation, Token, UserInfo and logout", async () => {
   const issuer = "https://iam.example/oidc";
-  const f = await fixture(undefined, true, undefined, 45, undefined, true, undefined, true, false, {
-    issuers: { internal: issuer, external: issuer },
-  });
+  const f = await fixture({ withTokens: true, authorization: { issuers: { internal: issuer, external: issuer } } });
   try {
     f.setEntry("internal");
     const started = await f.authorize();
@@ -460,7 +458,7 @@ for (const entry of entries) {
     "revoke-after",
   ] as const) {
     test(`${entry} cross-issuer ${failure} preserves the authentication/location gates and distinct consumption/revocation reports`, async () => {
-      const f = await fixture(undefined, true);
+      const f = await fixture({ withTokens: true });
       try {
         const confidential = failure === "secret" || failure === "issuer";
         if (confidential) {
@@ -540,7 +538,7 @@ for (const entry of entries) {
 
   for (const winnerEntry of [entry, other(entry)]) {
     test(`${entry} Code concurrent requests with ${winnerEntry} consuming first never deliver an online Token to the wrong issuer`, async () => {
-      const f = await fixture(undefined, true);
+      const f = await fixture({ withTokens: true });
       let release = () => {};
       let pending: Promise<Response> | undefined;
       try {
@@ -588,7 +586,7 @@ for (const entry of entries) {
 }
 
 test("issuer mismatch revocation deadline remains bounded and its late exact effect cannot select a new instance", async () => {
-  const f = await fixture(undefined, true);
+  const f = await fixture({ withTokens: true });
   let release = () => {};
   try {
     await f.login();

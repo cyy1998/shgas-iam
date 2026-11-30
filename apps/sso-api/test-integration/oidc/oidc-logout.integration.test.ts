@@ -6,12 +6,12 @@ import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
 import { createOidcSigningKeys } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
-import { ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { fixture, signingKeys } from "./oidc.fixture";
 
 afterEach(resetApiRedisTestDatabase);
 async function setup() {
-  const f = await fixture(undefined, true);
+  const f = await fixture({ withTokens: true });
   await f.setClient((value) => ({
     ...value,
     ssoConfig:
@@ -331,13 +331,12 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect(before).toMatchObject({ matching: 4, unknown: 0 });
     const applied = await maintenance.apply();
     expect(applied).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
-    const independent = await createOidcRedisTestScope(process.env.IAM_TEST_REDIS_URL!);
-    const closeIndependent = ownApiTestExecutor(() => independent.close());
+    const independent = await createOidcRedisTestScope(apiRedis.url, apiRedis.registerStopExecutor);
     try {
       const after = await createOidcInventory(independent.redis, f.oidcState.namespace).inventory();
       expect(after).toMatchObject({ matching: 0, unknown: 0 });
     } finally {
-      await closeIndependent();
+      await independent.close();
     }
     const snapshot = await f.oidcState.snapshot();
     expect(snapshot).toHaveLength(0);

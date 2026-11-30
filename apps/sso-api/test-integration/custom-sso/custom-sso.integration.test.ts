@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { connect, createServer } from "node:net";
-import process from "node:process";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
-import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
+import { createClientSnapshots } from "@iam/client-snapshot/composition";
+import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
@@ -36,18 +35,18 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "@iam/documents/user/document";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
 import { SubjectAccessUnavailableError } from "@iam/subject-access";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
-import Redis from "ioredis";
-import { cleanupAfterFixtureFailure, closeFixtureResources } from "../oidc/oidc.fixture";
-import { closeApiRedisConnection, ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
-import { fixture } from "./custom-sso.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { createWarmSubjectFixture } from "../support/warm-subject.fixture";
+import { type CustomSsoFixtureOptions, fixture } from "./custom-sso.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
 
 test.each(["https://internal.example", "https://public.example"])(
@@ -309,7 +308,7 @@ test("Custom callback type controls authorization independently of path and host
 
 test("Custom Code expiry is clipped to original ClientSession and natural expiry leaves no usable record", async () => {
   for (const ttl of [300, 1]) {
-    const f = await fixture(ttl);
+    const f = await fixture({ codeTtlSeconds: ttl });
     try {
       const token = await f.login();
       const response = await f.app.request("/sso/authorize?client=iam&redirectUrl=https://app.example/callback", {
@@ -459,8 +458,10 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
       headers: { Client: "iam", Cookie: "global_session=invalid", Authorization: token },
     });
     expect(invalidCookie.status).toBe(401);
-    const legacyRedis = new Redis(process.env.IAM_TEST_REDIS_URL!);
-    const closeLegacy = ownApiTestExecutor(() => closeApiRedisConnection(legacyRedis));
+    const {
+      clients: { legacy: legacyRedis },
+      close: closeLegacy,
+    } = await apiRedis.openScope("custom-sso-legacy", ["legacy"]);
     const legacyToken = `iam_ps_legacy_${randomUUID()}`;
     const legacyKey = `global_session:${legacyToken}`;
     try {
@@ -502,17 +503,14 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
   }
 });
 
-async function businessFixture(
-  codeTtlSeconds = 30,
-  networkUrl?: string,
-  tokenTtlSeconds = 45,
-  subjectFacts?: { read: (subject: string) => Promise<SubjectFactsSnapshot | null> },
-) {
-  const f = await fixture(codeTtlSeconds, networkUrl, tokenTtlSeconds, 60, subjectFacts);
-  let server: ReturnType<typeof Bun.serve>;
-  const close = ownApiTestExecutor(() => closeFixtureResources([() => f.close(), () => server?.stop(true)]));
+async function businessFixture(options: CustomSsoFixtureOptions = {}) {
+  const resources = createTestResourceCleanupStack();
   try {
-    server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: f.app.fetch });
+    const f = await fixture(options);
+    resources.registerCleanup(f.close);
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: f.app.fetch });
+    resources.registerCleanup(() => server.stop(true));
+    const close = apiRedis.registerStopExecutor(resources.close);
     const request = (path: string, init?: RequestInit) =>
       fetch(new URL(path, server.url), { ...init, redirect: "manual" });
     const root = await f.login();
@@ -568,7 +566,7 @@ async function businessFixture(
       close,
     };
   } catch (failure) {
-    return await cleanupAfterFixtureFailure(failure, close);
+    return await resources.cleanupAfterFailure(failure);
   }
 }
 
@@ -776,33 +774,84 @@ test("managed unknown Token save with failed compensation leaves explicit residu
   }
 });
 
-test("managed Gateway consumes real published old Facts without SQL", async () => {
-  const f = await businessFixture(30, process.env.IAM_TEST_REDIS_URL);
-  try {
-    f.setClient({
-      ...f.getClient(),
-      ssoConfig: {
-        protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
-        validRedirectUrls: ["https://app.example/callback"],
-        subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName, SubjectClaim.ProfileUsername],
+async function warmCustomSsoFixture({ callbackType }: { callbackType: ClientSsoCallbackType }) {
+  const warm = await createWarmSubjectFixture({
+    userId: 1001,
+    profile: { username: "138550", name: "已发布资料", phone: null },
+  });
+  const businessClientCode = `warm-${randomUUID()}`;
+  const sourceReads = { client: 0, credential: 0 };
+  const redirectUrl = "https://app.example/callback";
+  const scope = await apiRedis.openScope("custom-sso-warm", ["snapshots"]);
+  const snapshots = createClientSnapshots({
+    redis: scope.clients.snapshots,
+    source: {
+      async loadClient(clientCode) {
+        sourceReads.client++;
+        if (clientCode !== businessClientCode) throw new Error("Unexpected warm-cache Client");
+        return {
+          clientCode,
+          status: ClientStatus.Enable,
+          ssoEnabled: true,
+          admissionEnabled: false,
+          admissionFilter: null,
+          ssoConfig: {
+            protocol: ClientSsoProtocol.CustomSso,
+            validRedirectUrls: [redirectUrl],
+            subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName, SubjectClaim.ProfileUsername],
+            ...(callbackType === ClientSsoCallbackType.Managed
+              ? { callbackType }
+              : { callbackType, callbackEndpoint: redirectUrl }),
+          },
+        };
       },
-    });
-    const code = await f.authorize();
-    const response = await f.request(
-      `/sso/callback?${new URLSearchParams({ code, client: f.businessClientCode, redirectUrl: "https://app.example/callback" })}`,
-    );
-    expect(response.status).toBe(302);
-    const bearer = new URL(response.headers.get("location")!).searchParams.get("token")!;
-    const used = await f.use(bearer, f.businessClientCode, true);
-    expect(used.status).toBe(200);
-    expect(JSON.parse(Buffer.from(used.headers.get("X-User-Info")!, "base64").toString())).toEqual({
-      version: 1,
-      subjectIdentifier: f.subjectIdentifier,
-      username: "138550",
-      name: "已发布资料",
-    });
-    expect(f.sourceCounts.factsSql).toBe(0);
+      async loadCredential(clientCode) {
+        sourceReads.credential++;
+        if (clientCode !== businessClientCode) throw new Error("Unexpected warm-cache SSO Client Secret");
+        return { secret: "business-secret", credentialId: randomUUID(), updatedAt: new Date().toISOString() };
+      },
+    },
+  });
+  const f = await businessFixture({
+    ...warm.subject,
+    businessClientCode,
+    clients: snapshots.client,
+    credentials: createClientSecretAuthenticator(snapshots.credential),
+  });
+  return { ...f, observations: warm.observations, sourceReads };
+}
+
+test("managed Gateway reuses the published Subject Facts and Client Runtime Snapshot from Redis", async () => {
+  const f = await warmCustomSsoFixture({ callbackType: ClientSsoCallbackType.Managed });
+  try {
+    const authorizeAndUse = async () => {
+      const code = await f.authorize();
+      const response = await f.request(
+        `/sso/callback?${new URLSearchParams({ code, client: f.businessClientCode, redirectUrl: "https://app.example/callback" })}`,
+      );
+      expect(response.status).toBe(302);
+      const bearer = new URL(response.headers.get("location")!).searchParams.get("token")!;
+      const used = await f.use(bearer, f.businessClientCode, true);
+      expect(used.status).toBe(200);
+      expect(JSON.parse(Buffer.from(used.headers.get("X-User-Info")!, "base64").toString())).toEqual({
+        version: 1,
+        subjectIdentifier: f.subjectIdentifier,
+        username: "138550",
+        name: "已发布资料",
+      });
+    };
+    await authorizeAndUse();
+    expect(f.sourceReads).toEqual({ client: 1, credential: 0 });
+    const before = { ...f.observations };
+    f.sourceReads.client = 0;
+
+    await authorizeAndUse();
+    await authorizeAndUse();
+
+    expect(f.sourceReads).toEqual({ client: 0, credential: 0 });
+    expect(f.observations.barrierHits).toBeGreaterThan(before.barrierHits);
+    expect(f.observations.factsHits).toBeGreaterThan(before.factsHits);
+    expect(f.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
   } finally {
     await f.close();
   }
@@ -1117,18 +1166,17 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
     },
   ];
   const secondaryEmployment = { ...employment, isPrimary: false, position: { code: "secondary", name: "副岗" } };
-  const redisUrl = process.env.IAM_TEST_REDIS_URL;
-  if (!redisUrl) throw new Error("IAM_TEST_REDIS_URL is required");
-  const resources: Array<() => unknown | Promise<unknown>> = [];
-  const close = ownApiTestExecutor(() => closeFixtureResources(resources));
+  const resources = createTestResourceCleanupStack();
+  const close = apiRedis.registerStopExecutor(resources.close);
   try {
-    const redis = new Redis(redisUrl);
-    resources.push(() => closeApiRedisConnection(redis));
+    const scope = await apiRedis.openScope("custom-sso-published-facts", ["facts"]);
+    resources.registerCleanup(scope.close);
+    const redis = scope.clients.facts;
     const cache = createSubjectFactsRedisCache(redis);
     const { db } = getDatabase();
     const reader = createSubjectFactsReader({ db, cache });
-    const f = await businessFixture(30, undefined, 45, reader);
-    resources.push(f.close);
+    const f = await businessFixture({ subjectFacts: reader });
+    resources.registerCleanup(f.close);
     await db.insert(users).values({
       id: 1,
       subjectIdentifier: f.subjectIdentifier,
@@ -1316,7 +1364,7 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
     const currentToken = await f.codes.inspectToken(data.sid);
     expect(currentToken?.record).toEqual(originalToken.record);
   } catch (failure) {
-    await cleanupAfterFixtureFailure(failure, close);
+    await resources.cleanupAfterFailure(failure);
   }
   await close();
 });
@@ -1658,83 +1706,40 @@ test("owner maintenance clears Tokens, a legacy index and malformed Code while p
   }
 });
 
-test("candidate complete warm HTTP endpoints reuse cached sources and record socket chunk samples", async () => {
-  const upstreamUrl = new URL(process.env.IAM_TEST_REDIS_URL!);
-  const upstreamAddress = { host: upstreamUrl.hostname, port: Number(upstreamUrl.port) };
-  let requestChunks = 0;
-  let responseChunks = 0;
-  const proxy = createServer((downstream) => {
-    const upstream = connect(upstreamAddress);
-    downstream.on("data", (data) => {
-      requestChunks++;
-      upstream.write(data);
-    });
-    upstream.on("data", (data) => {
-      responseChunks++;
-      downstream.write(data);
-    });
-    upstream.on("end", () => downstream.end());
-    downstream.on("end", () => upstream.end());
-    downstream.on("close", () => upstream.destroy());
-    upstream.on("error", () => downstream.destroy());
-  });
-  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-  const closeProxy = ownApiTestExecutor(
-    () => new Promise<void>((resolve, reject) => proxy.close((error) => (error ? reject(error) : resolve()))),
-  );
-  const address = proxy.address();
-  if (!address || typeof address === "string") throw new Error("Missing proxy address");
-  upstreamUrl.hostname = "127.0.0.1";
-  upstreamUrl.port = String(address.port);
-  let f: Awaited<ReturnType<typeof businessFixture>> | undefined;
-  const close = () => closeFixtureResources([closeProxy, () => f?.close()]);
+test("Custom SSO business HTTP flows reuse warm Redis data without source reads", async () => {
+  const f = await warmCustomSsoFixture({ callbackType: ClientSsoCallbackType.Business });
   try {
-    f = await businessFixture(30, upstreamUrl.toString());
-    expect(f.businessClientCode).not.toBe("app");
-    const warm = await f.authorize();
-    const warmResult = await f.exchange(warm);
+    const warmResult = await f.exchange(await f.authorize());
     expect(warmResult.status).toBe(200);
-    const sourceBefore = { ...f.sourceCounts };
-    const samples = [];
+    await warmResult.text();
+    expect(f.sourceReads).toEqual({ client: 1, credential: 1 });
+    const before = { ...f.observations };
+    f.sourceReads.client = 0;
+    f.sourceReads.credential = 0;
+
     for (let iteration = 0; iteration < 3; iteration++) {
-      requestChunks = responseChunks = 0;
-      let started = performance.now();
-      const code = await f.authorize();
-      const authorize = { requestChunks, responseChunks, ms: performance.now() - started };
-      requestChunks = responseChunks = 0;
-      started = performance.now();
-      const exchanged = await f.exchange(code);
-      const data = (await exchanged.json()).data;
-      const exchange = { requestChunks, responseChunks, ms: performance.now() - started };
+      const exchanged = await f.exchange(await f.authorize());
       expect(exchanged.status).toBe(200);
-      requestChunks = responseChunks = 0;
-      started = performance.now();
+      const { data } = await exchanged.json();
       const info = await f.use(data.sid);
-      await info.text();
-      const userInfo = { requestChunks, responseChunks, ms: performance.now() - started };
       expect(info.status).toBe(200);
-      requestChunks = responseChunks = 0;
-      started = performance.now();
+      await info.text();
       const authorized = await f.use(data.sid, f.businessClientCode, true);
-      await authorized.text();
-      const authz = { requestChunks, responseChunks, ms: performance.now() - started };
       expect(authorized.status).toBe(200);
-      samples.push({ authorize, exchange, userInfo, authz });
+      await authorized.text();
     }
-    expect(f.sourceCounts).toEqual(sourceBefore);
-    expect(f.sourceCounts.factsSql).toBe(0);
-    const report = JSON.stringify({ samples, sourceDuringSamples: { client: 0, credential: 0, factsSql: 0 } });
-    process.stdout.write(`Custom candidate HTTP network samples ${report}\n`);
+
+    expect(f.sourceReads).toEqual({ client: 0, credential: 0 });
+    expect(f.observations.barrierHits).toBeGreaterThan(before.barrierHits);
+    expect(f.observations.factsHits).toBeGreaterThan(before.factsHits);
+    expect(f.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
+  } finally {
     await f.close();
-    f = undefined;
-  } catch (failure) {
-    await cleanupAfterFixtureFailure(failure, close);
   }
-  await close();
 });
 
 test("expired Code and unavailable original root still trigger precise post-location revocation", async () => {
-  const f = await businessFixture(1);
+  const f = await businessFixture({ codeTtlSeconds: 1 });
   try {
     const code = await f.authorize();
     await Bun.sleep(1100);
@@ -1860,7 +1865,7 @@ test("business failure effect deadline reports unknown without retrying or block
 });
 
 test("protocol token expiry is not extended by authorization; malformed and unavailable token state fail closed without session revocation", async () => {
-  const f = await businessFixture(30, undefined, 1);
+  const f = await businessFixture({ tokenTtlSeconds: 1 });
   try {
     const code = await f.authorize();
     const { data } = await (await f.exchange(code)).json();
@@ -2072,7 +2077,7 @@ test.each([
   [true, "external", { decision: "login" }],
   [false, "internal", { decision: "login" }],
 ] as const)("Custom SSO QR flag %s at %s entry follows the protocol setting", async (enableQr, entry, decision) => {
-  const f = await fixture(undefined, undefined, undefined, undefined, undefined, undefined, enableQr);
+  const f = await fixture({ wechatQrEnabled: enableQr });
   try {
     const headers = { "X-IAM-Entry-Network": entry };
     const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https%3A%2F%2Fapp.example%2Fcallback", {

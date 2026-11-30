@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { requireExternalTestUrl } from "@iam/test-support/external-test-resources";
 import { spawnOwnedProcessTree, withReadyProcess } from "@iam/test-support/process-smoke-harness";
 import { createEntryEnvironment } from "../support/api-env.fixture";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 
 test("SSO API starts with protocol settings, verifies storage and shuts down", async () => {
   const result = await withReadyProcess({

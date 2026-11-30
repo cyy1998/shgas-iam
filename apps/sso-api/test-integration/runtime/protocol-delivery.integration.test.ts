@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
 import { auditLogs, clients, users } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createUnifiedSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -9,41 +11,33 @@ import {
   type SubjectAccessOperation,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { requireExternalTestUrl } from "@iam/test-support/external-test-resources";
 import { createSsoApiApp } from "@sso-api/app";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { parseSsoApiEnv } from "@sso-api/env";
 import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
 import { eq } from "drizzle-orm";
-import Redis from "ioredis";
-import { closeApiRedisConnection, ownApiTestExecutor, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { useApiPostgresTestHarness } from "../support/postgres-test-file.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { createTestUserSession } from "../support/test-user-session.fixture";
-import { publishUserDocument } from "../support/user-document.fixture";
 
-const getDatabase = useApiPostgresTestHarness();
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
 
 test("standalone managed login appends an audit and serves the two canonical delivery routes", async () => {
   const { databaseUrl, db } = getDatabase();
-  const redisUrl = requireExternalTestUrl({
-    environment: process.env,
-    lane: "SSO API protocol delivery",
-    name: "IAM_TEST_REDIS_URL",
-  });
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
     IAM_SSO_API_DATABASE_URL: databaseUrl,
-    IAM_SSO_API_REDIS_URL: redisUrl,
+    IAM_SSO_API_REDIS_URL: apiRedis.url,
     IAM_SSO_API_SSO_INTERNAL_ORIGIN: "https://iam.internal",
     IAM_SSO_API_SSO_EXTERNAL_ORIGIN: "https://iam.example",
     IAM_SSO_API_OIDC_CURRENT_JWK_JSON: signingKeys(),
     IAM_SSO_API_LOG_LEVEL: "silent",
   });
-  const redis = new Redis(redisUrl);
-  ownApiTestExecutor(() => closeApiRedisConnection(redis));
+  const {
+    clients: { session: redis },
+  } = await apiRedis.openScope("sso-protocol-delivery", ["session"]);
   const { app, close } = await createSsoApiApp({ env });
-  ownApiTestExecutor(close);
+  apiRedis.registerStopExecutor(close);
 
   const subjectIdentifier = randomUUID();
   const clientCode = "managed-delivery";
