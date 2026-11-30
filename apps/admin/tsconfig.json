@@ -16,5 +16,5 @@
       "~admin-api/*": ["../admin-api/*"]
     }
   },
-  "include": ["src", "test", "scripts", "*.ts"]
+  "include": ["src", "test", "*.ts"]
 }
