@@ -96,8 +96,9 @@ function readWorkspaceMetadata(metadata: unknown): WorkspaceMetadata | undefined
   if (!isMapping(metadata)) return undefined;
   const kind = workspaceKinds.find((kind) => kind === metadata.kind);
   if (!kind) return undefined;
+  if (!Object.hasOwn(metadata, "architecture")) return { kind };
   const tier = isMapping(metadata.architecture) ? metadata.architecture.tier : undefined;
-  return tier === "public-api" || tier === "layered-backend" ? { kind, architecture: { tier } } : { kind };
+  if (tier === "public-api" || tier === "layered-backend") return { kind, architecture: { tier } };
 }
 
 export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
@@ -112,13 +113,18 @@ export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
       invalidManifests.add(manifestPath);
       continue;
     }
+    const iamWorkspace = readWorkspaceMetadata(manifest.iamWorkspace);
+    if (Object.hasOwn(manifest, "iamWorkspace") && !iamWorkspace) {
+      invalidManifests.add(manifestPath);
+      continue;
+    }
     const node: WorkspaceNode = {
       name: typeof manifest.name === "string" ? manifest.name : undefined,
       directory: posix.dirname(manifestPath),
       manifestPath,
       manifest,
       manifestText,
-      iamWorkspace: readWorkspaceMetadata(manifest.iamWorkspace),
+      iamWorkspace,
       buildDependencies: dependencyEntries(manifest, buildDependencySections).filter(({ specifier }) =>
         specifier.startsWith("workspace:"),
       ),
@@ -141,7 +147,10 @@ export function resolveWorkspaceDependency(
     const workspace = graph.byManifestPath.get(posix.join(from.directory, workspacePath, "package.json"));
     return { name: workspace?.name, workspace };
   }
-  const targetName = /^(?:npm|workspace):((?:@[^/]+\/)?[^@/:]+)@/u.exec(specifier)?.[1] ?? name;
+  const targetName =
+    /^npm:((?:@[^/@]+\/)?[^@/:]+)(?:@|$)/u.exec(specifier)?.[1] ??
+    /^workspace:((?:@[^/@]+\/)?[^@/:]+)@/u.exec(specifier)?.[1] ??
+    name;
   return { name: targetName, workspace: graph.byName.get(targetName) };
 }
 
@@ -156,18 +165,13 @@ export function selectWorkspaces(
   });
 }
 
-export function expandWorkspaceClosure(
-  graph: WorkspaceGraph,
-  manifestPaths: Iterable<string>,
-  dependencyKind: "build" | "production" = "build",
-) {
+export function expandWorkspaceClosure(graph: WorkspaceGraph, manifestPaths: Iterable<string>) {
   const closure = new Set(manifestPaths);
   // Set iteration also visits paths added during the walk.
   for (const manifestPath of closure) {
     const node = graph.byManifestPath.get(manifestPath);
     if (!node) continue;
-    const dependencies = dependencyKind === "build" ? node.buildDependencies : node.productionDependencies;
-    for (const dependency of dependencies) {
+    for (const dependency of node.buildDependencies) {
       const { workspace: target } = resolveWorkspaceDependency(graph, node, dependency);
       if (target) closure.add(target.manifestPath);
     }

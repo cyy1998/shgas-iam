@@ -20,12 +20,31 @@ export type OwnedCommandResult = { exitCode: number; signal: NodeJS.Signals | nu
 
 export async function runOwnedCommand(options: OwnedCommandOptions): Promise<OwnedCommandResult> {
   options.signal?.throwIfAborted();
-  const child = spawnOwnedProcessTree({
-    executable: options.executable,
-    args: options.args ?? [],
-    cwd: options.cwd,
-    env: options.env ?? process.env,
-  });
+  const { logFile } = options;
+  let log: ReturnType<typeof createWriteStream> | undefined;
+  try {
+    log = logFile ? createWriteStream(logFile, { flags: "w", mode: 0o600 }) : undefined;
+  } catch (error) {
+    options.onExecutionFailure?.();
+    throw new Error(`Could not save command log ${logFile}`, { cause: error });
+  }
+  let child: ReturnType<typeof spawnOwnedProcessTree>;
+  try {
+    child = spawnOwnedProcessTree({
+      executable: options.executable,
+      args: options.args ?? [],
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+    });
+  } catch (error) {
+    if (log) {
+      const closed = finished(log, { cleanup: true });
+      log.destroy();
+      // A destroyed writable can finish with a premature close error.
+      await closed.catch(() => {});
+    }
+    throw error;
+  }
   let output = "";
   const capture = (chunk: Buffer, stream: NodeJS.WritableStream) => {
     output = (output + chunk.toString()).slice(-128 * 1024);
@@ -33,8 +52,6 @@ export async function runOwnedCommand(options: OwnedCommandOptions): Promise<Own
   };
   child.stdout.on("data", (chunk) => capture(chunk, process.stdout));
   child.stderr.on("data", (chunk) => capture(chunk, process.stderr));
-  const { logFile } = options;
-  const log = logFile ? createWriteStream(logFile, { flags: "w", mode: 0o600 }) : undefined;
   const logResult =
     log &&
     finished(log, { cleanup: true }).catch((error) => {

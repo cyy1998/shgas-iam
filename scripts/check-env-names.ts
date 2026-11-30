@@ -52,6 +52,7 @@ export function analyzeRepositoryEnvNames(repoRoot: string): Violation[] {
   };
 
   const graph = collectWorkspaceGraph(analysis.repoRoot);
+  for (const file of graph.invalidManifests) analysis.add(file, 1, "invalid workspace manifest");
   for (const { directory, manifestPath, iamWorkspace } of graph.byManifestPath.values()) {
     const kind = iamWorkspace?.kind;
     if (!directory.startsWith("apps/") && kind !== "backend" && kind !== "cli" && kind !== "frontend") continue;
@@ -97,6 +98,23 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
   const parserParameters = new Map<ts.Node, Set<number>>();
 
   visit(source, (node) => {
+    if (isMemberAccess(node) && isEnvironmentSource(node.expression, checker) && !isWriteOnlyAccess(node)) {
+      checkKey(memberKey(node), node, "environment input");
+    }
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      isEnvironmentSource(node.initializer, checker)
+    ) {
+      checkEnvironmentBinding(node.name);
+    }
+    if (
+      ts.isParameter(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      (isProcessEnvType(node.type) || isEnvironmentSource(node.initializer, checker))
+    ) {
+      checkEnvironmentBinding(node.name);
+    }
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -139,10 +157,22 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
     for (const property of shape.properties) {
       const name = property.name;
       if (!name) continue;
-      const key = staticPropertyName(name);
-      if (key !== undefined && key !== "NODE_ENV" && !key.startsWith(prefix)) {
-        add(file, sourceLine(source, name), `${key} must use ${prefix} in RawEnvSchema`);
-      }
+      checkKey(staticPropertyName(name), name, "RawEnvSchema");
+    }
+  }
+
+  function checkKey(key: string | undefined, node: ts.Node, context: string): void {
+    if (key !== undefined && key !== "NODE_ENV" && !key.startsWith(prefix)) {
+      add(file, sourceLine(node.getSourceFile(), node), `${key} must use ${prefix} in ${context}`);
+    }
+  }
+
+  function checkEnvironmentBinding(name: ts.ObjectBindingPattern): void {
+    for (const element of name.elements) {
+      if (element.dotDotDotToken) continue;
+      const key = element.propertyName ?? element.name;
+      if (ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key)) continue;
+      checkKey(staticPropertyName(key), key, "environment input");
     }
   }
 
@@ -175,21 +205,31 @@ function checkRawEnvSchema({ repoRoot, add }: Analysis, file: string, prefix: st
 }
 
 function isEnvironmentSource(expression: ts.Expression | undefined, checker: ts.TypeChecker): boolean {
-  if (!expression) return false;
-  const node = unwrapExpression(expression);
-  if (isProcessEnv(node)) return true;
-  if (!ts.isIdentifier(node)) return false;
-  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-  if (!declaration || !ts.isParameter(declaration)) return false;
-  const type = declaration.type;
+  const seen = new Set<ts.Expression>();
+  while (expression && !seen.has(expression)) {
+    seen.add(expression);
+    const node = unwrapExpression(expression);
+    if (isProcessEnv(node)) return true;
+    if (!ts.isIdentifier(node)) break;
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (declaration && ts.isParameter(declaration)) {
+      if (isProcessEnvType(declaration.type)) return true;
+      expression = declaration.initializer;
+    } else {
+      expression = initializerOf(node, checker);
+    }
+  }
+  return false;
+}
+
+function isProcessEnvType(type: ts.TypeNode | undefined): boolean {
   return (
-    isProcessEnv(declaration.initializer) ||
-    (type !== undefined &&
-      ts.isTypeReferenceNode(type) &&
-      ts.isQualifiedName(type.typeName) &&
-      ts.isIdentifier(type.typeName.left) &&
-      type.typeName.left.text === "NodeJS" &&
-      type.typeName.right.text === "ProcessEnv")
+    type !== undefined &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isQualifiedName(type.typeName) &&
+    ts.isIdentifier(type.typeName.left) &&
+    type.typeName.left.text === "NodeJS" &&
+    type.typeName.right.text === "ProcessEnv"
   );
 }
 
@@ -234,11 +274,25 @@ function isViteEnv(node: ts.Node): node is MemberAccess {
   return ts.isMetaProperty(receiver) && receiver.keywordToken === ts.SyntaxKind.ImportKeyword;
 }
 
-function enclosingMemberAccess(node: MemberAccess): MemberAccess | undefined {
-  let expression: ts.Expression = node;
+function outermostExpression(expression: ts.Expression): ts.Expression {
   while (isExpressionWrapper(expression.parent) && expression.parent.expression === expression) {
     expression = expression.parent;
   }
+  return expression;
+}
+
+function isWriteOnlyAccess(node: MemberAccess): boolean {
+  const expression = outermostExpression(node);
+  const parent = expression.parent;
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === expression &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  );
+}
+
+function enclosingMemberAccess(node: MemberAccess): MemberAccess | undefined {
+  const expression = outermostExpression(node);
   const parent = expression.parent;
   if (isMemberAccess(parent) && parent.expression === expression) return parent;
 }

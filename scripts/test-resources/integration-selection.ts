@@ -45,10 +45,10 @@ function integrationResources(manifest: IntegrationManifest): IntegrationResourc
   }
   const resources: IntegrationResources = {};
   for (const [service, enabled] of Object.entries(declaration)) {
-    if ((service !== "postgres" && service !== "redis") || typeof enabled !== "boolean") {
+    if ((service !== "postgres" && service !== "redis") || enabled !== true) {
       throw new Error(`Invalid ${service} resource declaration for ${manifest.name}`);
     }
-    if (enabled) resources[service] = true;
+    resources[service] = true;
   }
   return resources;
 }

@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
 import {
@@ -37,6 +37,7 @@ type StaticDependencyDeclaration =
 type StaticDependency = Readonly<{
   declaration: StaticDependencyDeclaration;
   moduleSpecifier: string;
+  aliasTarget?: string;
 }>;
 
 const excludedSourceDirectories = new Set([
@@ -119,7 +120,7 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceDependencyRule>([
       forbiddenScopes: ["@hono"],
     },
   ],
-  ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/db", "hono"] }],
+  ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/oidc", "@iam/db", "hono"] }],
   ["@iam/worker", { ruleId: "worker-ownership" }],
   ["@iam/ops", { ruleId: "ops-ownership" }],
 ]);
@@ -143,6 +144,7 @@ const roleAssignmentSchemaOwners = [
 ];
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
+  repoRoot = realpathSync(repoRoot);
   const graph = collectWorkspaceGraph(repoRoot);
   if (graph.invalidManifests.size > 0) {
     throw new Error(`Invalid workspace manifests: ${[...graph.invalidManifests].join(", ")}`);
@@ -162,14 +164,9 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     .map(({ directory }) => `${directory}/src`);
   const sourceViolations = workspaces.filter(hasProtectedSources).flatMap((workspace) => {
     const sourceRoot = `${workspace.directory}/src`;
-    const sources = loadWorkspaceSources(repoRoot, sourceRoot);
+    const sources = loadWorkspaceSources(repoRoot, sourceRoot, readApplicationAliasResolver(repoRoot, workspace));
     return [
-      ...collectWorkspaceSourceDependencyViolations(
-        sources,
-        sourceRoot,
-        workspace,
-        readApplicationAliases(repoRoot, workspace),
-      ),
+      ...collectWorkspaceSourceDependencyViolations(sources, sourceRoot, workspace),
       ...collectConsumerOwnedPortViolations(sources),
       ...collectDependencyDirectionViolations(sources, layeredBackendSourceRoots),
       ...collectCoreSubpathViolations(graph, workspace, sourceRoot, sources),
@@ -199,13 +196,19 @@ function hasProtectedSources(workspace: WorkspaceNode) {
   );
 }
 
-function loadWorkspaceSources(repoRoot: string, sourceRoot: string): readonly IndexedSourceFile[] {
+type ResolveApplicationAlias = (specifier: string, from: string) => string | undefined;
+
+function loadWorkspaceSources(
+  repoRoot: string,
+  sourceRoot: string,
+  resolveAlias: ResolveApplicationAlias | undefined,
+): readonly IndexedSourceFile[] {
   const sourceFiles = collectSourceFiles(join(repoRoot, sourceRoot));
   return sourceFiles.map((absoluteFile) => {
     const file = toPosixPath(relative(repoRoot, absoluteFile));
     const content = readFileSync(absoluteFile, "utf8");
     const sourceFile = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
-    return indexSourceFile(file, sourceFile);
+    return indexSourceFile(file, sourceFile, (specifier) => resolveAlias?.(specifier, absoluteFile));
   });
 }
 
@@ -236,7 +239,11 @@ function isSourceFile(file: string) {
   return /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) && !/\.(?:spec|test)\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file);
 }
 
-function indexSourceFile(file: string, sourceFile: ts.SourceFile): IndexedSourceFile {
+function indexSourceFile(
+  file: string,
+  sourceFile: ts.SourceFile,
+  resolveAlias: (specifier: string) => string | undefined,
+): IndexedSourceFile {
   const dependencies: StaticDependency[] = [];
   const typeReferences: ts.TypeReferenceNode[] = [];
 
@@ -255,8 +262,11 @@ function indexSourceFile(file: string, sourceFile: ts.SourceFile): IndexedSource
       addDependency(node, node.moduleReference.expression);
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       addDependency(node, node.argument.literal);
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      addDependency(node, node.arguments[0]);
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
+        addDependency(node, node.arguments[0]);
+      }
     }
     if (ts.isTypeReferenceNode(node)) typeReferences.push(node);
     ts.forEachChild(node, visit);
@@ -264,7 +274,7 @@ function indexSourceFile(file: string, sourceFile: ts.SourceFile): IndexedSource
 
   function addDependency(declaration: StaticDependencyDeclaration, specifier: ts.Expression | undefined) {
     if (specifier && ts.isStringLiteralLike(specifier)) {
-      dependencies.push({ declaration, moduleSpecifier: specifier.text });
+      dependencies.push({ declaration, moduleSpecifier: specifier.text, aliasTarget: resolveAlias(specifier.text) });
     }
   }
 }
@@ -273,13 +283,22 @@ function collectWorkspaceSourceDependencyViolations(
   sources: readonly IndexedSourceFile[],
   sourceRoot: string,
   workspace: WorkspaceNode,
-  aliases: readonly string[],
 ) {
   const productionDependencies = new Set(workspace.productionDependencies.map(({ name }) => name));
   return sources.flatMap((source) => {
     const isTestHelper = /(?:testing|-fixture)\.ts$/u.test(source.file);
-    return source.dependencies.flatMap(({ declaration, moduleSpecifier }): ArchitectureViolation[] => {
+    return source.dependencies.flatMap(({ declaration, moduleSpecifier, aliasTarget }): ArchitectureViolation[] => {
       const location = { file: source.file, line: lineOf(source.sourceFile, declaration) };
+      if (aliasTarget !== undefined) {
+        if (isPathAtOrBelow(aliasTarget, workspace.directory)) return [];
+        return [
+          {
+            ruleId: "workspace-relative-import",
+            ...location,
+            message: `Path alias "${moduleSpecifier}" resolves to "${aliasTarget}" outside workspace "${workspace.directory}".`,
+          },
+        ];
+      }
       if (isRelativeModule(moduleSpecifier)) {
         const target = posix.join(posix.dirname(source.file), moduleSpecifier);
         if (isPathAtOrBelow(target, sourceRoot)) return [];
@@ -291,13 +310,7 @@ function collectWorkspaceSourceDependencyViolations(
           },
         ];
       }
-      if (
-        isTestHelper ||
-        isBuiltin(moduleSpecifier) ||
-        aliases.some((alias) => matchesPathAlias(moduleSpecifier, alias))
-      ) {
-        return [];
-      }
+      if (isTestHelper || isBuiltin(moduleSpecifier)) return [];
       const packageName = modulePackageName(moduleSpecifier);
       if (packageName === workspace.name || productionDependencies.has(packageName)) return [];
       return [
@@ -319,21 +332,34 @@ function modulePackageName(moduleSpecifier: string) {
   return moduleSpecifier.split("/", moduleSpecifier.startsWith("@") ? 2 : 1).join("/");
 }
 
-function readApplicationAliases(repoRoot: string, workspace: WorkspaceNode) {
-  if (!isApplicationWorkspace(workspace)) return [];
-  const configPath = join(repoRoot, workspace.directory, "tsconfig.json");
-  if (!existsSync(configPath)) return [];
+function readApplicationAliasResolver(repoRoot: string, workspace: WorkspaceNode): ResolveApplicationAlias | undefined {
+  if (!isApplicationWorkspace(workspace)) return undefined;
+  const configPath = resolve(repoRoot, workspace.directory, "tsconfig.json");
+  if (!existsSync(configPath)) return undefined;
   const config = ts.getParsedCommandLineOfConfigFile(
     configPath,
     {},
     {
       ...ts.sys,
-      // Only compiler options are needed for alias matching.
+      // Source files are discovered separately.
       readDirectory: () => [],
       onUnRecoverableConfigFileDiagnostic: () => {},
     },
   );
-  return Object.keys(config?.options.paths ?? {});
+  const aliases = Object.keys(config?.options.paths ?? {});
+  if (!config || aliases.length === 0) return undefined;
+  const cache = ts.createModuleResolutionCache(dirname(configPath), (path) => path, config.options);
+  return (specifier, from) => {
+    if (!aliases.some((alias) => matchesPathAlias(specifier, alias))) return undefined;
+    let target: string | undefined;
+    try {
+      target = Bun.resolveSync(specifier, dirname(from));
+    } catch {
+      // Declaration-only aliases may resolve in TypeScript alone.
+      target = ts.resolveModuleName(specifier, from, config.options, ts.sys, cache).resolvedModule?.resolvedFileName;
+    }
+    if (target && existsSync(target)) return toPosixPath(relative(repoRoot, realpathSync(target)));
+  };
 }
 
 function matchesPathAlias(moduleSpecifier: string, alias: string) {
@@ -406,6 +432,10 @@ function collectCoreSubpathViolations(
   sourceRoot: string,
   sources: readonly IndexedSourceFile[],
 ) {
+  const oidcDirectory = graph.byName.get(oidcPackage)?.directory;
+  const continuationTarget = workspaceExportTarget(graph, oidcContinuationEntry);
+  const producerTargets = new Set([...documentProducerEntries].map((entry) => workspaceExportTarget(graph, entry)));
+  const roleAssignmentTarget = workspaceExportTarget(graph, roleAssignmentSchemaEntry);
   const productionAliases = new Map<string, string>();
   for (const dependency of workspace.productionDependencies) {
     const { name } = resolveWorkspaceDependency(graph, workspace, dependency);
@@ -420,16 +450,21 @@ function collectCoreSubpathViolations(
       isPathAtOrBelow(source.file, directory),
     );
 
-    return source.dependencies.flatMap(({ declaration, moduleSpecifier }): ArchitectureViolation[] => {
+    return source.dependencies.flatMap(({ declaration, moduleSpecifier, aliasTarget }): ArchitectureViolation[] => {
       const packageName = modulePackageName(moduleSpecifier);
-      const aliasTarget = productionAliases.get(packageName);
-      const entry = aliasTarget ? aliasTarget + moduleSpecifier.slice(packageName.length) : moduleSpecifier;
+      const packageAliasTarget = productionAliases.get(packageName);
+      const entry = packageAliasTarget
+        ? packageAliasTarget + moduleSpecifier.slice(packageName.length)
+        : moduleSpecifier;
       const location = { file: source.file, line: lineOf(source.sourceFile, declaration) };
 
       if (
         workspace.name === "@iam/auth-api" &&
-        isPathAtOrBelow(entry, oidcPackage) &&
-        entry !== oidcContinuationEntry
+        (aliasTarget === undefined
+          ? isPathAtOrBelow(entry, oidcPackage) && entry !== oidcContinuationEntry
+          : oidcDirectory !== undefined &&
+            isPathAtOrBelow(aliasTarget, oidcDirectory) &&
+            aliasTarget !== continuationTarget)
       ) {
         return [
           {
@@ -459,7 +494,10 @@ function collectCoreSubpathViolations(
           ];
         }
       }
-      if (workspace.name === "@iam/sso-api" && documentProducerEntries.has(entry)) {
+      if (
+        workspace.name === "@iam/sso-api" &&
+        (aliasTarget === undefined ? documentProducerEntries.has(entry) : producerTargets.has(aliasTarget))
+      ) {
         return [
           {
             ruleId: publicApiDependencyRuleId,
@@ -468,7 +506,10 @@ function collectCoreSubpathViolations(
           },
         ];
       }
-      if (!canAccessRoleAssignments && entry === roleAssignmentSchemaEntry) {
+      if (
+        !canAccessRoleAssignments &&
+        (aliasTarget === undefined ? entry === roleAssignmentSchemaEntry : aliasTarget === roleAssignmentTarget)
+      ) {
         return [
           {
             ruleId: "role-resolution-owner",
@@ -482,6 +523,15 @@ function collectCoreSubpathViolations(
       return [];
     });
   });
+}
+
+function workspaceExportTarget(graph: WorkspaceGraph, entry: string) {
+  const packageName = modulePackageName(entry);
+  const workspace = graph.byName.get(packageName);
+  const exports = workspace?.manifest.exports;
+  if (!workspace || !exports || typeof exports !== "object" || Array.isArray(exports)) return undefined;
+  const target = (exports as Record<string, unknown>)[`.${entry.slice(packageName.length)}`];
+  if (typeof target === "string") return posix.join(workspace.directory, target);
 }
 
 function collectSourceDependencyDirectionViolations(
