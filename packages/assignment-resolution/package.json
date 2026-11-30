@@ -35,9 +35,7 @@
   },
   "iamTest": {
     "integration": {
-      "bun": {
-        "postgres": true
-      }
+      "postgres": true
     }
   }
 }

@@ -32,10 +32,8 @@
   },
   "iamTest": {
     "integration": {
-      "bun": {
-        "postgres": true,
-        "redis": true
-      }
+      "postgres": true,
+      "redis": true
     }
   }
 }
