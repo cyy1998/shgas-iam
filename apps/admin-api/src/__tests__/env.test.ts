@@ -1,8 +1,5 @@
-import { beforeAll, describe, expect, test } from "bun:test";
-
-type ParseAdminApiEnv = typeof import("../env").parseAdminApiEnv;
-
-let parseAdminApiEnv: ParseAdminApiEnv;
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { parseAdminApiEnv } from "../env";
 
 function validEnv(): NodeJS.ProcessEnv {
   return {
@@ -12,9 +9,15 @@ function validEnv(): NodeJS.ProcessEnv {
 }
 
 describe("admin API environment", () => {
-  beforeAll(async () => {
-    Object.assign(process.env, validEnv());
-    ({ parseAdminApiEnv } = await import("../env"));
+  let originalDatabaseUrl: string | undefined;
+
+  beforeEach(() => {
+    originalDatabaseUrl = process.env.DATABASE_URL;
+  });
+
+  afterEach(() => {
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
   test("accepts production configuration without lookup secrets", () => {
@@ -25,6 +28,21 @@ describe("admin API environment", () => {
 
     expect(env.nodeEnv).toBe("production");
     expect(env.sessionKernel.namespace).toBe("iam:session");
+  });
+
+  test.each([undefined, "", " \t "])("treats an absent or blank hostname as unset (%j)", (value) => {
+    expect(parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_HOSTNAME: value }).hostname).toBeUndefined();
+  });
+
+  test.each(["admin internal", "admin/internal"])("rejects an invalid hostname (%j)", (value) => {
+    expect(() => parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_HOSTNAME: value })).toThrow("IAM_ADMIN_API_HOSTNAME");
+  });
+
+  test("bridges the parsed PostgreSQL URL to DATABASE_URL", () => {
+    const databaseUrl = "postgresql://iam:password@postgres/iam";
+    const env = parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_DATABASE_URL: `  ${databaseUrl}  ` });
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(databaseUrl);
   });
 
   test("configures root and client lifetimes independently", () => {
@@ -66,5 +84,31 @@ describe("admin API environment", () => {
         IAM_ADMIN_API_REDIS_DB: "0",
       }),
     ).toThrow("IAM_ADMIN_API_REDIS_URL");
+  });
+
+  test("reports invalid configuration fields without exposing database or Redis credentials", () => {
+    const invalid = {
+      IAM_ADMIN_API_DATABASE_URL: "mysql://iam:database-secret@db/iam",
+      IAM_ADMIN_API_REDIS_URL: "redis://iam:redis-secret@cache/not-a-db",
+      NODE_ENV: "Production",
+      IAM_ADMIN_API_LOG_LEVEL: "verbose",
+      IAM_ADMIN_API_LOG_FORMAT: "text",
+      IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: "iam/session",
+    };
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+
+    let diagnostic: string | undefined;
+    try {
+      parseAdminApiEnv(invalid);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      diagnostic = error.message;
+    }
+
+    expect(diagnostic).toMatch(/^Invalid Admin API configuration: /u);
+    for (const key of Object.keys(invalid)) expect(diagnostic).toContain(key);
+    expect(diagnostic).not.toContain("database-secret");
+    expect(diagnostic).not.toContain("redis-secret");
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 });
