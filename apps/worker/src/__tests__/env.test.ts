@@ -73,6 +73,49 @@ describe("worker environment", () => {
     ).toThrow("IAM_WORKER_REDIS_URL");
   });
 
+  test.each([
+    ["IAM_WORKER_DATABASE_URL", "mysql://worker:private-db-password@postgres/iam"],
+    ["IAM_WORKER_HEALTH_PATH", "//private-health-host/path"],
+    ["IAM_WORKER_BULL_BOARD_PATH", "https://private-dashboard-host/path"],
+    ["IAM_WORKER_ENABLED_MODULES", ", ,"],
+    ["IAM_WORKER_ENABLED_MODULES", "user-document, private-unknown-module"],
+    ["IAM_WORKER_BULL_BOARD_QUEUES", "private-unknown-queue"],
+    ["IAM_WORKER_LOG_LEVEL", "private-invalid-level"],
+    ["IAM_WORKER_LOG_FORMAT", "private-invalid-format"],
+    ["IAM_WORKER_HTTP_HOSTNAME", "private-host/path"],
+    ["NODE_ENV", "private-invalid-env"],
+  ])("rejects invalid %s with a redacted startup diagnostic", (key, value) => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    let failure: unknown;
+    try {
+      parseWorkerEnv({ ...validEnv(), [key]: value });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toContain(`Invalid Worker configuration: ${key}`);
+    expect(String(failure)).not.toContain(value);
+    expect(String(failure)).not.toContain("private-");
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
+  test("normalizes safe routes and exposes the validated database URL to the database package", () => {
+    const databaseUrl = "postgresql:///iam?host=/var/run/postgresql";
+    const env = parseWorkerEnv({
+      ...validEnv(),
+      IAM_WORKER_DATABASE_URL: `  ${databaseUrl}  `,
+      IAM_WORKER_HTTP_HOSTNAME: "  ",
+      IAM_WORKER_HEALTH_PATH: " /status/// ",
+      IAM_WORKER_BULL_BOARD_PATH: " /queues/ ",
+    });
+
+    expect(env.http.hostname).toBeUndefined();
+    expect(env.http.healthPath).toBe("/status");
+    expect(env.dashboard.path).toBe("/queues");
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(databaseUrl);
+  });
+
   test("preserves decoded Redis URL credentials in the isolated repair input", () => {
     const env = parseWorkerEnv({
       ...validEnv(),
@@ -95,6 +138,32 @@ describe("worker environment", () => {
       }),
     });
     expect(invocation.env.redis).toEqual(env.redis);
+  });
+
+  test.each([
+    ["databaseUrl", "mysql://worker:private-repair-password@postgres/iam", "must be a PostgreSQL URL"],
+    ["log", { level: "private-invalid-repair-level", format: "json" }, "must be an allowed value"],
+  ] as const)("rejects invalid isolated repair %s with a redacted diagnostic", (key, value, rule) => {
+    const env = parseWorkerEnv(validEnv());
+    expect(() =>
+      parseDocumentRepairInvocation({
+        IAM_WORKER_DOCUMENT_REPAIR_INPUT: JSON.stringify({
+          document: "user",
+          postgresInvocationId: "7e4fd09a-8ddb-488f-88e5-e0c24cbdf761",
+          limit: 100,
+          deadlineMs: 10_000,
+          env: { ...env, [key]: value },
+        }),
+      }),
+    ).toThrow(new Error(`Invalid Worker repair configuration: IAM_WORKER_DOCUMENT_REPAIR_INPUT ${rule}`));
+  });
+
+  test("reports malformed repair JSON without quoting it", () => {
+    expect(() =>
+      parseDocumentRepairInvocation({
+        IAM_WORKER_DOCUMENT_REPAIR_INPUT: '{"password":"private-repair-password",invalid}',
+      }),
+    ).toThrow(/^Invalid Worker repair configuration: IAM_WORKER_DOCUMENT_REPAIR_INPUT must be valid JSON$/u);
   });
 
   test("parses an enabled User Document repair schedule", () => {
@@ -161,7 +230,7 @@ describe("worker environment", () => {
         NODE_ENV: "production",
         IAM_WORKER_BULL_BOARD_ENABLED: "true",
       }),
-    ).toThrow("IAM_WORKER_BULL_BOARD_USERNAME and IAM_WORKER_BULL_BOARD_PASSWORD are required in production");
+    ).toThrow(/IAM_WORKER_BULL_BOARD_USERNAME is required.*IAM_WORKER_BULL_BOARD_PASSWORD is required/u);
 
     expect(
       parseWorkerEnv({

@@ -1,30 +1,31 @@
 import { DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
-import { booleanString, optionalNonEmptyString } from "@iam/runtime/env-schema";
+import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/organization";
+import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/user";
+import {
+  booleanString,
+  logFormatSchema,
+  logLevelSchema,
+  nodeEnvSchema,
+  optionalHostnameString,
+  optionalNonEmptyString,
+  parseEnvSchema,
+  postgresUrlString,
+  rootRelativePathString,
+} from "@iam/runtime/env-schema";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
 import { z } from "zod";
 
-const moduleKeySchema = z.string().trim().min(1);
+const knownModuleKeys = new Set<string>([USER_DOCUMENT_WORKER_MODULE_KEY, ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY]);
+const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
+const dashboardAuthRule = "must be true when dashboard is enabled in production";
+const dashboardCredentialsRule = "is required when dashboard is enabled in production";
 
 export type WorkerModuleSelection = {
   mode: "all" | "none" | "list";
   keys: string[];
 };
 
-function slashPath(defaultValue: string) {
-  return z
-    .string()
-    .optional()
-    .transform((value, ctx) => {
-      const path = value?.trim() || defaultValue;
-      if (!path.startsWith("/")) {
-        ctx.addIssue({ code: "custom", message: `${path} must start with /` });
-        return z.NEVER;
-      }
-      return path.length > 1 ? path.replace(/\/+$/u, "") : path;
-    });
-}
-
-function moduleSelection(defaultValue: "all" | "none" | string) {
+function moduleSelection(defaultValue: string) {
   return z
     .string()
     .optional()
@@ -42,17 +43,9 @@ function moduleSelection(defaultValue: "all" | "none" | string) {
             .filter(Boolean),
         ),
       ];
-      if (keys.length === 0) {
-        ctx.addIssue({ code: "custom", message: "module selection must be all, none, or a comma-separated list" });
+      if (keys.length === 0 || keys.some((key) => !knownModuleKeys.has(key))) {
+        ctx.addIssue({ code: "custom", message: moduleSelectionRule });
         return z.NEVER;
-      }
-
-      for (const key of keys) {
-        const parsed = moduleKeySchema.safeParse(key);
-        if (!parsed.success) {
-          ctx.addIssue({ code: "custom", message: `${key} is not a valid module key` });
-          return z.NEVER;
-        }
       }
 
       return { mode: "list", keys } satisfies WorkerModuleSelection;
@@ -61,18 +54,18 @@ function moduleSelection(defaultValue: "all" | "none" | string) {
 
 const RawWorkerEnvSchema = z
   .object({
-    IAM_WORKER_DATABASE_URL: z.string().min(1),
+    IAM_WORKER_DATABASE_URL: postgresUrlString(),
     IAM_WORKER_REDIS_URL: redisUrlString(),
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-    IAM_WORKER_LOG_LEVEL: z.string().default("info"),
-    IAM_WORKER_LOG_FORMAT: z.enum(["auto", "json", "pretty"]).default("auto"),
+    NODE_ENV: nodeEnvSchema(),
+    IAM_WORKER_LOG_LEVEL: logLevelSchema(),
+    IAM_WORKER_LOG_FORMAT: logFormatSchema(),
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
     IAM_WORKER_HTTP_ENABLED: booleanString(true),
-    IAM_WORKER_HTTP_HOSTNAME: optionalNonEmptyString(),
+    IAM_WORKER_HTTP_HOSTNAME: optionalHostnameString(),
     IAM_WORKER_HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(30003),
-    IAM_WORKER_HEALTH_PATH: slashPath("/healthz"),
+    IAM_WORKER_HEALTH_PATH: rootRelativePathString("/healthz", { stripTrailingSlash: true }),
     IAM_WORKER_BULL_BOARD_ENABLED: booleanString(false),
-    IAM_WORKER_BULL_BOARD_PATH: slashPath("/admin/queues"),
+    IAM_WORKER_BULL_BOARD_PATH: rootRelativePathString("/admin/queues", { stripTrailingSlash: true }),
     IAM_WORKER_BULL_BOARD_QUEUES: moduleSelection("all"),
     IAM_WORKER_BULL_BOARD_AUTH_ENABLED: booleanString(true),
     IAM_WORKER_BULL_BOARD_USERNAME: optionalNonEmptyString(),
@@ -108,25 +101,18 @@ const RawWorkerEnvSchema = z
       .default(30_000),
   })
   .superRefine((raw, ctx) => {
-    if (!raw.IAM_WORKER_BULL_BOARD_ENABLED) return;
+    if (raw.NODE_ENV !== "production" || !raw.IAM_WORKER_BULL_BOARD_ENABLED) return;
 
-    if (raw.NODE_ENV === "production" && !raw.IAM_WORKER_BULL_BOARD_AUTH_ENABLED) {
+    if (!raw.IAM_WORKER_BULL_BOARD_AUTH_ENABLED) {
       ctx.addIssue({
         code: "custom",
         path: ["IAM_WORKER_BULL_BOARD_AUTH_ENABLED"],
-        message: "IAM_WORKER_BULL_BOARD_AUTH_ENABLED must be true when dashboard is enabled in production",
+        message: dashboardAuthRule,
       });
     }
 
-    if (
-      raw.NODE_ENV === "production" &&
-      (raw.IAM_WORKER_BULL_BOARD_USERNAME === undefined || raw.IAM_WORKER_BULL_BOARD_PASSWORD === undefined)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["IAM_WORKER_BULL_BOARD_USERNAME"],
-        message: "IAM_WORKER_BULL_BOARD_USERNAME and IAM_WORKER_BULL_BOARD_PASSWORD are required in production",
-      });
+    for (const key of ["IAM_WORKER_BULL_BOARD_USERNAME", "IAM_WORKER_BULL_BOARD_PASSWORD"] as const) {
+      if (raw[key] === undefined) ctx.addIssue({ code: "custom", path: [key], message: dashboardCredentialsRule });
     }
   });
 
@@ -137,7 +123,7 @@ export interface WorkerEnv {
   redis: RedisConfig;
   nodeEnv: "development" | "test" | "production";
   log: {
-    level: string;
+    level: RawWorkerEnv["IAM_WORKER_LOG_LEVEL"];
     format: "auto" | "json" | "pretty";
   };
   modules: {
@@ -246,7 +232,11 @@ function exposeDatabaseUrlForDbPackage(databaseUrl: string) {
 
 export function parseWorkerEnv(source: NodeJS.ProcessEnv): WorkerEnv {
   requireDefaultOrganizationQueuePrefix(source);
-  const env = toWorkerEnv(RawWorkerEnvSchema.parse(source));
+  const raw = parseEnvSchema(RawWorkerEnvSchema, source, {
+    label: "Worker",
+    ruleDescriptions: [moduleSelectionRule, dashboardAuthRule, dashboardCredentialsRule],
+  });
+  const env = toWorkerEnv(raw);
   exposeDatabaseUrlForDbPackage(env.databaseUrl);
   return env;
 }
@@ -268,8 +258,8 @@ const DocumentRepairInvocationSchema = z.object({
   limit: z.number().int().positive(),
   deadlineMs: z.number().int().positive().max(300_000),
   env: z.object({
-    nodeEnv: z.enum(["development", "test", "production"]),
-    databaseUrl: z.string().min(1),
+    nodeEnv: nodeEnvSchema().removeDefault(),
+    databaseUrl: postgresUrlString(),
     redis: z.object({
       host: z.string().min(1),
       port: z.number().int().positive().max(65535),
@@ -277,7 +267,7 @@ const DocumentRepairInvocationSchema = z.object({
       username: z.string().optional(),
       password: z.string().optional(),
     }),
-    log: z.object({ level: z.string(), format: z.enum(["auto", "json", "pretty"]) }),
+    log: z.object({ level: logLevelSchema().removeDefault(), format: logFormatSchema().removeDefault() }),
     userDocument: z.object({
       rebuildBatchSize: z.number().int().positive(),
       repairStaleSeconds: z.number().int().positive(),
@@ -287,7 +277,26 @@ const DocumentRepairInvocationSchema = z.object({
     }),
   }),
 });
+
+const repairJsonRule = "must be valid JSON";
+const DocumentRepairEnvSchema = z.object({
+  IAM_WORKER_DOCUMENT_REPAIR_INPUT: z
+    .string()
+    .transform((value, ctx): unknown => {
+      try {
+        return JSON.parse(value);
+      } catch {
+        ctx.addIssue({ code: "custom", message: repairJsonRule });
+        return z.NEVER;
+      }
+    })
+    .pipe(DocumentRepairInvocationSchema),
+});
+
 export type DocumentRepairInvocation = z.infer<typeof DocumentRepairInvocationSchema>;
 export function parseDocumentRepairInvocation(source: NodeJS.ProcessEnv): DocumentRepairInvocation {
-  return DocumentRepairInvocationSchema.parse(JSON.parse(source.IAM_WORKER_DOCUMENT_REPAIR_INPUT ?? "null"));
+  return parseEnvSchema(DocumentRepairEnvSchema, source, {
+    label: "Worker repair",
+    ruleDescriptions: [repairJsonRule],
+  }).IAM_WORKER_DOCUMENT_REPAIR_INPUT;
 }
