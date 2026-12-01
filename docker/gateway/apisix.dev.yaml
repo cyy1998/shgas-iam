@@ -39,6 +39,13 @@ nginx_config:
 
 plugins:
   - request-id
-  - proxy-rewrite
-  - redirect
+  - real-ip
+  - limit-req
   - cors
+  - proxy-rewrite
+  - prometheus
+  - redirect
+  - forward-auth
+  - key-auth
+  - opentelemetry
+  - client-control
