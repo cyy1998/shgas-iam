@@ -35,7 +35,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
     const input = c.req.valid("json");
     const data = await runWithinBudget(
       () => deps.organizationDocument.search(input),
-      () => new OrganizationDocumentUnavailableError(),
+      (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
@@ -43,7 +43,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
     const { orgCode } = c.req.valid("param");
     const data = await runWithinBudget(
       () => deps.organizationDocument.getByCode(orgCode),
-      () => new OrganizationDocumentUnavailableError(),
+      (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };

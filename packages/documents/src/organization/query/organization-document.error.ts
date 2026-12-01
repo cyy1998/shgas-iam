@@ -1,6 +1,8 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { NOT_FOUND, SERVICE_UNAVAILABLE, UNPROCESSABLE_ENTITY } from "@iam/contracts/http";
 
+import type { DirectoryReadFailure } from "../../query/directory-search";
+
 export class OrganizationDirectoryNotFoundError extends Error {
   readonly code = ApiErrorCode.OrganizationNotFound;
   readonly httpStatus = NOT_FOUND;
@@ -31,7 +33,7 @@ export class OrganizationDocumentResultTooLargeError extends Error {
 export class OrganizationDocumentUnavailableError extends Error {
   readonly code = ApiErrorCode.OrganizationDocumentUnavailable;
   readonly httpStatus = SERVICE_UNAVAILABLE;
-  constructor() {
+  constructor(readonly diagnostic?: DirectoryReadFailure) {
     super("组织搜索暂时不可用");
     this.name = new.target.name;
   }

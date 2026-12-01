@@ -67,6 +67,7 @@ test("expired searches and details leave the shared organization query queue and
   const releaseQueries = Promise.withResolvers<void>();
   const slotsFilled = Promise.withResolvers<void>();
   const started: string[] = [];
+  const requestLog: string[] = [];
   const queries: Promise<unknown>[] = [];
   const requests: Promise<Response>[] = [];
   const repository = createOrganizationDocumentQueryRepository(pg.db);
@@ -108,7 +109,7 @@ test("expired searches and details leave the shared organization query queue and
     });
     const app = createApp(appConfig, {
       env: { NODE_ENV: "test" },
-      logger: pino({ enabled: false }),
+      logger: pino({}, { write: (line) => requestLog.push(line) }),
       routes: {
         "./src/routes/internal/organization/organization.index.ts": { default: createOrganizationRoute(handlers) },
       },
@@ -137,6 +138,13 @@ test("expired searches and details leave the shared organization query queue and
       expect(response.status).toBe(503);
       expect(body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
     }
+
+    const diagnostics = requestLog
+      .map((line) => JSON.parse(line))
+      .filter(({ event }) => event === "api.error.handled")
+      .map(({ err }) => err.diagnostic);
+    expect(diagnostics.filter(({ failureStage }) => failureStage === "queue")).toHaveLength(3);
+    expect(diagnostics.filter(({ failureStage }) => failureStage === "query")).toHaveLength(5);
 
     const fresh = search();
     releaseQueries.resolve();

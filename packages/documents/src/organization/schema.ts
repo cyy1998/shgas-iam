@@ -6,7 +6,7 @@ import {
 import { searchStructureFromSchema } from "@iam/filter-engine";
 import type { z } from "zod";
 
-export const ORGANIZATION_DOCUMENT_SCHEMA_VERSION = 1;
+export const ORGANIZATION_DOCUMENT_SCHEMA_VERSION = 2;
 export const OrganizationDocumentSchema = PublicOrganizationDocumentSchema;
 export const ORGANIZATION_DOCUMENT_STRUCTURE = searchStructureFromSchema(OrganizationDocumentQueryableSchema);
 export type OrganizationDocument = z.infer<typeof OrganizationDocumentSchema>;

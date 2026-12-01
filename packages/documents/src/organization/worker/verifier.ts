@@ -9,11 +9,12 @@ import {
 import { asc } from "drizzle-orm";
 import { ZodError, z } from "zod";
 import {
-  ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
-  type OrganizationDocument,
-  OrganizationDocumentSchema,
-  parseStoredOrganizationDocument,
-} from "../schema";
+  organizationDocumentColumns,
+  organizationDocumentRowColumns,
+  organizationDocumentRowSelection,
+  parseOrganizationDocumentRow,
+} from "../columns";
+import { ORGANIZATION_DOCUMENT_SCHEMA_VERSION, type OrganizationDocument } from "../schema";
 import { OrganizationRebuildJobPayloadSchema } from "../work.types";
 import { createOrganizationDocumentSourceReader, OrganizationDocumentSourceIntegrityError } from "./builder";
 
@@ -50,7 +51,7 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
         async (tx) => {
           const source = await tx.select().from(organizations).orderBy(asc(organizations.id));
           signal?.throwIfAborted();
-          const documents = await tx.select().from(organizationDocuments);
+          const documents = await tx.select(organizationDocumentRowSelection).from(organizationDocuments);
           signal?.throwIfAborted();
           const dirty = await tx.select().from(organizationDocumentRebuildStates);
           signal?.throwIfAborted();
@@ -80,9 +81,8 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             });
           const invalidDocument = documents
             .filter((row) => {
-              if (row.document === null) return false;
               try {
-                parseStoredOrganizationDocument(row.document);
+                parseOrganizationDocumentRow(row);
                 return false;
               } catch {
                 return true;
@@ -114,7 +114,8 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             const stored = storedById.get(row.id);
             if (
               stored &&
-              (!isDeepStrictEqual(stored.document, expected) || stored.searchVisible !== (expected !== null))
+              (!isDeepStrictEqual(organizationDocumentRowColumns(stored), organizationDocumentColumns(expected)) ||
+                stored.attributesPresent !== (expected?.customAttributes !== undefined))
             )
               mismatches.push(row.id);
           }

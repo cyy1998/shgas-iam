@@ -46,6 +46,7 @@ export function createDocumentBatchRebuilder<Document>(input: {
     error: unknown,
     options?: { readonly skipLocked?: boolean },
   ) => Promise<void>;
+  publicationPayload?: (document: Document) => unknown;
   publishPreparedBatch: (
     candidates: readonly PreparedDocumentPublication<Document>[],
   ) => Promise<DocumentBatchPublicationResult<Document>>;
@@ -124,7 +125,12 @@ export function createDocumentBatchRebuilder<Document>(input: {
           }
         }
 
-        const groups = publicationBatches(candidates, publicationBatchBytes, input.maxPublicationBatchSize);
+        const groups = publicationBatches(
+          candidates,
+          publicationBatchBytes,
+          input.maxPublicationBatchSize,
+          input.publicationPayload,
+        );
         const published: PreparedDocumentPublication<Document>[] = [];
         try {
           for (const [groupIndex, group] of groups.entries()) {
@@ -170,12 +176,13 @@ function publicationBatches<Document>(
   candidates: readonly PreparedDocumentPublication<Document>[],
   byteLimit: number,
   targetLimit: number,
+  publicationPayload: (document: Document) => unknown = (document) => document,
 ) {
   const groups: PreparedDocumentPublication<Document>[][] = [];
   let group: PreparedDocumentPublication<Document>[] = [];
   let bytes = 0;
   for (const candidate of candidates) {
-    const size = Buffer.byteLength(JSON.stringify(candidate.document));
+    const size = Buffer.byteLength(JSON.stringify(publicationPayload(candidate.document)));
     if (group.length && (bytes + size > byteLimit || group.length >= targetLimit)) {
       groups.push(group);
       group = [];

@@ -1,12 +1,16 @@
-import type { DocumentPage, DocumentSort } from "@iam/contracts";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts";
+import type { OrganizationDocumentRow } from "../columns";
+import type { OrganizationDocument } from "../schema";
+import type { ParsedOrganizationDocumentFilter } from "./organization-document.filter";
 
 export const ORGANIZATION_DOCUMENT_RESULT_LIMIT = 500;
+
 export interface OrganizationDocumentQueryRepositoryPort {
-  /** Validates the filter before accessing persistence. */
   readonly searchCurrentDocuments: (
-    filter: unknown,
-    sort?: DocumentSort,
-    pagination?: DocumentPage,
-  ) => Promise<{ readonly rows: readonly { readonly document: unknown }[]; readonly total: number }>;
-  readonly getCurrentDocumentByCode: (code: string) => Promise<{ readonly document: unknown } | null>;
+    filter: ParsedOrganizationDocumentFilter | undefined,
+    sort: DocumentSort | undefined,
+    pagination: DocumentPage | undefined,
+    selection: DocumentSelectionPlan<OrganizationDocument>,
+  ) => Promise<{ readonly rows: readonly Record<string, unknown>[]; readonly total: number }>;
+  readonly getCurrentDocumentByCode: (code: string) => Promise<OrganizationDocumentRow | null>;
 }

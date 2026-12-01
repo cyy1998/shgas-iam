@@ -1,0 +1,62 @@
+import { organizationDocuments } from "@iam/db/schema";
+import { getColumns, sql } from "drizzle-orm";
+import { type OrganizationDocument, parseStoredOrganizationDocument } from "./schema";
+
+export const organizationDocumentRowSelection = {
+  ...getColumns(organizationDocuments),
+  attributesPresent: sql<boolean>`${organizationDocuments.customAttributes} IS NOT NULL`,
+};
+
+export type OrganizationDocumentRow = typeof organizationDocuments.$inferSelect & {
+  readonly attributesPresent: boolean;
+};
+
+export function organizationDocumentColumns(document: OrganizationDocument | null) {
+  return {
+    searchVisible: document !== null,
+    code: document?.code ?? null,
+    name: document?.name ?? null,
+    type: document?.type ?? null,
+    level: document?.level ?? null,
+    status: document?.status ?? null,
+    isVirtual: document?.isVirtual ?? null,
+    isEntity: document?.isEntity ?? null,
+    path: document?.path ?? null,
+    customAttributes: document?.customAttributes ?? null,
+    pathCodes: document?.path.map(({ code }) => code) ?? null,
+  };
+}
+
+export function organizationDocumentRowColumns({
+  organizationId: _id,
+  schemaVersion: _schemaVersion,
+  sourceVersion: _sourceVersion,
+  rebuiltAt: _rebuiltAt,
+  attributesPresent: _attributesPresent,
+  ...columns
+}: OrganizationDocumentRow) {
+  return columns;
+}
+
+export function parseOrganizationDocumentRow(row: OrganizationDocumentRow): OrganizationDocument | null {
+  const { searchVisible, pathCodes, customAttributes, ...fields } = organizationDocumentRowColumns(row);
+  if (row.attributesPresent !== (customAttributes !== null))
+    throw new Error("Organization Document custom attributes contain JSON null");
+  if (!searchVisible) {
+    if (Object.values({ ...fields, pathCodes, customAttributes }).some((value) => value !== null))
+      throw new Error("Organization Document tombstone retains a payload");
+    return null;
+  }
+
+  const document = parseStoredOrganizationDocument({
+    ...fields,
+    ...(customAttributes === null ? {} : { customAttributes }),
+  });
+  if (
+    pathCodes === null ||
+    pathCodes.length !== document.path.length ||
+    document.path.some(({ code }, index) => code !== pathCodes[index])
+  )
+    throw new Error("Organization Document path codes are inconsistent");
+  return document;
+}

@@ -16,17 +16,21 @@ export function createInternalHandlerBudget() {
   }
 
   // Create one budget per dedicated read pool. Only admitted requests reach the driver.
-  return function run<T>(operation: () => Promise<T>, createTimeoutError: () => Error): Promise<T> {
+  return function run<T>(
+    operation: () => Promise<T>,
+    createTimeoutError: (stage: "queue" | "query") => Error,
+  ): Promise<T> {
     const deadline = performance.now() + INTERNAL_HANDLER_TIMEOUT_MS;
     return new Promise<T>((resolve, reject) => {
       let expired = false;
+      let started = false;
       const timeout = setTimeout(expire, INTERNAL_HANDLER_TIMEOUT_MS);
 
       function expire() {
         if (expired) return;
         expired = true;
         waiting.delete(execute);
-        reject(createTimeoutError());
+        reject(createTimeoutError(started ? "query" : "queue"));
       }
 
       async function execute() {
@@ -36,6 +40,7 @@ export function createInternalHandlerBudget() {
             expire();
             return;
           }
+          started = true;
           const result = await operation();
           if (performance.now() >= deadline) expire();
           else resolve(result);

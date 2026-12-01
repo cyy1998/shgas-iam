@@ -326,7 +326,7 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
     },
     async published() {
       const [row] = await pg.sql<{ code: string; name: string; status: string }[]>`
-        SELECT document->>'code' AS code,document->>'name' AS name,status
+        SELECT code,name,organization_document_rebuild_state.status
         FROM organization_document JOIN organization_document_rebuild_state USING (organization_id) WHERE organization_id=1`;
       return row;
     },

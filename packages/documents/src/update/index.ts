@@ -119,6 +119,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     tx: DbTransaction,
     prepared: readonly PreparedDocumentPublication<Document>[],
   ) => Promise<readonly number[]>;
+  publicationPayload?: (document: Document) => unknown;
   afterPublish?: (prepared: PreparedDocumentPublication<Document>) => Promise<void>;
   jobProducer: DocumentUpdateJobs;
   clock?: DocumentUpdateClock;
@@ -606,6 +607,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     maxPublicationBatchSize: SQL_TARGET_BATCH_SIZE,
     assertRequest: assertDocumentRebuildRequest,
     buildMany: input.buildMany,
+    publicationPayload: input.publicationPayload,
     claimRebuilds,
     failRebuilds,
     publishPreparedBatch,
