@@ -188,7 +188,6 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   });
 
   const loginCredentialParser = createLoginCredentialParser({
-    clock: runtime.clock,
     nonceStore: runtime.redis,
     config: {
       privateKeysByKid: runtime.config.loginCredential.privateKeysByKid,

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { ClockPort } from "@auth-api/composition/runtime";
 import {
   decryptLoginCredential,
   LOGIN_CREDENTIAL_TYPE,
@@ -15,11 +14,10 @@ export type LoginPasswordCredential = {
 };
 
 type RedisNonceStore = {
-  set: (...args: [string, string, "EX", number, "NX"]) => Promise<unknown>;
+  eval: (script: string, keyCount: number, ...keysAndArgs: string[]) => Promise<unknown>;
 };
 
 export interface LoginCredentialParserDeps {
-  clock: Pick<ClockPort, "now">;
   nonceStore: RedisNonceStore;
   config: {
     privateKeysByKid: Record<string, string>;
@@ -29,7 +27,6 @@ export interface LoginCredentialParserDeps {
 }
 
 type ParseCredentialOptions = {
-  now?: number;
   privateKeys?: Record<string, string>;
   maxSkewMs?: number;
   nonceTtlSeconds?: number;
@@ -38,6 +35,35 @@ type ParseCredentialOptions = {
 
 const INVALID_CREDENTIAL_MESSAGE = "登录凭证无效";
 const INVALID_CREDENTIAL_TIMESTAMP_MESSAGE = "登录凭证已过期或设备时间不正确，请校正设备时间后重试";
+
+// Redis TIME is the single authoritative clock so window checks and nonce occupancy
+// stay atomic and immune to cross-replica clock skew or in-flight write delay.
+const CONSUME_LOGIN_CREDENTIAL_NONCE_SCRIPT = `
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+local ts = tonumber(ARGV[1])
+local maxSkewMs = tonumber(ARGV[2])
+local minTtlMs = tonumber(ARGV[3])
+local bindingDeadline = tonumber(ARGV[4])
+
+if not ts or not maxSkewMs or not minTtlMs or maxSkewMs < 1 or minTtlMs < 1 then
+  return 'INVALID'
+end
+if bindingDeadline and now >= bindingDeadline then
+  return 'INVALID'
+end
+if math.abs(now - ts) > maxSkewMs then
+  return 'EXPIRED_TIMESTAMP'
+end
+
+local acceptUntil = ts + maxSkewMs
+if bindingDeadline and bindingDeadline > acceptUntil then
+  acceptUntil = bindingDeadline
+end
+
+local ttlMs = math.max(math.ceil(minTtlMs), math.ceil(acceptUntil - now + 1000))
+return redis.call('SET', KEYS[1], '1', 'PX', ttlMs, 'NX') and 'OK' or 'REPLAY'
+`;
 
 function invalidCredential(): never {
   throw new InvalidLoginCredentialError(INVALID_CREDENTIAL_MESSAGE);
@@ -53,41 +79,71 @@ function nonceKey(kid: string, nonce: string) {
   return `login-credential-nonce:${digest}`;
 }
 
-function assertTimestampInWindow(ts: number, now: number, maxSkewMs: number) {
-  if (Math.abs(now - ts) > maxSkewMs) {
-    invalidCredentialTimestamp();
+function assertPositiveSafeInteger(value: number) {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    invalidCredential();
   }
 }
 
-async function recordNonce(kid: string, nonce: string, nonceStore: RedisNonceStore, nonceTtlSeconds: number) {
-  const result = await nonceStore.set(nonceKey(kid, nonce), "1", "EX", nonceTtlSeconds, "NX");
-  if (result !== "OK") {
-    invalidCredential();
+async function consumeNonce(params: {
+  kid: string;
+  nonce: string;
+  ts: number;
+  maxSkewMs: number;
+  nonceTtlSeconds: number;
+  bindingDeadline?: number;
+  nonceStore: RedisNonceStore;
+}) {
+  const { kid, nonce, ts, maxSkewMs, nonceTtlSeconds, bindingDeadline, nonceStore } = params;
+  assertPositiveSafeInteger(maxSkewMs);
+  assertPositiveSafeInteger(nonceTtlSeconds);
+  if (bindingDeadline !== undefined) {
+    assertPositiveSafeInteger(bindingDeadline);
   }
+
+  const outcome = await nonceStore.eval(
+    CONSUME_LOGIN_CREDENTIAL_NONCE_SCRIPT,
+    1,
+    nonceKey(kid, nonce),
+    String(ts),
+    String(maxSkewMs),
+    String(nonceTtlSeconds * 1000),
+    bindingDeadline === undefined ? "" : String(bindingDeadline),
+  );
+
+  if (outcome === "OK") {
+    return;
+  }
+  if (outcome === "EXPIRED_TIMESTAMP") {
+    invalidCredentialTimestamp();
+  }
+  invalidCredential();
 }
 
 export function createLoginCredentialParser(deps: LoginCredentialParserDeps) {
   async function parsePassword(
     credential: string,
     options: ParseCredentialOptions,
-    accepts: (payload: LoginCredentialPlaintext, now: number) => boolean,
+    accepts: (payload: LoginCredentialPlaintext) => boolean,
     bindingDeadline?: number,
   ): Promise<LoginPasswordCredential> {
     try {
       const parsed = decryptLoginCredential(credential, options.privateKeys ?? deps.config.privateKeysByKid);
-      const now = options.now ?? deps.clock.now();
       const maxSkewMs = options.maxSkewMs ?? deps.config.maxSkewMs;
       const nonceTtlSeconds = options.nonceTtlSeconds ?? deps.config.nonceTtlSeconds;
       const nonceStore = options.nonceStore ?? deps.nonceStore;
       const { payload } = parsed;
 
-      if (!accepts(payload, now)) invalidCredential();
-      assertTimestampInWindow(payload.ts, now, maxSkewMs);
-      const ttl =
-        bindingDeadline === undefined
-          ? nonceTtlSeconds
-          : Math.max(nonceTtlSeconds, Math.ceil((bindingDeadline - now) / 1000));
-      await recordNonce(parsed.kid, payload.nonce, nonceStore, ttl);
+      if (!accepts(payload)) invalidCredential();
+      await consumeNonce({
+        kid: parsed.kid,
+        nonce: payload.nonce,
+        ts: payload.ts,
+        maxSkewMs,
+        nonceTtlSeconds,
+        bindingDeadline,
+        nonceStore,
+      });
 
       return {
         username: payload.username,
@@ -109,10 +165,7 @@ export function createLoginCredentialParser(deps: LoginCredentialParserDeps) {
       return parsePassword(
         credential,
         {},
-        (payload, now) =>
-          payload.typ === WECHAT_BINDING_CREDENTIAL_TYPE &&
-          payload.requestId === request.requestId &&
-          now < request.expiresAt,
+        (payload) => payload.typ === WECHAT_BINDING_CREDENTIAL_TYPE && payload.requestId === request.requestId,
         request.expiresAt,
       );
     },
