@@ -233,7 +233,7 @@ test("a silent Redis peer bounds the committed save and repair publishes it afte
     const [document] = await pg.db.select().from(userDocuments);
     const [publishedState] = await pg.db.select().from(userDocumentRebuildStates);
     const facts = await readFacts();
-    expect(document?.document).toMatchObject({ name: "After" });
+    expect(document?.name).toBe("After");
     expect(facts?.sourceVersion).toBe(publishedState?.version);
 
     await recovered.jobProducer.enqueueOutboxEntries(entries.map(({ id }) => ({ outboxId: id })));

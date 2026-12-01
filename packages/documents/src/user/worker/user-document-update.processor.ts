@@ -16,6 +16,7 @@ import {
   UserDocumentOutboxSourceSchema,
   userDocumentSourceReason,
 } from "../invalidation/user-document-source";
+import { userDocumentPublicationValues } from "../publication/user-document-columns";
 import {
   MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
   type RebuildUserDocumentJobPayload,
@@ -187,6 +188,7 @@ export function createUserDocumentUpdateProcessor<
         })
         .where(eq(userDocumentRebuildStates.userId, prepared.targetId));
     },
+    publicationPayload: userDocumentPublicationValues,
     async publishMany(tx, prepared) {
       const profiles = prepared.map((candidate) => {
         const profile = input.projection.parseDocumentRow(candidate.document);

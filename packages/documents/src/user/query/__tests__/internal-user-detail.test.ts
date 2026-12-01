@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { publication } from "../../__tests__/document-fixture";
+import { publicationRow } from "../../__tests__/document-fixture";
 import { createInternalUserDocumentQueryService } from "../internal-user-query.service";
 
 test("maps Internal Detail database failures to a sanitized unavailable error", async () => {
@@ -23,7 +23,7 @@ test("maps Internal Detail database failures to a sanitized unavailable error", 
 test("fails closed when the published current Detail is malformed", async () => {
   const service = createInternalUserDocumentQueryService({
     documentRepository: {
-      getCurrentByUsername: mock(async () => ({ ...publication(), document: { invalid: true } })),
+      getCurrentByUsername: mock(async () => ({ ...publicationRow(), publicEmployments: [{ invalid: true }] })),
     },
   });
 

@@ -31,6 +31,7 @@ import {
   createDocumentFactsCacheRecord,
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
+  DocumentFactsCacheRecordSchema,
 } from "@iam/documents/user/subject-facts";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
@@ -190,6 +191,17 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     const responsibilityTarget = firstPayload["iam:employments"][0].responsibilities[0].targetOrganization;
     expect(responsibilityTarget.code).toBe("org");
     expect(responsibilityTarget).not.toHaveProperty("customAttributes");
+    const serializedFacts = await cache.read(f.subjectIdentifier);
+    const publishedFacts = DocumentFactsCacheRecordSchema.parse(JSON.parse(serializedFacts ?? "null"));
+    expect(publishedFacts).toMatchObject({
+      kind: "document",
+      facts: {
+        employments: [
+          { responsibilities: [{ targetOrganization: { code: "org", customAttributes: { cost_center: "CC01" } } }] },
+          { responsibilities: [] },
+        ],
+      },
+    });
     expect(firstPayload["iam:employments"][1].position).not.toHaveProperty("customAttributes");
     const authorizedEmployment = firstPayload["iam:authorization"].employments[0];
     expect(authorizedEmployment.organization).not.toHaveProperty("customAttributes");
@@ -310,7 +322,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     expect(await onlySub.json()).toEqual({ sub: f.subjectIdentifier });
 
     await cleanup.del(key);
-    await pg.sql`UPDATE user_document SET document = '{}'::jsonb WHERE user_id = ${user.id}`;
+    await pg.sql`UPDATE user_document SET role_keys = ARRAY['drift'] WHERE user_id = ${user.id}`;
     const corrupt = await f.me(issued.access_token);
     expect(corrupt.status).toBe(503);
     expect(await corrupt.json()).toMatchObject({ error: "temporarily_unavailable" });

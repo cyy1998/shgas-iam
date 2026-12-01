@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { UserStatus } from "@iam/contracts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/worker";
@@ -110,16 +111,18 @@ async function seedProfileAndDirty(
   dirtyStatus: UserDocumentWorkStatus,
 ) {
   const base = publication(1, "7");
-  await harness.db.insert(userDocuments).values({
-    ...base,
-    subjectIdentifier: SUBJECT_IDENTIFIER,
-    document: {
-      ...base.document,
+  await harness.db.insert(userDocuments).values(
+    userDocumentPublicationValues({
+      ...base,
       subjectIdentifier: SUBJECT_IDENTIFIER,
-      username: "alice",
-      name: "Alice",
-    },
-  });
+      document: {
+        ...base.document,
+        subjectIdentifier: SUBJECT_IDENTIFIER,
+        username: "alice",
+        name: "Alice",
+      },
+    }),
+  );
   await harness.sql`
     INSERT INTO user_document_rebuild_state (
       user_id,

@@ -1,6 +1,7 @@
 import { resolveDocumentPagination, userDocumentSelection } from "@iam/contracts";
 import { FilterValidationError } from "@iam/filter-engine";
 import { projectPublishedUserDocument, UserDocumentSearchRequestSchema } from "../document-query";
+import { parsePublishedUserDocumentRow } from "../publication/user-document-columns";
 import {
   UserDocumentDocumentIntegrityError,
   UserDocumentFilterValidationError,
@@ -34,7 +35,7 @@ export function createUserDocumentSearchService(deps: UserDocumentSearchServiceD
         throw new UserDocumentSearchResultTooLargeError();
       try {
         const items = result.rows.map((row) => {
-          const document = projectPublishedUserDocument(row, authenticatedClientCode);
+          const document = projectPublishedUserDocument(parsePublishedUserDocumentRow(row), authenticatedClientCode);
           if (document === null) throw new Error("Directory query returned a tombstone");
           return userDocumentSelection.select(document, request.data.select);
         });

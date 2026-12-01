@@ -56,8 +56,8 @@ test("full User Document maintenance rebuilds every account and repeats both gat
   const fixture = await createMaintenanceFixture();
   const { sql } = fixture.pg;
   const sourceBefore = await fixture.sourceInventory();
-  await sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,published_at,document)
-    VALUES (1,${fixture.subjects[0]!},0,1,NOW(),'{}')`;
+  await sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,published_at,search_visible)
+    VALUES (1,${fixture.subjects[0]!},1,1,NOW(),false)`;
   await sql`INSERT INTO user_document_rebuild_state (user_id,version,status,reason_codes)
     SELECT id,1,'pending','["unrecognized-source-change"]'::jsonb FROM "user"`;
   const legacyOutboxId = randomUUID();
@@ -94,7 +94,7 @@ test("full User Document maintenance rebuilds every account and repeats both gat
   expect(legacyReceipt).toEqual({ status: "processed", rebuild_requests: [{ targetId: 1, version: "3" }] });
 
   const profiles = await sql<{ user_id: number; status: number | null; is_delete: boolean }[]>`
-    SELECT user_id,(document->>'status')::int AS status,document IS NULL AS is_delete FROM user_document ORDER BY user_id`;
+    SELECT user_id,status,NOT search_visible AS is_delete FROM user_document ORDER BY user_id`;
   expect([...profiles]).toEqual([
     { user_id: 1, status: UserStatus.Enable, is_delete: false },
     { user_id: 2, status: UserStatus.Disable, is_delete: false },
@@ -135,9 +135,7 @@ test("full User Document maintenance rebuilds every account and repeats both gat
   }
   const sourceAfterFinalGates = await fixture.sourceInventory();
   expect(sourceAfterFinalGates).toEqual(sourceAfterSmoke);
-  const publishedName = await sql<
-    { name: string }[]
-  >`SELECT document->>'name' AS name FROM user_document WHERE user_id=5`;
+  const publishedName = await sql<{ name: string }[]>`SELECT name FROM user_document WHERE user_id=5`;
   expect([...publishedName]).toEqual([{ name: "Smoke changed last user" }]);
   await fixture.assertUnrelatedRedis();
 }, 120_000);
@@ -247,8 +245,8 @@ test("complete maintenance gates reject corrupt, missing and inconsistent rows b
     ...record,
     facts: { ...record.facts, profile: { ...record.facts.profile, name: "Different published name" } },
   });
-  await fixture.pg.sql`UPDATE user_document SET schema_version=0 WHERE user_id=2`;
-  await fixture.pg.sql`UPDATE user_document SET document='{"employments":[{}]}'::jsonb WHERE user_id=3`;
+  await fixture.pg.sql`UPDATE user_document SET schema_version=1 WHERE user_id=3`;
+  await fixture.pg.sql`UPDATE user_document SET role_keys=ARRAY['drift'] WHERE user_id=2`;
   await fixture.pg.sql`DELETE FROM user_document WHERE user_id=4`;
   await fixture.pg.sql`UPDATE user_document_rebuild_state SET version=version+1 WHERE user_id=5`;
   const damagedBefore = await fixture.publicationInventory();

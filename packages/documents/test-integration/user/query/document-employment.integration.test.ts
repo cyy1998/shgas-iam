@@ -57,7 +57,7 @@ afterAll(async () => {
   await harness?.close();
 });
 
-describe("User Document v4 Employment tracer", () => {
+describe("User Document Employment tracer", () => {
   test("publishes Effective Employment by status even after the cutoff, with no identity or period fields", async () => {
     await seedEmploymentProjectionGraph();
     await harness!.db
@@ -104,7 +104,8 @@ describe("User Document v4 Employment tracer", () => {
             code: "position-effective",
             name: "Position effective",
           },
-          clientAuthorizations: [{ clientCode: "profile-client", roles: [{ code: "role-effective" }] }],
+          clientRoles: { "c:profile-client": ["role-effective"] },
+          globalRoles: [],
           responsibilities: [],
         },
         {
@@ -124,7 +125,8 @@ describe("User Document v4 Employment tracer", () => {
             ],
           },
           position: { code: "position-3", name: "Position 3" },
-          clientAuthorizations: [],
+          clientRoles: {},
+          globalRoles: [],
           responsibilities: [],
         },
         {
@@ -144,7 +146,8 @@ describe("User Document v4 Employment tracer", () => {
             ],
           },
           position: { code: "position-4", name: "Position 4" },
-          clientAuthorizations: [],
+          clientRoles: {},
+          globalRoles: [],
           responsibilities: [],
         },
         {
@@ -164,7 +167,8 @@ describe("User Document v4 Employment tracer", () => {
             ],
           },
           position: { code: "position-5", name: "Position 5" },
-          clientAuthorizations: [],
+          clientRoles: {},
+          globalRoles: [],
           responsibilities: [],
         },
       ],

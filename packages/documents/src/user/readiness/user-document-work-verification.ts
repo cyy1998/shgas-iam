@@ -1,6 +1,6 @@
 import type { DbClient } from "@iam/db";
 import { userDocumentOutboxEntries, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { UserDocumentOutboxSourceSchema } from "../invalidation/user-document-source";
 import type { UserDocumentGateFailure } from "./user-document-readiness";
@@ -17,7 +17,14 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
   signal?.throwIfAborted();
   const source = await db.select({ id: users.id, deleted: users.isDelete }).from(users).orderBy(asc(users.id));
   signal?.throwIfAborted();
-  const documents = await db.select().from(userDocuments).orderBy(asc(userDocuments.userId));
+  const documents = await db
+    .select({
+      userId: userDocuments.userId,
+      sourceVersion: userDocuments.sourceVersion,
+      searchVisible: userDocuments.searchVisible,
+    })
+    .from(userDocuments)
+    .orderBy(asc(userDocuments.userId));
   signal?.throwIfAborted();
   const states = await db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
   signal?.throwIfAborted();
@@ -32,6 +39,19 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
     failure.count += 1;
     if (failure.samples.length < 10) failure.samples.push(sample);
     failures.set(code, failure);
+  }
+  const checks = await db.execute<{ name: string }>(sql`
+    SELECT conname AS name FROM pg_constraint
+    WHERE conrelid = to_regclass('user_document') AND contype = 'c' AND convalidated
+  `);
+  const validated = new Set(checks.map(({ name }) => name));
+  for (const name of [
+    "user_document_source_version_positive_check",
+    "user_document_v2_visibility_check",
+    "user_document_custom_attributes_check",
+    "user_document_responsibility_target_org_attrs_check",
+  ]) {
+    if (!validated.has(name)) fail("document-constraint-missing", name);
   }
   for (const row of source) {
     if (!statesById.has(row.id)) fail("missing-rebuild-state", `user:${row.id}`);
@@ -91,7 +111,7 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
     workFailures: [...failures.values()],
     workCounts: {
       deletedUsers: source.filter(({ deleted }) => deleted).length,
-      tombstones: documents.filter(({ document }) => document === null).length,
+      tombstones: documents.filter(({ searchVisible }) => !searchVisible).length,
       rebuildStates: states.length,
       outbox: outbox.length,
     },

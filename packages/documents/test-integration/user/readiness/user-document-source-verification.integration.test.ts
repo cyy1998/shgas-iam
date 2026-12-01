@@ -121,7 +121,7 @@ describe("User Document source verification", () => {
         { code: "document-authoritative-mismatch", count: 2, samples: ["user:2", "user:4"] },
       ]),
     );
-    const storedNames = await harness.sql`SELECT document->>'name' AS name FROM user_document ORDER BY user_id`;
+    const storedNames = await harness.sql`SELECT name FROM user_document ORDER BY user_id`;
     expect(storedNames.map(({ name }) => name)).toEqual(["User 1", "User 2", "User 3", "User 4"]);
   });
 

@@ -37,7 +37,7 @@ import {
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { StoredUserDocumentSchema } from "@iam/documents/user";
+import { readPublishedUserDocument } from "@iam/documents/testing";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,
@@ -643,11 +643,9 @@ async function publish(userId: number, version: string) {
     reason: UserDocumentRebuildReason.ManualRebuild,
   });
   expect(result.status).toBe("rebuilt");
-  const [row] = await harness.db
-    .select({ document: userDocuments.document })
-    .from(userDocuments)
-    .where(eq(userDocuments.userId, userId));
-  return { document: StoredUserDocumentSchema.parse(row?.document) };
+  const row = await readPublishedUserDocument(harness.db, userId);
+  if (!row?.document) throw new Error("Expected a live User Document");
+  return { document: row.document };
 }
 
 describe("Role mutations through production PostgreSQL UnitOfWork", () => {
@@ -1038,7 +1036,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         expect(firstResult).toEqual({ changed: true, result: null });
         await Promise.race([secondReady.promise, secondPending]);
         const paused = await publish(user.id, "2");
-        expect(paused.document.employments[0]!.clientAuthorizations).toEqual([]);
+        expect(paused.document.employments[0]!.clientRoles).toEqual({});
       } finally {
         releaseFirst.resolve();
         releaseSecond.resolve();
@@ -1074,9 +1072,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       });
       expect(otherClient.get(employment.id)).toEqual([]);
       const rebuilt = await publish(user.id, "3");
-      expect(rebuilt.document.employments[0]!.clientAuthorizations).toMatchObject([
-        { clientCode: "test-client", roles: [{ code: "ROLE" }] },
-      ]);
+      expect(rebuilt.document.employments[0]!.clientRoles).toEqual({ "c:test-client": ["ROLE"] });
     });
   }
 

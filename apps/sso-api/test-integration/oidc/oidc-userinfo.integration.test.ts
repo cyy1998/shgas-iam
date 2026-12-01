@@ -339,10 +339,8 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
                   },
                 },
               ],
-              clientAuthorizations: [
-                { clientCode: first, roles: [{ code: "a" }] },
-                { clientCode: other, roles: [{ code: "b" }] },
-              ],
+              clientRoles: { [`c:${first}`]: ["a"], [`c:${other}`]: ["b"] },
+              globalRoles: [],
             },
           ],
         };

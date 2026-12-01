@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@iam/db/schema";
+import { readPublishedUserDocument } from "@iam/documents/testing";
 import { DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { SubjectAccessRecordSchema } from "@iam/subject-access";
@@ -171,10 +172,11 @@ test("完整 publication 后种缺失 Barrier，重复执行保留 PG/Facts/Barr
       },
       position: { code: "controlled-operator", name: "受控维护岗位" },
       responsibilities: [],
-      clientAuthorizations: [{ clientCode: "iam-admin", roles: [{ code: "iam:admin" }] }],
+      clientRoles: { "c:iam-admin": ["iam:admin"] },
+      globalRoles: [],
     },
   ];
-  const [publication] = await pg.sql`select document from user_document where user_id=${source.userId}`;
+  const publication = await readPublishedUserDocument(pg.db, source.userId);
   expect(publication?.document).toMatchObject({
     username: "controlled-admin",
     name: "受控管理员",

@@ -1,33 +1,59 @@
 import {
+  ClientCodeSchema,
   DocumentEmploymentSchema,
   DocumentResponsibilitySchema,
   DocumentUserSchema,
+  GLOBAL_ROLE_PREFIX,
   isGlobalRoleCode,
 } from "@iam/contracts";
 import { PublishedCustomAttributesSchema } from "@iam/contracts/custom-attributes";
 import { z } from "zod";
+import { compareCodes } from "./build/user-document-build.helpers";
 
-export const USER_DOCUMENT_SCHEMA_VERSION = 1;
+export const USER_DOCUMENT_SCHEMA_VERSION = 2;
 
 export const DocumentSourceVersionSchema = z.string().regex(/^[1-9]\d*$/u);
 
-const DocumentRoleSchema = z.object({ code: z.string().min(1) }).strict();
-const DocumentGlobalRoleSchema = DocumentRoleSchema.extend({ code: z.string().refine(isGlobalRoleCode) });
+export function clientRoleBucketKey(clientCode: string) {
+  return `c:${clientCode}`;
+}
 
-export const DocumentClientAuthorizationSchema = z
-  .object({
-    clientCode: z.string().min(1),
-    roles: z.array(DocumentRoleSchema).min(1),
-  })
-  .strict();
+const ClientRoleBucketKeySchema = z
+  .string()
+  .refine((key) => key.startsWith("c:") && ClientCodeSchema.safeParse(key.slice(2)).success);
+
+const RoleCodeSchema = z
+  .string()
+  .min(1)
+  .refine((code) => !code.includes("\0") && code.isWellFormed() && [...code].length <= 64);
+const sortedUnique = (codes: string[]) =>
+  codes.every((code, index) => index === 0 || compareCodes(codes[index - 1]!, code) < 0);
+
+export const ClientRolesSchema = z
+  .array(RoleCodeSchema.refine((code) => !code.startsWith(GLOBAL_ROLE_PREFIX)))
+  .refine(sortedUnique);
+export const GlobalRolesSchema = z.array(RoleCodeSchema.refine(isGlobalRoleCode)).refine(sortedUnique);
+
+export function clientRoleBucketsSchema<T extends z.ZodType>(bucket: T) {
+  // Check own keys before Zod's record parser skips an unprefixed __proto__ key.
+  return z
+    .unknown()
+    .refine(
+      (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        Object.keys(value).every((key) => ClientRoleBucketKeySchema.safeParse(key).success),
+    )
+    .pipe(z.record(z.string(), bucket));
+}
 
 export const StoredDocumentEmploymentSchema = DocumentEmploymentSchema.omit({ roles: true })
   .extend({
     responsibilities: z.array(
       DocumentResponsibilitySchema.safeExtend({ targetOrganization: DocumentEmploymentSchema.shape.organization }),
     ),
-    clientAuthorizations: z.array(DocumentClientAuthorizationSchema),
-    globalRoles: z.array(DocumentGlobalRoleSchema).min(1).optional(),
+    clientRoles: clientRoleBucketsSchema(ClientRolesSchema.min(1)),
+    globalRoles: GlobalRolesSchema,
   })
   .strict();
 
@@ -86,10 +112,6 @@ export const DocumentFactsCacheRecordSchema = z.discriminatedUnion("kind", [
 
 export type StoredUserDocument = z.infer<typeof StoredUserDocumentSchema>;
 export type PublishedUserDocument = z.infer<typeof PublishedUserDocumentSchema>;
-export type PublishedUserDocumentRow = Omit<PublishedUserDocument, "schemaVersion" | "document"> & {
-  schemaVersion: number;
-  document: unknown;
-};
 export type DocumentFactsCacheRecord = z.infer<typeof DocumentFactsCacheRecordSchema>;
 export type DocumentSubjectFactsSnapshot = z.infer<typeof DocumentSubjectFactsSchema> & {
   readonly subjectIdentifier: string;
