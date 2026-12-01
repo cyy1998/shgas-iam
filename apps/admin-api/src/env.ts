@@ -1,5 +1,14 @@
-import { z } from "@hono/zod-openapi";
+import {
+  logFormatSchema,
+  logLevelSchema,
+  namespaceString,
+  nodeEnvSchema,
+  optionalHostnameString,
+  parseEnvSchema,
+  postgresUrlString,
+} from "@iam/runtime/env-schema";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
+import { z } from "zod";
 
 function listString(defaultValue: string) {
   return z
@@ -14,19 +23,16 @@ function listString(defaultValue: string) {
 }
 
 const RawEnvSchema = z.object({
-  IAM_ADMIN_API_DATABASE_URL: z.string().min(1),
+  IAM_ADMIN_API_DATABASE_URL: postgresUrlString(),
   IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: z.coerce.number().int().positive().default(10),
-  IAM_ADMIN_API_HOSTNAME: z.string().trim().min(1).optional(),
+  IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
   IAM_ADMIN_API_PORT: z.coerce.number().int().min(1).max(65535).default(30001),
-  NODE_ENV: z.string().default("development"),
+  NODE_ENV: nodeEnvSchema(),
   IAM_ADMIN_API_REDIS_URL: redisUrlString(),
-  IAM_ADMIN_API_LOG_LEVEL: z.string().default("info"),
-  IAM_ADMIN_API_LOG_FORMAT: z.enum(["auto", "json", "pretty"]).default("auto"),
+  IAM_ADMIN_API_LOG_LEVEL: logLevelSchema(),
+  IAM_ADMIN_API_LOG_FORMAT: logFormatSchema(),
   IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
-  IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: z
-    .string()
-    .regex(/^[\w:-]+$/u)
-    .default("iam:session"),
+  IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
   IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
   IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
 });
@@ -78,7 +84,7 @@ function toAdminApiEnv(raw: RawEnv): Env {
 }
 
 export function readAdminApiEnv(source: NodeJS.ProcessEnv): Env {
-  return toAdminApiEnv(RawEnvSchema.parse(source));
+  return toAdminApiEnv(parseEnvSchema(RawEnvSchema, source, { label: "Admin API" }));
 }
 
 export function parseAdminApiEnv(source: NodeJS.ProcessEnv): Env {
