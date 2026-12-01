@@ -104,6 +104,7 @@ export type ApiErrorLogFieldInput = {
   errorName: string;
   errorMessage: string;
   err?: unknown;
+  diagnostic?: Record<string, unknown>;
   source?: string;
   procedurePath?: string;
   procedureType?: string;
@@ -136,6 +137,7 @@ export function buildApiErrorLogFields(input: ApiErrorLogFieldInput) {
     issuePaths: input.issuePaths,
   };
 
+  if (input.diagnostic !== undefined) return { ...fields, diagnostic: input.diagnostic };
   return shouldIncludeErrorObject(input) ? { ...fields, err: input.err } : fields;
 }
 
