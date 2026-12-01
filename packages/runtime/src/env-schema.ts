@@ -45,11 +45,10 @@ export function httpOriginString() {
   return z
     .string()
     .regex(/^[^\\\s]+$/u)
-    .pipe(z.url())
     .refine((value) => {
-      const url = new URL(value);
+      const url = URL.parse(value);
       return (
-        (url.protocol === "http:" || url.protocol === "https:") &&
+        (url?.protocol === "http:" || url?.protocol === "https:") &&
         url.pathname === "/" &&
         !url.search &&
         !url.hash &&

@@ -46,6 +46,84 @@ describe("Auth API environment", () => {
     ).toThrow();
   });
 
+  test("rejects a malformed SMS gateway URL", () => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_SMS_URL: "http:///send" })).toThrow(
+      "IAM_AUTH_API_SMS_URL",
+    );
+  });
+
+  test.each([
+    "http://10.0.0.1:8080/send?source=iam",
+    "https://[fd00::1]:8443/send",
+    "http://localhost:8080/send",
+    "http://sms-gateway/send",
+    "https://sms.example.test/send",
+  ])("configures SMS with gateway %s", (url) => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_SMS_URL: ` ${url} `,
+      IAM_AUTH_API_SMS_SIGNATURE_KEY: " sms-signature ",
+    });
+
+    expect(env.integrations.sms).toEqual({ url, signatureKey: "sms-signature" });
+  });
+
+  test.each(["development", "test", "production"])("requires both SMS settings in %s", (nodeEnv) => {
+    for (const key of ["IAM_AUTH_API_SMS_URL", "IAM_AUTH_API_SMS_SIGNATURE_KEY"]) {
+      expect(() => parseAuthApiEnv({ ...validEnv(), NODE_ENV: nodeEnv, [key]: undefined })).toThrow(key);
+    }
+  });
+
+  test("uses the CAP defaults when the configured values are blank", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_CAP_SITE_KEY: "",
+      IAM_AUTH_API_CAP_SECRET: " \t ",
+    });
+
+    expect(env.cap).toMatchObject({ siteKey: "iam-sso", secret: "dev-cap-secret-change-me" });
+  });
+
+  test.each([
+    "IAM_AUTH_API_SMS_SIGNATURE_KEY",
+    "IAM_AUTH_API_WECHAT_CORP_ID",
+    "IAM_AUTH_API_WECHAT_CORP_SECRET",
+    "IAM_AUTH_API_MAGIC_CODE",
+    "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID",
+  ])("rejects a blank %s", (key) => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), [key]: " \t " })).toThrow(`${key} must not be blank`);
+  });
+
+  test("reports invalid settings with fixed rules and redacts credentials and private keys", () => {
+    let error: unknown;
+    try {
+      parseAuthApiEnv({
+        ...validEnv(),
+        IAM_AUTH_API_DATABASE_URL: "mysql://iam:db-secret@db/iam",
+        IAM_AUTH_API_REDIS_URL: "rediss://iam:redis-secret@cache/0",
+        IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: '{"primary":"private-secret"',
+      });
+    } catch (cause) {
+      error = cause;
+    }
+
+    const message = String(error);
+    expect(message).toContain("IAM_AUTH_API_DATABASE_URL must be a PostgreSQL URL");
+    expect(message).toContain("IAM_AUTH_API_REDIS_URL");
+    expect(message).toContain("IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON must be a JSON object");
+    expect(message).not.toMatch(/db-secret|redis-secret|private-secret/u);
+  });
+
+  test.each([
+    ["NODE_ENV", "Production"],
+    ["IAM_AUTH_API_LOG_LEVEL", "verbose"],
+    ["IAM_AUTH_API_LOG_FORMAT", "text"],
+    ["IAM_AUTH_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
+    ["IAM_AUTH_API_OIDC_NAMESPACE", "invalid/namespace"],
+  ])("rejects an invalid %s", (key, value) => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
+  });
+
   test("maps a Redis URL to its complete connection configuration", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
@@ -90,7 +168,7 @@ describe("Auth API environment", () => {
     "",
   ])("rejects invalid SSO origin %s at either entry", (origin) => {
     for (const key of ["IAM_AUTH_API_SSO_INTERNAL_ORIGIN", "IAM_AUTH_API_SSO_EXTERNAL_ORIGIN"])
-      expect(() => parseAuthApiEnv({ ...validEnv(), [key]: origin })).toThrow();
+      expect(() => parseAuthApiEnv({ ...validEnv(), [key]: origin })).toThrow(key);
   });
 
   test("normalizes both configured origins and allows a single canonical origin", () => {
@@ -131,6 +209,17 @@ describe("Auth API environment", () => {
         }),
       ).toThrow("WeChat QR requires the canonical HTTPS public");
     }
+  });
+
+  test("reports an invalid public IAM Entry origin when WeChat QR is configured", () => {
+    expect(() =>
+      parseAuthApiEnv({
+        ...validEnv(),
+        IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "invalid-origin",
+        IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
+        IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "https://iam.example.com/sso/wechat-qr/mobile/callback",
+      }),
+    ).toThrow("IAM_AUTH_API_SSO_EXTERNAL_ORIGIN");
   });
 
   test("still requires a configured active login credential key in production", () => {

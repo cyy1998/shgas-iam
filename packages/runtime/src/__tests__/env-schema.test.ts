@@ -90,6 +90,7 @@ describe("environment value schemas", () => {
   });
 
   test.each([
+    "not-an-origin",
     " https://iam-internal",
     "https://iam-internal ",
     "https://iam-internal\\",
