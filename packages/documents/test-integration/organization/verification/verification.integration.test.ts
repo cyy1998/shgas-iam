@@ -44,7 +44,7 @@ test("normal first build passes a complete independent inventory including proce
   const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
 
   expect(report).toMatchObject({
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: "passed",
     counts: {
       organizations: 2,
@@ -83,7 +83,7 @@ async function publishAll() {
 
 test("verification rejects old schema rows including tombstones while online search only filters those rows", async () => {
   await publishAll();
-  await harness.sql`UPDATE organization_document SET schema_version = 2`;
+  await harness.sql`UPDATE organization_document SET schema_version = 1`;
   const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
   const search = createOrganizationDocumentQueryService({
     repository: createOrganizationDocumentQueryRepository(harness.db),
@@ -95,19 +95,41 @@ test("verification rejects old schema rows including tombstones while online sea
   expect(visible.items).toEqual([]);
 });
 
-for (const corruption of ["extra-field", "wrong-distance"] as const) {
-  test(`strict verification rejects a ${corruption} document without changing its inventory`, async () => {
+for (const [column, mutation, invalid] of [
+  ["code", "code = 'DRIFT'", true],
+  ["name", "name = 'Drift'", true],
+  ["type", "type = '分公司'", true],
+  ["level", "level = 2", true],
+  ["status", "status = 3", false],
+  ["is_virtual", "is_virtual = NOT is_virtual", false],
+  ["is_entity", "is_entity = NOT is_entity", false],
+  ["path", `path = jsonb_set(path, '{0,internalId}', '1')`, true],
+  ["path distance", `path = jsonb_set(path, '{0,distanceToTarget}', '1')`, true],
+  ["custom_attributes", `custom_attributes = '{"flag":false,"count":0,"values":[]}'`, false],
+  ["path_codes", "path_codes = ARRAY['DRIFT']", true],
+  [
+    "search_visible",
+    "search_visible = false, code = NULL, name = NULL, type = NULL, level = NULL, status = NULL, is_virtual = NULL, is_entity = NULL, path = NULL, custom_attributes = NULL, path_codes = NULL",
+    false,
+  ],
+] as const) {
+  test(`verification detects drift in ${column} without changing stored rows`, async () => {
     await publishAll();
-    if (corruption === "extra-field")
-      await harness.sql`UPDATE organization_document SET document = document || '{"internalId":1}'::jsonb WHERE organization_id = 1`;
-    else
-      await harness.sql`UPDATE organization_document SET document = jsonb_set(document, '{path,0,distanceToTarget}', '1'::jsonb) WHERE organization_id = 1`;
+    await harness.sql.unsafe(`UPDATE organization_document SET ${mutation} WHERE organization_id = 1`);
     const before = await harness.sql`SELECT * FROM organization_document ORDER BY organization_id`;
     const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
     const after = await harness.sql`SELECT * FROM organization_document ORDER BY organization_id`;
 
     expect(report.status).toBe("failed");
-    expect(report.failures).toContainEqual({ code: "invalid-document", count: 1, organizationIds: [1], outboxIds: [] });
+    if (invalid) {
+      expect(report.failures).toContainEqual({
+        code: "invalid-document",
+        count: 1,
+        organizationIds: [1],
+        outboxIds: [],
+      });
+    }
+    expect(report.failures).toContainEqual({ code: "source-mismatch", count: 1, organizationIds: [1], outboxIds: [] });
     expect(Array.from(after)).toEqual(Array.from(before));
   });
 }
@@ -237,7 +259,7 @@ for (const corruption of ["empty", "invalid-version"] as const) {
 test("full verification rejects orphan publications and durable work outside the source inventory", async () => {
   await publishAll();
   const outboxId = randomUUID();
-  await harness.sql`INSERT INTO organization_document (organization_id, document, schema_version, source_version, search_visible) VALUES (999, NULL, 1, 1, false)`;
+  await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible) VALUES (999, 2, 1, false)`;
   await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version, status, processed_at) VALUES (999, 1, 'processed', now())`;
   await harness.sql`INSERT INTO organization_document_outbox (id, organization_id, scope, status, processed_at, rebuild_requests)
     VALUES (${outboxId}, 999, 'self', 'processed', now(), '[{"targetId":999,"version":"1"}]'::jsonb)`;
@@ -268,7 +290,7 @@ test("source reader, publications, deletion counts and both work stages share on
     locked.resolve();
     await release.promise;
     await tx`UPDATE organization SET is_delete = true WHERE id = 1`;
-    await tx`UPDATE organization_document SET document = NULL, search_visible = false, source_version = 2 WHERE organization_id = 1`;
+    await tx`UPDATE organization_document SET code = NULL, name = NULL, type = NULL, level = NULL, status = NULL, is_virtual = NULL, is_entity = NULL, path = NULL, custom_attributes = NULL, path_codes = NULL, search_visible = false, source_version = 2 WHERE organization_id = 1`;
     await tx`UPDATE organization_document_rebuild_state SET version = 2 WHERE organization_id = 1`;
     await tx`UPDATE organization_document_outbox SET rebuild_requests = '[{"targetId":1,"version":"2"}]'::jsonb WHERE organization_id = 1`;
   });

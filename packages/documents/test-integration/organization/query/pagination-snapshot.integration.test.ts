@@ -77,7 +77,8 @@ async function publishGeneration(count: number) {
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
           sourceVersion: String(count),
           searchVisible: true,
-          document: OrganizationDocumentSchema.parse({
+          pathCodes: [node.code],
+          ...OrganizationDocumentSchema.parse({
             ...node,
             status: OrganizationStatus.Enable,
             level: 1,

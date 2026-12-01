@@ -1,6 +1,18 @@
 import type { Json } from "drizzle-orm";
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, integer, jsonb, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  check,
+  customType,
+  index,
+  integer,
+  jsonb,
+  snakeCase,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { createSelectSchema } from "drizzle-orm/zod";
 
 export type OrganizationDocumentWorkStatus = "pending" | "processing" | "processed" | "failed";
@@ -82,27 +94,57 @@ export const organizationDocumentRebuildStates = snakeCase.table(
   ],
 );
 
+const byteOrderedText = customType<{ data: string }>({
+  dataType: () => 'text COLLATE "C"',
+});
+
 export const organizationDocuments = snakeCase.table(
   "organization_document",
   {
     organizationId: integer().primaryKey(),
-    document: jsonb().$type<Json>(),
     schemaVersion: integer().notNull(),
     sourceVersion: bigint({ mode: "string" }).notNull(),
     searchVisible: boolean().notNull(),
     rebuiltAt: timestamp().notNull().defaultNow(),
+    code: byteOrderedText(),
+    name: byteOrderedText(),
+    type: byteOrderedText(),
+    level: integer(),
+    status: integer(),
+    isVirtual: boolean(),
+    isEntity: boolean(),
+    path: jsonb().$type<Json>(),
+    customAttributes: jsonb().$type<Json>(),
+    pathCodes: text().array(),
   },
   (table) => [
     index("organization_document_visible_schema_idx").on(table.searchVisible, table.schemaVersion),
-    index("organization_document_document_gin_idx").using("gin", table.document),
+    index("organization_document_code_idx").on(table.code).where(sql`${table.searchVisible}`),
+    index("organization_document_path_codes_gin_idx").using("gin", table.pathCodes),
     check("organization_document_organization_id_positive_check", sql`${table.organizationId} > 0`),
     check("organization_document_schema_version_positive_check", sql`${table.schemaVersion} > 0`),
     check("organization_document_source_version_positive_check", sql`${table.sourceVersion} > 0`),
     check(
-      "organization_document_object_check",
-      sql`${table.document} IS NULL OR jsonb_typeof(${table.document}) = 'object'`,
+      "organization_document_v2_visibility_check",
+      sql`(CASE WHEN ${table.searchVisible} THEN
+        ${table.code} IS NOT NULL AND ${table.name} IS NOT NULL AND ${table.type} IS NOT NULL
+        AND ${table.level} IS NOT NULL AND ${table.status} IS NOT NULL
+        AND ${table.isVirtual} IS NOT NULL AND ${table.isEntity} IS NOT NULL
+        AND ${table.path} IS NOT NULL AND ${table.pathCodes} IS NOT NULL
+        AND CASE WHEN jsonb_typeof(${table.path}) = 'array'
+          THEN jsonb_array_length(${table.path}) BETWEEN 1 AND 5 ELSE FALSE END
+      ELSE
+        ${table.code} IS NULL AND ${table.name} IS NULL AND ${table.type} IS NULL
+        AND ${table.level} IS NULL AND ${table.status} IS NULL
+        AND ${table.isVirtual} IS NULL AND ${table.isEntity} IS NULL
+        AND ${table.path} IS NULL AND ${table.pathCodes} IS NULL AND ${table.customAttributes} IS NULL
+      END) IS TRUE`,
     ),
-    check("organization_document_visibility_check", sql`${table.searchVisible} = (${table.document} IS NOT NULL)`),
+    check(
+      "organization_document_custom_attributes_check",
+      sql`(${table.customAttributes} IS NULL OR
+        (jsonb_typeof(${table.customAttributes}) = 'object' AND ${table.customAttributes} <> '{}'::jsonb)) IS TRUE`,
+    ),
   ],
 );
 

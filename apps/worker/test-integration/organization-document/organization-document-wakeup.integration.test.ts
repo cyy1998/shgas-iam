@@ -153,7 +153,7 @@ test("a ready Redis connection that becomes silent times out, releases its socke
     const [published] = await fixture.pg.sql<
       { name: string; virtual: boolean; source_version: string; version: string }[]
     >`
-      SELECT document->>'name' AS name,(document->>'isVirtual')::boolean AS virtual,source_version,version
+      SELECT name,is_virtual AS virtual,source_version,version
       FROM organization_document JOIN organization_document_rebuild_state USING (organization_id) WHERE organization_id=1`;
     expect(published).toEqual({ name: "After", virtual: true, source_version: "2", version: "2" });
 

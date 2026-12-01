@@ -40,6 +40,7 @@ const internalClient: GenericClientRuntimeDto = {
 let harness: DrizzlePostgresTestHarness;
 let queryResource: ReturnType<typeof createDatabaseResource>;
 let server: ReturnType<typeof Bun.serve>;
+const requestLog: string[] = [];
 
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
@@ -48,6 +49,7 @@ beforeAll(async () => {
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
 });
 beforeEach(async () => {
+  requestLog.length = 0;
   await harness.reset();
 });
 afterAll(async () => {
@@ -180,16 +182,18 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
           sourceVersion: "1",
           searchVisible: true,
-          document: OrganizationDocumentSchema.parse({
-            ...fields,
-            type: OrganizationType.Company,
-            status: OrganizationStatus.Enable,
-            path: Array.from({ length: fields.level }, (_, index) => ({
-              ...(index === fields.level - 1 ? node : { ...node, code: `ancestor-${index}` }),
-              level: index + 1,
-              distanceToTarget: fields.level - index - 1,
-            })),
-          }),
+          ...publishedFields(
+            OrganizationDocumentSchema.parse({
+              ...fields,
+              type: OrganizationType.Company,
+              status: OrganizationStatus.Enable,
+              path: Array.from({ length: fields.level }, (_, index) => ({
+                ...(index === fields.level - 1 ? node : { ...node, code: `ancestor-${index}` }),
+                level: index + 1,
+                distanceToTarget: fields.level - index - 1,
+              })),
+            }),
+          ),
         };
       }),
     );
@@ -356,10 +360,10 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
   test("exact details distinguish absent current entries and corrupt published documents", async () => {
     await seedTree();
     await publishAll();
-    await harness.sql`UPDATE organization_document SET document='{"code":"ROOT"}'::jsonb WHERE organization_id=30`;
+    await harness.sql`UPDATE organization_document SET path_codes=ARRAY['DRIFT'] WHERE organization_id=30`;
     const corrupt = await detail("ROOT");
     expect(corrupt.status).toBe(503);
-    await harness.sql`UPDATE organization_document SET document=NULL,search_visible=FALSE WHERE organization_id=30`;
+    await tombstone(30);
     const removed = await detail("ROOT");
     expect(removed.status).toBe(404);
     await harness.sql`UPDATE organization_document SET schema_version=999 WHERE organization_id=20`;
@@ -492,6 +496,45 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     expect(caseVariant.body.data.items).toEqual([]);
   });
 
+  test("matches representable strings and short-circuits invalid Unicode in roots and path candidates", async () => {
+    const code = '字面\\u0000"\\\n😀';
+    const node = { code, name: "Special organization", type: OrganizationType.Department, level: 1 };
+    await harness.db.insert(organizationDocuments).values({
+      ...node,
+      organizationId: 1,
+      schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+      sourceVersion: "1",
+      searchVisible: true,
+      status: OrganizationStatus.Enable,
+      isVirtual: false,
+      isEntity: true,
+      path: [{ ...node, distanceToTarget: 0 }],
+      pathCodes: [code],
+    });
+    const invalid = ["\u0000", "\ud800", "\udc00"];
+    const values = [...invalid, ...Array.from({ length: 46 }, (_, i) => `missing-${i}`), code];
+    for (const wrap of [
+      (condition: unknown) => condition,
+      (condition: unknown) => ({ exists: { path: "path", where: condition } }),
+    ]) {
+      const member = await searchRequest({
+        filter: wrap({ field: "code", op: "in", value: values }),
+        select: ["code"],
+      });
+      expect(member.status).toBe(200);
+      expect(member.body.data.items).toEqual([{ code }]);
+      const invalidOnly = await searchRequest({ filter: wrap({ field: "code", op: "in", value: invalid }) });
+      expect(invalidOnly.status).toBe(200);
+      expect(invalidOnly.body.data.items).toEqual([]);
+      const negated = await searchRequest({
+        filter: { not: wrap({ field: "code", op: "eq", value: "\u0000" }) },
+        select: ["code"],
+      });
+      expect(negated.status).toBe(200);
+      expect(negated.body.data.items).toEqual([{ code }]);
+    }
+  });
+
   test("omits unpublished, missing and old-schema documents without applying a source-coverage gate", async () => {
     await seedTree();
     const unpublished = await search({ exists: { path: "path", where: { field: "code", op: "eq", value: "ROOT" } } });
@@ -501,12 +544,9 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     await harness.db.delete(organizationDocuments).where(eq(organizationDocuments.organizationId, 10));
     await harness.db
       .update(organizationDocuments)
-      .set({ schemaVersion: 2 })
+      .set({ schemaVersion: 1 })
       .where(eq(organizationDocuments.organizationId, 20));
-    await harness.db
-      .update(organizationDocuments)
-      .set({ document: null, searchVisible: false })
-      .where(eq(organizationDocuments.organizationId, 40));
+    await tombstone(40);
     const available = await search({ exists: { path: "path", where: { field: "code", op: "eq", value: "ROOT" } } });
     expect(available.status).toBe(200);
     expect(available.body.data.items.map((document: { code: string }) => document.code)).toEqual(["ROOT"]);
@@ -520,53 +560,75 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     expect(paged.body.data).toEqual({ items: [{ code: "ROOT" }], total: 1, page: 1, pageSize: 1 });
   });
 
-  test("rejects a matched malformed document as a whole without scanning unrelated corruption", async () => {
+  test("serves whole paths as published and rejects malformed containers encountered by partial selection", async () => {
     await seedTree();
     await publishAll();
-    await harness.db
-      .update(organizationDocuments)
-      .set({ document: sql`${organizationDocuments.document} || '{"internalId": 10}'::jsonb` })
-      .where(eq(organizationDocuments.organizationId, 10));
-    const unmatched = await search({ field: "code", op: "eq", value: "OTHER" });
-    expect(unmatched.status).toBe(200);
-    expect(unmatched.body.data.items.map((document: { code: string }) => document.code)).toEqual(["OTHER"]);
-    const matched = await search({ exists: { path: "path", where: { field: "code", op: "eq", value: "ROOT" } } });
-    expect(matched.status).toBe(503);
-    expect(matched.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
-    const unselectedCorruption = await searchRequest({
-      filter: { field: "code", op: "eq", value: "DEPT" },
-      select: ["code"],
-    });
-    expect(unselectedCorruption.status).toBe(503);
-    expect(unselectedCorruption.body.data).toBeNull();
-    await harness.db
-      .update(organizationDocuments)
-      .set({ document: sql`jsonb_set(${organizationDocuments.document}, '{path}', 'null'::jsonb)` })
-      .where(eq(organizationDocuments.organizationId, 10));
-    const queryFailure = await search({
-      exists: { path: "path", where: { field: "code", op: "eq", value: "ROOT" } },
-    });
-    expect(queryFailure.status).toBe(503);
-    expect(queryFailure.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
+    const filter = { field: "code", op: "eq", value: "DEPT" };
+    await harness.sql`UPDATE organization_document SET path = jsonb_set(path, '{0,distanceToTarget}', '0')
+      WHERE organization_id = 10`;
+    const selected = await searchRequest({ filter, select: ["path"] });
+    expect(selected.status).toBe(200);
+    expect(selected.body.data.items[0].path[0].distanceToTarget).toBe(0);
+    const strict = await detail("DEPT");
+    expect(strict.status).toBe(503);
+
+    await harness.sql`UPDATE organization_document SET path = '[null]' WHERE organization_id = 10`;
+    const scalars = await searchRequest({ filter });
+    expect(scalars.status).toBe(200);
+    expect(scalars.body.data.items).toEqual([{ code: "DEPT", name: "已发布部门" }]);
+    const attributes = await searchRequest({ filter, select: ["customAttributes"] });
+    expect(attributes.status).toBe(200);
+    expect(attributes.body.data.items).toEqual([{}]);
+    const partial = await searchRequest({ filter, select: ["path.code"] });
+    expect(partial.status).toBe(503);
+    expect(partial.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
+    expect(requestLog.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        event: "api.error.handled",
+        requestId: expect.any(String),
+        err: expect.objectContaining({
+          diagnostic: { failureStage: "integrity", errorClass: "Error", documentId: 10, failurePath: "path" },
+        }),
+      }),
+    );
   });
-  test("counts corrupt documents on other pages but validates every complete document on the requested page", async () => {
+
+  test("validates the selected top-level columns only on the requested page", async () => {
     await seedTree();
     await publishAll();
-    await harness.db
-      .update(organizationDocuments)
-      .set({
-        document: sql`jsonb_set(${organizationDocuments.document}, '{path}', 'null'::jsonb)`,
-      })
-      .where(eq(organizationDocuments.organizationId, 20));
-    const first = await searchRequest({ paginate: true, pageSize: 1, select: ["code"] });
+    await harness.sql`UPDATE organization_document SET status = 999 WHERE organization_id = 20`;
+    const first = await searchRequest({ paginate: true, pageSize: 1, select: ["code", "status"] });
     expect(first.status).toBe(200);
-    expect(first.body.data).toEqual({ items: [{ code: "DEPT" }], total: 4, page: 1, pageSize: 1 });
-    const corrupt = await searchRequest({ paginate: true, page: 2, pageSize: 1, select: ["code"] });
+    expect(first.body.data).toEqual({
+      items: [{ code: "DEPT", status: OrganizationStatus.Enable }],
+      total: 4,
+      page: 1,
+      pageSize: 1,
+    });
+    const corrupt = await searchRequest({ paginate: true, page: 2, pageSize: 1, select: ["status"] });
     expect(corrupt.status).toBe(503);
     expect(corrupt.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
+    const unselected = await searchRequest({ paginate: true, page: 2, pageSize: 1, select: ["code"] });
+    expect(unselected.status).toBe(200);
+    expect(unselected.body.data.items).toEqual([{ code: "COMPANY" }]);
     const beyond = await searchRequest({ paginate: true, page: 5, pageSize: 1 });
     expect(beyond.status).toBe(200);
     expect(beyond.body.data).toEqual({ items: [], total: 4, page: 5, pageSize: 1 });
+  });
+
+  test("reports ambiguous published codes while search returns every exact match", async () => {
+    await seedTree();
+    await publishAll();
+    await harness.sql`INSERT INTO organization_document
+      (organization_id, schema_version, source_version, search_visible, code, name, type, level, status,
+        is_virtual, is_entity, path, path_codes)
+      SELECT 31, schema_version, source_version, search_visible, code, name, type, level, status,
+        is_virtual, is_entity, path, path_codes FROM organization_document WHERE organization_id = 30`;
+    const ambiguous = await detail("ROOT");
+    expect(ambiguous.status).toBe(503);
+    const matches = await searchRequest({ filter: { field: "code", op: "eq", value: "ROOT" } });
+    expect(matches.status).toBe(200);
+    expect(matches.body.data.total).toBe(2);
   });
 
   test("maps the independent two-second PostgreSQL statement deadline before the handler budget", async () => {
@@ -586,13 +648,23 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
         paginate: true,
         page: Number.MAX_SAFE_INTEGER,
         pageSize: 1,
-        filter: { field: "code", op: "eq", value: "ROOT" },
+        filter: { field: "code", op: "eq", value: "probe-filter-value" },
       });
       const elapsedMs = performance.now() - startedAt;
       expect(timedOut.status).toBe(503);
       expect(timedOut.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
       // A held lock cannot produce a result; completion before five seconds proves the DB deadline fired.
       expect(elapsedMs).toBeLessThan(4_500);
+      expect(requestLog.map((line) => JSON.parse(line))).toContainEqual(
+        expect.objectContaining({
+          event: "api.error.handled",
+          requestId: expect.any(String),
+          err: expect.objectContaining({
+            diagnostic: { failureStage: "query", errorClass: "DrizzleQueryError", sqlState: "57014" },
+          }),
+        }),
+      );
+      expect(requestLog.join("")).not.toContain("probe-filter-value");
     } finally {
       release.resolve();
       await holder;
@@ -616,14 +688,16 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
           sourceVersion: "1",
           searchVisible: true,
-          document: OrganizationDocumentSchema.parse({
-            ...node,
-            level: 1,
-            status: OrganizationStatus.Enable,
-            isVirtual: false,
-            isEntity: false,
-            path: [{ ...node, level: 1, distanceToTarget: 0 }],
-          }),
+          ...publishedFields(
+            OrganizationDocumentSchema.parse({
+              ...node,
+              level: 1,
+              status: OrganizationStatus.Enable,
+              isVirtual: false,
+              isEntity: false,
+              path: [{ ...node, level: 1, distanceToTarget: 0 }],
+            }),
+          ),
         };
       }),
     );
@@ -659,7 +733,8 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     await harness.db
       .update(organizationDocuments)
       .set({
-        document: sql`jsonb_set(jsonb_set(${organizationDocuments.document}, '{name}', '"AAA-first"'::jsonb), '{path,0,name}', '"AAA-first"'::jsonb)`,
+        name: "AAA-first",
+        path: sql`jsonb_set(${organizationDocuments.path}, '{0,name}', '"AAA-first"'::jsonb)`,
       })
       .where(eq(organizationDocuments.organizationId, 501));
     const sorted = await searchRequest({
@@ -673,6 +748,16 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     expect(performance.now() - started).toBeLessThan(1000);
   }, 60_000);
 });
+
+function publishedFields(document: ReturnType<typeof OrganizationDocumentSchema.parse>) {
+  return { ...document, pathCodes: document.path.map(({ code }) => code) };
+}
+
+async function tombstone(id: number) {
+  await harness.sql`UPDATE organization_document SET search_visible = false, code = NULL, name = NULL,
+    type = NULL, level = NULL, status = NULL, is_virtual = NULL, is_entity = NULL, path = NULL,
+    custom_attributes = NULL, path_codes = NULL WHERE organization_id = ${id}`;
+}
 
 async function seedTree() {
   await harness.db.insert(organizations).values([
@@ -775,7 +860,7 @@ function createOrganizationApp() {
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
+    logger: pino({}, { write: (line) => requestLog.push(line) }),
     routes: {
       "./src/routes/internal/organization/organization.index.ts": { default: createOrganizationRoute(handlers) },
     },

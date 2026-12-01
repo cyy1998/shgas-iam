@@ -16,6 +16,7 @@ import {
   type DocumentRepairStageReport,
   type PreparedDocumentPublication,
 } from "../../update";
+import { organizationDocumentColumns } from "../columns";
 import { OrganizationDocumentOutboxSourceSchema } from "../producer/source-changes";
 import {
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
@@ -61,8 +62,7 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
           organizationId: candidate.targetId,
           sourceVersion: candidate.version,
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
-          document,
-          searchVisible: document !== null,
+          ...organizationDocumentColumns(document),
           rebuiltAt: candidate.rebuiltAt,
         };
       })
@@ -75,7 +75,16 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
         set: {
           sourceVersion: sql`excluded.source_version`,
           schemaVersion: sql`excluded.schema_version`,
-          document: sql`excluded.document`,
+          code: sql`excluded.code`,
+          name: sql`excluded.name`,
+          type: sql`excluded.type`,
+          level: sql`excluded.level`,
+          status: sql`excluded.status`,
+          isVirtual: sql`excluded.is_virtual`,
+          isEntity: sql`excluded.is_entity`,
+          path: sql`excluded.path`,
+          customAttributes: sql`excluded.custom_attributes`,
+          pathCodes: sql`excluded.path_codes`,
           searchVisible: sql`excluded.search_visible`,
           rebuiltAt: sql`excluded.rebuilt_at`,
         },
@@ -146,6 +155,7 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       if (written.length !== 1) throw new Error("Organization Document publication is older than stored version");
     },
     publishMany: publishDocuments,
+    publicationPayload: organizationDocumentColumns,
     jobProducer: {
       enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries,
       enqueueRebuilds: async (requests) =>

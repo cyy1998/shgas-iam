@@ -103,7 +103,7 @@ test("first build and incompatible schema recovery require a fresh full verifica
 
   // Stop the prior publisher before replacing incompatible documents in the maintenance window.
   await module.close();
-  await harness.sql`UPDATE organization_document SET schema_version=2 WHERE organization_id IN (1,2)`;
+  await harness.sql`UPDATE organization_document SET schema_version=1 WHERE organization_id IN (1,2)`;
   await harness.sql`UPDATE organization SET org_name='Upgraded root', is_virtual=true WHERE id=1`;
   await harness.sql`UPDATE organization SET status=${OrganizationStatus.Pause} WHERE id=2`;
   const { items: oldSchemaResults } = await search.search({
