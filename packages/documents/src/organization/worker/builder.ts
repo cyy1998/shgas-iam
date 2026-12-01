@@ -1,4 +1,4 @@
-import type { DbClient, db as database } from "@iam/db";
+import type { Database, DbClient } from "@iam/db";
 import { organizationClosures, organizations } from "@iam/db/schema";
 import { desc, eq } from "drizzle-orm";
 import {
@@ -76,7 +76,7 @@ export function createOrganizationDocumentSourceReader(db: DbClient) {
   };
 }
 
-export async function readOrganizationDocumentSourceSnapshot(db: typeof database, organizationId: number) {
+export async function readOrganizationDocumentSourceSnapshot(db: Database, organizationId: number) {
   return await db.transaction(
     async (tx) => await createOrganizationDocumentSourceReader(tx).readDocument(organizationId),
     {

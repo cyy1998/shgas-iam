@@ -6,15 +6,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import pino from "pino";
 import postgres from "postgres";
 
-export function parseFixtureWorkerEnv(source: NodeJS.ProcessEnv) {
-  const previous = process.env.DATABASE_URL;
-  try {
-    return parseWorkerEnv(source);
-  } finally {
-    if (previous === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previous;
-  }
-}
+export const parseFixtureWorkerEnv = parseWorkerEnv;
 
 export async function startWorker(
   source: NodeJS.ProcessEnv,

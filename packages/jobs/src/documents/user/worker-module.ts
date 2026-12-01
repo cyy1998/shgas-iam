@@ -1,4 +1,4 @@
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import type { PublishedUserDocument } from "@iam/documents/user";
 import type { SubjectFactsRedisClient } from "@iam/documents/user/subject-facts";
 import type {
@@ -127,7 +127,7 @@ export function createUserDocumentJobProcessor(deps: CreateUserDocumentJobProces
 export type UserDocumentJobProcessor = ReturnType<typeof createUserDocumentJobProcessor>;
 
 export interface CreateUserDocumentWorkerModuleInput {
-  db: typeof database;
+  db: Database;
   redis: BullMqRedisConfig;
   subjectFactsRedis: SubjectFactsRedisClient;
   subjectAccessRepair: SubjectAccessRepairPort;

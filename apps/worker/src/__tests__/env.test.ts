@@ -20,6 +20,14 @@ describe("worker environment", () => {
     ({ parseWorkerEnv, parseDocumentRepairInvocation } = await import("../env"));
   });
 
+  test("parses a database URL without changing the process environment", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = "postgresql://iam:password@different-host/iam";
+    const env = parseWorkerEnv({ ...validEnv(), IAM_WORKER_DATABASE_URL: databaseUrl });
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
   test("runtime rejects a queue namespace unavailable to formal source producers", () => {
     const previousDatabaseUrl = process.env.DATABASE_URL;
     for (const parse of [parseWorkerEnv]) {

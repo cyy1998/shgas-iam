@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { createInternalUserDocumentQueryRepository } from "@iam/documents/user";
 import {
   createCurrentUserDocumentPostgresReadiness,
@@ -25,7 +25,7 @@ export async function completeInitializationAccess(deps: InitializationAccessDep
 }
 
 export async function completePublishedInitializationAccess(input: {
-  db: typeof database;
+  db: Database;
   runtime: Pick<OpsRuntime, "clock" | "redis">;
   source: { userId: number; subjectIdentifier: string };
   username: string;

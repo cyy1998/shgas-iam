@@ -1,4 +1,4 @@
-import type { DbClient, db as database } from "@iam/db";
+import type { Database, DbClient } from "@iam/db";
 import type { SubjectAccessBootstrap } from "@iam/subject-access/redis";
 import type { PublishedUserDocument } from "../document";
 import type { SubjectFactsRedisInspectionClient } from "../subject-facts/subject-facts-redis-publisher.core";
@@ -14,7 +14,7 @@ export function createUserDocumentReadinessWithProjection<
     sourceVersion: string;
   },
 >(input: {
-  db: typeof database;
+  db: Database;
   subjectFactsRedis: SubjectFactsRedisInspectionClient;
   subjectAccessBootstrap: Pick<SubjectAccessBootstrap, "inspectMany">;
   projection: UserDocumentProjectionBundle<TDocument, TFactsRecord>;
@@ -34,7 +34,7 @@ export function createUserDocumentPostgresReadinessWithProjection<
     sourceVersion: string;
   },
 >(input: {
-  db: typeof database;
+  db: Database;
   projection: UserDocumentProjectionBundle<TDocument, TFactsRecord>;
   clock: { nowDate: () => Date };
   config: { buildBatchSize: number };
@@ -66,7 +66,7 @@ export function createUserDocumentRedisAccessReadinessWithProjection<
     sourceVersion: string;
   },
 >(input: {
-  db: typeof database;
+  db: Database;
   subjectFactsRedis: SubjectFactsRedisInspectionClient;
   subjectAccessBootstrap: Pick<SubjectAccessBootstrap, "inspectMany">;
   projection: UserDocumentProjectionBundle<TDocument, TFactsRecord>;

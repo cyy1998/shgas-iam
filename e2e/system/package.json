@@ -16,6 +16,7 @@
     "@iam/subject-access": "workspace:*",
     "bcrypt-ts": "^9.0.3",
     "drizzle-orm": "1.0.0-rc.2",
+    "postgres": "^3.4.9",
     "ioredis": "^6.0.0"
   },
   "scripts": {

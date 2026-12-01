@@ -1,4 +1,4 @@
-import type { DbTransaction, db as database } from "@iam/db";
+import type { Database, DbTransaction } from "@iam/db";
 import type {
   DocumentBatchPublicationResult,
   DocumentRebuildClaim,
@@ -31,7 +31,7 @@ export interface DocumentBatchRebuildResult<Document> {
 }
 
 export function createDocumentBatchRebuilder<Document>(input: {
-  db: typeof database;
+  db: Database;
   clock: DocumentUpdateClock;
   maxPublicationBatchSize: number;
   assertRequest: (request: DocumentRebuildRequest) => DocumentRebuildRequest;

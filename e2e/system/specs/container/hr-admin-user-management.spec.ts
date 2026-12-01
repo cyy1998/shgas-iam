@@ -12,6 +12,7 @@ import {
   containsScalarValue,
   verifyHrAdminOutcome,
 } from "../../src/journeys/hr-admin-outcome.ts";
+import { createE2eDatabase } from "../../src/runtime/database";
 import { type E2ERunContext, readE2EServiceLogs } from "../../src/runtime/e2e-context.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
 
@@ -148,9 +149,9 @@ test("HR Admin manages cross-root responsibilities without widening either endpo
   await expectActorFailClosed(browser, scenario, scenario.noScopeHrAdminUsername);
 
   await test.step("Verify responsibility, audit, and Worker publication in PostgreSQL", async () => {
-    const { db, closeDb } = await import("@iam/db");
+    const { db, close } = createE2eDatabase(runtime.databaseUrl);
     await runWithOwnedTestResources(async ({ registerCleanup }) => {
-      registerCleanup(() => closeDb({ timeoutSeconds: 5 }));
+      registerCleanup(close);
       await verifyHrAdminOutcome(db, runtime.references);
     });
   });

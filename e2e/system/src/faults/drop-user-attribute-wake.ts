@@ -1,12 +1,13 @@
 import { CustomAttributeCodeSchema } from "@iam/contracts/custom-attributes";
-import db, { closeDb } from "@iam/db";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { redisUrlString } from "@iam/runtime/redis/config";
+import { createE2eDatabase } from "../runtime/database.ts";
 import { createUserDocumentWakeFault } from "./user-document-wake-fault.ts";
 
 const attributeCode = CustomAttributeCodeSchema.parse(process.argv[2]);
 const redisUrl = process.env.IAM_E2E_REDIS_URL;
 if (!redisUrl?.trim()) throw new Error("IAM_E2E_REDIS_URL is required");
+const { db, close } = createE2eDatabase(process.env.DATABASE_URL);
 const fault = createUserDocumentWakeFault({
   db,
   redis: redisUrlString().parse(redisUrl),
@@ -15,5 +16,5 @@ const fault = createUserDocumentWakeFault({
 await runMaintenanceCommandWithLifecycle({
   deadlineMs: 20_000,
   run: (signal) => fault.dropWaitingAttributeDefinitionWake(attributeCode, signal),
-  shutdown: () => closeMaintenanceResources([fault.close(), closeDb({ timeoutSeconds: 5 })]),
+  shutdown: () => closeMaintenanceResources([fault.close(), close()]),
 });

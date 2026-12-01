@@ -145,6 +145,17 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     const sourceRoot = `${workspace.directory}/src`;
     const aliases = readWorkspacePathAliases(repoRoot, workspace);
     const sources = loadWorkspaceSources(repoRoot, sourceRoot);
+    for (const source of sources) {
+      for (const { declaration, moduleSpecifier } of source.dependencies) {
+        if (moduleSpecifier !== "@iam/db" || !hasValueDependency(declaration)) continue;
+        report(
+          "dependency-direction",
+          source.file,
+          lineOf(source.sourceFile, declaration),
+          `Production modules must not value-${depOp(declaration)} "${moduleSpecifier}" because the root entry exports only types.`,
+        );
+      }
+    }
     checkUnusedWorkspaceDependencies(sources, workspace, report);
     if (workspace.iamWorkspace?.kind === "frontend") {
       checkBrowserDependencies(sources, workspace, aliases, graph, report);
@@ -378,7 +389,6 @@ function checkDependencyDirection(
 ) {
   for (const source of sources) {
     const isComposition = isAtOrBelow(source.file, `${sourceRoot}/composition`);
-    const isRepo = source.file.startsWith(`${sourceRoot}/services/`) && source.file.endsWith(".repository.ts");
     const isRoute = source.file.includes("/src/routes/") || source.file.startsWith("apps/gateway/src/http/");
 
     for (const { declaration, moduleSpecifier } of source.dependencies) {
@@ -393,15 +403,6 @@ function checkDependencyDirection(
           ? normalizeModule(posix.relative(sourceRoot, localTarget))
           : undefined;
 
-      if (moduleSpecifier === "@iam/db" && hasValueDependency(declaration) && !isComposition && !isRepo) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Production modules must not ${valOp} database singleton "${moduleSpecifier}"; only composition and repository implementations own database wiring.`,
-        );
-        continue;
-      }
       if (source.file.includes("/src/services/") && localPath && isAtOrBelow(localPath, "use-cases")) {
         report(
           "dependency-direction",

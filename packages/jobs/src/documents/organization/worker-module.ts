@@ -1,4 +1,4 @@
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import {
   createOrganizationDocumentProcessor,
   ORGANIZATION_DOCUMENT_QUEUE_NAME,
@@ -29,7 +29,7 @@ export interface OrganizationDocumentWorkerHandle {
 }
 
 export interface CreateOrganizationDocumentWorkerModuleInput {
-  db: typeof database;
+  db: Database;
   redis: BullMqRedisConfig;
   logger: OrganizationDocumentWorkerLogger;
   clock?: { nowDate: () => Date };

@@ -13,7 +13,7 @@ import {
   RoleType,
   UserStatus,
 } from "@iam/contracts";
-import type { DbTransaction, db as database } from "@iam/db";
+import type { Database, DbTransaction } from "@iam/db";
 import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { hash as hashSecret, compare as verifySecret } from "bcrypt-ts";
@@ -139,11 +139,7 @@ async function readExisting(tx: DbTransaction, input: InitializationInput, secre
   return { userId: user.id, subjectIdentifier: user.subjectIdentifier };
 }
 
-export async function initializeSourceFacts(
-  db: typeof database,
-  input: InitializationInput,
-  secrets: InitializationSecrets,
-) {
+export async function initializeSourceFacts(db: Database, input: InitializationInput, secrets: InitializationSecrets) {
   const password = await hashSecret(secrets.adminPassword, 12);
   return db.transaction(
     async (tx) => {
@@ -234,7 +230,7 @@ export async function initializeSourceFacts(
 }
 
 export async function verifyInitializationSource(
-  db: typeof database,
+  db: Database,
   input: InitializationInput,
   secrets: InitializationSecrets,
 ) {

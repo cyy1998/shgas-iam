@@ -17,6 +17,14 @@ describe("admin API environment", () => {
     ({ parseAdminApiEnv } = await import("../env"));
   });
 
+  test("parses a database URL without changing the process environment", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = "postgresql://iam:password@different-host/iam";
+    const env = parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_DATABASE_URL: databaseUrl });
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
   test("accepts production configuration without lookup secrets", () => {
     const env = parseAdminApiEnv({
       ...validEnv(),

@@ -4,8 +4,7 @@ async function main() {
   const env = parseWorkerEnv(process.env);
   const { logger } = await import("@worker/lib/logger");
   const { createWorkerComposition } = await import("@worker/composition");
-  const { db, closeDb } = await import("@iam/db");
-  const composition = await createWorkerComposition({ env, logger, database: { db, close: closeDb } });
+  const composition = await createWorkerComposition({ env, logger });
 
   process.once("SIGINT", () => void composition.shutdown("SIGINT"));
   process.once("SIGTERM", () => void composition.shutdown("SIGTERM"));

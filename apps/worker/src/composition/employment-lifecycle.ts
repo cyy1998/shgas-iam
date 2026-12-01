@@ -1,7 +1,7 @@
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
 import { AuditLogWriteSchema, redactAuditDetails } from "@iam/contracts/audit";
-import type { DbClient, DbTransaction, db as database } from "@iam/db";
+import type { Database, DbClient, DbTransaction } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow } from "@iam/db/query-utils";
 import { auditLogs, employments } from "@iam/db/schema";
@@ -21,7 +21,7 @@ import type { WorkerRuntime } from "./runtime";
 
 const pageSize = 100;
 
-export function startEmploymentLifecycle(db: typeof database, runtime: WorkerRuntime) {
+export function startEmploymentLifecycle(db: Database, runtime: WorkerRuntime) {
   const producer = createUserDocumentWriteResources({ redis: runtime.config.redis, logger: runtime.logger });
   const boundedDatabase: TransactionalDbPort<DbTransaction> = {
     transaction: (callback) =>

@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { userDocumentOutboxEntries, userDocumentRebuildStates } from "@iam/db/schema";
 import { createUserDocumentSearchRepository, createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { DocumentFactsCacheRecord } from "@iam/documents/user/subject-facts";
@@ -10,7 +10,7 @@ import {
 } from "@iam/documents/user/worker";
 import { eq, sql } from "drizzle-orm";
 
-export function createUserDocumentPublicationFixture(db: typeof database) {
+export function createUserDocumentPublicationFixture(db: Database) {
   const sourceJobs: { outboxId: string }[] = [];
   const rebuildJobs: RebuildUserDocumentJobPayload[] = [];
   const facts = new Map<string, DocumentFactsCacheRecord>();
@@ -69,7 +69,7 @@ export function createUserDocumentPublicationFixture(db: typeof database) {
 
 /** Consume the real committed Outbox stage at the external queue seam. Rebuild delivery remains controlled by each test. */
 export function createUserDocumentSourceConsumer(
-  db: typeof database,
+  db: Database,
   enqueueRebuildJobs: (payloads: RebuildUserDocumentJobPayload[]) => Promise<{ enqueued: number; jobIds: string[] }>,
   clock = { nowDate: () => new Date() },
 ) {
@@ -101,11 +101,7 @@ export function createUserDocumentSourceConsumer(
   return producer;
 }
 
-export async function expectCompletedUserDocumentSources(
-  db: typeof database,
-  userId: number,
-  requiredKinds: string[] = [],
-) {
+export async function expectCompletedUserDocumentSources(db: Database, userId: number, requiredKinds: string[] = []) {
   const entries = await db
     .select({
       status: userDocumentOutboxEntries.status,

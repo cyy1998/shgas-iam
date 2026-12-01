@@ -1,4 +1,4 @@
-import type { DbTransaction, db as database } from "@iam/db";
+import type { Database, DbTransaction } from "@iam/db";
 import {
   organizationClosures,
   organizationDocumentOutboxEntries,
@@ -41,7 +41,7 @@ export interface PreparedOrganizationDocumentPublication extends OrganizationReb
   readonly rebuiltAt: Date;
 }
 export interface CreateOrganizationDocumentProcessorInput {
-  db: typeof database;
+  db: Database;
   jobProducer: OrganizationDocumentJobProducerPort;
   clock?: OrganizationDocumentClock;
 }
