@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createClientAdmissionAdapter } from "@admin-api/routes/admin/client-admission/client-admission.adapter";
 import createApp from "@iam/api-core/core/create-app";
 import pino from "pino";
 import appConfig from "../../app.config";
@@ -42,5 +43,22 @@ describe("Admin API reference in-memory HTTP integration", () => {
     const bundle = await app.request("http://localhost/static/scalar/api-reference.js");
     expect(bundle.status).toBe(200);
     expect((await bundle.arrayBuffer()).byteLength).toBeGreaterThan(1_000);
+  });
+
+  test("generates /admin/doc without recursion failure when client admission routes are mounted", async () => {
+    const adapter = createClientAdmissionAdapter({} as never);
+    const app = createApp(appConfig, {
+      env: { nodeEnv: "development" },
+      logger: pino({ enabled: false }),
+      routes: { "/routes/admin/client-admission.index.ts": { default: adapter.rest } },
+      middlewares: {},
+    });
+
+    const response = await app.request("http://localhost/admin/doc");
+    expect(response.status).toBe(200);
+    const document = (await response.json()) as {
+      components?: { schemas?: Record<string, unknown> };
+    };
+    expect(document.components?.schemas?.UserDocumentFilterExpression).toBeDefined();
   });
 });

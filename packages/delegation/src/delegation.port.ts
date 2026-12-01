@@ -1,5 +1,5 @@
+import type { AuditActorType, AuditRequestContext } from "@iam/contracts/audit";
 import type { DbClient, DbTransaction } from "@iam/db";
-import type { AuditActorType, AuditRequestContext } from "@iam/domain/audit";
 
 export type DelegationWriteScope =
   | { kind: "all" }

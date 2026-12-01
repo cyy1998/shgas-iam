@@ -1,4 +1,4 @@
-import type { AuditRequestContext } from "@iam/domain/audit";
+import type { AuditRequestContext } from "@iam/contracts/audit";
 import { normalizeSessionOrigin } from "@iam/session-kernel";
 
 export type { SessionOrigin } from "@iam/session-kernel";

@@ -1,7 +1,7 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts/http";
+import { isSubjectAccessUnavailableError, SUBJECT_ACCESS_DISABLED } from "@iam/contracts/subject-access";
 import { CustomError } from "@iam/runtime/errors";
-import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@iam/subject-access";
 import type { Context } from "hono";
 import { setCookie } from "hono/cookie";
 
@@ -45,7 +45,10 @@ export function createSubjectAccessHttpAdapter() {
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof SubjectAccessSessionInvalidHttpError || error instanceof SubjectAccessDisabledError) {
+      if (
+        error instanceof SubjectAccessSessionInvalidHttpError ||
+        (error instanceof Error && "code" in error && error.code === SUBJECT_ACCESS_DISABLED)
+      ) {
         for (const cookieName of new Set(options.clearCookiesOnInvalidSession ?? [])) {
           if (!isCookieName(cookieName)) continue;
           setCookie(context, cookieName, "", {
@@ -58,7 +61,7 @@ export function createSubjectAccessHttpAdapter() {
           ? error
           : new SubjectAccessSessionInvalidHttpError();
       }
-      if (error instanceof SubjectAccessUnavailableError) {
+      if (isSubjectAccessUnavailableError(error)) {
         throw new SubjectAccessUnavailableHttpError(options.retryAfterSeconds);
       }
       throw error;

@@ -58,6 +58,8 @@ const publicApiForbiddenPackages = new Map<string, readonly string[]>([
 ]);
 
 const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
+  ["@iam/api-core", { ruleId: "http-owner", forbiddenPackages: ["@iam/subject-access"] }],
+  ["@iam/documents", { ruleId: "documents-owner", forbiddenPackages: ["hono"], forbiddenScopes: ["@hono"] }],
   [
     "@iam/runtime",
     {
@@ -99,6 +101,19 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
   ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/oidc", "@iam/db", "hono"] }],
 ]);
 
+const browserForbiddenPackages = new Set([
+  "@iam/db",
+  "@iam/domain",
+  "@iam/runtime",
+  "@iam/api-core",
+  "@iam/jobs",
+  "@iam/documents",
+  "@iam/subject-access",
+  "@iam/session-kernel",
+  "@iam/unit-of-work",
+]);
+const browserWirePackages = new Set(["@iam/custom-sso", "@iam/delegation", "@iam/oidc"]);
+
 const publicApiRuleId = "public-api-dependency-boundary";
 const oidcContinuationModules = new Set(["wechat-qr", "continuation", "errors", "state", "wire"]);
 const documentProducerEntries = new Set(["@iam/documents/user/producer", "@iam/documents/organization/producer"]);
@@ -130,6 +145,11 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     const sourceRoot = `${workspace.directory}/src`;
     const aliases = readWorkspacePathAliases(repoRoot, workspace);
     const sources = loadWorkspaceSources(repoRoot, sourceRoot);
+    checkUnusedWorkspaceDependencies(sources, workspace, report);
+    if (workspace.iamWorkspace?.kind === "frontend") {
+      checkBrowserDependencies(sources, workspace, aliases, graph, report);
+      continue;
+    }
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
     checkConsumerOwnedPorts(sources, report);
     if (layeredBackendRoots.has(sourceRoot) || sourceRoot === "apps/gateway/src") {
@@ -147,8 +167,8 @@ const isApp = ({ directory }: WorkspaceNode) => directory.startsWith("apps/");
 const isProtectedPackage = ({ directory, iamWorkspace }: WorkspaceNode) =>
   directory.startsWith("packages/") && iamWorkspace?.kind !== "test-support";
 const hasProtectedSources = (workspace: WorkspaceNode) =>
-  workspace.iamWorkspace?.kind !== "e2e" &&
-  (isProtectedPackage(workspace) || (isApp(workspace) && workspace.iamWorkspace?.kind !== "frontend"));
+  workspace.iamWorkspace?.kind !== "e2e" && (isProtectedPackage(workspace) || isApp(workspace));
+const isTestHelper = (file: string) => /(?:testing|-fixture)\.ts$/u.test(file);
 
 function readWorkspacePathAliases(repoRoot: string, workspace: WorkspaceNode): PathAlias[] {
   const configPath = join(repoRoot, workspace.directory, "tsconfig.json");
@@ -211,6 +231,59 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
 
 type Report = (ruleId: string, file: string, line: number, message: string) => void;
 
+function checkUnusedWorkspaceDependencies(sources: readonly IndexedFile[], workspace: WorkspaceNode, report: Report) {
+  const usedPackages = new Set<string>();
+  for (const source of sources) {
+    if (isTestHelper(source.file)) continue;
+    for (const { moduleSpecifier } of source.dependencies) {
+      usedPackages.add(modulePackageName(moduleSpecifier));
+    }
+  }
+  for (const dep of workspace.dependencies) {
+    if (!dep.startsWith("@iam/") || usedPackages.has(dep)) continue;
+    report(
+      "unused-production-dependency",
+      workspace.manifestPath,
+      dependencyLine(workspace.manifestText, dep),
+      `No production source imports or re-exports "${dep}". Move it to devDependencies for test use or remove it.`,
+    );
+  }
+}
+
+function checkBrowserDependencies(
+  sources: readonly IndexedFile[],
+  workspace: WorkspaceNode,
+  aliases: readonly PathAlias[],
+  graph: WorkspaceGraph,
+  report: Report,
+) {
+  for (const source of sources) {
+    if (isTestHelper(source.file)) continue;
+    for (const { declaration, moduleSpecifier } of source.dependencies) {
+      if (!hasValueDependency(declaration)) continue;
+      const pkg = modulePackageName(moduleSpecifier);
+      const target = graph.byName.get(pkg);
+      const localTarget = isRelative(moduleSpecifier)
+        ? posix.join(posix.dirname(source.file), moduleSpecifier)
+        : (resolveAliasTarget(workspace, moduleSpecifier, aliases) ?? moduleSpecifier);
+      const isAppSource = isAtOrBelow(localTarget, "apps") && !isAtOrBelow(localTarget, workspace.directory);
+      const reason =
+        browserForbiddenPackages.has(pkg) || (target && isApp(target)) || isAppSource
+          ? "it is a server-only dependency or another application"
+          : browserWirePackages.has(pkg) && moduleSpecifier !== `${pkg}/wire`
+            ? `use the browser entry "${pkg}/wire"`
+            : undefined;
+      if (!reason) continue;
+      report(
+        "browser-dependency-boundary",
+        source.file,
+        lineOf(source.sourceFile, declaration),
+        `Browser modules must not value-${depOp(declaration)} "${moduleSpecifier}"; ${reason}.`,
+      );
+    }
+  }
+}
+
 function checkWorkspaceSourceDependencies(
   sources: readonly IndexedFile[],
   sourceRoot: string,
@@ -220,7 +293,6 @@ function checkWorkspaceSourceDependencies(
 ) {
   const prodDeps = new Set(workspace.productionDependencies);
   for (const source of sources) {
-    const isTestHelper = /(?:testing|-fixture)\.ts$/u.test(source.file);
     for (const { declaration, moduleSpecifier } of source.dependencies) {
       const line = lineOf(source.sourceFile, declaration);
       if (isRelative(moduleSpecifier)) {
@@ -247,7 +319,7 @@ function checkWorkspaceSourceDependencies(
         }
         continue;
       }
-      if (isTestHelper || isBuiltin(moduleSpecifier) || moduleSpecifier === "bun") continue;
+      if (isTestHelper(source.file) || isBuiltin(moduleSpecifier) || moduleSpecifier === "bun") continue;
       const pkg = modulePackageName(moduleSpecifier);
       if (pkg !== workspace.name && !prodDeps.has(pkg)) {
         report(
@@ -626,13 +698,15 @@ function hasValueDependency(declaration: DependencyDecl) {
   if (ts.isExportDeclaration(declaration)) {
     if (declaration.isTypeOnly) return false;
     if (!declaration.exportClause || !ts.isNamedExports(declaration.exportClause)) return true;
-    return declaration.exportClause.elements.some((el) => !el.isTypeOnly);
+    const { elements } = declaration.exportClause;
+    return elements.length === 0 || elements.some((el) => !el.isTypeOnly);
   }
   const clause = declaration.importClause;
   if (!clause) return true;
   if (clause.isTypeOnly) return false;
   if (clause.name || (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings))) return true;
-  return Boolean(clause.namedBindings?.elements.some((el) => !el.isTypeOnly));
+  const elements = clause.namedBindings?.elements;
+  return elements !== undefined && (elements.length === 0 || elements.some((el) => !el.isTypeOnly));
 }
 
 const dependencyLine = (manifestText: string, name: string) =>

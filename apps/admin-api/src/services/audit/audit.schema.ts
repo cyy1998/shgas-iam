@@ -1,12 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import {
-  AuditActionSchema,
-  AuditActorTypeSchema,
-  AuditLogDtoSchema,
-  AuditOutcomeSchema,
-  AuditTargetTypeSchema,
-} from "@iam/domain/audit";
+import { AuditActionSchema, AuditTargetTypeSchema } from "@iam/contracts/audit";
+import { AuditActorTypeSchema, AuditLogDtoSchema, AuditOutcomeSchema } from "@iam/domain/audit";
 
 export const AuditLogQueryConditionsSchema = z
   .object({

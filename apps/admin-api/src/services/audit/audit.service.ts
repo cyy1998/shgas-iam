@@ -1,5 +1,6 @@
-import type { AuditDetails } from "@iam/domain/audit";
-import { AuditLogDtoSchema, AuditLogWriteDtoSchema, normalizeAuditActor, redactAuditDetails } from "@iam/domain/audit";
+import type { AuditDetails } from "@iam/contracts/audit";
+import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts/audit";
+import { AuditLogDtoSchema } from "@iam/domain/audit";
 import type { AuditLogInput } from "./audit.context";
 import type { AuditRepository } from "./audit.repository";
 import type { AuditLogPaginationQueryDto } from "./audit.type";
@@ -54,7 +55,7 @@ export function createAdminAuditService(deps: CreateAdminAuditServiceDeps) {
       actorClientCode: input.actorClientCode ?? null,
       actorSystemKey: input.actorSystemKey ?? null,
     });
-    const auditLog = AuditLogWriteDtoSchema.parse({
+    const auditLog = AuditLogWriteSchema.parse({
       ...input,
       ...actor,
       sourceApp: input.sourceApp ?? "iam-admin",

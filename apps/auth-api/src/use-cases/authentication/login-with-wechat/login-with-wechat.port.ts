@@ -1,5 +1,5 @@
 import type { SessionOrigin } from "@auth-api/services/session/session-origin";
-import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/domain/audit";
+import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/contracts/audit";
 import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import type { WechatLoginUser } from "./login-with-wechat.type";
 

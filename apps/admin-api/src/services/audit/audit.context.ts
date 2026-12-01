@@ -1,6 +1,6 @@
 import { getRequestId, getRequestIp, getTraceId } from "@iam/api-core/core/request-context";
-import type { AuditActorType, AuditDetails, AuditOutcome, AuditRequestContext } from "@iam/domain/audit";
-import { normalizeAuditActor } from "@iam/domain/audit";
+import type { AuditActorType, AuditDetails, AuditOutcome, AuditRequestContext } from "@iam/contracts/audit";
+import { normalizeAuditActor } from "@iam/contracts/audit";
 import { pickObservabilityContext } from "@iam/runtime/observability";
 import type { UnitOfWorkTransactionOptions } from "@iam/unit-of-work";
 import type { Context } from "hono";

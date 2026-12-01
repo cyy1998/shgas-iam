@@ -1,4 +1,3 @@
-import { z } from "@hono/zod-openapi";
 import type { UserDocument } from "@iam/contracts";
 import {
   DocumentPaginationSchema,
@@ -10,34 +9,24 @@ import {
 import type { PublishedUserLoginProfile } from "@iam/domain";
 import { PublishedUserLoginProfileSchema } from "@iam/domain";
 import type { FilterForShape } from "@iam/filter-engine";
-import { createFilterEngine, createFilterTransportSchemas, searchStructureFromSchema } from "@iam/filter-engine";
+import { createFilterEngine, searchStructureFromSchema } from "@iam/filter-engine";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { sql } from "drizzle-orm";
+import { z } from "zod";
 import type { StoredUserDocument } from "./document";
 import { PublishedUserDocumentMetadataSchema, PublishedUserDocumentSchema, StoredUserDocumentSchema } from "./document";
 
 const ClientCodeSchema = z.string().min(1);
 const structure = searchStructureFromSchema(UserDocumentQueryableSchema);
 const engine = createFilterEngine(structure);
-const transport = createFilterTransportSchemas({
-  annotateExpression: (schema) => schema.openapi("UserDocumentFilterExpression"),
-});
 
 export type UserDocumentFilter = FilterForShape<typeof structure.fields>;
 export const UserDocumentFilterSchema = engine.filterSchema;
-export const UserDocumentFilterTransportSchema = transport.budgetedSchema;
 export const UserDocumentSearchRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: UserDocumentFilterSchema.optional(),
   select: userDocumentSelection.selectSchema.optional(),
   sort: userDocumentSorting.sortSchema.optional(),
 }).strict();
-export const UserDocumentSearchTransportRequestSchema = DocumentPaginationSchema.safeExtend({
-  filter: transport.budgetedSchema.optional(),
-  select: userDocumentSelection.selectSchema.optional(),
-  sort: userDocumentSorting.sortSchema.optional(),
-})
-  .strict()
-  .openapi("UserDocumentSearchRequest");
 
 /** The Client is supplied by authentication, never by the Filter AST. */
 export function compileUserDocumentFilter(filter: unknown, document: SQLWrapper, clientCode: string): SQL {

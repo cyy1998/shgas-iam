@@ -12,9 +12,12 @@ import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/crea
 import { router } from "@iam/api-core/trpc";
 import { ClientCodeSchema, createAdminMutationResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import { UserDocumentFilterTransportSchema } from "@iam/documents/user/query";
+import { createFilterTransportSchemas } from "@iam/filter-engine";
 import { isApiRuntimeError } from "@iam/runtime/errors";
 
+const UserDocumentFilterTransportSchema = createFilterTransportSchemas({
+  annotateExpression: (schema) => schema.openapi("UserDocumentFilterExpression"),
+}).budgetedSchema;
 const target = z.object({ clientCode: ClientCodeSchema });
 const policy = z.object({ enabled: z.boolean(), filter: UserDocumentFilterTransportSchema.nullable() });
 const policyDetail = policy.extend({

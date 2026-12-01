@@ -14,6 +14,8 @@
 ## 公开接口与运行环境
 
 - **公开出口**：跨包只消费 `package.json` 声明的导出，禁跨包相对路径或未公开深路径。
+- **生产依赖**：受保护工作区的 `dependencies` 中，`@iam/*` 依赖须由生产 `src/` 静态 import 或 re-export 使用。仅测试或构建期使用的依赖放入 `devDependencies`，无消费者的依赖直接移除。
+- **HTTP 边界**：`@iam/api-core` 通过共享契约识别 Subject Access 错误。`@iam/documents` 提供纯 Zod schema，HTTP 路由所属应用负责 OpenAPI 注解。
 - **浏览器安全陷阱**：浏览器代码仅 value-import `contracts`、`login-credential` 或显式浏览器子路径，禁 value-import `domain`、`db` 或服务端基础设施。**注意 `@iam/login-credential` 依赖密码库、时间、随机数与 Web API——公开导出与 type-only 兼容均不证明浏览器可加载，修改或跨环境使用前须核对实际执行分支。**
 - **类型派生**：Admin tRPC 类型通过后端公开出口 type-only 推断，不复制 DTO；有 runtime Zod schema 时用 `z.infer` 派生。
 
