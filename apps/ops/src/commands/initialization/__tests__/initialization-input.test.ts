@@ -6,7 +6,7 @@ import {
   resolveInitializationSecrets,
 } from "../initialization-input";
 
-function input(): InitializationInput {
+function input(url = "http://approved.test:18031/"): InitializationInput {
   return {
     admin: { username: "controlled-admin", name: "受控管理员", userType: UserType.External },
     organization: {
@@ -21,7 +21,7 @@ function input(): InitializationInput {
     clients: (["iam", "iam-admin", "gds"] as const).map((clientCode) => ({
       clientCode,
       clientName: clientCode,
-      url: "http://approved.test:18031/",
+      url,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
         callbackType: ClientSsoCallbackType.Managed,
@@ -45,6 +45,23 @@ test("Client 复用正式严格 SSO 合同，managed 不接受遗留 callbackEnd
   Object.assign(value.clients[0]!.ssoConfig, { callbackEndpoint: "http://unapproved.test/callback" });
   expect(() => InitializationInputSchema.parse(value)).toThrow();
   expect(() => InitializationInputSchema.parse({ ...input(), password: "not-a-public-input" })).toThrow();
+});
+
+test.each(["ftp://intranet/client", "javascript:alert(1)"])("Client URL 拒绝非 HTTP 协议 %s", (url) => {
+  expect(() => InitializationInputSchema.parse(input(url))).toThrow();
+});
+
+test.each(["http://10.0.0.1:8080/client", "http://[::1]:8080/client", "https://intranet/client"])(
+  "Client URL 接受并裁剪 %s",
+  (url) => {
+    expect(InitializationInputSchema.parse(input(`  ${url}  `)).clients[0]?.url).toBe(url);
+  },
+);
+
+test("Client URL 最长 128 字符", () => {
+  const url = "http://intranet/".padEnd(128, "a");
+  expect(InitializationInputSchema.parse(input(url)).clients[0]?.url).toBe(url);
+  expect(() => InitializationInputSchema.parse(input(`${url}a`))).toThrow();
 });
 
 test("初始化 secret 分别注入，缺失报字段名且不回显 secret", () => {

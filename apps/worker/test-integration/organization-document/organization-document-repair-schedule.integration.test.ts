@@ -47,6 +47,8 @@ for (const selection of [
         start() {
           return fixture.startEntry({
             IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: selection.enabled,
+            IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+            IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: "100",
             IAM_WORKER_ENABLED_MODULES: selection.modules,
             IAM_WORKER_BULL_BOARD_ENABLED: selection.dashboard,
           });
@@ -105,9 +107,10 @@ test("an Organization repair deadline does not block User repair and a later Org
           return fixture.startEntry({
             IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
             IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
             IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "10",
             IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
+            IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "1000",
             IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: "1000",
           });
         },
@@ -202,9 +205,10 @@ test("a real repair cleanup failure stops only that schedule and leaves the othe
             IAM_WORKER_DATABASE_URL: databaseUrl.toString(),
             IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
             IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
             IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "10",
             IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
+            IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "1000",
             IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: "1000",
           });
         },
@@ -221,7 +225,7 @@ test("a real repair cleanup failure stops only that schedule and leaves the othe
             FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
           if (user?.name !== "Scheduled user" || user.post_publication_status !== "processed") return;
           // Observe several possible Organization intervals after cleanup failed, with its lock released.
-          if (performance.now() - cleanupObservedAt < 500) return;
+          if (performance.now() - cleanupObservedAt < 2500) return;
           const [outbox] = await fixture.pg.sql`SELECT status FROM organization_document_outbox`;
           const organization = await fixture.published();
           return { outbox: outbox?.status, organization, output };
@@ -314,7 +318,7 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
         IAM_WORKER_LOG_LEVEL: "info",
         IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "false",
         IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: "true",
-        IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+        IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
         IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: "10",
         IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
         ...overrides,

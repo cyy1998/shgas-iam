@@ -1,8 +1,10 @@
 import {
   hostnameString,
   httpUrlString,
+  intString,
   nonEmptyString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
 } from "@iam/runtime/env-schema";
 import { z } from "zod";
@@ -20,11 +22,11 @@ const RawEnvSchema = z
     }, apisixAdminUrlRule),
     IAM_GATEWAY_APISIX_ADMIN_KEY: nonEmptyString(),
     IAM_GATEWAY_HOSTNAME: hostnameString("0.0.0.0"),
-    IAM_GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(30004),
-    IAM_GATEWAY_MAX_REQUEST_BYTES: z.coerce.number().int().min(1).max(16_777_216).default(1_048_576),
-    IAM_GATEWAY_OPERATION_TIMEOUT_MS: z.coerce.number().int().min(1).max(240_000).default(60_000),
-    IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1).max(240_000).default(10_000),
-    IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1).max(300_000).default(70_000),
+    IAM_GATEWAY_PORT: portString(30004),
+    IAM_GATEWAY_MAX_REQUEST_BYTES: intString({ default: 1_048_576, min: 1, max: 16_777_216 }),
+    IAM_GATEWAY_OPERATION_TIMEOUT_MS: intString({ default: 60_000, min: 1, max: 240_000 }),
+    IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: intString({ default: 10_000, min: 1, max: 240_000 }),
+    IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: intString({ default: 70_000, min: 1, max: 300_000 }),
   })
   .superRefine((raw, ctx) => {
     if (raw.IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS > raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS) {
