@@ -16,7 +16,7 @@ import {
 import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@iam/oidc";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   requireSubjectAccessOperation,
@@ -52,7 +52,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
   }
 
   try {
-    const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+    const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       ...env.sessionKernel,
       assertOperationActive: requireSubjectAccessOperation,

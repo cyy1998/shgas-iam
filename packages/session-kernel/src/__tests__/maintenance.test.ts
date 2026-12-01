@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { createUnifiedSessionMaintenance, createUnifiedSessionVerifier } from "@iam/session-kernel/maintenance";
+import { createSessionMaintenance, createSessionVerifier } from "@iam/session-kernel/maintenance";
 
 test("maintenance bounds COUNT overflow across removal batches", async () => {
   const namespace = `test:maintenance:${randomUUID()}`;
   const keys = ["v0:old", "v2:future", "unversioned"].map((suffix) => `${namespace}:unified:${suffix}`);
   let scans = 0;
   const batches: string[][] = [];
-  const maintenance = createUnifiedSessionMaintenance(
+  const maintenance = createSessionMaintenance(
     {
       async scan() {
         scans++;
@@ -33,7 +33,7 @@ test("maintenance bounds COUNT overflow across removal batches", async () => {
 
 test("maintenance rejects cursor keys outside the owner prefix without deleting", async () => {
   let removals = 0;
-  const maintenance = createUnifiedSessionMaintenance(
+  const maintenance = createSessionMaintenance(
     {
       scan: async () => ["0", []],
       async unlink() {
@@ -59,7 +59,7 @@ test("maintenance rejects cursor keys outside the owner prefix without deleting"
 test("maintenance treats confirmed zero deletion as a known outcome", async () => {
   const namespace = `test:maintenance:${randomUUID()}`;
   const keys = [`${namespace}:unified:v2:record`];
-  const noLongerPresent = await createUnifiedSessionMaintenance(
+  const noLongerPresent = await createSessionMaintenance(
     { scan: async () => ["0", keys], unlink: async () => 0 },
     namespace,
   ).apply();
@@ -69,7 +69,7 @@ test("maintenance treats confirmed zero deletion as a known outcome", async () =
 test("maintenance records response loss as unknown without claiming removal", async () => {
   const namespace = `test:maintenance:${randomUUID()}`;
   const keys = [`${namespace}:unified:v2:record`];
-  const lost = await createUnifiedSessionMaintenance(
+  const lost = await createSessionMaintenance(
     {
       scan: async () => ["0", keys],
       async unlink() {
@@ -84,7 +84,7 @@ test("maintenance records response loss as unknown without claiming removal", as
 test("verification fails when a scan exceeds its page budget", async () => {
   let failure: unknown;
   try {
-    await createUnifiedSessionVerifier({ scan: async () => ["1", []] }, "test:maintenance").verify();
+    await createSessionVerifier({ scan: async () => ["1", []] }, "test:maintenance").verify();
   } catch (error) {
     failure = error;
   }
@@ -95,7 +95,7 @@ test("verification fails when cancellation arrives during its final page", async
   const controller = new AbortController();
   let failure: unknown;
   try {
-    await createUnifiedSessionVerifier(
+    await createSessionVerifier(
       {
         async scan() {
           controller.abort();

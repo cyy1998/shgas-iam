@@ -1,4 +1,8 @@
-import { USER_DOCUMENT_QUEUE_NAME, type UserDocumentJobName, type UserDocumentJobPayload } from "@iam/contracts";
+import {
+  USER_DOCUMENT_QUEUE_NAME,
+  type UserDocumentJobName,
+  type UserDocumentJobPayload,
+} from "@iam/documents/user/worker";
 import { type BullMqRedisConfig, createJobProducerResources } from "../../index";
 import { createUserDocumentJobProducer } from "./job-producer";
 

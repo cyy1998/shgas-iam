@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import { createSubjectAccessBarrier, encodeSubjectAccessContext } from "@iam/subject-access";
 import { createRedisSubjectAccessStore } from "@iam/subject-access/redis";
 import type { Env } from "@integration-api/env";
@@ -11,7 +11,7 @@ export function createSessionFixture(redis: Redis, env: Env) {
     clock: { nowDate: () => new Date() },
     random: { uuid: randomUUID },
   });
-  const sessions = createUnifiedSessionKernel<object>({
+  const sessions = createSessionKernel<object>({
     redis,
     ...env.sessionKernel,
     assertOperationActive() {},

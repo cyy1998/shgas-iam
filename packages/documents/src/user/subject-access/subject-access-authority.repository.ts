@@ -1,6 +1,12 @@
-import { UserDocumentWorkStatus, UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { userDocumentOutboxEntries, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import {
+  UserDocumentWorkStatus,
+  userDocumentOutboxEntries,
+  userDocumentRebuildStates,
+  userDocuments,
+  users,
+} from "@iam/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { createDocumentFactsCacheRecord, PublishedUserDocumentSchema } from "../document";
 import type { SubjectFactsPublisherPort } from "../worker/user-document-rebuild.processor";

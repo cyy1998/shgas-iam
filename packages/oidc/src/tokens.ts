@@ -4,7 +4,7 @@ import type { createClientSecretAuthenticator } from "@iam/client-snapshot/crede
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
 import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, OidcClientType, SubjectClaim } from "@iam/contracts";
-import type { ClientSessionObservation, RevocationResult, UnifiedSessionKernel } from "@iam/session-kernel";
+import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@iam/subject-access";
 import { z } from "zod";
@@ -18,7 +18,7 @@ import { createOidcTokenState } from "./token-state";
 import type { OidcTokenResponse } from "./wire";
 
 export interface OidcTokenOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   credentials: ReturnType<typeof createClientSecretAuthenticator>;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };

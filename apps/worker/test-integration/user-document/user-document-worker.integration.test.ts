@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import {
-  OrganizationLevel,
-  OrganizationType,
-  UserDocumentJobName,
-  type UserDocumentJobPayload,
-  UserDocumentRebuildReason,
-  UserStatus,
-} from "@iam/contracts";
-import { organizations, positions } from "@iam/db/schema";
+import { OrganizationLevel, OrganizationType, UserStatus } from "@iam/contracts";
+import { organizations, positions, UserDocumentRebuildReason } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
@@ -15,6 +8,8 @@ import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentPostgresGate,
   createUserDocumentReadinessRepository,
+  UserDocumentJobName,
+  type UserDocumentJobPayload,
 } from "@iam/documents/user/worker";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { createUnitOfWork } from "@iam/unit-of-work";

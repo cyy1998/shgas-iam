@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type {
+  SubjectAccessTransitionRecoveryAuthority,
+  SubjectAccessTransitionResolution,
+} from "@iam/contracts/subject-access";
+
+export type { SubjectAccessTransitionRecoveryAuthority, SubjectAccessTransitionResolution };
 
 export interface SubjectAccessTransitionRecoveryLease {
   readonly subjectIdentifier: string;
@@ -7,18 +13,6 @@ export interface SubjectAccessTransitionRecoveryLease {
   readonly fence: number;
   readonly leaseUntil: number;
 }
-
-export type SubjectAccessTransitionResolution =
-  | {
-      readonly status: "committed";
-      readonly targetState: "enabled" | "disabled";
-    }
-  | {
-      readonly status: "rolled_back";
-    }
-  | {
-      readonly status: "unresolved";
-    };
 
 export type SubjectAccessTransitionRecoveryReconcileResult =
   | "prepared"
@@ -46,13 +40,6 @@ export interface SubjectAccessTransitionRecoveryBacklog {
     readonly lease: SubjectAccessTransitionRecoveryLease;
     readonly retryDelayMs: number;
   }) => Promise<SubjectAccessTransitionRecoveryRescheduleResult>;
-}
-
-export interface SubjectAccessTransitionRecoveryAuthority {
-  readonly resolve: (input: {
-    readonly subjectIdentifier: string;
-    readonly transitionId: string;
-  }) => Promise<SubjectAccessTransitionResolution>;
 }
 
 export interface CreateSubjectAccessTransitionRecoveryOptions {

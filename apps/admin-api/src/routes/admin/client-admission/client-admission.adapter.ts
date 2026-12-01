@@ -12,7 +12,7 @@ import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/crea
 import { router } from "@iam/api-core/trpc";
 import { ClientCodeSchema, createAdminMutationResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import { UserDocumentFilterTransportSchema } from "@iam/documents/user/document/query";
+import { UserDocumentFilterTransportSchema } from "@iam/documents/user/query";
 import { isApiRuntimeError } from "@iam/runtime/errors";
 
 const target = z.object({ clientCode: ClientCodeSchema });

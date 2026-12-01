@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import * as resp from "@iam/api-core/http";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { decodeCustomSsoClientCode, expireCustomSsoCookies } from "@iam/api-core/http/custom-sso-transport";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
@@ -96,7 +96,7 @@ async function runCustomSsoHttpBoundary<T>(
   try {
     return await subjectAccessHttp.run(context, options, operation);
   } catch (error) {
-    throw mapCustomSsoRetryableError(error, {
+    throw mapRetryableUnavailableError(error, {
       retryAfterSeconds: options.retryAfterSeconds,
     });
   }

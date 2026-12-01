@@ -1,7 +1,7 @@
-import { UserDocumentJobName } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { userDocumentOutboxEntries } from "@iam/db/schema";
 import type { UserDocumentSourceChange } from "@iam/documents/user/producer";
+import { UserDocumentJobName } from "@iam/documents/user/worker";
 import type { BullMqRedisConfig } from "@iam/jobs";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import { and, eq, sql } from "drizzle-orm";

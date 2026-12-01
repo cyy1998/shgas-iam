@@ -5,7 +5,7 @@ import {
   LOGIN_CREDENTIAL_TYPE,
   type LoginCredentialPlaintext,
   WECHAT_BINDING_CREDENTIAL_TYPE,
-} from "@iam/contracts";
+} from "@iam/login-credential";
 import { CustomError } from "@iam/runtime/errors";
 import { InvalidLoginCredentialError } from "./login-credential.error";
 

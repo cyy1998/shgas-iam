@@ -5,7 +5,6 @@ import {
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
-  UserDocumentWorkStatus,
 } from "@iam/contracts";
 import type { db as database } from "@iam/db";
 import {
@@ -16,12 +15,13 @@ import {
   organizations,
   positions,
   roles,
+  UserDocumentWorkStatus,
   userDocumentRebuildStates,
   userDocuments,
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user/document";
+import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { createSubjectFactsRedisInspector } from "@iam/documents/user/subject-facts";
 import type { CreateUserDocumentWorkerModuleInput } from "@iam/jobs/documents/user";
 import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";

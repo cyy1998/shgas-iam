@@ -1,4 +1,11 @@
+import type {
+  SubjectAccessBeginReceipt,
+  SubjectAccessMutationReceipt,
+  SubjectAccessTransitionTarget,
+} from "@iam/contracts/subject-access";
 import { z } from "zod";
+
+export type { SubjectAccessBeginReceipt, SubjectAccessMutationReceipt, SubjectAccessTransitionTarget };
 
 export const SUBJECT_ACCESS_RECORD_VERSION = 1;
 
@@ -31,17 +38,6 @@ export interface SubjectAccessTransition {
   readonly transitionId: string;
   readonly previousCommittedTransitionId: string | null;
 }
-
-export interface SubjectAccessBeginReceipt {
-  readonly subjectIdentifier: string;
-  readonly transitionId: string;
-}
-
-export interface SubjectAccessMutationReceipt extends SubjectAccessBeginReceipt {
-  readonly ownerToken: string;
-}
-
-export type SubjectAccessTransitionTarget = "enabled" | "disabled" | "rollback";
 
 export function serializeSubjectAccessRecord(record: SubjectAccessRecord) {
   return JSON.stringify(SubjectAccessRecordSchema.parse(record));

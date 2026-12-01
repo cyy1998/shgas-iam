@@ -1,6 +1,6 @@
 import type { ClientSnapshotReader } from "@iam/client-snapshot";
 import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts";
-import type { RevocationResult, UnifiedSessionKernel } from "@iam/session-kernel";
+import type { RevocationResult, SessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation } from "@iam/subject-access";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import type { OidcStateRedis } from "./state";
 import { digest, randomHandle } from "./state";
 
 export interface OidcLogoutOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   redis: OidcStateRedis;
   namespace: string;

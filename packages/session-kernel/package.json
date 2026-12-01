@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./maintenance": "./src/maintenance.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",

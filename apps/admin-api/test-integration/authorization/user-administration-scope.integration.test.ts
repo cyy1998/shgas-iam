@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import type { createUnifiedAdminLifecycleRevocation } from "@admin-api/composition/session/unified-lifecycle";
+import type { createAdminLifecycleRevocation } from "@admin-api/composition/session/session-lifecycle";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
@@ -21,7 +21,7 @@ import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { asc, eq, inArray } from "drizzle-orm";
 
-type AdminSessionRevocationPort = ReturnType<typeof createUnifiedAdminLifecycleRevocation>;
+type AdminSessionRevocationPort = ReturnType<typeof createAdminLifecycleRevocation>;
 
 const getHarness = useDrizzlePostgresTestHarness();
 

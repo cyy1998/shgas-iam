@@ -22,14 +22,14 @@ import {
   OidcScope,
   UserType,
 } from "@iam/contracts";
-import { createSsoRedirectUrlValidator, createUnifiedCustomSsoAuthorization } from "@iam/custom-sso";
+import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, clients, users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessBarrier,
@@ -240,7 +240,7 @@ test("rotation authentication uses cached current credentials, retains accepted 
     lifecycle.registerCleanup(() => scope.close());
     const code = scope.clientCode("secret");
     await seed(code);
-    const sessions = createUnifiedSessionKernel({
+    const sessions = createSessionKernel({
       redis: scope.redis,
       namespace: code,
       userSessionTtlSeconds: 3600,
@@ -521,7 +521,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
         },
       },
     });
-    const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+    const kernel = createSessionKernel<SubjectAccessOperation>({
       redis: scope.observer,
       namespace: code,
       userSessionTtlSeconds: 3600,
@@ -543,7 +543,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     const resume = latch();
     let pauseNext = false;
     const evaluator = createApplicationAdmissionEvaluator(pg.db);
-    const authorization = createUnifiedCustomSsoAuthorization({
+    const authorization = createCustomSsoAuthorization({
       kernel,
       clients: observer.client,
       redis: scope.observer,

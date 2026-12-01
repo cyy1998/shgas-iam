@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { UserDocumentWorkStatus } from "@iam/contracts";
-import { userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { asc, eq } from "drizzle-orm";
 import { publication } from "../../../src/user/__tests__/document-fixture";

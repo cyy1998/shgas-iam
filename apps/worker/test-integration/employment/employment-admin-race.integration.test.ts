@@ -15,7 +15,7 @@ import {
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { type DrizzlePostgresTestHarness, useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import { encodeSubjectAccessContext } from "@iam/subject-access";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import {
@@ -240,7 +240,7 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
   const [barrier] = await bootstrap.inspectMany([subjectIdentifier]);
   if (barrier?.status !== "valid" || barrier.record.state !== "enabled" || !barrier.record.transitionId)
     throw new Error("Missing enabled Admin Subject Access record");
-  const kernel = createUnifiedSessionKernel({
+  const kernel = createSessionKernel({
     redis: redis.writer,
     namespace,
     userSessionTtlSeconds: 3600,

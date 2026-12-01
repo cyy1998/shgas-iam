@@ -9,7 +9,7 @@ async function loadCredentialModule(env: { kid?: string; publicKey?: string }) {
   vi.stubEnv("IAM_SSO_WEB_LOGIN_CREDENTIAL_KID", env.kid ?? "");
   vi.stubEnv("IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY", env.publicKey ?? "");
   const createLoginCredential = vi.fn(() => `${LOGIN_CREDENTIAL_PREFIX}.opaque-token`);
-  vi.doMock("@iam/contracts", () => ({
+  vi.doMock("@iam/login-credential", () => ({
     createLoginCredential,
   }));
   const module = await import("../login-credential");
@@ -19,7 +19,7 @@ async function loadCredentialModule(env: { kid?: string; publicKey?: string }) {
 describe("createPasswordLoginCredential", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.doUnmock("@iam/contracts");
+    vi.doUnmock("@iam/login-credential");
     vi.resetModules();
   });
 

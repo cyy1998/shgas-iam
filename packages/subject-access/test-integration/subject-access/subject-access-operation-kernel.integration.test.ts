@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessOperations,
@@ -11,7 +11,7 @@ import {
 } from "@iam/subject-access";
 import {
   createSubjectAccessSessionContext,
-  createUnifiedSubjectAccessSessionRevocation,
+  createSubjectAccessSessionRevocation,
 } from "@iam/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import type { SubjectAccessRedisTestScope } from "./redis-test-scope";
@@ -21,10 +21,10 @@ const subject = "00000000-0000-4000-8000-000000000001";
 const principal = { subjectId: subject };
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
 let barrier: SubjectAccessRedisTestScope;
-let scope: Awaited<ReturnType<typeof createUnifiedSessionRedisTestScope>>;
+let scope: Awaited<ReturnType<typeof createSessionRedisTestScope>>;
 let kernel: ReturnType<typeof scope.createFactoryForOperations<SubjectAccessOperation>>;
 let operations: ReturnType<typeof createSubjectAccessOperations>;
-let revocation: ReturnType<typeof createUnifiedSubjectAccessSessionRevocation>;
+let revocation: ReturnType<typeof createSubjectAccessSessionRevocation>;
 let reads: number;
 beforeAll(() => {
   harness = createExclusiveRedisTestHarness();
@@ -35,9 +35,9 @@ beforeEach(async () => {
     writerTransitionIds: Array.from({ length: 20 }, () => randomUUID()),
     observerTransitionIds: Array.from({ length: 20 }, () => randomUUID()),
   });
-  scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
+  scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
   kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-  revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
+  revocation = createSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
   });
   operations = createSubjectAccessOperations({

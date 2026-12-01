@@ -25,7 +25,6 @@ import {
   OrganizationType,
   PositionStatus,
   RoleAssignmentTargetType,
-  UserDocumentRebuildReason,
   UserStatus,
   UserType,
 } from "@iam/contracts";
@@ -40,12 +39,13 @@ import {
   positions,
   roles,
   subjectAccessTransitions,
+  UserDocumentRebuildReason,
   userDocumentRebuildStates,
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@iam/domain/organization";
 import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,

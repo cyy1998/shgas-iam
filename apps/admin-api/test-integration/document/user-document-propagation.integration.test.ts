@@ -35,7 +35,7 @@ import {
   users,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { StoredUserDocumentSchema } from "@iam/documents/user/document";
+import { StoredUserDocumentSchema } from "@iam/documents/user";
 import {
   createSubjectFactsReader,
   createSubjectFactsRedisCache,

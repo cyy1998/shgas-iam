@@ -1,6 +1,6 @@
 import type { ClientSnapshotReader } from "@iam/client-snapshot";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
-import type { UnifiedSessionKernel, UserSessionObservation } from "@iam/session-kernel";
+import type { SessionKernel, UserSessionObservation } from "@iam/session-kernel";
 import {
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
@@ -11,7 +11,7 @@ import { OidcProtocolError } from "./errors";
 import { createOidcState, digest, type OidcStateRedis } from "./state";
 
 interface OidcContinuationOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   redis: OidcStateRedis;
   namespace: string;

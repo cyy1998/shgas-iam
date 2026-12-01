@@ -23,7 +23,7 @@ export type BarrierCompatibility = Assert<
 >;
 export type RevocationCompatibility = Assert<
   ReturnType<
-    typeof import("@iam/subject-access/session-kernel").createUnifiedSubjectAccessSessionRevocation
+    typeof import("@iam/subject-access/session-kernel").createSubjectAccessSessionRevocation
   > extends SubjectAccessOperationRevocationPort
     ? true
     : false

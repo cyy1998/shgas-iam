@@ -6,7 +6,6 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
-  UserDocumentWorkStatus,
   UserStatus,
 } from "@iam/contracts";
 import {
@@ -16,6 +15,7 @@ import {
   organizationResponsibilityAssignments,
   organizations,
   positions,
+  UserDocumentWorkStatus,
   userDocumentOutboxEntries,
   userDocumentRebuildStates,
   userDocuments,

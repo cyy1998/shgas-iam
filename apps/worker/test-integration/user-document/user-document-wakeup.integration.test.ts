@@ -1,11 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
-import type { UserDocumentJobName, UserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@iam/contracts";
 import { userDocumentOutboxEntries, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { type CreateUserDocumentInvalidationDeps, createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createSubjectFactsRedisPublisher, DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
+import type {
+  UserDocumentJobName,
+  UserDocumentJobPayload,
+  UserDocumentOutboxJobPayload,
+} from "@iam/documents/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,

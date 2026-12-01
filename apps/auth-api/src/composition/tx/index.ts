@@ -1,7 +1,7 @@
 import type { DbClient } from "@iam/db";
 import { createAuditLogWriter } from "@iam/db/audit";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { type CreateUserDocumentInvalidationDeps, createUserDocumentInvalidation } from "@iam/documents/user/producer";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import type { AfterCommitLoggerPort } from "@iam/unit-of-work";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createAuthApiRepositories } from "../repositories";

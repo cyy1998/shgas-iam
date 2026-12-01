@@ -15,8 +15,6 @@ import {
   RoleAssignmentTargetType,
   RoleKind,
   RoleStatus,
-  UserDocumentRebuildReason,
-  UserDocumentWorkStatus,
   UserType,
 } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
@@ -29,6 +27,8 @@ import {
   positions,
   roleInclusions,
   roles,
+  UserDocumentRebuildReason,
+  UserDocumentWorkStatus,
   userDocumentOutboxEntries,
   userDocumentRebuildStates,
   userDocuments,
@@ -37,7 +37,7 @@ import {
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { StoredUserDocumentSchema } from "@iam/documents/user/document";
+import { StoredUserDocumentSchema } from "@iam/documents/user";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,

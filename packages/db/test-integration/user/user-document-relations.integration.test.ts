@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { UserDocumentWorkStatus } from "@iam/contracts";
-import { userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;

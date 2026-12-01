@@ -37,8 +37,11 @@ import {
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
-import { createDocumentFactsCacheRecord } from "@iam/documents/user/document";
-import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
+import {
+  createDocumentFactsCacheRecord,
+  createSubjectFactsReader,
+  createSubjectFactsRedisCache,
+} from "@iam/documents/user/subject-facts";
 import { SubjectAccessUnavailableError } from "@iam/subject-access";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";

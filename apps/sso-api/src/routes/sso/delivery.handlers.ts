@@ -1,5 +1,5 @@
 import * as resp from "@iam/api-core/http";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,
@@ -45,7 +45,7 @@ export function createLocalSessionAuthzHandler(deps: {
           try {
             return await deps.authorizeLocalSession(sessionId, clientCode);
           } catch (error) {
-            throw mapCustomSsoRetryableError(error, {
+            throw mapRetryableUnavailableError(error, {
               retryAfterSeconds: deps.retryAfterSeconds,
             });
           }
@@ -77,7 +77,7 @@ export function createSubjectDeliveryHandler(deps: {
       const data = await deps.resolveUserInfoForRequest(c);
       return c.json(resp.ok(data), HttpStatusCodes.OK);
     } catch (error) {
-      throw mapCustomSsoRetryableError(error, {
+      throw mapRetryableUnavailableError(error, {
         retryAfterSeconds: deps.retryAfterSeconds,
       });
     }

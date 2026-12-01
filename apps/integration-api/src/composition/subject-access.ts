@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mapCustomSsoRetryableError } from "@iam/api-core/http/custom-sso-retryable";
+import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createPublicAuthenticationHandler } from "@iam/api-core/middlewares/public-authentication";
 import { acquireIamRootClient, type ClientSnapshotReader } from "@iam/client-snapshot";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@iam/runtime/errors";
-import { createUnifiedSessionKernel, SessionStorageError } from "@iam/session-kernel";
+import { createSessionKernel, SessionStorageError } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   createSubjectAccessOperations,
@@ -12,7 +12,7 @@ import {
   SubjectAccessUnavailableError,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore } from "@iam/subject-access/redis";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import type Redis from "ioredis";
 import type { Env } from "../env";
 
@@ -28,12 +28,12 @@ export function createIntegrationSubjectAccess(
     random: { uuid: randomUUID },
     store: createRedisSubjectAccessStore({ redis }),
   });
-  const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...sessionConfig,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
+  const revocation = createSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
   });
   const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
@@ -71,7 +71,7 @@ export function createIntegrationSubjectAccess(
       });
     },
     runWithCapability: (_context, _capability, next) => next(),
-    mapRetryableError: mapCustomSsoRetryableError,
+    mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) => clientCode !== "iam" || error instanceof IamClientRejectedError,
     retryAfterSeconds: 3,
   });

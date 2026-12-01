@@ -2,8 +2,6 @@ import { setTimeout } from "node:timers/promises";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
   OrganizationResponsibilityTypeCode as ResponsibilityTypeCode,
-  UserDocumentRebuildReason,
-  UserDocumentWorkStatus,
 } from "@iam/contracts";
 import type { db as database } from "@iam/db";
 import {
@@ -13,12 +11,14 @@ import {
   organizations,
   positions,
   roles,
+  UserDocumentRebuildReason,
+  UserDocumentWorkStatus,
   userDocumentRebuildStates,
   userDocuments,
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { StoredUserDocumentSchema } from "@iam/documents/user/document";
+import { StoredUserDocumentSchema } from "@iam/documents/user";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { E2EScenarioGeneratedReferences } from "../seed/seed.ts";

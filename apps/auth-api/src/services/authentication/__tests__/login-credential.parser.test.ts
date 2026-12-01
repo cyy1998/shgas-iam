@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryRedis } from "@auth-api/testing/fakes";
-import { createLoginCredential } from "@iam/contracts";
+import { createLoginCredential } from "@iam/login-credential";
 import { InvalidLoginCredentialError } from "../login-credential.error";
 import { createLoginCredentialParser } from "../login-credential.parser";
 

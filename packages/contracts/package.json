@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./audit": "./src/audit/index.ts",
     "./http": "./src/http/index.ts",
-    "./custom-attributes": "./src/custom-attributes.ts"
+    "./custom-attributes": "./src/custom-attributes.ts",
+    "./subject-access": "./src/subject-access.ts"
   },
   "scripts": {
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
@@ -19,12 +20,10 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "sm-crypto": "^0.5.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/sm-crypto": "^0.3.4",
     "@typescript/native": "npm:typescript@7.0.2",
     "typescript": "npm:@typescript/typescript6@6.0.2"
   }

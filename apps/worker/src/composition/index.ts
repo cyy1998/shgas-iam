@@ -1,9 +1,9 @@
 import type { DbClient, db as defaultDb } from "@iam/db";
-import { createSubjectFactsRedisPublisher } from "@iam/documents/user";
 import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
-} from "@iam/documents/user/subject-access-transition";
+} from "@iam/db/subject-access-transition";
+import { createSubjectFactsRedisPublisher } from "@iam/documents/user";
 import { createSubjectAccessAuthorityRepository } from "@iam/documents/user/worker";
 import { createOrganizationDocumentWorkerModule } from "@iam/jobs/documents/organization";
 import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";

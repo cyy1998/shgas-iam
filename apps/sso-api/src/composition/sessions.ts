@@ -1,16 +1,16 @@
-import type { UnifiedSessionKernel } from "@iam/session-kernel";
+import type { SessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessOperations,
   type SubjectAccessOperation,
   type SubjectAccessOperationBarrierPort,
 } from "@iam/subject-access";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 
 export function createProtocolOperations(
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>,
+  kernel: SessionKernel<SubjectAccessOperation>,
   barrier: SubjectAccessOperationBarrierPort,
 ) {
-  const revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
+  const revocation = createSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
   });
   const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({

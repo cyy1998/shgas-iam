@@ -2,6 +2,8 @@ import type { AdminAuditService } from "@admin-api/services/audit/audit.service"
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
 import { createOrganizationResponsibilityParentLifecycleParticipant } from "@admin-api/services/organization-responsibility/organization-responsibility-parent-lifecycle.participant";
 import type { DbClient } from "@iam/db";
+import type { SubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import {
   type CreateOrganizationDocumentInvalidationInput,
   createOrganizationDocumentInvalidation,
@@ -9,8 +11,6 @@ import {
 } from "@iam/documents/organization/producer";
 import type { CreateUserDocumentInvalidationDeps, UserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
-import type { SubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import type { AfterCommitLoggerPort, UnitOfWorkPort } from "@iam/unit-of-work";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import type { AdminApiRepositories } from "../repositories";

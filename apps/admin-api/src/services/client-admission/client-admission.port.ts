@@ -4,7 +4,7 @@ import type {
   AdminClientRuntimeInvalidationPort,
 } from "@admin-api/services/client/client.port";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts";
-import type { UserDocumentFilter } from "@iam/documents/user/document/query";
+import type { UserDocumentFilter } from "@iam/documents/user/query";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 
 interface ClientAdmissionRecord {

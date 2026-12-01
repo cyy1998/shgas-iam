@@ -4,10 +4,10 @@ import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam
 import { createOidcAuthorization } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@iam/subject-access";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 
@@ -24,12 +24,12 @@ async function fixture() {
     return closePromise;
   }
   try {
-    const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
+    const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
     const state = await createOidcRedisTestScope(url, registerStopExecutor);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const generation = randomUUID();
     let operations: ReturnType<typeof createSubjectAccessOperations>;
-    const revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
+    const revocation = createSubjectAccessSessionRevocation(kernel, {
       run: (callback) => operations.run(callback),
     });
     operations = createSubjectAccessOperations({

@@ -4,9 +4,9 @@ import type { ClientSnapshotValue } from "@iam/client-snapshot";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts";
-import type { UnifiedCustomSsoAuthorizationOptions } from "@iam/custom-sso";
-import { createUnifiedCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import type { CustomSsoAuthorizationOptions } from "@iam/custom-sso";
+import { createCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import {
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
@@ -31,7 +31,7 @@ export interface CustomSsoFixtureOptions {
   businessClientCode?: string;
   clients?: CustomSsoCompositionOptions["authorization"]["clients"];
   credentials?: CustomSsoCompositionOptions["access"]["credentials"];
-  admission?: UnifiedCustomSsoAuthorizationOptions["admission"];
+  admission?: CustomSsoAuthorizationOptions["admission"];
   wechatQrEnabled?: boolean;
 }
 
@@ -57,9 +57,9 @@ export async function fixture({
   });
   try {
     const trackStop = resources.registerCleanup;
-    const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
+    const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
     scope.close = close;
-    const codes = await createUnifiedCustomSsoRedisTestScope(url, trackStop);
+    const codes = await createCustomSsoRedisTestScope(url, trackStop);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const state = {
       generation: randomUUID(),

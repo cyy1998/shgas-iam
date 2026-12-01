@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { UserDocumentWorkStatus } from "@iam/contracts";
-import { userDocumentRebuildStates } from "@iam/db/schema";
+import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@iam/db/schema";
 import { DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { SubjectAccessRecordSchema } from "@iam/subject-access";

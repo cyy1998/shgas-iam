@@ -14,14 +14,14 @@ import { createGenericClientCache } from "@iam/client-snapshot/generic-cache";
 import type { DbClient } from "@iam/db";
 import type { AuditLogWriter } from "@iam/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@iam/db/client-snapshot";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createUserDocumentQueryService } from "@iam/documents/user/query";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import { createSubjectFactsLoggerObservability } from "@iam/documents/user/subject-facts";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessBarrier,
@@ -30,7 +30,7 @@ import {
 } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createRedisSubjectAccessStore } from "@iam/subject-access/redis";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import type { AuthApiRepositories } from "../repositories";
 import type { ApiRuntimePorts } from "../runtime";
@@ -60,7 +60,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   const { runtime, repositories, auditLogWriter, unitOfWork, db } = options;
 
   const subjectAccess = createApiSubjectAccess(runtime);
-  const sessionKernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const sessionKernel = createSessionKernel<SubjectAccessOperation>({
     redis: runtime.redis,
     ...runtime.config.sessionKernel,
     assertOperationActive: (operation) => {
@@ -74,7 +74,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     transitionIntent: createSubjectAccessTransitionRepository(db),
   });
   let subjectAccessOperations: ReturnType<typeof createSubjectAccessOperations>;
-  const sessionRevocation = createUnifiedSubjectAccessSessionRevocation(sessionKernel, {
+  const sessionRevocation = createSubjectAccessSessionRevocation(sessionKernel, {
     run: (callback) => subjectAccessOperations.run(callback),
   });
   subjectAccessOperations = createSubjectAccessOperations({

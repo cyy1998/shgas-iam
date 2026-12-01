@@ -458,6 +458,9 @@ importers:
       '@iam/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
+      '@iam/login-credential':
+        specifier: workspace:*
+        version: link:../../packages/login-credential
       '@iam/login-restriction':
         specifier: workspace:*
         version: link:../../packages/login-restriction
@@ -735,6 +738,9 @@ importers:
       '@iam/delegation':
         specifier: workspace:*
         version: link:../../packages/delegation
+      '@iam/login-credential':
+        specifier: workspace:*
+        version: link:../../packages/login-credential
       antd:
         specifier: ^6.7.1
         version: 6.7.1(date-fns@2.0.0)(luxon@3.7.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1115,9 +1121,6 @@ importers:
 
   packages/contracts:
     dependencies:
-      sm-crypto:
-        specifier: ^0.5.9
-        version: 0.5.9
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1125,9 +1128,6 @@ importers:
       '@types/bun':
         specifier: latest
         version: 1.4.5
-      '@types/sm-crypto':
-        specifier: ^0.3.4
-        version: 0.3.4
       '@typescript/native':
         specifier: npm:typescript@7.0.2
         version: typescript@7.0.2
@@ -1366,6 +1366,28 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/login-credential:
+    dependencies:
+      '@iam/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      sm-crypto:
+        specifier: ^0.5.9
+        version: 0.5.9
+    devDependencies:
+      '@types/bun':
+        specifier: latest
+        version: 1.4.5
+      '@types/sm-crypto':
+        specifier: ^0.3.4
+        version: 0.3.4
+      '@typescript/native':
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2
+      typescript:
+        specifier: npm:@typescript/typescript6@6.0.2
+        version: '@typescript/typescript6@6.0.2'
 
   packages/login-restriction:
     devDependencies:

@@ -3,6 +3,7 @@ import { createRouter } from "@iam/api-core/core/create-router";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import type { DbClient } from "@iam/db";
 import type { AuditLogWriter } from "@iam/db/audit";
+import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import type { DelegationService } from "@iam/delegation";
 import {
   createOrganizationDocumentQueryRepository,
@@ -14,7 +15,6 @@ import {
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@iam/documents/user";
-import { createSubjectAccessTransitionRepository } from "@iam/documents/user/subject-access-transition";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { createSmsTransport, type SmsTransportOptions } from "@iam/sms";
 import type { SubjectAccessBarrier } from "@iam/subject-access";

@@ -1,13 +1,13 @@
 import {
-  createUnifiedCustomSsoInventory,
-  createUnifiedCustomSsoMaintenance,
-  createUnifiedCustomSsoVerifier,
+  createCustomSsoInventory,
+  createCustomSsoMaintenance,
+  createCustomSsoVerifier,
 } from "@iam/custom-sso/maintenance";
 import { createOidcInventory, createOidcMaintenance, createOidcVerifier } from "@iam/oidc/maintenance";
 import {
-  createUnifiedSessionInventory,
-  createUnifiedSessionMaintenance,
-  createUnifiedSessionVerifier,
+  createSessionInventory,
+  createSessionMaintenance,
+  createSessionVerifier,
 } from "@iam/session-kernel/maintenance";
 import type { SessionClearInput } from "@ops/commands/session-clear/arguments";
 import type { Redis } from "ioredis";
@@ -66,9 +66,9 @@ export function createSessionClearMaintenance(redis: Redis, input: SessionClearI
     });
   }
   if (input.owner === "all" || input.owner === "kernel") {
-    const inventory = createUnifiedSessionInventory(reader, input.kernelNamespace!);
-    const maintenance = createUnifiedSessionMaintenance(writer, input.kernelNamespace!);
-    const verifier = createUnifiedSessionVerifier(reader, input.kernelNamespace!);
+    const inventory = createSessionInventory(reader, input.kernelNamespace!);
+    const maintenance = createSessionMaintenance(writer, input.kernelNamespace!);
+    const verifier = createSessionVerifier(reader, input.kernelNamespace!);
     add(
       "unified-kernel",
       (cursor) => inventory.inventory({ cursor }),
@@ -77,9 +77,9 @@ export function createSessionClearMaintenance(redis: Redis, input: SessionClearI
     );
   }
   if (input.owner === "all" || input.owner === "custom-sso") {
-    const inventory = createUnifiedCustomSsoInventory(reader, input.customNamespace!);
-    const maintenance = createUnifiedCustomSsoMaintenance(writer, input.customNamespace!);
-    const verifier = createUnifiedCustomSsoVerifier(reader, input.customNamespace!);
+    const inventory = createCustomSsoInventory(reader, input.customNamespace!);
+    const maintenance = createCustomSsoMaintenance(writer, input.customNamespace!);
+    const verifier = createCustomSsoVerifier(reader, input.customNamespace!);
     add(
       "unified-custom-sso",
       (cursor) => inventory.inventory({ cursor }),

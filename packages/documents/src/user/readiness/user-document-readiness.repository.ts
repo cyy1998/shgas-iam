@@ -1,6 +1,6 @@
-import { UserDocumentWorkStatus, UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { asc, eq, gt, sql } from "drizzle-orm";
 import type { PublishedUserDocument } from "../document";
 import type { UserDocumentProjectionBundle } from "../worker/user-document-projection";
