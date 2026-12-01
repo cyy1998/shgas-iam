@@ -1,14 +1,17 @@
 import {
   booleanString,
   httpOriginString,
+  intString,
   logFormatSchema,
   logLevelSchema,
   namespaceString,
   nodeEnvSchema,
   nonEmptyString,
+  optionalBooleanString,
   optionalHostnameString,
   optionalNonEmptyString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
   rootRelativePathString,
 } from "@iam/runtime/env-schema";
@@ -19,9 +22,9 @@ const RawEnvSchema = z.object({
   NODE_ENV: nodeEnvSchema(),
   IAM_SSO_API_WECHAT_QR_ENABLED: booleanString(false),
   IAM_SSO_API_DATABASE_URL: postgresUrlString(),
-  IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
-  IAM_SSO_API_AUTH_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
-  IAM_SSO_API_PORT: z.coerce.number().int().min(1).max(65535).default(30002),
+  IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+  IAM_SSO_API_AUTH_CODE_TTL_SECONDS: intString({ default: 300, min: 1 }),
+  IAM_SSO_API_PORT: portString(30002),
   IAM_SSO_API_HOSTNAME: optionalHostnameString(),
   IAM_SSO_API_REDIS_URL: redisUrlString(),
   IAM_SSO_API_LOGIN_ENDPOINT: rootRelativePathString("/portal/login"),
@@ -30,28 +33,21 @@ const RawEnvSchema = z.object({
   IAM_SSO_API_AUTHORIZATION_ENDPOINT: rootRelativePathString("/sso/authorize"),
   IAM_SSO_API_LOGOUT_ENDPOINT: rootRelativePathString("/sso/logout"),
   IAM_SSO_API_THIRDPARTY_OA_ENDPOINT: rootRelativePathString("/sso/thirdparty/oa"),
-  IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: z.coerce.number().int().positive().default(3),
+  IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
   IAM_SSO_API_LOG_LEVEL: logLevelSchema(),
   IAM_SSO_API_LOG_FORMAT: logFormatSchema(),
   IAM_SSO_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-  IAM_SSO_API_USER_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
-  IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+  IAM_SSO_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+  IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
   IAM_SSO_API_OIDC_CURRENT_JWK_JSON: nonEmptyString(),
   IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON: optionalNonEmptyString(),
   IAM_SSO_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
   IAM_SSO_API_OIDC_TRUST_PROXY: booleanString(true),
-  IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
-  IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS: z.coerce.number().int().positive().default(600),
-  IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
-  IAM_SSO_API_OIDC_LOGOUT_CONFIRMATION_TTL_SECONDS: z.coerce.number().int().positive().default(600),
-  IAM_SSO_API_OIDC_COOKIE_SECURE: z
-    .string()
-    .optional()
-    .transform((value) =>
-      value === undefined || value.trim() === ""
-        ? undefined
-        : ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()),
-    ),
+  IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS: intString({ default: 300, min: 1 }),
+  IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS: intString({ default: 600, min: 1 }),
+  IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS: intString({ default: 3600, min: 1 }),
+  IAM_SSO_API_OIDC_LOGOUT_CONFIRMATION_TTL_SECONDS: intString({ default: 600, min: 1 }),
+  IAM_SSO_API_OIDC_COOKIE_SECURE: optionalBooleanString(),
 });
 
 export type Env = ReturnType<typeof parseSsoApiEnv>;

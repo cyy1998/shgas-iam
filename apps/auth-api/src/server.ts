@@ -3,9 +3,9 @@ import { createAuthApiApp } from "./app";
 import type { CreateAuthApiCompositionOptions } from "./composition";
 
 export async function startAuthApi(options: CreateAuthApiCompositionOptions & { hostname?: string } = {}) {
-  const { app, close, port, logger } = await createAuthApiApp(options);
+  const { app, close, port, hostname, logger } = await createAuthApiApp(options);
   const server = await Promise.resolve()
-    .then(() => Bun.serve({ hostname: options.hostname, port, fetch: app.fetch }))
+    .then(() => Bun.serve({ hostname: options.hostname ?? hostname, port, fetch: app.fetch }))
     .catch(async (error: unknown) => {
       try {
         await close();

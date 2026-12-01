@@ -12,7 +12,13 @@ export async function createAuthApiApp(options: CreateAuthApiCompositionOptions 
     routes: composition.routes,
     middlewares: {},
   });
-  return { app, close: composition.close, port: composition.env.port, logger: composition.logger };
+  return {
+    app,
+    close: composition.close,
+    port: composition.env.port,
+    hostname: composition.env.hostname,
+    logger: composition.logger,
+  };
 }
 
 export type AppType = Awaited<ReturnType<typeof createAuthApiApp>>["app"];

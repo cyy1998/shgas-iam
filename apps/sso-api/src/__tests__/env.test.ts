@@ -28,6 +28,59 @@ test("SSO API defaults to its own port, protocol namespaces and disabled QR", ()
   expect(parseSsoApiEnv({ ...minimum, IAM_SSO_API_WECHAT_QR_ENABLED: "true" }).wechatQrEnabled).toBe(true);
 });
 
+test("SSO API uses numeric defaults when environment overrides are blank", () => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_PORT: "",
+    IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: "",
+    IAM_SSO_API_AUTH_CODE_TTL_SECONDS: "",
+    IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "",
+    IAM_SSO_API_USER_SESSION_TTL_SECONDS: "",
+    IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS: "",
+    IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS: "",
+    IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS: "",
+    IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS: "",
+    IAM_SSO_API_OIDC_LOGOUT_CONFIRMATION_TTL_SECONDS: "",
+  });
+
+  expect(env).toMatchObject({
+    port: 30002,
+    customSso: { tokenTtlSeconds: 86400, authCodeTtlSeconds: 300, projectionRetryAfterSeconds: 3 },
+    sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+    oidc: {
+      authorizationCodeTtlSeconds: 300,
+      continuationTtlSeconds: 600,
+      tokenTtlSeconds: 3600,
+      logoutConfirmationTtlSeconds: 600,
+    },
+  });
+});
+
+test("SSO API rejects an unrecognized OIDC cookie security flag", () => {
+  expect(() => parseSsoApiEnv({ ...minimum, NODE_ENV: "production", IAM_SSO_API_OIDC_COOKIE_SECURE: "tru" })).toThrow(
+    "IAM_SSO_API_OIDC_COOKIE_SECURE",
+  );
+});
+
+test.each([
+  ["IAM_SSO_API_PORT", "3e4"],
+  ["IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS", "1.0"],
+  ["IAM_SSO_API_AUTH_CODE_TTL_SECONDS", "60s"],
+])("SSO API rejects %s=%s", (key, value) => {
+  expect(() => parseSsoApiEnv({ ...minimum, [key]: value })).toThrow(key);
+});
+
+test.each([
+  ["production", "", true],
+  ["test", " \t ", false],
+  ["production", " OFF ", false],
+  ["development", " YeS ", true],
+])("SSO API resolves OIDC cookie security in %s with %j", (nodeEnv, value, cookieSecure) => {
+  const env = parseSsoApiEnv({ ...minimum, NODE_ENV: nodeEnv, IAM_SSO_API_OIDC_COOKIE_SECURE: value });
+
+  expect(env.oidc.cookieSecure).toBe(cookieSecure);
+});
+
 test("SSO API rejects an IAM Entry origin with a path", () => {
   expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_SSO_INTERNAL_ORIGIN: "https://iam.internal/oidc" })).toThrow(
     "IAM_SSO_API_SSO_INTERNAL_ORIGIN",

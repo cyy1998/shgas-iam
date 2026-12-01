@@ -30,6 +30,38 @@ describe("admin API environment", () => {
     expect(env.sessionKernel.namespace).toBe("iam:session");
   });
 
+  test("uses numeric defaults when environment overrides are blank", () => {
+    const env = parseAdminApiEnv({
+      ...validEnv(),
+      IAM_ADMIN_API_PORT: "",
+      IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: "",
+      IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: "",
+      IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: "",
+    });
+
+    expect(env).toMatchObject({
+      port: 30001,
+      passwordHashRounds: 10,
+      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+    });
+  });
+
+  test.each([
+    ["IAM_ADMIN_API_PORT", "3e4"],
+    ["IAM_ADMIN_API_USER_SESSION_TTL_SECONDS", "1.0"],
+    ["IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS", "60s"],
+    ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "3"],
+    ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "32"],
+  ])("rejects %s=%s", (key, value) => {
+    expect(() => parseAdminApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
+  });
+
+  test.each([4, 31])("accepts a bcrypt cost of %i", (cost) => {
+    expect(
+      parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: String(cost) }).passwordHashRounds,
+    ).toBe(cost);
+  });
+
   test.each([undefined, "", " \t "])("treats an absent or blank hostname as unset (%j)", (value) => {
     expect(parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_HOSTNAME: value }).hostname).toBeUndefined();
   });
