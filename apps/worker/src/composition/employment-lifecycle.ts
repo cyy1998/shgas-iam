@@ -1,11 +1,11 @@
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
+import { AuditLogWriteSchema, redactAuditDetails } from "@iam/contracts/audit";
 import type { DbClient, DbTransaction, db as database } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow } from "@iam/db/query-utils";
 import { auditLogs, employments } from "@iam/db/schema";
 import { createUserDocumentInvalidation } from "@iam/documents/user/worker";
-import { AuditLogWriteDtoSchema, redactAuditDetails } from "@iam/domain/audit";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import { LoggerSourceApp } from "@iam/runtime/logger";
 import { createUnitOfWork, type TransactionalDbPort } from "@iam/unit-of-work";
@@ -120,7 +120,7 @@ async function setTransactionBudget(db: DbTransaction) {
 }
 
 async function recordAudit(db: DbTransaction, input: EmploymentSweepAuditEvent) {
-  const event = AuditLogWriteDtoSchema.parse({
+  const event = AuditLogWriteSchema.parse({
     ...input,
     outcome: "success",
     actorType: "system",

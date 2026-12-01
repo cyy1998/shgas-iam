@@ -6,7 +6,7 @@ import type { PermittedClientSubjectProjectionService } from "@iam/client-subjec
 import { parseSubjectClaimSelection } from "@iam/client-subject-projection";
 import type { SubjectClaimName } from "@iam/contracts";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts";
-import type { AuditRequestContext } from "@iam/domain/audit";
+import type { AuditRequestContext } from "@iam/contracts/audit";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import { pickObservabilityContext } from "@iam/runtime/observability";
 import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@iam/session-kernel";

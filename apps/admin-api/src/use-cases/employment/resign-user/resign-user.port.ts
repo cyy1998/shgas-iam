@@ -4,7 +4,7 @@ import type {
 } from "@iam/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import type { UserStatus } from "@iam/contracts";
-import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/domain/audit";
+import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/contracts/audit";
 import type { Employment } from "@iam/domain/employment";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import type { SubjectAccessLifecycleRunInput } from "@iam/subject-access/lifecycle";
