@@ -1,4 +1,5 @@
 import { ClientSsoConfigSchema, OrganizationType, UserType } from "@iam/contracts";
+import { httpUrlString } from "@iam/runtime/env-schema";
 import { z } from "zod";
 
 const nonempty = z.string().trim().min(1);
@@ -24,7 +25,7 @@ export const InitializationInputSchema = z
           .object({
             clientCode: z.enum(clientCodes),
             clientName: nonempty.max(128),
-            url: z.url().max(128),
+            url: httpUrlString().max(128),
             ssoConfig: ClientSsoConfigSchema,
           })
           .strict(),

@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { parseGatewayEnv } from "../env";
 
-test("startup validates its own targets and budgets without disclosing invalid values", () => {
-  const source = {
-    IAM_GATEWAY_DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/test",
-    IAM_GATEWAY_APISIX_ADMIN_URL: "http://127.0.0.1:9180/apisix/admin",
-    IAM_GATEWAY_APISIX_ADMIN_KEY: "test-admin-key",
-  };
+const source = {
+  IAM_GATEWAY_DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/test",
+  IAM_GATEWAY_APISIX_ADMIN_URL: "http://127.0.0.1:9180/apisix/admin",
+  IAM_GATEWAY_APISIX_ADMIN_KEY: "test-admin-key",
+};
+
+test("startup uses the default listener and request budgets", () => {
   expect(parseGatewayEnv(source)).toMatchObject({
     port: 30004,
     hostname: "0.0.0.0",
@@ -15,17 +16,114 @@ test("startup validates its own targets and budgets without disclosing invalid v
     apisixRequestTimeoutMs: 10000,
     shutdownTimeoutMs: 70000,
   });
-  let failure: unknown;
-  try {
+});
+
+test("blank numeric settings use the default listener port and request budgets", () => {
+  expect(
     parseGatewayEnv({
       ...source,
-      IAM_GATEWAY_APISIX_ADMIN_URL: "http://test:do-not-disclose@localhost",
-      IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "1",
-    });
+      IAM_GATEWAY_PORT: "",
+      IAM_GATEWAY_MAX_REQUEST_BYTES: "",
+      IAM_GATEWAY_OPERATION_TIMEOUT_MS: "",
+      IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: "",
+      IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "",
+    }),
+  ).toMatchObject({
+    port: 30004,
+    maxRequestBytes: 1_048_576,
+    operationTimeoutMs: 60_000,
+    apisixRequestTimeoutMs: 10_000,
+    shutdownTimeoutMs: 70_000,
+  });
+});
+
+test.each([
+  ["IAM_GATEWAY_PORT", "3e4"],
+  ["IAM_GATEWAY_PORT", "65536"],
+  ["IAM_GATEWAY_MAX_REQUEST_BYTES", "4096.0"],
+  ["IAM_GATEWAY_MAX_REQUEST_BYTES", "16777217"],
+  ["IAM_GATEWAY_OPERATION_TIMEOUT_MS", "500ms"],
+  ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "0x10"],
+  ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "240001"],
+  ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "7e4"],
+  ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "300001"],
+])("startup rejects invalid numeric setting %s=%s", (key, value) => {
+  expect(() => parseGatewayEnv({ ...source, [key]: value })).toThrow(key);
+});
+
+test("the operation budget cannot exceed 240 seconds with an otherwise valid shutdown budget", () => {
+  const budgets = { ...source, IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "240002" };
+  expect(parseGatewayEnv({ ...budgets, IAM_GATEWAY_OPERATION_TIMEOUT_MS: "240000" }).operationTimeoutMs).toBe(240_000);
+  expect(() => parseGatewayEnv({ ...budgets, IAM_GATEWAY_OPERATION_TIMEOUT_MS: "240001" })).toThrow(
+    /^Invalid Gateway startup configuration: IAM_GATEWAY_OPERATION_TIMEOUT_MS /u,
+  );
+});
+
+test("the APISIX request budget can equal the operation budget, and shutdown requires more time", () => {
+  const budgets = {
+    ...source,
+    IAM_GATEWAY_OPERATION_TIMEOUT_MS: "10000",
+    IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: "10000",
+    IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "10001",
+  };
+  expect(parseGatewayEnv(budgets)).toMatchObject({
+    operationTimeoutMs: 10_000,
+    apisixRequestTimeoutMs: 10_000,
+    shutdownTimeoutMs: 10_001,
+  });
+  expect(() => parseGatewayEnv({ ...budgets, IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: "10001" })).toThrow(
+    "IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS",
+  );
+  expect(() => parseGatewayEnv({ ...budgets, IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "10000" })).toThrow(
+    "IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS must exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS",
+  );
+});
+
+test.each([
+  "http://127.0.0.1:9180/apisix/admin",
+  "http://[::1]:9180/apisix/admin",
+  "http://localhost:9180/apisix/admin",
+  "http://apisix:9180/apisix/admin",
+])("accepts and trims a local APISIX Admin URL %s", (url) => {
+  expect(
+    parseGatewayEnv({
+      ...source,
+      IAM_GATEWAY_APISIX_ADMIN_URL: `  ${url}  `,
+      IAM_GATEWAY_APISIX_ADMIN_KEY: "  test-admin-key  ",
+      IAM_GATEWAY_HOSTNAME: "  ",
+    }),
+  ).toMatchObject({ apisixAdminUrl: url, apisixAdminKey: "test-admin-key", hostname: "0.0.0.0" });
+});
+
+test.each([
+  "http:///private-path",
+  "http://private-user:private-password@apisix:9180/apisix/admin",
+  "http://@apisix:9180/apisix/admin",
+  "http://apisix:9180/apisix/admin?key=private-query",
+  "http://apisix:9180/apisix/admin#private-fragment",
+  "http://apisix:9180/apisix/admin?",
+  "http://apisix:9180/apisix/admin#",
+])("rejects malformed or restricted APISIX Admin URL %s without disclosing it", (url) => {
+  let failure: unknown;
+  try {
+    parseGatewayEnv({ ...source, IAM_GATEWAY_APISIX_ADMIN_URL: url });
   } catch (error) {
     failure = error;
   }
   expect(failure).toBeInstanceOf(Error);
-  expect(String(failure)).not.toContain("do-not-disclose");
-  expect(String(failure)).toContain("IAM_GATEWAY_");
+  expect(String(failure)).toContain("IAM_GATEWAY_APISIX_ADMIN_URL");
+  expect(String(failure)).not.toContain(url);
+  expect(String(failure)).not.toContain("private-");
+});
+
+test("startup reports an invalid PostgreSQL URL and blank Admin Key by field name", () => {
+  expect(() =>
+    parseGatewayEnv({
+      ...source,
+      IAM_GATEWAY_DATABASE_URL: "mysql://gateway:private-gateway-password@postgres/iam",
+      IAM_GATEWAY_APISIX_ADMIN_KEY: "  ",
+    }),
+  ).toThrow(
+    /^Invalid Gateway startup configuration: IAM_GATEWAY_DATABASE_URL must be a PostgreSQL URL, IAM_GATEWAY_APISIX_ADMIN_KEY must not be blank$/u,
+  );
 });

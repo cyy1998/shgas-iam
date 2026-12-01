@@ -1,46 +1,51 @@
+import {
+  hostnameString,
+  httpUrlString,
+  intString,
+  nonEmptyString,
+  parseEnvSchema,
+  portString,
+  postgresUrlString,
+} from "@iam/runtime/env-schema";
 import { z } from "zod";
 
-const RawEnvSchema = z.object({
-  IAM_GATEWAY_DATABASE_URL: z
-    .string()
-    .url()
-    .refine((value) => validStartupUrl(value, ["postgres:", "postgresql:"])),
-  IAM_GATEWAY_APISIX_ADMIN_URL: z
-    .string()
-    .url()
-    .refine((value) => {
-      if (!validStartupUrl(value, ["http:", "https:"])) return false;
-      const url = new URL(value);
-      return !url.username && !url.password && !url.search && !url.hash;
-    }),
-  IAM_GATEWAY_APISIX_ADMIN_KEY: z.string().min(1),
-  IAM_GATEWAY_HOSTNAME: z
-    .string()
-    .min(1)
-    .regex(/^[^\s/]+$/)
-    .default("0.0.0.0"),
-  IAM_GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(30004),
-  IAM_GATEWAY_MAX_REQUEST_BYTES: z.coerce.number().int().min(1).max(16_777_216).default(1_048_576),
-  IAM_GATEWAY_OPERATION_TIMEOUT_MS: z.coerce.number().int().min(1).max(240_000).default(60_000),
-  IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1).max(240_000).default(10_000),
-  IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1).max(300_000).default(70_000),
-});
+const apisixAdminUrlRule = "must not include credentials, a query or a fragment";
+const apisixRequestTimeoutRule = "must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
+const shutdownTimeoutRule = "must exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
+
+const RawEnvSchema = z
+  .object({
+    IAM_GATEWAY_DATABASE_URL: postgresUrlString(),
+    IAM_GATEWAY_APISIX_ADMIN_URL: httpUrlString().refine((value) => {
+      const authority = value.split("/", 3)[2];
+      return !authority?.includes("@") && !/[?#]/u.test(value);
+    }, apisixAdminUrlRule),
+    IAM_GATEWAY_APISIX_ADMIN_KEY: nonEmptyString(),
+    IAM_GATEWAY_HOSTNAME: hostnameString("0.0.0.0"),
+    IAM_GATEWAY_PORT: portString(30004),
+    IAM_GATEWAY_MAX_REQUEST_BYTES: intString({ default: 1_048_576, min: 1, max: 16_777_216 }),
+    IAM_GATEWAY_OPERATION_TIMEOUT_MS: intString({ default: 60_000, min: 1, max: 240_000 }),
+    IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: intString({ default: 10_000, min: 1, max: 240_000 }),
+    IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: intString({ default: 70_000, min: 1, max: 300_000 }),
+  })
+  .superRefine((raw, ctx) => {
+    if (raw.IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS > raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS"],
+        message: apisixRequestTimeoutRule,
+      });
+    }
+    if (raw.IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS <= raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS) {
+      ctx.addIssue({ code: "custom", path: ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS"], message: shutdownTimeoutRule });
+    }
+  });
 
 export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
-  const result = RawEnvSchema.safeParse(source);
-  if (!result.success) {
-    const fields = [...new Set(result.error.issues.map((issue) => String(issue.path[0])))];
-    throw new Error(`Invalid Gateway startup configuration: ${fields.join(", ")}`);
-  }
-  const raw = result.data;
-  if (
-    raw.IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS > raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS ||
-    raw.IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS <= raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS
-  ) {
-    throw new Error(
-      "IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS; IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS must exceed it",
-    );
-  }
+  const raw = parseEnvSchema(RawEnvSchema, source, {
+    label: "Gateway startup",
+    ruleDescriptions: [apisixAdminUrlRule, apisixRequestTimeoutRule, shutdownTimeoutRule],
+  });
   return {
     databaseUrl: raw.IAM_GATEWAY_DATABASE_URL,
     apisixAdminUrl: raw.IAM_GATEWAY_APISIX_ADMIN_URL,
@@ -55,11 +60,3 @@ export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
 }
 
 export type GatewayEnv = ReturnType<typeof parseGatewayEnv>;
-
-function validStartupUrl(value: string, protocols: string[]) {
-  try {
-    return protocols.includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-}

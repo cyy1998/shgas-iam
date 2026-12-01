@@ -6,6 +6,7 @@ import {
   parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseOrganizationDocumentVerifyCommandEnv,
+  parseUserDocumentCommandEnv,
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "../env";
 
@@ -48,6 +49,50 @@ test("PostgreSQL gate configuration ignores unrelated Redis and repair-only valu
   });
 });
 
+test("blank numeric settings use the two document commands' defaults", () => {
+  const source = {
+    IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam",
+    IAM_OPS_REDIS_URL: "redis://localhost:6379/0",
+    IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: "",
+    IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: "",
+    IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: "",
+    IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: "iam",
+    IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: "",
+    IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: "",
+  };
+
+  expect(parseUserDocumentCommandEnv(source).userDocument).toEqual({
+    rebuildBatchSize: 100,
+    backfillBatchSize: 500,
+    repairStaleSeconds: 300,
+  });
+  expect(parseOrganizationDocumentBackfillCommandEnv(source).organizationDocument).toEqual({
+    backfillBatchSize: 500,
+    repairStaleSeconds: 300,
+  });
+});
+
+test.each([
+  [parseUserDocumentCommandEnv, "IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE", "1e2"],
+  [parseUserDocumentCommandEnv, "IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE", "500.0"],
+  [parseUserDocumentCommandEnv, "IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS", "86401"],
+  [parseOrganizationDocumentBackfillCommandEnv, "IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE", "0x10"],
+  [parseOrganizationDocumentBackfillCommandEnv, "IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS", "86401"],
+] as const)("document maintenance rejects an invalid numeric setting", (parseCommandEnv, key, value) => {
+  const output: string[] = [];
+  expect(() =>
+    parseCommandEnv(
+      {
+        IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam",
+        IAM_OPS_REDIS_URL: "redis://localhost:6379/0",
+        [key]: value,
+      },
+      { write: (line) => output.push(line) },
+    ),
+  ).toThrow(/^Invalid Ops configuration$/u);
+  expect(output).toEqual([`Invalid Ops configuration: ${key}\n`]);
+});
+
 test("PostgreSQL command configuration honors logging overrides without requiring Redis", () => {
   const source = {
     IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam",
@@ -71,11 +116,19 @@ test("PostgreSQL command configuration honors logging overrides without requirin
   }
 });
 
-test("organization maintenance refuses a namespace unavailable to its formal source producers", () => {
-  expect(() =>
-    parseOrganizationDocumentBackfillCommandEnv({ IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: "unconsumed" }),
-  ).toThrow("Organization Search queue prefix is fixed to iam");
-});
+test.each(["unconsumed-private-prefix", ""])(
+  "organization maintenance redacts a non-default queue prefix on stderr",
+  (prefix) => {
+    const output: string[] = [];
+    expect(() =>
+      parseOrganizationDocumentBackfillCommandEnv(
+        { IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix },
+        { write: (line) => output.push(line) },
+      ),
+    ).toThrow(/^Invalid Ops configuration$/u);
+    expect(output).toEqual(["Invalid Ops configuration: IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX\n"]);
+  },
+);
 
 test("Redis maintenance requires its own URL and preserves encoded authentication", () => {
   expect(
@@ -107,6 +160,20 @@ test("maintenance URLs are validated without rendering supplied credentials", ()
   expect(output.join("")).toContain("IAM_OPS_REDIS_URL");
   expect(output.join("")).not.toContain("private-");
   expect(output.join("")).not.toContain(secretUrl);
+});
+
+test("PostgreSQL command errors name each invalid setting on stderr and throw a fixed error", () => {
+  const output: string[] = [];
+  expect(() =>
+    parseEmploymentCommandEnv(
+      {
+        IAM_OPS_DATABASE_URL: "postgresql://ops:private-password@post\tgres/iam",
+        IAM_OPS_LOG_LEVEL: "private-invalid-level",
+      },
+      { write: (line) => output.push(line) },
+    ),
+  ).toThrow(/^Invalid Ops configuration$/u);
+  expect(output).toEqual(["Invalid Ops configuration: IAM_OPS_DATABASE_URL, IAM_OPS_LOG_LEVEL\n"]);
 });
 
 test("Redis test resources remain separate from the normalized runtime database", () => {

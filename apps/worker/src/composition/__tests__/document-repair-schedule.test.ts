@@ -11,8 +11,10 @@ function environment(organizationEnabled: boolean) {
     NODE_ENV: "test",
     IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
     IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: String(intervalMs),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: String(intervalMs),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: String(organizationEnabled),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: String(intervalMs),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: String(intervalMs),
   });
 }
 

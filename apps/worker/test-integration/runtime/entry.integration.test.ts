@@ -4,11 +4,14 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
   createProcessSmokeEnvironment,
+  runCommand,
   spawnOwnedProcessTree,
+  withOwnedTemporaryDirectory,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
 
 const getDatabase = useDrizzlePostgresTestHarness({ client: { max: 4 } });
+const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 test("Worker starts its consumer, reports readiness and shuts down", async () => {
   const result = await withReadyProcess({
@@ -18,7 +21,7 @@ test("Worker starts its consumer, reports readiness and shuts down", async () =>
       return spawnOwnedProcessTree({
         executable: process.execPath,
         args: ["--no-env-file", "run", "src/index.ts"],
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        cwd: packageRoot,
         env: createProcessSmokeEnvironment({
           source: process.env,
           temporaryDirectory: context.temporaryDirectory,
@@ -50,4 +53,29 @@ test("Worker starts its consumer, reports readiness and shuts down", async () =>
     modulesStarted: true,
     dependencies: { db: "ok", redis: "ok" },
   });
+}, 30_000);
+
+test("the private Worker repair entry reports the invalid configuration field without logging input", async () => {
+  const privateMarker = "SyntheticPrivateRepairMarker";
+  const { output } = await withOwnedTemporaryDirectory({
+    prefix: "iam-worker-repair-entry-",
+    run: (temporaryDirectory) =>
+      runCommand({
+        label: "Worker repair entry with invalid configuration",
+        expectedExitCode: 1,
+        start: () =>
+          spawnOwnedProcessTree({
+            executable: process.execPath,
+            args: ["--no-env-file", "run", "src/index.ts", "--internal-document-repair"],
+            cwd: packageRoot,
+            env: createProcessSmokeEnvironment({
+              source: process.env,
+              temporaryDirectory,
+              overrides: { IAM_WORKER_DOCUMENT_REPAIR_INPUT: `{"password":${privateMarker}}` },
+            }),
+          }),
+      }),
+  });
+  expect(output).toContain("IAM_WORKER_DOCUMENT_REPAIR_INPUT must be valid JSON");
+  expect(output).not.toContain(privateMarker);
 }, 30_000);

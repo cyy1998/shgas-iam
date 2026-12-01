@@ -14,14 +14,17 @@ const getDatabase = useDrizzlePostgresTestHarness();
 const entryOptions = {
   label: "Auth API production entry",
   temporaryDirectoryPrefix: "iam-auth-api-entry-",
-  hostname: "localhost",
+  hostname: "127.0.0.1",
 };
 
 const redisUrl = requireDedicatedRedisTestUrl();
 
-test(
-  "starts with authentication settings alone, checks dependencies and stops on SIGTERM",
-  async () => {
+test.each([
+  { name: "binds to the configured hostname, checks dependencies and stops on SIGTERM", explicitHostname: false },
+  { name: "binds to the explicit hostname ahead of the configured hostname", explicitHostname: true },
+])(
+  "$name",
+  async ({ explicitHostname }) => {
     let capture: ReturnType<typeof captureProcessOutput> | undefined;
     const result = await withReadyProcess({
       ...entryOptions,
@@ -29,7 +32,13 @@ test(
         const origin = `http://${context.hostname}:${context.port}`;
         const child = spawnOwnedProcessTree({
           executable: process.execPath,
-          args: ["--no-env-file", "src/index.ts"],
+          args: explicitHostname
+            ? [
+                "--no-env-file",
+                "--eval",
+                'import { startAuthApi } from "./src/server"; await startAuthApi({ hostname: "127.0.0.1" });',
+              ]
+            : ["--no-env-file", "src/index.ts"],
           cwd: fileURLToPath(new URL("../../", import.meta.url)),
           env: createProcessSmokeEnvironment({
             source: process.env,
@@ -37,6 +46,7 @@ test(
             overrides: {
               NODE_ENV: "production",
               IAM_AUTH_API_PORT: String(context.port),
+              IAM_AUTH_API_HOSTNAME: explicitHostname ? "127.0.0.2" : context.hostname,
               IAM_AUTH_API_DATABASE_URL: getDatabase().databaseUrl,
               IAM_AUTH_API_REDIS_URL: redisUrl,
               IAM_AUTH_API_SSO_INTERNAL_ORIGIN: origin,
@@ -55,22 +65,36 @@ test(
         capture = captureProcessOutput(child, 32 * 1024);
         return child;
       },
-      childReadinessEvidence: (context) => `server: http://${context.hostname}:${context.port}`,
+      childReadinessEvidence: ({ hostname, port }) => `server: http://${hostname}:${port}/`,
       async probe(context, signal) {
         const origin = `http://${context.hostname}:${context.port}`;
         const ready = await fetch(`${origin}/ready`, { signal, headers: { Connection: "close" } });
         const readiness = { status: ready.status, body: await ready.json() };
         if (readiness.status !== 200) return undefined;
         const health = await fetch(`${origin}/health`, { signal, headers: { Connection: "close" } });
-        return { readiness, health: { status: health.status, body: await health.json() } };
+        const healthResult = { status: health.status, body: await health.json() };
+
+        let otherAddressError: unknown;
+        try {
+          const response = await fetch(`http://127.0.0.2:${context.port}/health`, {
+            signal,
+            headers: { Connection: "close" },
+          });
+          await response.body?.cancel();
+        } catch (error) {
+          otherAddressError = error;
+        }
+        return { readiness, health: healthResult, otherAddressError };
       },
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       readiness: { status: 200, body: { status: "ok" } },
       health: { status: 200, body: { status: "ok" } },
+      otherAddressError: { code: "ECONNREFUSED" },
     });
     const logs = capture?.() ?? "";
     expect(logs).toContain('"sourceApp":"auth-api"');
+    expect(logs).toContain('"event":"auth.api.started"');
     expect(logs).toContain('"event":"auth.api.stopped"');
   },
   PROCESS_SMOKE_TEST_TIMEOUT_MS,

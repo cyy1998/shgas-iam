@@ -18,6 +18,7 @@ function environment(enabled = true) {
     NODE_ENV: "test",
     IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: String(enabled),
     IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: String(intervalMs),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: String(intervalMs),
   });
 }
 

@@ -13,6 +13,6 @@ test("Worker refuses a non-default organization namespace before starting its ru
   } catch (error) {
     failure = error;
   }
-  expect(String(failure)).toContain("Organization Search queue prefix is fixed to iam");
-  expect(String(failure)).not.toContain("private-namespace-secret");
+  expect(String(failure)).toContain("Invalid Worker configuration: IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX");
+  expect(String(failure)).not.toMatch(/private-namespace-secret|unsupported-private-prefix/u);
 });

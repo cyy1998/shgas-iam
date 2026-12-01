@@ -220,6 +220,9 @@ test.each(["backfill", "repair"])(
       expectedExitCode: 1,
     });
     expect(result.output).toContain(`Organization document ${operation} failed;`);
-    expect(result.output).not.toMatch(/private-command-secret|command shutting down|worker started/u);
+    expect(result.output).toContain("Invalid Ops configuration: IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX");
+    expect(result.output).not.toMatch(
+      /private-command-secret|unsupported-private-prefix|command shutting down|worker started/u,
+    );
   },
 );

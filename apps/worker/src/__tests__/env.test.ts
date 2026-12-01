@@ -1,11 +1,6 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
-
-type ParseWorkerEnv = typeof import("../env").parseWorkerEnv;
-type ParseDocumentRepairInvocation = typeof import("../env").parseDocumentRepairInvocation;
-
-let parseWorkerEnv: ParseWorkerEnv;
-let parseDocumentRepairInvocation: ParseDocumentRepairInvocation;
+import { parseDocumentRepairInvocation, parseWorkerEnv } from "../env";
 
 function validEnv(): NodeJS.ProcessEnv {
   return {
@@ -15,9 +10,15 @@ function validEnv(): NodeJS.ProcessEnv {
 }
 
 describe("worker environment", () => {
-  beforeAll(async () => {
-    Object.assign(process.env, validEnv());
-    ({ parseWorkerEnv, parseDocumentRepairInvocation } = await import("../env"));
+  let originalDatabaseUrl: string | undefined;
+
+  beforeEach(() => {
+    originalDatabaseUrl = process.env.DATABASE_URL;
+  });
+
+  afterEach(() => {
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
   test("parses a database URL without changing the process environment", () => {
@@ -28,19 +29,32 @@ describe("worker environment", () => {
     expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 
-  test("runtime rejects a queue namespace unavailable to formal source producers", () => {
-    const previousDatabaseUrl = process.env.DATABASE_URL;
-    for (const parse of [parseWorkerEnv]) {
+  test.each(["IAM_WORKER_HEALTH_PATH", "IAM_WORKER_BULL_BOARD_PATH"])("requires %s to be a pathname", (key) => {
+    for (const suffix of ["?", "?private-query", "#", "#private-fragment"]) {
+      expect(() => parseWorkerEnv({ ...validEnv(), [key]: `/status${suffix}` })).toThrow(
+        new Error(`Invalid Worker configuration: ${key} must not include a query or a fragment`),
+      );
+    }
+  });
+
+  test.each(["isolated-but-unconsumed", ""])(
+    "startup redacts a non-default Organization Document queue prefix",
+    (prefix) => {
+      const previousDatabaseUrl = process.env.DATABASE_URL;
       expect(() =>
-        parse({
+        parseWorkerEnv({
           ...validEnv(),
           IAM_WORKER_DATABASE_URL: "postgresql://iam:password@different-host/iam",
-          IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: "isolated-but-unconsumed",
+          IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix,
         }),
-      ).toThrow("Organization Search queue prefix is fixed to iam");
-    }
-    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
-  });
+      ).toThrow(
+        new Error(
+          "Invalid Worker configuration: IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX must be an allowed value",
+        ),
+      );
+      expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+    },
+  );
 
   test("exports grouped runtime config from IAM_WORKER raw env", () => {
     const env = parseWorkerEnv({
@@ -54,6 +68,7 @@ describe("worker environment", () => {
       IAM_WORKER_USER_DOCUMENT_CONCURRENCY: "4",
       IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE: "25",
       IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: "600",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: "iam",
     });
 
     expect(env.databaseUrl).toBe("postgresql://iam:password@localhost/iam");
@@ -81,6 +96,81 @@ describe("worker environment", () => {
     ).toThrow("IAM_WORKER_REDIS_URL");
   });
 
+  test("blank numeric settings use the Worker defaults", () => {
+    const env = parseWorkerEnv({
+      ...validEnv(),
+      IAM_WORKER_HTTP_PORT: "",
+      IAM_WORKER_USER_DOCUMENT_CONCURRENCY: "",
+      IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE: "",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: "",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_CONCURRENCY: "",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: "",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: "",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: "",
+      IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: "",
+    });
+
+    expect(env.http.port).toBe(30003);
+    expect(env.userDocument).toEqual({
+      concurrency: 2,
+      rebuildBatchSize: 100,
+      repairStaleSeconds: 300,
+      repair: { enabled: false, intervalMs: 60_000, limit: 500, deadlineMs: 30_000 },
+    });
+    expect(env.organizationDocument).toEqual({
+      concurrency: 2,
+      repairStaleSeconds: 300,
+      repair: { enabled: false, intervalMs: 60_000, limit: 500, deadlineMs: 30_000 },
+    });
+  });
+
+  test.each([
+    ["IAM_WORKER_DATABASE_URL", "mysql://worker:private-db-password@postgres/iam"],
+    ["IAM_WORKER_HEALTH_PATH", "//private-health-host/path"],
+    ["IAM_WORKER_BULL_BOARD_PATH", "https://private-dashboard-host/path"],
+    ["IAM_WORKER_ENABLED_MODULES", ", ,"],
+    ["IAM_WORKER_ENABLED_MODULES", "user-document, private-unknown-module"],
+    ["IAM_WORKER_BULL_BOARD_QUEUES", "private-unknown-queue"],
+    ["IAM_WORKER_LOG_LEVEL", "private-invalid-level"],
+    ["IAM_WORKER_LOG_FORMAT", "private-invalid-format"],
+    ["IAM_WORKER_HTTP_HOSTNAME", "private-host/path"],
+    ["NODE_ENV", "private-invalid-env"],
+  ])("rejects invalid %s with a redacted startup diagnostic", (key, value) => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    let failure: unknown;
+    try {
+      parseWorkerEnv({ ...validEnv(), [key]: value });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toContain(`Invalid Worker configuration: ${key}`);
+    expect(String(failure)).not.toContain(value);
+    expect(String(failure)).not.toContain("private-");
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
+  test("normalizes safe routes and trims the validated database URL without changing DATABASE_URL", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = "postgresql:///iam?host=/var/run/postgresql";
+    const env = parseWorkerEnv({
+      ...validEnv(),
+      IAM_WORKER_DATABASE_URL: `  ${databaseUrl}  `,
+      IAM_WORKER_HTTP_HOSTNAME: "  ",
+      IAM_WORKER_HEALTH_PATH: " /status/// ",
+      IAM_WORKER_BULL_BOARD_PATH: " /queues/ ",
+    });
+
+    expect(env.http.hostname).toBeUndefined();
+    expect(env.http.healthPath).toBe("/status");
+    expect(env.dashboard.path).toBe("/queues");
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
   test("preserves decoded Redis URL credentials in the isolated repair input", () => {
     const env = parseWorkerEnv({
       ...validEnv(),
@@ -105,15 +195,61 @@ describe("worker environment", () => {
     expect(invocation.env.redis).toEqual(env.redis);
   });
 
+  test.each([
+    ["databaseUrl", "mysql://worker:private-repair-password@postgres/iam", "must be a PostgreSQL URL"],
+    ["log", { level: "private-invalid-repair-level", format: "json" }, "must be an allowed value"],
+  ] as const)("rejects invalid isolated repair %s with a redacted diagnostic", (key, value, rule) => {
+    const env = parseWorkerEnv(validEnv());
+    expect(() =>
+      parseDocumentRepairInvocation({
+        IAM_WORKER_DOCUMENT_REPAIR_INPUT: JSON.stringify({
+          document: "user",
+          postgresInvocationId: "7e4fd09a-8ddb-488f-88e5-e0c24cbdf761",
+          limit: 100,
+          deadlineMs: 10_000,
+          env: { ...env, [key]: value },
+        }),
+      }),
+    ).toThrow(new Error(`Invalid Worker repair configuration: IAM_WORKER_DOCUMENT_REPAIR_INPUT ${rule}`));
+  });
+
+  test("reports malformed repair JSON without quoting it", () => {
+    expect(() =>
+      parseDocumentRepairInvocation({
+        IAM_WORKER_DOCUMENT_REPAIR_INPUT: '{"password":"private-repair-password",invalid}',
+      }),
+    ).toThrow(/^Invalid Worker repair configuration: IAM_WORKER_DOCUMENT_REPAIR_INPUT must be valid JSON$/u);
+  });
+
+  test.each(["userDocument", "organizationDocument"] as const)(
+    "rejects an isolated repair invocation with excessive %s staleness",
+    (document) => {
+      const env = parseWorkerEnv(validEnv());
+      expect(() =>
+        parseDocumentRepairInvocation({
+          IAM_WORKER_DOCUMENT_REPAIR_INPUT: JSON.stringify({
+            document: document === "userDocument" ? "user" : "organization",
+            postgresInvocationId: "7e4fd09a-8ddb-488f-88e5-e0c24cbdf761",
+            limit: 100,
+            deadlineMs: 10_000,
+            env: { ...env, [document]: { ...env[document], repairStaleSeconds: 86_401 } },
+          }),
+        }),
+      ).toThrow(
+        new Error("Invalid Worker repair configuration: IAM_WORKER_DOCUMENT_REPAIR_INPUT must meet the maximum limit"),
+      );
+    },
+  );
+
   test("parses an enabled User Document repair schedule", () => {
     const env = parseWorkerEnv({
       ...validEnv(),
       IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
       IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "15000",
       IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "100",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "10000",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "15000",
     });
-    expect(env.userDocument.repair).toEqual({ enabled: true, intervalMs: 15_000, limit: 100, deadlineMs: 10_000 });
+    expect(env.userDocument.repair).toEqual({ enabled: true, intervalMs: 15_000, limit: 100, deadlineMs: 15_000 });
     expect(env.organizationDocument.repair.enabled).toBe(false);
   });
 
@@ -135,6 +271,30 @@ describe("worker environment", () => {
     expect(env.organizationDocument.repairStaleSeconds).toBe(600);
     expect(env.userDocument.repair).toEqual({ enabled: false, intervalMs: 60_000, limit: 500, deadlineMs: 30_000 });
     expect(env.userDocument.repairStaleSeconds).toBe(300);
+  });
+
+  test.each(["USER_DOCUMENT", "ORGANIZATION_DOCUMENT"])(
+    "rejects a %s repair deadline beyond its own interval",
+    (document) => {
+      const intervalKey = `IAM_WORKER_${document}_REPAIR_INTERVAL_MS`;
+      const deadlineKey = `IAM_WORKER_${document}_REPAIR_DEADLINE_MS`;
+      expect(() => parseWorkerEnv({ ...validEnv(), [intervalKey]: "12345", [deadlineKey]: "12346" })).toThrow(
+        new Error(
+          `Invalid Worker configuration: ${deadlineKey} must not exceed the repair interval (REPAIR_INTERVAL_MS)`,
+        ),
+      );
+    },
+  );
+
+  test.each([
+    ["IAM_WORKER_HTTP_PORT", "3e4"],
+    ["IAM_WORKER_USER_DOCUMENT_CONCURRENCY", "0x4"],
+    ["IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE", "25.0"],
+    ["IAM_WORKER_ORGANIZATION_DOCUMENT_CONCURRENCY", "8workers"],
+  ])("rejects non-decimal integer text for %s", (key, value) => {
+    expect(() => parseWorkerEnv({ ...validEnv(), [key]: value })).toThrow(
+      new Error(`Invalid Worker configuration: ${key} must be a decimal integer within the safe integer range`),
+    );
   });
 
   test.each([
@@ -169,7 +329,7 @@ describe("worker environment", () => {
         NODE_ENV: "production",
         IAM_WORKER_BULL_BOARD_ENABLED: "true",
       }),
-    ).toThrow("IAM_WORKER_BULL_BOARD_USERNAME and IAM_WORKER_BULL_BOARD_PASSWORD are required in production");
+    ).toThrow(/IAM_WORKER_BULL_BOARD_USERNAME is required.*IAM_WORKER_BULL_BOARD_PASSWORD is required/u);
 
     expect(
       parseWorkerEnv({

@@ -1,3 +1,4 @@
+import { EnvConfigurationError } from "@iam/runtime/env-schema";
 import { createLogger } from "@iam/runtime/logger";
 import { parseGatewayEnv } from "./env";
 import { startGatewayRuntime } from "./runtime";
@@ -27,10 +28,12 @@ try {
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   logger.info({ event: "gateway_started", port: runtime.port }, "Gateway API started");
-} catch {
+} catch (error) {
   logger.error(
     { event: "gateway_startup_failed" },
-    "Gateway startup failed; check startup configuration and listener availability",
+    error instanceof EnvConfigurationError
+      ? error.message
+      : "Gateway startup failed; check startup configuration and listener availability",
   );
   process.exit(1);
 }

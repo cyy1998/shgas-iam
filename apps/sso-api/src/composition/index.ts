@@ -13,7 +13,7 @@ import {
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
 } from "@iam/documents/user/subject-facts";
-import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@iam/oidc";
+import { createOidcClientAuthRateLimiter, createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@iam/oidc";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
 import { createSessionKernel } from "@iam/session-kernel";
@@ -32,6 +32,17 @@ import { createCustomSsoComposition } from "./custom-sso";
 import { createOidcComposition } from "./oidc";
 import { createProtocolOperations } from "./sessions";
 
+function createSsoApiSigning(config: Env["oidc"]) {
+  try {
+    return createOidcSigningKeys(config);
+  } catch (error) {
+    if (!(error instanceof OidcSigningKeyConfigurationError)) throw error;
+    const variable =
+      error.slot === "current" ? "IAM_SSO_API_OIDC_CURRENT_JWK_JSON" : "IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON";
+    throw new Error(`Invalid SSO API configuration: ${variable} ${error.message}`);
+  }
+}
+
 export async function createSsoApiComposition(options: { env?: Env; logger?: ReturnType<typeof createLogger> } = {}) {
   const env = options.env ?? parseSsoApiEnv(process.env);
   const logger =
@@ -42,7 +53,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
       logFormat: env.log.format,
       sourceApp: LoggerSourceApp.SsoApi,
     });
-  const signing = createOidcSigningKeys(env.oidc);
+  const signing = createSsoApiSigning(env.oidc);
   const pg = postgres(env.databaseUrl);
   const db = drizzle({ client: pg, relations });
   const redis = createOwnedRedisClient(env.redis);
