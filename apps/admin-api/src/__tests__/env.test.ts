@@ -20,6 +20,14 @@ describe("admin API environment", () => {
     else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
+  test("parses a database URL without changing the process environment", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = "postgresql://iam:password@different-host/iam";
+    const env = parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_DATABASE_URL: databaseUrl });
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
   test("accepts production configuration without lookup secrets", () => {
     const env = parseAdminApiEnv({
       ...validEnv(),
@@ -70,11 +78,12 @@ describe("admin API environment", () => {
     expect(() => parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_HOSTNAME: value })).toThrow("IAM_ADMIN_API_HOSTNAME");
   });
 
-  test("bridges the parsed PostgreSQL URL to DATABASE_URL", () => {
+  test("trims the parsed PostgreSQL URL without changing DATABASE_URL", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
     const databaseUrl = "postgresql://iam:password@postgres/iam";
     const env = parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_DATABASE_URL: `  ${databaseUrl}  ` });
     expect(env.databaseUrl).toBe(databaseUrl);
-    expect(process.env.DATABASE_URL).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 
   test("configures root and client lifetimes independently", () => {

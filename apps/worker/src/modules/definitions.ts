@@ -1,4 +1,4 @@
-import type { db as defaultDb } from "@iam/db";
+import type { Database } from "@iam/db";
 import {
   createOrganizationDocumentWorkerModule,
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
@@ -8,7 +8,7 @@ import type { SubjectAccessRepair } from "@iam/subject-access/recovery";
 import type { WorkerRuntime } from "@worker/composition/runtime";
 
 type WorkerModuleDependencies = {
-  db: typeof defaultDb;
+  db: Database;
   runtime: WorkerRuntime;
   subjectAccessRepair: SubjectAccessRepair;
 };

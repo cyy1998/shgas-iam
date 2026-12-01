@@ -27,6 +27,7 @@ import {
   runE2EComposeCommand,
   writeAtomicResourceRecord,
 } from "./compose-runtime.ts";
+import { createE2eDatabase } from "./database.ts";
 import type { E2ERedisSnapshotEntry, E2ERunContext } from "./e2e-context.ts";
 import { iamGatewayManifest, publishGateway } from "./gateway-sync.ts";
 import { waitForHttpRoute } from "./http-probes.ts";
@@ -343,15 +344,9 @@ async function seedAndCapture(
   });
   try {
     await redis.connect();
-    const previousDatabaseUrl = process.env.DATABASE_URL;
-    process.env.DATABASE_URL = options.databaseUrl;
     const references = await runWithOwnedTestResources(async ({ registerCleanup }) => {
-      registerCleanup(() => {
-        if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-        else process.env.DATABASE_URL = previousDatabaseUrl;
-      });
-      const { db, closeDb } = await import("@iam/db");
-      registerCleanup(() => closeDb({ timeoutSeconds: 5 }));
+      const { db, close } = createE2eDatabase(options.databaseUrl);
+      registerCleanup(close);
       return await seedE2EScenario({
         owner: createProductionE2EScenarioOwner({
           db,

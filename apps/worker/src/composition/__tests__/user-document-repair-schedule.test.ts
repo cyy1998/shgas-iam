@@ -12,20 +12,14 @@ function startUserDocumentRepairSchedule(options: Omit<Parameters<typeof startDo
 const intervalMs = 10;
 
 function environment(enabled = true) {
-  const previousDatabaseUrl = process.env.DATABASE_URL;
-  try {
-    return parseWorkerEnv({
-      IAM_WORKER_DATABASE_URL: "postgresql://unused:unused@localhost/unused",
-      IAM_WORKER_REDIS_URL: "redis://localhost:6379/0",
-      NODE_ENV: "test",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: String(enabled),
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: String(intervalMs),
-      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: String(intervalMs),
-    });
-  } finally {
-    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previousDatabaseUrl;
-  }
+  return parseWorkerEnv({
+    IAM_WORKER_DATABASE_URL: "postgresql://unused:unused@localhost/unused",
+    IAM_WORKER_REDIS_URL: "redis://localhost:6379/0",
+    NODE_ENV: "test",
+    IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: String(enabled),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: String(intervalMs),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: String(intervalMs),
+  });
 }
 
 function logger() {

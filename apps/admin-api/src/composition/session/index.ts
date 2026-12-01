@@ -1,4 +1,4 @@
-import db from "@iam/db";
+import type { DbClient } from "@iam/db";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
@@ -17,6 +17,7 @@ import { createAdminLifecycleRevocation } from "./session-lifecycle";
 
 export interface CreateAdminApiSessionOptions {
   runtime: AdminApiRuntimePorts;
+  db: DbClient;
 }
 
 function createAdminApiSubjectAccess(runtime: Pick<AdminApiRuntimePorts, "clock" | "random" | "redis">) {
@@ -56,7 +57,7 @@ export function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     barrier: subjectAccess,
     logger: options.runtime.logger,
     random: options.runtime.random,
-    transitionIntent: createSubjectAccessTransitionRepository(db),
+    transitionIntent: createSubjectAccessTransitionRepository(options.db),
   });
 
   return {

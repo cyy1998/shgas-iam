@@ -1,9 +1,9 @@
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { employments, organizations, positions } from "@iam/db/schema";
 import { asc, eq, sql } from "drizzle-orm";
 import type { EmploymentInventoryRow } from "./employment-verifier";
 
-export function createEmploymentRepository(db: typeof database) {
+export function createEmploymentRepository(db: Database) {
   async function readAll(): Promise<EmploymentInventoryRow[]> {
     return await db.transaction(async (tx) => {
       await tx.execute(sql`SET TRANSACTION READ ONLY`);

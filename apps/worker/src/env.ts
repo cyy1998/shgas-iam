@@ -234,24 +234,19 @@ function defaultDashboardPassword(raw: RawWorkerEnv) {
   return raw.NODE_ENV === "production" ? undefined : "iam-worker-dev";
 }
 
-function exposeDatabaseUrlForDbPackage(databaseUrl: string) {
-  process.env.DATABASE_URL = databaseUrl;
-}
-
 export function parseWorkerEnv(source: NodeJS.ProcessEnv): WorkerEnv {
-  const raw = parseEnvSchema(RawWorkerEnvSchema, source, {
-    label: "Worker",
-    ruleDescriptions: [
-      moduleSelectionRule,
-      routePathRule,
-      dashboardAuthRule,
-      dashboardCredentialsRule,
-      repairDeadlineRule,
-    ],
-  });
-  const env = toWorkerEnv(raw);
-  exposeDatabaseUrlForDbPackage(env.databaseUrl);
-  return env;
+  return toWorkerEnv(
+    parseEnvSchema(RawWorkerEnvSchema, source, {
+      label: "Worker",
+      ruleDescriptions: [
+        moduleSelectionRule,
+        routePathRule,
+        dashboardAuthRule,
+        dashboardCredentialsRule,
+        repairDeadlineRule,
+      ],
+    }),
+  );
 }
 
 export default function loadWorkerEnv(): WorkerEnv {

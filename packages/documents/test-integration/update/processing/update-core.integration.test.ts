@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import type { DbClient, db as database } from "@iam/db";
+import type { Database, DbClient } from "@iam/db";
 import {
   organizationDocumentOutboxEntries,
   organizationDocumentRebuildStates,
@@ -32,7 +32,7 @@ const source: Source = { organizationId: 1, scope: "self" };
 
 function createProcessor(
   options: {
-    db?: typeof database;
+    db?: Database;
     failWake?: boolean;
     failPublish?: boolean;
     failAfterPublish?: boolean;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DbTransaction, db as database } from "@iam/db";
+import type { Database, DbTransaction } from "@iam/db";
 import { userDocumentRebuildStates, userDocuments } from "@iam/db/schema";
 import { inArray, sql } from "drizzle-orm";
 import type { DocumentRepairOptions } from "../../update";
@@ -36,7 +36,7 @@ export interface UserDocumentPostPublicationInput<
   TDocument extends PublishedUserDocument,
   TFacts extends { subjectIdentifier: string; sourceVersion: string },
 > {
-  db: typeof database;
+  db: Database;
   projection: UserDocumentProjectionBundle<TDocument, TFacts>;
   subjectFactsPublisher: { publish(record: TFacts): Promise<{ status: "published" | "retained-newer" }> };
   subjectAccessRepair: SubjectAccessRepairPort;

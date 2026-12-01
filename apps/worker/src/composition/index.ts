@@ -1,4 +1,5 @@
-import type { DbClient, db as defaultDb } from "@iam/db";
+import type { Database, DbClient } from "@iam/db";
+import { relations } from "@iam/db/relations";
 import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
@@ -12,13 +13,14 @@ import type { WorkerEnv } from "@worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@worker/http/server";
 import { createWorkerModules } from "@worker/modules/definitions";
 import {
-  closeWorkerModules,
   resolveModuleKeys,
   selectModules,
   selectQueueRegistrations,
   startWorkerModules,
 } from "@worker/modules/registry";
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { startDocumentRepairSchedule } from "./document-repair-schedule";
 import { startEmploymentLifecycle } from "./employment-lifecycle";
 import type { WorkerLogger } from "./runtime";
@@ -28,7 +30,7 @@ import { createWorkerSubjectAccess } from "./subject-access";
 export interface CreateWorkerCompositionOptions {
   env: WorkerEnv;
   logger: WorkerLogger;
-  database: { db: typeof defaultDb; close: () => Promise<void> };
+  database?: { db: Database; close: () => Promise<void> };
   clock?: ReturnType<typeof createWorkerRuntime>["clock"];
 }
 
@@ -68,102 +70,137 @@ function createWorkerSubjectAccessRepair(db: DbClient, runtime: ReturnType<typeo
 }
 
 export async function createWorkerComposition(options: CreateWorkerCompositionOptions) {
-  const { db, close } = options.database;
-  const runtime = createWorkerRuntime({ env: options.env, logger: options.logger, clock: options.clock });
-  const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);
-  const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
-  const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
-  const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
-  const knownModules = Object.values(modules);
-  const enabledModuleKeys = resolveModuleKeys(options.env.modules.enabled, knownModules);
-  const enabledModules = selectModules(options.env.modules.enabled, knownModules);
-  const dashboardQueues = selectQueueRegistrations(options.env.dashboard.queues, knownModules);
-  await startWorkerModules(enabledModules);
+  const cleanups: Array<() => void | Promise<void>> = [];
 
-  const httpApp = createWorkerHttpApp({
-    env: options.env,
-    redis: runtime.redis,
-    healthState: {
-      enabledModules: enabledModuleKeys,
-      dashboardOnly: enabledModuleKeys.length === 0 && options.env.dashboard.enabled,
-      modulesStarted: true,
-    },
-    dashboardQueues,
-    checkHealth: async () => {
+  const scheduleCleanups: Array<() => Promise<void>> = [];
+
+  async function closeResources() {
+    const schedules = await Promise.allSettled(scheduleCleanups.map(async (cleanup) => cleanup()));
+    const failures: unknown[] = schedules.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+    const message = failures.length ? "Worker schedules failed to close" : "Worker resource shutdown failed";
+    for (const cleanup of cleanups.toReversed()) {
       try {
-        await Promise.all([runtime.redis.ping(), db.execute(sql`select 1`)]);
-        return {
-          ready: true,
-          dependencies: {
-            db: "ok" as const,
-            redis: "ok" as const,
-          },
-        };
+        await cleanup();
       } catch (error) {
-        return {
-          ready: false,
-          dependencies: {
-            db: "error" as const,
-            redis: "error" as const,
-          },
-          error: error instanceof Error ? error.message : String(error),
-        };
+        failures.push(error);
       }
-    },
-  });
-  const httpServer = options.env.http.enabled
-    ? startWorkerHttpServer(httpApp, options.env.http.port, options.env.http.hostname)
-    : undefined;
-  const repairSchedules = (["user", "organization"] as const).map((document) =>
-    startDocumentRepairSchedule({ document, env: options.env, enabledModuleKeys, logger: runtime.logger }),
-  );
-  const employmentLifecycle = enabledModuleKeys.includes(userDocumentModule.key)
-    ? startEmploymentLifecycle(db, runtime)
-    : undefined;
-
-  let closing: Promise<void> | undefined;
-  function shutdown(signal: string) {
-    closing ??= (async () => {
-      runtime.logger.info({ signal, enabledModules: enabledModuleKeys }, "worker shutting down");
-      try {
-        const results = await Promise.allSettled([
-          ...repairSchedules.map((schedule) => schedule.close()),
-          employmentLifecycle?.close(),
-        ]);
-        const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
-        if (failures.length) throw new AggregateError(failures, "Worker schedules failed to close");
-      } finally {
-        await Promise.allSettled([
-          closeWorkerModules(knownModules),
-          Promise.resolve(httpServer?.stop(true)),
-          runtime.redis.quit(),
-          close(),
-        ]);
-      }
-    })();
-    return closing;
+    }
+    if (failures.length) throw new AggregateError(failures, message);
   }
 
-  return {
-    env: options.env,
-    logger: runtime.logger,
-    runtime,
-    knownModules,
-    enabledModules,
-    dashboardQueues,
-    httpApp,
-    httpServer,
-    userDocument: userDocumentModule,
-    organizationDocument: organizationDocumentModule,
-    subjectAccess: {
-      barrier: subjectAccess.barrier,
-      repair: subjectAccess.repair,
-      repairBacklog: subjectAccess.repairBacklog,
-      transitionReaper: subjectAccess.transitionReaper,
-      transitionRecovery: subjectAccess.transitionRecovery,
-    },
-    shutdown,
-  };
+  try {
+    let db: Database;
+    if (options.database) {
+      db = options.database.db;
+    } else {
+      const pg = postgres(options.env.databaseUrl, { connection: { application_name: "iam-worker" } });
+      cleanups.push(() => pg.end({ timeout: 5 }));
+      db = drizzle({ client: pg, relations });
+    }
+    const runtime = createWorkerRuntime({ env: options.env, logger: options.logger, clock: options.clock });
+    cleanups.push(() => runtime.redis.disconnect());
+    const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);
+    const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
+    const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
+    cleanups.push(() => userDocumentModule.close());
+    const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
+    cleanups.push(() => organizationDocumentModule.close());
+    const knownModules = Object.values(modules);
+    const enabledModuleKeys = resolveModuleKeys(options.env.modules.enabled, knownModules);
+    const enabledModules = selectModules(options.env.modules.enabled, knownModules);
+    const dashboardQueues = selectQueueRegistrations(options.env.dashboard.queues, knownModules);
+    await startWorkerModules(enabledModules);
+
+    const httpApp = createWorkerHttpApp({
+      env: options.env,
+      redis: runtime.redis,
+      healthState: {
+        enabledModules: enabledModuleKeys,
+        dashboardOnly: enabledModuleKeys.length === 0 && options.env.dashboard.enabled,
+        modulesStarted: true,
+      },
+      dashboardQueues,
+      checkHealth: async () => {
+        try {
+          await Promise.all([runtime.redis.ping(), db.execute(sql`select 1`)]);
+          return {
+            ready: true,
+            dependencies: {
+              db: "ok" as const,
+              redis: "ok" as const,
+            },
+          };
+        } catch (error) {
+          return {
+            ready: false,
+            dependencies: {
+              db: "error" as const,
+              redis: "error" as const,
+            },
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    });
+    const httpServer = options.env.http.enabled
+      ? startWorkerHttpServer(httpApp, options.env.http.port, options.env.http.hostname)
+      : undefined;
+    if (httpServer)
+      cleanups.push(async () => {
+        await httpServer.stop(true);
+      });
+    for (const document of ["user", "organization"] as const) {
+      const schedule = startDocumentRepairSchedule({
+        document,
+        env: options.env,
+        enabledModuleKeys,
+        logger: runtime.logger,
+      });
+      scheduleCleanups.push(() => schedule.close());
+    }
+    if (enabledModuleKeys.includes(userDocumentModule.key)) {
+      const employmentLifecycle = startEmploymentLifecycle(db, runtime);
+      scheduleCleanups.push(() => employmentLifecycle.close());
+    }
+    if (options.database) cleanups.unshift(options.database.close);
+
+    let closing: Promise<void> | undefined;
+    function shutdown(signal: string) {
+      closing ??= (async () => {
+        runtime.logger.info({ signal, enabledModules: enabledModuleKeys }, "worker shutting down");
+        await closeResources();
+      })();
+      return closing;
+    }
+
+    return {
+      env: options.env,
+      logger: runtime.logger,
+      runtime,
+      knownModules,
+      enabledModules,
+      dashboardQueues,
+      httpApp,
+      httpServer,
+      userDocument: userDocumentModule,
+      organizationDocument: organizationDocumentModule,
+      subjectAccess: {
+        barrier: subjectAccess.barrier,
+        repair: subjectAccess.repair,
+        repairBacklog: subjectAccess.repairBacklog,
+        transitionReaper: subjectAccess.transitionReaper,
+        transitionRecovery: subjectAccess.transitionRecovery,
+      },
+      shutdown,
+    };
+  } catch (error) {
+    try {
+      await closeResources();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Worker composition and cleanup failed");
+    }
+    throw error;
+  }
 }
 
 export type WorkerComposition = Awaited<ReturnType<typeof createWorkerComposition>>;

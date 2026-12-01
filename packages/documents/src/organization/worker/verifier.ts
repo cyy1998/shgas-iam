@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import {
   organizationDocumentOutboxEntries,
   organizationDocumentRebuildStates,
@@ -41,7 +41,7 @@ export interface OrganizationDocumentVerificationReport {
   failures: OrganizationDocumentVerificationFailure[];
 }
 
-export function createOrganizationDocumentVerifier(input: { db: typeof database; clock?: { nowDate: () => Date } }) {
+export function createOrganizationDocumentVerifier(input: { db: Database; clock?: { nowDate: () => Date } }) {
   return {
     async verify(options: { signal?: AbortSignal } = {}): Promise<OrganizationDocumentVerificationReport> {
       const { signal } = options;

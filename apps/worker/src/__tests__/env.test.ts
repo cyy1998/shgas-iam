@@ -21,6 +21,14 @@ describe("worker environment", () => {
     else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
+  test("parses a database URL without changing the process environment", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = "postgresql://iam:password@different-host/iam";
+    const env = parseWorkerEnv({ ...validEnv(), IAM_WORKER_DATABASE_URL: databaseUrl });
+    expect(env.databaseUrl).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
+  });
+
   test.each(["IAM_WORKER_HEALTH_PATH", "IAM_WORKER_BULL_BOARD_PATH"])("requires %s to be a pathname", (key) => {
     for (const suffix of ["?", "?private-query", "#", "#private-fragment"]) {
       expect(() => parseWorkerEnv({ ...validEnv(), [key]: `/status${suffix}` })).toThrow(
@@ -145,7 +153,8 @@ describe("worker environment", () => {
     expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 
-  test("normalizes safe routes and exposes the validated database URL to the database package", () => {
+  test("normalizes safe routes and trims the validated database URL without changing DATABASE_URL", () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
     const databaseUrl = "postgresql:///iam?host=/var/run/postgresql";
     const env = parseWorkerEnv({
       ...validEnv(),
@@ -159,7 +168,7 @@ describe("worker environment", () => {
     expect(env.http.healthPath).toBe("/status");
     expect(env.dashboard.path).toBe("/queues");
     expect(env.databaseUrl).toBe(databaseUrl);
-    expect(process.env.DATABASE_URL).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 
   test("preserves decoded Redis URL credentials in the isolated repair input", () => {

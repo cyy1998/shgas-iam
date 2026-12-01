@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { UserStatus } from "@iam/contracts";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus } from "@iam/db/schema";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import {
@@ -211,7 +211,7 @@ describe("User Document schema 1 PostgreSQL readiness", () => {
   test("passes only for complete, strict, fresh and authoritative current inventory", async () => {
     const projection = createCurrentUserDocumentProjectionBundle();
     const builder = projection.createBuilder({
-      db: harness.db as typeof database,
+      db: harness.db as Database,
       clock: { nowDate: () => OBSERVED_AT },
       batchSize: 10,
     });
@@ -237,10 +237,10 @@ describe("User Document schema 1 PostgreSQL readiness", () => {
         ${OBSERVED_AT.toISOString()}
       )
     `;
-    await projection.createRowRepository(harness.db as typeof database).upsert(candidate!);
+    await projection.createRowRepository(harness.db as Database).upsert(candidate!);
     await harness.sql`UPDATE user_document_rebuild_state SET post_publication_version=version, post_publication_status='processed', post_publication_completed_at=NOW()`;
 
-    const repository = createUserDocumentReadinessRepository(harness.db as typeof database, {
+    const repository = createUserDocumentReadinessRepository(harness.db as Database, {
       projection,
       buildBatchSize: 10,
     });
@@ -281,7 +281,7 @@ describe("User Document schema 1 PostgreSQL readiness", () => {
       failures: [{ code: "document-invalid", count: 1 }],
     });
 
-    await projection.createRowRepository(harness.db as typeof database).upsert(candidate!);
+    await projection.createRowRepository(harness.db as Database).upsert(candidate!);
     await harness.sql`
       UPDATE user_document_rebuild_state
       SET status = ${UserDocumentWorkStatus.Failed}
