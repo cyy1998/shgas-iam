@@ -1,4 +1,4 @@
-import type { CapturedSession, SessionRecord, UnifiedSessionKernel } from "@iam/session-kernel";
+import type { CapturedSession, SessionKernel, SessionRecord } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "../operation";
 import type { SubjectAccessRevocationSummary } from "../operation.port";
 import { encodeSubjectAccessContext, parseSubjectAccessContext } from "../subject-context";
@@ -8,8 +8,8 @@ interface OperationScope {
 }
 
 /** Captures every page before executing; a retry never expands an existing batch. */
-export function createUnifiedSubjectAccessSessionRevocation(
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>,
+export function createSubjectAccessSessionRevocation(
+  kernel: SessionKernel<SubjectAccessOperation>,
   operations: OperationScope,
 ) {
   async function capture(

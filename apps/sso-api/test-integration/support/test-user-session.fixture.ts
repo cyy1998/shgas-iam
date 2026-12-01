@@ -1,8 +1,8 @@
-import type { UnifiedSessionKernel } from "@iam/session-kernel";
+import type { SessionKernel } from "@iam/session-kernel";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@iam/subject-access";
 
 export function createTestUserSession(
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>,
+  kernel: SessionKernel<SubjectAccessOperation>,
   operations: ReturnType<typeof createSubjectAccessOperations>,
   subjectIdentifier: string,
 ) {

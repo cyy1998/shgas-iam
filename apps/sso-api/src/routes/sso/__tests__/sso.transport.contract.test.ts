@@ -8,9 +8,9 @@ import type { CustomSsoExchangeResult } from "@iam/custom-sso";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createLogger } from "@iam/runtime/logger";
 import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@iam/subject-access";
+import { createCallbackHandler } from "@sso-api/routes/sso/callback.handler";
 import * as routes from "@sso-api/routes/sso/sso.routes";
-import { createUnifiedCallbackHandler } from "@sso-api/routes/sso/unified-callback.handler";
-import { createUnifiedTokenHandler } from "@sso-api/routes/sso/unified-token.handler";
+import { createTokenHandler } from "@sso-api/routes/sso/token.handler";
 
 type CustomSsoManagedResult = {
   token: string;
@@ -84,8 +84,8 @@ function fixture() {
     scheme: "basic",
   });
   app.openAPIRegistry.registerPath(routes.token);
-  app.post("/token", createUnifiedTokenHandler({ custom, operations, retryAfterSeconds: 7 }));
-  app.openapi(routes.callback, createUnifiedCallbackHandler({ custom, operations, retryAfterSeconds: 7 }));
+  app.post("/token", createTokenHandler({ custom, operations, retryAfterSeconds: 7 }));
+  app.openapi(routes.callback, createCallbackHandler({ custom, operations, retryAfterSeconds: 7 }));
   app.doc31("/doc", { openapi: "3.1.0", info: { title: "SSO", version: "1" } });
   const request = (
     client = "client",

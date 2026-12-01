@@ -17,7 +17,7 @@ import {
   UserStatus,
   WechatQrStartResponseSchema,
 } from "@iam/contracts";
-import { createSsoRedirectUrlValidator, createUnifiedCustomSsoAuthorization } from "@iam/custom-sso";
+import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import {
   auditLogs,
@@ -30,7 +30,7 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createLoginCredential } from "@iam/login-credential";
 import { createOidcAuthorization, OidcProtocolError } from "@iam/oidc";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   createSubjectAccessOperations,
@@ -38,7 +38,7 @@ import {
   type SubjectAccessOperation,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { eq } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
@@ -193,14 +193,14 @@ async function setup(
     random: { uuid: randomUUID },
     store: createRedisSubjectAccessStore({ redis }),
   });
-  const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const operations = createSubjectAccessOperations({
     barrier,
-    revocation: createUnifiedSubjectAccessSessionRevocation(kernel, {
+    revocation: createSubjectAccessSessionRevocation(kernel, {
       run: (callback) => operations.run(callback),
     }),
   });
@@ -246,7 +246,7 @@ async function setup(
         ),
     };
   }
-  const custom = createUnifiedCustomSsoAuthorization({
+  const custom = createCustomSsoAuthorization({
     ...protocolOptions,
     namespace: env.sessionKernel.namespace,
     redirectUrls: createSsoRedirectUrlValidator({ logger }),

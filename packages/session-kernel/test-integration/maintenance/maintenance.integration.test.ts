@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
-  createUnifiedSessionInventory,
-  createUnifiedSessionMaintenance,
-  createUnifiedSessionVerifier,
-  type UnifiedSessionInventoryRedis,
+  createSessionInventory,
+  createSessionMaintenance,
+  createSessionVerifier,
+  type SessionInventoryRedis,
 } from "@iam/session-kernel/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
@@ -21,8 +21,8 @@ test("maintenance clears all owner versions and Redis types using only SCAN and 
     const targetKeys = await fixture.seedVersionedKeys();
     const sentinel = `${namespace.slice(0, -1)}:unified:v1:untouched`;
     await redis.set(sentinel, "preserved");
-    const scanOnly: UnifiedSessionInventoryRedis = { scan: (...args) => redis.scan(...args) };
-    const inventory = createUnifiedSessionInventory(scanOnly, namespace);
+    const scanOnly: SessionInventoryRedis = { scan: (...args) => redis.scan(...args) };
+    const inventory = createSessionInventory(scanOnly, namespace);
     let cursor = "0";
     let matching = 0;
     do {
@@ -33,7 +33,7 @@ test("maintenance clears all owner versions and Redis types using only SCAN and 
       cursor = page.nextCursor;
     } while (cursor !== "0");
     expect(matching).toBe(targetKeys.length);
-    const maintenance = createUnifiedSessionMaintenance(
+    const maintenance = createSessionMaintenance(
       { ...scanOnly, unlink: (...keys) => redis.unlink(...keys) },
       namespace,
     );
@@ -46,7 +46,7 @@ test("maintenance clears all owner versions and Redis types using only SCAN and 
       cursor = page.nextCursor;
     } while (cursor !== "0");
     expect(removed).toBe(targetKeys.length);
-    const verified = await createUnifiedSessionVerifier(scanOnly, namespace).verify();
+    const verified = await createSessionVerifier(scanOnly, namespace).verify();
     expect(verified).toEqual({ matching: 0 });
     const preserved = await redis.get(sentinel);
     expect(preserved).toBe("preserved");

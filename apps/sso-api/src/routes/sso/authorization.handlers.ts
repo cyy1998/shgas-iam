@@ -5,16 +5,16 @@ import { expireCustomSsoCookies } from "@iam/api-core/http/custom-sso-transport"
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import { appendNavigationParameters, buildApplicationAccessDeniedPath } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import type { CustomSsoLoggerPort, UnifiedCustomSsoAuthorization } from "@iam/custom-sso";
+import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@iam/custom-sso";
 import type { createSubjectAccessOperations } from "@iam/subject-access";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
-export function createUnifiedAuthorizationHandlers(deps: {
+export function createAuthorizationHandlers(deps: {
   authorization: {
     forOperation: (
-      operation: Parameters<UnifiedCustomSsoAuthorization["forOperation"]>[0],
-    ) => Pick<ReturnType<UnifiedCustomSsoAuthorization["forOperation"]>, "authorize" | "checkLoginContinuation">;
+      operation: Parameters<CustomSsoAuthorization["forOperation"]>[0],
+    ) => Pick<ReturnType<CustomSsoAuthorization["forOperation"]>, "authorize" | "checkLoginContinuation">;
   };
   operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: Pick<CustomSsoLoggerPort, "warn">;

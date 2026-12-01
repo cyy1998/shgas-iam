@@ -2,7 +2,7 @@ import db from "@iam/db";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessBarrier,
@@ -11,9 +11,9 @@ import {
 } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createRedisSubjectAccessStore } from "@iam/subject-access/redis";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import type { AdminApiRuntimePorts } from "../runtime";
-import { createUnifiedAdminLifecycleRevocation } from "./unified-lifecycle";
+import { createAdminLifecycleRevocation } from "./session-lifecycle";
 
 export interface CreateAdminApiSessionOptions {
   runtime: AdminApiRuntimePorts;
@@ -38,20 +38,20 @@ export function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     }),
   });
   const subjectAccess = createAdminApiSubjectAccess(options.runtime);
-  const sessionKernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const sessionKernel = createSessionKernel<SubjectAccessOperation>({
     redis: options.runtime.redis,
     ...options.runtime.config.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
   let subjectAccessOperations: ReturnType<typeof createSubjectAccessOperations>;
-  const unifiedRevocation = createUnifiedSubjectAccessSessionRevocation(sessionKernel, {
+  const unifiedRevocation = createSubjectAccessSessionRevocation(sessionKernel, {
     run: (callback) => subjectAccessOperations.run(callback),
   });
   subjectAccessOperations = createSubjectAccessOperations({
     barrier: subjectAccess,
     revocation: unifiedRevocation,
   });
-  const revocation = createUnifiedAdminLifecycleRevocation(unifiedRevocation, options.runtime.logger);
+  const revocation = createAdminLifecycleRevocation(unifiedRevocation, options.runtime.logger);
   const subjectAccessLifecycle = createSubjectAccessLifecycle({
     barrier: subjectAccess,
     logger: options.runtime.logger,

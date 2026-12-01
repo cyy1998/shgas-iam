@@ -1,11 +1,11 @@
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { AdminLoginStateUnavailableError } from "@admin-api/services/session-management/session-management.error";
 import type { SubjectAccessRevocationSummary } from "@iam/subject-access";
-import type { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import type { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 
 /** Lifecycle callbacks must not mistake a fulfilled batch with unknown effects for completion. */
-export function createUnifiedAdminLifecycleRevocation(
-  revocation: ReturnType<typeof createUnifiedSubjectAccessSessionRevocation>,
+export function createAdminLifecycleRevocation(
+  revocation: ReturnType<typeof createSubjectAccessSessionRevocation>,
   logger: { error: (fields: Record<string, unknown>, message: string) => void },
 ) {
   function confirmed(summary: SubjectAccessRevocationSummary) {

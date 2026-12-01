@@ -19,8 +19,8 @@ import {
   targetSchema,
   userSessionSchema,
 } from "./model";
-import type { UnifiedSessionRedis } from "./storage";
-import { createUnifiedSessionStorage } from "./storage";
+import type { SessionRedis } from "./storage";
+import { createSessionStorage } from "./storage";
 
 declare const observationBrand: unique symbol;
 export interface UserSessionObservation {
@@ -41,8 +41,8 @@ export interface RevocationObservation {
   readonly target: Readonly<CapturedSession>;
 }
 
-export interface UnifiedSessionKernelOptions<Operation extends object> {
-  redis: UnifiedSessionRedis;
+export interface SessionKernelOptions<Operation extends object> {
+  redis: SessionRedis;
   /** The new generation always appends its own fixed namespace segment. */
   namespace?: string;
   userSessionTtlSeconds: number;
@@ -99,14 +99,14 @@ function failure(status: string): { status: "missing" | "terminated" | "expired"
 }
 
 /** Transitional new-generation entry; a composition selects this factory or the legacy one. */
-export function createUnifiedSessionKernel<Operation extends object>(options: UnifiedSessionKernelOptions<Operation>) {
+export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
   const userTtl = ttlSchema.parse(options.userSessionTtlSeconds) * 1000;
   const clientTtl = ttlSchema.parse(options.clientSessionTtlSeconds) * 1000;
   const namespace = z
     .string()
     .regex(/^[\w:-]+$/u)
     .parse(options.namespace ?? "iam:session");
-  const storage = createUnifiedSessionStorage(options.redis, namespace);
+  const storage = createSessionStorage(options.redis, namespace);
   const observations = new WeakMap<object, ObservationState>();
   const scopes = new WeakMap<Operation, ReturnType<typeof createScope>>();
 
@@ -454,6 +454,4 @@ export function createUnifiedSessionKernel<Operation extends object>(options: Un
   };
 }
 
-export type UnifiedSessionKernel<Operation extends object = object> = ReturnType<
-  typeof createUnifiedSessionKernel<Operation>
->;
+export type SessionKernel<Operation extends object = object> = ReturnType<typeof createSessionKernel<Operation>>;

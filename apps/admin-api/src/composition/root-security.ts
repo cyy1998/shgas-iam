@@ -6,7 +6,7 @@ import type { AdminSessionManagementServiceDeps } from "@admin-api/services/sess
 import { createSessionManagementService } from "@admin-api/services/session-management/session-management.service";
 import type { AdminUserServiceDeps } from "@admin-api/services/user/user.port";
 import { createUserService } from "@admin-api/services/user/user.service";
-import type { UnifiedSessionKernel } from "@iam/session-kernel";
+import type { SessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";
 import type {
   SubjectAccessOperation,
@@ -14,11 +14,11 @@ import type {
   SubjectAccessRevocationSummary,
 } from "@iam/subject-access";
 import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@iam/subject-access";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
-import { createUnifiedAdminLifecycleRevocation } from "./session/unified-lifecycle";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createAdminLifecycleRevocation } from "./session/session-lifecycle";
 
 export interface RootSecurityCompositionOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   barrier: SubjectAccessOperationBarrierPort;
   user: Omit<AdminUserServiceDeps, "sessionRevocation" | "resetPasswordSessionEffect">;
   sessions: Omit<AdminSessionManagementServiceDeps, "control" | "userControl" | "inventory">;
@@ -28,11 +28,11 @@ export interface RootSecurityCompositionOptions {
 /** Candidate management consumers share the same root generation as authentication. */
 export function createRootSecurityComposition(options: RootSecurityCompositionOptions) {
   let operations: ReturnType<typeof createSubjectAccessOperations>;
-  const revocation = createUnifiedSubjectAccessSessionRevocation(options.kernel, {
+  const revocation = createSubjectAccessSessionRevocation(options.kernel, {
     run: (callback) => operations.run(callback),
   });
   operations = createSubjectAccessOperations({ barrier: options.barrier, revocation });
-  const lifecycleRevocation = createUnifiedAdminLifecycleRevocation(revocation, options.sessions.logger);
+  const lifecycleRevocation = createAdminLifecycleRevocation(revocation, options.sessions.logger);
   function managementSummary(sessions: SubjectAccessRevocationSummary) {
     return { sessions };
   }

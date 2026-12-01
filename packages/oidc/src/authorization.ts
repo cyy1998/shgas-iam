@@ -6,7 +6,7 @@ import {
   getClientSsoTokenEndpointAuthMethod,
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts";
-import type { UnifiedSessionKernel, UserSessionObservation } from "@iam/session-kernel";
+import type { SessionKernel, UserSessionObservation } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { z } from "zod";
 import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
@@ -20,7 +20,7 @@ import type { OidcAuthorizationResponse } from "./wire";
 import { OidcResponseModeSchema } from "./wire";
 
 export interface OidcAuthorizationOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   redis: OidcStateRedis;
   namespace: string;

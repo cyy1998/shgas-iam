@@ -1,5 +1,5 @@
 import type { SessionOrigin } from "@auth-api/services/session/session-origin";
-import type { UnifiedSessionKernel, UserSessionObservation } from "@iam/session-kernel";
+import type { SessionKernel, UserSessionObservation } from "@iam/session-kernel";
 import type {
   createSubjectAccessOperations,
   SubjectAccessOperation,
@@ -10,7 +10,7 @@ type PrincipalSessionOptions = { amr?: readonly string[]; origin?: SessionOrigin
 
 /** The credential use cases remain the only callers that supply authenticated identity. */
 export function createUserSessionAuthenticationAdapter(
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>,
+  kernel: SessionKernel<SubjectAccessOperation>,
   subjectAccess: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">,
 ) {
   async function issuePrincipalSession(

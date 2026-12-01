@@ -14,4 +14,4 @@ Session Kernel 只拥有 UserSession 和 ClientSession，Redis 决定时间、�
 - **有界列表查询**：列表仅查询有界索引，遇到损坏记录直接拒绝，跨页翻页不保证全局快照一致。
 - **先捕获再撤销**：撤销操作不要求账号处于可访问状态，会先校验并完整捕获显式的目标实例 ID（已终止实例同样纳入捕获），随后严格按稳定实例身份执行撤销，不能沿动态游标边遍历边删除，也不得替换为当前占槽的新实例。
 - **结果分类与不可逆终态**：结果区分已终止、已被替换、失败与未知（`unknown`）。重试仅限原批次中失败或未知的实例；若目标集合丢失，须重新查询并发起新操作。响应丢失保留 `unknown` 状态，重试遇到终态不再重复计数。终态记录保留原过期期限，索引清理失败不会回滚已达成的终态；协议产物不在 Kernel 中做二次登记，也不提供可靠后台补齐。
-  [会话生命周期测试](test-integration/session-lifecycle/unified-session-lifecycle.integration.test.ts)
+  [会话生命周期测试](test-integration/session-lifecycle/session-lifecycle.integration.test.ts)

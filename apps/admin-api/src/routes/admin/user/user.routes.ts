@@ -1,5 +1,5 @@
 import { UserDetailVoSchema, UserVoSchema } from "@admin-api/routes/admin/user/user.schema";
-import { UnifiedSessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
+import { SessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
 import {
   UserAdminCreateDtoSchema,
   UserPaginationQueryDtoSchema,
@@ -178,7 +178,7 @@ export const usersResetPassword = createRoute({
       createSuccessResponseSchema(
         createAdminMutationResultSchema(
           z.string().openapi({ example: "Z8m2xq7W", description: "新的明文密码" }),
-        ).extend({ sessions: UnifiedSessionEffectSchema.optional() }),
+        ).extend({ sessions: SessionEffectSchema.optional() }),
       ),
       "密码已重置",
     ),

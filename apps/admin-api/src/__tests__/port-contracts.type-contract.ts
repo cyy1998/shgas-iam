@@ -1,4 +1,4 @@
-import type { createUnifiedAdminLifecycleRevocation } from "@admin-api/composition/session/unified-lifecycle";
+import type { createAdminLifecycleRevocation } from "@admin-api/composition/session/session-lifecycle";
 import type { AdminClientReaderPort, AdminClientTransactionStorePort } from "@admin-api/services/client/client.port";
 import type { ClientRepository } from "@admin-api/services/client/client.repository";
 import type { ClientAdmissionEvaluatorPort } from "@admin-api/services/client-admission/client-admission.port";
@@ -52,7 +52,7 @@ import type { RoleAssignmentResolver } from "@iam/assignment-resolution/role-ass
 import type { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import type { LoginRestriction } from "@iam/login-restriction";
 
-type AdminSessionRevocationPort = ReturnType<typeof createUnifiedAdminLifecycleRevocation>;
+type AdminSessionRevocationPort = ReturnType<typeof createAdminLifecycleRevocation>;
 
 type AssertAssignable<Port, _Provider extends Port> = true;
 

@@ -17,9 +17,9 @@ import {
   UserType,
 } from "@iam/contracts";
 import {
+  createCustomSsoAuthorization,
+  createCustomSsoOperations,
   createSsoRedirectUrlValidator,
-  createUnifiedCustomSsoAuthorization,
-  createUnifiedCustomSsoOperations,
 } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, clients, userDocumentOutboxEntries, users } from "@iam/db/schema";
@@ -27,7 +27,7 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createLoginCredential } from "@iam/login-credential";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   createSubjectAccessOperations,
@@ -35,7 +35,7 @@ import {
   type SubjectAccessOperation,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
@@ -151,7 +151,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
       },
     });
   }
-  const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
@@ -163,7 +163,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
   });
   const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
     barrier,
-    revocation: createUnifiedSubjectAccessSessionRevocation(kernel, { run: (callback) => operations.run(callback) }),
+    revocation: createSubjectAccessSessionRevocation(kernel, { run: (callback) => operations.run(callback) }),
   });
   const resolveRoot = (token: string) =>
     operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token));
@@ -195,7 +195,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
   async function issueLocalSession(root: string) {
     const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) });
     const shared = { redis, namespace: env.sessionKernel.namespace, kernel, clients: snapshots.client };
-    const authorization = createUnifiedCustomSsoAuthorization({
+    const authorization = createCustomSsoAuthorization({
       ...shared,
       codeTtlSeconds: 60,
       continuationTtlSeconds: 60,
@@ -206,7 +206,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
       subjectFacts: createSubjectFactsReader({ db: pg.db, cache: createSubjectFactsRedisCache(redis) }),
       assertPermission: (operation, subject) => operation.requirePermission(subject),
     });
-    const custom = createUnifiedCustomSsoOperations({
+    const custom = createCustomSsoOperations({
       ...shared,
       projection,
       tokenTtlSeconds: 60,

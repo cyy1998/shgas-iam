@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type Redis from "ioredis";
-import { createUnifiedSessionKernel } from "../unified/factory";
+import { createSessionKernel } from "../kernel/factory";
 
 /** Test-only current inventory and controlled storage faults belong to the Kernel owner. */
 export function createSessionMaintenanceTestFixture(redis: Redis, namespace: string) {
@@ -30,7 +30,7 @@ export function createSessionMaintenanceTestFixture(redis: Redis, namespace: str
       return keys;
     },
     async seedUnified() {
-      const kernel = createUnifiedSessionKernel({
+      const kernel = createSessionKernel({
         redis,
         namespace,
         userSessionTtlSeconds: 3600,

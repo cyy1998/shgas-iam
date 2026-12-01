@@ -9,7 +9,7 @@ import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } 
 import type { AuditRequestContext } from "@iam/domain/audit";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import { pickObservabilityContext } from "@iam/runtime/observability";
-import type { ClientSessionObservation, RevocationResult, UnifiedSessionKernel } from "@iam/session-kernel";
+import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@iam/subject-access";
@@ -30,8 +30,8 @@ import { CustomSsoStateUnavailableError, createCustomSsoState, parseBusinessCode
 import type { CustomSsoTokenRecord } from "./token-state";
 import { createCustomSsoTokenState } from "./token-state";
 
-export interface UnifiedCustomSsoOperationsOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+export interface CustomSsoOperationsOptions {
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   credentials: {
     authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
@@ -81,7 +81,7 @@ export class CustomSsoManagedFailure extends Error {
 }
 
 /** Complete business operation; delivery runs inside the same failure/revocation boundary. */
-export function createUnifiedCustomSsoOperations(options: UnifiedCustomSsoOperationsOptions) {
+export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   const tokenTtl = z.number().int().positive().parse(options.tokenTtlSeconds);
   const failureTimeout = z
     .number()
@@ -461,4 +461,4 @@ export function createUnifiedCustomSsoOperations(options: UnifiedCustomSsoOperat
     },
   };
 }
-export type UnifiedCustomSsoOperations = ReturnType<typeof createUnifiedCustomSsoOperations>;
+export type CustomSsoOperations = ReturnType<typeof createCustomSsoOperations>;

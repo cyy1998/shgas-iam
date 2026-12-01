@@ -3,7 +3,7 @@ import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts";
 import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   requireSubjectAccessOperation,
@@ -30,7 +30,7 @@ export async function createOidcRpFixture(redirectUri: string) {
     const redis = redisScope.clients.session;
     const namespace = `oidc-rp:${randomUUID()}`;
     const secret = "rp-synthetic-secret-for-local-testing";
-    const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+    const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       namespace,
       userSessionTtlSeconds: 86400,

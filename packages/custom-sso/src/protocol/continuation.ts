@@ -1,7 +1,7 @@
 import { type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
-import { SessionStorageError, type UnifiedSessionKernel } from "@iam/session-kernel";
+import { type SessionKernel, SessionStorageError } from "@iam/session-kernel";
 import {
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
@@ -14,7 +14,7 @@ import { CustomSsoTrafficGateUnavailableError } from "../internal/traffic-gate";
 import { type CustomSsoStateRedis, createCustomSsoState } from "./state";
 
 interface CustomSsoContinuationOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   redis: CustomSsoStateRedis;
   namespace: string;

@@ -9,16 +9,18 @@ import {
   type SubjectFactsSnapshot,
 } from "@iam/client-subject-projection";
 import {
+  type CustomSsoAuthorizationOptions,
+  type CustomSsoOperationsOptions,
+  createCustomSsoAuthorization,
+  createCustomSsoOperations,
   createSsoRedirectUrlValidator,
-  createUnifiedCustomSsoAuthorization,
-  createUnifiedCustomSsoOperations,
-  type UnifiedCustomSsoAuthorizationOptions,
-  type UnifiedCustomSsoOperationsOptions,
 } from "@iam/custom-sso";
 import { createRootSessionService } from "@iam/custom-sso/root-session";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation } from "@iam/subject-access";
 import { createSsoPublicAuthenticationHandler } from "@sso-api/middlewares/public-authentication";
+import { createAuthorizationHandlers } from "@sso-api/routes/sso/authorization.handlers";
+import { createCallbackHandler } from "@sso-api/routes/sso/callback.handler";
 import { createLocalSessionAuthzHandler, createSubjectDeliveryHandler } from "@sso-api/routes/sso/delivery.handlers";
 import {
   createLogoutHandler,
@@ -27,15 +29,13 @@ import {
 } from "@sso-api/routes/sso/sso.handlers";
 import * as routes from "@sso-api/routes/sso/sso.routes";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@sso-api/routes/sso/sso.security";
-import { createUnifiedAuthorizationHandlers } from "@sso-api/routes/sso/unified-authorization.handlers";
-import { createUnifiedCallbackHandler } from "@sso-api/routes/sso/unified-callback.handler";
-import { createUnifiedTokenHandler } from "@sso-api/routes/sso/unified-token.handler";
+import { createTokenHandler } from "@sso-api/routes/sso/token.handler";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@sso-api/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
 
 export interface CustomSsoCompositionOptions {
-  authorization: Omit<UnifiedCustomSsoAuthorizationOptions, "redirectUrls">;
+  authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls">;
   access: Pick<
-    UnifiedCustomSsoOperationsOptions,
+    CustomSsoOperationsOptions,
     "credentials" | "tokenTtlSeconds" | "failureEffectTimeoutMs" | "business" | "managed"
   >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
@@ -55,11 +55,11 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     assertPermission: (operation, subjectIdentifier) =>
       requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
   });
-  const customSso = createUnifiedCustomSsoAuthorization({
+  const customSso = createCustomSsoAuthorization({
     ...options.authorization,
     redirectUrls: createSsoRedirectUrlValidator({ logger: options.logger }),
   });
-  const customAccess = createUnifiedCustomSsoOperations({
+  const customAccess = createCustomSsoOperations({
     ...options.access,
     redis,
     namespace,
@@ -94,7 +94,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
       }),
     );
   }
-  const handlers = createUnifiedAuthorizationHandlers({
+  const handlers = createAuthorizationHandlers({
     authorization: customSso,
     operations,
     logger: options.logger,
@@ -113,14 +113,11 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     }),
   );
   if (options.access.managed) {
-    router.openapi(
-      routes.callback,
-      createUnifiedCallbackHandler({ custom: customAccess, operations, retryAfterSeconds }),
-    );
+    router.openapi(routes.callback, createCallbackHandler({ custom: customAccess, operations, retryAfterSeconds }));
   }
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
-  router.post(routes.token.path, createUnifiedTokenHandler({ custom: customAccess, operations, retryAfterSeconds }));
+  router.post(routes.token.path, createTokenHandler({ custom: customAccess, operations, retryAfterSeconds }));
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({

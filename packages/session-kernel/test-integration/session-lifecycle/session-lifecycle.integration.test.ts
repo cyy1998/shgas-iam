@@ -2,13 +2,13 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createConnection, createServer, type Socket } from "node:net";
 import type { ClientSessionObservation, UserSessionObservation } from "@iam/session-kernel";
 import { SessionObservationRequiredError, SessionStorageError } from "@iam/session-kernel";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
-let scope: Awaited<ReturnType<typeof createUnifiedSessionRedisTestScope>>;
+let scope: Awaited<ReturnType<typeof createSessionRedisTestScope>>;
 const harness = createExclusiveRedisTestHarness();
 beforeEach(async () => {
-  scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
+  scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
 });
 afterEach(async () => {
   await harness.reset(true);
@@ -46,7 +46,7 @@ test("an initializing scope registers its stop before readiness and cannot retur
   proxyUrl.hostname = "127.0.0.1";
   proxyUrl.port = String(address.port);
   let stop: (() => Promise<void>) | undefined;
-  const initializing = createUnifiedSessionRedisTestScope(proxyUrl.toString(), {}, (close) => {
+  const initializing = createSessionRedisTestScope(proxyUrl.toString(), {}, (close) => {
     stop = close;
   });
   const outcome = initializing.then(

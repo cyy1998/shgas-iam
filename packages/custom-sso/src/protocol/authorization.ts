@@ -2,7 +2,7 @@ import type { ClientSnapshotReader, ClientSnapshotValue } from "@iam/client-snap
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts";
 import { ClientSsoCallbackType, LoginPageGuardDecision } from "@iam/contracts";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
-import type { UnifiedSessionKernel } from "@iam/session-kernel";
+import type { SessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
@@ -11,8 +11,8 @@ import { type AuthorizationInput, createCustomSsoAuthorizationContext } from "./
 import type { AcceptedAuthorization, CustomSsoStateRedis } from "./state";
 import { randomHandle } from "./state";
 
-export interface UnifiedCustomSsoAuthorizationOptions {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+export interface CustomSsoAuthorizationOptions {
+  kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   redis: CustomSsoStateRedis;
   namespace: string;
@@ -24,7 +24,7 @@ export interface UnifiedCustomSsoAuthorizationOptions {
   };
 }
 
-export function createUnifiedCustomSsoAuthorization(options: UnifiedCustomSsoAuthorizationOptions) {
+export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOptions) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
   const { state, forOperation } = createCustomSsoAuthorizationContext(options);
@@ -129,4 +129,4 @@ export function createUnifiedCustomSsoAuthorization(options: UnifiedCustomSsoAut
   };
 }
 
-export type UnifiedCustomSsoAuthorization = ReturnType<typeof createUnifiedCustomSsoAuthorization>;
+export type CustomSsoAuthorization = ReturnType<typeof createCustomSsoAuthorization>;

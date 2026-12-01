@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SessionStorageError } from "./model";
 import { SESSION_SCRIPT } from "./scripts";
 
-export interface UnifiedSessionRedis {
+export interface SessionRedis {
   eval: (script: string, keyCount: number, ...args: Array<string | number>) => Promise<unknown>;
 }
 
@@ -12,7 +12,7 @@ const replySchema = z.object({
   value: z.unknown().optional(),
 });
 
-export function createUnifiedSessionStorage(redis: UnifiedSessionRedis, namespace: string) {
+export function createSessionStorage(redis: SessionRedis, namespace: string) {
   const prefix = `${namespace}:unified:v1:`;
   async function execute(request: object) {
     let raw: unknown;

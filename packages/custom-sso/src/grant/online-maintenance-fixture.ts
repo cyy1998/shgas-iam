@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Redis from "ioredis";
-import { createCustomSsoState, randomHandle } from "../unified/state";
-import { createCustomSsoTokenState, tokenDigest } from "../unified/token-state";
+import { createCustomSsoState, randomHandle } from "../protocol/state";
+import { createCustomSsoTokenState, tokenDigest } from "../protocol/token-state";
 /** Public test-support owns protocol serialization, keys and explicit offline fault variants. */
 export function createCustomSsoMaintenanceTestFixture(redis: Redis, namespace: string) {
   const prefix = `${namespace}:custom-sso:v1:`;

@@ -63,7 +63,7 @@ import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/d
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
 import type { CapturedSession } from "@iam/session-kernel";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessBarrier,
@@ -109,7 +109,7 @@ afterAll(async () => {
 
 async function fixture() {
   const { url, registerStopExecutor } = barrierHarness;
-  const scope = await createUnifiedSessionRedisTestScope(url, {}, registerStopExecutor);
+  const scope = await createSessionRedisTestScope(url, {}, registerStopExecutor);
   const closeKernel = () => scope.close();
   let closeBarrier: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;

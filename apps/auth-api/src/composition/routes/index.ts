@@ -18,7 +18,7 @@ import {
 import type { PublicBindings } from "@iam/api-core/types";
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
-import { createUnifiedCustomSsoOperations } from "@iam/custom-sso";
+import { createCustomSsoOperations } from "@iam/custom-sso";
 import { createRootSessionService } from "@iam/custom-sso/root-session";
 import type { AuditLogWriter } from "@iam/db/audit";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
@@ -55,7 +55,7 @@ export function createAuthApiRoutes(options: {
   });
   const clients = clientSnapshots.client;
   const roots = createRootSessionService({ kernel, clients, projection });
-  const applicationSessions = createUnifiedCustomSsoOperations({
+  const applicationSessions = createCustomSsoOperations({
     kernel,
     clients,
     projection,

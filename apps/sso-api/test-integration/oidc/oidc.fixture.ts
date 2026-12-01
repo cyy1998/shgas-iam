@@ -5,11 +5,11 @@ import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts";
-import { createUnifiedCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
+import { createCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
 import type { OidcAuthorizationOptions } from "@iam/oidc";
 import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@iam/oidc";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import {
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
@@ -75,9 +75,9 @@ export async function fixture({
   });
   try {
     const trackStop = resources.registerCleanup;
-    const scope = await createUnifiedSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
+    const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
     const oidcState = await createOidcRedisTestScope(url, trackStop);
-    const customState = joint ? await createUnifiedCustomSsoRedisTestScope(url, trackStop) : undefined;
+    const customState = joint ? await createCustomSsoRedisTestScope(url, trackStop) : undefined;
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const clientId = `oidc-${randomUUID()}`;
     const generation = randomUUID();

@@ -2,7 +2,7 @@ import { createAdminMutationResultSchema } from "@iam/contracts";
 import { CapturedSessionSchema } from "@iam/session-kernel";
 import { z } from "zod";
 
-export const UnifiedSessionEffectSchema = z
+export const SessionEffectSchema = z
   .object({
     userSessionsTerminated: z.int().nonnegative(),
     clientSessionsTerminated: z.int().nonnegative(),
@@ -12,11 +12,11 @@ export const UnifiedSessionEffectSchema = z
   })
   .strict();
 
-const UnifiedSessionRevokeSchema = z
+const SessionRevokeSchema = z
   .object({
     scope: z.enum(["session", "user"]),
     generation: z.literal("unified"),
-    sessions: UnifiedSessionEffectSchema,
+    sessions: SessionEffectSchema,
     currentPrincipalSessionExcluded: z.boolean(),
     batch: z
       .object({
@@ -52,7 +52,7 @@ const UnifiedSessionRevokeSchema = z
   })
   .strict();
 
-export const AdminSessionRevokeResultSchema = createAdminMutationResultSchema(UnifiedSessionRevokeSchema).strict();
+export const AdminSessionRevokeResultSchema = createAdminMutationResultSchema(SessionRevokeSchema).strict();
 
 export const AdminLoginRestrictionReleaseResultSchema = createAdminMutationResultSchema(
   z

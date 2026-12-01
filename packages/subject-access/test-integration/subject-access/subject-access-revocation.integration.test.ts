@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createUnifiedSessionRedisTestScope } from "@iam/session-kernel/testing";
+import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
   createSubjectAccessOperations,
   requireSubjectAccessOperation,
   SubjectAccessOperationDeniedError,
 } from "@iam/subject-access";
-import { createUnifiedSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
@@ -22,12 +22,12 @@ afterAll(async () => {
 });
 
 async function fixture() {
-  const scope = await createUnifiedSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
+  const scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
   const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
   let generation = randomUUID();
   const subject = randomUUID();
   let operations: ReturnType<typeof createSubjectAccessOperations>;
-  const revocation = createUnifiedSubjectAccessSessionRevocation(kernel, {
+  const revocation = createSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
   });
   operations = createSubjectAccessOperations({

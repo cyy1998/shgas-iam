@@ -1,1 +1,1 @@
-export { createCustomSsoWechatQrContinuation } from "./unified/continuation";
+export { createCustomSsoWechatQrContinuation } from "./protocol/continuation";

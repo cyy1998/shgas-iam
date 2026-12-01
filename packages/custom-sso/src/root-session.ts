@@ -1,7 +1,7 @@
 import { acquireIamRootClient, type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/client-subject-projection";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@iam/runtime/errors";
-import type { UnifiedSessionKernel } from "@iam/session-kernel";
+import type { SessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { SubjectAccessUnavailableError } from "@iam/subject-access";
@@ -11,7 +11,7 @@ import { CustomSsoRequestMismatchError } from "./protocol-validation.error";
 import { resolveCustomSsoSubjectProjection } from "./wire";
 
 interface RootSessionServiceDeps {
-  kernel: UnifiedSessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel<SubjectAccessOperation>;
   logoutApplicationToken?: (token: string, operation: SubjectAccessOperation) => Promise<boolean>;
   clients: ClientSnapshotReader;
   projection: import("@iam/client-subject-projection").PermittedClientSubjectProjectionService<SubjectAccessOperation>;

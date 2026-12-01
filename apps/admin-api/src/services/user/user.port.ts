@@ -5,7 +5,7 @@ import type {
   CustomAttributeDefinitionReader,
   CustomAttributeValueWritePort,
 } from "@admin-api/services/custom-attribute/custom-attribute.port";
-import type { UnifiedSessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
+import type { SessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
 import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
@@ -132,7 +132,7 @@ export interface AdminUserServiceDeps {
     subjectIdentifier: string;
     exceptPrincipalSessionId?: string;
     auditContext?: AdminAuditContext;
-  }) => Promise<z.infer<typeof UnifiedSessionEffectSchema>>;
+  }) => Promise<z.infer<typeof SessionEffectSchema>>;
   subjectAccessLifecycle: AdminSubjectAccessLifecyclePort;
   uow: AdminUserUnitOfWorkPort;
 }

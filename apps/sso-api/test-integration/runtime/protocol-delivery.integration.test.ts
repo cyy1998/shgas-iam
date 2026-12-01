@@ -4,7 +4,7 @@ import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/con
 import { auditLogs, clients, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
-import { createUnifiedSessionKernel } from "@iam/session-kernel";
+import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
   requireSubjectAccessOperation,
@@ -65,7 +65,7 @@ test("standalone managed login appends an audit and serves the two canonical del
     [{ subjectIdentifier, state: "enabled" }],
     new Date(),
   );
-  const kernel = createUnifiedSessionKernel<SubjectAccessOperation>({
+  const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
