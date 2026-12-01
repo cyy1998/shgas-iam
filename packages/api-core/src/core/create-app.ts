@@ -9,7 +9,7 @@ import { requestId } from "hono/request-id";
 import { pinoLogger } from "hono-pino";
 import type { Logger } from "pino";
 import { buildHttpRequestLogFields, getStatusLogLevel } from "../http/request-log";
-import { createErrorHandler } from "../middlewares/error-handler";
+import { createErrorHandler, type DescribeHandledError } from "../middlewares/error-handler";
 import notFound from "../middlewares/not-found-handler";
 import { createRouter } from "./create-router";
 import type { AppConfig, MiddlewareWithExcept, OpenAPIConfig, TierConfig, TierMiddleware } from "./define-config";
@@ -21,6 +21,7 @@ export type CreateAppOptions = {
   env: Record<string, unknown>;
   logger: Logger;
   redactLogPath?: (path: string) => string | undefined;
+  describeHandledError?: DescribeHandledError;
   routes: Record<string, { default: AnyRouter }>;
   middlewares: Record<string, { default: TierMiddleware[] }>;
 };
@@ -179,7 +180,7 @@ export default function createApp(config: AppConfig, options: CreateAppOptions) 
   app.use(createIamRequestLogger(getSourceApp(options.logger), options.redactLogPath));
 
   app.notFound(notFound);
-  app.onError(createErrorHandler(options.logger, options.redactLogPath));
+  app.onError(createErrorHandler(options.logger, options.redactLogPath, options.describeHandledError));
 
   const openapiEnabled = resolveEnabled(config.openapi?.enabled, options.env);
   const docEndpoint = config.openapi?.docEndpoint ?? "/doc";

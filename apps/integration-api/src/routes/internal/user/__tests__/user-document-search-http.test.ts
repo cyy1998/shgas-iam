@@ -6,6 +6,7 @@ import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
+import { describeDirectoryReadError } from "@integration-api/routes/internal/_directory-read-diagnostic";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
@@ -252,6 +253,38 @@ test("describes one generic recursive Filter AST without enumerating field and o
   expect(schema.required).toEqual(expect.arrayContaining(fields));
 });
 
+test("logs only whitelisted diagnostics for a user search database failure", async () => {
+  const logs: string[] = [];
+  const filterValue = "private-filter-value";
+  const sql = "select private_column from user_document";
+  const document = "private-document-payload";
+  const query = createUserDocumentSearchService({
+    documentRepository: {
+      async searchCurrentDocuments() {
+        throw new Error(sql, { cause: Object.assign(new Error(document), { code: "57014" }) });
+      },
+    },
+  });
+  const app = createProductionApp(query, false, pino({}, { write: (line) => logs.push(line) }));
+  const response = await app.request("/internal/users/search-dsl", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-request-id": "user-query-failure" },
+    body: JSON.stringify({ filter: { field: "username", op: "eq", value: filterValue } }),
+  });
+
+  expect(response.status).toBe(503);
+  const errors = logs.map((line) => JSON.parse(line)).filter(({ event }) => event === "api.error.handled");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatchObject({
+    requestId: "user-query-failure",
+    statusCode: 503,
+    diagnostic: { failureStage: "query", errorClass: "Error", sqlState: "57014" },
+  });
+  expect(errors[0]).not.toHaveProperty("err");
+  const output = logs.join("");
+  for (const value of [filterValue, sql, document]) expect(output).not.toContain(value);
+});
+
 test("maps the fixed Internal handler deadline to a sanitized unavailable response", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
@@ -292,9 +325,61 @@ test("maps the fixed Internal handler deadline to a sanitized unavailable respon
   }
 });
 
+test("logs queue timeouts for user search and detail without admitting the expired requests", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const deadlines: (() => void)[] = [];
+  const queued = Promise.withResolvers<void>();
+  globalThis.setTimeout = ((callback: () => void) => {
+    const count = deadlines.push(callback);
+    if (count === 7) queued.resolve();
+    return count;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  const running = Promise.withResolvers<never>();
+  const active = Promise.withResolvers<void>();
+  const logs: string[] = [];
+  let started = 0;
+  const searchParsedDocuments = mock(() => {
+    if (++started === 5) active.resolve();
+    return running.promise;
+  });
+  try {
+    const app = createProductionApp({ searchParsedDocuments }, false, pino({}, { write: (line) => logs.push(line) }));
+    const pending = Array.from({ length: 5 }, () => request(app, {}));
+    await active.promise;
+    const filterValue = "private-queued-filter";
+    const search = app.request("/internal/users/search-dsl", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-request-id": "queued-user-search" },
+      body: JSON.stringify({ filter: { field: "username", op: "eq", value: filterValue } }),
+    });
+    const detail = app.request("/internal/users/alice", { headers: { "x-request-id": "queued-user-detail" } });
+    await queued.promise;
+    for (const expire of deadlines) expire();
+    const responses = await Promise.all([...pending, search, detail]);
+    for (const response of responses) expect(response.status).toBe(503);
+    for (const requestId of ["queued-user-search", "queued-user-detail"]) {
+      const entry = logs
+        .map((line) => JSON.parse(line))
+        .find((line) => line.event === "api.error.handled" && line.requestId === requestId);
+      expect(entry).toMatchObject({ statusCode: 503 });
+      expect(entry.diagnostic).toEqual({ failureStage: "queue", errorClass: "TimeoutError" });
+      expect(entry).not.toHaveProperty("err");
+    }
+    expect(logs.join("")).not.toContain(filterValue);
+    expect(searchParsedDocuments).toHaveBeenCalledTimes(5);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    running.reject(new Error("release active queries"));
+  }
+});
+
 function createProductionApp(
   query: Pick<ReturnType<typeof createUserDocumentSearchService>, "searchParsedDocuments">,
   authenticate = false,
+  logger = pino({ enabled: false }),
 ) {
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
@@ -303,7 +388,8 @@ function createProductionApp(
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
+    logger,
+    describeHandledError: describeDirectoryReadError,
     routes: {
       "./src/routes/internal/user/user.index.ts": {
         default: createUserRoute(handlers),
