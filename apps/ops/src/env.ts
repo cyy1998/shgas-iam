@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
 import {
+  intString,
   logFormatSchema,
   logLevelSchema,
   nodeEnvSchema,
@@ -40,8 +41,8 @@ const redis = {
   IAM_OPS_REDIS_URL: redisUrlString(),
 };
 const userDocument = {
-  IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: z.coerce.number().int().positive().default(100),
-  IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+  IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: intString({ default: 100, min: 1 }),
+  IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
 };
 
 function parse<T extends z.ZodObject>(
@@ -103,7 +104,7 @@ export function parseUserDocumentCommandEnv(
   const base = parseUserDocumentPostgresReadinessCommandEnv(source, stderr);
   const raw = parse(
     z.object({
-      IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: z.coerce.number().int().positive().max(86_400).default(300),
+      IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
     }),
     source,
     stderr,
@@ -126,13 +127,11 @@ export function parseOrganizationDocumentBackfillCommandEnv(
   source: NodeJS.ProcessEnv,
   stderr: CommandContext["stderr"] = process.stderr,
 ) {
-  const prefix = source.IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX;
-  if (prefix !== undefined && prefix !== DEFAULT_QUEUE_PREFIX)
-    throw new RangeError(`Organization Search queue prefix is fixed to ${DEFAULT_QUEUE_PREFIX}`);
   const raw = parse(
     z.object({
-      IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: z.coerce.number().int().positive().default(500),
-      IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: z.coerce.number().int().positive().max(86_400).default(300),
+      IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
+      IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
+      IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
     }),
     source,
     stderr,

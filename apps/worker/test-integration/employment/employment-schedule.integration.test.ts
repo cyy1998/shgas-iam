@@ -319,7 +319,8 @@ test("User Document repair publishes a committed Employment transition after a p
     await fixture.pg.sql`ALTER TABLE user_document DROP CONSTRAINT test_reject_publication`;
     const recovery = await fixture.startWorker(daytime, {
       IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
     });
     await recovery.waitForEvent("employment.lifecycle.completed");
     await fixture.waitForPublication(ready, 1);

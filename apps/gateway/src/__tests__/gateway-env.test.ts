@@ -18,6 +18,40 @@ test("startup uses the default listener and request budgets", () => {
   });
 });
 
+test("blank numeric settings use the default listener port and request budgets", () => {
+  expect(
+    parseGatewayEnv({
+      ...source,
+      IAM_GATEWAY_PORT: "",
+      IAM_GATEWAY_MAX_REQUEST_BYTES: "",
+      IAM_GATEWAY_OPERATION_TIMEOUT_MS: "",
+      IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: "",
+      IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "",
+    }),
+  ).toMatchObject({
+    port: 30004,
+    maxRequestBytes: 1_048_576,
+    operationTimeoutMs: 60_000,
+    apisixRequestTimeoutMs: 10_000,
+    shutdownTimeoutMs: 70_000,
+  });
+});
+
+test.each([
+  ["IAM_GATEWAY_PORT", "3e4"],
+  ["IAM_GATEWAY_PORT", "65536"],
+  ["IAM_GATEWAY_MAX_REQUEST_BYTES", "4096.0"],
+  ["IAM_GATEWAY_MAX_REQUEST_BYTES", "16777217"],
+  ["IAM_GATEWAY_OPERATION_TIMEOUT_MS", "500ms"],
+  ["IAM_GATEWAY_OPERATION_TIMEOUT_MS", "240001"],
+  ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "0x10"],
+  ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "240001"],
+  ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "7e4"],
+  ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "300001"],
+])("startup rejects invalid numeric setting %s=%s", (key, value) => {
+  expect(() => parseGatewayEnv({ ...source, [key]: value })).toThrow(key);
+});
+
 test("the APISIX request budget can equal the operation budget, and shutdown requires more time", () => {
   const budgets = {
     ...source,

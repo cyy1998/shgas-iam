@@ -90,6 +90,8 @@ for (const selection of [
         start() {
           return fixture.startEntry({
             IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: selection.enabled,
+            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+            IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "100",
             IAM_WORKER_ENABLED_MODULES: selection.modules,
             IAM_WORKER_BULL_BOARD_ENABLED: selection.dashboard,
           });
@@ -116,7 +118,10 @@ for (const selection of [
 
 test("stopping a blocked repair child is bounded and preserves the active consumer's shared resources", async () => {
   await withFixture(async (fixture) => {
-    const env = fixture.parsedEnv({ IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000" });
+    const env = fixture.parsedEnv({
+      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "60000",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000",
+    });
     const consumer = createUserDocumentWorkerModule({
       db: fixture.pg.db,
       redis: env.redis,
@@ -210,7 +215,10 @@ test("Worker shutdown waits for its blocked repair database owner and preserves 
       });
       let owner: string | undefined;
       const { output, shutdownMs, failure } = await stopWorkerDuringRepair(
-        fixture.startEntry({ IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000" }),
+        fixture.startEntry({
+          IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "60000",
+          IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000",
+        }),
         async () => {
           const [row] = await fixture.pg.sql<
             { application_name: string }[]
@@ -275,6 +283,7 @@ test("Worker shutdown reports a failure when it cannot cancel the repair databas
         const { output, failure } = await stopWorkerDuringRepair(
           fixture.startEntry({
             IAM_WORKER_DATABASE_URL: target.toString(),
+            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "60000",
             IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000",
           }),
           async () => {
@@ -364,7 +373,7 @@ async function createFixture(
       IAM_WORKER_BULL_BOARD_AUTH_ENABLED: "false",
       IAM_WORKER_LOG_LEVEL: "info",
       IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
       IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "10",
       IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
       ...overrides,

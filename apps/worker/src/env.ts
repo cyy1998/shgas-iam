@@ -3,12 +3,14 @@ import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/org
 import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/user";
 import {
   booleanString,
+  intString,
   logFormatSchema,
   logLevelSchema,
   nodeEnvSchema,
   optionalHostnameString,
   optionalNonEmptyString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
   rootRelativePathString,
 } from "@iam/runtime/env-schema";
@@ -19,6 +21,8 @@ const knownModuleKeys = new Set<string>([USER_DOCUMENT_WORKER_MODULE_KEY, ORGANI
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
 const dashboardAuthRule = "must be true when dashboard is enabled in production";
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
+const repairDeadlineRule = "must not exceed the repair interval (REPAIR_INTERVAL_MS)";
+const maxRepairStaleSeconds = 86_400;
 
 export type WorkerModuleSelection = {
   mode: "all" | "none" | "list";
@@ -62,7 +66,7 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
     IAM_WORKER_HTTP_ENABLED: booleanString(true),
     IAM_WORKER_HTTP_HOSTNAME: optionalHostnameString(),
-    IAM_WORKER_HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(30003),
+    IAM_WORKER_HTTP_PORT: portString(30003),
     IAM_WORKER_HEALTH_PATH: rootRelativePathString("/healthz", { stripTrailingSlash: true }),
     IAM_WORKER_BULL_BOARD_ENABLED: booleanString(false),
     IAM_WORKER_BULL_BOARD_PATH: rootRelativePathString("/admin/queues", { stripTrailingSlash: true }),
@@ -71,36 +75,34 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_BULL_BOARD_USERNAME: optionalNonEmptyString(),
     IAM_WORKER_BULL_BOARD_PASSWORD: optionalNonEmptyString(),
     IAM_WORKER_BULL_BOARD_READ_ONLY: booleanString(true),
-    IAM_WORKER_USER_DOCUMENT_CONCURRENCY: z.coerce.number().int().positive().default(2),
-    IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE: z.coerce.number().int().positive().default(100),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: z.coerce.number().int().positive().max(86_400).default(300),
+    IAM_WORKER_USER_DOCUMENT_CONCURRENCY: intString({ default: 2, min: 1 }),
+    IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE: intString({ default: 100, min: 1 }),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: maxRepairStaleSeconds }),
     IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: booleanString(false),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: z.coerce.number().int().positive().max(2_147_483_647).default(60_000),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(500),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: z.coerce.number().int().positive().max(300_000).default(30_000),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_CONCURRENCY: z.coerce.number().int().positive().default(2),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: z.coerce.number().int().positive().max(86_400).default(300),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: intString({ default: 60_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: intString({ default: 500, min: 1 }),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: intString({ default: 30_000, min: 1, max: 300_000 }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_CONCURRENCY: intString({ default: 2, min: 1 }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString({
+      default: 300,
+      min: 1,
+      max: maxRepairStaleSeconds,
+    }),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: booleanString(false),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .max(2_147_483_647)
-      .default(60_000),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: z.coerce
-      .number()
-      .int()
-      .positive()
-      .max(Number.MAX_SAFE_INTEGER)
-      .default(500),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .max(300_000)
-      .default(30_000),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: intString({ default: 60_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: intString({ default: 500, min: 1 }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: intString({ default: 30_000, min: 1, max: 300_000 }),
   })
   .superRefine((raw, ctx) => {
+    for (const document of ["USER_DOCUMENT", "ORGANIZATION_DOCUMENT"] as const) {
+      const intervalKey = `IAM_WORKER_${document}_REPAIR_INTERVAL_MS` as const;
+      const deadlineKey = `IAM_WORKER_${document}_REPAIR_DEADLINE_MS` as const;
+      if (raw[deadlineKey] > raw[intervalKey]) {
+        ctx.addIssue({ code: "custom", path: [deadlineKey], message: repairDeadlineRule });
+      }
+    }
+
     if (raw.NODE_ENV !== "production" || !raw.IAM_WORKER_BULL_BOARD_ENABLED) return;
 
     if (!raw.IAM_WORKER_BULL_BOARD_AUTH_ENABLED) {
@@ -231,20 +233,13 @@ function exposeDatabaseUrlForDbPackage(databaseUrl: string) {
 }
 
 export function parseWorkerEnv(source: NodeJS.ProcessEnv): WorkerEnv {
-  requireDefaultOrganizationQueuePrefix(source);
   const raw = parseEnvSchema(RawWorkerEnvSchema, source, {
     label: "Worker",
-    ruleDescriptions: [moduleSelectionRule, dashboardAuthRule, dashboardCredentialsRule],
+    ruleDescriptions: [moduleSelectionRule, dashboardAuthRule, dashboardCredentialsRule, repairDeadlineRule],
   });
   const env = toWorkerEnv(raw);
   exposeDatabaseUrlForDbPackage(env.databaseUrl);
   return env;
-}
-
-function requireDefaultOrganizationQueuePrefix(source: NodeJS.ProcessEnv) {
-  const prefix = source.IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX;
-  if (prefix !== undefined && prefix !== DEFAULT_QUEUE_PREFIX)
-    throw new RangeError(`Organization Search queue prefix is fixed to ${DEFAULT_QUEUE_PREFIX}`);
 }
 
 export default function loadWorkerEnv(): WorkerEnv {
@@ -270,10 +265,10 @@ const DocumentRepairInvocationSchema = z.object({
     log: z.object({ level: logLevelSchema().removeDefault(), format: logFormatSchema().removeDefault() }),
     userDocument: z.object({
       rebuildBatchSize: z.number().int().positive(),
-      repairStaleSeconds: z.number().int().positive(),
+      repairStaleSeconds: z.number().int().positive().max(maxRepairStaleSeconds),
     }),
     organizationDocument: z.object({
-      repairStaleSeconds: z.number().int().positive(),
+      repairStaleSeconds: z.number().int().positive().max(maxRepairStaleSeconds),
     }),
   }),
 });
