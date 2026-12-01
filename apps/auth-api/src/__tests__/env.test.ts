@@ -54,7 +54,7 @@ describe("Auth API environment", () => {
       sso: { projectionRetryAfterSeconds: 3 },
       cap: { challengeTtlMs: 600_000, tokenTtlSeconds: 600 },
       humanVerification: { windowSeconds: 600, loginFailureThreshold: 3, lookupThreshold: 20 },
-      loginCredential: { maxSkewMs: 300_000, nonceTtlSeconds: 360 },
+      loginCredential: { maxSkewMs: 300_000, nonceTtlSeconds: 660 },
       sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
     });
   });
@@ -90,26 +90,33 @@ describe("Auth API environment", () => {
     ).toThrow();
   });
 
-  test("rejects a login credential nonce lifetime shorter than the allowed clock skew", () => {
-    expect(() =>
-      parseAuthApiEnv({
-        ...validEnv(),
-        IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "300",
-        IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "300001",
-      }),
-    ).toThrow(
-      "IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS in milliseconds must be at least IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS",
-    );
-  });
+  test.each([
+    ["360", "300000"],
+    ["600", "300000"],
+    ["600", "300001"],
+  ])(
+    "rejects a login credential nonce lifetime (%ss) not strictly greater than twice max skew (%sms)",
+    (nonceTtlSeconds, maxSkewMs) => {
+      expect(() =>
+        parseAuthApiEnv({
+          ...validEnv(),
+          IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: nonceTtlSeconds,
+          IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: maxSkewMs,
+        }),
+      ).toThrow(
+        "IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS in milliseconds must be strictly greater than 2 * IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS",
+      );
+    },
+  );
 
-  test("accepts a login credential nonce lifetime equal to the allowed clock skew", () => {
+  test("accepts a login credential nonce lifetime strictly greater than twice the allowed clock skew", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
-      IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "300",
+      IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "601",
       IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "300000",
     });
 
-    expect(env.loginCredential).toMatchObject({ nonceTtlSeconds: 300, maxSkewMs: 300_000 });
+    expect(env.loginCredential).toMatchObject({ nonceTtlSeconds: 601, maxSkewMs: 300_000 });
   });
 
   test("trims the configured listener hostname and treats blanks as unset", () => {

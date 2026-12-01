@@ -4,14 +4,14 @@
 
 ## 密码登录配置
 
-| 位置         | 核对项                                                                                                                        |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Auth API     | `IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID` 存在于 `IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON`（缺私钥须启动失败）       |
-| SSO 构建     | `IAM_SSO_WEB_LOGIN_CREDENTIAL_KID` 与 `IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY` 与 Auth API 配对                              |
-| 时间与防重放 | `IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS`（毫秒）与 `IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS`（秒）逐副本核对及校时 |
-| Cap          | SSO 的 `IAM_SSO_WEB_CAP_ENDPOINT`、`SITE_KEY`、`WASM_URL`、`PAKO_URL`                                                         |
+| 位置         | 核对项                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Auth API     | `IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID` 存在于 `IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON`（缺私钥须启动失败）              |
+| SSO 构建     | `IAM_SSO_WEB_LOGIN_CREDENTIAL_KID` 与 `IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY` 与 Auth API 配对                                     |
+| 时间与防重放 | `IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS`（毫秒）与 `IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS`（秒）逐副本核对及 Redis 校时 |
+| Cap          | SSO 的 `IAM_SSO_WEB_CAP_ENDPOINT`、`SITE_KEY`、`WASM_URL`、`PAKO_URL`                                                                |
 
-> **生产防重放警示**：校验接受 `abs(now - ts) <= MAX_SKEW_MS`，应用自身的默认值（300000ms / 360s）存在重放缺口。生产 Compose 默认使用 300000ms / 660s，并透传两项部署覆盖值。上线前逐副本核对 `NONCE_TTL_SECONDS` **严格大于 `2 × MAX_SKEW_MS`（换算为秒）并叠加副本时钟差与在途延迟**。调整偏移时须同步核对保留期，应用 env 不做交叉校验。
+> **防重放与升级注意**：时间窗口检查（`abs(now - ts) <= MAX_SKEW_MS`）与 `nonce` 占用在 Redis 端以 `TIME` 为单一权威时钟原子执行，单次写入的 TTL 至少覆盖凭证剩余可接受期（含绑定截止时间）+ 1 秒，且不低于配置的 `NONCE_TTL_SECONDS`。应用默认与开发/生产 Compose 均使用 `300000ms / 660s`；启动校验强制要求 `NONCE_TTL_SECONDS * 1000 > 2 × MAX_SKEW_MS`。升级前核对已有部署覆写值满足该不等式（调大 `MAX_SKEW_MS` 时同步调大 `NONCE_TTL_SECONDS` 并留出安全余量），升级过程保持 `login-credential-nonce:<digest>` 键兼容且禁止清空。
 
 更新顺序：停流排空密码登录 → 全量更新 Auth API 副本并核验启动 → 部署匹配公钥构建的 SSO 前端并刷新 CDN → 受控验证有效密码登录、错密+Cap 触发、无效/过期/重放凭证拒绝及时间边界 → 放流。回退须配对恢复 Auth API 与 SSO 前端并清 CDN；严禁批量清空 `login-credential-nonce:<digest>`。
 

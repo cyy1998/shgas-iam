@@ -20,7 +20,8 @@ import { z } from "zod";
 
 const privateKeysJsonRule = "must be a JSON object of non-empty strings";
 const activeLoginCredentialKeyRule = "must exist in IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON";
-const loginCredentialNonceTtlRule = "in milliseconds must be at least IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS";
+const loginCredentialNonceTtlRule =
+  "in milliseconds must be strictly greater than 2 * IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS";
 const wechatQrAgentIdRule = "WeChat QR requires a numeric AgentId";
 const wechatQrCallbackRule = "WeChat QR requires the canonical HTTPS public /sso/wechat-qr/mobile/callback URL";
 
@@ -77,14 +78,17 @@ const RawEnvSchema = z
     IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: nonEmptyString(),
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: jsonRecordString(),
     IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: intString({ default: 5 * 60 * 1000, min: 1 }),
-    IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: intString({ default: 6 * 60, min: 1 }),
+    IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: intString({ default: 11 * 60, min: 1 }),
     IAM_AUTH_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
     IAM_AUTH_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
     IAM_AUTH_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
     IAM_AUTH_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
   })
   .superRefine((raw, ctx) => {
-    if (raw.IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS * 1000 < raw.IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS) {
+    if (
+      raw.IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS * 1000 <=
+      2 * raw.IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS"],
