@@ -88,7 +88,7 @@ describe("Subject Facts PostgreSQL reader", () => {
     expect(row?.employmentRoles).toEqual({
       global: [["global:reader"], []],
       clients: {
-        "c:__proto__": [["role-1"], []],
+        "c:__proto__": [["role-1"], ["role-secondary"]],
         "c:colon:client": [["role-2"], []],
         [`c:${clientCodes[2]}`]: [["role-3"], []],
       },
@@ -98,6 +98,7 @@ describe("Subject Facts PostgreSQL reader", () => {
         "c:12:colon:client:role-2",
         `c:256:${clientCodes[2]}:role-3`,
         "c:9:__proto__:role-1",
+        "c:9:__proto__:role-secondary",
         "g:global:reader",
       ].toSorted(),
     );
@@ -137,7 +138,11 @@ describe("Subject Facts PostgreSQL reader", () => {
       expect(await narrow.getCurrentMobileByUsername(username)).toEqual({ mobile });
       for (const [index, clientCode] of clientCodes.entries()) {
         const directory = await detail.getDetailByUsername(username, clientCode);
-        expect(directory.employments.map(({ roles }) => roles)).toEqual([[`role-${index + 1}`, "global:reader"], []]);
+        const secondaryRoles = index === 0 ? ["role-secondary"] : [];
+        expect(directory.employments.map(({ roles }) => roles)).toEqual([
+          [`role-${index + 1}`, "global:reader"],
+          secondaryRoles,
+        ]);
         const input = {
           subjectIdentifier,
           clientCode,
@@ -145,7 +150,7 @@ describe("Subject Facts PostgreSQL reader", () => {
         } as const;
         const included = await projection.resolve({ ...input, includeCustomAttributes: true }, permission);
         const hidden = await projection.resolve({ ...input, includeCustomAttributes: false }, permission);
-        expect(included.authorization?.roles).toEqual(["global:reader", `role-${index + 1}`]);
+        expect(included.authorization?.roles).toEqual(["global:reader", `role-${index + 1}`, ...secondaryRoles]);
         expect(
           included.employments?.[0]?.responsibilities.map(({ targetOrganization }) => [
             targetOrganization.code,

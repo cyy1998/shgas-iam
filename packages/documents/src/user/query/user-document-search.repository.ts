@@ -1,13 +1,12 @@
-import type { DocumentPage, DocumentSort } from "@iam/contracts";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort, UserDocument } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { userDocuments as table } from "@iam/db/schema";
 import { sql } from "drizzle-orm";
-import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
 import { directoryOrderBy, readDirectoryPage } from "../../query/directory-page";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../document";
 import { compileParsedUserDocumentFilter, type ParsedUserDocumentFilter } from "./user-document.filter";
 import { USER_DOCUMENT_RESULT_LIMIT, type UserDocumentSearchRepositoryPort } from "./user-document-search.port";
-import { userScalarColumns } from "./user-document-search.projection";
+import { selectUserDocumentFields, userScalarColumns } from "./user-document-search.projection";
 
 const visible = sql`${table.searchVisible} AND ${table.schemaVersion} = ${USER_DOCUMENT_SCHEMA_VERSION}`;
 export function createUserDocumentSearchRepository(db: DbClient) {
@@ -17,8 +16,9 @@ export function createUserDocumentSearchRepository(db: DbClient) {
       authenticatedClientCode: string,
       sort: DocumentSort | undefined,
       pagination: DocumentPage | undefined,
-      selection: SelectedFieldsFlat,
+      plan: DocumentSelectionPlan<UserDocument>,
     ) {
+      const selection = selectUserDocumentFields(plan, authenticatedClientCode);
       const where =
         filter === undefined
           ? visible

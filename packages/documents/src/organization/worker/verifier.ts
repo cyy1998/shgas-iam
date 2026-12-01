@@ -6,7 +6,7 @@ import {
   organizationDocuments,
   organizations,
 } from "@iam/db/schema";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { ZodError, z } from "zod";
 import {
   organizationDocumentColumns,
@@ -23,6 +23,7 @@ export interface OrganizationDocumentVerificationFailure {
   count: number;
   organizationIds: number[];
   outboxIds: string[];
+  constraints?: string[];
 }
 
 export interface OrganizationDocumentVerificationReport {
@@ -60,6 +61,27 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
           const documentIds = new Set(documents.map((row) => row.organizationId));
           const dirtyIds = new Set(dirty.map((row) => row.organizationId));
           const failures: OrganizationDocumentVerificationFailure[] = [];
+          const checks = await tx.execute<{ name: string }>(sql`
+            SELECT conname AS name FROM pg_constraint
+            WHERE conrelid = to_regclass('organization_document') AND contype = 'c' AND convalidated AND conenforced
+          `);
+          signal?.throwIfAborted();
+          const validated = new Set(checks.map(({ name }) => name));
+          const missingConstraints = [
+            "organization_document_organization_id_positive_check",
+            "organization_document_schema_version_positive_check",
+            "organization_document_source_version_positive_check",
+            "organization_document_v2_visibility_check",
+            "organization_document_custom_attributes_check",
+          ].filter((name) => !validated.has(name));
+          if (missingConstraints.length)
+            failures.push({
+              code: "document-constraint-missing",
+              count: missingConstraints.length,
+              organizationIds: [],
+              outboxIds: [],
+              constraints: missingConstraints,
+            });
           for (const [code, ids] of [
             ["missing-document", documentIds],
             ["missing-rebuild-state", dirtyIds],

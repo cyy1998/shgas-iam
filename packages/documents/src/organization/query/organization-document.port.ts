@@ -11,6 +11,7 @@ export interface OrganizationDocumentQueryRepositoryPort {
     sort: DocumentSort | undefined,
     pagination: DocumentPage | undefined,
     selection: DocumentSelectionPlan<OrganizationDocument>,
+    startQuery?: () => void,
   ) => Promise<{ readonly rows: readonly Record<string, unknown>[]; readonly total: number }>;
-  readonly getCurrentDocumentByCode: (code: string) => Promise<OrganizationDocumentRow | null>;
+  readonly getCurrentDocumentByCode: (code: string, startQuery?: () => void) => Promise<OrganizationDocumentRow | null>;
 }

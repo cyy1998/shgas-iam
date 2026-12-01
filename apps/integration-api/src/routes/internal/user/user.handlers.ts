@@ -26,7 +26,7 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
-      () => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode),
+      (startQuery) => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode, startQuery),
       (failureStage) => new InternalUserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
@@ -37,7 +37,7 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
-      () => deps.userDocumentSearch.searchParsedDocuments(request, client.clientCode),
+      (startQuery) => deps.userDocumentSearch.searchParsedDocuments(request, client.clientCode, startQuery),
       (failureStage) => new UserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);

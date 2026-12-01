@@ -20,3 +20,11 @@ export function describeDirectoryReadError(error: Error) {
   const { failureStage, sqlState, errorClass, documentId, failurePath } = diagnostic;
   return { failureStage, sqlState, errorClass, documentId, failurePath };
 }
+
+export function redactDirectoryLogPath(path: string, method: string) {
+  if (method !== "GET" && method !== "HEAD") return undefined;
+  const match = /^(\/(?:api\/iam\/)?internal\/)(users|organizations)\/[^/]+\/?$/u.exec(path);
+  if (!match) return undefined;
+  const [, prefix, resource] = match;
+  return `${prefix}${resource}/:${resource === "users" ? "username" : "orgCode"}`;
+}

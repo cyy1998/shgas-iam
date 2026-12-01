@@ -21,7 +21,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS
 
 export interface CreateOrganizationHandlersDeps {
   auditLogWriter: AuditLogWriterPort;
-  organizationDocument: Pick<OrganizationDocumentQueryService, "search" | "getByCode">;
+  organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
   organizationService: Pick<
     OrganizationService,
     "findOrganizationByCode" | "getOrganizationByCode" | "setOrganization" | "updateOrganization"
@@ -34,7 +34,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
   const organizationsSearchDsl: OrganizationRouteHandler<"organizationsSearchDsl"> = async (c) => {
     const input = c.req.valid("json");
     const data = await runWithinBudget(
-      () => deps.organizationDocument.search(input),
+      (startQuery) => deps.organizationDocument.searchParsed(input, startQuery),
       (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
@@ -42,7 +42,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
   const organizationGetByCode: OrganizationRouteHandler<"organizationGetByCode"> = async (c) => {
     const { orgCode } = c.req.valid("param");
     const data = await runWithinBudget(
-      () => deps.organizationDocument.getByCode(orgCode),
+      (startQuery) => deps.organizationDocument.getByCode(orgCode, startQuery),
       (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);

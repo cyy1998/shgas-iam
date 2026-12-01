@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Database, DbTransaction } from "@iam/db";
-import { UserDocumentRebuildReason, userDocumentOutboxEntries, userDocumentRebuildStates } from "@iam/db/schema";
+import {
+  UserDocumentRebuildReason,
+  userDocumentOutboxEntries,
+  userDocumentRebuildStates,
+  userDocuments,
+} from "@iam/db/schema";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
@@ -16,7 +21,10 @@ import {
   UserDocumentOutboxSourceSchema,
   userDocumentSourceReason,
 } from "../invalidation/user-document-source";
-import { userDocumentPublicationValues } from "../publication/user-document-columns";
+import {
+  type UserDocumentPublicationValues,
+  userDocumentPublicationValues,
+} from "../publication/user-document-columns";
 import {
   MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
   type RebuildUserDocumentJobPayload,
@@ -119,7 +127,21 @@ export function createUserDocumentUpdateProcessor<
     batchSize,
   });
 
-  const processor = createDocumentUpdateProcessor({
+  type Publication = { document: TDocument } | { values: UserDocumentPublicationValues };
+
+  function prepareValues(document: TDocument, request: DocumentRebuildRequest) {
+    const profile = input.projection.parseDocumentRow(document);
+    if (profile.userId !== request.targetId || profile.sourceVersion !== request.version)
+      throw new Error("User Document candidate identity or version mismatch");
+    return userDocumentPublicationValues(profile);
+  }
+
+  function publicationValues(candidate: PreparedDocumentPublication<Publication>) {
+    const { document } = candidate;
+    return "values" in document ? document.values : prepareValues(document.document, candidate);
+  }
+
+  const processor = createDocumentUpdateProcessor<UserDocumentOutboxSource, Publication>({
     db: input.db,
     clock: input.clock,
     tables: {
@@ -128,6 +150,11 @@ export function createUserDocumentUpdateProcessor<
       rebuildState: userDocumentRebuildStates,
       targetId: userDocumentRebuildStates.userId,
       requestedAt: userDocumentRebuildStates.dirtyAt,
+      publication: {
+        table: userDocuments,
+        targetId: userDocuments.userId,
+        version: userDocuments.sourceVersion,
+      },
     },
     parseSource: (source) => UserDocumentOutboxSourceSchema.parse(source),
     expand: async (tx, source, observedAt) => await expandUserDocumentSource(tx, source.change, observedAt),
@@ -146,7 +173,7 @@ export function createUserDocumentUpdateProcessor<
             .createBuilder({ db: tx, clock: { nowDate: () => observedAt }, batchSize: input.batchSize })
             .buildOne({ userId, sourceVersion: version });
           if (built === null) throw new Error("User Document source is missing");
-          return built;
+          return { document: built };
         },
         { isolationLevel: "repeatable read", accessMode: "read only" },
       );
@@ -155,26 +182,22 @@ export function createUserDocumentUpdateProcessor<
       const results = await input.projection
         .createBuilder({ db: tx, clock: { nowDate: () => observedAt }, batchSize })
         .buildManyResults(requests.map(({ targetId, version }) => ({ userId: targetId, sourceVersion: version })));
-      return results.map((result): DocumentBuildResult<TDocument> => {
+      return results.map((result): DocumentBuildResult<Publication> => {
         const identity = { targetId: result.userId, version: result.sourceVersion };
         if (result.status === "failed") return { ...identity, status: "failed", error: result.error };
         if (result.status !== "built") throw new Error("User Document batch result status is invalid");
         try {
-          const document = input.projection.parseDocumentRow(result.document);
-          if (document.userId !== result.userId || document.sourceVersion !== result.sourceVersion)
-            throw new Error("User Document candidate identity or version mismatch");
-          return { ...identity, status: "built", document };
+          const values = prepareValues(result.document, identity);
+          return { ...identity, status: "built", document: { values } };
         } catch (error) {
           return { ...identity, status: "failed", error };
         }
       });
     },
     async publish(tx, prepared) {
-      const profile = input.projection.parseDocumentRow(prepared.document);
-      if (profile.userId !== prepared.targetId || profile.sourceVersion !== prepared.version)
-        throw new Error("User Document candidate identity or version mismatch");
-      const published = await input.projection.createRowRepository(tx).upsert(profile);
-      if (!published) throw new Error("User Document publication is older than stored version");
+      const values = publicationValues(prepared);
+      const written = await input.projection.createRowRepository(tx).upsertPreparedValues([values]);
+      if (written.length !== 1) throw new Error("User Document publication is older than stored version");
       await tx
         .update(userDocumentRebuildStates)
         .set({
@@ -188,15 +211,11 @@ export function createUserDocumentUpdateProcessor<
         })
         .where(eq(userDocumentRebuildStates.userId, prepared.targetId));
     },
-    publicationPayload: userDocumentPublicationValues,
+    publicationPayload: (publication) =>
+      "values" in publication ? publication.values : userDocumentPublicationValues(publication.document),
     async publishMany(tx, prepared) {
-      const profiles = prepared.map((candidate) => {
-        const profile = input.projection.parseDocumentRow(candidate.document);
-        if (profile.userId !== candidate.targetId || profile.sourceVersion !== candidate.version)
-          throw new Error("User Document candidate identity or version mismatch");
-        return profile;
-      });
-      const written = await input.projection.createRowRepository(tx).upsertMany(profiles);
+      const values = prepared.map(publicationValues);
+      const written = await input.projection.createRowRepository(tx).upsertPreparedValues(values);
       if (written.length) {
         const registered = await tx.execute<{ userId: number }>(sql`UPDATE ${userDocumentRebuildStates} AS state SET
           post_publication_version=state.version, post_publication_status='pending',
@@ -251,9 +270,14 @@ export function createUserDocumentUpdateProcessor<
 
   return {
     processOutbox: processor.processOutbox,
-    prepareRebuild: processor.prepareRebuild,
+    async prepareRebuild(request: DocumentRebuildRequest): Promise<PreparedDocumentPublication<TDocument> | null> {
+      const prepared = await processor.prepareRebuild(request);
+      if (!prepared) return null;
+      if ("values" in prepared.document) throw new Error("User Document single build must return the document");
+      return { ...prepared, document: prepared.document.document };
+    },
     async publishPrepared(prepared: PreparedDocumentPublication<TDocument>) {
-      const report = await processor.publishPreparedBatch([prepared]);
+      const report = await processor.publishPreparedBatch([{ ...prepared, document: { document: prepared.document } }]);
       for (const published of report.published) await postPublication.process(published.targetId, published.version);
       if (report.failed.length)
         throw new AggregateError(

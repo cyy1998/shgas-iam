@@ -512,6 +512,13 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
     .update(userDocuments)
     .set({ roleKeys: ["drift"] })
     .where(eq(userDocuments.userId, user.id));
+  const drifted = await post(application, `${path}/preview`, input);
+  expect(await responseData(drifted)).toEqual({ status: "match" });
+
+  await harness.db
+    .update(userDocuments)
+    .set({ publicEmployments: [{}], employmentRoles: { global: [[]], clients: {} } })
+    .where(eq(userDocuments.userId, user.id));
   const invalid = await post(application, `${path}/preview`, input);
   expect(await responseData(invalid)).toEqual({ status: "unavailable" });
 });

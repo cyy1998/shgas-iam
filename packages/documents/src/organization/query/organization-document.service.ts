@@ -7,7 +7,10 @@ import {
   OrganizationDocumentResultTooLargeError,
   OrganizationDocumentUnavailableError,
 } from "./organization-document.error";
-import { OrganizationDocumentRequestSchema } from "./organization-document.filter";
+import {
+  OrganizationDocumentRequestSchema,
+  type ParsedOrganizationDocumentRequest,
+} from "./organization-document.filter";
 import {
   ORGANIZATION_DOCUMENT_RESULT_LIMIT,
   type OrganizationDocumentQueryRepositoryPort,
@@ -17,11 +20,26 @@ import { projectOrganizationFields } from "./organization-document.projection";
 export function createOrganizationDocumentQueryService(deps: {
   readonly repository: OrganizationDocumentQueryRepositoryPort;
 }) {
+  async function searchParsed(request: ParsedOrganizationDocumentRequest, startQuery?: () => void) {
+    const { filter, sort, select } = request;
+    const pagination = resolveDocumentPagination(request);
+    const plan = organizationDocumentSelection.compileParsedSelection(select);
+    return await searchDirectory({
+      pagination,
+      resultLimit: ORGANIZATION_DOCUMENT_RESULT_LIMIT,
+      read: () => deps.repository.searchCurrentDocuments(filter, sort, pagination, plan, startQuery),
+      project: (row) => projectOrganizationFields(row, plan),
+      unavailable: (failure) => new OrganizationDocumentUnavailableError(failure),
+      resultTooLarge: () => new OrganizationDocumentResultTooLargeError(),
+    });
+  }
+
   return {
-    async getByCode(code: string) {
+    searchParsed,
+    async getByCode(code: string, startQuery?: () => void) {
       let row: OrganizationDocumentRow | null;
       try {
-        row = await deps.repository.getCurrentDocumentByCode(code);
+        row = await deps.repository.getCurrentDocumentByCode(code, startQuery);
       } catch (error) {
         throw new OrganizationDocumentUnavailableError(describeDirectoryReadFailure(error, "query"));
       }
@@ -41,17 +59,7 @@ export function createOrganizationDocumentQueryService(deps: {
     async search(input: unknown) {
       const request = OrganizationDocumentRequestSchema.safeParse(input);
       if (!request.success) throw new OrganizationDocumentFilterValidationError();
-      const { filter, sort, select } = request.data;
-      const pagination = resolveDocumentPagination(request.data);
-      const plan = organizationDocumentSelection.compileSelection(select);
-      return await searchDirectory({
-        pagination,
-        resultLimit: ORGANIZATION_DOCUMENT_RESULT_LIMIT,
-        read: () => deps.repository.searchCurrentDocuments(filter, sort, pagination, plan),
-        project: (row) => projectOrganizationFields(row, plan),
-        unavailable: (failure) => new OrganizationDocumentUnavailableError(failure),
-        resultTooLarge: () => new OrganizationDocumentResultTooLargeError(),
-      });
+      return await searchParsed(request.data);
     },
   };
 }

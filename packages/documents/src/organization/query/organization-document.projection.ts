@@ -6,6 +6,7 @@ import {
   type SelectedDocument,
 } from "@iam/contracts";
 import { organizationDocuments as table } from "@iam/db/schema";
+import { sql } from "drizzle-orm";
 import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
 import { DirectoryIntegrityError } from "../../query/directory-search";
 import { organizationDocumentRowSelection } from "../columns";
@@ -34,10 +35,7 @@ const validators = {
   isEntity: isBoolean,
   path: (value: unknown) => Array.isArray(value) && value.length >= 1 && value.length <= OrganizationLevel.Five,
   customAttributes: (value: unknown) =>
-    value !== null &&
-    typeof value === "object" &&
-    Object.getPrototypeOf(value) === Object.prototype &&
-    Object.keys(value).length > 0,
+    value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype,
 };
 const selectableColumns = { ...organizationScalarColumns, path: table.path, customAttributes: table.customAttributes };
 
@@ -47,8 +45,11 @@ export function selectOrganizationFields(plan: DocumentSelectionPlan<Organizatio
     if (!Object.hasOwn(selectableColumns, field)) throw new Error("Missing Organization Document column");
     selection[field] = selectableColumns[field as keyof typeof selectableColumns];
   }
-  if (plan.fields.has("customAttributes"))
+  if (plan.fields.has("customAttributes")) {
+    // The presence bit distinguishes stored empty/JSON-null attributes from SQL NULL.
+    selection.customAttributes = sql`NULLIF(${table.customAttributes}, '{}'::jsonb)`;
     selection.attributesPresent = organizationDocumentRowSelection.attributesPresent;
+  }
   return selection;
 }
 
@@ -67,7 +68,7 @@ export function projectOrganizationFields(
     projected[field] = value;
   }
   try {
-    return plan.project(projected as SelectedDocument<OrganizationDocument>);
+    return plan.project(projected as SelectedDocument<OrganizationDocument>, { requireSelectedFields: true });
   } catch (error) {
     throw new DirectoryIntegrityError("path", id, error);
   }

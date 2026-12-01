@@ -216,9 +216,9 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
       await tx.insert(userDocuments).values({
         userId: adminId,
         subjectIdentifier: scenario.adminSubjectIdentifier,
-        // Deliberately noncurrent storage metadata exercises production backfill.
+        // Exercise backfill when an older storage layout already has an advanced publication version.
         schemaVersion: 1,
-        sourceVersion: "1",
+        sourceVersion: "7",
         searchVisible: false,
         publishedAt: input.clock.nowDate(),
       });

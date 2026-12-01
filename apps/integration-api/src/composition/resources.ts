@@ -1,3 +1,4 @@
+import type { DbClient } from "@iam/db";
 import { relations } from "@iam/db/relations";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -15,6 +16,18 @@ export function createDatabaseResource(databaseUrl: string, applicationName: str
   });
   return {
     db: drizzle({ client, relations }),
+    async withConnection<T>(startQuery: (() => void) | undefined, read: (db: DbClient) => Promise<T>): Promise<T> {
+      const connection = await client.reserve();
+      try {
+        // postgres.js reserves a tagged SQL function without the pool options Drizzle reads.
+        const db = drizzle({ client: Object.assign(connection, { options: client.options }), relations });
+        // Wait for a ready connection before handing the request to the driver.
+        startQuery?.();
+        return await read(db);
+      } finally {
+        connection.release();
+      }
+    },
     close: () => client.end({ timeout: 5 }),
   };
 }

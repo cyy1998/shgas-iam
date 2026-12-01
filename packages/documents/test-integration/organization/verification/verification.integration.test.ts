@@ -59,6 +59,55 @@ test("normal first build passes a complete independent inventory including proce
   });
 });
 
+test("valid publications still require a validated, enforced v2 CHECK", async () => {
+  await publishAll();
+  const verifier = createOrganizationDocumentVerifier({ db: harness.db });
+  const [check] = await harness.sql<{ definition: string }[]>`
+    SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+    WHERE conrelid = 'organization_document'::regclass AND conname = 'organization_document_v2_visibility_check'`;
+  if (!check) throw new Error("Expected the v2 visibility CHECK");
+  const missingCheck = {
+    code: "document-constraint-missing",
+    count: 1,
+    organizationIds: [],
+    outboxIds: [],
+    constraints: ["organization_document_v2_visibility_check"],
+  };
+  await harness.sql`ALTER TABLE organization_document DROP CONSTRAINT organization_document_v2_visibility_check`;
+  try {
+    const missing = await verifier.verify();
+    expect(missing).toMatchObject({ status: "failed", failures: [missingCheck] });
+    await harness.sql.unsafe(`ALTER TABLE organization_document
+      ADD CONSTRAINT organization_document_v2_visibility_check ${check.definition} NOT VALID`);
+    const unvalidated = await verifier.verify();
+    expect(unvalidated).toMatchObject({ status: "failed", failures: [missingCheck] });
+    await harness.sql`ALTER TABLE organization_document DROP CONSTRAINT organization_document_v2_visibility_check`;
+    await harness.sql.unsafe(`ALTER TABLE organization_document
+      ADD CONSTRAINT organization_document_v2_visibility_check ${check.definition} NOT ENFORCED`);
+    const unenforced = await verifier.verify();
+    expect(unenforced).toMatchObject({ status: "failed", failures: [missingCheck] });
+  } finally {
+    await harness.sql`ALTER TABLE organization_document DROP CONSTRAINT IF EXISTS organization_document_v2_visibility_check`;
+    await harness.sql.unsafe(`ALTER TABLE organization_document
+      ADD CONSTRAINT organization_document_v2_visibility_check ${check.definition}`);
+  }
+});
+
+test("backfill publishes past both missing and lagging Rebuild State versions", async () => {
+  await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
+    VALUES (1, 1, 7, false), (2, 1, 11, false)`;
+  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version) VALUES (2, 3)`;
+  await publishAll();
+  const rows = await harness.sql`SELECT organization_id, schema_version, source_version, search_visible
+    FROM organization_document ORDER BY organization_id`;
+  expect([...rows]).toEqual([
+    { organization_id: 1, schema_version: 2, source_version: "8", search_visible: true },
+    { organization_id: 2, schema_version: 2, source_version: "12", search_visible: false },
+  ]);
+  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  expect(report.status).toBe("passed");
+});
+
 async function publishAll() {
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
   const rebuildJobs: OrganizationRebuildJobPayload[] = [];

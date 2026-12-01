@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { randomInt } from "node:crypto";
 import createApp from "@iam/api-core/core/create-app";
 import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts";
 import { clients, organizationDocuments, userDocuments } from "@iam/db/schema";
@@ -8,7 +9,10 @@ import {
   createOrganizationDocumentQueryService,
 } from "@iam/documents/organization";
 import { createIntegrationApiApp } from "@integration-api/app";
+import { createDatabaseResource } from "@integration-api/composition/resources";
+import { INTERNAL_QUERY_POOL_MAX } from "@integration-api/database-pool-limits";
 import { describeDirectoryReadError } from "@integration-api/routes/internal/_directory-read-diagnostic";
+import { createInternalHandlerBudget } from "@integration-api/routes/internal/_handler-budget";
 import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";
 import appConfig from "@integration-api/testing/internal-http.config";
@@ -93,10 +97,14 @@ test("expired searches and details leave the shared organization query queue and
     const handlers = createOrganizationHandlers({
       organizationDocument: createOrganizationDocumentQueryService({
         repository: {
-          searchCurrentDocuments: (...args) =>
-            atQueryBoundary("search", () => repository.searchCurrentDocuments(...args)),
-          getCurrentDocumentByCode: (code) =>
-            atQueryBoundary("detail", () => repository.getCurrentDocumentByCode(code)),
+          searchCurrentDocuments: (filter, sort, pagination, plan, startQuery) => {
+            startQuery?.();
+            return atQueryBoundary("search", () => repository.searchCurrentDocuments(filter, sort, pagination, plan));
+          },
+          getCurrentDocumentByCode: (code, startQuery) => {
+            startQuery?.();
+            return atQueryBoundary("detail", () => repository.getCurrentDocumentByCode(code));
+          },
         },
       }),
       auditLogWriter: { recordAuditLog: async () => {} },
@@ -168,6 +176,68 @@ test("expired searches and details leave the shared organization query queue and
     await pg.close();
   }
 });
+
+test("an admitted directory read waiting for a connection sends no SQL after the HTTP deadline", async () => {
+  const pg = await createDrizzlePostgresTestHarness();
+  const pool = createDatabaseResource(pg.databaseUrl, "directory-delayed-checkout", true);
+  const release = Promise.withResolvers<void>();
+  const held: Promise<void>[] = [];
+  let pending: Promise<unknown> | undefined;
+  try {
+    const probe = randomInt(1, 2 ** 31);
+    await pg.sql`ALTER TABLE organization_document RENAME TO organization_document_fixture`;
+    await pg.sql.unsafe(`CREATE VIEW organization_document AS
+      SELECT 1 AS organization_id, 2 AS schema_version, 'PROBE'::text AS code, 'Probe'::text AS name,
+        pg_try_advisory_lock(${probe}::bigint) AS search_visible`);
+    const countExecutions = async () => {
+      const [row] = await pg.sql<{ count: number }[]>`SELECT count(*)::int AS count FROM pg_locks
+        WHERE locktype = 'advisory' AND classid = 0 AND objid = ${probe}::oid AND objsubid = 1`;
+      return row?.count;
+    };
+
+    await Promise.all(
+      Array.from({ length: INTERNAL_QUERY_POOL_MAX }, () => {
+        const reserved = Promise.withResolvers<void>();
+        const holding = pool.withConnection(undefined, async () => {
+          reserved.resolve();
+          await release.promise;
+        });
+        held.push(holding);
+        return Promise.race([reserved.promise, holding]);
+      }),
+    );
+    const run = createInternalHandlerBudget();
+    const read = (startQuery: () => void) =>
+      pool.withConnection(startQuery, (db) =>
+        createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) }).search(
+          {},
+        ),
+      );
+    const response = await run(
+      (startQuery) => {
+        pending = read(startQuery);
+        return pending;
+      },
+      (stage) => new Error(stage),
+    ).catch((error: unknown) => error);
+    expect(response).toMatchObject({ message: "queue" });
+    release.resolve();
+    await Promise.all(held);
+    const skipped = await pending?.catch((error: unknown) => error);
+    expect(skipped).toMatchObject({ message: "queue" });
+    expect(await countExecutions()).toBe(0);
+
+    const recovered = await run(read, (stage) => new Error(stage));
+    expect(recovered.items).toEqual([{ code: "PROBE", name: "Probe" }]);
+    expect(await countExecutions()).toBe(1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(held);
+    await pending?.catch(() => undefined);
+    await pool.close();
+    await pg.close();
+  }
+}, 10_000);
 
 const privateFilter = "governance-private-filter";
 const privateDocument = "governance-private-document";
@@ -338,10 +408,21 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
         expect(response.status).toBe(200);
       }
 
+      for (const [index, template] of [
+        [1, "/internal/users/:username"],
+        [3, "/internal/organizations/:orgCode"],
+      ] as const) {
+        const detailLogs = logs
+          .map((line) => JSON.parse(line))
+          .filter((entry) => entry.requestId === `integrity-${index}` && entry.statusCode === 503);
+        expect(detailLogs).toHaveLength(2);
+        for (const entry of detailLogs) expect(entry).toMatchObject({ path: template, route: template });
+      }
       const output = logs.join("");
       for (const value of [
         privateFilter,
         privateDocument,
+        detailKey,
         "Failed query",
         "statement timeout",
         String.raw`from \"user_document\"`,

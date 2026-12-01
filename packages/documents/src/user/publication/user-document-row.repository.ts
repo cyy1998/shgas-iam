@@ -2,12 +2,12 @@ import type { DbClient } from "@iam/db";
 import { userDocuments } from "@iam/db/schema";
 import { sql } from "drizzle-orm";
 import type { PublishedUserDocument } from "../document";
-import { userDocumentPublicationValues } from "./user-document-columns";
+import { type UserDocumentPublicationValues, userDocumentPublicationValues } from "./user-document-columns";
 
 export function createUserDocumentRowRepository(db: DbClient) {
-  async function upsertMany(inputs: readonly PublishedUserDocument[]) {
+  async function upsertPreparedValues(inputs: readonly UserDocumentPublicationValues[]) {
     if (inputs.length > 1_000) throw new RangeError("User Document publication batch exceeds its target limit");
-    const values = inputs.map(userDocumentPublicationValues).sort((left, right) => left.userId - right.userId);
+    const values = [...inputs].sort((left, right) => left.userId - right.userId);
     if (!values.length) return [];
     if (new Set(values.map(({ userId }) => userId)).size !== values.length)
       throw new TypeError("User Document publication contains duplicate targets");
@@ -43,8 +43,14 @@ export function createUserDocumentRowRepository(db: DbClient) {
     return rows.map(({ userId }) => userId);
   }
 
+  async function upsertMany(inputs: readonly PublishedUserDocument[]) {
+    if (inputs.length > 1_000) throw new RangeError("User Document publication batch exceeds its target limit");
+    return await upsertPreparedValues(inputs.map(userDocumentPublicationValues));
+  }
+
   return {
     upsertMany,
+    upsertPreparedValues,
     async upsert(input: PublishedUserDocument) {
       return (await upsertMany([input])).length > 0;
     },

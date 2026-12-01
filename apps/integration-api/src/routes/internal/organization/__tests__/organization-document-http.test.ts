@@ -27,6 +27,9 @@ const publishedDocument = {
 const publishedRow = {
   ...publishedDocument,
   organizationId: 1,
+  schemaVersion: 2,
+  sourceVersion: "7",
+  rebuiltAt: new Date(),
   searchVisible: true,
   pathCodes: ["ROOT"],
   attributesPresent: false,
@@ -58,6 +61,7 @@ test("exact directory detail uses the same paused published document as search",
 
 test.each([
   { name: "missing publication", rows: [], status: 404 },
+  { name: "invalid rebuild time", rows: [{ ...publishedRow, rebuiltAt: new Date(NaN) }], status: 503 },
   { name: "corrupt publication", rows: [{ ...publishedRow, pathCodes: ["DRIFT"] }], status: 503 },
 ])("exact directory detail reports $status for $name", async ({ rows, status }) => {
   const app = createProductionApp(async () => rows);

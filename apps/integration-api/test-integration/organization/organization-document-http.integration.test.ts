@@ -572,6 +572,10 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     const strict = await detail("DEPT");
     expect(strict.status).toBe(503);
 
+    await harness.sql`UPDATE organization_document SET path = jsonb_set(path, '{0,code}', '{"private":"opaque"}')
+      WHERE organization_id = 10`;
+    expect((await searchRequest({ filter, select: ["path.code"] })).status).toBe(503);
+    expect((await searchRequest({ filter, select: ["path"] })).status).toBe(200);
     await harness.sql`UPDATE organization_document SET path = '[null]' WHERE organization_id = 10`;
     const scalars = await searchRequest({ filter });
     expect(scalars.status).toBe(200);

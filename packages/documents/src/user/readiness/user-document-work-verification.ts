@@ -42,7 +42,7 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
   }
   const checks = await db.execute<{ name: string }>(sql`
     SELECT conname AS name FROM pg_constraint
-    WHERE conrelid = to_regclass('user_document') AND contype = 'c' AND convalidated
+    WHERE conrelid = to_regclass('user_document') AND contype = 'c' AND convalidated AND conenforced
   `);
   const validated = new Set(checks.map(({ name }) => name));
   for (const name of [

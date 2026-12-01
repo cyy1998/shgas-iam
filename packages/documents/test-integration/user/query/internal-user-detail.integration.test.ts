@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ApiErrorCode } from "@iam/contracts";
+import { relations } from "@iam/db/relations";
 import { userDocuments } from "@iam/db/schema";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { createInternalUserDocumentQueryRepository } from "../../../src/user/query/internal-user-query.repository";
 import { createInternalUserDocumentQueryService } from "../../../src/user/query/internal-user-query.service";
@@ -10,7 +12,6 @@ import { createUserDocumentQueryService } from "../../../src/user/query/user-doc
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
-const now = new Date("2026-08-22T12:00:00.000Z");
 let harness: PostgresTestHarness | undefined;
 
 beforeAll(async () => {
@@ -73,23 +74,35 @@ describe("Internal User Document Detail", () => {
         '[]'::jsonb, '{"global":[],"clients":{}}'::jsonb, '{}', '{}'
       FROM generate_series(1, 2000) id`;
     await harness!.sql`ANALYZE user_document`;
-    const plans = await harness!.sql.begin(async (tx) => {
+    const statements: Array<{ text: string; params: unknown[] }> = [];
+    const db = drizzle({
+      client: harness!.sql,
+      relations,
+      logger: { logQuery: (text, params) => statements.push({ text, params }) },
+    });
+    await createUserDocumentQueryRepository(db).getCurrentMobileByUsername("user-121");
+    await createInternalUserDocumentQueryRepository(db).getCurrentByUsername("user-121");
+    expect(statements).toHaveLength(2);
+    expect(statements[0]?.text).not.toMatch(/custom_attributes|public_employments|employment_roles/u);
+    await harness!.sql.begin(async (tx) => {
       await tx`SET LOCAL plan_cache_mode = force_generic_plan`;
-      await tx`PREPARE mobile_lookup(text, integer) AS SELECT mobile FROM user_document
-        WHERE search_visible AND schema_version = $2 AND username = $1 LIMIT 2`;
-      await tx`PREPARE detail_lookup(text, integer) AS SELECT * FROM user_document
-        WHERE search_visible AND schema_version = $2 AND username = $1 ORDER BY user_id LIMIT 2`;
-      try {
-        return [
-          await tx`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE mobile_lookup('user-121', 2)`,
-          await tx`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE detail_lookup('user-121', 2)`,
-        ];
-      } finally {
-        await tx`DEALLOCATE mobile_lookup`;
-        await tx`DEALLOCATE detail_lookup`;
+      for (const { text, params } of statements) {
+        const args = params
+          .map((param) => {
+            if (typeof param === "number" && Number.isSafeInteger(param)) return String(param);
+            if (param === "user-121") return "'user-121'";
+            throw new Error("Unexpected username lookup parameter");
+          })
+          .join(", ");
+        await tx.unsafe(`PREPARE username_lookup AS ${text}`);
+        try {
+          const plan = await tx.unsafe(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE username_lookup(${args})`);
+          expect(JSON.stringify(plan)).toContain('"Index Name":"user_document_username_idx"');
+        } finally {
+          await tx`DEALLOCATE username_lookup`;
+        }
       }
     });
-    for (const plan of plans) expect(JSON.stringify(plan)).toContain('"Index Name":"user_document_username_idx"');
   });
 
   test("reads only the strict current Detail by username", async () => {

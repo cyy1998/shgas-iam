@@ -37,12 +37,46 @@ const scalarValidators = {
 
 const publicFields = ["isPrimary", "organization", "position", "responsibilities"];
 
-export function prepareUserDocumentProjection(plan: DocumentSelectionPlan<UserDocument>) {
+function employmentReadNeeds(plan: DocumentSelectionPlan<UserDocument>) {
   const employments = plan.fields.get("employments");
   const needsRoles = employments !== undefined && (employments.whole || employments.fields.has("roles"));
   const needsPublic =
     employments !== undefined &&
     (employments.whole || Array.from(employments.fields.keys()).some((field) => field !== "roles"));
+  return { employments, needsRoles, needsPublic };
+}
+
+export function selectUserDocumentFields(
+  plan: DocumentSelectionPlan<UserDocument>,
+  clientCode: string,
+): SelectedFieldsFlat {
+  const { needsRoles, needsPublic } = employmentReadNeeds(plan);
+  const selection: SelectedFieldsFlat = { userId: table.userId, searchVisible: table.searchVisible };
+  for (const field of plan.fields.keys()) {
+    if (Object.hasOwn(userScalarColumns, field))
+      selection[field] = userScalarColumns[field as keyof typeof userScalarColumns];
+  }
+  if (plan.fields.has("customAttributes")) {
+    // The presence bit distinguishes stored empty/JSON-null attributes from SQL NULL.
+    selection.customAttributes = sql`NULLIF(${table.customAttributes}, '{}'::jsonb)`;
+    selection.attributesPresent = sql<boolean>`${table.customAttributes} IS NOT NULL`;
+  }
+  if (needsPublic) selection.publicEmployments = table.publicEmployments;
+  if (needsRoles) {
+    const key = clientRoleBucketKey(clientCode);
+    const clients = sql`${table.employmentRoles}->'clients'`;
+    const bucket = sql`(${clients})->(${key}::text)`;
+    selection.globalRoles = sql`${table.employmentRoles}->'global'`;
+    selection.clientRoleSlots = bucket;
+    selection.clientRoleBucketExists = sql<boolean | null>`
+      CASE WHEN jsonb_typeof(${clients}) = 'object' THEN (${clients}) ? (${key}::text) END`;
+    selection.clientRoleBucketType = sql<string | null>`jsonb_typeof(${bucket})`;
+  }
+  return selection;
+}
+
+export function prepareUserDocumentProjection(plan: DocumentSelectionPlan<UserDocument>) {
+  const { employments, needsRoles, needsPublic } = employmentReadNeeds(plan);
   const wholePublic =
     employments !== undefined &&
     !employments.whole &&
@@ -53,57 +87,34 @@ export function prepareUserDocumentProjection(plan: DocumentSelectionPlan<UserDo
     plan.fields.has(field),
   ) as (keyof typeof userScalarColumns)[];
 
-  return {
-    select(clientCode: string): SelectedFieldsFlat {
-      const selection: SelectedFieldsFlat = { userId: table.userId, searchVisible: table.searchVisible };
-      for (const field of scalars) selection[field] = userScalarColumns[field];
-      if (hasAttributes) {
-        selection.customAttributes = table.customAttributes;
-        selection.attributesPresent = sql<boolean>`${table.customAttributes} IS NOT NULL`;
-      }
-      if (needsPublic) selection.publicEmployments = table.publicEmployments;
-      if (needsRoles) {
-        const key = clientRoleBucketKey(clientCode);
-        const clients = sql`${table.employmentRoles}->'clients'`;
-        const bucket = sql`(${clients})->(${key}::text)`;
-        selection.globalRoles = sql`${table.employmentRoles}->'global'`;
-        selection.clientRoleSlots = bucket;
-        selection.clientRoleBucketExists = sql<boolean | null>`
-          CASE WHEN jsonb_typeof(${clients}) = 'object' THEN (${clients}) ? (${key}::text) END`;
-        selection.clientRoleBucketType = sql<string | null>`jsonb_typeof(${bucket})`;
-      }
-      return selection;
-    },
-    project(row: Record<string, unknown>): SelectedDocument<UserDocument> {
-      const id = typeof row.userId === "number" ? row.userId : undefined;
-      if (id === undefined) throw new DirectoryIntegrityError("userId");
-      if (row.searchVisible !== true) throw new DirectoryIntegrityError("searchVisible", id);
-      const document: Record<string, unknown> = {};
-      for (const field of scalars) {
-        if (!scalarValidators[field](row[field])) throw new DirectoryIntegrityError(field, id);
-        document[field] = row[field];
-      }
-      if (hasAttributes && (row.customAttributes !== null || row.attributesPresent !== false)) {
-        if (!isObject(row.customAttributes) || Object.keys(row.customAttributes).length === 0)
-          throw new DirectoryIntegrityError("customAttributes", id);
-        document.customAttributes = row.customAttributes;
-      }
-      let publicEmployments: unknown[] | undefined;
-      if (needsPublic) {
-        if (!Array.isArray(row.publicEmployments)) throw new DirectoryIntegrityError("employments", id);
-        publicEmployments = row.publicEmployments;
-        document.employments = publicEmployments;
-      }
-      if (needsRoles) document.employments = projectEmploymentsWithRoles(row, id, publicEmployments);
-      if (wholePublic || (needsRoles && !needsPublic)) {
-        return document as SelectedDocument<UserDocument>;
-      }
-      try {
-        return plan.project(document as SelectedDocument<UserDocument>);
-      } catch (error) {
-        throw new DirectoryIntegrityError("employments", id, error);
-      }
-    },
+  return function project(row: Record<string, unknown>): SelectedDocument<UserDocument> {
+    const id = typeof row.userId === "number" ? row.userId : undefined;
+    if (id === undefined) throw new DirectoryIntegrityError("userId");
+    if (row.searchVisible !== true) throw new DirectoryIntegrityError("searchVisible", id);
+    const document: Record<string, unknown> = {};
+    for (const field of scalars) {
+      if (!scalarValidators[field](row[field])) throw new DirectoryIntegrityError(field, id);
+      document[field] = row[field];
+    }
+    if (hasAttributes && (row.customAttributes !== null || row.attributesPresent !== false)) {
+      if (!isObject(row.customAttributes)) throw new DirectoryIntegrityError("customAttributes", id);
+      document.customAttributes = row.customAttributes;
+    }
+    let publicEmployments: unknown[] | undefined;
+    if (needsPublic) {
+      if (!Array.isArray(row.publicEmployments)) throw new DirectoryIntegrityError("employments", id);
+      publicEmployments = row.publicEmployments;
+      document.employments = publicEmployments;
+    }
+    if (needsRoles) document.employments = projectEmploymentsWithRoles(row, id, publicEmployments);
+    if (wholePublic || (needsRoles && !needsPublic)) {
+      return document as SelectedDocument<UserDocument>;
+    }
+    try {
+      return plan.project(document as SelectedDocument<UserDocument>, { requireSelectedFields: true });
+    } catch (error) {
+      throw new DirectoryIntegrityError("employments", id, error);
+    }
   };
 }
 

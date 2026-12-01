@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 export const SUBJECT_FACTS_CACHE_KEY_PREFIX = "user-document:subject-facts:";
 
 const PUBLISH_IF_NOT_OLDER_SCRIPT = `
@@ -65,12 +67,14 @@ export function createSubjectFactsRedisInspector<TRecord>(
       return values.map((value, index) => {
         if (value === null) return { status: "missing" as const };
         try {
-          const record = parse(JSON.parse(value));
+          const raw: unknown = JSON.parse(value);
+          const record = parse(raw);
           if (
             typeof record !== "object" ||
             record === null ||
             !("subjectIdentifier" in record) ||
-            record.subjectIdentifier !== subjectIdentifiers[index]
+            record.subjectIdentifier !== subjectIdentifiers[index] ||
+            !isDeepStrictEqual(raw, record)
           ) {
             return { status: "invalid" as const };
           }

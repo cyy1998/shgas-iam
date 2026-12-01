@@ -66,7 +66,7 @@ v2 发布行包含根标量列、独立的 `path` 和可选 `custom_attributes` 
 
 1. 根标量直接使用独立列，`in` 使用无长度修饰的数组参数。详情使用带 `WHERE search_visible` 的用户 `(username, user_id)` 与组织单列 `(code)` 局部索引定位，最多读取两行以检出歧义。
 2. 高频组织子树及角色按 `text[]` GIN 候选下推，随后按同一作用域精确复核。每个候选用户在任职循环外提取一次 Global Role 与当前 Client 槽，仅含角色条件的任职 `exists` 可跳过读取 `public_employments`。
-3. 用户长尾嵌套条件用 `public_employments @? ($param::jsonpath)` 走 `jsonb_path_ops` GIN 候选加速，单叶 `in` 最多 50 值，始终保留精确复核。跨树责任的路径不用任职组织的倒排数组。应用准入按 Subject Identifier 点查并禁用衍生候选。
+3. 用户长尾嵌套条件用 `public_employments @? ($param::jsonpath)` 走 `jsonb_path_ops` GIN 候选加速，单叶 `in` 最多 50 值，始终保留精确复核。跨树责任的路径不用任职组织的倒排数组。应用准入按 Subject Identifier 点查和严格校验权威列。全列 PostgreSQL 核验独立检测衍生数组漂移。
 
 [搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)
 
@@ -91,3 +91,12 @@ PostgreSQL 18.4 单次独立运行记录如下。写入时间覆盖 SQL 批次�
 | `organization_document.path_codes` | 3,325,952 | 2,269,184 | 26                   | 15                   |
 
 在这一墓碑比例下，局部 GIN 对角色索引空间、路径查询和写入 WAL 有明显收益。任职 JSONB GIN 主要由活文档负载决定，体积差距较小。执行计划测试保留这组对比，当前迁移继续使用首批索引。
+
+同一测试在 PostgreSQL 18.4 用正式 Worker 批量入口更新迁移占位行。每种文档发布 400 条活文档和 1,200 条墓碑，另有 4 条公共祖先组织文档，批次上限 100。计时覆盖源快照读取、拆列、字节分批、`ON CONFLICT` 发布和同事务回执。用户侧还执行后处理的 PostgreSQL 工作，Redis Facts 与 Subject Access 外部调用使用测试替身。
+
+| Worker 批量发布       | 普通 GIN                 | 局部 GIN                 |
+| --------------------- | ------------------------ | ------------------------ |
+| User Document         | 500 ms / 6,782,976 B WAL | 474 ms / 7,512,064 B WAL |
+| Organization Document | 722 ms / 3,858,432 B WAL | 629 ms / 2,736,128 B WAL |
+
+用例同时输出实际发布后的索引大小。上述采样用于比较沙箱内的读写路径，生产维护窗口的估算还要计入真实队列、Redis 后处理和现场负载。

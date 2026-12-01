@@ -1,6 +1,11 @@
 import { organizationDocuments } from "@iam/db/schema";
 import { getColumns, sql } from "drizzle-orm";
-import { type OrganizationDocument, parseStoredOrganizationDocument } from "./schema";
+import { z } from "zod";
+import {
+  ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+  type OrganizationDocument,
+  parseStoredOrganizationDocument,
+} from "./schema";
 
 export const organizationDocumentRowSelection = {
   ...getColumns(organizationDocuments),
@@ -38,7 +43,17 @@ export function organizationDocumentRowColumns({
   return columns;
 }
 
+const publicationMetadataSchema = z.object({
+  organizationId: z.number().int().positive(),
+  schemaVersion: z.literal(ORGANIZATION_DOCUMENT_SCHEMA_VERSION),
+  sourceVersion: z.string().regex(/^[1-9]\d*$/u),
+  rebuiltAt: z.date(),
+  searchVisible: z.boolean(),
+  attributesPresent: z.boolean(),
+});
+
 export function parseOrganizationDocumentRow(row: OrganizationDocumentRow): OrganizationDocument | null {
+  publicationMetadataSchema.parse(row);
   const { searchVisible, pathCodes, customAttributes, ...fields } = organizationDocumentRowColumns(row);
   if (row.attributesPresent !== (customAttributes !== null))
     throw new Error("Organization Document custom attributes contain JSON null");
@@ -53,7 +68,7 @@ export function parseOrganizationDocumentRow(row: OrganizationDocumentRow): Orga
     ...(customAttributes === null ? {} : { customAttributes }),
   });
   if (
-    pathCodes === null ||
+    !Array.isArray(pathCodes) ||
     pathCodes.length !== document.path.length ||
     document.path.some(({ code }, index) => code !== pathCodes[index])
   )

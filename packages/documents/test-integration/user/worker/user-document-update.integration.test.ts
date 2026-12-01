@@ -612,6 +612,31 @@ test.each([UserStatus.Pause, UserStatus.Disable])(
   },
 );
 
+test.each([
+  { stateVersion: null, expectedVersion: "8" },
+  { stateVersion: "3", expectedVersion: "8" },
+  { stateVersion: "11", expectedVersion: "12" },
+])(
+  "backfill supersedes a v1 publication with Rebuild State $stateVersion",
+  async ({ stateVersion, expectedVersion }) => {
+    const scope = await redis.createScope();
+    const context = runtime(scope);
+    await pg.sql`INSERT INTO user_document (user_id, subject_identifier, schema_version, source_version, published_at, search_visible)
+    VALUES (1, ${subject}, 1, 7, now(), false)`;
+    if (stateVersion !== null) {
+      await pg.sql`INSERT INTO user_document_rebuild_state (user_id, version) VALUES (1, ${stateVersion})`;
+    }
+    await context.processor.backfillAllUsers();
+    await context.drain();
+    const [stored] = await pg.db.select().from(userDocuments);
+    const [state] = await pg.db.select().from(userDocumentRebuildStates);
+    const facts = await scope.readPublishedUserDocumentRecord(subject);
+    expect(stored).toMatchObject({ schemaVersion: 2, sourceVersion: expectedVersion, searchVisible: true });
+    expect(state).toMatchObject({ version: expectedVersion, status: "processed", postPublicationStatus: "processed" });
+    expect(facts).toMatchObject({ kind: "document", sourceVersion: expectedVersion });
+  },
+);
+
 test("an equal-version cache tombstone cannot acknowledge full PG Facts or unblock an enabled account", async () => {
   const scope = await redis.createScope();
   const { context, authority, access } = accessRuntime(scope);

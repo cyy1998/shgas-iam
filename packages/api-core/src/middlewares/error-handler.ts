@@ -68,21 +68,22 @@ function setRetryAfterHeader(err: { retryAfterSeconds?: number }, c: Context) {
     c.header("Retry-After", String(err.retryAfterSeconds));
 }
 
+export type RedactLogPath = (path: string, method: string) => string | undefined;
 export type DescribeHandledError = (error: Error) => Record<string, unknown> | undefined;
 
 export function createErrorHandler(
   appLogger: ErrorLogger,
-  redactLogPath?: (path: string) => string | undefined,
+  redactLogPath?: RedactLogPath,
   describeHandledError?: DescribeHandledError,
 ) {
   return function errorHandler(err: Error | HTTPResponseError, c: Context) {
     const logger = getRequestLogger(c) ?? appLogger;
-    const redactedPath = redactLogPath?.(c.req.path);
+    const redactedPath = redactLogPath?.(c.req.path, c.req.method);
     const context = buildRestErrorContext(c, logger, redactedPath);
     const errorMessage = redactedPath !== undefined ? "Request error on redacted route" : err.message;
     const logError = redactedPath === undefined ? err : undefined;
     if (isApiRuntimeError(err)) {
-      const diagnostic = logError === undefined ? undefined : describeHandledError?.(err);
+      const diagnostic = describeHandledError?.(err);
       logApiError(
         logger,
         {

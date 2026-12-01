@@ -3,7 +3,10 @@ import type { DbClient } from "@iam/db";
 import { userDocuments } from "@iam/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "./document";
-import { parseUserDocumentColumns, publishedUserDocumentColumns } from "./publication/user-document-columns";
+import {
+  authoritativeUserDocumentColumns,
+  validateLiveUserDocumentAuthority,
+} from "./publication/user-document-columns";
 import { compileParsedUserDocumentFilter, parseUserDocumentFilter } from "./query/user-document.filter";
 
 export function createApplicationAdmissionEvaluator(db: DbClient) {
@@ -21,7 +24,7 @@ export function createApplicationAdmissionEvaluator(db: DbClient) {
         );
         const [row] = await db
           .select({
-            publication: publishedUserDocumentColumns,
+            publication: authoritativeUserDocumentColumns,
             matches: sql<boolean>`${matches}`,
           })
           .from(userDocuments)
@@ -35,8 +38,7 @@ export function createApplicationAdmissionEvaluator(db: DbClient) {
           .limit(1);
         if (!row || typeof row.matches !== "boolean") return "unavailable";
 
-        const publication = parseUserDocumentColumns(row.publication);
-        if (!publication.row.searchVisible) return "unavailable";
+        validateLiveUserDocumentAuthority(row.publication);
         return row.matches ? "match" : "no-match";
       } catch {
         // A malformed document may also fail inside SQL. Driver errors can include rule values.

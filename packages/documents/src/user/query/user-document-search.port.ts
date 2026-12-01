@@ -1,5 +1,4 @@
-import type { DocumentPage, DocumentSort } from "@iam/contracts";
-import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort, UserDocument } from "@iam/contracts";
 import type { ParsedUserDocumentFilter } from "./user-document.filter";
 export const USER_DOCUMENT_RESULT_LIMIT = 500;
 export interface UserDocumentSearchRepositoryPort {
@@ -8,6 +7,7 @@ export interface UserDocumentSearchRepositoryPort {
     authenticatedClientCode: string,
     sort: DocumentSort | undefined,
     pagination: DocumentPage | undefined,
-    selection: SelectedFieldsFlat,
+    selection: DocumentSelectionPlan<UserDocument>,
+    startQuery?: () => void,
   ) => Promise<{ rows: readonly Record<string, unknown>[]; total: number }>;
 }

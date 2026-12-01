@@ -17,7 +17,7 @@ export function createInternalHandlerBudget() {
 
   // Create one budget per dedicated read pool. Only admitted requests reach the driver.
   return function run<T>(
-    operation: () => Promise<T>,
+    operation: (startQuery: () => void) => Promise<T>,
     createTimeoutError: (stage: "queue" | "query") => Error,
   ): Promise<T> {
     const deadline = performance.now() + INTERNAL_HANDLER_TIMEOUT_MS;
@@ -33,6 +33,14 @@ export function createInternalHandlerBudget() {
         reject(createTimeoutError(started ? "query" : "queue"));
       }
 
+      function startQuery() {
+        if (expired || performance.now() >= deadline) {
+          expire();
+          throw createTimeoutError("queue");
+        }
+        started = true;
+      }
+
       async function execute() {
         try {
           // A slot can open up before the overdue timer has run.
@@ -40,8 +48,7 @@ export function createInternalHandlerBudget() {
             expire();
             return;
           }
-          started = true;
-          const result = await operation();
+          const result = await operation(startQuery);
           if (performance.now() >= deadline) expire();
           else resolve(result);
         } catch (error) {

@@ -13,24 +13,23 @@ export interface UserDocumentSearchServiceDeps {
   readonly documentRepository: UserDocumentSearchRepositoryPort;
 }
 export function createUserDocumentSearchService(deps: UserDocumentSearchServiceDeps) {
-  async function searchParsedDocuments(request: ParsedUserDocumentSearchRequest, authenticatedClientCode: string) {
+  async function searchParsedDocuments(
+    request: ParsedUserDocumentSearchRequest,
+    authenticatedClientCode: string,
+    startQuery?: () => void,
+  ) {
     const pagination = resolveDocumentPagination(request);
     const { filter, select, sort } = request;
-    const projection = prepareUserDocumentProjection(userDocumentSelection.compileParsedSelection(select));
+    const plan = userDocumentSelection.compileParsedSelection(select);
+    const project = prepareUserDocumentProjection(plan);
     return await searchDirectory({
       pagination,
       resultLimit: USER_DOCUMENT_RESULT_LIMIT,
       read: () => {
         const clientCode = ClientCodeSchema.parse(authenticatedClientCode);
-        return deps.documentRepository.searchCurrentDocuments(
-          filter,
-          clientCode,
-          sort,
-          pagination,
-          projection.select(clientCode),
-        );
+        return deps.documentRepository.searchCurrentDocuments(filter, clientCode, sort, pagination, plan, startQuery);
       },
-      project: projection.project,
+      project,
       unavailable: (failure) => new UserDocumentSearchUnavailableError(failure),
       resultTooLarge: () => new UserDocumentSearchResultTooLargeError(),
     });

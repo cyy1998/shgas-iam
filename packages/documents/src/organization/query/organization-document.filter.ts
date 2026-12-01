@@ -8,6 +8,7 @@ import {
   textArray,
 } from "@iam/filter-engine";
 import { type SQLWrapper, sql } from "drizzle-orm";
+import type { z } from "zod";
 import { ORGANIZATION_DOCUMENT_STRUCTURE } from "../schema";
 import { organizationScalarColumns } from "./organization-document.projection";
 
@@ -17,9 +18,12 @@ export type ParsedOrganizationDocumentFilter = ParsedFilter<OrganizationFilterFi
 const engine = createFilterEngine(ORGANIZATION_DOCUMENT_STRUCTURE);
 export const OrganizationDocumentRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: engine.parsedFilterSchema.optional(),
-  select: organizationDocumentSelection.selectSchema.optional(),
+  select: organizationDocumentSelection.parsedSelectSchema.optional(),
   sort: organizationDocumentSorting.sortSchema.optional(),
-}).strict();
+})
+  .strict()
+  .brand<"OrganizationDocumentRequest">();
+export type ParsedOrganizationDocumentRequest = z.output<typeof OrganizationDocumentRequestSchema>;
 
 function scalarCondition(column: SQLWrapper): FilterPathHooks {
   return {

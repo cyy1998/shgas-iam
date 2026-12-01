@@ -108,12 +108,13 @@ export async function seedUserDocumentV2(
       roleName: `Role ${index + 1}`,
     })),
     { id: 4, roleCode: "global:reader", roleName: "Reader", roleType: RoleType.Global },
+    { id: 5, clientId: 1, roleCode: "role-secondary", roleName: "Secondary Role" },
   ]);
   await db.insert(roleAssignments).values(
-    [1, 2, 3, 4].map((roleId) => ({
+    [1, 2, 3, 4, 5].map((roleId) => ({
       roleId,
       targetType: RoleAssignmentTargetType.Employment,
-      targetId: 2,
+      targetId: roleId === 5 ? 1 : 2,
     })),
   );
   await db.insert(userDocumentRebuildStates).values({

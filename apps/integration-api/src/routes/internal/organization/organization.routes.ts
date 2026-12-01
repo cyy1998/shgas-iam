@@ -16,7 +16,7 @@ import {
 } from "@integration-api/services/organization/organization.schema";
 import { validateDirectorySearchBody } from "../_directory-search-body";
 import { internalClientSecurity } from "../authz";
-import { OrganizationDocumentTransportRequestSchema } from "./organization.schema";
+import { OrganizationDocumentSearchBodySchema } from "./organization.schema";
 
 const tags = ["Internal/Organization"];
 // Add transport metadata without depending on when the shared Zod schema was created.
@@ -28,7 +28,7 @@ export const organizationsSearchDsl = createRoute({
   tags,
   security: internalClientSecurity,
   middleware: validateDirectorySearchBody(() => new OrganizationDocumentFilterValidationError()),
-  request: { body: jsonContentRequired(OrganizationDocumentTransportRequestSchema, "组织筛选、分页、排序及返回字段") },
+  request: { body: jsonContentRequired(OrganizationDocumentSearchBodySchema, "组织筛选、分页、排序及返回字段") },
   responses: {
     ...commonErrorResponses,
     [HttpStatusCodes.UNPROCESSABLE_ENTITY]: jsonContent(

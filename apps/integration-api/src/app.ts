@@ -1,7 +1,7 @@
 import createApp from "@iam/api-core/core/create-app";
 import appConfig from "~integration-api/app.config";
 import { type CreateIntegrationApiCompositionOptions, createIntegrationApiComposition } from "./composition";
-import { describeDirectoryReadError } from "./routes/internal/_directory-read-diagnostic";
+import { describeDirectoryReadError, redactDirectoryLogPath } from "./routes/internal/_directory-read-diagnostic";
 
 export async function createIntegrationApiApp(options: CreateIntegrationApiCompositionOptions = {}) {
   const { env, logger, routes, close } = await createIntegrationApiComposition(options);
@@ -11,6 +11,7 @@ export async function createIntegrationApiApp(options: CreateIntegrationApiCompo
       logger,
       routes,
       middlewares: {},
+      redactLogPath: redactDirectoryLogPath,
       describeHandledError: describeDirectoryReadError,
     });
     return { app, close, port: env.port, hostname: env.hostname, logger };

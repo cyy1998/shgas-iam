@@ -19,10 +19,10 @@ export interface InternalUserDocumentQueryServiceDeps {
 }
 export function createInternalUserDocumentQueryService(deps: InternalUserDocumentQueryServiceDeps) {
   return {
-    async getDetailByUsername(username: string, authenticatedClientCode: string) {
+    async getDetailByUsername(username: string, authenticatedClientCode: string, startQuery?: () => void) {
       let row: Awaited<ReturnType<InternalUserDocumentQueryRepositoryPort["getCurrentByUsername"]>>;
       try {
-        row = await deps.documentRepository.getCurrentByUsername(username);
+        row = await deps.documentRepository.getCurrentByUsername(username, startQuery);
       } catch (error) {
         throw new InternalUserDocumentSearchUnavailableError(describeDirectoryReadFailure(error, "query"));
       }
@@ -34,7 +34,7 @@ export function createInternalUserDocumentQueryService(deps: InternalUserDocumen
         const { global, clients } = validated.employmentRoles;
         const exists = Object.hasOwn(clients, key);
         // The full selection includes every public field and the row was strictly validated.
-        return fullProjection.project({
+        return fullProjection({
           ...validated,
           attributesPresent: validated.customAttributes !== null,
           globalRoles: global,

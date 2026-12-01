@@ -45,6 +45,7 @@ export interface DocumentUpdateTables<Source> {
   readonly rebuildState: PgTable;
   readonly targetId: AnyPgColumn;
   readonly requestedAt: AnyPgColumn;
+  readonly publication?: { readonly table: PgTable; readonly targetId: AnyPgColumn; readonly version: AnyPgColumn };
 }
 
 export interface PreparedDocumentPublication<Document> extends DocumentRebuildClaim {
@@ -125,7 +126,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   clock?: DocumentUpdateClock;
 }) {
   const clock = input.clock ?? { nowDate: () => new Date() };
-  const { outbox, rebuildState, targetId, requestedAt } = input.tables;
+  const { outbox, rebuildState, targetId, requestedAt, publication } = input.tables;
   const targetName = sql.identifier(targetId.name);
   const requestedAtName = sql.identifier(requestedAt.name);
 
@@ -133,16 +134,24 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     const ids = [...new Set(targetIds)].sort((a, b) => a - b);
     for (const id of ids) assertDocumentRebuildRequest({ targetId: id, version: "1" });
     const registered: DocumentRebuildRequest[] = [];
+    // A migration can leave a published version without a corresponding Rebuild State.
+    const joinPublication = publication
+      ? sql`LEFT JOIN ${publication.table} ON ${publication.targetId}=requests.id`
+      : sql``;
+    const firstVersion = publication ? sql`coalesce(${publication.version}, 0) + 1` : sql`1`;
     for (let offset = 0; offset < ids.length; offset += SQL_TARGET_BATCH_SIZE) {
       const batch = ids.slice(offset, offset + SQL_TARGET_BATCH_SIZE);
       const rows = await tx.execute<{ targetId: number; version: string }>(sql`INSERT INTO ${rebuildState}
-        (${targetName}, ${requestedAtName}, updated_at) VALUES
-        ${sql.join(
-          batch.map((id) => sql`(${id}, ${observedAt.toISOString()}, ${observedAt.toISOString()})`),
+        (${targetName}, ${requestedAtName}, updated_at, version)
+        SELECT requests.id, ${observedAt.toISOString()}::timestamp, ${observedAt.toISOString()}::timestamp, ${firstVersion}
+        FROM (VALUES ${sql.join(
+          batch.map((id) => sql`(${id}::integer)`),
           sql`, `,
-        )}
+        )}) AS requests(id)
+        ${joinPublication}
+        ORDER BY requests.id
         ON CONFLICT (${targetName}) DO UPDATE SET
-          version=${rebuildState}.version+1, status='pending', processing_token=NULL,
+          version=greatest(${rebuildState}.version+1, EXCLUDED.version), status='pending', processing_token=NULL,
           processing_started_at=NULL, attempts=0, last_error=NULL,
           ${requestedAtName}=EXCLUDED.${requestedAtName}, processed_at=NULL, updated_at=EXCLUDED.updated_at
         RETURNING ${targetName} AS "targetId", version::text AS version`);

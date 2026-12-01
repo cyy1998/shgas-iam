@@ -29,6 +29,7 @@ export interface RedisTestScope {
   readonly subjectAccessBarrier: ReturnType<typeof createSubjectAccessBarrier>;
   readonly factsInspector: ReturnType<typeof createSubjectFactsRedisInspector>;
   readonly readPublishedUserDocumentRecord: (subjectIdentifier: string) => Promise<DocumentFactsCacheRecord | null>;
+  readonly writeRawPublishedUserDocumentRecord: (subjectIdentifier: string, record: unknown) => Promise<void>;
   readonly clearPublishedUserDocumentRecord: (subjectIdentifier: string) => Promise<void>;
   readonly expirePublishedUserDocumentRecord: (subjectIdentifier: string, ttlMs: number) => Promise<void>;
   readonly readPublishedUserDocumentTtl: (subjectIdentifier: string) => Promise<number>;
@@ -86,6 +87,9 @@ export function createRedisTestHarness(): RedisTestHarness {
         async readPublishedUserDocumentRecord(subjectIdentifier) {
           const stored = await observerRedis.get(`${keyPrefix}${subjectIdentifier}`);
           return stored === null ? null : DocumentFactsCacheRecordSchema.parse(JSON.parse(stored));
+        },
+        async writeRawPublishedUserDocumentRecord(subjectIdentifier, record) {
+          await observerRedis.set(`${keyPrefix}${subjectIdentifier}`, JSON.stringify(record));
         },
         async clearPublishedUserDocumentRecord(subjectIdentifier) {
           await observerRedis.del(`${keyPrefix}${subjectIdentifier}`);

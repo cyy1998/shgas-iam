@@ -29,7 +29,10 @@ export function createDelegationHandlers(deps: CreateDelegationHandlersDeps) {
     const { id: clientId } = internalClient(c);
     try {
       const data = await runWithinBudget(
-        () => deps.resolveClientDelegations.execute({ ...input, clientId }),
+        (startQuery) => {
+          startQuery();
+          return deps.resolveClientDelegations.execute({ ...input, clientId });
+        },
         () =>
           new ClientDelegationResolutionUnavailableError({
             failureCategory: "handler-timeout",

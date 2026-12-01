@@ -462,7 +462,7 @@ test("OIDC and Custom SSO admit and disclose distinct roles from the same publis
     expect(await userInfo.json()).toMatchObject({
       sub: oidc.subjectIdentifier,
       "iam:custom_attributes": { remote: false },
-      "iam:authorization": { roles: ["global:reader", "role-1"] },
+      "iam:authorization": { roles: ["global:reader", "role-1", "role-secondary"] },
     });
     const idClaims = JSON.parse(Buffer.from(issued.id_token.split(".")[1]!, "base64url").toString());
     expect(idClaims).not.toHaveProperty("iam:custom_attributes");

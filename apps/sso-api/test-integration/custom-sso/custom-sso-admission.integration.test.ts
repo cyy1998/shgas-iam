@@ -143,7 +143,11 @@ test("closed admission skips document lookup; missing and corrupt documents retu
     await publishUserDocument(f.db, 1);
     await f.db
       .update(userDocuments)
-      .set({ userType: UserType.External, roleKeys: ["drift"] })
+      .set({
+        userType: UserType.External,
+        publicEmployments: [{}],
+        employmentRoles: { global: [[]], clients: {} },
+      })
       .where(eq(userDocuments.userId, 1));
     const corrupt = await f.authorize(root);
     for (const response of [missing, corrupt]) {

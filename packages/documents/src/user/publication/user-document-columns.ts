@@ -22,8 +22,9 @@ import {
 } from "../document";
 
 const { createTime: _createTime, updateTime: _updateTime, ...publicationColumns } = getColumns(userDocuments);
-export const publishedUserDocumentColumns = {
-  ...publicationColumns,
+const { orgPathCodes, roleKeys, ...authoritativeColumns } = publicationColumns;
+export const authoritativeUserDocumentColumns = {
+  ...authoritativeColumns,
   jsonNullsAbsent: sql<boolean>`(
     ${userDocuments.customAttributes} IS DISTINCT FROM 'null'::jsonb AND
     ${userDocuments.publicEmployments} IS DISTINCT FROM 'null'::jsonb AND
@@ -31,6 +32,8 @@ export const publishedUserDocumentColumns = {
     ${userDocuments.responsibilityTargetOrgAttrs} IS DISTINCT FROM 'null'::jsonb
   )`.as("json_nulls_absent"),
 };
+
+export const publishedUserDocumentColumns = { ...authoritativeUserDocumentColumns, orgPathCodes, roleKeys };
 
 export type PublishedUserDocumentRow = Omit<typeof userDocuments.$inferSelect, "createTime" | "updateTime"> & {
   jsonNullsAbsent: boolean;
@@ -97,6 +100,10 @@ const physicalMetadataSchema = PublishedUserDocumentMetadataSchema.extend({
   jsonNullsAbsent: z.literal(true),
 });
 
+const liveAuthoritativeRowSchema = physicalMetadataSchema.extend(
+  livePayloadSchema.omit({ orgPathCodes: true, roleKeys: true }).shape,
+);
+
 const physicalRowSchema = z.discriminatedUnion("searchVisible", [
   physicalMetadataSchema.extend(livePayloadSchema.shape),
   physicalMetadataSchema.extend({
@@ -156,12 +163,29 @@ export function userDocumentPublicationValues(input: PublishedUserDocument) {
   };
 }
 
+export type UserDocumentPublicationValues = ReturnType<typeof userDocumentPublicationValues>;
+
 /** Check every physical column and cross-column invariant. */
 export function parseUserDocumentColumns(input: unknown) {
   const row = physicalRowSchema.parse(input);
   const privateAttributes = new Map<number, Map<number, ResponsibilityAttributes["customAttributes"]>>();
   if (!row.searchVisible) return { row, privateAttributes };
-  const { publicEmployments, employmentRoles, responsibilityTargetOrgAttrs, orgPathCodes, roleKeys } = row;
+  checkAuthoritativePayload(row, privateAttributes);
+  const derived = deriveIndexArrays(row.publicEmployments, row.employmentRoles);
+  if (!sameCodes(row.orgPathCodes, derived.orgPathCodes) || !sameCodes(row.roleKeys, derived.roleKeys))
+    throw new Error("User Document index arrays are inconsistent");
+  return { row, privateAttributes };
+}
+
+export function validateLiveUserDocumentAuthority(input: unknown) {
+  checkAuthoritativePayload(liveAuthoritativeRowSchema.parse(input));
+}
+
+function checkAuthoritativePayload(
+  row: z.output<typeof liveAuthoritativeRowSchema>,
+  privateAttributes?: Map<number, Map<number, ResponsibilityAttributes["customAttributes"]>>,
+) {
+  const { publicEmployments, employmentRoles, responsibilityTargetOrgAttrs } = row;
   const { global, clients } = employmentRoles;
   if (
     global.length !== publicEmployments.length ||
@@ -170,10 +194,6 @@ export function parseUserDocumentColumns(input: unknown) {
     )
   )
     throw new Error("User Document role slots are inconsistent");
-
-  const derived = deriveIndexArrays(publicEmployments, employmentRoles);
-  if (!sameCodes(orgPathCodes, derived.orgPathCodes) || !sameCodes(roleKeys, derived.roleKeys))
-    throw new Error("User Document index arrays are inconsistent");
 
   let previous: ResponsibilityAttributes | undefined;
   for (const entry of responsibilityTargetOrgAttrs ?? []) {
@@ -185,13 +205,13 @@ export function parseUserDocumentColumns(input: unknown) {
           (employmentIndex === previous.employmentIndex && responsibilityIndex <= previous.responsibilityIndex)))
     )
       throw new Error("User Document responsibility attributes have invalid indexes");
-    const employmentAttributes = privateAttributes.get(employmentIndex) ?? new Map();
-    employmentAttributes.set(responsibilityIndex, entry.customAttributes);
-    privateAttributes.set(employmentIndex, employmentAttributes);
+    if (privateAttributes) {
+      const employmentAttributes = privateAttributes.get(employmentIndex) ?? new Map();
+      employmentAttributes.set(responsibilityIndex, entry.customAttributes);
+      privateAttributes.set(employmentIndex, employmentAttributes);
+    }
     previous = entry;
   }
-
-  return { row, privateAttributes };
 }
 
 /** Restore the complete document, including properties used only by Subject Facts. */

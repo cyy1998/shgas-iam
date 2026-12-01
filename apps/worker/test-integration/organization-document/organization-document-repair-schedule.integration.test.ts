@@ -119,7 +119,7 @@ test("an Organization repair deadline does not block User repair and a later Org
 
         probe: async (output) => {
           if (!sawIndependentUserPublication) {
-            const [user] = await fixture.pg.sql`SELECT document->>'name' AS name,post_publication_status
+            const [user] = await fixture.pg.sql`SELECT user_document.name,post_publication_status
               FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
             if (user?.name !== "Scheduled user" || user.post_publication_status !== "processed") return;
             if (!output.includes('"event":"organization_document.repair.failed"')) return;
@@ -221,7 +221,7 @@ test("a real repair cleanup failure stops only that schedule and leaves the othe
           release();
           const lockFailure = await lock;
           if (lockFailure) throw lockFailure;
-          const [user] = await fixture.pg.sql`SELECT document->>'name' AS name,post_publication_status
+          const [user] = await fixture.pg.sql`SELECT user_document.name,post_publication_status
             FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
           if (user?.name !== "Scheduled user" || user.post_publication_status !== "processed") return;
           // Observe several possible Organization intervals after cleanup failed, with its lock released.
