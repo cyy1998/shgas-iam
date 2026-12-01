@@ -52,7 +52,6 @@ import { createDatabaseResource } from "@integration-api/composition/resources";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
-import { createUserDocumentSearchAdapter } from "@integration-api/services/user-document-search/user-document-search.adapter";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq } from "drizzle-orm";
 import Redis from "ioredis";
@@ -1096,7 +1095,7 @@ function createUserRequest(getClientBySecret = getFixtureClientBySecret) {
   const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(query.db) });
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
-    userDocumentSearch: createUserDocumentSearchAdapter(search),
+    userDocumentSearch: search,
     internalUserDocumentQuery: createInternalUserDocumentQueryService({
       documentRepository: createInternalUserDocumentQueryRepository(query.db),
     }),

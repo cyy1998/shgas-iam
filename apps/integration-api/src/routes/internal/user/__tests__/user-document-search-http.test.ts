@@ -9,7 +9,6 @@ import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
-import { createUserDocumentSearchAdapter } from "@integration-api/services/user-document-search/user-document-search.adapter";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { createMiddleware } from "hono/factory";
 import pino from "pino";
@@ -244,35 +243,40 @@ test("describes one generic recursive Filter AST without enumerating field and o
   expect(schema.required).toEqual(expect.arrayContaining(fields));
 });
 
-test("maps the fixed Internal handler deadline to the sanitized v4 unavailable response", async () => {
+test("maps the fixed Internal handler deadline to a sanitized unavailable response", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  const events: string[] = [];
-  globalThis.setTimeout = ((callback: () => void) => {
-    events.push("deadline-started");
-    callback();
+  const queryStarted = Promise.withResolvers<void>();
+  const queryResult = Promise.withResolvers<never>();
+  let deadline: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: () => void, timeoutMs: number) => {
+    expect(timeoutMs).toBe(5_000);
+    deadline = callback;
     return 1;
   }) as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   try {
     const app = createProductionApp({
-      searchDocuments: async () => {
-        events.push("query-started");
-        await new Promise<void>((resolve) => queueMicrotask(resolve));
-        throw new Error("database detail must not escape");
+      searchDocuments: () => {
+        queryStarted.resolve();
+        return queryResult.promise;
       },
-    } as never);
+    });
 
-    const response = await request(app, {
+    const pending = request(app, {
       filter: { field: "username", op: "eq", value: "alice" },
     });
+    await queryStarted.promise;
+    expect(deadline).toBeDefined();
+    deadline?.();
+    const response = await pending;
 
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       code: "USER_SEARCH_UNAVAILABLE",
       message: "用户搜索暂时不可用",
     });
-    expect(events).toEqual(["deadline-started", "query-started"]);
+    queryResult.reject(new Error("database detail must not escape"));
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
@@ -280,11 +284,10 @@ test("maps the fixed Internal handler deadline to the sanitized v4 unavailable r
 });
 
 function createProductionApp(query: ReturnType<typeof createUserDocumentSearchService>, authenticate = false) {
-  const adapter = createUserDocumentSearchAdapter(query);
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
     internalUserDocumentQuery: { getDetailByUsername: async () => null as never },
-    userDocumentSearch: adapter,
+    userDocumentSearch: query,
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },
