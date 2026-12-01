@@ -163,6 +163,7 @@ export function namespaceString(defaultValue: string) {
 type EnvParseOptions = {
   label: string;
   writeError?: (message: string) => void;
+  includeRuleDescriptions?: boolean;
   /** Fixed rule descriptions declared in code and safe to display in startup diagnostics. */
   ruleDescriptions?: readonly string[];
 };
@@ -190,7 +191,9 @@ export function parseEnvSchema<T extends z.ZodObject>(
     descriptions.add(description);
     fields.set(field, descriptions);
   }
-  const details = [...fields].map(([field, descriptions]) => `${field} ${[...descriptions].join(" / ")}`);
+  const details = [...fields].map(([field, descriptions]) =>
+    options.includeRuleDescriptions === false ? field : `${field} ${[...descriptions].join(" / ")}`,
+  );
   const message = `${summary}: ${details.join(", ")}`;
   if (options.writeError) {
     options.writeError(`${message}\n`);

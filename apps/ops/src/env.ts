@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
+import {
+  logFormatSchema,
+  logLevelSchema,
+  nodeEnvSchema,
+  parseEnvSchema,
+  postgresUrlString,
+} from "@iam/runtime/env-schema";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { z } from "zod";
 import type { CommandContext } from "./command-context";
@@ -18,12 +25,12 @@ export function loadOpsEnvironment() {
 }
 
 const logging = {
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  IAM_OPS_LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-  IAM_OPS_LOG_FORMAT: z.enum(["auto", "json", "pretty"]).default("auto"),
+  NODE_ENV: nodeEnvSchema(),
+  IAM_OPS_LOG_LEVEL: logLevelSchema(),
+  IAM_OPS_LOG_FORMAT: logFormatSchema(),
 };
 const postgres = {
-  IAM_OPS_DATABASE_URL: z.url().refine((value) => /^postgres(?:ql)?:/iu.test(value)),
+  IAM_OPS_DATABASE_URL: postgresUrlString(),
 };
 const RawOpsEnvSchema = z.object({
   ...postgres,
@@ -37,19 +44,16 @@ const userDocument = {
   IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: z.coerce.number().int().positive().default(500),
 };
 
-function parse<T extends z.ZodType>(
+function parse<T extends z.ZodObject>(
   schema: T,
   source: NodeJS.ProcessEnv,
   stderr: CommandContext["stderr"],
 ): z.output<T> {
-  const result = schema.safeParse(source);
-  if (!result.success) {
-    const keys = [...new Set(result.error.issues.map((issue) => issue.path.join(".")))];
-    // Never render supplied values or Zod's raw input in operator output.
-    stderr.write(`Invalid Ops configuration: ${keys.join(", ")}\n`);
-    throw new Error("Invalid Ops configuration");
-  }
-  return result.data;
+  return parseEnvSchema(schema, source, {
+    label: "Ops",
+    writeError: (message) => stderr.write(message),
+    includeRuleDescriptions: false,
+  });
 }
 
 function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {

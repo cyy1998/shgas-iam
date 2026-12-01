@@ -109,6 +109,20 @@ test("maintenance URLs are validated without rendering supplied credentials", ()
   expect(output.join("")).not.toContain(secretUrl);
 });
 
+test("PostgreSQL command errors name each invalid setting on stderr and throw a fixed error", () => {
+  const output: string[] = [];
+  expect(() =>
+    parseEmploymentCommandEnv(
+      {
+        IAM_OPS_DATABASE_URL: "postgresql://ops:private-password@post\tgres/iam",
+        IAM_OPS_LOG_LEVEL: "private-invalid-level",
+      },
+      { write: (line) => output.push(line) },
+    ),
+  ).toThrow(/^Invalid Ops configuration$/u);
+  expect(output).toEqual(["Invalid Ops configuration: IAM_OPS_DATABASE_URL, IAM_OPS_LOG_LEVEL\n"]);
+});
+
 test("Redis test resources remain separate from the normalized runtime database", () => {
   expect(() =>
     requireDedicatedRedisTestUrl({
