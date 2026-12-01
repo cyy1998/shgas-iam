@@ -34,6 +34,7 @@
 - [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排（已由 ADR-0061 取代）
 - [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
+- [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 
 ### Agent 工作流
 
