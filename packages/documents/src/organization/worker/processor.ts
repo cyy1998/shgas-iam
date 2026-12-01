@@ -16,6 +16,7 @@ import {
   type DocumentRepairStageReport,
   type PreparedDocumentPublication,
 } from "../../update";
+import { organizationDocumentColumns } from "../columns";
 import { OrganizationDocumentOutboxSourceSchema } from "../producer/source-changes";
 import {
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
@@ -49,20 +50,25 @@ export type OrganizationDocumentRepairOptions = DocumentRepairOptions;
 export type OrganizationDocumentRepairStageReport = DocumentRepairStageReport;
 
 export function createOrganizationDocumentProcessor(input: CreateOrganizationDocumentProcessorInput) {
-  async function publishDocuments(
-    tx: DbTransaction,
-    prepared: readonly PreparedDocumentPublication<OrganizationDocument | null>[],
-  ) {
+  type Publication =
+    | { document: OrganizationDocument | null }
+    | { values: ReturnType<typeof organizationDocumentColumns> };
+
+  function prepareValues(document: OrganizationDocument | null) {
+    return organizationDocumentColumns(document === null ? null : parseStoredOrganizationDocument(document));
+  }
+
+  async function publishDocuments(tx: DbTransaction, prepared: readonly PreparedDocumentPublication<Publication>[]) {
     if (!prepared.length) return [];
     const rows = prepared
       .map((candidate) => {
-        const document = candidate.document === null ? null : parseStoredOrganizationDocument(candidate.document);
+        const { document } = candidate;
+        const values = "values" in document ? document.values : prepareValues(document.document);
         return {
           organizationId: candidate.targetId,
           sourceVersion: candidate.version,
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
-          document,
-          searchVisible: document !== null,
+          ...values,
           rebuiltAt: candidate.rebuiltAt,
         };
       })
@@ -75,7 +81,16 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
         set: {
           sourceVersion: sql`excluded.source_version`,
           schemaVersion: sql`excluded.schema_version`,
-          document: sql`excluded.document`,
+          code: sql`excluded.code`,
+          name: sql`excluded.name`,
+          type: sql`excluded.type`,
+          level: sql`excluded.level`,
+          status: sql`excluded.status`,
+          isVirtual: sql`excluded.is_virtual`,
+          isEntity: sql`excluded.is_entity`,
+          path: sql`excluded.path`,
+          customAttributes: sql`excluded.custom_attributes`,
+          pathCodes: sql`excluded.path_codes`,
           searchVisible: sql`excluded.search_visible`,
           rebuiltAt: sql`excluded.rebuilt_at`,
         },
@@ -84,7 +99,7 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       .returning({ organizationId: organizationDocuments.organizationId });
     return stored.map(({ organizationId }) => organizationId);
   }
-  const processor = createDocumentUpdateProcessor({
+  const processor = createDocumentUpdateProcessor<z.infer<typeof OrganizationDocumentOutboxSourceSchema>, Publication>({
     db: input.db,
     clock: input.clock,
     tables: {
@@ -100,6 +115,11 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       rebuildState: organizationDocumentRebuildStates,
       targetId: organizationDocumentRebuildStates.organizationId,
       requestedAt: organizationDocumentRebuildStates.dirtyAt,
+      publication: {
+        table: organizationDocuments,
+        targetId: organizationDocuments.organizationId,
+        version: organizationDocuments.sourceVersion,
+      },
     },
     parseSource: (source) => OrganizationDocumentOutboxSourceSchema.parse(source),
     async expand(tx, source) {
@@ -125,14 +145,14 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
           : [];
       return [source.organizationId, ...descendants.map(({ id }) => id)];
     },
-    build: async (targetId) => await readOrganizationDocumentSourceSnapshot(input.db, targetId),
+    build: async (targetId) => ({ document: await readOrganizationDocumentSourceSnapshot(input.db, targetId) }),
     async buildMany(tx, requests) {
       const reader = createOrganizationDocumentSourceReader(tx);
-      const results: DocumentBuildResult<OrganizationDocument | null>[] = [];
+      const results: DocumentBuildResult<Publication>[] = [];
       for (const request of requests) {
         try {
           const document = await reader.readDocument(request.targetId);
-          results.push({ ...request, status: "built", document });
+          results.push({ ...request, status: "built", document: { values: prepareValues(document) } });
         } catch (error) {
           if (!(error instanceof OrganizationDocumentSourceIntegrityError) && !(error instanceof z.ZodError))
             throw error;
@@ -146,6 +166,8 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       if (written.length !== 1) throw new Error("Organization Document publication is older than stored version");
     },
     publishMany: publishDocuments,
+    publicationPayload: (publication) =>
+      "values" in publication ? publication.values : prepareValues(publication.document),
     jobProducer: {
       enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries,
       enqueueRebuilds: async (requests) =>
@@ -160,19 +182,20 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
     const payload = OrganizationRebuildJobPayloadSchema.parse(raw);
     const prepared = await processor.prepareRebuild({ targetId: payload.organizationId, version: payload.version });
     if (!prepared) return null;
+    if ("values" in prepared.document) throw new Error("Organization Document single build must return the document");
     return {
       ...payload,
       processingToken: prepared.processingToken,
-      document: prepared.document,
+      document: prepared.document.document,
       rebuiltAt: prepared.rebuiltAt,
     };
   }
   async function publishPrepared(prepared: PreparedOrganizationDocumentPublication) {
-    const candidate: PreparedDocumentPublication<OrganizationDocument | null> = {
+    const candidate: PreparedDocumentPublication<Publication> = {
       targetId: prepared.organizationId,
       version: prepared.version,
       processingToken: prepared.processingToken,
-      document: prepared.document,
+      document: { document: prepared.document },
       rebuiltAt: prepared.rebuiltAt,
     };
     const outcome = await processor.publishPreparedBatch([candidate]);
@@ -183,19 +206,24 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       );
     return { status: outcome.published.length ? ("published" as const) : ("stale" as const) };
   }
+  async function processRebuildBatch(payloads: readonly OrganizationRebuildJobPayload[], batchSize?: number) {
+    const requests = payloads.map((raw) => {
+      const { organizationId, version } = OrganizationRebuildJobPayloadSchema.parse(raw);
+      return { targetId: organizationId, version };
+    });
+    const outcome = await processor.processRebuildBatch(requests, { batchSize });
+    if (outcome.failures.length) throw new AggregateError(outcome.failures, "Organization Document rebuild failed");
+    const { rebuilt, stale, skipped } = outcome;
+    return { rebuilt, stale, skipped };
+  }
+
   return {
     processOutbox: processor.processOutbox,
+    processRebuildBatch,
     prepareRebuild,
     publishPrepared,
     async processRebuild(payload: OrganizationRebuildJobPayload) {
-      const request = OrganizationRebuildJobPayloadSchema.parse(payload);
-      const outcome = await processor.processRebuildBatch(
-        [{ targetId: request.organizationId, version: request.version }],
-        {
-          batchSize: 1,
-        },
-      );
-      if (outcome.failures.length) throw new AggregateError(outcome.failures, "Organization Document rebuild failed");
+      const outcome = await processRebuildBatch([payload], 1);
       return {
         status: outcome.rebuilt ? ("published" as const) : outcome.stale ? ("stale" as const) : ("skipped" as const),
       };

@@ -99,13 +99,14 @@ function withCustomAttributes<T>(reference: T, customAttributes: CustomAttribute
 
 function toClientAuthorization(facts: SubjectFactsSnapshot, clientCode: string): ClientAuthorization {
   const topLevelRoles = new Set<string>();
+  const clientKey = `c:${clientCode}`;
   const employments = facts.employments.map((employment): ClientAuthorizationEmployment => {
-    const roles = new Set(employment.globalRoles?.map((role) => role.code));
-    for (const authorization of employment.clientAuthorizations) {
-      if (authorization.clientCode !== clientCode) continue;
-      for (const role of authorization.roles) {
-        roles.add(role.code);
-      }
+    const roles = new Set(employment.globalRoles);
+    const clientRoles = Object.hasOwn(employment.clientRoles, clientKey)
+      ? employment.clientRoles[clientKey]
+      : undefined;
+    if (clientRoles) {
+      for (const role of clientRoles) roles.add(role);
     }
     for (const code of roles) topLevelRoles.add(code);
 

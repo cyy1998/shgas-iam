@@ -392,7 +392,7 @@ async function createFixture(
     },
     async published() {
       const [row] = await pg.sql<{ document_name: string; source_version: string; post_publication_status: string }[]>`
-        SELECT document->>'name' AS document_name,source_version,post_publication_status
+        SELECT name AS document_name,source_version,post_publication_status
         FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
       return row;
     },

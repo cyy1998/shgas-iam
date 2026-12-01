@@ -2,10 +2,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
 import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus } from "@iam/contracts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
+import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
+import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "../../../src/user";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
+import { createUserDocumentQueryRepository } from "../../../src/user/query/user-document-query.repository";
+import { createSubjectAccessAuthorityRepository } from "../../../src/user/subject-access/subject-access-authority.repository";
 import { createSubjectFactsReader } from "../../../src/user/subject-facts";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import { createRedisTestHarness } from "../support/redis-test-harness";
 
 const SUBJECT_IDENTIFIER = "62b1eede-a7a5-4b6a-a716-54e3314f790f";
 const REBUILT_AT = new Date("2026-07-31T10:00:00.000Z");
@@ -42,7 +47,7 @@ describe("Subject Facts PostgreSQL reader", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  test("reads one strict v3 responsibility row and publishes its recorded version", async () => {
+  test("reads one strict v2 responsibility row and publishes its recorded version", async () => {
     await seedPublishedSubject(harness, "22");
     const publish = mock(async () => ({ status: "published" as const }));
     const reader = createSubjectFactsReader({
@@ -73,6 +78,99 @@ describe("Subject Facts PostgreSQL reader", () => {
     ]);
     expect(facts?.sourceVersion).toBe("22");
     expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps special Client roles and sorted private responsibility attributes across PostgreSQL and Redis", async () => {
+    const fixture = await seedUserDocumentV2(harness.db);
+    const { userId, subjectIdentifier, username, mobile, sourceVersion, clientCodes } = fixture;
+    await publishUserDocument(harness.db, userId, sourceVersion);
+    const [row] = await harness.db.select().from(userDocuments);
+    expect(row?.employmentRoles).toEqual({
+      global: [["global:reader"], []],
+      clients: {
+        "c:__proto__": [["role-1"], ["role-secondary"]],
+        "c:colon:client": [["role-2"], []],
+        [`c:${clientCodes[2]}`]: [["role-3"], []],
+      },
+    });
+    expect(row?.roleKeys).toEqual(
+      [
+        "c:12:colon:client:role-2",
+        `c:256:${clientCodes[2]}:role-3`,
+        "c:9:__proto__:role-1",
+        "c:9:__proto__:role-secondary",
+        "g:global:reader",
+      ].toSorted(),
+    );
+    expect(row?.orgPathCodes).toEqual(["HOLDER"]);
+    expect(row?.customAttributes).toEqual({ remote: false });
+    expect(row?.responsibilityTargetOrgAttrs).toEqual([
+      { employmentIndex: 0, responsibilityIndex: 0, customAttributes: { floor: 0 } },
+      { employmentIndex: 0, responsibilityIndex: 1, customAttributes: { floor: 2 } },
+    ]);
+    expect(JSON.stringify(row?.publicEmployments)).not.toMatch(/customAttributes|clientRoles|globalRoles|"roles"/u);
+
+    const redis = createRedisTestHarness();
+    try {
+      const scope = await redis.createScope();
+      const authority = createSubjectAccessAuthorityRepository({
+        db: harness.db,
+        subjectFactsPublisher: scope.firstFactsPublisher,
+      });
+      const current = await authority.resolve(subjectIdentifier);
+      expect(current).toEqual({ accountState: "enabled", factsState: "current" });
+      const cached = await scope.readPublishedUserDocumentRecord(subjectIdentifier);
+      expect(cached?.kind).toBe("document");
+      const reader = createSubjectFactsReader({ db: harness.db, cache: scope.secondCache });
+      const sharedFacts = await reader.read(subjectIdentifier);
+      const permission = {};
+      const projection = createPermittedClientSubjectProjectionService({
+        subjectFacts: { read: async () => sharedFacts },
+        assertPermission(value) {
+          if (value !== permission) throw new Error("Permission required");
+        },
+      });
+      const detail = createInternalUserDocumentQueryService({
+        documentRepository: createInternalUserDocumentQueryRepository(harness.db),
+      });
+      const narrow = createUserDocumentQueryRepository(harness.db);
+      expect(await narrow.getCurrentLoginProfileByUserId(userId)).toEqual({ username, name: "Split User", mobile });
+      expect(await narrow.getCurrentMobileByUsername(username)).toEqual({ mobile });
+      for (const [index, clientCode] of clientCodes.entries()) {
+        const directory = await detail.getDetailByUsername(username, clientCode);
+        const secondaryRoles = index === 0 ? ["role-secondary"] : [];
+        expect(directory.employments.map(({ roles }) => roles)).toEqual([
+          [`role-${index + 1}`, "global:reader"],
+          secondaryRoles,
+        ]);
+        const input = {
+          subjectIdentifier,
+          clientCode,
+          selection: { catalogVersion: 3, optionalClaims: ["profile:employments", "iam:authorization"] },
+        } as const;
+        const included = await projection.resolve({ ...input, includeCustomAttributes: true }, permission);
+        const hidden = await projection.resolve({ ...input, includeCustomAttributes: false }, permission);
+        expect(included.authorization?.roles).toEqual(["global:reader", `role-${index + 1}`, ...secondaryRoles]);
+        expect(
+          included.employments?.[0]?.responsibilities.map(({ targetOrganization }) => [
+            targetOrganization.code,
+            targetOrganization.customAttributes,
+          ]),
+        ).toEqual([
+          ["TARGET-A", { floor: 0 }],
+          ["TARGET-Z", { floor: 2 }],
+        ]);
+        expect(hidden.employments?.[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty("customAttributes");
+        expect(directory.employments[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty(
+          "customAttributes",
+        );
+        expect(sharedFacts?.employments[0]?.responsibilities[0]?.targetOrganization.customAttributes).toEqual({
+          floor: 0,
+        });
+      }
+    } finally {
+      await redis.close();
+    }
   });
 
   test.each([
@@ -128,10 +226,12 @@ async function seedLegacyPublishedSubject(
   version: string,
 ) {
   await harness.db.insert(userDocuments).values({
-    ...publication(1, version),
+    userId: 1,
     subjectIdentifier: SUBJECT_IDENTIFIER,
-    schemaVersion: 0,
-    document: { legacy: true },
+    schemaVersion: 1,
+    sourceVersion: version,
+    publishedAt: REBUILT_AT,
+    searchVisible: false,
   });
   await harness.sql`
     INSERT INTO user_document_rebuild_state (
@@ -179,24 +279,27 @@ async function seedPublishedSubject(harness: Awaited<ReturnType<typeof createPos
           path: [{ level: 1, distanceToTarget: 0, code: "org-a", name: "甲部门", type: OrganizationType.Department }],
         },
         position: { code: "position-a", name: "甲岗位" },
-        clientAuthorizations: [{ clientCode: "console", roles: [{ code: "operator" }] }],
+        clientRoles: { "c:console": ["operator"] },
+        globalRoles: [],
         responsibilities,
       },
     ],
   };
   const base = publication(1, version);
-  await harness.db.insert(userDocuments).values({
-    ...base,
-    subjectIdentifier: SUBJECT_IDENTIFIER,
-    publishedAt: REBUILT_AT,
-    document: {
-      ...base.document,
+  await harness.db.insert(userDocuments).values(
+    userDocumentPublicationValues({
+      ...base,
       subjectIdentifier: SUBJECT_IDENTIFIER,
-      username: "alice",
-      name: "Alice",
-      employments: subjectFacts.employments,
-    },
-  });
+      publishedAt: REBUILT_AT,
+      document: {
+        ...base.document,
+        subjectIdentifier: SUBJECT_IDENTIFIER,
+        username: "alice",
+        name: "Alice",
+        employments: subjectFacts.employments,
+      },
+    }),
+  );
   await harness.sql`
     INSERT INTO user_document_rebuild_state (
       user_id,

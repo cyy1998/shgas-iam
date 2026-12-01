@@ -1,12 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus, UserType } from "@iam/contracts";
-import { sql } from "drizzle-orm";
-import type { StoredUserDocument } from "../../../src/user/document";
-import {
-  compileUserDocumentFilter,
-  createClientUserDocumentSql,
-  projectUserDocument,
-} from "../../../src/user/document-query";
+import { type StoredUserDocument, USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/document";
+import { projectUserDocument } from "../../../src/user/document-query";
+import { createUserDocumentRowRepository } from "../../../src/user/publication/user-document-row.repository";
+import { createUserDocumentSearchRepository } from "../../../src/user/query/user-document-search.repository";
+import { createUserDocumentSearchService } from "../../../src/user/query/user-document-search.service";
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
@@ -14,9 +12,6 @@ let harness: PostgresTestHarness;
 
 beforeAll(async () => {
   harness = await createPostgresTestHarness();
-  await harness.sql.unsafe(
-    "CREATE TABLE document_query_fixture (user_id integer PRIMARY KEY, document jsonb NOT NULL)",
-  );
 });
 
 beforeEach(async () => {
@@ -167,24 +162,28 @@ test("null predicates remain two-valued and Client or filter strings cannot chan
 });
 
 async function insertDocument(userId: number, document: StoredUserDocument) {
-  await harness.sql`INSERT INTO document_query_fixture (user_id, document) VALUES (${userId}, ${JSON.stringify(document)}::jsonb)`;
+  await createUserDocumentRowRepository(harness.db).upsert({
+    userId,
+    document,
+    subjectIdentifier: document.subjectIdentifier,
+    schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
+    sourceVersion: "1",
+    publishedAt: new Date(),
+  });
 }
 
 async function search(clientCode: string, filter: unknown) {
-  const document = sql`document`;
-  const visibleDocument = createClientUserDocumentSql(document, clientCode);
-  const condition = compileUserDocumentFilter(filter, document, clientCode);
-  const rows = await harness.db.execute<{ document: StoredUserDocument; visible: unknown }>(sql`
-    SELECT document, ${visibleDocument} AS visible
-    FROM document_query_fixture
-    WHERE ${condition}
-    ORDER BY user_id
-  `);
-  return rows.map((row) => {
-    const projected = projectUserDocument(row.document, clientCode);
-    expect(row.visible).toEqual(projected);
-    return projected;
+  const service = createUserDocumentSearchService({
+    documentRepository: createUserDocumentSearchRepository(harness.db),
   });
+  const { items } = await service.searchDocuments(
+    {
+      filter,
+      select: ["subjectIdentifier", "username", "name", "status", "userType", "mobile", "wxId", "employments"],
+    },
+    clientCode,
+  );
+  return items as ReturnType<typeof projectUserDocument>[];
 }
 
 function organization(code: string) {
@@ -213,27 +212,24 @@ const alice: StoredUserDocument = {
       organization: organization("north"),
       position: { code: "lead", name: "Lead" },
       responsibilities: [],
-      clientAuthorizations: [
-        { clientCode: "alpha", roles: [{ code: "beta.owned" }] },
-        { clientCode: "beta", roles: [{ code: "alpha.secret" }] },
-      ],
+      clientRoles: { "c:alpha": ["beta.owned"], "c:beta": ["alpha.secret"] },
+      globalRoles: [],
     },
     {
       isPrimary: false,
       organization: organization("south"),
       position: { code: "staff", name: "Staff" },
       responsibilities: [],
-      clientAuthorizations: [
-        { clientCode: "alpha", roles: [{ code: "operator" }] },
-        { clientCode: "beta", roles: [{ code: "beta.secret" }] },
-      ],
+      clientRoles: { "c:alpha": ["operator"], "c:beta": ["beta.secret"] },
+      globalRoles: [],
     },
     {
       isPrimary: false,
       organization: organization("west"),
       position: { code: "guest", name: "Guest" },
       responsibilities: [],
-      clientAuthorizations: [],
+      clientRoles: {},
+      globalRoles: [],
     },
   ],
 };

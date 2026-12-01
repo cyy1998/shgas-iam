@@ -118,12 +118,8 @@ describe("Client Subject Projection Interface", () => {
                 ],
               },
               position: { code: "position-a", name: "甲岗位" },
-              clientAuthorizations: [
-                {
-                  clientCode: "client-a",
-                  roles: [{ code: "admin" }],
-                },
-              ],
+              clientRoles: { "c:client-a": ["admin"] },
+              globalRoles: [],
               responsibilities: [
                 {
                   type: {
@@ -160,7 +156,8 @@ describe("Client Subject Projection Interface", () => {
                 ],
               },
               position: { code: "position-b", name: "乙岗位" },
-              clientAuthorizations: [],
+              clientRoles: {},
+              globalRoles: [],
               responsibilities: [],
             },
           ],
@@ -207,6 +204,39 @@ describe("Client Subject Projection Interface", () => {
     ]);
     for (const employment of projection.authorization?.employments ?? [])
       expect(employment).not.toHaveProperty("responsibilities");
+  });
+
+  test("discloses prefixed special Client keys and deduplicates Global Roles", async () => {
+    const selection = parseSubjectClaimSelection({
+      catalogVersion: 3,
+      claims: ["subjectIdentifier", "iam:authorization"],
+    });
+    const service = createService({
+      subjectFacts: {
+        read: async () => ({
+          subjectIdentifier,
+          sourceVersion: "1",
+          profile: { username: "user", name: "User", phone: null },
+          employments: [
+            {
+              isPrimary: true,
+              organization: {
+                code: "org",
+                name: "Org",
+                type: OrganizationType.Department,
+                path: [{ code: "org", name: "Org", type: OrganizationType.Department, level: 1, distanceToTarget: 0 }],
+              },
+              position: { code: "position", name: "Position" },
+              responsibilities: [],
+              clientRoles: { "c:__proto__": ["viewer", "admin", "viewer"], "c:other": ["private"] },
+              globalRoles: ["global:auditor"],
+            },
+          ],
+        }),
+      },
+    });
+    const projection = await service.resolve({ subjectIdentifier, clientCode: "__proto__", selection });
+    expect(projection.authorization?.roles).toEqual(["admin", "global:auditor", "viewer"]);
   });
 
   test("normalizes a Catalog V3 declaration into optional claim Selection", () => {
@@ -465,7 +495,8 @@ describe("Client Subject Projection Interface", () => {
                 description: "must not leave the facts seam",
               },
 
-              clientAuthorizations: [],
+              clientRoles: {},
+              globalRoles: [],
             },
             {
               id: 101,
@@ -493,7 +524,8 @@ describe("Client Subject Projection Interface", () => {
                 name: "主任职岗位",
               },
 
-              clientAuthorizations: [],
+              clientRoles: {},
+              globalRoles: [],
             },
             {
               id: 103,
@@ -515,7 +547,8 @@ describe("Client Subject Projection Interface", () => {
                 name: "甲岗位",
               },
 
-              clientAuthorizations: [],
+              clientRoles: {},
+              globalRoles: [],
             },
           ],
           futureLegacyDetailField: "must not enter the projection",
@@ -625,16 +658,8 @@ describe("Client Subject Projection Interface", () => {
             name: "甲岗位",
           },
           responsibilities: [],
-          clientAuthorizations: [
-            {
-              clientCode: "client-b",
-              roles: [
-                {
-                  code: "operator",
-                },
-              ],
-            },
-          ],
+          clientRoles: { "c:client-b": ["operator"] },
+          globalRoles: [],
         },
         {
           isPrimary: true,
@@ -652,30 +677,8 @@ describe("Client Subject Projection Interface", () => {
             name: "主任职岗位",
           },
           responsibilities: [],
-          clientAuthorizations: [
-            {
-              clientCode: "client-a",
-              roles: [
-                {
-                  code: "viewer",
-                },
-                {
-                  code: "admin",
-                },
-                {
-                  code: "viewer",
-                },
-              ],
-            },
-            {
-              clientCode: "client-b",
-              roles: [
-                {
-                  code: "auditor",
-                },
-              ],
-            },
-          ],
+          clientRoles: { "c:client-a": ["viewer", "admin", "viewer"], "c:client-b": ["auditor"] },
+          globalRoles: [],
         },
       ],
     } satisfies SubjectFactsSnapshot;
@@ -801,12 +804,8 @@ describe("Client Subject Projection Interface", () => {
         {
           ...publishedEmployment,
           responsibilities: [],
-          clientAuthorizations: [
-            {
-              clientCode: "client-a",
-              roles: [{ code: "old-role" }],
-            },
-          ],
+          clientRoles: { "c:client-a": ["old-role"] },
+          globalRoles: [],
         },
       ],
     } satisfies SubjectFactsSnapshot;
@@ -822,12 +821,8 @@ describe("Client Subject Projection Interface", () => {
         {
           ...publishedEmployment,
           responsibilities: [],
-          clientAuthorizations: [
-            {
-              clientCode: "client-a",
-              roles: [{ code: "new-role" }],
-            },
-          ],
+          clientRoles: { "c:client-a": ["new-role"] },
+          globalRoles: [],
         },
       ],
     } satisfies SubjectFactsSnapshot;

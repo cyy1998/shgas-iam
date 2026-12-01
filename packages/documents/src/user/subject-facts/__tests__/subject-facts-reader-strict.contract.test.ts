@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
-import { organization, publication } from "../../__tests__/document-fixture";
+import { organization, publication, publicationRow } from "../../__tests__/document-fixture";
 import { createDocumentFactsCacheRecord } from "../../document";
 import { createSubjectFactsReader } from "../../subject-facts";
 
@@ -11,7 +11,8 @@ function row(version = "7") {
       isPrimary: true,
       organization: organization("org"),
       position: { code: "position", name: "Position" },
-      clientAuthorizations: [],
+      clientRoles: {},
+      globalRoles: [],
       responsibilities: [
         {
           type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
@@ -59,7 +60,7 @@ test("replaces a previous cache generation with Facts derived from the canonical
   const published = record("8");
   const publish = mock(async () => ({ status: "published" as const }));
   const reader = createSubjectFactsReader({
-    db: database([row("8")]) as never,
+    db: database([publicationRow(row("8"))]) as never,
     cache: { read: async () => JSON.stringify({ ...published, schemaVersion: 4 }), publish },
   });
   const facts = await reader.read(published.subjectIdentifier);
@@ -71,8 +72,8 @@ test("replaces a previous cache generation with Facts derived from the canonical
   expect(publish).toHaveBeenCalledWith(published);
 });
 test("fails closed rather than filling a malformed canonical responsibility", async () => {
-  const malformed = row("9");
-  malformed.document.employments[0]!.responsibilities[0]!.type.name = "noncanonical";
+  const malformed = publicationRow(row("9"));
+  malformed.publicEmployments![0]!.responsibilities[0]!.type.name = "noncanonical";
   const publish = mock(async () => ({ status: "published" as const }));
   const reader = createSubjectFactsReader({
     db: database([malformed]) as never,

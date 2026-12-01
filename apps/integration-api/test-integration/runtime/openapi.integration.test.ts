@@ -49,6 +49,9 @@ test("OpenAPI covers the standalone probes, M2M contracts and root-only personal
       "/delegations/choices/clients": { get: personal },
       "/delegations/choices/organizations": { get: personal },
     });
+    expect(doc.paths["/internal/organizations/{orgCode}"].get.responses["503"]).toMatchObject({
+      content: { "application/json": { schema: expect.any(Object) } },
+    });
   } finally {
     await api.close();
     await pg.close();

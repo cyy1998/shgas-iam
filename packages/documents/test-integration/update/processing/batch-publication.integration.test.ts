@@ -8,6 +8,7 @@ import {
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { sql } from "drizzle-orm";
 import { createDocumentUpdateProcessor, type PreparedDocumentPublication } from "../../../src/update";
+import { organizationPublicationFields } from "./publication.fixture";
 
 type Document = { name: string };
 type Prepared = PreparedDocumentPublication<Document>;
@@ -51,15 +52,13 @@ function runtime(
         .values(
           prepared.map((item) => ({
             organizationId: item.targetId,
-            document: item.document,
             sourceVersion: item.version,
-            schemaVersion: 1,
-            searchVisible: true,
+            ...organizationPublicationFields(item.targetId, item.document.name),
           })),
         )
         .onConflictDoUpdate({
           target: organizationDocuments.organizationId,
-          set: { document: sql`excluded.document`, sourceVersion: sql`excluded.source_version` },
+          set: { name: sql`excluded.name`, path: sql`excluded.path`, sourceVersion: sql`excluded.source_version` },
           setWhere: sql`${organizationDocuments.sourceVersion} <= excluded.source_version`,
         })
         .returning({ targetId: organizationDocuments.organizationId });
@@ -115,8 +114,11 @@ test("batch publication filters stale versions, replacement owners and missing s
 test("a retained newer document cannot be marked processed by a short bulk RETURNING", async () => {
   const context = runtime();
   const candidates = await prepare(context.processor, [1, 2]);
-  await harness.sql`INSERT INTO organization_document (organization_id,source_version,schema_version,search_visible,document)
-    VALUES (2,99,1,true,'{"name":"Retained"}'::jsonb)`;
+  await harness.db.insert(organizationDocuments).values({
+    organizationId: 2,
+    sourceVersion: "99",
+    ...organizationPublicationFields(2, "Retained"),
+  });
   const report = await context.processor.publishPreparedBatch(candidates);
   const work =
     await harness.sql`SELECT organization_id,status FROM organization_document_rebuild_state ORDER BY organization_id`;

@@ -30,6 +30,7 @@ import {
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument } from "@iam/documents/testing";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
@@ -498,17 +499,25 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
   const metadata = {
     userId: user.id,
     subjectIdentifier: user.subjectIdentifier,
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceVersion: "1",
     publishedAt: new Date("2026-11-01T00:00:00Z"),
   };
-  await harness.db.insert(userDocuments).values({ ...metadata, document: null });
+  await harness.db.insert(userDocuments).values({ ...metadata, searchVisible: false });
   const tombstoned = await post(application, `${path}/preview`, input);
   expect(await responseData(tombstoned)).toEqual({ status: "unavailable" });
 
+  await publishUserDocument(harness.db, user.id);
   await harness.db
     .update(userDocuments)
-    .set({ document: { subjectIdentifier: user.subjectIdentifier, userType: UserType.Formal, employments: [] } })
+    .set({ roleKeys: ["drift"] })
+    .where(eq(userDocuments.userId, user.id));
+  const drifted = await post(application, `${path}/preview`, input);
+  expect(await responseData(drifted)).toEqual({ status: "match" });
+
+  await harness.db
+    .update(userDocuments)
+    .set({ publicEmployments: [{}], employmentRoles: { global: [[]], clients: {} } })
     .where(eq(userDocuments.userId, user.id));
   const invalid = await post(application, `${path}/preview`, input);
   expect(await responseData(invalid)).toEqual({ status: "unavailable" });

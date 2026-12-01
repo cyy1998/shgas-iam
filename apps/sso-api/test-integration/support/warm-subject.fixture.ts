@@ -68,7 +68,7 @@ export async function createWarmSubjectFixture({
     await cache.publish({
       kind: "document",
       userId,
-      schemaVersion: 1,
+      schemaVersion: 2,
       sourceVersion: "1",
       publishedAt: now.toISOString(),
       subjectIdentifier,

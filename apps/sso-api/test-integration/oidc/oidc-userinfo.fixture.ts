@@ -5,10 +5,10 @@ import type { OidcTokenResponse } from "@iam/oidc/wire";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { fixture, type OidcFixtureOptions } from "./oidc.fixture";
 
-export async function userInfoFixture({ subjectFacts }: Pick<OidcFixtureOptions, "subjectFacts"> = {}) {
+export async function userInfoFixture(options: Pick<OidcFixtureOptions, "subjectFacts" | "authorization"> = {}) {
   const resources = createTestResourceCleanupStack();
   try {
-    const f = await fixture({ withTokens: true, subjectFacts });
+    const f = await fixture({ withTokens: true, ...options });
     resources.registerCleanup(f.close);
     await f.login();
     async function issue(scope = "openid", client = f.clientId) {

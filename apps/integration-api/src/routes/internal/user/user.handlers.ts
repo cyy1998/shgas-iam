@@ -3,30 +3,31 @@ import * as resp from "@iam/api-core/http";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import type { InternalUserDocumentQueryService } from "@iam/documents/user";
 import { InternalUserDocumentSearchUnavailableError } from "@iam/documents/user";
-import { UserDocumentSearchUnavailableError } from "@iam/documents/user/query";
+import { type UserDocumentSearchService, UserDocumentSearchUnavailableError } from "@iam/documents/user/query";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import { getApiAuditRequestContext, getInternalAuditActor } from "@integration-api/services/audit/audit.context";
-import type { UserDocumentSearchPort } from "@integration-api/services/user-document-search/user-document-search.port";
 import type { RegisterPurveyorContactUseCase } from "@integration-api/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
+import { createInternalHandlerBudget } from "../_handler-budget";
 import type { UserRouteHandler } from "./user.type";
-import { runWithinInternalUserHandlerBudget } from "./user-handler-budget";
 
-export { INTERNAL_USER_HANDLER_TIMEOUT_MS } from "./user-handler-budget";
+export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_USER_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateUserHandlersDeps {
   registerPurveyorContact: Pick<RegisterPurveyorContactUseCase, "execute">;
-  userDocumentSearch: UserDocumentSearchPort;
+  userDocumentSearch: Pick<UserDocumentSearchService, "searchParsedDocuments">;
   internalUserDocumentQuery: Pick<InternalUserDocumentQueryService, "getDetailByUsername">;
 }
 
 export function createUserHandlers(deps: CreateUserHandlersDeps) {
+  const runWithinBudget = createInternalHandlerBudget();
+
   const userInfo: UserRouteHandler<"userInfo"> = async (c) => {
     const { username } = c.req.valid("param");
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
-    const data = await runWithinInternalUserHandlerBudget(
-      () => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode),
-      () => new InternalUserDocumentSearchUnavailableError(),
+    const data = await runWithinBudget(
+      (startQuery) => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode, startQuery),
+      (failureStage) => new InternalUserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
@@ -35,9 +36,9 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const request = c.req.valid("json");
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
-    const data = await runWithinInternalUserHandlerBudget(
-      () => deps.userDocumentSearch.searchDsl(request, client.clientCode),
-      () => new UserDocumentSearchUnavailableError(),
+    const data = await runWithinBudget(
+      (startQuery) => deps.userDocumentSearch.searchParsedDocuments(request, client.clientCode, startQuery),
+      (failureStage) => new UserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };

@@ -13,6 +13,7 @@ import {
   type DocumentRebuildRequest,
   type PreparedDocumentPublication,
 } from "../../../src/update";
+import { organizationPublicationFields } from "./publication.fixture";
 
 type Document = { name: string };
 let harness: DrizzlePostgresTestHarness;
@@ -34,6 +35,7 @@ function runtime(
       requests: readonly DocumentRebuildRequest[],
       observedAt: Date,
     ) => Promise<readonly DocumentBuildResult<Document>[]>;
+    publicationPayload?: (document: Document) => unknown;
     beforePublish?: (tx: DbTransaction, prepared: readonly PreparedDocumentPublication<Document>[]) => Promise<void>;
   } = {},
 ) {
@@ -67,6 +69,7 @@ function runtime(
     publish: async () => {
       throw new Error("Single publisher must not be used for batch rebuilding");
     },
+    publicationPayload: options.publicationPayload,
     async publishMany(tx, prepared) {
       publishedGroups.push(prepared.map(({ targetId }) => targetId));
       await options.beforePublish?.(tx, prepared);
@@ -76,15 +79,13 @@ function runtime(
           prepared.map((candidate) => ({
             organizationId: candidate.targetId,
             sourceVersion: candidate.version,
-            schemaVersion: 1,
-            document: candidate.document,
-            searchVisible: true,
+            ...organizationPublicationFields(candidate.targetId, candidate.document.name),
             rebuiltAt: candidate.rebuiltAt,
           })),
         )
         .onConflictDoUpdate({
           target: organizationDocuments.organizationId,
-          set: { sourceVersion: sql`excluded.source_version`, document: sql`excluded.document` },
+          set: { sourceVersion: sql`excluded.source_version`, name: sql`excluded.name`, path: sql`excluded.path` },
           setWhere: sql`${organizationDocuments.sourceVersion} <= excluded.source_version`,
         })
         .returning({ targetId: organizationDocuments.organizationId });
@@ -129,8 +130,7 @@ test("batch building owns one repeatable-read read-only source snapshot", async 
     },
   });
   const report = await context.processor.processRebuildBatch(requests);
-  const stored =
-    await harness.sql`SELECT organization_id,document->>'name' AS name FROM organization_document ORDER BY organization_id`;
+  const stored = await harness.sql`SELECT organization_id,name FROM organization_document ORDER BY organization_id`;
   expect(settings).toEqual({ isolation: "repeatable read", readOnly: "on" });
   expect(report).toMatchObject({ requested: 2, rebuilt: 2, failures: [], stopped: false });
   expect([...stored]).toEqual([
@@ -211,8 +211,9 @@ test("a later publication stop still delivers earlier committed members to owner
 
 test("publication byte limits keep large documents individually publishable", async () => {
   const requests = await pending([1, 2]);
-  const context = runtime();
-  const report = await context.processor.processRebuildBatch(requests, { publicationBatchBytes: 1 });
+  const context = runtime({ publicationPayload: ({ name }) => organizationPublicationFields(1, name) });
+  // Both source documents fit together, but each final payload exceeds this budget.
+  const report = await context.processor.processRebuildBatch(requests, { publicationBatchBytes: 100 });
   expect(report).toMatchObject({ rebuilt: 2, failures: [] });
   expect(context.publishedGroups).toEqual([[1], [2]]);
 });

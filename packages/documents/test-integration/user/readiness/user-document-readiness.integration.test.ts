@@ -13,7 +13,7 @@ import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const OBSERVED_AT = new Date("2026-08-22T06:00:00.000Z");
 
-describe("User Document schema 1 PostgreSQL readiness", () => {
+describe("User Document schema 2 PostgreSQL readiness", () => {
   let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
   beforeAll(async () => {
@@ -147,7 +147,9 @@ describe("User Document schema 1 PostgreSQL readiness", () => {
       locked.resolve();
       await release.promise;
       await tx`UPDATE "user" SET is_delete=true WHERE id=1`;
-      await tx`UPDATE user_document SET document=NULL,source_version=2 WHERE user_id=1`;
+      await tx`UPDATE user_document SET search_visible=false,source_version=2,username=NULL,name=NULL,
+        mobile=NULL,wx_id=NULL,user_type=NULL,status=NULL,public_employments=NULL,employment_roles=NULL,
+        custom_attributes=NULL,responsibility_target_org_attrs=NULL,org_path_codes=NULL,role_keys=NULL WHERE user_id=1`;
       await tx`UPDATE user_document_rebuild_state SET version=2,post_publication_version=2 WHERE user_id=1`;
       await tx`UPDATE user_document_outbox SET rebuild_requests='[{"targetId":1,"version":"2"}]'`;
     });
@@ -272,7 +274,7 @@ describe("User Document schema 1 PostgreSQL readiness", () => {
     await harness.sql`
       UPDATE user_document
       SET schema_version = ${USER_DOCUMENT_SCHEMA_VERSION},
-          document = '{}'::jsonb
+          role_keys = ARRAY['drift']
       WHERE user_id = 1
     `;
     const invalidReport = await gate.verify({ batchSize: 10 });

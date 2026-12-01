@@ -82,8 +82,8 @@ test("first build and incompatible schema recovery require a fresh full verifica
         (3,'DELETED','Deleted',-1,'/3',1,${OrganizationType.Department},${OrganizationStatus.Disable},true)`;
   await harness.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0),(3,3,0)`;
   // Organization maintenance has no authority over this independent Profile schema or pending work.
-  await harness.sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,published_at,document)
-      VALUES (9001,${randomUUID()},99,7,NOW(),'{"sentinel":true}')`;
+  await harness.sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,published_at,search_visible)
+      VALUES (9001,${randomUUID()},99,7,NOW(),false)`;
   await harness.sql`INSERT INTO user_document_rebuild_state (user_id,version,status) VALUES (9001,7,'pending')`;
   const nonTargetBefore = await nonTarget();
   const missing = await command("verify", 1);
@@ -103,7 +103,7 @@ test("first build and incompatible schema recovery require a fresh full verifica
 
   // Stop the prior publisher before replacing incompatible documents in the maintenance window.
   await module.close();
-  await harness.sql`UPDATE organization_document SET schema_version=2 WHERE organization_id IN (1,2)`;
+  await harness.sql`UPDATE organization_document SET schema_version=1 WHERE organization_id IN (1,2)`;
   await harness.sql`UPDATE organization SET org_name='Upgraded root', is_virtual=true WHERE id=1`;
   await harness.sql`UPDATE organization SET status=${OrganizationStatus.Pause} WHERE id=2`;
   const { items: oldSchemaResults } = await search.search({

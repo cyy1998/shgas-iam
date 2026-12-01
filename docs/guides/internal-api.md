@@ -12,10 +12,11 @@
 | 组织搜索 | `POST /api/iam/internal/organizations/search-dsl`                  | `items` 默认返回 `code`、`name`                       |
 | 精确详情 | `GET /api/iam/internal/users/:username` / `organizations/:orgCode` | 返回完整公开 Document，与显式全选根字段的搜索单项一致 |
 
-- **已发布视图与状态包含**：搜索与详情仅读已发布目录（不回源），包含未删除的启用、暂停与禁用对象（需过滤状态时显式筛选根字段 `status`）。详情无可读文档返回 `404`（可能尚未发布或已删除），文档损坏或查询故障返回 `503`。
+- **已发布视图与状态包含**：搜索与详情仅读已发布目录（不回源），包含未删除的启用、暂停与禁用对象（需过滤状态时显式筛选根字段 `status`）。详情无可读文档返回 `404`（可能尚未发布或已删除），用户与组织的精确详情都严格校验完整发布行，查询失败、文档损坏或精确键重复均返回 `503`。
+- **请求体与校验**：两个 `/search-dsl` 均先认证。认证通过后，缺少请求体、空体、坏 JSON 或不符合搜索契约的请求返回 `422`。`{}` 是合法请求，使用默认字段查询全部可见文档并适用 500 条上限。
 - **分页、裁剪与排序要点**：
   - `paginate` 省略或 `false` 时单次最多返回 500 条，超限或同时传 `page`/`pageSize` 返回 `422`；开启 `paginate: true` 后可翻页浏览全集（同次响应的列表与精确 `total` 来自同一快照，但跨页独立观察，不适合固定快照导出）。
-  - 显式传 `select` 只返回所选路径（不自动补默认身份字段），自定义属性按 `customAttributes` 整对象选择（用户侧可选 `customAttributes`、`employments.organization.customAttributes`、`employments.position.customAttributes`）；先校验本页完整文档再裁剪，**即使未选择损坏字段，命中范围内任一文档损坏仍整次返回 `503`**。
+  - 显式传 `select` 只返回所选路径（不自动补默认身份字段），自定义属性按 `customAttributes` 整对象选择（用户侧可选 `customAttributes`、`employments.organization.customAttributes`、`employments.position.customAttributes`）。v2 搜索按需读取所选列，整选的纯净子树直接复用。执行失败、超时、墓碑泄漏、所读顶层列或角色槽损坏、裁剪遇到异常容器均返回 `503`。整选子树的深层完整性由发布校验与离线全列核验保证。
   - `sort` 仅支持根级标量字段（最多 3 项，字符串按区分大小写字节序，null 置末尾，平局按内部 ID 升序）。
 
 ### Filter DSL 语义与避坑

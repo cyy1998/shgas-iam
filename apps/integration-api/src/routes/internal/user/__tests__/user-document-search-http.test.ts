@@ -2,19 +2,19 @@ import { expect, mock, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { UserDocumentSchema, UserStatus, UserType } from "@iam/contracts";
-import { userDocuments } from "@iam/db/schema";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
-import { compileUserDocumentFilter, createUserDocumentSearchService } from "@iam/documents/user/query";
+import { createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
+import { describeDirectoryReadError } from "@integration-api/routes/internal/_directory-read-diagnostic";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
-import { createUserDocumentSearchAdapter } from "@integration-api/services/user-document-search/user-document-search.adapter";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { createMiddleware } from "hono/factory";
 import pino from "pino";
 
-test("maps the canonical v4 Filter request through the production Internal HTTP route", async () => {
+test("maps the canonical Filter request through the production Internal HTTP route", async () => {
   const searchCurrentDocuments = mock(async () => ({ rows: [], total: 0 }));
   const query = createUserDocumentSearchService({
     documentRepository: {
@@ -53,7 +53,10 @@ test("maps the canonical v4 Filter request through the production Internal HTTP 
   expect(valid.status).toBe(200);
   expect(await valid.json()).toMatchObject({ code: 200, data: { items: [], total: 0, page: null, pageSize: null } });
   expect(legacy.status).toBe(422);
-  expect(await legacy.json()).toMatchObject({ code: "COMMON.VALIDATION_FAILED" });
+  expect(await legacy.json()).toMatchObject({
+    code: "COMMON.VALIDATION_FAILED",
+    data: { issues: expect.any(Array) },
+  });
   expect(empty.status).toBe(200);
   expect(await empty.json()).toMatchObject({ code: 200, data: { items: [], total: 0 } });
   expect(missingBody.status).toBe(422);
@@ -71,8 +74,7 @@ test("returns 422 for retired authorization paths while role conditions remain s
   const app = createProductionApp(
     createUserDocumentSearchService({
       documentRepository: {
-        async searchCurrentDocuments(filter) {
-          compileUserDocumentFilter(filter, userDocuments.document, "internal");
+        async searchCurrentDocuments() {
           return { rows: [], total: 0 };
         },
       },
@@ -138,12 +140,19 @@ test("returns one complete canonical document without storage metadata", async (
       searchCurrentDocuments: mock(async () => ({
         rows: [
           {
-            userId: 1,
-            subjectIdentifier: document.subjectIdentifier,
-            schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
-            sourceVersion: "4",
-            publishedAt: new Date(),
-            document,
+            ...userDocumentPublicationValues({
+              userId: 1,
+              subjectIdentifier: document.subjectIdentifier,
+              schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
+              sourceVersion: "4",
+              publishedAt: new Date(),
+              document,
+            }),
+            attributesPresent: false,
+            globalRoles: [],
+            clientRoleSlots: null,
+            clientRoleBucketExists: false,
+            clientRoleBucketType: null,
           },
         ],
         total: 1,
@@ -244,51 +253,143 @@ test("describes one generic recursive Filter AST without enumerating field and o
   expect(schema.required).toEqual(expect.arrayContaining(fields));
 });
 
-test("maps the fixed Internal handler deadline to the sanitized v4 unavailable response", async () => {
+test("logs only whitelisted diagnostics for a user search database failure", async () => {
+  const logs: string[] = [];
+  const filterValue = "private-filter-value";
+  const sql = "select private_column from user_document";
+  const document = "private-document-payload";
+  const query = createUserDocumentSearchService({
+    documentRepository: {
+      async searchCurrentDocuments() {
+        throw new Error(sql, { cause: Object.assign(new Error(document), { code: "57014" }) });
+      },
+    },
+  });
+  const app = createProductionApp(query, false, pino({}, { write: (line) => logs.push(line) }));
+  const response = await app.request("/internal/users/search-dsl", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-request-id": "user-query-failure" },
+    body: JSON.stringify({ filter: { field: "username", op: "eq", value: filterValue } }),
+  });
+
+  expect(response.status).toBe(503);
+  const errors = logs.map((line) => JSON.parse(line)).filter(({ event }) => event === "api.error.handled");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatchObject({
+    requestId: "user-query-failure",
+    statusCode: 503,
+    diagnostic: { failureStage: "query", errorClass: "Error", sqlState: "57014" },
+  });
+  expect(errors[0]).not.toHaveProperty("err");
+  const output = logs.join("");
+  for (const value of [filterValue, sql, document]) expect(output).not.toContain(value);
+});
+
+test("maps the fixed Internal handler deadline to a sanitized unavailable response", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  const events: string[] = [];
-  globalThis.setTimeout = ((callback: () => void) => {
-    events.push("deadline-started");
-    callback();
+  const queryStarted = Promise.withResolvers<void>();
+  const queryResult = Promise.withResolvers<never>();
+  let deadline: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: () => void, timeoutMs: number) => {
+    expect(timeoutMs).toBe(5_000);
+    deadline = callback;
     return 1;
   }) as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   try {
     const app = createProductionApp({
-      searchDocuments: async () => {
-        events.push("query-started");
-        await new Promise<void>((resolve) => queueMicrotask(resolve));
-        throw new Error("database detail must not escape");
+      searchParsedDocuments: () => {
+        queryStarted.resolve();
+        return queryResult.promise;
       },
-    } as never);
+    });
 
-    const response = await request(app, {
+    const pending = request(app, {
       filter: { field: "username", op: "eq", value: "alice" },
     });
+    await queryStarted.promise;
+    expect(deadline).toBeDefined();
+    deadline?.();
+    const response = await pending;
 
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       code: "USER_SEARCH_UNAVAILABLE",
       message: "用户搜索暂时不可用",
     });
-    expect(events).toEqual(["deadline-started", "query-started"]);
+    queryResult.reject(new Error("database detail must not escape"));
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
 });
 
-function createProductionApp(query: ReturnType<typeof createUserDocumentSearchService>, authenticate = false) {
-  const adapter = createUserDocumentSearchAdapter(query);
+test("logs queue timeouts for user search and detail without admitting the expired requests", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const deadlines: (() => void)[] = [];
+  const queued = Promise.withResolvers<void>();
+  globalThis.setTimeout = ((callback: () => void) => {
+    const count = deadlines.push(callback);
+    if (count === 7) queued.resolve();
+    return count;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  const running = Promise.withResolvers<never>();
+  const active = Promise.withResolvers<void>();
+  const logs: string[] = [];
+  let started = 0;
+  const searchParsedDocuments = mock(() => {
+    if (++started === 5) active.resolve();
+    return running.promise;
+  });
+  try {
+    const app = createProductionApp({ searchParsedDocuments }, false, pino({}, { write: (line) => logs.push(line) }));
+    const pending = Array.from({ length: 5 }, () => request(app, {}));
+    await active.promise;
+    const filterValue = "private-queued-filter";
+    const search = app.request("/internal/users/search-dsl", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-request-id": "queued-user-search" },
+      body: JSON.stringify({ filter: { field: "username", op: "eq", value: filterValue } }),
+    });
+    const detail = app.request("/internal/users/alice", { headers: { "x-request-id": "queued-user-detail" } });
+    await queued.promise;
+    for (const expire of deadlines) expire();
+    const responses = await Promise.all([...pending, search, detail]);
+    for (const response of responses) expect(response.status).toBe(503);
+    for (const requestId of ["queued-user-search", "queued-user-detail"]) {
+      const entry = logs
+        .map((line) => JSON.parse(line))
+        .find((line) => line.event === "api.error.handled" && line.requestId === requestId);
+      expect(entry).toMatchObject({ statusCode: 503 });
+      expect(entry.diagnostic).toEqual({ failureStage: "queue", errorClass: "TimeoutError" });
+      expect(entry).not.toHaveProperty("err");
+    }
+    expect(logs.join("")).not.toContain(filterValue);
+    expect(searchParsedDocuments).toHaveBeenCalledTimes(5);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    running.reject(new Error("release active queries"));
+  }
+});
+
+function createProductionApp(
+  query: Pick<ReturnType<typeof createUserDocumentSearchService>, "searchParsedDocuments">,
+  authenticate = false,
+  logger = pino({ enabled: false }),
+) {
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
     internalUserDocumentQuery: { getDetailByUsername: async () => null as never },
-    userDocumentSearch: adapter,
+    userDocumentSearch: query,
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
+    logger,
+    describeHandledError: describeDirectoryReadError,
     routes: {
       "./src/routes/internal/user/user.index.ts": {
         default: createUserRoute(handlers),

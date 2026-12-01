@@ -1,8 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { UserStatus } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { asc, eq, gt, sql } from "drizzle-orm";
 import type { PublishedUserDocument } from "../document";
+import {
+  parsePublishedUserDocumentRow,
+  publishedUserDocumentColumns,
+  userDocumentPublicationValues,
+} from "../publication/user-document-columns";
 import type { UserDocumentProjectionBundle } from "../worker/user-document-projection";
 import type { UserDocumentReadinessPageRow } from "./user-document-readiness";
 import { verifyUserDocumentWork } from "./user-document-work-verification";
@@ -44,12 +50,7 @@ export function createUserDocumentReadinessRepository<
           userSubjectIdentifier: users.subjectIdentifier,
           userStatus: users.status,
           userDeleted: users.isDelete,
-          documentUserId: userDocuments.userId,
-          documentSubjectIdentifier: userDocuments.subjectIdentifier,
-          schemaVersion: userDocuments.schemaVersion,
-          sourceVersion: userDocuments.sourceVersion,
-          publishedAt: userDocuments.publishedAt,
-          document: userDocuments.document,
+          publication: publishedUserDocumentColumns,
           requiredVersion: userDocumentRebuildStates.version,
           rebuildStatus: userDocumentRebuildStates.status,
           postVersion: userDocumentRebuildStates.postPublicationVersion,
@@ -73,19 +74,13 @@ export function createUserDocumentReadinessRepository<
           currentDocument: null,
           documentIssue: code,
         });
-        if (row.documentUserId === null) return issue("document-missing");
-        if (row.schemaVersion !== options.projection.schemaVersion) return issue("document-version-mismatch");
-        if (row.documentSubjectIdentifier !== row.userSubjectIdentifier) return issue("document-identity-mismatch");
+        const publication = row.publication;
+        if (publication === null) return issue("document-missing");
+        if (publication.schemaVersion !== options.projection.schemaVersion) return issue("document-version-mismatch");
+        if (publication.subjectIdentifier !== row.userSubjectIdentifier) return issue("document-identity-mismatch");
         let currentDocument: TDocument;
         try {
-          currentDocument = options.projection.parseDocumentRow({
-            userId: row.documentUserId,
-            subjectIdentifier: row.documentSubjectIdentifier,
-            schemaVersion: row.schemaVersion,
-            sourceVersion: row.sourceVersion,
-            publishedAt: row.publishedAt,
-            document: row.document,
-          });
+          currentDocument = options.projection.parseDocumentRow(parsePublishedUserDocumentRow(publication));
         } catch {
           return issue("document-invalid");
         }
@@ -105,6 +100,12 @@ export function createUserDocumentReadinessRepository<
           ...base,
           currentDocument,
           documentIssue: null,
+          publicationMatches(expected) {
+            const { publishedAt: _actualTime, jsonNullsAbsent: _jsonNullsAbsent, ...actual } = publication;
+            const { publishedAt: _expectedTime, ...values } = userDocumentPublicationValues(expected);
+            // Compare raw physical columns to source-derived values using JSON's value model.
+            return isDeepStrictEqual(actual, JSON.parse(JSON.stringify(values)));
+          },
         };
       });
     },

@@ -3,15 +3,13 @@ import { OrganizationType, UserStatus, UserType } from "@iam/contracts";
 import type { PublishedUserDocument } from "../../document";
 import { createDocumentFactsCacheRecord } from "../../document";
 import {
-  deriveDocumentLoginProfile,
   projectPublishedUserDocument,
   projectUserDocument,
   UserDocumentSearchRequestSchema,
 } from "../../document-query";
 
-test("published detail, login profile and Facts derive from one precise document version", () => {
+test("published detail and Facts derive from one precise document version", () => {
   const document = projectPublishedUserDocument(published, "alpha");
-  const login = deriveDocumentLoginProfile(published);
   const facts = createDocumentFactsCacheRecord(published);
 
   expect(document).toEqual({
@@ -32,7 +30,6 @@ test("published detail, login profile and Facts derive from one precise document
       },
     ],
   });
-  expect(login).toEqual({ username: "alice", name: "Alice", mobile: null });
   expect(facts).toMatchObject({
     kind: "document",
     userId: 42,
@@ -41,16 +38,13 @@ test("published detail, login profile and Facts derive from one precise document
       profile: { username: "alice", name: "Alice", phone: null },
       employments: [
         {
-          clientAuthorizations: [
-            { clientCode: "alpha", roles: [{ code: "reader" }] },
-            { clientCode: "beta", roles: [{ code: "secret" }] },
-          ],
+          clientRoles: { "c:alpha": ["reader"], "c:beta": ["secret"] },
+          globalRoles: [],
         },
       ],
     },
   });
   expect(projectPublishedUserDocument({ ...published, document: null }, "alpha")).toBeNull();
-  expect(deriveDocumentLoginProfile({ ...published, document: null })).toBeNull();
 });
 
 test("public requests cannot select a Client or query internal ownership and identity paths", () => {
@@ -98,7 +92,7 @@ const organization = {
 const published: PublishedUserDocument = {
   userId: 42,
   subjectIdentifier: "11111111-1111-4111-8111-111111111111",
-  schemaVersion: 1,
+  schemaVersion: 2,
   sourceVersion: "9007199254740993",
   publishedAt: new Date("2026-10-26T00:00:00Z"),
   document: {
@@ -115,10 +109,8 @@ const published: PublishedUserDocument = {
         organization,
         position: { code: "lead", name: "Lead" },
         responsibilities: [],
-        clientAuthorizations: [
-          { clientCode: "alpha", roles: [{ code: "reader" }] },
-          { clientCode: "beta", roles: [{ code: "secret" }] },
-        ],
+        clientRoles: { "c:alpha": ["reader"], "c:beta": ["secret"] },
+        globalRoles: [],
       },
     ],
   },

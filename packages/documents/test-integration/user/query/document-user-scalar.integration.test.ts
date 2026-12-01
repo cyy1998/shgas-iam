@@ -84,7 +84,7 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
   expect([...rows]).toEqual([{ first: false, second: true }]);
 });
 
-describe("User Document v4 User scalar tracer", () => {
+describe("User Document User scalar tracer", () => {
   test("builds, persists, and queries the public User Search Document by subject identifier", async () => {
     await harness!.db.insert(users).values({
       id: 1,
@@ -226,7 +226,7 @@ describe("User Document v4 User scalar tracer", () => {
       "internal",
     );
 
-    expect(normalized.filter).toEqual({
+    expect<unknown>(normalized.filter).toEqual({
       field: "mobile",
       op: "in",
       value: ["13800000002"],
@@ -308,7 +308,7 @@ describe("User Document v4 User scalar tracer", () => {
     }
   });
 
-  test("fails the base query when a matched persisted Search Document is malformed", async () => {
+  test("fails search when selection traverses a malformed published container", async () => {
     await harness!.db.insert(users).values(
       user({
         id: 1,
@@ -324,11 +324,11 @@ describe("User Document v4 User scalar tracer", () => {
     const { builder, candidatePersistence, query } = createTracer();
     const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
     await candidatePersistence.upsert(candidate!);
-    const { employments: _employments, ...malformedDocument } = candidate!.document!;
     await harness!.db
       .update(userDocuments)
       .set({
-        document: malformedDocument,
+        publicEmployments: [false],
+        employmentRoles: { global: [[]], clients: {} },
       })
       .where(eq(userDocuments.userId, 1));
 
@@ -348,7 +348,8 @@ describe("User Document v4 User scalar tracer", () => {
     expect(error).toMatchObject({
       code: ApiErrorCode.UserSearchUnavailable,
       httpStatus: 503,
-      name: "UserDocumentDocumentIntegrityError",
+      name: "UserDocumentSearchUnavailableError",
+      diagnostic: { failureStage: "integrity", documentId: 1, failurePath: "employments" },
     });
   });
 
@@ -414,6 +415,7 @@ describe("User Document v4 User scalar tracer", () => {
         httpStatus: 503,
         name: "UserDocumentSearchUnavailableError",
         message: "用户搜索暂时不可用",
+        diagnostic: { failureStage: "query", sqlState: "57014" },
       });
       expect(error).not.toHaveProperty("cause");
       expect(JSON.stringify(error)).not.toContain("statement timeout");

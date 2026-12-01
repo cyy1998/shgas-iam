@@ -1,5 +1,10 @@
 import { DocumentPaginationSchema, organizationDocumentSelection, organizationDocumentSorting } from "@iam/contracts";
+import {
+  OrganizationDocumentFilterValidationError,
+  OrganizationDocumentRequestSchema,
+} from "@iam/documents/organization";
 import { createFilterTransportSchemas } from "@iam/filter-engine";
+import { parseDirectorySearchBody } from "../_directory-search-body";
 
 const transportSchemas = createFilterTransportSchemas({
   annotateExpression: (schema) =>
@@ -9,10 +14,17 @@ const transportSchemas = createFilterTransportSchemas({
 });
 export const OrganizationFilterTransportSchema = transportSchemas.expressionSchema;
 
+export const OrganizationDocumentTransportRequest = "OrganizationDocumentRequest";
+
 export const OrganizationDocumentTransportRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: transportSchemas.budgetedSchema.optional(),
   select: organizationDocumentSelection.selectSchema.optional(),
   sort: organizationDocumentSorting.sortSchema.optional(),
-})
-  .strict()
-  .openapi("OrganizationDocumentRequest");
+}).strict();
+
+export const OrganizationDocumentSearchBodySchema = parseDirectorySearchBody({
+  request: OrganizationDocumentRequestSchema,
+  transport: OrganizationDocumentTransportRequestSchema,
+  component: OrganizationDocumentTransportRequest,
+  validationError: () => new OrganizationDocumentFilterValidationError(),
+});

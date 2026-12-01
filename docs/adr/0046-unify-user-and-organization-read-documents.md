@@ -4,7 +4,7 @@ status: accepted
 
 # 统一用户与组织的文档模型和搜索契约
 
-用户与组织各自以一份已发布 Document 服务 Internal 搜索与精确详情，User Document 同时作为 Subject Facts 的唯一持久来源。统一前筛选、摘要、详情与 Facts 各自存事实容易在同次读取出现矛盾；选择单文档派生各视图，接受契约切换与协调升级成本。实现机制见 [Documents README](../../packages/documents/README.md)。
+用户与组织各自以一份已发布 Document 服务 Internal 搜索与精确详情，User Document 同时作为 Subject Facts 的唯一持久来源。统一前筛选、摘要、详情与 Facts 各自存事实容易在同次读取出现矛盾；选择单文档派生各视图，接受契约切换与协调升级成本。实现机制见 [Documents README](../../packages/documents/README.md)；`schemaVersion = 2` 的单行垂直拆块、目录搜索信任写入按需投影与三级索引下推修订见 [ADR-0062](0062-decompose-directory-documents-and-optimize-filter-dsl.md)。
 
 ## 事实来源与发布边界
 

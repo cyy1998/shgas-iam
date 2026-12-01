@@ -6,14 +6,15 @@ import {
   organizationDocuments,
   organizations,
 } from "@iam/db/schema";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { ZodError, z } from "zod";
 import {
-  ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
-  type OrganizationDocument,
-  OrganizationDocumentSchema,
-  parseStoredOrganizationDocument,
-} from "../schema";
+  organizationDocumentColumns,
+  organizationDocumentRowColumns,
+  organizationDocumentRowSelection,
+  parseOrganizationDocumentRow,
+} from "../columns";
+import { ORGANIZATION_DOCUMENT_SCHEMA_VERSION, type OrganizationDocument } from "../schema";
 import { OrganizationRebuildJobPayloadSchema } from "../work.types";
 import { createOrganizationDocumentSourceReader, OrganizationDocumentSourceIntegrityError } from "./builder";
 
@@ -22,6 +23,7 @@ export interface OrganizationDocumentVerificationFailure {
   count: number;
   organizationIds: number[];
   outboxIds: string[];
+  constraints?: string[];
 }
 
 export interface OrganizationDocumentVerificationReport {
@@ -50,7 +52,7 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
         async (tx) => {
           const source = await tx.select().from(organizations).orderBy(asc(organizations.id));
           signal?.throwIfAborted();
-          const documents = await tx.select().from(organizationDocuments);
+          const documents = await tx.select(organizationDocumentRowSelection).from(organizationDocuments);
           signal?.throwIfAborted();
           const dirty = await tx.select().from(organizationDocumentRebuildStates);
           signal?.throwIfAborted();
@@ -59,6 +61,27 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
           const documentIds = new Set(documents.map((row) => row.organizationId));
           const dirtyIds = new Set(dirty.map((row) => row.organizationId));
           const failures: OrganizationDocumentVerificationFailure[] = [];
+          const checks = await tx.execute<{ name: string }>(sql`
+            SELECT conname AS name FROM pg_constraint
+            WHERE conrelid = to_regclass('organization_document') AND contype = 'c' AND convalidated AND conenforced
+          `);
+          signal?.throwIfAborted();
+          const validated = new Set(checks.map(({ name }) => name));
+          const missingConstraints = [
+            "organization_document_organization_id_positive_check",
+            "organization_document_schema_version_positive_check",
+            "organization_document_source_version_positive_check",
+            "organization_document_v2_visibility_check",
+            "organization_document_custom_attributes_check",
+          ].filter((name) => !validated.has(name));
+          if (missingConstraints.length)
+            failures.push({
+              code: "document-constraint-missing",
+              count: missingConstraints.length,
+              organizationIds: [],
+              outboxIds: [],
+              constraints: missingConstraints,
+            });
           for (const [code, ids] of [
             ["missing-document", documentIds],
             ["missing-rebuild-state", dirtyIds],
@@ -80,9 +103,8 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             });
           const invalidDocument = documents
             .filter((row) => {
-              if (row.document === null) return false;
               try {
-                parseStoredOrganizationDocument(row.document);
+                parseOrganizationDocumentRow(row);
                 return false;
               } catch {
                 return true;
@@ -114,7 +136,8 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             const stored = storedById.get(row.id);
             if (
               stored &&
-              (!isDeepStrictEqual(stored.document, expected) || stored.searchVisible !== (expected !== null))
+              (!isDeepStrictEqual(organizationDocumentRowColumns(stored), organizationDocumentColumns(expected)) ||
+                stored.attributesPresent !== (expected?.customAttributes !== undefined))
             )
               mismatches.push(row.id);
           }

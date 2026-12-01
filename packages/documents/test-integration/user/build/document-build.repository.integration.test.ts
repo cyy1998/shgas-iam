@@ -24,7 +24,7 @@ import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const at = new Date("2026-08-20T12:00:00.000Z");
 
-describe("User Document v4 build repository", () => {
+describe("User Document build repository", () => {
   let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
   beforeAll(async () => {

@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { UserStatus } from "@iam/contracts";
+import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "../../../src/user/document";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -14,6 +15,9 @@ let redis: Awaited<ReturnType<typeof createRedisTestHarness>>;
 beforeAll(async () => {
   pg = await createPostgresTestHarness();
   redis = createRedisTestHarness();
+});
+beforeEach(async () => {
+  await pg.reset();
 });
 afterAll(async () => {
   await redis?.close();
@@ -96,3 +100,35 @@ test("complete Redis verification includes every status and deletion tombstone, 
   const restored = await gate.verify({ batchSize: 1 });
   expect(restored.status).toBe("passed");
 }, 30_000);
+
+test("Redis verification rejects extra stored fields nested in otherwise valid Facts", async () => {
+  const scope = await redis.createScope();
+  const { userId, subjectIdentifier, sourceVersion } = await seedUserDocumentV2(pg.db);
+  const document = await publishUserDocument(pg.db, userId, sourceVersion);
+  const record = createDocumentFactsCacheRecord(document);
+  if (record.kind !== "document" || !record.facts.employments[0])
+    throw new Error("Expected published employment Facts");
+  await scope.firstFactsPublisher.publish(record);
+  await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], new Date());
+  const projection = createCurrentUserDocumentProjectionBundle();
+  const gate = createUserDocumentRedisAccessReadinessWithProjection({
+    db: pg.db,
+    subjectFactsRedis: scope.projectionRedis.inspector,
+    subjectAccessBootstrap: scope.subjectAccessBootstrap,
+    projection: {
+      ...projection,
+      subjectFacts: { ...projection.subjectFacts, createInspector: () => scope.factsInspector },
+    },
+    clock: { nowDate: () => new Date() },
+    config: { buildBatchSize: 1 },
+  });
+  const valid = await gate.verify({ batchSize: 1 });
+  expect(valid).toMatchObject({ status: "passed", failures: [] });
+  Object.assign(record.facts.employments[0].position, { internalId: 42 });
+  await scope.writeRawPublishedUserDocumentRecord(subjectIdentifier, record);
+  const invalid = await gate.verify({ batchSize: 1 });
+  expect(invalid).toMatchObject({
+    status: "failed",
+    failures: [{ code: "facts-invalid", count: 1, samples: ["user:1"] }],
+  });
+});

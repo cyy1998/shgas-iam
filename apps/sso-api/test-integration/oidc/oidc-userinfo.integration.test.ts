@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
 import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
@@ -10,8 +11,15 @@ import {
   OidcScope,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
+  SubjectClaim,
 } from "@iam/contracts";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
+import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
+import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
+import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
+import { fixture as customSsoFixture } from "../custom-sso/custom-sso.fixture";
+import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { userInfoFixture } from "./oidc-userinfo.fixture";
 
 test("UserInfo real GET/POST and form Bearer transport retain standard errors and registered Client CORS", async () => {
@@ -339,10 +347,8 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
                   },
                 },
               ],
-              clientAuthorizations: [
-                { clientCode: first, roles: [{ code: "a" }] },
-                { clientCode: other, roles: [{ code: "b" }] },
-              ],
+              clientRoles: { [`c:${first}`]: ["a"], [`c:${other}`]: ["b"] },
+              globalRoles: [],
             },
           ],
         };
@@ -403,4 +409,111 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
   }
 });
 
+const getDatabase = useDrizzlePostgresTestHarness();
 afterEach(resetApiRedisTestDatabase);
+
+test("OIDC and Custom SSO admit and disclose distinct roles from the same published v2 row", async () => {
+  const resources = createTestResourceCleanupStack();
+  const close = apiRedis.registerStopExecutor(resources.close);
+  try {
+    const { db } = getDatabase();
+    const scope = await apiRedis.openScope("directory-v2-protocols", ["facts"]);
+    resources.registerCleanup(scope.close);
+    const subjectFacts = createSubjectFactsReader({
+      db,
+      cache: createSubjectFactsRedisCache(scope.clients.facts, { keyPrefix: `directory-v2:${randomUUID()}:` }),
+    });
+    const admission = createApplicationAdmissionEvaluator(db);
+    const oidc = await userInfoFixture({ subjectFacts, authorization: { admission } });
+    resources.registerCleanup(oidc.close);
+    const clientCode = "directory-custom-sso";
+    const custom = await customSsoFixture({
+      subjectFacts,
+      admission,
+      businessClientCode: clientCode,
+      subjectIdentifier: oidc.subjectIdentifier,
+    });
+    resources.registerCleanup(custom.close);
+    const { userId, sourceVersion } = await seedUserDocumentV2(db, {
+      subjectIdentifier: oidc.subjectIdentifier,
+      clientCodes: [oidc.clientId, clientCode, "__proto__"],
+    });
+    await publishUserDocument(db, userId, sourceVersion);
+    const filter = (role: string) => ({
+      exists: {
+        path: "employments",
+        where: {
+          and: [
+            { field: "roles", op: "containsAll", value: [role, "global:reader"] },
+            {
+              exists: {
+                path: "responsibilities",
+                where: { field: "targetOrganization.code", op: "eq", value: "TARGET-A" },
+              },
+            },
+          ],
+        },
+      },
+    });
+    await oidc.setClient((client) => ({ ...client, admissionEnabled: true, admissionFilter: filter("role-1") }));
+    const issued = await oidc.issue("openid profile iam:employments iam:authorization");
+    const userInfo = await oidc.me(issued.access_token);
+    expect(userInfo.status).toBe(200);
+    expect(await userInfo.json()).toMatchObject({
+      sub: oidc.subjectIdentifier,
+      "iam:custom_attributes": { remote: false },
+      "iam:authorization": { roles: ["global:reader", "role-1", "role-secondary"] },
+    });
+    const idClaims = JSON.parse(Buffer.from(issued.id_token.split(".")[1]!, "base64url").toString());
+    expect(idClaims).not.toHaveProperty("iam:custom_attributes");
+
+    const client = custom.getClient();
+    if (client.ssoConfig?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO Client");
+    custom.setClient({
+      ...client,
+      admissionEnabled: true,
+      admissionFilter: filter("role-2"),
+      ssoConfig: {
+        ...client.ssoConfig,
+        subjectClaims: [
+          SubjectClaim.SubjectIdentifier,
+          SubjectClaim.ProfileName,
+          SubjectClaim.ProfileEmployments,
+          SubjectClaim.IamAuthorization,
+        ],
+      },
+    });
+    const root = await custom.login();
+    const redirect = "https://app.example/callback";
+    const authorization = await custom.app.request(
+      `/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl: redirect })}`,
+      { headers: { Cookie: `global_session=${root}` } },
+    );
+    expect(authorization.status).toBe(302);
+    const code = new URL(authorization.headers.get("Location")!).searchParams.get("code");
+    if (!code) throw new Error("Expected Custom SSO Code");
+    const exchange = await custom.app.request("/sso/token", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${clientCode}:business-secret`).toString("base64")}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code, redirect_uri: redirect }),
+    });
+    expect(exchange.status).toBe(200);
+    const { data } = await exchange.json();
+    expect(data.subject).toMatchObject({
+      subjectIdentifier: oidc.subjectIdentifier,
+      profile: { customAttributes: { remote: false } },
+      authorization: { roles: ["global:reader", "role-2"] },
+    });
+    const forwardAuth = await custom.app.request("/sso/authz", {
+      headers: { Client: clientCode, Authorization: data.sid, "X-Forwarded-Uri": "/home" },
+    });
+    expect(forwardAuth.status).toBe(200);
+    const projected = JSON.parse(Buffer.from(forwardAuth.headers.get("X-User-Info")!, "base64").toString());
+    expect(projected).toEqual({ version: 1, subjectIdentifier: oidc.subjectIdentifier, name: "Split User" });
+  } finally {
+    await close();
+  }
+});

@@ -24,8 +24,7 @@ test("backfill publishes an independent organization and its complete ordered pa
   const backfill = await processor.backfillAllOrganizations({ batchSize: 1 });
   for (const payload of sourceJobs) await processor.processOutbox(payload);
   for (const payload of rebuildJobs) await processor.processRebuild(payload);
-  const rows = await getHarness()
-    .sql`SELECT document, source_version, search_visible FROM organization_document ORDER BY organization_id`;
+  const rows = await getHarness().sql`SELECT * FROM organization_document ORDER BY organization_id`;
   const pending = await getHarness()
     .sql`SELECT status FROM organization_document_rebuild_state ORDER BY organization_id`;
 
@@ -33,19 +32,20 @@ test("backfill publishes an independent organization and its complete ordered pa
   expect(rows[1]).toMatchObject({
     source_version: "1",
     search_visible: true,
-    document: {
-      code: "CHILD",
-      name: "Child",
-      type: OrganizationType.Department,
-      status: OrganizationStatus.Disable,
-      level: 2,
-      isVirtual: false,
-      isEntity: false,
-      path: [
-        { code: "ROOT", name: "Root", type: OrganizationType.Department, level: 1, distanceToTarget: 1 },
-        { code: "CHILD", name: "Child", type: OrganizationType.Department, level: 2, distanceToTarget: 0 },
-      ],
-    },
+    schema_version: 2,
+    path_codes: ["ROOT", "CHILD"],
+    custom_attributes: null,
+    code: "CHILD",
+    name: "Child",
+    type: OrganizationType.Department,
+    status: OrganizationStatus.Disable,
+    level: 2,
+    is_virtual: false,
+    is_entity: false,
+    path: [
+      { code: "ROOT", name: "Root", type: OrganizationType.Department, level: 1, distanceToTarget: 1 },
+      { code: "CHILD", name: "Child", type: OrganizationType.Department, level: 2, distanceToTarget: 0 },
+    ],
   });
   expect([...pending]).toEqual([{ status: "processed" }, { status: "processed" }]);
 });
@@ -109,8 +109,7 @@ test("path changes expand the committed subtree and duplicate event delivery nev
   const expansion = await processor.processOutbox(payload);
   const repeated = await processor.processOutbox(payload);
   for (const rebuild of rebuildJobs) await processor.processRebuild(rebuild);
-  const row = await getHarness()
-    .sql`SELECT document, source_version FROM organization_document WHERE organization_id = 2`;
+  const row = await getHarness().sql`SELECT path, source_version FROM organization_document WHERE organization_id = 2`;
   const dirty = await getHarness()
     .sql`SELECT version FROM organization_document_rebuild_state ORDER BY organization_id`;
 
@@ -118,12 +117,10 @@ test("path changes expand the committed subtree and duplicate event delivery nev
   expect(repeated).toEqual({ status: "replayed" });
   expect(row[0]).toMatchObject({
     source_version: "2",
-    document: {
-      path: [
-        { code: "ROOT", name: "Renamed root" },
-        { code: "CHILD", name: "Child" },
-      ],
-    },
+    path: [
+      { code: "ROOT", name: "Renamed root" },
+      { code: "CHILD", name: "Child" },
+    ],
   });
   expect(dirty.map(({ version }) => version)).toEqual(["2", "2"]);
 });
@@ -178,24 +175,38 @@ test("newer deletion publication retains its version and rejects a late visible 
   await seedTree();
   const { processor, sourceJobs, rebuildJobs } = createProcessor();
   await processor.backfillAllOrganizations();
-  for (const payload of sourceJobs) await processor.processOutbox(payload);
-  const oldCandidate = await processor.prepareRebuild({ organizationId: 2, version: "1" });
+  await drain(processor, sourceJobs, rebuildJobs);
+  await recordChange([{ kind: "updated", organizationId: 2, changedFields: ["status"] }], sourceJobs);
+  await processor.processOutbox(sourceJobs.at(-1)!);
+  const oldCandidate = await processor.prepareRebuild({ organizationId: 2, version: "2" });
   expect(oldCandidate).not.toBeNull();
   await recordChange([{ kind: "deleted", organizationId: 2 }], sourceJobs, async (sourceDb) => {
     await sourceDb.execute(sql`UPDATE organization SET is_delete = TRUE WHERE id = 2`);
   });
   await processor.processOutbox(sourceJobs.at(-1)!);
-  const removed = await processor.processRebuild({ organizationId: 2, version: "2" });
+  const removed = await processor.processRebuild({ organizationId: 2, version: "3" });
   const late = await processor.publishPrepared(oldCandidate!);
-  const rows = await getHarness()
-    .sql`SELECT document, search_visible, source_version FROM organization_document WHERE organization_id = 2`;
+  const rows = await getHarness().sql`SELECT * FROM organization_document WHERE organization_id = 2`;
   const dirty = await getHarness()
     .sql`SELECT version, status FROM organization_document_rebuild_state WHERE organization_id = 2`;
 
   expect(removed).toEqual({ status: "published" });
   expect(late).toEqual({ status: "stale" });
-  expect(rows[0]).toMatchObject({ document: null, search_visible: false, source_version: "2" });
-  expect(dirty[0]).toMatchObject({ version: "2", status: "processed" });
+  expect(rows[0]).toMatchObject({
+    code: null,
+    name: null,
+    type: null,
+    level: null,
+    status: null,
+    is_virtual: null,
+    is_entity: null,
+    path: null,
+    custom_attributes: null,
+    path_codes: null,
+    search_visible: false,
+    source_version: "3",
+  });
+  expect(dirty[0]).toMatchObject({ version: "3", status: "processed" });
 });
 
 test("broken source paths fail rebuilding while retaining the last legal published document", async () => {
@@ -213,14 +224,15 @@ test("broken source paths fail rebuilding while retaining the last legal publish
     failure = error;
   }
   const row = await getHarness()
-    .sql`SELECT document, source_version FROM organization_document WHERE organization_id=2`;
+    .sql`SELECT code, path, source_version FROM organization_document WHERE organization_id=2`;
   const dirty = await getHarness()
     .sql`SELECT version, status, processing_token FROM organization_document_rebuild_state WHERE organization_id=2`;
 
   expect(failure).toBeInstanceOf(Error);
   expect(row[0]).toMatchObject({
     source_version: "1",
-    document: { code: "CHILD", path: [{ code: "ROOT" }, { code: "CHILD" }] },
+    code: "CHILD",
+    path: [{ code: "ROOT" }, { code: "CHILD" }],
   });
   expect(dirty[0]).toMatchObject({ version: "2", status: "failed", processing_token: null });
 });
@@ -268,7 +280,8 @@ test("a missing source row fails rebuilding instead of manufacturing a deletion 
   } catch (error) {
     failure = error;
   }
-  const publications = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=999`;
+  const publications = await getHarness()
+    .sql`SELECT organization_id FROM organization_document WHERE organization_id=999`;
   const state = await getHarness()
     .sql`SELECT status FROM organization_document_rebuild_state WHERE organization_id=999`;
   expect(failure).toBeInstanceOf(Error);

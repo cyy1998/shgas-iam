@@ -24,7 +24,7 @@ test("the shared publisher bounds an Organization row lock wait and leaves skipp
     // instead of starting another unbounded wait after lock_timeout rolls back.
     const [held] = await getHarness().sql`SELECT version,status,processing_token
       FROM organization_document_rebuild_state WHERE organization_id=1`;
-    const documents = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
+    const documents = await getHarness().sql`SELECT organization_id FROM organization_document WHERE organization_id=1`;
     expect(held).toEqual({ version: "1", status: "processing", processing_token: prepared.processingToken });
     expect(documents).toHaveLength(0);
   } finally {
@@ -61,7 +61,8 @@ test("a reclaimed Organization version rejects the former token without completi
   const late = await processor.publishPrepared(oldCandidate);
   const [owned] = await getHarness().sql`SELECT version,status,processing_token
     FROM organization_document_rebuild_state WHERE organization_id=1`;
-  const prematureDocuments = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
+  const prematureDocuments = await getHarness()
+    .sql`SELECT organization_id FROM organization_document WHERE organization_id=1`;
   expect(late).toEqual({ status: "stale" });
   expect(owned).toEqual({ version: "1", status: "processing", processing_token: newCandidate.processingToken });
   expect(prematureDocuments).toHaveLength(0);
@@ -88,7 +89,7 @@ test("Organization Document and processed status roll back together when complet
     ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_organization_completion()`);
   try {
     const failed = await observePublication(processor.processRebuild(request));
-    const documents = await getHarness().sql`SELECT document FROM organization_document WHERE organization_id=1`;
+    const documents = await getHarness().sql`SELECT organization_id FROM organization_document WHERE organization_id=1`;
     const [state] = await getHarness().sql`SELECT version,status,processing_token
       FROM organization_document_rebuild_state WHERE organization_id=1`;
     expect(failed.error).toBeInstanceOf(Error);
@@ -142,7 +143,8 @@ async function readyWork() {
 }
 
 async function publishedState() {
-  const [row] = await getHarness().sql`SELECT document->>'name' AS name,source_version,version,status,processing_token
+  const [row] = await getHarness()
+    .sql`SELECT name,source_version,version,organization_document_rebuild_state.status,processing_token
     FROM organization_document JOIN organization_document_rebuild_state USING (organization_id) WHERE organization_id=1`;
   return row;
 }

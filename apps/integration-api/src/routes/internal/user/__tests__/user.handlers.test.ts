@@ -16,7 +16,7 @@ function createHandlers() {
       searchDsl: mock(async () => []),
     },
     userDocumentSearch: {
-      searchDsl: mock(async () => []),
+      searchParsedDocuments: mock(async () => []),
     },
   };
 
@@ -94,7 +94,7 @@ describe("createUserHandlers", () => {
       data: [],
     });
 
-    expect(deps.userDocumentSearch.searchDsl).toHaveBeenCalledWith(input, "internal");
+    expect(deps.userDocumentSearch.searchParsedDocuments).toHaveBeenCalledWith(input, "internal", expect.any(Function));
     expect(deps.internalUserDocumentQuery.searchDsl).not.toHaveBeenCalled();
   });
 

@@ -23,10 +23,22 @@ beforeAll(async () => {
       .map((account) => ({
         userId: account.id,
         subjectIdentifier: account.subjectIdentifier,
-        schemaVersion: 1,
+        schemaVersion: 2,
         sourceVersion: String(account.id),
         publishedAt: new Date("2026-10-26T00:00:00Z"),
-        document: account.isDelete ? null : { user: { username: account.username } },
+        searchVisible: !account.isDelete,
+        ...(account.isDelete
+          ? {}
+          : {
+              username: account.username,
+              name: account.name,
+              userType: account.userType,
+              status: account.status,
+              publicEmployments: [],
+              employmentRoles: { global: [], clients: {} },
+              orgPathCodes: [],
+              roleKeys: [],
+            }),
       })),
   );
   await harness.db.insert(userDocumentRebuildStates).values([
@@ -49,7 +61,7 @@ test("loads each user's own document and rebuild state, preserving tombstones an
     columns: { id: true },
     orderBy: { id: "asc" },
     with: {
-      document: { columns: { userId: true, sourceVersion: true, document: true } },
+      document: { columns: { userId: true, sourceVersion: true, username: true, searchVisible: true } },
       rebuildState: { columns: { userId: true, version: true, status: true } },
     },
   });
@@ -57,12 +69,12 @@ test("loads each user's own document and rebuild state, preserving tombstones an
   expect(accounts).toEqual([
     {
       id: 10,
-      document: { userId: 10, sourceVersion: "10", document: { user: { username: "published" } } },
+      document: { userId: 10, sourceVersion: "10", username: "published", searchVisible: true },
       rebuildState: { userId: 10, version: "10", status: UserDocumentWorkStatus.Processed },
     },
     {
       id: 11,
-      document: { userId: 11, sourceVersion: "11", document: null },
+      document: { userId: 11, sourceVersion: "11", username: null, searchVisible: false },
       rebuildState: { userId: 11, version: "11", status: UserDocumentWorkStatus.Processed },
     },
     { id: 12, document: null, rebuildState: null },

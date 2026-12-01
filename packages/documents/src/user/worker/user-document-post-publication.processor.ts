@@ -4,6 +4,7 @@ import { userDocumentRebuildStates, userDocuments } from "@iam/db/schema";
 import { inArray, sql } from "drizzle-orm";
 import type { DocumentRepairOptions } from "../../update";
 import type { PublishedUserDocument } from "../document";
+import { parsePublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
 import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE } from "../work.types";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";
 import type { SubjectAccessRepairPort, UserDocumentRebuildLoggerPort } from "./user-document-rebuild.processor";
@@ -263,7 +264,7 @@ export function createUserDocumentPostPublicationProcessor<
           try {
             const row = documents.get(claim.userId);
             if (!row) throw new Error("UserDocumentPublicationMismatch");
-            const profile = input.projection.parseDocumentRow(row);
+            const profile = input.projection.parseDocumentRow(parsePublishedUserDocumentRow(row));
             if (profile.userId !== claim.userId || profile.sourceVersion !== claim.version)
               throw new Error("UserDocumentPublicationMismatch");
             const record = input.projection.subjectFacts.createRecord(profile);
@@ -320,14 +321,7 @@ export function createUserDocumentPostPublicationProcessor<
       async (tx) => {
         await setMetadataBudgets(tx);
         return await tx
-          .select({
-            userId: userDocuments.userId,
-            subjectIdentifier: userDocuments.subjectIdentifier,
-            schemaVersion: userDocuments.schemaVersion,
-            sourceVersion: userDocuments.sourceVersion,
-            publishedAt: userDocuments.publishedAt,
-            document: userDocuments.document,
-          })
+          .select(publishedUserDocumentColumns)
           .from(userDocuments)
           .where(
             inArray(

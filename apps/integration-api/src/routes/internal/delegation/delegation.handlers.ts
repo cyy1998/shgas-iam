@@ -3,7 +3,6 @@ import * as resp from "@iam/api-core/http";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import type { DelegationService } from "@iam/delegation";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
-import { runWithinInternalHandlerBudget } from "@integration-api/routes/internal/_handler-budget";
 import { getApiAuditRequestContext, getInternalAuditActor } from "@integration-api/services/audit/audit.context";
 import {
   CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
@@ -12,9 +11,10 @@ import {
 } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.error";
 import type { ResolveClientDelegationsUseCase } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import type { Context } from "hono";
+import { createInternalHandlerBudget } from "../_handler-budget";
 import type { DelegationRouteHandler } from "./delegation.type";
 
-export const CLIENT_DELEGATION_RESOLUTION_HANDLER_TIMEOUT_MS = 5_000;
+export { INTERNAL_HANDLER_TIMEOUT_MS as CLIENT_DELEGATION_RESOLUTION_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateDelegationHandlersDeps {
   delegationService: Pick<DelegationService, "create" | "search" | "update">;
@@ -22,18 +22,23 @@ export interface CreateDelegationHandlersDeps {
 }
 
 export function createDelegationHandlers(deps: CreateDelegationHandlersDeps) {
+  const runWithinBudget = createInternalHandlerBudget();
+
   const clientDelegationsResolve: DelegationRouteHandler<"clientDelegationsResolve"> = async (c) => {
     const input = c.req.valid("json");
+    const { id: clientId } = internalClient(c);
     try {
-      const data = await runWithinInternalHandlerBudget(
-        () => deps.resolveClientDelegations.execute({ ...input, clientId: internalClient(c).id }),
-        CLIENT_DELEGATION_RESOLUTION_HANDLER_TIMEOUT_MS,
+      const data = await runWithinBudget(
+        (startQuery) => {
+          startQuery();
+          return deps.resolveClientDelegations.execute({ ...input, clientId });
+        },
         () =>
           new ClientDelegationResolutionUnavailableError({
             failureCategory: "handler-timeout",
             context: {
               orgCode: input.orgCode,
-              clientId: internalClient(c).id,
+              clientId,
               usernameCount: input.usernames.length,
             },
           }),

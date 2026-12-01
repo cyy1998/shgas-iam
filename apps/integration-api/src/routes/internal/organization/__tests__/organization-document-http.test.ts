@@ -24,8 +24,21 @@ const publishedDocument = {
   path: [{ code: "ROOT", name: "已发布根组织", type: OrganizationType.Company, level: 1, distanceToTarget: 0 }],
 };
 
+const publishedRow = {
+  ...publishedDocument,
+  organizationId: 1,
+  schemaVersion: 2,
+  sourceVersion: "7",
+  rebuiltAt: new Date(),
+  searchVisible: true,
+  pathCodes: ["ROOT"],
+  attributesPresent: false,
+  pathJsonNullAbsent: true,
+  customAttributes: null,
+};
+
 test("returns the complete published organization document through the production Internal route", async () => {
-  const app = createProductionApp(async () => [{ document: publishedDocument }]);
+  const app = createProductionApp(async () => [publishedRow]);
   const response = await request(app, {
     filter: { field: "code", op: "eq", value: "ROOT" },
     select: Object.keys(OrganizationDocumentSchema.shape),
@@ -40,7 +53,7 @@ test("returns the complete published organization document through the productio
 });
 
 test("exact directory detail uses the same paused published document as search", async () => {
-  const app = createProductionApp(async () => [{ document: publishedDocument }]);
+  const app = createProductionApp(async () => [publishedRow]);
   const response = await app.request("http://localhost/internal/organizations/ROOT");
   const body = await response.json();
   expect(response.status).toBe(200);
@@ -49,7 +62,8 @@ test("exact directory detail uses the same paused published document as search",
 
 test.each([
   { name: "missing publication", rows: [], status: 404 },
-  { name: "corrupt publication", rows: [{ document: { organization: { code: "ROOT" } } }], status: 503 },
+  { name: "invalid rebuild time", rows: [{ ...publishedRow, rebuiltAt: new Date(NaN) }], status: 503 },
+  { name: "corrupt publication", rows: [{ ...publishedRow, pathCodes: ["DRIFT"] }], status: 503 },
 ])("exact directory detail reports $status for $name", async ({ rows, status }) => {
   const app = createProductionApp(async () => rows);
   const response = await app.request("http://localhost/internal/organizations/ROOT");
@@ -162,14 +176,14 @@ test("accepts duplicate in values within the distinct-value budget and preserves
 test("returns all 500 matches and rejects a 501st match as a whole", async () => {
   const filter = { field: "type", op: "eq", value: OrganizationType.Company };
   const full = await request(
-    createProductionApp(async () => Array.from({ length: 500 }, () => ({ document: publishedDocument }))),
+    createProductionApp(async () => Array.from({ length: 500 }, () => publishedRow)),
     { filter },
   );
   const fullBody = await full.json();
   expect(full.status).toBe(200);
   expect(fullBody.data.items).toHaveLength(500);
   const excessive = await request(
-    createProductionApp(async () => Array.from({ length: 501 }, () => ({ document: publishedDocument }))),
+    createProductionApp(async () => Array.from({ length: 501 }, () => publishedRow)),
     { filter },
   );
   const excessiveBody = await excessive.json();
@@ -178,32 +192,18 @@ test("returns all 500 matches and rejects a 501st match as a whole", async () =>
   expect(excessiveBody.data).toBeNull();
 });
 
-test("fails the whole search when any matched document is corrupt or the database query fails", async () => {
+test("fails the whole search for selected column corruption or query errors", async () => {
   for (const search of [
-    async () => [{ document: publishedDocument }, { document: { ...publishedDocument, internalId: 1 } }],
-    async () => [{ document: { ...publishedDocument, path: [] } }],
-    async () => [
-      {
-        document: {
-          ...publishedDocument,
-          path: [{ ...publishedDocument.path[0], distanceToTarget: 1 }],
-        },
-      },
-    ],
-    async () => [
-      {
-        document: {
-          ...publishedDocument,
-          path: [{ ...publishedDocument.path[0], code: "OTHER" }],
-        },
-      },
-    ],
+    async () => [publishedRow, { ...publishedRow, name: null }],
+    async () => [{ ...publishedRow, path: [] }],
+    async () => [{ ...publishedRow, path: [null] }],
     async () => {
       throw new Error("database-password-must-not-escape");
     },
   ]) {
     const response = await request(createProductionApp(search), {
       filter: { field: "code", op: "eq", value: "ROOT" },
+      select: ["name", "path.code"],
     });
     const body = await response.json();
     expect(response.status).toBe(503);
@@ -216,24 +216,32 @@ test("maps the five-second handler deadline to a sanitized unavailable response"
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
   const timeouts: number[] = [];
+  const queryStarted = Promise.withResolvers<void>();
+  const queryResult = Promise.withResolvers<readonly Record<string, unknown>[]>();
+  let deadline: (() => void) | undefined;
   globalThis.setTimeout = ((callback: () => void, timeoutMs: number) => {
     timeouts.push(timeoutMs);
-    callback();
+    deadline = callback;
     return 1;
   }) as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   try {
-    const response = await request(
-      createProductionApp(async () => {
-        await new Promise<void>((resolve) => queueMicrotask(resolve));
-        throw new Error("query failure after deadline");
+    const pending = request(
+      createProductionApp(() => {
+        queryStarted.resolve();
+        return queryResult.promise;
       }),
       { filter: { field: "code", op: "eq", value: "ROOT" } },
     );
+    await queryStarted.promise;
+    expect(deadline).toBeDefined();
+    deadline?.();
+    const response = await pending;
     const body = await response.json();
     expect(response.status).toBe(503);
     expect(body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", message: "组织搜索暂时不可用" });
     expect(timeouts).toEqual([5_000]);
+    queryResult.reject(new Error("query failure after deadline"));
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
@@ -241,7 +249,7 @@ test("maps the five-second handler deadline to a sanitized unavailable response"
 });
 
 function createProductionApp(
-  searchCurrentDocuments: () => Promise<readonly { document: unknown }[]>,
+  searchCurrentDocuments: () => Promise<readonly Record<string, unknown>[]>,
   authenticate = false,
 ) {
   const selection = {

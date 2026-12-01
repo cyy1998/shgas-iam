@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createPostgresTestHarness } from "../support/postgres-harness";
 
 const migrations = new URL("../../src/migrations/", import.meta.url);
 const baselineEnd = "20261110064114_global_roles";
+const target = "20261110133847_role_kind";
 
 test("upgrading existing Client and Global Roles preserves their assignments and published facts", async () => {
   const tempRoot = resolve(tmpdir());
@@ -85,7 +85,8 @@ test("upgrading existing Client and Global Roles preserves their assignments and
     const assignments = await harness.sql`SELECT * FROM role_assignment ORDER BY id`;
     const documents = await harness.sql`SELECT * FROM user_document`;
 
-    await migrate(db, { ...migrationOptions, migrationsFolder: fileURLToPath(migrations) });
+    await cp(new URL(target, migrations), join(baseline, target), { recursive: true });
+    await migrate(db, { ...migrationOptions, migrationsFolder: baseline });
 
     const roles = await harness.sql`
       SELECT id, role_code, role_type, client_id, role_kind FROM role ORDER BY id

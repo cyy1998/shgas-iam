@@ -270,7 +270,23 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     expect(removed).toEqual([]);
     const persisted = await facts();
     expect(persisted.searchDirty).toMatchObject([{ version: "4", status: "processed" }]);
-    expect(persisted.searchDocuments).toMatchObject([{ sourceVersion: "4", document: null, searchVisible: false }]);
+    expect(persisted.searchDocuments).toMatchObject([
+      {
+        schemaVersion: 2,
+        sourceVersion: "4",
+        searchVisible: false,
+        code: null,
+        name: null,
+        type: null,
+        level: null,
+        status: null,
+        isVirtual: null,
+        isEntity: null,
+        path: null,
+        customAttributes: null,
+        pathCodes: null,
+      },
+    ]);
     expect(persisted.organizations).toMatchObject([{ isDelete: true }]);
   });
 

@@ -13,6 +13,7 @@ import {
   type DocumentRebuildRequest,
   persistDocumentOutboxEntries,
 } from "../../../src/update";
+import { organizationPublicationFields } from "./publication.fixture";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -70,14 +71,18 @@ function createProcessor(
         .insert(organizationDocuments)
         .values({
           organizationId: prepared.targetId,
-          document: prepared.document,
+          ...organizationPublicationFields(prepared.targetId, prepared.document.name),
           sourceVersion: prepared.version,
-          schemaVersion: 1,
-          searchVisible: true,
+          customAttributes: { source_version: prepared.document.sourceVersion },
         })
         .onConflictDoUpdate({
           target: organizationDocuments.organizationId,
-          set: { document: prepared.document, sourceVersion: prepared.version },
+          set: {
+            name: sql`excluded.name`,
+            path: sql`excluded.path`,
+            customAttributes: sql`excluded.custom_attributes`,
+            sourceVersion: prepared.version,
+          },
         });
       await tx.execute(sql`INSERT INTO followup (target_id,version) VALUES (${prepared.targetId},${prepared.version}::bigint)
         ON CONFLICT (target_id) DO UPDATE SET version=EXCLUDED.version`);
@@ -306,12 +311,13 @@ test("large versions remain exact and a newer requirement fences an older candid
   await processor.processOutbox(newEntry!);
   const stale = await processor.publishPrepared(prepared!);
   const published = await processor.processRebuild({ targetId: 1, version: "9007199254740994" });
-  const document = await harness.sql`SELECT source_version,document FROM organization_document`;
+  const document = await harness.sql`SELECT source_version,name,custom_attributes FROM organization_document`;
   expect(stale).toEqual({ status: "stale" });
   expect(published).toEqual({ status: "published" });
   expect(document[0]).toEqual({
     source_version: "9007199254740994",
-    document: { name: "Published", sourceVersion: "9007199254740994" },
+    name: "Published",
+    custom_attributes: { source_version: "9007199254740994" },
   });
 });
 

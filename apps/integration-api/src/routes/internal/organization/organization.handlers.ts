@@ -5,7 +5,6 @@ import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,
 } from "@iam/documents/organization";
-import { runWithinInternalHandlerBudget } from "@integration-api/routes/internal/_handler-budget";
 import type { AuditLogWriterPort } from "@integration-api/services/audit/audit.context";
 import {
   getApiAuditRequestContext,
@@ -15,13 +14,14 @@ import {
 import { buildInternalPurveyorRegisterAudit } from "@integration-api/services/audit/events/internal.audit";
 import { OrganizationCreateDtoSchema } from "@integration-api/services/organization/organization.schema";
 import type { OrganizationService } from "@integration-api/services/organization/organization.service";
+import { createInternalHandlerBudget } from "../_handler-budget";
 import type { OrganizationRouteHandler } from "./organization.type";
 
-export const INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS = 5_000;
+export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateOrganizationHandlersDeps {
   auditLogWriter: AuditLogWriterPort;
-  organizationDocument: Pick<OrganizationDocumentQueryService, "search" | "getByCode">;
+  organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
   organizationService: Pick<
     OrganizationService,
     "findOrganizationByCode" | "getOrganizationByCode" | "setOrganization" | "updateOrganization"
@@ -29,21 +29,21 @@ export interface CreateOrganizationHandlersDeps {
 }
 
 export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps) {
+  const runWithinBudget = createInternalHandlerBudget();
+
   const organizationsSearchDsl: OrganizationRouteHandler<"organizationsSearchDsl"> = async (c) => {
     const input = c.req.valid("json");
-    const data = await runWithinInternalHandlerBudget(
-      () => deps.organizationDocument.search(input),
-      INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS,
-      () => new OrganizationDocumentUnavailableError(),
+    const data = await runWithinBudget(
+      (startQuery) => deps.organizationDocument.searchParsed(input, startQuery),
+      (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
   const organizationGetByCode: OrganizationRouteHandler<"organizationGetByCode"> = async (c) => {
     const { orgCode } = c.req.valid("param");
-    const data = await runWithinInternalHandlerBudget(
-      () => deps.organizationDocument.getByCode(orgCode),
-      INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS,
-      () => new OrganizationDocumentUnavailableError(),
+    const data = await runWithinBudget(
+      (startQuery) => deps.organizationDocument.getByCode(orgCode, startQuery),
+      (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };

@@ -216,10 +216,10 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
       await tx.insert(userDocuments).values({
         userId: adminId,
         subjectIdentifier: scenario.adminSubjectIdentifier,
-        // Deliberately noncurrent storage metadata exercises production backfill.
-        schemaVersion: 2,
-        sourceVersion: "1",
-        document: {},
+        // Exercise backfill when an older storage layout already has an advanced publication version.
+        schemaVersion: 1,
+        sourceVersion: "7",
+        searchVisible: false,
         publishedAt: input.clock.nowDate(),
       });
 
@@ -274,7 +274,7 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
       }
       await Bun.sleep(250);
     }
-    throw new Error("E2E production Worker did not publish all v1 User Documents before the deadline");
+    throw new Error("E2E production Worker did not publish all v2 User Documents before the deadline");
   }
 
   async function readSeedDocumentStates(subjectIdentifiers: string[]) {

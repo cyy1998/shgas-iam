@@ -30,18 +30,18 @@ import { createOrganizationRoute } from "../routes/internal/organization/organiz
 import { createUserHandlers } from "../routes/internal/user/user.handlers";
 import { createUserRoute } from "../routes/internal/user/user.index";
 import { createOrganizationService } from "../services/organization/organization.service";
-import { createUserDocumentSearchAdapter } from "../services/user-document-search/user-document-search.adapter";
 import { createRegisterPurveyorContactUseCase } from "../use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 import { createResolveClientDelegationsUseCase } from "../use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import type { IntegrationRepositories } from "./repositories";
+import type { createDatabaseResource } from "./resources";
 import type { createIntegrationUnitOfWork } from "./tx";
 
 interface InternalRoutesOptions {
   env: Env;
   logger: Logger;
   database: DbClient;
-  userQueryDb: DbClient;
-  organizationQueryDb: DbClient;
+  userQuery: ReturnType<typeof createDatabaseResource>["withConnection"];
+  organizationQuery: ReturnType<typeof createDatabaseResource>["withConnection"];
   delegationQueryDb: DbClient;
   getClientBySecret: (secret: string) => Promise<GenericClientRuntimeDto | null>;
   delegation: DelegationService;
@@ -104,17 +104,36 @@ export function createInternalRoutes(options: InternalRoutesOptions) {
       })),
     }),
     organizationDocument: createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(options.organizationQueryDb),
+      repository: {
+        searchCurrentDocuments: (filter, sort, pagination, plan, startQuery) =>
+          options.organizationQuery(startQuery, (db) =>
+            createOrganizationDocumentQueryRepository(db).searchCurrentDocuments(filter, sort, pagination, plan),
+          ),
+        getCurrentDocumentByCode: (code, startQuery) =>
+          options.organizationQuery(startQuery, (db) =>
+            createOrganizationDocumentQueryRepository(db).getCurrentDocumentByCode(code),
+          ),
+      },
     }),
   });
   const users = createUserHandlers({
     registerPurveyorContact,
     internalUserDocumentQuery: createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(options.userQueryDb),
+      documentRepository: {
+        getCurrentByUsername: (username, startQuery) =>
+          options.userQuery(startQuery, (db) =>
+            createInternalUserDocumentQueryRepository(db).getCurrentByUsername(username),
+          ),
+      },
     }),
-    userDocumentSearch: createUserDocumentSearchAdapter(
-      createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(options.userQueryDb) }),
-    ),
+    userDocumentSearch: createUserDocumentSearchService({
+      documentRepository: {
+        searchCurrentDocuments: (filter, clientCode, sort, pagination, plan, startQuery) =>
+          options.userQuery(startQuery, (db) =>
+            createUserDocumentSearchRepository(db).searchCurrentDocuments(filter, clientCode, sort, pagination, plan),
+          ),
+      },
+    }),
   });
   const delegations = createDelegationHandlers({
     delegationService: options.delegation,

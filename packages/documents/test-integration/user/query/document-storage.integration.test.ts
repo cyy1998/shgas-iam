@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { UserStatus, UserType } from "@iam/contracts";
-import { users } from "@iam/db/schema";
+import { userDocuments, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { publishUserDocument } from "@iam/documents/testing";
+import { publishUserDocument, userDocumentPublicationValues } from "@iam/documents/testing";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "../../../src/user";
 import { createUserDocumentQueryRepository } from "../../../src/user/query/user-document-query.repository";
 import { createUserDocumentQueryService } from "../../../src/user/query/user-document-query.service";
@@ -21,7 +21,16 @@ const document = {
 };
 test("directory and narrow login read the same published canonical document", async () => {
   const harness = getHarness();
-  await harness.sql`INSERT INTO user_document(user_id, subject_identifier, schema_version, source_version, published_at, document) VALUES (1, ${subject}, 1, 8, NOW(), ${JSON.stringify(document)}::jsonb)`;
+  await harness.db.insert(userDocuments).values(
+    userDocumentPublicationValues({
+      userId: 1,
+      subjectIdentifier: subject,
+      schemaVersion: 2,
+      sourceVersion: "8",
+      publishedAt: new Date(),
+      document,
+    }),
+  );
   const detail = createInternalUserDocumentQueryService({
     documentRepository: createInternalUserDocumentQueryRepository(harness.db),
   });

@@ -1,11 +1,13 @@
-import type { DocumentPage, DocumentSort } from "@iam/contracts";
-import type { PublishedUserDocumentRow } from "../document";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort, UserDocument } from "@iam/contracts";
+import type { ParsedUserDocumentFilter } from "./user-document.filter";
 export const USER_DOCUMENT_RESULT_LIMIT = 500;
 export interface UserDocumentSearchRepositoryPort {
   searchCurrentDocuments: (
-    filter: unknown,
+    filter: ParsedUserDocumentFilter | undefined,
     authenticatedClientCode: string,
-    sort?: DocumentSort,
-    pagination?: DocumentPage,
-  ) => Promise<{ rows: readonly PublishedUserDocumentRow[]; total: number }>;
+    sort: DocumentSort | undefined,
+    pagination: DocumentPage | undefined,
+    selection: DocumentSelectionPlan<UserDocument>,
+    startQuery?: () => void,
+  ) => Promise<{ rows: readonly Record<string, unknown>[]; total: number }>;
 }

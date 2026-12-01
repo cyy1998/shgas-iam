@@ -93,6 +93,21 @@ export type SelectedDocument<Value> = Value extends readonly (infer Item)[]
     ? { [Key in keyof Value]?: SelectedDocument<Value[Key]> }
     : Value;
 
+export type DocumentSelectionFields = ReadonlyMap<string, DocumentSelectionField>;
+export type DocumentSelectionField =
+  | { readonly whole: true }
+  | { readonly whole: false; readonly fields: DocumentSelectionFields };
+
+export interface DocumentSelectionPlan<Document> {
+  /** Normalized public field tree. Array children describe the fields selected on each item. */
+  readonly fields: DocumentSelectionFields;
+  /** Project a public document or just its selected fields. Whole subtrees must already be validated. */
+  project(
+    document: Document | SelectedDocument<Document>,
+    options?: { readonly requireSelectedFields?: boolean },
+  ): SelectedDocument<Document>;
+}
+
 /** Paths and output shapes follow the public document schema, including collection elements. */
 export function createDocumentSelection<Schema extends z.ZodObject>(
   schema: Schema,
@@ -119,19 +134,120 @@ export function createDocumentSelection<Schema extends z.ZodObject>(
     )
     .describe(`公开字段路径；去重后最多 ${DOCUMENT_SELECT_PATH_LIMIT} 项，省略时返回 ${defaultFields.join("、")}`);
   const selectedDocumentSchema = selectedSchema(schema) as z.ZodType<SelectedDocument<z.output<Schema>>>;
+  const parsedSelectSchema = selectSchema.brand<"DocumentSelection">();
+  function compileParsedSelection(
+    selection?: z.output<typeof parsedSelectSchema>,
+  ): DocumentSelectionPlan<z.output<Schema>> {
+    const fields = compileSelectionFields((selection ?? defaultFields).map((path) => path.split(".")));
+    const projectObject = compileObjectProjection(schema, fields);
+    return {
+      fields,
+      project(document, options) {
+        return projectObject(document, options?.requireSelectedFields ?? false) as SelectedDocument<z.output<Schema>>;
+      },
+    };
+  }
+
+  function compileSelection(selection?: readonly string[]) {
+    return compileParsedSelection(selection === undefined ? undefined : parsedSelectSchema.parse(selection));
+  }
+
   return {
     selectSchema,
+    parsedSelectSchema,
     selectedDocumentSchema,
-    select(document: z.output<Schema>, selection: readonly string[] = defaultFields) {
-      const fields = selectSchema.parse(selection);
-      return selectedDocumentSchema.parse(
-        project(
-          document,
-          fields.map((field) => field.split(".")),
-        ),
-      );
+    compileSelection,
+    compileParsedSelection,
+    select(document: z.output<Schema>, selection?: readonly string[]) {
+      return selectedDocumentSchema.parse(compileSelection(selection).project(document));
     },
   };
+}
+
+function compileSelectionFields(paths: readonly string[][]): DocumentSelectionFields {
+  const groups = new Map<string, string[][]>();
+  for (const [field, ...rest] of paths) {
+    if (field === undefined) continue;
+    const children = groups.get(field) ?? [];
+    children.push(rest);
+    groups.set(field, children);
+  }
+  return new Map(
+    Array.from(groups, ([field, children]) => [
+      field,
+      children.some((path) => path.length === 0)
+        ? { whole: true }
+        : { whole: false, fields: compileSelectionFields(children) },
+    ]),
+  );
+}
+
+function compileObjectProjection(schema: z.ZodObject, fields: DocumentSelectionFields) {
+  const projections = Array.from(fields, ([field, selection]) => {
+    const child = requireSchema(schema.shape[field]);
+    return { field, optional: child instanceof z.ZodOptional, project: compileFieldProjection(child, selection) };
+  });
+  return (value: unknown, requireSelectedFields: boolean) => {
+    const source = requireProjectionObject(value);
+    const entries: [string, unknown][] = [];
+    for (const { field, optional, project } of projections) {
+      const fieldValue = Object.hasOwn(source, field) ? source[field] : undefined;
+      if (fieldValue === undefined) {
+        if (requireSelectedFields && !optional) throw new Error("Document selection is missing a required field");
+        continue;
+      }
+      entries.push([field, project(fieldValue, requireSelectedFields)]);
+    }
+    return Object.fromEntries(entries);
+  };
+}
+
+function compileFieldProjection(
+  schema: z.ZodType,
+  field: DocumentSelectionField,
+): (value: unknown, requireSelectedFields: boolean) => unknown {
+  if (schema instanceof z.ZodNullable) {
+    const project = compileFieldProjection(requireSchema(schema.unwrap()), field);
+    return (value, strict) => (value === null ? null : project(value, strict));
+  }
+  if (schema instanceof z.ZodOptional) {
+    const project = compileFieldProjection(requireSchema(schema.unwrap()), field);
+    return (value, strict) => (value === undefined ? undefined : project(value, strict));
+  }
+  if (schema instanceof z.ZodArray) {
+    if (field.whole) return requireProjectionArray;
+    const projectItem = compileFieldProjection(requireSchema(schema.element), field);
+    return (value, strict) => {
+      const source = requireProjectionArray(value);
+      const result: unknown[] = [];
+      for (let index = 0; index < source.length; index++) {
+        if (!Object.hasOwn(source, index)) throw new Error("Document selection requires an own array item");
+        result.push(projectItem(source[index], strict));
+      }
+      return result;
+    };
+  }
+  if (!field.whole) {
+    if (!(schema instanceof z.ZodObject)) throw new Error("Document selection requires an object schema");
+    return compileObjectProjection(schema, field.fields);
+  }
+  if (schema instanceof z.ZodObject || schema instanceof z.ZodRecord) return requireProjectionObject;
+  return (value) => {
+    if (typeof value === "object") throw new Error("Document selection requires a scalar");
+    return value;
+  };
+}
+
+function requireProjectionObject(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Document selection requires an object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireProjectionArray(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error("Document selection requires an array");
+  return value;
 }
 
 function selectedSchema(schema: z.ZodType): z.ZodType {
@@ -148,26 +264,6 @@ function selectedSchema(schema: z.ZodType): z.ZodType {
 function requireSchema(value: unknown): z.ZodType {
   if (!(value instanceof z.ZodType)) throw new Error("Document selection requires Zod schemas");
   return value;
-}
-
-function project(value: unknown, paths: readonly string[][]): unknown {
-  if (value === null) return null;
-  if (Array.isArray(value)) return value.map((item) => project(item, paths));
-  if (typeof value !== "object") throw new Error("Document selection requires an object");
-  const object = z.record(z.string(), z.unknown()).parse(value);
-  const fields = new Map<string, string[][]>();
-  for (const [field, ...rest] of paths) {
-    if (field === undefined) continue;
-    const children = fields.get(field) ?? [];
-    children.push(rest);
-    fields.set(field, children);
-  }
-  return Object.fromEntries(
-    [...fields].map(([field, children]) => [
-      field,
-      children.some((path) => path.length === 0) ? object[field] : project(object[field], children),
-    ]),
-  );
 }
 
 export const userDocumentSelection = createDocumentSelection(UserDocumentSchema, ["subjectIdentifier", "username"]);

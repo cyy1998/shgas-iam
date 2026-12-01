@@ -44,15 +44,6 @@ export interface SubjectPosition {
   readonly name: string;
 }
 
-export interface SubjectFactsRole {
-  readonly code: string;
-}
-
-export interface SubjectFactsClientAuthorization {
-  readonly clientCode: string;
-  readonly roles: readonly SubjectFactsRole[];
-}
-
 export interface SubjectFactsOrganizationPathNode extends SubjectOrganization {
   readonly level: number;
   readonly distanceToTarget: number;
@@ -66,8 +57,9 @@ export interface SubjectFactsEmploymentBase {
   readonly isPrimary: boolean;
   readonly organization: SubjectFactsOrganization;
   readonly position: SubjectPosition;
-  readonly clientAuthorizations: readonly SubjectFactsClientAuthorization[];
-  readonly globalRoles?: readonly SubjectFactsRole[];
+  /** Keys are prefixed with `c:` to preserve arbitrary Client Codes as own properties. */
+  readonly clientRoles: Readonly<Partial<Record<string, readonly string[]>>>;
+  readonly globalRoles: readonly string[];
 }
 
 export interface SubjectFactsSnapshotBase {
