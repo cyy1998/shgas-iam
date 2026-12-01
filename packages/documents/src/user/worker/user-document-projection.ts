@@ -2,11 +2,12 @@ import { createOrganizationResponsibilityResolver } from "@iam/assignment-resolu
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import type { DbClient } from "@iam/db";
 import type { DocumentBuildResult } from "../build/document-builder.service";
-import { createUserDocumentBuilder, parseUserDocumentRow } from "../build/user-document-builder";
+import { createUserDocumentBuilder } from "../build/user-document-builder";
 import type { DocumentFactsCacheRecord, PublishedUserDocument } from "../document";
 import {
   createDocumentFactsCacheRecord,
   DocumentFactsCacheRecordSchema,
+  PublishedUserDocumentSchema,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "../document";
 import { createUserDocumentRowRepository } from "../publication/user-document-row.repository";
@@ -88,7 +89,7 @@ export function createUserDocumentProjectionBundle<
 export function createCurrentUserDocumentProjectionBundle() {
   return createUserDocumentProjectionBundle<PublishedUserDocument, DocumentFactsCacheRecord>({
     schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
-    parseDocumentRow: parseUserDocumentRow,
+    parseDocumentRow: (value) => PublishedUserDocumentSchema.parse(value),
     createBuilder(input) {
       return createUserDocumentBuilder({
         db: input.db,

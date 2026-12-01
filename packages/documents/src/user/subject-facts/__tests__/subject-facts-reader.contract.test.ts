@@ -54,8 +54,10 @@ describe("Subject Facts Reader", () => {
     const evalScript = mock(async () => 1);
     const cache = createSubjectFactsRedisCache({ get, eval: evalScript }, { keyPrefix: "facts:test:" });
 
-    await expect(cache.read(SUBJECT_IDENTIFIER)).resolves.toBe(JSON.stringify(record));
-    await expect(cache.publish(record)).resolves.toEqual({ status: "published" });
+    const cached = await cache.read(SUBJECT_IDENTIFIER);
+    expect(cached).toBe(JSON.stringify(record));
+    const publication = await cache.publish(record);
+    expect(publication).toEqual({ status: "published" });
     expect(get).toHaveBeenCalledWith(`facts:test:${SUBJECT_IDENTIFIER}`);
     expect(evalScript).toHaveBeenCalledTimes(1);
   });
@@ -73,7 +75,8 @@ describe("Subject Facts Reader", () => {
       },
     });
 
-    await expect(reader.read(SUBJECT_IDENTIFIER)).resolves.toEqual({
+    const facts = await reader.read(SUBJECT_IDENTIFIER);
+    expect(facts).toEqual({
       subjectIdentifier: SUBJECT_IDENTIFIER,
       sourceVersion: "7",
       profile: {
@@ -178,7 +181,8 @@ describe("Subject Facts Reader", () => {
       },
     });
 
-    await expect(reader.read(SUBJECT_IDENTIFIER)).resolves.toEqual({
+    const facts = await reader.read(SUBJECT_IDENTIFIER);
+    expect(facts).toEqual({
       subjectIdentifier: SUBJECT_IDENTIFIER,
       sourceVersion: "8",
       profile: {
@@ -271,10 +275,7 @@ describe("Subject Facts Reader", () => {
   test.each([
     ["missing row", []],
     ["invalid source version", [{ ...profileRow("10"), sourceVersion: "0" }]],
-    [
-      "invalid Subject Facts",
-      [{ ...profileRow("10"), document: { ...profileRow("10").document, employments: "legacy" } }],
-    ],
+    ["invalid Subject Facts", [{ ...profileRow("10"), publicEmployments: "legacy" }]],
   ])("maps an unknown-schema cache and %s to stable Projection Not Ready", async (_, rows) => {
     const limit = mock(async () => rows);
     const reader = createSubjectFactsReader({
@@ -308,7 +309,8 @@ describe("Subject Facts Reader", () => {
       },
     });
 
-    await expect(result).rejects.toBeInstanceOf(SubjectProjectionNotReadyError);
+    const failure = await result.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SubjectProjectionNotReadyError);
     expect(limit).toHaveBeenCalledTimes(1);
   });
 
@@ -434,7 +436,7 @@ function cacheRecord(sourceVersion: string): Extract<DocumentFactsCacheRecord, {
   return {
     kind: "document",
     userId: 1,
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceVersion,
     publishedAt: "2026-07-25T10:00:00.000Z",
     subjectIdentifier: SUBJECT_IDENTIFIER,
@@ -445,18 +447,22 @@ function profileRow(sourceVersion: string) {
   return {
     userId: 1,
     subjectIdentifier: SUBJECT_IDENTIFIER,
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceVersion,
     publishedAt: new Date("2026-07-25T10:00:00.000Z"),
-    document: {
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      username: "alice",
-      name: "Alice",
-      mobile: "13800138000",
-      wxId: null,
-      userType: "正式员工",
-      status: 1,
-      employments: [],
-    },
+    searchVisible: true,
+    username: "alice",
+    name: "Alice",
+    mobile: "13800138000",
+    wxId: null,
+    userType: "正式员工",
+    status: 1,
+    customAttributes: null,
+    publicEmployments: [],
+    employmentRoles: { global: [], clients: {} },
+    responsibilityTargetOrgAttrs: null,
+    orgPathCodes: [],
+    roleKeys: [],
+    jsonNullsAbsent: true,
   };
 }

@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { UserDocumentSchema, UserStatus, UserType } from "@iam/contracts";
-import { userDocuments } from "@iam/db/schema";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { compileUserDocumentFilter, createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
@@ -71,7 +71,7 @@ test("returns 422 for retired authorization paths while role conditions remain s
     createUserDocumentSearchService({
       documentRepository: {
         async searchCurrentDocuments(filter) {
-          compileUserDocumentFilter(filter, userDocuments.document, "internal");
+          compileUserDocumentFilter(filter, "internal");
           return { rows: [], total: 0 };
         },
       },
@@ -137,12 +137,15 @@ test("returns one complete canonical document without storage metadata", async (
       searchCurrentDocuments: mock(async () => ({
         rows: [
           {
-            userId: 1,
-            subjectIdentifier: document.subjectIdentifier,
-            schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
-            sourceVersion: "4",
-            publishedAt: new Date(),
-            document,
+            ...userDocumentPublicationValues({
+              userId: 1,
+              subjectIdentifier: document.subjectIdentifier,
+              schemaVersion: USER_DOCUMENT_SCHEMA_VERSION,
+              sourceVersion: "4",
+              publishedAt: new Date(),
+              document,
+            }),
+            jsonNullsAbsent: true,
           },
         ],
         total: 1,

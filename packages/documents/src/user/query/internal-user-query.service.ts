@@ -1,5 +1,6 @@
 import { UserNotFoundError } from "@iam/domain/user";
 import { projectPublishedUserDocument } from "../document-query";
+import { parsePublishedUserDocumentRow } from "../publication/user-document-columns";
 import {
   InternalUserDocumentDetailIntegrityError,
   InternalUserDocumentSearchUnavailableError,
@@ -19,7 +20,7 @@ export function createInternalUserDocumentQueryService(deps: InternalUserDocumen
       }
       if (row === null) throw new UserNotFoundError("当前用户目录不可见");
       try {
-        const document = projectPublishedUserDocument(row, authenticatedClientCode);
+        const document = projectPublishedUserDocument(parsePublishedUserDocumentRow(row), authenticatedClientCode);
         if (document === null) throw new UserNotFoundError("当前用户目录不可见");
         return document;
       } catch (error) {

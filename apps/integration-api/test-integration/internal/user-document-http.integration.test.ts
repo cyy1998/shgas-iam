@@ -24,11 +24,13 @@ import {
   users,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
+  type PublishedUserDocument,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
@@ -81,7 +83,7 @@ afterEach(resetIntegrationRedisTestDatabase);
 test("omitted filter returns the non-paginated identity selection", async () => {
   const empty = await request("/search-dsl", {});
   expect(empty.body.data).toEqual({ items: [], total: 0, page: null, pageSize: null });
-  await pg.db.insert(userDocuments).values(publication(1));
+  await insertPublications(publication(1));
   const result = await request("/search-dsl", {});
   expect(result.status).toBe(200);
   expect(result.body.data).toEqual({
@@ -95,7 +97,7 @@ test("omitted filter returns the non-paginated identity selection", async () => 
 });
 
 test("explicit pagination returns the requested identity page and exact total", async () => {
-  await pg.db.insert(userDocuments).values([publication(2), publication(1)]);
+  await insertPublications([publication(2), publication(1)]);
   const result = await request("/search-dsl", { paginate: true, page: 2, pageSize: 1 });
   expect(result.status).toBe(200);
   expect(result.body.data).toEqual({
@@ -110,7 +112,7 @@ test("pagination defaults and empty or beyond-last pages preserve the exact coun
   const empty = await request("/search-dsl", { paginate: true });
   expect(empty.status).toBe(200);
   expect(empty.body.data).toEqual({ items: [], total: 0, page: 1, pageSize: 50 });
-  await pg.db.insert(userDocuments).values(Array.from({ length: 51 }, (_, i) => publication(i + 1)));
+  await insertPublications(Array.from({ length: 51 }, (_, i) => publication(i + 1)));
   const first = await request("/search-dsl", { paginate: true });
   expect(first.status).toBe(200);
   expect(first.body.data.items).toHaveLength(50);
@@ -137,7 +139,7 @@ test("pagination defaults and empty or beyond-last pages preserve the exact coun
 });
 
 test("pagination sorts the complete 501-user set before selecting a page", async () => {
-  await pg.db.insert(userDocuments).values(
+  await insertPublications(
     Array.from({ length: 501 }, (_, i) => {
       const row = publication(501 - i);
       return { ...row, document: { ...row.document, name: String(501 - i).padStart(4, "0") } };
@@ -191,8 +193,8 @@ test("rejects unsafe or wrongly typed pagination controls without coercion", asy
 });
 
 test("only the requested page is fully parsed, even when an unselected field is corrupt", async () => {
-  await pg.db.insert(userDocuments).values([publication(1), publication(2)]);
-  await pg.sql`UPDATE user_document SET document=jsonb_set(document,'{name}','123') WHERE user_id=2`;
+  await insertPublications([publication(1), publication(2)]);
+  await pg.sql`UPDATE user_document SET public_employments='[{}]', employment_roles='{"global":[[]],"clients":{}}' WHERE user_id=2`;
   const first = await request("/search-dsl", {
     paginate: true,
     pageSize: 1,
@@ -217,7 +219,7 @@ test("sorts users by unselected root fields with bytewise strings, nulls last an
     { id: 4, name: "b", mobile: "10", status: UserStatus.Enable },
     { id: 1, name: "a", mobile: "10", status: UserStatus.Enable },
   ];
-  await pg.db.insert(userDocuments).values(
+  await insertPublications(
     rows.map(({ id, ...fields }) => {
       const row = publication(id);
       return { ...row, document: { ...row.document, ...fields } };
@@ -328,12 +330,10 @@ test("select preserves all employments, paths, nulls and empty arrays after Clie
     organization,
     position: { code: "POS", name: "Position" },
     responsibilities: [],
-    clientAuthorizations: [
-      { clientCode: "alpha", roles: [{ code: "reader" }] },
-      { clientCode: "beta", roles: [{ code: "hidden" }] },
-    ],
+    clientRoles: { "c:alpha": ["reader"], "c:beta": ["hidden"] },
+    globalRoles: [],
   };
-  await pg.db.insert(userDocuments).values({
+  await insertPublications({
     ...row,
     document: {
       ...row.document,
@@ -342,7 +342,8 @@ test("select preserves all employments, paths, nulls and empty arrays after Clie
         {
           ...employment,
           isPrimary: false,
-          clientAuthorizations: [{ clientCode: "beta", roles: [{ code: "hidden" }] }],
+          clientRoles: { "c:beta": ["hidden"] },
+          globalRoles: [],
         },
       ],
     },
@@ -398,7 +399,7 @@ test("Internal selects published custom attribute objects while preserving legac
     path: [{ code: "DIRECT", name: "Direct", type: OrganizationType.Department, level: 1, distanceToTarget: 0 }],
     customAttributes: { cost_center: 0 },
   };
-  await pg.db.insert(userDocuments).values([
+  await insertPublications([
     {
       ...row,
       document: {
@@ -410,7 +411,8 @@ test("Internal selects published custom attribute objects while preserving legac
             organization,
             position: { code: "POS", name: "Position", customAttributes: { grade: "senior" } },
             responsibilities: [],
-            clientAuthorizations: [],
+            clientRoles: {},
+            globalRoles: [],
           },
         ],
       },
@@ -680,10 +682,7 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
     await drain();
     const published = await readRedisFacts();
     expect(BigInt(published.sourceVersion)).toBeGreaterThan(BigInt(baseline.sourceVersion));
-    expect(published.facts.employments.map((employment) => employment.globalRoles)).toEqual([
-      [{ code: globalRole }],
-      undefined,
-    ]);
+    expect(published.facts.employments.map((employment) => employment.globalRoles)).toEqual([[globalRole], []]);
 
     for (const { client, own, hidden, active } of visible) {
       const employments = active.map((roles) => ({ roles }));
@@ -712,7 +711,7 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
     await drain();
     const republished = await readRedisFacts();
     expect(BigInt(republished.sourceVersion)).toBeGreaterThan(BigInt(published.sourceVersion));
-    expect(republished.facts.employments.map((employment) => employment.globalRoles)).toEqual([undefined, undefined]);
+    expect(republished.facts.employments.map((employment) => employment.globalRoles)).toEqual([[], []]);
 
     for (const { client, own, revoked } of visible) {
       const employments = revoked.map((roles) => ({ roles }));
@@ -841,7 +840,7 @@ test("deleting a nested bridge Role withdraws its published grants and retains a
     });
     const factsAfterDeletion = await readRedisFacts();
     expect(BigInt(factsAfterDeletion.sourceVersion)).toBeGreaterThan(BigInt(factsBeforeDeletion.sourceVersion));
-    expect(factsAfterDeletion.facts.employments.map(({ globalRoles }) => globalRoles)).toEqual([undefined, undefined]);
+    expect(factsAfterDeletion.facts.employments.map(({ globalRoles }) => globalRoles)).toEqual([[], []]);
   } finally {
     await close();
   }
@@ -892,15 +891,12 @@ test("authenticated Client controls both role matching and detail serialization"
         organization,
         position: { code: "POS", name: "Position" },
         responsibilities: [],
-        clientAuthorizations: [
-          { clientCode: "alpha", roles: [{ code: "beta-looking" }] },
-          { clientCode: "beta", roles: [{ code: "alpha-looking" }] },
-        ],
-        globalRoles: [{ code: "global:reviewer" }],
+        clientRoles: { "c:alpha": ["beta-looking"], "c:beta": ["alpha-looking"] },
+        globalRoles: ["global:reviewer"],
       },
     ],
   };
-  await pg.db.insert(userDocuments).values({ ...row, document });
+  await insertPublications({ ...row, document });
   const shared = await request("/search-dsl", { paginate: true, filter: role("global:reviewer") });
   expect(shared.status).toBe(200);
   expect(shared.body.data.total).toBe(1);
@@ -912,7 +908,7 @@ test("authenticated Client controls both role matching and detail serialization"
   expect(other.body.data.items).toEqual([]);
   expect(detail.body.data).toEqual(own.body.data.items[0]);
   expect(detail.body.data.employments[0].roles).toEqual(["beta-looking", "global:reviewer"]);
-  expect(JSON.stringify(detail.body)).not.toContain("clientAuthorizations");
+  expect(JSON.stringify(detail.body)).not.toContain("clientRoles");
   expect(JSON.stringify(detail.body)).not.toContain("globalRoles");
   expect(JSON.stringify(detail.body)).not.toContain("sourceVersion");
   const opposite = await request("/user-1", undefined, "beta");
@@ -965,9 +961,11 @@ test("authenticated Client controls both role matching and detail serialization"
 });
 
 test("details and search share complete published facts across account statuses and nullable fields", async () => {
-  await pg.db
-    .insert(userDocuments)
-    .values([publication(1, UserStatus.Enable), publication(2, UserStatus.Pause), publication(3, UserStatus.Disable)]);
+  await insertPublications([
+    publication(1, UserStatus.Enable),
+    publication(2, UserStatus.Pause),
+    publication(3, UserStatus.Disable),
+  ]);
   const result = await search({
     field: "status",
     op: "in",
@@ -990,9 +988,9 @@ test("details and search share complete published facts across account statuses 
 });
 
 test("missing, tombstone and obsolete schema are absent; duplicate published usernames fail closed", async () => {
-  await pg.db.insert(userDocuments).values([
+  await insertPublications([
     { ...publication(1), document: null },
-    { ...publication(2), schemaVersion: 0 },
+    { ...publication(2), schemaVersion: 1 },
   ]);
   for (const name of ["absent", "user-1", "user-2"]) {
     const absent = await request(`/${name}`);
@@ -1000,17 +998,15 @@ test("missing, tombstone and obsolete schema are absent; duplicate published use
   }
   const first = publication(3),
     second = publication(4);
-  await pg.db
-    .insert(userDocuments)
-    .values([first, { ...second, document: { ...second.document, username: "user-3" } }]);
+  await insertPublications([first, { ...second, document: { ...second.document, username: "user-3" } }]);
   const duplicate = await request("/user-3");
   expect(duplicate.status).toBe(503);
   expect(duplicate.body).toMatchObject({ code: "USER_SEARCH_UNAVAILABLE", data: null });
 });
 
 test("a corrupt matched document fails the entire directory batch", async () => {
-  await pg.db.insert(userDocuments).values([publication(1), publication(2)]);
-  await pg.sql`UPDATE user_document SET document=jsonb_set(document,'{name}','123') WHERE user_id=2`;
+  await insertPublications([publication(1), publication(2)]);
+  await pg.sql`UPDATE user_document SET public_employments='[{}]', employment_roles='{"global":[[]],"clients":{}}' WHERE user_id=2`;
   const result = await request("/search-dsl", { select: ["username"] });
   const detail = await request("/user-2");
   expect(result.status).toBe(503);
@@ -1019,7 +1015,7 @@ test("a corrupt matched document fails the entire directory batch", async () => 
 });
 
 test("returns exactly 500 complete documents in internal ID order and rejects the 501st", async () => {
-  await pg.db.insert(userDocuments).values(Array.from({ length: 501 }, (_, i) => publication(501 - i)));
+  await insertPublications(Array.from({ length: 501 }, (_, i) => publication(501 - i)));
   const exact = await search({ field: "username", op: "ne", value: "user-501" });
   // The language exposes binary not rather than a separate inequality operator.
   expect(exact.status).toBe(422);
@@ -1035,7 +1031,7 @@ test("returns exactly 500 complete documents in internal ID order and rejects th
 });
 
 test("real PostgreSQL timeouts are sanitized for search and detail", async () => {
-  await pg.db.insert(userDocuments).values(publication(1));
+  await insertPublications(publication(1));
   const locked = Promise.withResolvers<void>(),
     release = Promise.withResolvers<void>();
   const transaction = pg.sql.begin(async (tx) => {
@@ -1067,6 +1063,18 @@ test("missing and invalid Client credentials cannot query the published director
     expect(result.status).toBe(401);
   }
 });
+
+async function insertPublications(
+  input:
+    | (Omit<PublishedUserDocument, "schemaVersion"> & { schemaVersion: number })
+    | Array<Omit<PublishedUserDocument, "schemaVersion"> & { schemaVersion: number }>,
+) {
+  const rows = (Array.isArray(input) ? input : [input]).map((row) => ({
+    ...userDocumentPublicationValues({ ...row, schemaVersion: USER_DOCUMENT_SCHEMA_VERSION }),
+    schemaVersion: row.schemaVersion,
+  }));
+  await pg.db.insert(userDocuments).values(rows);
+}
 
 function publication(id: number, status = UserStatus.Enable) {
   const subjectIdentifier = `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;

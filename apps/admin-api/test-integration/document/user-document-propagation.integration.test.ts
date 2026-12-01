@@ -31,11 +31,10 @@ import {
   roles,
   userDocumentOutboxEntries,
   userDocumentRebuildStates,
-  userDocuments,
   users,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { StoredUserDocumentSchema } from "@iam/documents/user";
+import { readPublishedUserDocument } from "@iam/documents/testing";
 import {
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
@@ -293,9 +292,7 @@ function runtime(
     },
     async readRoles(username = "holder") {
       const facts = await readFacts(username);
-      return facts.employments.flatMap((employment) =>
-        employment.clientAuthorizations.flatMap((authorization) => authorization.roles.map(({ code }) => code)),
-      );
+      return facts.employments.flatMap((employment) => Object.values(employment.clientRoles).flat());
     },
   };
 }
@@ -623,10 +620,10 @@ test.each([
     if (!subject) throw new Error("Expected a source user");
     const cache = createSubjectFactsRedisCache(scope.observer);
     async function readPublication(codes: string[], previousVersion?: string) {
-      const row = await pg.db.query.userDocuments.findFirst({ where: { userId: 1 } });
-      if (!row) throw new Error("Expected a published User Document");
+      const row = await readPublishedUserDocument(pg.db, 1);
+      if (!row?.document) throw new Error("Expected a published User Document");
       if (previousVersion !== undefined) expect(BigInt(row.sourceVersion)).toBeGreaterThan(BigInt(previousVersion));
-      const document = StoredUserDocumentSchema.parse(row.document);
+      const { document } = row;
       const record = DocumentFactsCacheRecordSchema.parse(
         JSON.parse((await cache.read(row.subjectIdentifier)) ?? "null"),
       );
@@ -639,10 +636,8 @@ test.each([
       expect(
         facts.employments.map((employment) => ({
           position: employment.position.code,
-          global: (employment.globalRoles ?? []).map(({ code }) => code),
-          client: employment.clientAuthorizations.flatMap((authorization) =>
-            authorization.roles.map(({ code }) => code),
-          ),
+          global: employment.globalRoles,
+          client: Object.values(employment.clientRoles).flat(),
         })),
       ).toEqual([
         { position: "OTHER", global: [], client: [] },
@@ -654,8 +649,8 @@ test.each([
     }
 
     const original = await readPublication([]);
-    const legacy = await pg.db.query.userDocuments.findFirst({ where: { userId: 1 } });
-    expect(StoredUserDocumentSchema.parse(legacy?.document).employments[0]).not.toHaveProperty("globalRoles");
+    const legacy = await readPublishedUserDocument(pg.db, 1);
+    expect(legacy?.document?.employments[0]?.globalRoles).toEqual([]);
     const emptyCache = createSubjectFactsRedisCache(scope.redis, { keyPrefix: "test:global-role:fallback:" });
     const cachedBeforeFallback = await emptyCache.read(subject.subjectIdentifier);
     expect(cachedBeforeFallback).toBeNull();

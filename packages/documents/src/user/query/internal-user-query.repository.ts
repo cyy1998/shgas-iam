@@ -1,6 +1,6 @@
 import type { DbClient } from "@iam/db";
 import { userDocuments } from "@iam/db/schema";
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../document";
 import { publishedUserDocumentColumns } from "../publication/user-document-columns";
 export function createInternalUserDocumentQueryRepository(db: DbClient) {
@@ -12,8 +12,8 @@ export function createInternalUserDocumentQueryRepository(db: DbClient) {
         .where(
           and(
             eq(userDocuments.schemaVersion, USER_DOCUMENT_SCHEMA_VERSION),
-            isNotNull(userDocuments.document),
-            sql`${userDocuments.document}->>'username' = ${username}`,
+            sql`${userDocuments.searchVisible}`,
+            eq(userDocuments.username, username),
           ),
         )
         .orderBy(asc(userDocuments.userId))

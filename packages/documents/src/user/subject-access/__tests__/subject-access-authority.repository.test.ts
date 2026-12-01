@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { UserStatus } from "@iam/contracts";
 import { UserDocumentWorkStatus } from "@iam/db/schema";
-import { factsRecord, publication } from "../../__tests__/document-fixture";
+import { factsRecord, publication, publicationRow } from "../../__tests__/document-fixture";
 import { createSubjectAccessAuthorityRepository } from "../subject-access-authority.repository";
 
 const subjectIdentifier = publication().subjectIdentifier;
@@ -15,7 +15,8 @@ describe("Subject Access authority repository", () => {
       subjectFactsPublisher: { publish },
     });
 
-    await expect(authority.resolve(subjectIdentifier)).resolves.toEqual({
+    const result = await authority.resolve(subjectIdentifier);
+    expect(result).toEqual({
       accountState: "enabled",
       factsState: "current",
     });
@@ -25,10 +26,13 @@ describe("Subject Access authority repository", () => {
   });
 
   test.each([
-    ["document missing", { ...authorityRow(), subjectIdentifier: null }],
+    ["document missing", { ...authorityRow(), publication: null }],
     ["Dirty pending", { ...authorityRow(), rebuildStatus: UserDocumentWorkStatus.Pending }],
     ["version mismatch", { ...authorityRow(), requiredVersion: "8" }],
-    ["Facts invalid", { ...authorityRow(), document: { employments: "legacy" } }],
+    [
+      "Facts invalid",
+      { ...authorityRow(), publication: { ...authorityRow().publication, publicEmployments: "legacy" } },
+    ],
     ["direct source work not expanded", { ...authorityRow(), sourcePending: true }],
   ])("keeps an enabled account not-current when %s", async (_, row) => {
     const { db } = createDb([row]);
@@ -38,7 +42,8 @@ describe("Subject Access authority repository", () => {
       subjectFactsPublisher: { publish },
     });
 
-    await expect(authority.resolve(subjectIdentifier)).resolves.toEqual({
+    const result = await authority.resolve(subjectIdentifier);
+    expect(result).toEqual({
       accountState: "enabled",
       factsState: "not_current",
     });
@@ -67,7 +72,8 @@ describe("Subject Access authority repository", () => {
       subjectFactsPublisher: { publish },
     });
 
-    await expect(authority.resolve(subjectIdentifier)).resolves.toEqual({
+    const result = await authority.resolve(subjectIdentifier);
+    expect(result).toEqual({
       accountState: "disabled",
       factsState: "not_current",
     });
@@ -99,7 +105,7 @@ function createDb(rows: unknown[]) {
 
 function authorityRow() {
   return {
-    ...publication(1, "7"),
+    publication: publicationRow(publication(1, "7")),
     accountStatus: UserStatus.Enable,
     accountDeleted: false,
     requiredVersion: "7",

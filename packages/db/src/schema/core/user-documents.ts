@@ -1,7 +1,24 @@
 import { type Json, sql } from "drizzle-orm";
-import { bigint, check, index, integer, jsonb, snakeCase, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { createInsertSchema, createSelectSchema, createUpdateSchema, jsonSchema } from "drizzle-orm/zod";
+import {
+  bigint,
+  boolean,
+  check,
+  customType,
+  index,
+  integer,
+  jsonb,
+  snakeCase,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { baseColumns } from "../_shared/base-columns";
+
+const byteOrderedVarchar = customType<{ data: string; config: { length: number }; configRequired: true }>({
+  dataType: (config) => `varchar(${config.length}) COLLATE "C"`,
+});
 
 export const userDocuments = snakeCase.table(
   "user_document",
@@ -11,27 +28,68 @@ export const userDocuments = snakeCase.table(
     schemaVersion: integer().notNull(),
     sourceVersion: bigint({ mode: "string" }).notNull(),
     publishedAt: timestamp().notNull(),
-    document: jsonb().$type<Json>(),
+    searchVisible: boolean().notNull(),
+    username: byteOrderedVarchar({ length: 64 }),
+    name: byteOrderedVarchar({ length: 64 }),
+    mobile: byteOrderedVarchar({ length: 20 }),
+    wxId: byteOrderedVarchar({ length: 255 }),
+    userType: byteOrderedVarchar({ length: 20 }),
+    status: integer(),
+    customAttributes: jsonb().$type<Json>(),
+    publicEmployments: jsonb().$type<Json>(),
+    employmentRoles: jsonb().$type<Json>(),
+    responsibilityTargetOrgAttrs: jsonb().$type<Json>(),
+    orgPathCodes: text().array(),
+    roleKeys: text().array(),
     createTime: baseColumns.createTime,
     updateTime: baseColumns.updateTime,
   },
   (table) => [
     uniqueIndex("user_document_subject_identifier_idx").on(table.subjectIdentifier),
-    index("user_document_username_idx").on(sql`(${table.document}->'user'->>'username')`),
+    index("user_document_username_idx").on(table.username, table.userId).where(sql`${table.searchVisible}`),
     index("user_document_schema_version_idx").on(table.schemaVersion),
-    index("user_document_document_gin_idx").using("gin", table.document),
+    index("user_document_org_path_codes_gin_idx").using("gin", table.orgPathCodes),
+    index("user_document_role_keys_gin_idx").using("gin", table.roleKeys),
+    index("user_document_public_employments_gin_idx").using("gin", table.publicEmployments.op("jsonb_path_ops")),
     check("user_document_source_version_positive_check", sql`${table.sourceVersion} > 0`),
     check(
-      "user_document_document_object_check",
-      sql`${table.document} IS NULL OR jsonb_typeof(${table.document}) = 'object'`,
+      "user_document_v2_visibility_check",
+      sql`(CASE WHEN ${table.searchVisible} THEN
+        ${table.username} IS NOT NULL AND ${table.name} IS NOT NULL
+        AND ${table.userType} IS NOT NULL AND ${table.status} IS NOT NULL
+        AND ${table.orgPathCodes} IS NOT NULL AND ${table.roleKeys} IS NOT NULL
+        AND CASE WHEN jsonb_typeof(${table.publicEmployments}) = 'array'
+          AND jsonb_typeof(${table.employmentRoles}) = 'object'
+          AND ${table.employmentRoles} ? 'global' AND ${table.employmentRoles} ? 'clients'
+          AND jsonb_typeof(${table.employmentRoles}->'global') = 'array'
+          AND jsonb_typeof(${table.employmentRoles}->'clients') = 'object'
+        THEN jsonb_array_length(${table.employmentRoles}->'global') = jsonb_array_length(${table.publicEmployments})
+        ELSE FALSE END
+      ELSE
+        ${table.username} IS NULL AND ${table.name} IS NULL AND ${table.mobile} IS NULL AND ${table.wxId} IS NULL
+        AND ${table.userType} IS NULL AND ${table.status} IS NULL AND ${table.customAttributes} IS NULL
+        AND ${table.publicEmployments} IS NULL AND ${table.employmentRoles} IS NULL AND ${table.responsibilityTargetOrgAttrs} IS NULL
+        AND ${table.orgPathCodes} IS NULL AND ${table.roleKeys} IS NULL
+      END) IS TRUE`,
+    ),
+    check(
+      "user_document_custom_attributes_check",
+      sql`(${table.customAttributes} IS NULL OR
+        (jsonb_typeof(${table.customAttributes}) = 'object' AND ${table.customAttributes} <> '{}'::jsonb)) IS TRUE`,
+    ),
+    check(
+      "user_document_responsibility_target_org_attrs_check",
+      sql`(CASE WHEN ${table.responsibilityTargetOrgAttrs} IS NULL THEN TRUE
+        WHEN jsonb_typeof(${table.responsibilityTargetOrgAttrs}) = 'array'
+        THEN jsonb_array_length(${table.responsibilityTargetOrgAttrs}) > 0 ELSE FALSE END) IS TRUE`,
     ),
   ],
 );
-export const selectUserDocumentSchema = createSelectSchema(userDocuments, { document: () => jsonSchema.nullable() });
-export const insertUserDocumentSchema = createInsertSchema(userDocuments, {
-  document: () => jsonSchema.nullable(),
-}).omit({ createTime: true, updateTime: true });
-export const updateUserDocumentSchema = createUpdateSchema(userDocuments, {
-  document: () => jsonSchema.nullable(),
-}).omit({ userId: true, createTime: true, updateTime: true });
+export const selectUserDocumentSchema = createSelectSchema(userDocuments);
+export const insertUserDocumentSchema = createInsertSchema(userDocuments).omit({ createTime: true, updateTime: true });
+export const updateUserDocumentSchema = createUpdateSchema(userDocuments).omit({
+  userId: true,
+  createTime: true,
+  updateTime: true,
+});
 export type UserDocumentRow = typeof userDocuments.$inferSelect;

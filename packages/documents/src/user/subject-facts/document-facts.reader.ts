@@ -8,7 +8,7 @@ import {
   readDocumentFactsRecord,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "../document";
-import { publishedUserDocumentColumns } from "../publication/user-document-columns";
+import { parsePublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
 import type {
   SubjectFactsReaderObservabilityPort,
   SubjectFactsReaderObservation,
@@ -104,7 +104,7 @@ async function loadPublishedRecord(db: DbClient, subjectIdentifier: string) {
     .limit(1);
   if (!row || row.schemaVersion !== USER_DOCUMENT_SCHEMA_VERSION) return null;
   try {
-    const record = createDocumentFactsCacheRecord(row);
+    const record = createDocumentFactsCacheRecord(parsePublishedUserDocumentRow(row));
     return record.subjectIdentifier === subjectIdentifier ? record : null;
   } catch {
     return null;

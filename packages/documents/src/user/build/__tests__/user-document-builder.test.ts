@@ -56,7 +56,7 @@ test("builds one canonical document without management or duplicated business fi
   expect(publication).toEqual({
     userId: 1,
     subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceVersion: "9007199254740993",
     publishedAt: observedAt,
     document: {
@@ -90,7 +90,7 @@ test("selects effective employments by status and retains unavailable account do
   const result = await builder(source).buildOne({ userId: 1, sourceVersion: "7" });
   expect(result?.document?.status).toBe(UserStatus.Disable);
   expect(result?.document?.employments).toHaveLength(3);
-  expect(result?.document?.employments[0]).toMatchObject({ isPrimary: true, clientAuthorizations: [] });
+  expect(result?.document?.employments[0]).toMatchObject({ isPrimary: true, clientRoles: {}, globalRoles: [] });
 });
 
 test.each([
@@ -134,11 +134,11 @@ test("orders current employments and Client-owned roles while preserving complet
   const result = await builder(source).buildOne({ userId: 1, sourceVersion: "9007199254740993" });
   expect(result?.sourceVersion).toBe("9007199254740993");
   expect(result?.document?.employments.map((item) => item.position.code)).toEqual(["POS-1", "POS-2"]);
-  expect(result?.document?.employments[0]?.clientAuthorizations).toEqual([
-    { clientCode: "alpha", roles: [{ code: "a" }, { code: "beta-looking" }] },
-    { clientCode: "beta", roles: [{ code: "alpha-looking" }] },
-  ]);
-  expect(result?.document?.employments[1]?.clientAuthorizations).toEqual([]);
+  expect(result?.document?.employments[0]?.clientRoles).toEqual({
+    "c:alpha": ["a", "beta-looking"],
+    "c:beta": ["alpha-looking"],
+  });
+  expect(result?.document?.employments[1]?.clientRoles).toEqual({});
   expect(result?.document?.employments[0]?.organization.path).toEqual([
     {
       code: "ORG-10",

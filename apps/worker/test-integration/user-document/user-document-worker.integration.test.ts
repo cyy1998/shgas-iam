@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 
 const OBSERVED_AT = new Date("2026-08-22T10:00:00.000Z");
 
-describe("production User Document schema 1 Worker", () => {
+describe("production User Document schema 2 Worker", () => {
   let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
   beforeAll(async () => {
@@ -134,7 +134,7 @@ describe("production User Document schema 1 Worker", () => {
       const repair = await module.maintenance.repairFailedOrStale({ staleBefore: OBSERVED_AT, limit: 10 });
       expect(repair).toMatchObject({ enqueued: 1, failed: 0 });
       await processJob(jobs.shift()!);
-      const documents = await harness.sql`SELECT user_id, document->'employments'->0->'organization'->>'name' AS name
+      const documents = await harness.sql`SELECT user_id, public_employments->0->'organization'->>'name' AS name
         FROM user_document ORDER BY user_id`;
       expect([...documents]).toEqual([1, 2, 3].map((user_id) => ({ user_id, name: "After" })));
       expect(publish).toHaveBeenCalledTimes(3);

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { asc, eq } from "drizzle-orm";
 import { publication } from "../../../src/user/__tests__/document-fixture";
@@ -73,7 +74,7 @@ async function seed(count: number, version = "1", db = pg.db) {
       name: row.document.name,
     })),
   );
-  await db.insert(userDocuments).values(publications);
+  await db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
   await db.insert(userDocumentRebuildStates).values(
     publications.map((row) => ({
       userId: row.userId,

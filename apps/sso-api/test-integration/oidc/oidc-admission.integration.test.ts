@@ -306,7 +306,7 @@ test("OIDC new authorization uses the last valid publication and preserves earli
     await publishUserDocument(f.db, 1);
     await f.db
       .update(userDocuments)
-      .set({ document: { userType: UserType.External } })
+      .set({ userType: UserType.External, roleKeys: ["drift"] })
       .where(eq(userDocuments.userId, 1));
     const corrupt = await f.authorize();
     for (const response of [missing, corrupt]) {

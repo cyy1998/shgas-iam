@@ -21,6 +21,7 @@ export interface UserDocumentReadinessPageRow<
   accountAvailable: boolean;
   currentDocument: TDocument | null;
   documentIssue: string | null;
+  publicationMatches?: (expected: TDocument) => boolean;
 }
 
 export interface UserDocumentVerificationSummary {
@@ -77,9 +78,11 @@ export function createUserDocumentPostgresGate<TDocument extends UserDocumentRea
           for (const row of page) {
             if (row.currentDocument === null) failures.add(row.documentIssue ?? "document-invalid", row.userId);
           }
-          const currentDocuments = page
-            .map((row) => row.currentDocument)
-            .filter((profile): profile is TDocument => profile !== null);
+          const currentRows = page.filter(
+            (row): row is UserDocumentReadinessPageRow<TDocument> & { currentDocument: TDocument } =>
+              row.currentDocument !== null,
+          );
+          const currentDocuments = currentRows.map(({ currentDocument }) => currentDocument);
           input.signal?.throwIfAborted();
           const results = await deps.repository.rebuildExpected(currentDocuments, observedAt, input.signal);
           input.signal?.throwIfAborted();
@@ -111,7 +114,12 @@ export function createUserDocumentPostgresGate<TDocument extends UserDocumentRea
               result.document.sourceVersion !== profile.sourceVersion
             )
               throw new Error("User Document PostgreSQL gate authoritative rebuild identity was inconsistent");
-            if (!isDeepStrictEqual(withoutRebuiltAt(profile), withoutRebuiltAt(result.document))) {
+            const matches = currentRows[index]!.publicationMatches;
+            if (
+              !(matches
+                ? matches(result.document)
+                : isDeepStrictEqual(withoutRebuiltAt(profile), withoutRebuiltAt(result.document)))
+            ) {
               failures.add("document-authoritative-mismatch", profile.userId);
             }
           });

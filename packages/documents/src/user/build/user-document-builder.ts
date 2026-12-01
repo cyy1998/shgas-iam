@@ -1,6 +1,5 @@
 import type { OrganizationResponsibilityResolver } from "@iam/assignment-resolution/organization-responsibility";
 import type { DbClient } from "@iam/db";
-import { PublishedUserDocumentSchema } from "../document";
 import { createDocumentBuildRepository } from "./document-build.repository";
 import { createDocumentBuilder } from "./document-builder.service";
 import type { UserDocumentEffectiveRoleResolverPort } from "./user-document-build.repository";
@@ -24,7 +23,3 @@ export function createUserDocumentBuilder(deps: UserDocumentBuilderDeps) {
 }
 
 export type UserDocumentBuilder = ReturnType<typeof createUserDocumentBuilder>;
-
-export function parseUserDocumentRow(row: unknown) {
-  return PublishedUserDocumentSchema.parse(row);
-}

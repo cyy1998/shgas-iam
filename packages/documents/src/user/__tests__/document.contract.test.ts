@@ -11,7 +11,7 @@ const subjectIdentifier = "11111111-1111-4111-8111-111111111111";
 const published = {
   userId: 42,
   subjectIdentifier,
-  schemaVersion: 1 as const,
+  schemaVersion: 2 as const,
   sourceVersion: "9007199254740993",
   publishedAt: new Date("2026-10-26T00:00:00Z"),
   document: {
@@ -34,7 +34,7 @@ test("document-derived Facts carry the publication identity and precise source v
     record: {
       userId: 42,
       subjectIdentifier,
-      schemaVersion: 1,
+      schemaVersion: 2,
       sourceVersion: "9007199254740993",
       publishedAt: "2026-10-26T00:00:00.000Z",
       kind: "document",
@@ -57,7 +57,7 @@ test("a versioned tombstone is distinguishable from missing Facts and cannot con
   expect(record).toEqual({
     userId: 42,
     subjectIdentifier,
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceVersion: "9007199254740993",
     publishedAt: "2026-10-26T00:00:00.000Z",
     kind: "tombstone",

@@ -217,9 +217,9 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
         userId: adminId,
         subjectIdentifier: scenario.adminSubjectIdentifier,
         // Deliberately noncurrent storage metadata exercises production backfill.
-        schemaVersion: 2,
+        schemaVersion: 1,
         sourceVersion: "1",
-        document: {},
+        searchVisible: false,
         publishedAt: input.clock.nowDate(),
       });
 

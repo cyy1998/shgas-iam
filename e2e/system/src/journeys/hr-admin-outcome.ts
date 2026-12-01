@@ -1,6 +1,7 @@
 import { setTimeout } from "node:timers/promises";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
+  DocumentEmploymentSchema,
   OrganizationResponsibilityTypeCode as ResponsibilityTypeCode,
 } from "@iam/contracts";
 import type { Database } from "@iam/db";
@@ -18,7 +19,7 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { StoredUserDocumentSchema } from "@iam/documents/user";
+import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { E2EScenarioGeneratedReferences } from "../seed/seed.ts";
@@ -99,8 +100,10 @@ export async function verifyHrAdminOutcome(
                 version: userDocumentRebuildStates.version,
                 reasonCodes: userDocumentRebuildStates.reasonCodes,
                 status: userDocumentRebuildStates.status,
+                schemaVersion: userDocuments.schemaVersion,
+                searchVisible: userDocuments.searchVisible,
                 sourceVersion: userDocuments.sourceVersion,
-                document: userDocuments.document,
+                publicEmployments: userDocuments.publicEmployments,
               })
               .from(userDocumentRebuildStates)
               .innerJoin(userDocuments, eq(userDocuments.userId, userDocumentRebuildStates.userId))
@@ -157,7 +160,7 @@ export async function verifyHrAdminOutcome(
       assignment === undefined ? [] : hrResponsibilityAudits.filter((audit) => audit.targetId === assignment.id);
     const containsEndedTargetResponsibility =
       publication !== undefined &&
-      containsResponsibilityTarget(publication.document, scenario.hrResponsibilityTargetOrganizationCode);
+      containsResponsibilityTarget(publication.publicEmployments, scenario.hrResponsibilityTargetOrganizationCode);
     if (
       assignment !== undefined &&
       assignment.status === AssignmentStatus.Disable &&
@@ -170,6 +173,8 @@ export async function verifyHrAdminOutcome(
           audit.outcome === "success",
       ) &&
       publication !== undefined &&
+      publication.schemaVersion === USER_DOCUMENT_SCHEMA_VERSION &&
+      publication.searchVisible &&
       BigInt(publication.version) > 1n &&
       publication.status === UserDocumentWorkStatus.Processed &&
       publication.reasonCodes.length === 1 &&
@@ -192,10 +197,13 @@ export async function verifyHrAdminOutcome(
   );
 }
 
-function containsResponsibilityTarget(document: unknown, code: string) {
-  const parsed = StoredUserDocumentSchema.parse(document);
-  return parsed.employments.some((employment) =>
-    employment.responsibilities.some((responsibility) => responsibility.targetOrganization.code === code),
+const publicEmploymentsSchema = DocumentEmploymentSchema.omit({ roles: true }).array().nullable();
+function containsResponsibilityTarget(employments: unknown, code: string) {
+  const parsed = publicEmploymentsSchema.parse(employments);
+  return (
+    parsed?.some((employment) =>
+      employment.responsibilities.some((responsibility) => responsibility.targetOrganization.code === code),
+    ) ?? false
   );
 }
 

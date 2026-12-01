@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Database } from "@iam/db";
-import { createInternalUserDocumentQueryRepository } from "@iam/documents/user";
+import { createInternalUserDocumentQueryRepository, parsePublishedUserDocumentRow } from "@iam/documents/user";
 import {
   createCurrentUserDocumentPostgresReadiness,
   createCurrentUserDocumentRedisAccessReadiness,
@@ -51,7 +51,10 @@ export async function completePublishedInitializationAccess(input: {
       const row = await documents.getCurrentByUsername(input.username);
       if (!row || row.userId !== source.userId || row.subjectIdentifier !== source.subjectIdentifier) return false;
       const [facts] = await inspector.inspectMany([source.subjectIdentifier]);
-      return facts?.status === "valid" && isDeepStrictEqual(facts.record, createDocumentFactsCacheRecord(row));
+      return (
+        facts?.status === "valid" &&
+        isDeepStrictEqual(facts.record, createDocumentFactsCacheRecord(parsePublishedUserDocumentRow(row)))
+      );
     },
     seedAccess() {
       signal?.throwIfAborted();

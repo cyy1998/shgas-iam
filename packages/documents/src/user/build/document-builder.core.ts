@@ -1,4 +1,5 @@
 import {
+  ClientCodeSchema,
   EmploymentStatus,
   isOpenEmploymentStatus,
   ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
@@ -9,7 +10,12 @@ import {
 } from "@iam/contracts";
 import type { User } from "@iam/db/schema";
 import { documentCustomAttributeFields } from "../../custom-attributes";
-import { type PublishedUserDocument, PublishedUserDocumentSchema, USER_DOCUMENT_SCHEMA_VERSION } from "../document";
+import {
+  clientRoleBucketKey,
+  type PublishedUserDocument,
+  PublishedUserDocumentSchema,
+  USER_DOCUMENT_SCHEMA_VERSION,
+} from "../document";
 import { UserDocumentSourceIntegrityError } from "./document-build.error";
 import type { DocumentBuildDataset } from "./document-build.repository";
 import { compareCodes, groupItemsBy } from "./user-document-build.helpers";
@@ -103,13 +109,13 @@ function createDocumentAssembler(
           throw new UserDocumentEmploymentIntegrityError(user.id, employment.id, "organization-not-effective");
         const organization = toOrganizationReference(path, employment.orgId);
         const employmentRoles = roles.get(employment.id) ?? [];
-        const clientRoles = employmentRoles.filter((row) => row.roleType === RoleType.Client);
-        const clientAuthorizations = [...groupItemsBy(clientRoles, (row) => row.clientCode)]
-          .sort(([left], [right]) => compareCodes(left, right))
-          .map(([clientCode, rows]) => ({
-            clientCode,
-            roles: toDocumentRoles(rows),
-          }));
+        const clientRoleRows = employmentRoles.filter((row) => row.roleType === RoleType.Client);
+        const clientRoles = Object.fromEntries(
+          [...groupItemsBy(clientRoleRows, (row) => row.clientCode)].map(([clientCode, rows]) => [
+            clientRoleBucketKey(ClientCodeSchema.parse(clientCode)),
+            toDocumentRoles(rows),
+          ]),
+        );
         const globalRoles = toDocumentRoles(employmentRoles.filter((row) => row.roleType === RoleType.Global));
         const seen = new Set<string>();
         const responsibilityItems = (responsibilities.get(employment.id) ?? [])
@@ -150,8 +156,8 @@ function createDocumentAssembler(
               ...documentCustomAttributeFields(position.customAttributes, definitions.get("position") ?? []),
             },
             responsibilities: responsibilityItems,
-            clientAuthorizations,
-            ...(globalRoles.length > 0 ? { globalRoles } : {}),
+            clientRoles,
+            globalRoles,
           },
         };
       })
@@ -210,5 +216,5 @@ function toOrganizationReference(rows: UserDocumentBuildOrgPathRow[], targetId: 
 }
 
 function toDocumentRoles(rows: readonly { roleCode: string }[]) {
-  return [...new Set(rows.map(({ roleCode }) => roleCode))].sort(compareCodes).map((code) => ({ code }));
+  return [...new Set(rows.map(({ roleCode }) => roleCode))].sort(compareCodes);
 }

@@ -280,7 +280,7 @@ test("a publication batch commits every healthy document before any cache side e
     const context = runtime(scope, {
       async publish(record) {
         const [coverage] = await pg.sql`SELECT count(*)::int AS count FROM user_document
-          WHERE source_version=1 AND document IS NOT NULL`;
+          WHERE source_version=1 AND search_visible`;
         observed.push(coverage!.count);
         return await scope.firstFactsPublisher.publish(record);
       },
@@ -368,8 +368,7 @@ test("a newer request fences only its stale member of an in-flight batch", async
       resume.resolve();
       oldResult = await oldBatch;
     }
-    const documents =
-      await pg.sql`SELECT user_id,source_version,document->>'name' AS name FROM user_document ORDER BY user_id`;
+    const documents = await pg.sql`SELECT user_id,source_version,name FROM user_document ORDER BY user_id`;
     expect(oldResult).toMatchObject({ rebuilt: 1, stale: 1 });
     expect([...documents]).toEqual([
       { user_id: 1, source_version: "2", name: "First updated" },
@@ -539,7 +538,7 @@ test("a delayed read-through cannot replace the deletion tombstone or hide its d
   expect(projectedFacts).toBeNull();
   expect(cached).toMatchObject({ kind: "tombstone", sourceVersion: "2" });
   expect(cached).not.toHaveProperty("facts");
-  expect(published).toMatchObject({ userId: 1, subjectIdentifier: subject, sourceVersion: "2", document: null });
+  expect(published).toMatchObject({ userId: 1, subjectIdentifier: subject, sourceVersion: "2", searchVisible: false });
 });
 
 test("a deleted user's committed tombstone retains failed cache work and still repairs its disabled barrier", async () => {
@@ -562,7 +561,7 @@ test("a deleted user's committed tombstone retains failed cache work and still r
   const authoritative = await authority.resolve(subject);
   const blocked = await scope.subjectAccessBarrier.read(subject);
   const failedCache = await scope.readPublishedUserDocumentRecord(subject);
-  expect(committed).toMatchObject({ document: null, sourceVersion: "2" });
+  expect(committed).toMatchObject({ searchVisible: false, sourceVersion: "2" });
   expect(pending).toMatchObject({ status: "processed", postPublicationVersion: "2", postPublicationStatus: "failed" });
   expect(authoritative).toEqual({ accountState: "disabled", factsState: "not_current" });
   expect(blocked.state).toBe("blocking");
@@ -1088,7 +1087,7 @@ test("a prepared older User Document cannot publish over the next committed requ
     [state] = await pg.db.select().from(userDocumentRebuildStates);
   const cached = await scope.readPublishedUserDocumentRecord(subject);
   expect(rejected).toEqual({ status: "stale" });
-  expect(stored).toMatchObject({ sourceVersion: "2", document: { name: "Newest source" } });
+  expect(stored).toMatchObject({ sourceVersion: "2", name: "Newest source" });
   expect(state).toMatchObject({
     version: "2",
     status: "processed",
@@ -1133,7 +1132,7 @@ test("User Document row, processed state and pending external obligation roll ba
     [state] = await pg.db.select().from(userDocumentRebuildStates);
   const cached = await scope.readPublishedUserDocumentRecord(subject);
   expect(failure).toBeInstanceOf(Error);
-  expect(stored).toMatchObject({ sourceVersion: "1", document: { name: "First" } });
+  expect(stored).toMatchObject({ sourceVersion: "1", name: "First" });
   expect(state).toMatchObject({
     version: "2",
     status: "failed",
@@ -1145,7 +1144,7 @@ test("User Document row, processed state and pending external obligation roll ba
     [retried] = await pg.db.select().from(userDocuments),
     [completed] = await pg.db.select().from(userDocumentRebuildStates);
   expect(result.status).toBe("rebuilt");
-  expect(retried).toMatchObject({ sourceVersion: "2", document: { name: "Retry source" } });
+  expect(retried).toMatchObject({ sourceVersion: "2", name: "Retry source" });
   expect(completed).toMatchObject({
     status: "processed",
     postPublicationVersion: "2",

@@ -8,7 +8,8 @@ import {
   users,
 } from "@iam/db/schema";
 import { eq, sql } from "drizzle-orm";
-import { createDocumentFactsCacheRecord, PublishedUserDocumentSchema } from "../document";
+import { createDocumentFactsCacheRecord } from "../document";
+import { parsePublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
 import type { SubjectFactsPublisherPort } from "../worker/user-document-rebuild.processor";
 export interface CreateSubjectAccessAuthorityRepositoryOptions {
   readonly db: DbClient;
@@ -21,12 +22,7 @@ export function createSubjectAccessAuthorityRepository(options: CreateSubjectAcc
         .select({
           accountStatus: users.status,
           accountDeleted: users.isDelete,
-          userId: userDocuments.userId,
-          subjectIdentifier: userDocuments.subjectIdentifier,
-          schemaVersion: userDocuments.schemaVersion,
-          sourceVersion: userDocuments.sourceVersion,
-          publishedAt: userDocuments.publishedAt,
-          document: userDocuments.document,
+          publication: publishedUserDocumentColumns,
           requiredVersion: userDocumentRebuildStates.version,
           rebuildStatus: userDocumentRebuildStates.status,
           sourcePending: sql<boolean>`EXISTS (SELECT 1 FROM ${userDocumentOutboxEntries} WHERE ${userDocumentOutboxEntries.status} <> 'processed' AND ${userDocumentOutboxEntries.source} @> jsonb_build_object('change', jsonb_build_object('userId', ${users.id})))`,
@@ -43,24 +39,23 @@ export function createSubjectAccessAuthorityRepository(options: CreateSubjectAcc
         row.sourcePending ||
         row.rebuildStatus !== UserDocumentWorkStatus.Processed ||
         row.requiredVersion === null ||
-        row.sourceVersion !== row.requiredVersion
+        row.publication?.sourceVersion !== row.requiredVersion
       )
         return notCurrent;
-      const publication = PublishedUserDocumentSchema.safeParse({
-        userId: row.userId,
-        subjectIdentifier: row.subjectIdentifier,
-        schemaVersion: row.schemaVersion,
-        sourceVersion: row.sourceVersion,
-        publishedAt: row.publishedAt,
-        document: row.document,
-      });
-      if (
-        !publication.success ||
-        publication.data.document === null ||
-        publication.data.subjectIdentifier !== subjectIdentifier
-      )
+      let record: ReturnType<typeof createDocumentFactsCacheRecord>;
+      try {
+        const publication = parsePublishedUserDocumentRow(row.publication);
+        if (
+          publication.document === null ||
+          publication.subjectIdentifier !== subjectIdentifier ||
+          publication.document.status !== row.accountStatus
+        )
+          return notCurrent;
+        record = createDocumentFactsCacheRecord(publication);
+      } catch {
         return notCurrent;
-      const result = await options.subjectFactsPublisher.publish(createDocumentFactsCacheRecord(publication.data));
+      }
+      const result = await options.subjectFactsPublisher.publish(record);
       return result.status === "published"
         ? { accountState: "enabled" as const, factsState: "current" as const }
         : notCurrent;

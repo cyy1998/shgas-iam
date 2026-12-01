@@ -18,10 +18,10 @@ import {
   UserDocumentWorkStatus,
   userDocumentOutboxEntries,
   userDocumentRebuildStates,
-  userDocuments,
   users,
 } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { readPublishedUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsRedisInspector } from "@iam/documents/user/worker";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
@@ -432,7 +432,7 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
       await waitFor(
         `Document and Facts for user ${employment.userId}`,
         async () => {
-          const [row] = await pg.db.select().from(userDocuments).where(eq(userDocuments.userId, employment.userId));
+          const row = await readPublishedUserDocument(pg.db, employment.userId);
           const [facts] = await factsInspector.inspectMany([employment.subjectIdentifier]);
           if (
             facts?.status !== "valid" ||

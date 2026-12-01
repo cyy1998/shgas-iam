@@ -84,7 +84,7 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
   expect([...rows]).toEqual([{ first: false, second: true }]);
 });
 
-describe("User Document v4 User scalar tracer", () => {
+describe("User Document User scalar tracer", () => {
   test("builds, persists, and queries the public User Search Document by subject identifier", async () => {
     await harness!.db.insert(users).values({
       id: 1,
@@ -324,11 +324,11 @@ describe("User Document v4 User scalar tracer", () => {
     const { builder, candidatePersistence, query } = createTracer();
     const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
     await candidatePersistence.upsert(candidate!);
-    const { employments: _employments, ...malformedDocument } = candidate!.document!;
     await harness!.db
       .update(userDocuments)
       .set({
-        document: malformedDocument,
+        publicEmployments: [{}],
+        employmentRoles: { global: [[]], clients: {} },
       })
       .where(eq(userDocuments.userId, 1));
 

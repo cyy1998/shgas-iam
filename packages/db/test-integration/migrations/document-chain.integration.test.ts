@@ -56,9 +56,21 @@ async function expectSingleGenerationStorage() {
     "schema_version",
     "source_version",
     "published_at",
-    "document",
     "create_time",
     "update_time",
+    "search_visible",
+    "username",
+    "name",
+    "mobile",
+    "wx_id",
+    "user_type",
+    "status",
+    "custom_attributes",
+    "public_employments",
+    "employment_roles",
+    "responsibility_target_org_attrs",
+    "org_path_codes",
+    "role_keys",
   ]);
 }
 
