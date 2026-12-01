@@ -148,9 +148,15 @@ describe("environment value schemas", () => {
     "https://iam-internal ",
     "https://iam-internal\\",
     "ftp://iam-internal",
+    "https:///iam-internal",
+    "https://@iam-internal",
     "https://user:password@iam-internal",
     "https://iam-internal/path",
+    "https://iam-internal/app/..",
+    "https://iam-internal/app/%2e%2e",
+    "https://iam-internal?",
     "https://iam-internal?mode=login",
+    "https://iam-internal#",
     "https://iam-internal#login",
   ])("rejects invalid IAM Entry origin %j", (value) => {
     expect(httpOriginString().safeParse(value).success).toBe(false);
@@ -161,7 +167,11 @@ describe("environment value schemas", () => {
     "postgres://10.0.0.1/iam",
     "postgresql://[fd00::1]/iam",
     "postgresql://postgres/iam",
+    "postgresql://db1:5432,db2:5432/iam",
+    "postgres://iam:p%40ss,word@db1,db2:5433/iam?target_session_attrs=primary",
+    "postgresql://db1:5432,[fd00::1]:5433/iam",
     "postgresql:///iam?host=/var/run/postgresql",
+    "postgresql://%2Fvar%2Frun%2Fpostgresql/iam",
   ])("accepts and trims PostgreSQL URL %s", (value) => {
     expect(postgresUrlString().parse(`  ${value}  `)).toBe(value);
   });
@@ -170,6 +180,9 @@ describe("environment value schemas", () => {
     "mysql://db/iam",
     "database",
     "postgresql://db:invalid/iam",
+    "postgresql://db1:invalid,db2:5432/iam",
+    "postgresql://db1:5432,db2:invalid/iam",
+    "postgresql://db1:5432,db2:65536/iam",
     "postgresql://db/iam\u001f",
     "postgresql://db/iam name",
     "postgresql://db\\iam",
@@ -181,7 +194,7 @@ describe("environment value schemas", () => {
     const schema = rootRelativePathString("/portal/login");
     expect(schema.parse(undefined)).toBe("/portal/login");
     expect(schema.parse("  \t  ")).toBe("/portal/login");
-    expect(schema.parse("  /portal/login/?next=/app#form  ")).toBe("/portal/login/?next=/app#form");
+    expect(schema.parse("/portal/login/?next=/app#form")).toBe("/portal/login/?next=/app#form");
   });
 
   test("strips trailing path separators when configured and preserves the root path", () => {
@@ -201,6 +214,8 @@ describe("environment value schemas", () => {
     "/portal/%0alogin",
     "/portal/..//other.example",
     "/portal/my login",
+    " /portal/login",
+    "/portal/login\t",
   ])("rejects unsafe root-relative navigation %j", (value) => {
     expect(rootRelativePathString("/portal/login").safeParse(value).success).toBe(false);
   });
@@ -233,10 +248,17 @@ describe("environment value schemas", () => {
   });
 
   test("uses the configured default for missing and blank strings", () => {
-    const schema = nonEmptyStringWithDefault("fallback");
+    const schema = nonEmptyStringWithDefault("  fallback  ");
     expect(schema.parse(undefined)).toBe("fallback");
     expect(schema.parse("  \t  ")).toBe("fallback");
     expect(schema.parse("  configured-value  ")).toBe("configured-value");
+  });
+
+  test("rejects a blank nonempty-string default when it is used", () => {
+    const schema = nonEmptyStringWithDefault(" \t ");
+    expect(schema.safeParse(undefined).success).toBe(false);
+    expect(schema.safeParse(" ").success).toBe(false);
+    expect(schema.parse("configured-value")).toBe("configured-value");
   });
 
   test("trims hostnames and treats missing and blank hostnames as unset", () => {
@@ -255,12 +277,18 @@ describe("environment value schemas", () => {
   });
 
   test("defaults an unset namespace and trims and validates configured namespaces", () => {
-    const schema = namespaceString("iam:session");
+    const schema = namespaceString("  iam:session  ");
     expect(schema.parse(undefined)).toBe("iam:session");
     expect(schema.parse("  iam:session-v2_blue  ")).toBe("iam:session-v2_blue");
     for (const value of ["  ", "iam/session", "iam:session blue"]) {
       expect(schema.safeParse(value).success).toBe(false);
     }
+  });
+
+  test("rejects an invalid namespace default when it is used", () => {
+    const schema = namespaceString("bad/value");
+    expect(schema.safeParse(undefined).success).toBe(false);
+    expect(schema.parse("iam:session")).toBe("iam:session");
   });
 
   test("redacts submitted values from environment errors and stderr output", () => {

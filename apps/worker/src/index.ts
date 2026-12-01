@@ -1,3 +1,4 @@
+import { EnvConfigurationError } from "@iam/runtime/env-schema";
 import { parseDocumentRepairInvocation, parseWorkerEnv } from "@worker/env";
 
 async function main() {
@@ -27,9 +28,11 @@ if (process.argv[2] === "--internal-document-repair") {
     const input = parseDocumentRepairInvocation(process.env);
     const { executeDocumentRepairInvocation } = await import("@worker/maintenance/document-repair");
     await executeDocumentRepairInvocation(input);
-  } catch {
+  } catch (error) {
     process.exitCode = 1;
-    process.stderr.write("Invalid private Worker repair invocation.\n");
+    process.stderr.write(
+      error instanceof EnvConfigurationError ? `${error.message}\n` : "Invalid private Worker repair invocation.\n",
+    );
   }
 } else {
   void main();

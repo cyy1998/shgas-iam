@@ -1,11 +1,6 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
-
-type ParseWorkerEnv = typeof import("../env").parseWorkerEnv;
-type ParseDocumentRepairInvocation = typeof import("../env").parseDocumentRepairInvocation;
-
-let parseWorkerEnv: ParseWorkerEnv;
-let parseDocumentRepairInvocation: ParseDocumentRepairInvocation;
+import { parseDocumentRepairInvocation, parseWorkerEnv } from "../env";
 
 function validEnv(): NodeJS.ProcessEnv {
   return {
@@ -15,9 +10,23 @@ function validEnv(): NodeJS.ProcessEnv {
 }
 
 describe("worker environment", () => {
-  beforeAll(async () => {
-    Object.assign(process.env, validEnv());
-    ({ parseWorkerEnv, parseDocumentRepairInvocation } = await import("../env"));
+  let originalDatabaseUrl: string | undefined;
+
+  beforeEach(() => {
+    originalDatabaseUrl = process.env.DATABASE_URL;
+  });
+
+  afterEach(() => {
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
+  });
+
+  test.each(["IAM_WORKER_HEALTH_PATH", "IAM_WORKER_BULL_BOARD_PATH"])("requires %s to be a pathname", (key) => {
+    for (const suffix of ["?", "?private-query", "#", "#private-fragment"]) {
+      expect(() => parseWorkerEnv({ ...validEnv(), [key]: `/status${suffix}` })).toThrow(
+        new Error(`Invalid Worker configuration: ${key} must not include a query or a fragment`),
+      );
+    }
   });
 
   test.each(["isolated-but-unconsumed", ""])(

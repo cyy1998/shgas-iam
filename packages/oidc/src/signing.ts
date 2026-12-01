@@ -24,30 +24,45 @@ export interface OidcHintVerificationPort {
   verifyLogoutHint: (token: string, issuer: string) => Promise<{ clientId: string; subjectIdentifier: string }>;
 }
 
+export class OidcSigningKeyConfigurationError extends Error {
+  constructor(
+    readonly slot: "current" | "previous",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** Existing server-owned current/previous JSON configuration; only current ever signs. */
 export function createOidcSigningKeys(options: {
   currentJwkJson: string;
   previousJwkJson?: string;
 }): OidcSigningPort & OidcHintVerificationPort {
-  function load(json: string) {
-    const jwk = rsaPrivateJwk.parse(JSON.parse(json));
-    const key = createPrivateKey({ key: jwk, format: "jwk" });
-    const publicKey = createPublicKey(key).export({ format: "jwk" });
-    return {
-      key,
-      public: {
-        kty: "RSA" as const,
-        kid: jwk.kid,
-        alg: "RS256" as const,
-        use: "sig" as const,
-        n: publicKey.n!,
-        e: publicKey.e!,
-      },
-    };
+  function load(slot: "current" | "previous", json: string) {
+    try {
+      const jwk = rsaPrivateJwk.parse(JSON.parse(json));
+      const key = createPrivateKey({ key: jwk, format: "jwk" });
+      const publicKey = createPublicKey(key).export({ format: "jwk" });
+      return {
+        key,
+        public: {
+          kty: "RSA" as const,
+          kid: jwk.kid,
+          alg: "RS256" as const,
+          use: "sig" as const,
+          n: publicKey.n!,
+          e: publicKey.e!,
+        },
+      };
+    } catch {
+      throw new OidcSigningKeyConfigurationError(slot, "must be a valid RSA private signing JWK");
+    }
   }
-  const current = load(options.currentJwkJson);
-  const previous = options.previousJwkJson ? load(options.previousJwkJson) : undefined;
-  if (previous?.public.kid === current.public.kid) throw new Error("OIDC signing keys must have unique kid values");
+  const current = load("current", options.currentJwkJson);
+  const previous = options.previousJwkJson ? load("previous", options.previousJwkJson) : undefined;
+  if (previous?.public.kid === current.public.kid) {
+    throw new OidcSigningKeyConfigurationError("previous", "must have a different kid from the current signing key");
+  }
   return {
     async verifyLogoutHint(token, issuer) {
       if (token.length > 32768 || !/^[\w-]+\.[\w-]+\.[\w-]+$/u.test(token)) throw new Error("Invalid ID Token hint");

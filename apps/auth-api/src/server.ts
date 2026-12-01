@@ -20,7 +20,7 @@ export async function startAuthApi(options: CreateAuthApiCompositionOptions & { 
     receivedSignal = resolve;
     for (const signal of signals) process.on(signal, receivedSignal);
   });
-  logger.info({ event: "auth.api.started", port: server.port }, `server: http://localhost:${server.port}`);
+  logger.info({ event: "auth.api.started", port: server.port }, `server: ${server.url.href}`);
   await stopping;
   logger.info({ event: "auth.api.stopping" }, "Auth API stopping");
 

@@ -1,6 +1,4 @@
 import { DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
-import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/organization";
-import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/user";
 import {
   booleanString,
   intString,
@@ -15,10 +13,11 @@ import {
   rootRelativePathString,
 } from "@iam/runtime/env-schema";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
+import { knownWorkerModuleKeys } from "@worker/modules/definitions";
 import { z } from "zod";
 
-const knownModuleKeys = new Set<string>([USER_DOCUMENT_WORKER_MODULE_KEY, ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY]);
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
+const routePathRule = "must not include a query or a fragment";
 const dashboardAuthRule = "must be true when dashboard is enabled in production";
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
 const repairDeadlineRule = "must not exceed the repair interval (REPAIR_INTERVAL_MS)";
@@ -47,13 +46,20 @@ function moduleSelection(defaultValue: string) {
             .filter(Boolean),
         ),
       ];
-      if (keys.length === 0 || keys.some((key) => !knownModuleKeys.has(key))) {
+      if (keys.length === 0 || keys.some((key) => !knownWorkerModuleKeys.has(key))) {
         ctx.addIssue({ code: "custom", message: moduleSelectionRule });
         return z.NEVER;
       }
 
       return { mode: "list", keys } satisfies WorkerModuleSelection;
     });
+}
+
+function routePathString(defaultValue: string) {
+  return rootRelativePathString(defaultValue, { stripTrailingSlash: true, trim: true }).refine(
+    (value) => !/[?#]/u.test(value),
+    routePathRule,
+  );
 }
 
 const RawWorkerEnvSchema = z
@@ -67,9 +73,9 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_HTTP_ENABLED: booleanString(true),
     IAM_WORKER_HTTP_HOSTNAME: optionalHostnameString(),
     IAM_WORKER_HTTP_PORT: portString(30003),
-    IAM_WORKER_HEALTH_PATH: rootRelativePathString("/healthz", { stripTrailingSlash: true }),
+    IAM_WORKER_HEALTH_PATH: routePathString("/healthz"),
     IAM_WORKER_BULL_BOARD_ENABLED: booleanString(false),
-    IAM_WORKER_BULL_BOARD_PATH: rootRelativePathString("/admin/queues", { stripTrailingSlash: true }),
+    IAM_WORKER_BULL_BOARD_PATH: routePathString("/admin/queues"),
     IAM_WORKER_BULL_BOARD_QUEUES: moduleSelection("all"),
     IAM_WORKER_BULL_BOARD_AUTH_ENABLED: booleanString(true),
     IAM_WORKER_BULL_BOARD_USERNAME: optionalNonEmptyString(),
@@ -235,7 +241,13 @@ function exposeDatabaseUrlForDbPackage(databaseUrl: string) {
 export function parseWorkerEnv(source: NodeJS.ProcessEnv): WorkerEnv {
   const raw = parseEnvSchema(RawWorkerEnvSchema, source, {
     label: "Worker",
-    ruleDescriptions: [moduleSelectionRule, dashboardAuthRule, dashboardCredentialsRule, repairDeadlineRule],
+    ruleDescriptions: [
+      moduleSelectionRule,
+      routePathRule,
+      dashboardAuthRule,
+      dashboardCredentialsRule,
+      repairDeadlineRule,
+    ],
   });
   const env = toWorkerEnv(raw);
   exposeDatabaseUrlForDbPackage(env.databaseUrl);

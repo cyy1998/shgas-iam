@@ -65,7 +65,7 @@ test.each([
         capture = captureProcessOutput(child, 32 * 1024);
         return child;
       },
-      childReadinessEvidence: '"event":"auth.api.started"',
+      childReadinessEvidence: ({ hostname, port }) => `server: http://${hostname}:${port}/`,
       async probe(context, signal) {
         const origin = `http://${context.hostname}:${context.port}`;
         const ready = await fetch(`${origin}/ready`, { signal, headers: { Connection: "close" } });
@@ -94,6 +94,7 @@ test.each([
     });
     const logs = capture?.() ?? "";
     expect(logs).toContain('"sourceApp":"auth-api"');
+    expect(logs).toContain('"event":"auth.api.started"');
     expect(logs).toContain('"event":"auth.api.stopped"');
   },
   PROCESS_SMOKE_TEST_TIMEOUT_MS,

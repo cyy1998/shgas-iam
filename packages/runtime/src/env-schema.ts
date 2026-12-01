@@ -46,18 +46,11 @@ export function optionalHttpUrlString() {
 export function httpOriginString() {
   return z
     .string()
-    .regex(/^[^\\\s]+$/u)
-    .refine((value) => {
-      const url = URL.parse(value);
-      return (
-        (url?.protocol === "http:" || url?.protocol === "https:") &&
-        url.pathname === "/" &&
-        !url.search &&
-        !url.hash &&
-        !url.username &&
-        !url.password
-      );
-    }, envRules.origin)
+    .refine(
+      (value) =>
+        !hasInvalidUrlCharacter(value) && /^https?:\/\/[^/?#@]+\/?$/iu.test(value) && !!URL.parse(value)?.hostname,
+      envRules.origin,
+    )
     .transform((value) => new URL(value).origin);
 }
 
@@ -66,14 +59,35 @@ export function postgresUrlString() {
     .string()
     .trim()
     .refine((value) => {
-      if (hasInvalidUrlCharacter(value)) return false;
-      const protocol = URL.parse(value)?.protocol;
-      return protocol === "postgres:" || protocol === "postgresql:";
+      if (hasInvalidUrlCharacter(value) || !/^postgres(?:ql)?:/iu.test(value)) return false;
+
+      const [, prefix, authority] = /^(postgres(?:ql)?:\/\/)([^/?#]*)/iu.exec(value) ?? [];
+      if (!prefix || !authority) return URL.canParse(value);
+
+      const hostStart = authority.lastIndexOf("@") + 1;
+      const hosts = authority.slice(hostStart);
+      if (!hosts.includes(",")) return URL.canParse(value);
+
+      // PostgreSQL allows separate ports for each host in a single URI authority.
+      const credentials = authority.slice(0, hostStart);
+      const suffix = value.slice(prefix.length + authority.length);
+      return hosts.split(",").every((host) => URL.canParse(`${prefix}${credentials}${host || "localhost"}${suffix}`));
     }, envRules.postgresUrl);
 }
 
-export function rootRelativePathString(defaultValue: string, options?: { stripTrailingSlash?: boolean }) {
-  return nonEmptyStringWithDefault(defaultValue)
+export function rootRelativePathString(
+  defaultValue: string,
+  options?: { stripTrailingSlash?: boolean; trim?: boolean },
+) {
+  return z
+    .string()
+    .optional()
+    .transform((value) => {
+      if (value === undefined) return defaultValue;
+      const trimmed = value.trim();
+      if (!trimmed) return defaultValue;
+      return options?.trim ? trimmed : value;
+    })
     .refine(isRootRelativeNavigation, envRules.rootRelativePath)
     .transform((value) => (options?.stripTrailingSlash ? value.replace(/^(\/[^?#]*?)\/+(?=[?#]|$)/u, "$1") : value));
 }
@@ -137,7 +151,9 @@ export function nonEmptyString() {
 }
 
 export function nonEmptyStringWithDefault(defaultValue: string) {
-  return optionalNonEmptyString().transform((value) => value ?? defaultValue);
+  return optionalNonEmptyString()
+    .transform((value) => value ?? defaultValue)
+    .pipe(nonEmptyString());
 }
 
 function configuredHostnameString() {
@@ -157,8 +173,10 @@ export function namespaceString(defaultValue: string) {
     .string()
     .trim()
     .regex(/^[\w:-]+$/u, envRules.namespace)
-    .default(defaultValue);
+    .prefault(defaultValue);
 }
+
+export class EnvConfigurationError extends Error {}
 
 type EnvParseOptions = {
   label: string;
@@ -199,5 +217,5 @@ export function parseEnvSchema<T extends z.ZodObject>(
     options.writeError(`${message}\n`);
     throw new Error(summary);
   }
-  throw new Error(message);
+  throw new EnvConfigurationError(message);
 }

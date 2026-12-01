@@ -11,7 +11,7 @@ export { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } fro
 export type { OidcLogout, OidcLogoutEffect, OidcLogoutOptions } from "./logout";
 export { createOidcLogout, OidcLogoutFailure } from "./logout";
 export type { OidcHintVerificationPort, OidcSigningPort } from "./signing";
-export { createOidcSigningKeys } from "./signing";
+export { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "./signing";
 export type { OidcStateRedis } from "./state";
 export type { OidcTokenInput, OidcTokenOptions, OidcTokens } from "./tokens";
 export { createOidcTokens } from "./tokens";

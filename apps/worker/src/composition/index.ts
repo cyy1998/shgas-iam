@@ -5,11 +5,12 @@ import {
 } from "@iam/db/subject-access-transition";
 import { createSubjectFactsRedisPublisher } from "@iam/documents/user";
 import { createSubjectAccessAuthorityRepository } from "@iam/documents/user/worker";
-import { createOrganizationDocumentWorkerModule } from "@iam/jobs/documents/organization";
-import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
+import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/organization";
+import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@iam/jobs/documents/user";
 import { createSubjectAccessRepair, createSubjectAccessTransitionRecovery } from "@iam/subject-access/recovery";
 import type { WorkerEnv } from "@worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@worker/http/server";
+import { createWorkerModules } from "@worker/modules/definitions";
 import {
   closeWorkerModules,
   resolveModuleKeys,
@@ -70,23 +71,10 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
   const { db, close } = options.database;
   const runtime = createWorkerRuntime({ env: options.env, logger: options.logger, clock: options.clock });
   const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);
-  const userDocumentModule = createUserDocumentWorkerModule({
-    db,
-    redis: runtime.config.redis,
-    subjectFactsRedis: runtime.redis,
-    subjectAccessRepair: subjectAccess.repair,
-    logger: runtime.logger,
-    clock: runtime.clock,
-    config: { ...runtime.config.userDocument, backfillBatchSize: options.env.userDocument.repair.limit },
-  });
-  const organizationDocumentModule = createOrganizationDocumentWorkerModule({
-    db,
-    redis: runtime.config.redis,
-    logger: runtime.logger,
-    clock: runtime.clock,
-    config: runtime.config.organizationDocument,
-  });
-  const knownModules = [userDocumentModule, organizationDocumentModule];
+  const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
+  const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
+  const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
+  const knownModules = Object.values(modules);
   const enabledModuleKeys = resolveModuleKeys(options.env.modules.enabled, knownModules);
   const enabledModules = selectModules(options.env.modules.enabled, knownModules);
   const dashboardQueues = selectQueueRegistrations(options.env.dashboard.queues, knownModules);

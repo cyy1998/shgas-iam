@@ -43,13 +43,20 @@ test.each([
   ["IAM_GATEWAY_MAX_REQUEST_BYTES", "4096.0"],
   ["IAM_GATEWAY_MAX_REQUEST_BYTES", "16777217"],
   ["IAM_GATEWAY_OPERATION_TIMEOUT_MS", "500ms"],
-  ["IAM_GATEWAY_OPERATION_TIMEOUT_MS", "240001"],
   ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "0x10"],
   ["IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS", "240001"],
   ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "7e4"],
   ["IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS", "300001"],
 ])("startup rejects invalid numeric setting %s=%s", (key, value) => {
   expect(() => parseGatewayEnv({ ...source, [key]: value })).toThrow(key);
+});
+
+test("the operation budget cannot exceed 240 seconds with an otherwise valid shutdown budget", () => {
+  const budgets = { ...source, IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: "240002" };
+  expect(parseGatewayEnv({ ...budgets, IAM_GATEWAY_OPERATION_TIMEOUT_MS: "240000" }).operationTimeoutMs).toBe(240_000);
+  expect(() => parseGatewayEnv({ ...budgets, IAM_GATEWAY_OPERATION_TIMEOUT_MS: "240001" })).toThrow(
+    /^Invalid Gateway startup configuration: IAM_GATEWAY_OPERATION_TIMEOUT_MS /u,
+  );
 });
 
 test("the APISIX request budget can equal the operation budget, and shutdown requires more time", () => {

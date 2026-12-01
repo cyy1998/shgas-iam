@@ -108,7 +108,14 @@ test.each([
   "IAM_SSO_API_LOGOUT_ENDPOINT",
   "IAM_SSO_API_THIRDPARTY_OA_ENDPOINT",
 ])("SSO API requires safe root-relative navigation for %s", (key) => {
-  for (const value of ["//example.com", "/sso/my login", "/\\example.com", "sso/authorize"]) {
+  for (const value of [
+    "//example.com",
+    "/sso/my login",
+    " /sso/authorize",
+    "/sso/authorize ",
+    "/\\example.com",
+    "sso/authorize",
+  ]) {
     expect(() => parseSsoApiEnv({ ...minimum, [key]: value })).toThrow(key);
   }
 });
@@ -117,13 +124,13 @@ test("SSO API defaults blank endpoints and preserves configured root-relative pa
   const env = parseSsoApiEnv({
     ...minimum,
     IAM_SSO_API_LOGIN_ENDPOINT: "  ",
-    IAM_SSO_API_AUTHORIZATION_ENDPOINT: " /custom/authorize/?mode=sso ",
+    IAM_SSO_API_AUTHORIZATION_ENDPOINT: "/custom/authorize/?mode=sso#form",
     IAM_SSO_API_LOGOUT_ENDPOINT: "",
     IAM_SSO_API_THIRDPARTY_OA_ENDPOINT: "/custom/oa/",
   });
   expect(env.sso).toMatchObject({
     loginEndpoint: "/portal/login",
-    authorizationEndpoint: "/custom/authorize/?mode=sso",
+    authorizationEndpoint: "/custom/authorize/?mode=sso#form",
     logoutEndpoint: "/sso/logout",
     thirdPartyOAEndpoint: "/custom/oa/",
   });
