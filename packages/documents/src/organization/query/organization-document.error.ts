@@ -33,7 +33,7 @@ export class OrganizationDocumentResultTooLargeError extends Error {
 export class OrganizationDocumentUnavailableError extends Error {
   readonly code = ApiErrorCode.OrganizationDocumentUnavailable;
   readonly httpStatus = SERVICE_UNAVAILABLE;
-  constructor(readonly diagnostic?: DirectoryReadFailure) {
+  constructor(readonly diagnostic: DirectoryReadFailure) {
     super("组织搜索暂时不可用");
     this.name = new.target.name;
   }

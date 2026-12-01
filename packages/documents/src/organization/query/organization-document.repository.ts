@@ -16,7 +16,8 @@ const visible = sql`${table.searchVisible} AND ${table.schemaVersion} = ${ORGANI
 
 export function createOrganizationDocumentQueryRepository(db: DbClient): OrganizationDocumentQueryRepositoryPort {
   return {
-    async getCurrentDocumentByCode(code) {
+    async getCurrentDocumentByCode(code, startQuery) {
+      startQuery?.();
       const rows = await db
         .select(organizationDocumentRowSelection)
         .from(table)
@@ -26,7 +27,8 @@ export function createOrganizationDocumentQueryRepository(db: DbClient): Organiz
       if (rows.length > 1) throw new DirectoryIntegrityError("code");
       return rows[0] ?? null;
     },
-    async searchCurrentDocuments(filter, sort, pagination, plan) {
+    async searchCurrentDocuments(filter, sort, pagination, plan, startQuery) {
+      startQuery?.();
       const condition =
         filter === undefined ? visible : sql`${visible} AND ${compileOrganizationDocumentFilter(filter)}`;
       const order =

@@ -3,7 +3,6 @@ import {
   bigint,
   boolean,
   check,
-  customType,
   index,
   integer,
   jsonb,
@@ -14,11 +13,9 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
+import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
-
-const byteOrderedVarchar = customType<{ data: string; config: { length: number }; configRequired: true }>({
-  dataType: (config) => `varchar(${config.length}) COLLATE "C"`,
-});
+import { byteOrderedVarchar } from "../_shared/byte-ordered-columns";
 
 export const userDocuments = snakeCase.table(
   "user_document",
@@ -85,9 +82,19 @@ export const userDocuments = snakeCase.table(
     ),
   ],
 );
-export const selectUserDocumentSchema = createSelectSchema(userDocuments);
-export const insertUserDocumentSchema = createInsertSchema(userDocuments).omit({ createTime: true, updateTime: true });
-export const updateUserDocumentSchema = createUpdateSchema(userDocuments).omit({
+const userDocumentTextRefinements = {
+  username: () => z.string().max(64),
+  name: () => z.string().max(64),
+  mobile: () => z.string().max(20),
+  wxId: () => z.string().max(255),
+  userType: () => z.string().max(20),
+};
+export const selectUserDocumentSchema = createSelectSchema(userDocuments, userDocumentTextRefinements);
+export const insertUserDocumentSchema = createInsertSchema(userDocuments, userDocumentTextRefinements).omit({
+  createTime: true,
+  updateTime: true,
+});
+export const updateUserDocumentSchema = createUpdateSchema(userDocuments, userDocumentTextRefinements).omit({
   userId: true,
   createTime: true,
   updateTime: true,

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
+import { selectOrganizationDocumentSchema } from "../organization-document";
 import { userDocumentRebuildStates } from "../user-document-rebuild-state";
-import { userDocuments } from "../user-documents";
+import {
+  insertUserDocumentSchema,
+  selectUserDocumentSchema,
+  updateUserDocumentSchema,
+  userDocuments,
+} from "../user-documents";
 
 function columnsByProperty(table: typeof userDocuments | typeof userDocumentRebuildStates) {
   return Object.fromEntries(getTableConfig(table).columns.map((column: any) => [column.name, column])) as Record<
@@ -55,6 +61,58 @@ describe("canonical User Document storage", () => {
     const indexes = indexesByName(userDocuments);
     expect(indexes.user_document_subject_identifier_idx).toMatchObject({ unique: true, method: "btree" });
     expect(indexes.user_document_public_employments_gin_idx).toMatchObject({ method: "gin" });
+  });
+
+  test("preserves string and length validation on byte-ordered document schemas", () => {
+    const baseUserRow = {
+      userId: 1,
+      subjectIdentifier: "00000000-0000-4000-8000-000000000001",
+      schemaVersion: 2,
+      sourceVersion: "1",
+      publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+      searchVisible: false,
+      username: null,
+      name: null,
+      mobile: null,
+      wxId: null,
+      userType: null,
+      status: null,
+      customAttributes: null,
+      publicEmployments: null,
+      employmentRoles: null,
+      responsibilityTargetOrgAttrs: null,
+      orgPathCodes: null,
+      roleKeys: null,
+    };
+    const now = new Date("2026-12-01T00:00:00.000Z");
+    expect(selectUserDocumentSchema.safeParse({ ...baseUserRow, createTime: now, updateTime: now }).success).toBe(true);
+    expect(insertUserDocumentSchema.safeParse(baseUserRow).success).toBe(true);
+    expect(updateUserDocumentSchema.safeParse({}).success).toBe(true);
+    expect(
+      selectUserDocumentSchema.safeParse({ ...baseUserRow, username: 123, createTime: now, updateTime: now }).success,
+    ).toBe(false);
+    expect(insertUserDocumentSchema.safeParse({ ...baseUserRow, username: "a".repeat(65) }).success).toBe(false);
+    expect(updateUserDocumentSchema.safeParse({ mobile: "1".repeat(21) }).success).toBe(false);
+
+    const baseOrgRow = {
+      organizationId: 1,
+      schemaVersion: 2,
+      sourceVersion: "1",
+      searchVisible: false,
+      rebuiltAt: now,
+      code: null,
+      name: null,
+      type: null,
+      level: null,
+      status: null,
+      isVirtual: null,
+      isEntity: null,
+      path: null,
+      customAttributes: null,
+      pathCodes: null,
+    };
+    expect(selectOrganizationDocumentSchema.safeParse(baseOrgRow).success).toBe(true);
+    expect(selectOrganizationDocumentSchema.safeParse({ ...baseOrgRow, code: 42 }).success).toBe(false);
   });
 });
 

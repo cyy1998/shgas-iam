@@ -312,10 +312,16 @@ test("enforces a single candidate clause budget across nested branches", () => {
   });
   const atBudget = engine.parse({ and: [roles(50), { or: [roles(7), roles(7)] }] });
   const overBudget = engine.parse({ and: [roles(50), { or: [roles(7), roles(8)] }] });
+  const droppedOrWithSibling = engine.parse({
+    and: [{ or: [roles(50), { field: "username", op: "eq", value: "alice" }] }, roles(20)],
+  });
 
   expect(dialect.sqlToQuery(engine.compile(atBudget, context)).sql.match(/role_candidate/g)).toHaveLength(64);
   expect(dialect.sqlToQuery(engine.compile(overBudget, context))).toEqual(
     dialect.sqlToQuery(engine.compile(overBudget, { ...context, includeCandidates: false })),
+  );
+  expect(dialect.sqlToQuery(engine.compile(droppedOrWithSibling, context)).sql.match(/role_candidate/g)).toHaveLength(
+    20,
   );
 });
 

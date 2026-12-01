@@ -10,10 +10,12 @@ import {
 export const organizationDocumentRowSelection = {
   ...getColumns(organizationDocuments),
   attributesPresent: sql<boolean>`${organizationDocuments.customAttributes} IS NOT NULL`,
+  pathJsonNullAbsent: sql<boolean>`${organizationDocuments.path} IS DISTINCT FROM 'null'::jsonb`,
 };
 
 export type OrganizationDocumentRow = typeof organizationDocuments.$inferSelect & {
   readonly attributesPresent: boolean;
+  readonly pathJsonNullAbsent: boolean;
 };
 
 export function organizationDocumentColumns(document: OrganizationDocument | null) {
@@ -38,6 +40,7 @@ export function organizationDocumentRowColumns({
   sourceVersion: _sourceVersion,
   rebuiltAt: _rebuiltAt,
   attributesPresent: _attributesPresent,
+  pathJsonNullAbsent: _pathJsonNullAbsent,
   ...columns
 }: OrganizationDocumentRow) {
   return columns;
@@ -50,6 +53,7 @@ const publicationMetadataSchema = z.object({
   rebuiltAt: z.date(),
   searchVisible: z.boolean(),
   attributesPresent: z.boolean(),
+  pathJsonNullAbsent: z.literal(true),
 });
 
 export function parseOrganizationDocumentRow(row: OrganizationDocumentRow): OrganizationDocument | null {

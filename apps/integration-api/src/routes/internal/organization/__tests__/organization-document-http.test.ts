@@ -33,6 +33,7 @@ const publishedRow = {
   searchVisible: true,
   pathCodes: ["ROOT"],
   attributesPresent: false,
+  pathJsonNullAbsent: true,
   customAttributes: null,
 };
 
@@ -215,24 +216,32 @@ test("maps the five-second handler deadline to a sanitized unavailable response"
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
   const timeouts: number[] = [];
+  const queryStarted = Promise.withResolvers<void>();
+  const queryResult = Promise.withResolvers<readonly Record<string, unknown>[]>();
+  let deadline: (() => void) | undefined;
   globalThis.setTimeout = ((callback: () => void, timeoutMs: number) => {
     timeouts.push(timeoutMs);
-    callback();
+    deadline = callback;
     return 1;
   }) as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   try {
-    const response = await request(
-      createProductionApp(async () => {
-        await new Promise<void>((resolve) => queueMicrotask(resolve));
-        throw new Error("query failure after deadline");
+    const pending = request(
+      createProductionApp(() => {
+        queryStarted.resolve();
+        return queryResult.promise;
       }),
       { filter: { field: "code", op: "eq", value: "ROOT" } },
     );
+    await queryStarted.promise;
+    expect(deadline).toBeDefined();
+    deadline?.();
+    const response = await pending;
     const body = await response.json();
     expect(response.status).toBe(503);
     expect(body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", message: "组织搜索暂时不可用" });
     expect(timeouts).toEqual([5_000]);
+    queryResult.reject(new Error("query failure after deadline"));
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;

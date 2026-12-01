@@ -15,9 +15,7 @@ export function describeDirectoryReadError(error: Error) {
     return undefined;
   }
 
-  const { diagnostic } = error;
-  if (diagnostic === undefined) return {};
-  const { failureStage, sqlState, errorClass, documentId, failurePath } = diagnostic;
+  const { failureStage, sqlState, errorClass, documentId, failurePath } = error.diagnostic;
   return { failureStage, sqlState, errorClass, documentId, failurePath };
 }
 

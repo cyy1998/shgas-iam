@@ -283,4 +283,52 @@ describe("errorHandler", () => {
       message: "服务器内部错误，请联系管理员并提供 requestId",
     });
   });
+
+  test("logs whitelisted diagnostics without raw err and redacts path using method", async () => {
+    const app = new Hono();
+    const appLogger = createMockLogger();
+    class SanitizedUnavailableError extends Error {
+      readonly code = ApiErrorCode.UserSearchUnavailable;
+      readonly httpStatus = 503;
+      constructor() {
+        super("sensitive raw error detail");
+        this.name = "SanitizedUnavailableError";
+      }
+    }
+    app.get("/internal/users/alice", () => {
+      throw new SanitizedUnavailableError();
+    });
+    app.onError(
+      createErrorHandler(
+        appLogger.logger,
+        (path, method) =>
+          method === "GET" && path.startsWith("/internal/users/") ? "/internal/users/:username" : undefined,
+        (error) =>
+          error instanceof SanitizedUnavailableError
+            ? { failureStage: "integrity", errorClass: "DirectoryIntegrityError", documentId: 7 }
+            : undefined,
+      ),
+    );
+
+    const res = await app.request("http://localhost/internal/users/alice");
+    const body = await res.json();
+
+    expect(res.status).toBe(503);
+    expect(body).toEqual({
+      code: ApiErrorCode.UserSearchUnavailable,
+      data: null,
+      message: "sensitive raw error detail",
+    });
+    expect(appLogger.error).toHaveBeenCalledTimes(1);
+    const [fields] = appLogger.error.mock.calls[0] ?? [];
+    expect(fields).toMatchObject({
+      event: SystemLogEvent.ApiErrorHandled,
+      path: "/internal/users/:username",
+      route: "/internal/users/:username",
+      statusCode: 503,
+      errorMessage: "Request failed",
+      diagnostic: { failureStage: "integrity", errorClass: "DirectoryIntegrityError", documentId: 7 },
+    });
+    expect(fields).not.toHaveProperty("err");
+  });
 });

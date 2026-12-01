@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { parseOrganizationDocumentRow } from "../../columns";
 import { createOrganizationDocumentQueryService } from "../organization-document.service";
 
 test("directory detail and search expose the same published paused organization and strip storage fields", async () => {
@@ -23,6 +24,7 @@ test("directory detail and search expose the same published paused organization 
     pathCodes: ["ROOT"],
     customAttributes: null,
     attributesPresent: false,
+    pathJsonNullAbsent: true,
   };
   const query = createOrganizationDocumentQueryService({
     repository: {
@@ -44,4 +46,22 @@ test("directory detail and search expose the same published paused organization 
   expect(result).not.toHaveProperty("id");
   expect(result.path[0]).not.toHaveProperty("id");
   expect(result.status).toBe(OrganizationStatus.Pause);
+  expect(() =>
+    parseOrganizationDocumentRow({
+      ...row,
+      searchVisible: false,
+      code: null,
+      name: null,
+      type: null,
+      level: null,
+      status: null,
+      isVirtual: null,
+      isEntity: null,
+      path: null,
+      pathCodes: null,
+      customAttributes: null,
+      attributesPresent: false,
+      pathJsonNullAbsent: false,
+    }),
+  ).toThrow();
 });

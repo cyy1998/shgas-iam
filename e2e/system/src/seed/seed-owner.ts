@@ -274,7 +274,7 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
       }
       await Bun.sleep(250);
     }
-    throw new Error("E2E production Worker did not publish all v1 User Documents before the deadline");
+    throw new Error("E2E production Worker did not publish all v2 User Documents before the deadline");
   }
 
   async function readSeedDocumentStates(subjectIdentifiers: string[]) {

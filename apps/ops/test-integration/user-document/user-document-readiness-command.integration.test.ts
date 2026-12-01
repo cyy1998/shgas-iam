@@ -37,7 +37,7 @@ describe("User Document PostgreSQL readiness production command", () => {
       });
 
       expect(result.output).toContain("User Document PostgreSQL gate completed");
-      expect(result.output).toContain('"version":1');
+      expect(result.output).toContain('"version":2');
       expect(result.output).toContain('"status":"passed"');
       expect(result.output).not.toContain("ECONNREFUSED");
     },

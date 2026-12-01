@@ -17,7 +17,9 @@ export function createUserDocumentSearchRepository(db: DbClient) {
       sort: DocumentSort | undefined,
       pagination: DocumentPage | undefined,
       plan: DocumentSelectionPlan<UserDocument>,
+      startQuery?: () => void,
     ) {
+      startQuery?.();
       const selection = selectUserDocumentFields(plan, authenticatedClientCode);
       const where =
         filter === undefined

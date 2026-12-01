@@ -102,8 +102,11 @@ function toClientAuthorization(facts: SubjectFactsSnapshot, clientCode: string):
   const clientKey = `c:${clientCode}`;
   const employments = facts.employments.map((employment): ClientAuthorizationEmployment => {
     const roles = new Set(employment.globalRoles);
-    if (Object.hasOwn(employment.clientRoles, clientKey)) {
-      for (const role of employment.clientRoles[clientKey]!) roles.add(role);
+    const clientRoles = Object.hasOwn(employment.clientRoles, clientKey)
+      ? employment.clientRoles[clientKey]
+      : undefined;
+    if (clientRoles) {
+      for (const role of clientRoles) roles.add(role);
     }
     for (const code of roles) topLevelRoles.add(code);
 

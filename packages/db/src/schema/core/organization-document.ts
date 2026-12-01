@@ -1,19 +1,9 @@
 import type { Json } from "drizzle-orm";
 import { sql } from "drizzle-orm";
-import {
-  bigint,
-  boolean,
-  check,
-  customType,
-  index,
-  integer,
-  jsonb,
-  snakeCase,
-  text,
-  timestamp,
-  uuid,
-} from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { createSelectSchema } from "drizzle-orm/zod";
+import { z } from "zod";
+import { byteOrderedText } from "../_shared/byte-ordered-columns";
 
 export type OrganizationDocumentWorkStatus = "pending" | "processing" | "processed" | "failed";
 export type OrganizationDocumentSourceScope = "self" | "subtree";
@@ -94,10 +84,6 @@ export const organizationDocumentRebuildStates = snakeCase.table(
   ],
 );
 
-const byteOrderedText = customType<{ data: string }>({
-  dataType: () => 'text COLLATE "C"',
-});
-
 export const organizationDocuments = snakeCase.table(
   "organization_document",
   {
@@ -150,4 +136,8 @@ export const organizationDocuments = snakeCase.table(
 
 export const selectOrganizationDocumentOutboxEntrySchema = createSelectSchema(organizationDocumentOutboxEntries);
 export const selectOrganizationDocumentRebuildStateSchema = createSelectSchema(organizationDocumentRebuildStates);
-export const selectOrganizationDocumentSchema = createSelectSchema(organizationDocuments);
+export const selectOrganizationDocumentSchema = createSelectSchema(organizationDocuments, {
+  code: () => z.string(),
+  name: () => z.string(),
+  type: () => z.string(),
+});

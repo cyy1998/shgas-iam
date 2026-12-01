@@ -19,10 +19,10 @@ export function createDatabaseResource(databaseUrl: string, applicationName: str
     async withConnection<T>(startQuery: (() => void) | undefined, read: (db: DbClient) => Promise<T>): Promise<T> {
       const connection = await client.reserve();
       try {
-        // postgres.js reserves a tagged SQL function without the pool options Drizzle reads.
-        const db = drizzle({ client: Object.assign(connection, { options: client.options }), relations });
         // Wait for a ready connection before handing the request to the driver.
         startQuery?.();
+        // postgres.js reserves a tagged SQL function without the pool options Drizzle reads.
+        const db = drizzle({ client: Object.assign(connection, { options: client.options }), relations });
         return await read(db);
       } finally {
         connection.release();

@@ -109,11 +109,15 @@ function compileCandidateFilter(filter: FilterExpression, paths: NonNullable<Fil
       return clauses.length > 0 ? joinBooleanExpressions(clauses, sql` AND `) : undefined;
     }
     if ("or" in node) {
+      const saved = remaining;
       const clauses: SQL[] = [];
       for (const child of node.or) {
         const clause = collect(child, prefix);
         // Every disjunct must be covered, since any one may match.
-        if (clause === undefined) return undefined;
+        if (clause === undefined) {
+          if (remaining >= 0) remaining = saved;
+          return undefined;
+        }
         clauses.push(clause);
       }
       return joinBooleanExpressions(clauses, sql` OR `);

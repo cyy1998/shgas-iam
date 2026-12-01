@@ -182,6 +182,20 @@ describe("request log helpers", () => {
         err: error,
       }),
     ).toMatchObject({ err: error });
+
+    const sanitized503 = buildApiErrorLogFields({
+      event: SystemLogEvent.ApiErrorHandled,
+      surface: "rest",
+      statusCode: 503,
+      errorName: "UserDocumentSearchUnavailableError",
+      errorMessage: "Request failed",
+      err: error,
+      diagnostic: { failureStage: "query", errorClass: "Error", sqlState: "57014" },
+    });
+    expect(sanitized503).toMatchObject({
+      diagnostic: { failureStage: "query", errorClass: "Error", sqlState: "57014" },
+    });
+    expect(sanitized503).not.toHaveProperty("err");
   });
 
   test("summarizes validation issues without values", () => {
