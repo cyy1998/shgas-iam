@@ -3,7 +3,7 @@ import {
   EmploymentStatus,
   UserDocumentSchema,
 } from "@iam/contracts";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { expectRpcMutationResult, isSuccessfulRpcResponse, readCreatedResourceId } from "./admin-client-journey.ts";
 import { createHeadResponsibility, oidcUserInfoHasResponsibility } from "./responsibility-journey.ts";
@@ -149,7 +149,7 @@ async function editPeriod(page: Page, id: number, startTime: string | null, endT
     await end.click();
     await chooseCalendarDay(page, endTime);
   } else {
-    await page.getByText("清空开始日", { exact: true }).click();
+    await clickCalendarOption(page.locator(".ant-picker-dropdown:visible").getByText("清空开始日", { exact: true }));
   }
   await expect(start).toHaveValue(startTime ?? "");
   await expect(end).toHaveValue(endTime);
@@ -160,7 +160,13 @@ async function editPeriod(page: Page, id: number, startTime: string | null, endT
 }
 
 async function chooseCalendarDay(page: Page, date: string) {
-  await page.locator(`.ant-picker-dropdown:visible .ant-picker-cell-in-view[title="${date}"]`).click();
+  await clickCalendarOption(page.locator(`.ant-picker-dropdown:visible .ant-picker-cell-in-view[title="${date}"]`));
+}
+
+async function clickCalendarOption(option: Locator) {
+  // Page scrolling can realign the popup during the click. Scroll before the pointer action.
+  await option.scrollIntoViewIfNeeded();
+  await option.click();
 }
 
 async function endEmployment(page: Page, id: number) {
