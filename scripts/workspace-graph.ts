@@ -1,5 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join, posix, sep } from "node:path";
 
 const workspaceKinds = ["backend", "frontend", "cli", "test-support", "e2e"] as const;
 type WorkspaceKind = (typeof workspaceKinds)[number];
@@ -20,6 +20,7 @@ export type WorkspaceNode = Readonly<{
   manifestText: string;
   iamWorkspace: WorkspaceMetadata | undefined;
   buildDependencies: readonly string[];
+  dependencies: readonly string[];
   productionDependencies: readonly string[];
 }>;
 
@@ -68,7 +69,9 @@ export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
   const manifests = globSync(
     patterns.map((pattern: string) => `${pattern.replace(/^(?:\.\/)+|\/+$/gu, "")}/package.json`),
     { cwd: repoRoot, exclude: ["**/node_modules", "**/.git"] },
-  ).sort();
+  )
+    .map((manifestPath) => manifestPath.split(sep).join("/"))
+    .sort();
 
   const byName = new Map<string, WorkspaceNode>();
   const byManifestPath = new Map<string, WorkspaceNode>();
@@ -95,6 +98,7 @@ export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
       manifestText,
       iamWorkspace,
       buildDependencies: collectDependencyNames(parsed, buildDependencySections, true),
+      dependencies: collectDependencyNames(parsed, ["dependencies"]),
       productionDependencies: collectDependencyNames(parsed, productionDependencySections),
     };
     if (node.name) byName.set(node.name, node);
