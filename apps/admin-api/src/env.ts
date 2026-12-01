@@ -1,10 +1,12 @@
 import {
+  intString,
   logFormatSchema,
   logLevelSchema,
   namespaceString,
   nodeEnvSchema,
   optionalHostnameString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
 } from "@iam/runtime/env-schema";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
@@ -24,17 +26,17 @@ function listString(defaultValue: string) {
 
 const RawEnvSchema = z.object({
   IAM_ADMIN_API_DATABASE_URL: postgresUrlString(),
-  IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: z.coerce.number().int().positive().default(10),
+  IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
   IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
-  IAM_ADMIN_API_PORT: z.coerce.number().int().min(1).max(65535).default(30001),
+  IAM_ADMIN_API_PORT: portString(30001),
   NODE_ENV: nodeEnvSchema(),
   IAM_ADMIN_API_REDIS_URL: redisUrlString(),
   IAM_ADMIN_API_LOG_LEVEL: logLevelSchema(),
   IAM_ADMIN_API_LOG_FORMAT: logFormatSchema(),
   IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
   IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-  IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
-  IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+  IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+  IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
 });
 
 type RawEnv = z.infer<typeof RawEnvSchema>;

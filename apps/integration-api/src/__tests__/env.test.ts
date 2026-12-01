@@ -7,6 +7,20 @@ const baseEnv = {
 };
 
 describe("Integration API environment", () => {
+  test("uses numeric defaults when environment overrides are blank", () => {
+    const env = parseIntegrationApiEnv({
+      ...baseEnv,
+      IAM_INTEGRATION_API_PORT: "",
+      IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: "",
+      IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: "",
+    });
+
+    expect(env).toMatchObject({
+      port: 30005,
+      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+    });
+  });
+
   test.each([
     "http://10.0.0.1:8080/send?source=iam",
     "https://[fd00::1]:8443/send",
@@ -89,6 +103,9 @@ describe("Integration API environment", () => {
 
   test.each([
     ["NODE_ENV", "prod"],
+    ["IAM_INTEGRATION_API_PORT", "3e4"],
+    ["IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS", "1.0"],
+    ["IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS", "60s"],
     ["IAM_INTEGRATION_API_LOG_LEVEL", "verbose"],
     ["IAM_INTEGRATION_API_LOG_FORMAT", "text"],
     ["IAM_INTEGRATION_API_HOSTNAME", "bad/hostname"],

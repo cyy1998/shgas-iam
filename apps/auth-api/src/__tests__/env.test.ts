@@ -31,6 +31,50 @@ describe("Auth API environment", () => {
     expect(env.loginCredential.privateKeysByKid["2026-05-primary"]).toBe("private-key");
   });
 
+  test("uses numeric defaults when environment overrides are blank", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_PORT: "",
+      IAM_AUTH_API_PASSWORD_HASH_ROUNDS: "",
+      IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "",
+      IAM_AUTH_API_CAP_CHALLENGE_TTL_MS: "",
+      IAM_AUTH_API_CAP_TOKEN_TTL_SECONDS: "",
+      IAM_AUTH_API_HUMAN_VERIFICATION_WINDOW_SECONDS: "",
+      IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD: "",
+      IAM_AUTH_API_HUMAN_VERIFICATION_LOOKUP_THRESHOLD: "",
+      IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "",
+      IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "",
+      IAM_AUTH_API_USER_SESSION_TTL_SECONDS: "",
+      IAM_AUTH_API_CLIENT_SESSION_TTL_SECONDS: "",
+    });
+
+    expect(env).toMatchObject({
+      port: 30000,
+      passwordHashRounds: 10,
+      sso: { projectionRetryAfterSeconds: 3 },
+      cap: { challengeTtlMs: 600_000, tokenTtlSeconds: 600 },
+      humanVerification: { windowSeconds: 600, loginFailureThreshold: 3, lookupThreshold: 20 },
+      loginCredential: { maxSkewMs: 300_000, nonceTtlSeconds: 360 },
+      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+    });
+  });
+
+  test.each([
+    ["IAM_AUTH_API_PORT", "3e4"],
+    ["IAM_AUTH_API_USER_SESSION_TTL_SECONDS", "1.0"],
+    ["IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD", "3failures"],
+    ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "3"],
+    ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "32"],
+  ])("rejects %s=%s", (key, value) => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
+  });
+
+  test.each([4, 31])("accepts a bcrypt cost of %i", (cost) => {
+    expect(parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_PASSWORD_HASH_ROUNDS: String(cost) }).passwordHashRounds).toBe(
+      cost,
+    );
+  });
+
   test("accepts only positive Custom SSO projection retry hints", () => {
     expect(
       parseAuthApiEnv({
@@ -44,6 +88,33 @@ describe("Auth API environment", () => {
         IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "0",
       }),
     ).toThrow();
+  });
+
+  test("rejects a login credential nonce lifetime shorter than the allowed clock skew", () => {
+    expect(() =>
+      parseAuthApiEnv({
+        ...validEnv(),
+        IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "300",
+        IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "300001",
+      }),
+    ).toThrow(
+      "IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS in milliseconds must be at least IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS",
+    );
+  });
+
+  test("accepts a login credential nonce lifetime equal to the allowed clock skew", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "300",
+      IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "300000",
+    });
+
+    expect(env.loginCredential).toMatchObject({ nonceTtlSeconds: 300, maxSkewMs: 300_000 });
+  });
+
+  test("trims the configured listener hostname and treats blanks as unset", () => {
+    expect(parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_HOSTNAME: " 127.0.0.1 " }).hostname).toBe("127.0.0.1");
+    expect(parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_HOSTNAME: " \t " }).hostname).toBeUndefined();
   });
 
   test("rejects a malformed SMS gateway URL", () => {
@@ -118,6 +189,7 @@ describe("Auth API environment", () => {
     ["NODE_ENV", "Production"],
     ["IAM_AUTH_API_LOG_LEVEL", "verbose"],
     ["IAM_AUTH_API_LOG_FORMAT", "text"],
+    ["IAM_AUTH_API_HOSTNAME", "auth/internal"],
     ["IAM_AUTH_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
     ["IAM_AUTH_API_OIDC_NAMESPACE", "invalid/namespace"],
   ])("rejects an invalid %s", (key, value) => {

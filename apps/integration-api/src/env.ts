@@ -1,4 +1,5 @@
 import {
+  intString,
   logFormatSchema,
   logLevelSchema,
   namespaceString,
@@ -7,6 +8,7 @@ import {
   optionalHttpUrlString,
   optionalNonEmptyString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
 } from "@iam/runtime/env-schema";
 import { redisUrlString } from "@iam/runtime/redis/config";
@@ -17,15 +19,15 @@ const productionSmsRule = "Required for production welcome SMS";
 const RawEnvSchema = z
   .object({
     NODE_ENV: nodeEnvSchema(),
-    IAM_INTEGRATION_API_PORT: z.coerce.number().int().min(1).max(65535).default(30005),
+    IAM_INTEGRATION_API_PORT: portString(30005),
     IAM_INTEGRATION_API_HOSTNAME: optionalHostnameString(),
     IAM_INTEGRATION_API_DATABASE_URL: postgresUrlString(),
     IAM_INTEGRATION_API_REDIS_URL: redisUrlString(),
     IAM_INTEGRATION_API_LOG_LEVEL: logLevelSchema(),
     IAM_INTEGRATION_API_LOG_FORMAT: logFormatSchema(),
     IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-    IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
-    IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+    IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+    IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
     IAM_INTEGRATION_API_SMS_URL: optionalHttpUrlString(),
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: optionalNonEmptyString(),
   })
