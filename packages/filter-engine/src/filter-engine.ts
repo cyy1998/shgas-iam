@@ -1,26 +1,24 @@
 import type { SQL, SQLWrapper } from "drizzle-orm";
-import { sql } from "drizzle-orm";
+import { isSQLWrapper } from "drizzle-orm";
 import { z } from "zod";
+import { compileFilter, type FilterCompileContext } from "./filter-sql";
 import type { SearchFactShape, SearchObjectFact, SearchScalarArrayFact, SearchScalarFact } from "./structure";
 
 export type FilterScalarValue = string | number | boolean;
 
 export const FILTER_OPERATORS = ["eq", "in", "containsAny", "containsAll"] as const;
 
-type FilterOperator = (typeof FILTER_OPERATORS)[number];
+export type FilterCondition = { readonly field: string } & (
+  | { readonly op: "eq"; readonly value: FilterScalarValue }
+  | { readonly op: "in" | "containsAny" | "containsAll"; readonly value: readonly FilterScalarValue[] }
+);
 
-interface ParsedCondition {
-  readonly field: string;
-  readonly op: FilterOperator;
-  readonly value: FilterScalarValue | FilterScalarValue[];
-}
-
-type ParsedFilter =
-  | ParsedCondition
-  | { and: ParsedFilter[] }
-  | { or: ParsedFilter[] }
-  | { not: ParsedFilter }
-  | { exists: { path: string; where: ParsedFilter } };
+export type FilterExpression =
+  | FilterCondition
+  | { readonly and: readonly FilterExpression[] }
+  | { readonly or: readonly FilterExpression[] }
+  | { readonly not: FilterExpression }
+  | { readonly exists: { readonly path: string; readonly where: FilterExpression } };
 
 type SearchPath<Prefix extends string, Field extends string> = Prefix extends "" ? Field : `${Prefix}.${Field}`;
 
@@ -71,6 +69,10 @@ export type FilterForShape<Shape extends SearchFactShape> =
   | { or: FilterForShape<Shape>[] }
   | { not: FilterForShape<Shape> };
 
+declare const parsedFilter: unique symbol;
+
+export type ParsedFilter<Fields extends SearchFactShape> = FilterForShape<Fields> & z.$brand<typeof parsedFilter>;
+
 export const FILTER_MAX_DEPTH = 8;
 export const FILTER_MAX_NODES = 64;
 export const FILTER_MAX_CHILDREN = 16;
@@ -94,7 +96,7 @@ interface CollectionPath {
   readonly scope: SearchScope;
 }
 
-interface SearchScope {
+export interface SearchScope {
   readonly comparableByPath: ReadonlyMap<string, ComparablePath>;
   readonly collectionByPath: ReadonlyMap<string, CollectionPath>;
 }
@@ -105,14 +107,27 @@ export function createFilterEngine<const Fields extends SearchFactShape>(structu
     .unknown()
     .superRefine(validateFilterBudget)
     .pipe(createFilterExpressionSchema(scope)) as z.ZodType<FilterForShape<Fields>>;
-  return {
-    filterSchema,
-    compile(filter: unknown, document: SQLWrapper): SQL {
-      const parsed = filterSchema.safeParse(filter);
-      if (!parsed.success) throw new FilterValidationError();
-      return compileFilterInScope(parsed.data as ParsedFilter, scope, document, { nextAlias: 1 });
-    },
-  };
+  // The same validation can be embedded in a request schema and passed directly to compile.
+  const parsedFilterSchema = filterSchema.brand<typeof parsedFilter>();
+
+  function parse(input: unknown): ParsedFilter<Fields> {
+    const parsed = parsedFilterSchema.safeParse(input);
+    if (!parsed.success) throw new FilterValidationError();
+    return parsed.data;
+  }
+
+  /** Compile the result of parse or parsedFilterSchema using the caller's storage layout. */
+  function compile(filter: ParsedFilter<Fields>, context: FilterCompileContext): SQL;
+  /** Validate a raw Filter and compile it against a JSONB document. */
+  function compile(filter: unknown, document: SQLWrapper): SQL;
+  function compile(filter: unknown, target: FilterCompileContext | SQLWrapper): SQL {
+    const legacy = isSQLWrapper(target);
+    const context = legacy ? { document: target } : target;
+    const expression = (legacy ? parse(filter) : filter) as FilterExpression;
+    return compileFilter(expression, scope, context);
+  }
+
+  return { filterSchema, parsedFilterSchema, parse, compile };
 }
 
 function buildSearchScope(fields: SearchFactShape): SearchScope {
@@ -141,7 +156,7 @@ function buildSearchScope(fields: SearchFactShape): SearchScope {
   return { comparableByPath, collectionByPath };
 }
 
-function createFilterExpressionSchema(scope: SearchScope): z.ZodType<ParsedFilter> {
+function createFilterExpressionSchema(scope: SearchScope): z.ZodType<FilterExpression> {
   const conditionSchema = createConditionSchema(scope);
   const collectionSchemas = [...scope.collectionByPath.entries()].map(([path, collection]) =>
     z
@@ -155,7 +170,7 @@ function createFilterExpressionSchema(scope: SearchScope): z.ZodType<ParsedFilte
       })
       .strict(),
   );
-  const expressionSchema: z.ZodType<ParsedFilter> = z.lazy(() =>
+  const expressionSchema: z.ZodType<FilterExpression> = z.lazy(() =>
     z.union([
       conditionSchema,
       z
@@ -170,12 +185,12 @@ function createFilterExpressionSchema(scope: SearchScope): z.ZodType<ParsedFilte
         .strict(),
       z.object({ not: expressionSchema }).strict(),
       ...collectionSchemas,
-    ] as unknown as [z.ZodType<ParsedFilter>, z.ZodType<ParsedFilter>, ...z.ZodType<ParsedFilter>[]]),
+    ] as unknown as [z.ZodType<FilterExpression>, z.ZodType<FilterExpression>, ...z.ZodType<FilterExpression>[]]),
   );
   return expressionSchema;
 }
 
-function createConditionSchema(scope: SearchScope): z.ZodType<ParsedCondition> {
+function createConditionSchema(scope: SearchScope): z.ZodType<FilterCondition> {
   const paths = [...scope.comparableByPath.keys()];
   const pathSchema = z.enum(paths as [string, ...string[]]);
   return z
@@ -250,65 +265,6 @@ function normalizeMembershipValues(
     normalized.push(typedValue);
   }
   return normalized;
-}
-
-function compileFilterInScope(
-  filter: ParsedFilter,
-  scope: SearchScope,
-  document: SQLWrapper,
-  aliases: { nextAlias: number },
-): SQL {
-  if ("and" in filter)
-    return joinBooleanExpressions(
-      filter.and.map((child) => compileFilterInScope(child, scope, document, aliases)),
-      sql` AND `,
-    );
-  if ("or" in filter)
-    return joinBooleanExpressions(
-      filter.or.map((child) => compileFilterInScope(child, scope, document, aliases)),
-      sql` OR `,
-    );
-  if ("not" in filter) return sql`NOT (${compileFilterInScope(filter.not, scope, document, aliases)})`;
-  if ("exists" in filter) {
-    const collection = scope.collectionByPath.get(filter.exists.path)!;
-    const alias = `filter_scope_${aliases.nextAlias++}`;
-    const candidate = sql.raw(`${alias}.value`);
-    return sql`EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements(${jsonbAtPath(document, collection.segments)})
-        AS ${sql.raw(alias)}(value)
-      WHERE ${compileFilterInScope(filter.exists.where, collection.scope, candidate, aliases)}
-    )`;
-  }
-
-  const comparable = scope.comparableByPath.get(filter.field)!;
-  const fieldValue = jsonbAtPath(document, comparable.segments);
-  const values = Array.isArray(filter.value) ? filter.value : [filter.value];
-  if (filter.op === "containsAll") return sql`COALESCE(${fieldValue} @> ${JSON.stringify(values)}::jsonb, FALSE)`;
-  if (filter.op === "containsAny") {
-    return joinBooleanExpressions(
-      values.map((value) => sql`COALESCE(${fieldValue} @> ${JSON.stringify([value])}::jsonb, FALSE)`),
-      sql` OR `,
-    );
-  }
-  return joinBooleanExpressions(
-    values.map((value) => sql`COALESCE(${fieldValue} = ${JSON.stringify(value)}::jsonb, FALSE)`),
-    sql` OR `,
-  );
-}
-
-function jsonbAtPath(document: SQLWrapper, segments: readonly string[]) {
-  return sql`jsonb_extract_path(
-    ${document},
-    ${sql.join(
-      segments.map((segment) => sql`${segment}`),
-      sql`, `,
-    )}
-  )`;
-}
-
-function joinBooleanExpressions(expressions: SQL[], separator: SQL) {
-  return sql`(${sql.join(expressions, separator)})`;
 }
 
 function addInvalidOperatorIssue(context: z.RefinementCtx) {
