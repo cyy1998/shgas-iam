@@ -358,6 +358,9 @@ importers:
       '@iam/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@iam/filter-engine':
+        specifier: workspace:*
+        version: link:../../packages/filter-engine
       '@iam/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs

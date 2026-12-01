@@ -9,7 +9,7 @@ import {
 import type { PublishedUserLoginProfile } from "@iam/domain";
 import { PublishedUserLoginProfileSchema } from "@iam/domain";
 import type { FilterForShape } from "@iam/filter-engine";
-import { createFilterEngine, createFilterTransportSchemas, searchStructureFromSchema } from "@iam/filter-engine";
+import { createFilterEngine, searchStructureFromSchema } from "@iam/filter-engine";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -22,7 +22,6 @@ const engine = createFilterEngine(structure);
 
 export type UserDocumentFilter = FilterForShape<typeof structure.fields>;
 export const UserDocumentFilterSchema = engine.filterSchema;
-export const UserDocumentFilterTransportSchema = createFilterTransportSchemas().budgetedSchema;
 export const UserDocumentSearchRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: UserDocumentFilterSchema.optional(),
   select: userDocumentSelection.selectSchema.optional(),

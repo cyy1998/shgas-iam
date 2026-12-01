@@ -41,6 +41,7 @@
     "@iam/delegation": "workspace:*",
     "@iam/documents": "workspace:*",
     "@iam/domain": "workspace:*",
+    "@iam/filter-engine": "workspace:*",
     "@iam/jobs": "workspace:*",
     "@iam/login-restriction": "workspace:*",
     "@iam/runtime": "workspace:*",
