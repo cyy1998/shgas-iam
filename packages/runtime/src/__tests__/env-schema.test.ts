@@ -4,16 +4,19 @@ import {
   hostnameString,
   httpOriginString,
   httpUrlString,
+  intString,
   logFormatSchema,
   logLevelSchema,
   namespaceString,
   nodeEnvSchema,
   nonEmptyString,
   nonEmptyStringWithDefault,
+  optionalBooleanString,
   optionalHostnameString,
   optionalHttpUrlString,
   optionalNonEmptyString,
   parseEnvSchema,
+  portString,
   postgresUrlString,
   rootRelativePathString,
 } from "@iam/runtime/env-schema";
@@ -21,19 +24,69 @@ import { z } from "zod";
 
 describe("environment value schemas", () => {
   test.each([
-    [undefined, true, true],
-    [undefined, false, false],
-    ["  ", true, true],
-    ["  ", false, false],
-    ["1", false, true],
-    [" TRUE ", false, true],
-    ["yes", false, true],
-    ["on", false, true],
-    ["false", true, false],
-    ["0", true, false],
-    ["unknown", true, false],
-  ])("parses %s with default %s as %s", (value, defaultValue, expected) => {
-    expect(booleanString(defaultValue).parse(value)).toBe(expected);
+    ["1", true],
+    [" TRUE ", true],
+    ["yEs", true],
+    ["on", true],
+    ["0", false],
+    ["false", false],
+    [" No\t", false],
+    ["OFF", false],
+  ])("parses boolean %j", (value, expected) => {
+    expect(booleanString(!expected).parse(value)).toBe(expected);
+    expect(optionalBooleanString().parse(value)).toBe(expected);
+  });
+
+  test.each([undefined, "", "  \t  "])("treats boolean input %j as unset", (value) => {
+    expect(booleanString(true).parse(value)).toBe(true);
+    expect(booleanString(false).parse(value)).toBe(false);
+    expect(optionalBooleanString().parse(value)).toBeUndefined();
+  });
+
+  test.each(["unknown", "tru", "enabled", "disabled", "y", "n", "2", true, 1])(
+    "rejects invalid boolean %j",
+    (value) => {
+      expect(booleanString(true).safeParse(value).success).toBe(false);
+      expect(optionalBooleanString().safeParse(value).success).toBe(false);
+    },
+  );
+
+  test.each([undefined, "", "  \t  "])("applies the defaults for unset integer and port input %j", (value) => {
+    expect(intString({ default: 0 }).parse(value)).toBe(0);
+    expect(intString().safeParse(value).success).toBe(false);
+    expect(portString(8080).parse(value)).toBe(8080);
+  });
+
+  test("parses trimmed decimal integers through both safe integer boundaries", () => {
+    const schema = intString();
+    expect(schema.parse("  -003  ")).toBe(-3);
+    expect(schema.parse("-9007199254740991")).toBe(Number.MIN_SAFE_INTEGER);
+    expect(schema.parse("9007199254740991")).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  test.each(["1.5", "1e3", "10px", "0x10", "1 0", "-9007199254740992", "9007199254740992", 42, null])(
+    "rejects invalid integer input %j",
+    (value) => {
+      expect(intString({ default: 12 }).safeParse(value).success).toBe(false);
+    },
+  );
+
+  test("applies inclusive integer bounds to configured and default values", () => {
+    const schema = intString({ min: 0, max: 5 });
+    expect(schema.parse("0")).toBe(0);
+    expect(schema.parse("5")).toBe(5);
+    expect(schema.safeParse("-1").success).toBe(false);
+    expect(schema.safeParse("6").success).toBe(false);
+    expect(intString({ default: 6, max: 5 }).safeParse(undefined).success).toBe(false);
+  });
+
+  test("parses TCP ports between 1 and 65535 inclusive", () => {
+    const schema = portString(8080);
+    expect(schema.parse("1")).toBe(1);
+    expect(schema.parse("  65535  ")).toBe(65_535);
+    for (const value of ["0", "65536", "1.5", "1e3", "10px"]) {
+      expect(schema.safeParse(value).success).toBe(false);
+    }
   });
 
   test("omits absent or blank optional strings and trims configured values", () => {
@@ -256,6 +309,15 @@ describe("environment value schemas", () => {
       /^Invalid Example configuration$/u,
     );
     expect(stderr).toEqual([`${message}\n`]);
+  });
+
+  test("reports only field names and fixed rules for invalid boolean and integer values", () => {
+    const schema = z.object({ AUTH_ENABLED: booleanString(true), REQUEST_LIMIT: intString({ min: 1 }) });
+    const source = { AUTH_ENABLED: "private-boolean-typo", REQUEST_LIMIT: "private-integer-typo" };
+
+    expect(() => parseEnvSchema(schema, source, { label: "Example" })).toThrow(
+      /^Invalid Example configuration: AUTH_ENABLED must be one of 1, true, yes, on, 0, false, no or off, REQUEST_LIMIT must be a decimal integer within the safe integer range$/u,
+    );
   });
 
   test("preserves explicitly approved cross-field rule descriptions in diagnostics", () => {

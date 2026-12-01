@@ -9,6 +9,8 @@ const envRules = {
   nonEmpty: "must not be blank",
   hostname: "must be a hostname without whitespace or slashes",
   namespace: "must contain only letters, digits, underscores, colons or hyphens",
+  boolean: "must be one of 1, true, yes, on, 0, false, no or off",
+  integer: "must be a decimal integer within the safe integer range",
 };
 const sharedRuleDescriptions = new Set(Object.values(envRules));
 
@@ -90,13 +92,38 @@ export function logFormatSchema() {
 }
 
 export function booleanString(defaultValue: boolean) {
-  return z
-    .string()
-    .optional()
-    .transform((value) => {
-      if (value === undefined || value.trim() === "") return defaultValue;
-      return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-    });
+  return optionalBooleanString().transform((value) => value ?? defaultValue);
+}
+
+export function optionalBooleanString() {
+  return optionalNonEmptyString().pipe(
+    z
+      .stringbool({
+        truthy: ["1", "true", "yes", "on"],
+        falsy: ["0", "false", "no", "off"],
+        error: envRules.boolean,
+      })
+      .optional(),
+  );
+}
+
+export function intString(options: { default?: number; min?: number; max?: number } = {}) {
+  let integer = z.int(envRules.integer);
+  if (options.min !== undefined) integer = integer.min(options.min);
+  if (options.max !== undefined) integer = integer.max(options.max);
+
+  return optionalNonEmptyString()
+    .transform((value, ctx) => {
+      if (value === undefined && options.default !== undefined) return options.default;
+      if (value !== undefined && /^-?\d+$/u.test(value)) return Number(value);
+      ctx.addIssue({ code: "custom", message: envRules.integer });
+      return z.NEVER;
+    })
+    .pipe(integer);
+}
+
+export function portString(defaultPort: number) {
+  return intString({ default: defaultPort, min: 1, max: 65_535 });
 }
 
 export function optionalNonEmptyString() {
