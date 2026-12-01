@@ -1,19 +1,19 @@
-export * from "./work.types";
-export { createOrganizationDocumentSourceReader } from "./worker/builder";
+export * from "../work.types";
+export { createOrganizationDocumentSourceReader } from "./builder";
 export type {
   CreateOrganizationDocumentProcessorInput,
   OrganizationDocumentProcessor,
   PreparedOrganizationDocumentPublication,
-} from "./worker/processor";
-export { createOrganizationDocumentProcessor } from "./worker/processor";
+} from "./processor";
+export { createOrganizationDocumentProcessor } from "./processor";
 export type {
   OrganizationDocumentRepairOptions,
   OrganizationDocumentRepairReport,
   OrganizationDocumentRepairStageReport,
-} from "./worker/repair";
+} from "./repair";
 export type {
   OrganizationDocumentVerificationFailure,
   OrganizationDocumentVerificationReport,
   OrganizationDocumentVerifier,
-} from "./worker/verifier";
-export { createOrganizationDocumentVerifier } from "./worker/verifier";
+} from "./verifier";
+export { createOrganizationDocumentVerifier } from "./verifier";

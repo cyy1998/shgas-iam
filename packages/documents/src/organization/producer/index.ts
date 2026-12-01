@@ -1,8 +1,8 @@
+export * from "../work.types";
 export type {
   CreateOrganizationDocumentInvalidationInput,
   OrganizationDocumentChangedField,
   OrganizationDocumentInvalidation,
   OrganizationDocumentSourceChange,
-} from "./producer/source-changes";
-export { createOrganizationDocumentInvalidation } from "./producer/source-changes";
-export * from "./work.types";
+} from "./source-changes";
+export { createOrganizationDocumentInvalidation } from "./source-changes";
