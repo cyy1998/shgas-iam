@@ -240,15 +240,9 @@ function defaultDashboardPassword(raw: RawWorkerEnv) {
   return raw.NODE_ENV === "production" ? undefined : "iam-worker-dev";
 }
 
-function exposeDatabaseUrlForDbPackage(databaseUrl: string) {
-  process.env.DATABASE_URL = databaseUrl;
-}
-
 export function parseWorkerEnv(source: NodeJS.ProcessEnv): WorkerEnv {
   requireDefaultOrganizationQueuePrefix(source);
-  const env = toWorkerEnv(RawWorkerEnvSchema.parse(source));
-  exposeDatabaseUrlForDbPackage(env.databaseUrl);
-  return env;
+  return toWorkerEnv(RawWorkerEnvSchema.parse(source));
 }
 
 function requireDefaultOrganizationQueuePrefix(source: NodeJS.ProcessEnv) {

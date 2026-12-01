@@ -24,6 +24,7 @@ import { expect, test } from "@playwright/test";
 import { sql } from "drizzle-orm";
 import Redis from "ioredis";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
+import { createE2eDatabase } from "../../src/runtime/database";
 import { managedIamFailure, readManagedIamInput } from "../../src/runtime/managed-iam-input.ts";
 
 async function rpc<T>(
@@ -220,7 +221,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
   context,
 }) => {
   const input = await readManagedIamInput();
-  const { default: db, closeDb } = await import("@iam/db");
+  const { db, close } = createE2eDatabase(input.databaseUrl);
   const resources = createOrganizationDocumentWriteResources({
     redis: input.redis,
     logger: { error: () => console.error("managed-organization-queue-connection-error") },
@@ -366,7 +367,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
         errors.push(error);
       }
     }
-    const closed = await Promise.allSettled([resources.close(), closeDb({ timeoutSeconds: 5 })]);
+    const closed = await Promise.allSettled([resources.close(), close()]);
     errors.push(...closed.flatMap((result) => (result.status === "rejected" ? [result.reason] : [])));
     if (errors.length)
       failure = new AggregateError(

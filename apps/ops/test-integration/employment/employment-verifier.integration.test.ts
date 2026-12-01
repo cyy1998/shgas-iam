@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { createEmploymentRepository } from "@ops/commands/employment/employment.repository";
 import { createEmploymentVerifier } from "@ops/commands/employment/employment-verifier";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
@@ -103,7 +103,7 @@ describe("Employment verifier PostgreSQL contract", () => {
 
   function createVerifier() {
     return createEmploymentVerifier({
-      inventory: createEmploymentRepository(harness.db as typeof database),
+      inventory: createEmploymentRepository(harness.db as Database),
       clock: { nowDate: () => NOW },
     });
   }

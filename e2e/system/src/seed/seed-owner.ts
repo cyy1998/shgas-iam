@@ -6,7 +6,7 @@ import {
   OrganizationStatus,
   OrganizationType,
 } from "@iam/contracts";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import {
   clients,
   employments,
@@ -41,7 +41,7 @@ import {
 } from "./seed-fixtures.ts";
 
 export interface CreateProductionE2EScenarioOwnerInput {
-  db: typeof database;
+  db: Database;
   redis: Redis;
   queueRedis: CreateUserDocumentWorkerModuleInput["redis"];
   clock: { nowDate: () => Date };

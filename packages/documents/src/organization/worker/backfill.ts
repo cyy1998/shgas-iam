@@ -1,11 +1,11 @@
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import { organizations } from "@iam/db/schema";
 import { asc, gt } from "drizzle-orm";
 import { persistOrganizationDocumentChanges } from "../producer/source-changes";
 import type { OrganizationDocumentClock, OrganizationDocumentJobProducerPort } from "../work.types";
 
 export async function backfillOrganizationDocument(input: {
-  db: typeof database;
+  db: Database;
   jobProducer: OrganizationDocumentJobProducerPort;
   clock: OrganizationDocumentClock;
   batchSize: number;

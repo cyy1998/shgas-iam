@@ -6,10 +6,12 @@ import { createAdminAuditService } from "@admin-api/services/audit/audit.service
 import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import type { DbClient } from "@iam/db";
-import db from "@iam/db";
+import { relations } from "@iam/db/relations";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { createAdminApiMiddlewares } from "./middlewares";
 import { createAdminApiRepositories } from "./repositories";
 import { createAdminApiRouteComposition } from "./routes";
@@ -50,7 +52,6 @@ export async function createAdminApiComposition(
 ): Promise<AdminApiComposition> {
   const compositionEnv = options.env ?? env;
   const compositionLogger = options.logger ?? logger;
-  const compositionDb = options.db ?? db;
   const cleanups: Array<() => void | Promise<void>> = [];
   let closing: Promise<void> | undefined;
 
@@ -64,6 +65,12 @@ export async function createAdminApiComposition(
   }
 
   try {
+    let compositionDb = options.db;
+    if (!compositionDb) {
+      const pg = postgres(compositionEnv.databaseUrl, { connection: { application_name: "iam-admin-api" } });
+      cleanups.push(() => pg.end({ timeout: 5 }));
+      compositionDb = drizzle({ client: pg, relations });
+    }
     const redis = createOwnedRedisClient(compositionEnv.redis);
     cleanups.push(() => redis.disconnect());
     redis.on("error", (error) =>
@@ -73,7 +80,7 @@ export async function createAdminApiComposition(
       ),
     );
     const runtime = createAdminApiRuntime({ env: compositionEnv, logger: compositionLogger, redis });
-    const session = createAdminApiSession({ runtime });
+    const session = createAdminApiSession({ runtime, db: compositionDb });
     const roleAssignmentResolver = createRoleAssignmentResolver(compositionDb);
     const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
       db: compositionDb,

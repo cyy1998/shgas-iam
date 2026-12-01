@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DbClient, DbTransaction, db as database } from "@iam/db";
+import type { Database, DbClient, DbTransaction } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
@@ -103,7 +103,7 @@ export async function persistDocumentOutboxEntries<Source>(
  * obligations there. External effects run only after this transaction commits.
  */
 export function createDocumentUpdateProcessor<Source, Document>(input: {
-  db: typeof database;
+  db: Database;
   tables: DocumentUpdateTables<Source>;
   parseSource: (source: unknown) => Source;
   expand: (tx: DbTransaction, source: Source, observedAt: Date) => Promise<readonly number[]>;

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import type { DbTransaction, db as database } from "@iam/db";
+import type { Database, DbTransaction } from "@iam/db";
 import {
   organizationDocumentOutboxEntries,
   organizationDocumentRebuildStates,
@@ -24,10 +24,7 @@ afterAll(async () => {
 });
 
 function runtime(
-  options: {
-    db?: typeof database;
-    beforePublish?: (tx: DbTransaction, prepared: readonly Prepared[]) => Promise<void>;
-  } = {},
+  options: { db?: Database; beforePublish?: (tx: DbTransaction, prepared: readonly Prepared[]) => Promise<void> } = {},
 ) {
   const batches: number[][] = [];
   let effects = 0;

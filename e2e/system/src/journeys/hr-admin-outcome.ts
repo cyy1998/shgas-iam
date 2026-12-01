@@ -3,7 +3,7 @@ import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
   OrganizationResponsibilityTypeCode as ResponsibilityTypeCode,
 } from "@iam/contracts";
-import type { db as database } from "@iam/db";
+import type { Database } from "@iam/db";
 import {
   auditLogs,
   employments,
@@ -45,7 +45,7 @@ export interface HrAdminOutcomeScenario {
 }
 
 export async function verifyHrAdminOutcome(
-  db: typeof database,
+  db: Database,
   scenario: HrAdminOutcomeScenario,
   options?: { timeoutMs?: number },
 ) {

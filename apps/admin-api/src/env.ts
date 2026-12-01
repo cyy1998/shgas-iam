@@ -82,7 +82,5 @@ export function readAdminApiEnv(source: NodeJS.ProcessEnv): Env {
 }
 
 export function parseAdminApiEnv(source: NodeJS.ProcessEnv): Env {
-  const env = readAdminApiEnv(source);
-  process.env.DATABASE_URL = env.databaseUrl;
-  return env;
+  return readAdminApiEnv(source);
 }
