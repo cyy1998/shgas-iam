@@ -1,7 +1,6 @@
 import { ApiErrorCode, isRetryableServiceUnavailable } from "@iam/contracts";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
 import { AuthzMaintenanceError, CustomError } from "@iam/runtime/errors";
-import { SubjectAccessUnavailableError } from "@iam/subject-access";
 
 export interface MapRetryableUnavailableErrorOptions {
   readonly retryAfterSeconds: number;
@@ -48,11 +47,10 @@ export function mapRetryableUnavailableError(
 }
 
 function classifyUnavailable(error: unknown): RetryableUnavailableCode | undefined {
-  if (error instanceof SubjectAccessUnavailableError) return ApiErrorCode.SubjectAccessUnavailable;
   if (!isRetryableServiceUnavailable(error)) return undefined;
-  return "code" in error && error.code === ApiErrorCode.SubjectProjectionNotReady
-    ? ApiErrorCode.SubjectProjectionNotReady
-    : ApiErrorCode.InternalError;
+  const code = "code" in error ? error.code : undefined;
+  if (code === ApiErrorCode.SubjectAccessUnavailable || code === ApiErrorCode.SubjectProjectionNotReady) return code;
+  return ApiErrorCode.InternalError;
 }
 
 function assertRetryAfterSeconds(retryAfterSeconds: number) {

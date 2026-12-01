@@ -346,9 +346,6 @@ importers:
       '@iam/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@iam/custom-sso':
-        specifier: workspace:*
-        version: link:../../packages/custom-sso
       '@iam/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -410,6 +407,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@iam/custom-sso':
+        specifier: workspace:*
+        version: link:../../packages/custom-sso
       '@iam/test-support':
         specifier: workspace:*
         version: link:../../packages/test-support
@@ -1012,9 +1012,6 @@ importers:
       '@iam/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@iam/subject-access':
-        specifier: workspace:*
-        version: link:../subject-access
       '@scalar/hono-api-reference':
         specifier: ^0.11.16
         version: 0.11.16(hono@4.13.19)
@@ -1034,6 +1031,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@iam/subject-access':
+        specifier: workspace:*
+        version: link:../subject-access
       '@types/bun':
         specifier: latest
         version: 1.4.5
@@ -1233,15 +1233,9 @@ importers:
 
   packages/documents:
     dependencies:
-      '@hono/zod-openapi':
-        specifier: ^1.6.3
-        version: 1.6.3(hono@4.13.19)(zod@4.6.7)
       '@iam/assignment-resolution':
         specifier: workspace:*
         version: link:../assignment-resolution
-      '@iam/client-subject-projection':
-        specifier: workspace:*
-        version: link:../client-subject-projection
       '@iam/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1267,6 +1261,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@iam/client-subject-projection':
+        specifier: workspace:*
+        version: link:../client-subject-projection
       '@iam/test-support':
         specifier: workspace:*
         version: link:../test-support
@@ -1338,9 +1335,6 @@ importers:
 
   packages/jobs:
     dependencies:
-      '@iam/contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@iam/db':
         specifier: workspace:*
         version: link:../db

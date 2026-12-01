@@ -37,7 +37,6 @@
     "@iam/assignment-resolution": "workspace:*",
     "@iam/client-snapshot": "workspace:*",
     "@iam/contracts": "workspace:*",
-    "@iam/custom-sso": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/delegation": "workspace:*",
     "@iam/documents": "workspace:*",
@@ -60,6 +59,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@iam/custom-sso": "workspace:*",
     "@iam/test-support": "workspace:*",
     "@types/bun": "latest",
     "@typescript/native": "npm:typescript@7.0.2",

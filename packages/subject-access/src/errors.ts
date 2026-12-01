@@ -1,7 +1,10 @@
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { ApiErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts/subject-access";
 import type { SubjectAccessBeginReceipt, SubjectAccessTransition, SubjectAccessTransitionTarget } from "./model";
 
 export class SubjectAccessDisabledError extends Error {
+  readonly code = SUBJECT_ACCESS_DISABLED;
+
   constructor() {
     super("Subject access is disabled");
     this.name = "SubjectAccessDisabledError";
@@ -9,6 +12,7 @@ export class SubjectAccessDisabledError extends Error {
 }
 
 export class SubjectAccessUnavailableError extends Error {
+  readonly code = ApiErrorCode.SubjectAccessUnavailable;
   readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
 
   constructor(cause?: unknown) {

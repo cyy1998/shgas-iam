@@ -7,6 +7,7 @@ import pino from "pino";
 
 test.each([
   [undefined, ApiErrorCode.InternalError, "服务暂时不可用"],
+  [ApiErrorCode.SubjectAccessUnavailable, ApiErrorCode.SubjectAccessUnavailable, "账号访问状态暂时不可用"],
   [ApiErrorCode.SubjectProjectionNotReady, ApiErrorCode.SubjectProjectionNotReady, "主体信息暂未就绪"],
 ] as const)(
   "maps marked unavailability (%s) to a sanitized retryable HTTP response",
