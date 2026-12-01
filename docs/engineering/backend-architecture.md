@@ -8,6 +8,12 @@
 - **Composition 与消费方窄 Port**：各后端、Worker 与 Ops 在启动时经 `src/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。消费方在同目录声明 `*.port.ts` 与 `*.type.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；避免空转 adapter 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
 - **资源与脚本约定**：全局 DB、Redis、logger 经 composition 与 `@iam/runtime` 显式子路径创建和关闭。`apps/integration-api` 为用户查询、组织搜索与委托解析装配独立连接池与语句超时（独立于 HTTP 超时）。App-local 非生产维护 scripts 从生产 tsconfig 排除，并纳入格式与 lint。
 
+### 启动环境变量校验
+
+- 后端服务与 CLI 的启动环境变量 schema 统一复用 `@iam/runtime/env-schema` 的校验原语，并通过 `parseEnvSchema` 解析。运行时在自己的 schema 中声明必填条件与跨字段规则。
+- 允许配置 IP 地址、`localhost` 或内网主机名的 HTTP(S) 端点使用 `httpUrlString()` 或 `optionalHttpUrlString()`，禁止直接使用 `z.httpUrl()`。
+- 启动校验错误只报告失败的变量名与预先定义的规则说明，可按运行时约定只列变量名。异常、标准错误与日志均禁止回显原始配置值。
+
 ## 请求入口与响应
 
 ### Route、Middleware 与上下文
