@@ -9,7 +9,9 @@ import {
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import { UserDocumentSchema, UserDocumentSearchResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
+import { UserDocumentFilterValidationError } from "@iam/documents/user/query";
 import { UserNameWriteSchema, UsernameWriteSchema } from "@iam/domain/user";
+import { validateDirectorySearchBody } from "../_directory-search-body";
 import { internalClientSecurity } from "../authz";
 import { UserDocumentSearchTransportRequestSchema } from "./user.schema";
 
@@ -38,6 +40,7 @@ export const usersSearchDsl = createRoute({
   path: "/search-dsl",
   tags,
   security: internalClientSecurity,
+  middleware: validateDirectorySearchBody(() => new UserDocumentFilterValidationError()),
   request: {
     body: jsonContentRequired(
       UserDocumentSearchTransportRequestSchema,

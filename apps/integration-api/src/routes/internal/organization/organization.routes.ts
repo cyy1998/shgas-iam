@@ -9,11 +9,12 @@ import {
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import { OrganizationDocumentSearchResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import { OrganizationDocumentSchema } from "@iam/documents/organization";
+import { OrganizationDocumentFilterValidationError, OrganizationDocumentSchema } from "@iam/documents/organization";
 import {
   OrganizationCreateDtoSchema,
   OrganizationUpdateDtoSchema,
 } from "@integration-api/services/organization/organization.schema";
+import { validateDirectorySearchBody } from "../_directory-search-body";
 import { internalClientSecurity } from "../authz";
 import { OrganizationDocumentTransportRequestSchema } from "./organization.schema";
 
@@ -26,6 +27,7 @@ export const organizationsSearchDsl = createRoute({
   path: "/search-dsl",
   tags,
   security: internalClientSecurity,
+  middleware: validateDirectorySearchBody(() => new OrganizationDocumentFilterValidationError()),
   request: { body: jsonContentRequired(OrganizationDocumentTransportRequestSchema, "组织筛选、分页、排序及返回字段") },
   responses: {
     ...commonErrorResponses,
@@ -53,6 +55,7 @@ export const organizationGetByCode = createRoute({
   },
   responses: {
     ...commonErrorResponses,
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "组织详情暂时不可用"),
     [HttpStatusCodes.OK]: jsonContent(
       createSuccessResponseSchema(OrganizationDocumentResponseSchema),
       "已发布组织目录文档",

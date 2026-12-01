@@ -30,7 +30,6 @@ import { createOrganizationRoute } from "../routes/internal/organization/organiz
 import { createUserHandlers } from "../routes/internal/user/user.handlers";
 import { createUserRoute } from "../routes/internal/user/user.index";
 import { createOrganizationService } from "../services/organization/organization.service";
-import { createUserDocumentSearchAdapter } from "../services/user-document-search/user-document-search.adapter";
 import { createRegisterPurveyorContactUseCase } from "../use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 import { createResolveClientDelegationsUseCase } from "../use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import type { IntegrationRepositories } from "./repositories";
@@ -112,9 +111,9 @@ export function createInternalRoutes(options: InternalRoutesOptions) {
     internalUserDocumentQuery: createInternalUserDocumentQueryService({
       documentRepository: createInternalUserDocumentQueryRepository(options.userQueryDb),
     }),
-    userDocumentSearch: createUserDocumentSearchAdapter(
-      createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(options.userQueryDb) }),
-    ),
+    userDocumentSearch: createUserDocumentSearchService({
+      documentRepository: createUserDocumentSearchRepository(options.userQueryDb),
+    }),
   });
   const delegations = createDelegationHandlers({
     delegationService: options.delegation,
