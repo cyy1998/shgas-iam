@@ -1,0 +1,99 @@
+import { describe, expect, test } from "bun:test";
+import { parseIntegrationApiEnv } from "../env";
+
+const baseEnv = {
+  IAM_INTEGRATION_API_DATABASE_URL: "postgresql://iam:password@db/iam",
+  IAM_INTEGRATION_API_REDIS_URL: "redis://cache:6379/0",
+};
+
+describe("Integration API environment", () => {
+  test.each([
+    "http://10.0.0.1:8080/send?source=iam",
+    "https://[fd00::1]:8443/send",
+    "http://localhost:8080/send",
+    "http://sms-gateway/send",
+    "https://sms.example.test/send",
+  ])("configures production welcome SMS with gateway %s", (smsUrl) => {
+    const env = parseIntegrationApiEnv({
+      ...baseEnv,
+      NODE_ENV: "production",
+      IAM_INTEGRATION_API_SMS_URL: ` ${smsUrl} `,
+      IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: " sms-signature ",
+    });
+
+    expect(env.sms).toEqual({ smsUrl, signatureKey: "sms-signature" });
+  });
+
+  test("defaults to development and treats blank hostname and SMS settings as unset", () => {
+    const env = parseIntegrationApiEnv({
+      ...baseEnv,
+      IAM_INTEGRATION_API_HOSTNAME: " \t ",
+      IAM_INTEGRATION_API_SMS_URL: "",
+      IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: " \t ",
+    });
+
+    expect(env).toMatchObject({
+      nodeEnv: "development",
+      hostname: undefined,
+      sms: undefined,
+      log: { level: "info", format: "auto" },
+    });
+  });
+
+  test.each(["development", "test"])("leaves welcome SMS disabled in %s", (nodeEnv) => {
+    expect(parseIntegrationApiEnv({ ...baseEnv, NODE_ENV: nodeEnv }).sms).toBeUndefined();
+    expect(
+      parseIntegrationApiEnv({
+        ...baseEnv,
+        NODE_ENV: nodeEnv,
+        IAM_INTEGRATION_API_SMS_URL: "http://sms-gateway/send",
+        IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "sms-signature",
+      }).sms,
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ["IAM_INTEGRATION_API_SMS_URL", undefined],
+    ["IAM_INTEGRATION_API_SMS_SIGNATURE_KEY", " \t "],
+  ])("requires %s for production welcome SMS", (key, value) => {
+    expect(() =>
+      parseIntegrationApiEnv({
+        ...baseEnv,
+        NODE_ENV: "production",
+        IAM_INTEGRATION_API_SMS_URL: "http://sms-gateway/send",
+        IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "sms-signature",
+        [key]: value,
+      }),
+    ).toThrow(`${key} Required for production welcome SMS`);
+  });
+
+  test("reports invalid settings with fixed rules and redacts credentials", () => {
+    let error: unknown;
+    try {
+      parseIntegrationApiEnv({
+        ...baseEnv,
+        IAM_INTEGRATION_API_DATABASE_URL: "mysql://iam:db-secret@db/iam",
+        IAM_INTEGRATION_API_REDIS_URL: "rediss://iam:redis-secret@cache/0",
+        IAM_INTEGRATION_API_SMS_URL: "ftp://iam:sms-secret@sms-gateway/send",
+      });
+    } catch (cause) {
+      error = cause;
+    }
+
+    const message = String(error);
+    expect(message).toContain("IAM_INTEGRATION_API_DATABASE_URL must be a PostgreSQL URL");
+    expect(message).toContain("IAM_INTEGRATION_API_REDIS_URL");
+    expect(message).toContain("IAM_INTEGRATION_API_SMS_URL must be an HTTP(S) URL");
+    expect(message).not.toMatch(/db-secret|redis-secret|sms-secret/u);
+  });
+
+  test.each([
+    ["NODE_ENV", "prod"],
+    ["IAM_INTEGRATION_API_LOG_LEVEL", "verbose"],
+    ["IAM_INTEGRATION_API_LOG_FORMAT", "text"],
+    ["IAM_INTEGRATION_API_HOSTNAME", "bad/hostname"],
+    ["IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
+  ])("rejects an invalid %s", (key, value) => {
+    expect(() => parseIntegrationApiEnv({ ...baseEnv, [key]: value })).toThrow(key);
+  });
+});
