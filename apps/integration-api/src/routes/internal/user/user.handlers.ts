@@ -14,7 +14,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_USER_HANDLER_TIMEOUT_MS } from 
 
 export interface CreateUserHandlersDeps {
   registerPurveyorContact: Pick<RegisterPurveyorContactUseCase, "execute">;
-  userDocumentSearch: Pick<UserDocumentSearchService, "searchDocuments">;
+  userDocumentSearch: Pick<UserDocumentSearchService, "searchParsedDocuments">;
   internalUserDocumentQuery: Pick<InternalUserDocumentQueryService, "getDetailByUsername">;
 }
 
@@ -27,7 +27,7 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
       () => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode),
-      () => new InternalUserDocumentSearchUnavailableError(),
+      (failureStage) => new InternalUserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
@@ -37,8 +37,8 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
-      () => deps.userDocumentSearch.searchDocuments(request, client.clientCode),
-      () => new UserDocumentSearchUnavailableError(),
+      () => deps.userDocumentSearch.searchParsedDocuments(request, client.clientCode),
+      (failureStage) => new UserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };

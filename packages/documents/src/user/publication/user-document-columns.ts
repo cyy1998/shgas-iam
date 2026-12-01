@@ -13,7 +13,9 @@ import { compareCodes } from "../build/user-document-build.helpers";
 import {
   ClientRolesSchema,
   clientRoleBucketsSchema,
+  clientRoleIndexPrefix,
   GlobalRolesSchema,
+  globalRoleIndexKey,
   type PublishedUserDocument,
   PublishedUserDocumentMetadataSchema,
   PublishedUserDocumentSchema,
@@ -154,26 +156,12 @@ export function userDocumentPublicationValues(input: PublishedUserDocument) {
   };
 }
 
-/** Parse the complete row before using it for detail, admission, Facts or verification. */
-export function parsePublishedUserDocumentRow(input: unknown): PublishedUserDocument {
+/** Check every physical column and cross-column invariant. */
+export function parseUserDocumentColumns(input: unknown) {
   const row = physicalRowSchema.parse(input);
-  const { userId, subjectIdentifier, schemaVersion, sourceVersion, publishedAt } = row;
-  const metadata = { userId, subjectIdentifier, schemaVersion, sourceVersion, publishedAt };
-  if (!row.searchVisible) return { ...metadata, document: null };
-  const {
-    username,
-    name,
-    mobile,
-    wxId,
-    userType,
-    status,
-    customAttributes,
-    publicEmployments,
-    employmentRoles,
-    responsibilityTargetOrgAttrs,
-    orgPathCodes,
-    roleKeys,
-  } = row;
+  const privateAttributes = new Map<number, Map<number, ResponsibilityAttributes["customAttributes"]>>();
+  if (!row.searchVisible) return { row, privateAttributes };
+  const { publicEmployments, employmentRoles, responsibilityTargetOrgAttrs, orgPathCodes, roleKeys } = row;
   const { global, clients } = employmentRoles;
   if (
     global.length !== publicEmployments.length ||
@@ -187,7 +175,6 @@ export function parsePublishedUserDocumentRow(input: unknown): PublishedUserDocu
   if (!sameCodes(orgPathCodes, derived.orgPathCodes) || !sameCodes(roleKeys, derived.roleKeys))
     throw new Error("User Document index arrays are inconsistent");
 
-  const privateAttributes = new Map<number, Map<number, ResponsibilityAttributes["customAttributes"]>>();
   let previous: ResponsibilityAttributes | undefined;
   for (const entry of responsibilityTargetOrgAttrs ?? []) {
     const { employmentIndex, responsibilityIndex } = entry;
@@ -203,6 +190,18 @@ export function parsePublishedUserDocumentRow(input: unknown): PublishedUserDocu
     privateAttributes.set(employmentIndex, employmentAttributes);
     previous = entry;
   }
+
+  return { row, privateAttributes };
+}
+
+/** Restore the complete document, including properties used only by Subject Facts. */
+export function parsePublishedUserDocumentRow(input: unknown): PublishedUserDocument {
+  const { row, privateAttributes } = parseUserDocumentColumns(input);
+  const { userId, subjectIdentifier, schemaVersion, sourceVersion, publishedAt } = row;
+  const metadata = { userId, subjectIdentifier, schemaVersion, sourceVersion, publishedAt };
+  if (!row.searchVisible) return { ...metadata, document: null };
+  const { username, name, mobile, wxId, userType, status, customAttributes, publicEmployments, employmentRoles } = row;
+  const { global, clients } = employmentRoles;
 
   return {
     ...metadata,
@@ -248,11 +247,11 @@ function deriveIndexArrays(employments: PublicEmployment[], roles: z.infer<typeo
   }
   const roleKeys = new Set<string>();
   for (const slots of roles.global) {
-    for (const code of slots) roleKeys.add(`g:${code}`);
+    for (const code of slots) roleKeys.add(globalRoleIndexKey(code));
   }
   for (const [key, slots] of Object.entries(roles.clients)) {
     const clientCode = key.slice(2);
-    const prefix = `c:${Buffer.byteLength(clientCode, "utf8")}:${clientCode}:`;
+    const prefix = clientRoleIndexPrefix(clientCode);
     for (const codes of slots) {
       for (const code of codes) roleKeys.add(prefix + code);
     }

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
 import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus } from "@iam/contracts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
-import { publishUserDocument, userDocumentPublicationValues } from "@iam/documents/testing";
+import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "../../../src/user";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
@@ -11,7 +11,6 @@ import { createSubjectAccessAuthorityRepository } from "../../../src/user/subjec
 import { createSubjectFactsReader } from "../../../src/user/subject-facts";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness } from "../support/redis-test-harness";
-import { seedUserDocumentV2 } from "../support/user-document-v2.fixture";
 
 const SUBJECT_IDENTIFIER = "62b1eede-a7a5-4b6a-a716-54e3314f790f";
 const REBUILT_AT = new Date("2026-07-31T10:00:00.000Z");

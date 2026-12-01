@@ -192,7 +192,7 @@ test("rejects unsafe or wrongly typed pagination controls without coercion", asy
   }
 });
 
-test("only the requested page is fully parsed, even when an unselected field is corrupt", async () => {
+test("pages scalar selections without reading unselected employment data", async () => {
   await insertPublications([publication(1), publication(2)]);
   await pg.sql`UPDATE user_document SET public_employments='[{}]', employment_roles='{"global":[[]],"clients":{}}' WHERE user_id=2`;
   const first = await request("/search-dsl", {
@@ -204,8 +204,8 @@ test("only the requested page is fully parsed, even when an unselected field is 
   expect(first.status).toBe(200);
   expect(first.body.data).toEqual({ items: [{ username: "user-1" }], total: 2, page: 1, pageSize: 1 });
   const second = await request("/search-dsl", { paginate: true, page: 2, pageSize: 1, select: ["username"] });
-  expect(second.status).toBe(503);
-  expect(second.body.data).toBeNull();
+  expect(second.status).toBe(200);
+  expect(second.body.data).toEqual({ items: [{ username: "user-2" }], total: 2, page: 2, pageSize: 1 });
   const beyond = await request("/search-dsl", { paginate: true, page: 3, pageSize: 1 });
   expect(beyond.status).toBe(200);
   expect(beyond.body.data).toEqual({ items: [], total: 2, page: 3, pageSize: 1 });
@@ -1004,14 +1004,32 @@ test("missing, tombstone and obsolete schema are absent; duplicate published use
   expect(duplicate.body).toMatchObject({ code: "USER_SEARCH_UNAVAILABLE", data: null });
 });
 
-test("a corrupt matched document fails the entire directory batch", async () => {
+test("whole employment selection trusts nested data while detail validates the full row", async () => {
+  const log: string[] = [];
+  const request = createUserRequest(undefined, pino({}, { write: (line) => log.push(line) }));
   await insertPublications([publication(1), publication(2)]);
-  await pg.sql`UPDATE user_document SET public_employments='[{}]', employment_roles='{"global":[[]],"clients":{}}' WHERE user_id=2`;
-  const result = await request("/search-dsl", { select: ["username"] });
+  await pg.sql`UPDATE user_document SET
+    public_employments='[{"organization":false}]', employment_roles='{"global":[[]],"clients":{}}'
+    WHERE user_id=2`;
+  const whole = await request("/search-dsl", { select: ["employments"] });
+  const partial = await request("/search-dsl", { select: ["employments.organization.code"] });
   const detail = await request("/user-2");
-  expect(result.status).toBe(503);
-  expect(result.body.data).toBeNull();
+  expect(whole.status).toBe(200);
+  expect(whole.body.data.items[1]).toEqual({ employments: [{ organization: false, roles: [] }] });
+  expect(partial.status).toBe(503);
+  expect(partial.body.data).toBeNull();
   expect(detail.status).toBe(503);
+  const failures = log.map((line) => JSON.parse(line)).filter(({ event }) => event === "api.error.handled");
+  expect(failures).toHaveLength(2);
+  for (const [index, path] of ["employments", "document"].entries()) {
+    expect(failures[index]).toMatchObject({
+      requestId: expect.any(String),
+      err: {
+        diagnostic: { failureStage: "integrity", documentId: 2, failurePath: path },
+      },
+    });
+  }
+  expect(JSON.stringify(failures)).not.toContain("ZodError:");
 });
 
 test("returns exactly 500 complete documents in internal ID order and rejects the 501st", async () => {
@@ -1099,7 +1117,7 @@ function publication(id: number, status = UserStatus.Enable) {
 function role(code: string) {
   return { exists: { path: "employments", where: { field: "roles", op: "containsAny", value: [code] } } };
 }
-function createUserRequest(getClientBySecret = getFixtureClientBySecret) {
+function createUserRequest(getClientBySecret = getFixtureClientBySecret, logger = pino({ enabled: false })) {
   const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(query.db) });
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
@@ -1110,7 +1128,7 @@ function createUserRequest(getClientBySecret = getFixtureClientBySecret) {
   });
   const app = createApp(appConfig, {
     env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
+    logger,
     routes: { "./src/routes/internal/user/user.index.ts": { default: createUserRoute(handlers) } },
     middlewares: {
       "./src/routes/internal/_middleware.ts": {

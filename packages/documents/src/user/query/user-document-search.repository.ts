@@ -1,59 +1,47 @@
-import { type DocumentPage, type DocumentSort, userDocumentSorting } from "@iam/contracts";
+import type { DocumentPage, DocumentSort } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { userDocuments as table } from "@iam/db/schema";
 import { sql } from "drizzle-orm";
+import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
 import { directoryOrderBy, readDirectoryPage } from "../../query/directory-page";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../document";
-import { compileUserDocumentFilter } from "../document-query";
-import { type PublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
+import { compileParsedUserDocumentFilter, type ParsedUserDocumentFilter } from "./user-document.filter";
 import { USER_DOCUMENT_RESULT_LIMIT, type UserDocumentSearchRepositoryPort } from "./user-document-search.port";
+import { userScalarColumns } from "./user-document-search.projection";
 
 const visible = sql`${table.searchVisible} AND ${table.schemaVersion} = ${USER_DOCUMENT_SCHEMA_VERSION}`;
-const scalarColumns = {
-  subjectIdentifier: table.subjectIdentifier,
-  username: table.username,
-  name: table.name,
-  mobile: table.mobile,
-  wxId: table.wxId,
-  userType: table.userType,
-  status: table.status,
-};
-
 export function createUserDocumentSearchRepository(db: DbClient) {
   return {
     async searchCurrentDocuments(
-      filter: unknown,
+      filter: ParsedUserDocumentFilter | undefined,
       authenticatedClientCode: string,
-      sort?: DocumentSort,
-      pagination?: DocumentPage,
+      sort: DocumentSort | undefined,
+      pagination: DocumentPage | undefined,
+      selection: SelectedFieldsFlat,
     ) {
       const where =
         filter === undefined
           ? visible
-          : sql`${visible} AND ${compileUserDocumentFilter(filter, authenticatedClientCode)}`;
+          : sql`${visible} AND ${compileParsedUserDocumentFilter(filter, authenticatedClientCode)}`;
       const order =
         sort === undefined
           ? []
-          : userDocumentSorting.parse(sort).map(({ field, direction }) => ({
-              column: scalarColumns[field as keyof typeof scalarColumns],
+          : sort.map(({ field, direction }) => ({
+              column: userScalarColumns[field as keyof typeof userScalarColumns],
               direction,
             }));
       if (pagination !== undefined) {
-        const page = await readDirectoryPage(db, {
+        return await readDirectoryPage(db, {
           table,
           id: table.userId,
           where,
           order,
           pagination,
-          selection: publishedUserDocumentColumns,
+          selection,
         });
-        const rows = page.rows.map(
-          ({ pageDocumentId: _id, pageTotal: _total, ...row }) => row as PublishedUserDocumentRow,
-        );
-        return { rows, total: page.total };
       }
       const rows = await db
-        .select(publishedUserDocumentColumns)
+        .select(selection)
         .from(table)
         .where(where)
         .orderBy(...directoryOrderBy(order, table.userId))

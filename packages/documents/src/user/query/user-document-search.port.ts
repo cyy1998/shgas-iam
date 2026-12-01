@@ -1,11 +1,13 @@
 import type { DocumentPage, DocumentSort } from "@iam/contracts";
-import type { PublishedUserDocumentRow } from "../publication/user-document-columns";
+import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
+import type { ParsedUserDocumentFilter } from "./user-document.filter";
 export const USER_DOCUMENT_RESULT_LIMIT = 500;
 export interface UserDocumentSearchRepositoryPort {
   searchCurrentDocuments: (
-    filter: unknown,
+    filter: ParsedUserDocumentFilter | undefined,
     authenticatedClientCode: string,
-    sort?: DocumentSort,
-    pagination?: DocumentPage,
-  ) => Promise<{ rows: readonly PublishedUserDocumentRow[]; total: number }>;
+    sort: DocumentSort | undefined,
+    pagination: DocumentPage | undefined,
+    selection: SelectedFieldsFlat,
+  ) => Promise<{ rows: readonly Record<string, unknown>[]; total: number }>;
 }

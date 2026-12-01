@@ -4,7 +4,7 @@ import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/i
 import { UserDocumentSchema, UserStatus, UserType } from "@iam/contracts";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
-import { compileUserDocumentFilter, createUserDocumentSearchService } from "@iam/documents/user/query";
+import { createUserDocumentSearchService } from "@iam/documents/user/query";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
@@ -13,7 +13,7 @@ import appConfig from "@integration-api/testing/internal-http.config";
 import { createMiddleware } from "hono/factory";
 import pino from "pino";
 
-test("maps the canonical v4 Filter request through the production Internal HTTP route", async () => {
+test("maps the canonical Filter request through the production Internal HTTP route", async () => {
   const searchCurrentDocuments = mock(async () => ({ rows: [], total: 0 }));
   const query = createUserDocumentSearchService({
     documentRepository: {
@@ -52,7 +52,10 @@ test("maps the canonical v4 Filter request through the production Internal HTTP 
   expect(valid.status).toBe(200);
   expect(await valid.json()).toMatchObject({ code: 200, data: { items: [], total: 0, page: null, pageSize: null } });
   expect(legacy.status).toBe(422);
-  expect(await legacy.json()).toMatchObject({ code: "COMMON.VALIDATION_FAILED" });
+  expect(await legacy.json()).toMatchObject({
+    code: "COMMON.VALIDATION_FAILED",
+    data: { issues: expect.any(Array) },
+  });
   expect(empty.status).toBe(200);
   expect(await empty.json()).toMatchObject({ code: 200, data: { items: [], total: 0 } });
   expect(missingBody.status).toBe(422);
@@ -70,8 +73,7 @@ test("returns 422 for retired authorization paths while role conditions remain s
   const app = createProductionApp(
     createUserDocumentSearchService({
       documentRepository: {
-        async searchCurrentDocuments(filter) {
-          compileUserDocumentFilter(filter, "internal");
+        async searchCurrentDocuments() {
           return { rows: [], total: 0 };
         },
       },
@@ -145,7 +147,11 @@ test("returns one complete canonical document without storage metadata", async (
               publishedAt: new Date(),
               document,
             }),
-            jsonNullsAbsent: true,
+            attributesPresent: false,
+            globalRoles: [],
+            clientRoleSlots: null,
+            clientRoleBucketExists: false,
+            clientRoleBucketType: null,
           },
         ],
         total: 1,
@@ -260,7 +266,7 @@ test("maps the fixed Internal handler deadline to a sanitized unavailable respon
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   try {
     const app = createProductionApp({
-      searchDocuments: () => {
+      searchParsedDocuments: () => {
         queryStarted.resolve();
         return queryResult.promise;
       },
@@ -286,7 +292,10 @@ test("maps the fixed Internal handler deadline to a sanitized unavailable respon
   }
 });
 
-function createProductionApp(query: ReturnType<typeof createUserDocumentSearchService>, authenticate = false) {
+function createProductionApp(
+  query: Pick<ReturnType<typeof createUserDocumentSearchService>, "searchParsedDocuments">,
+  authenticate = false,
+) {
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
     internalUserDocumentQuery: { getDetailByUsername: async () => null as never },

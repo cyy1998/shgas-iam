@@ -26,3 +26,5 @@ export async function readPublishedUserDocument(db: DbClient, userId: number) {
     .where(eq(userDocuments.userId, userId));
   return row ? parsePublishedUserDocumentRow(row) : null;
 }
+
+export { seedUserDocumentV2 } from "./testing/user-document-v2.fixture";

@@ -1,11 +1,19 @@
+import { ClientCodeSchema, type UserDocument, UserDocumentSchema, userDocumentSelection } from "@iam/contracts";
 import { UserNotFoundError } from "@iam/domain/user";
-import { projectPublishedUserDocument } from "../document-query";
-import { parsePublishedUserDocumentRow } from "../publication/user-document-columns";
+import { DirectoryIntegrityError, describeDirectoryReadFailure } from "../../query/directory-search";
+import { clientRoleBucketKey } from "../document";
+import { parseUserDocumentColumns } from "../publication/user-document-columns";
 import {
   InternalUserDocumentDetailIntegrityError,
   InternalUserDocumentSearchUnavailableError,
 } from "./internal-user-query.error";
 import type { InternalUserDocumentQueryRepositoryPort } from "./internal-user-query.port";
+import { prepareUserDocumentProjection } from "./user-document-search.projection";
+
+const fullProjection = prepareUserDocumentProjection(
+  userDocumentSelection.compileSelection(Object.keys(UserDocumentSchema.shape)),
+);
+
 export interface InternalUserDocumentQueryServiceDeps {
   readonly documentRepository: InternalUserDocumentQueryRepositoryPort;
 }
@@ -15,17 +23,29 @@ export function createInternalUserDocumentQueryService(deps: InternalUserDocumen
       let row: Awaited<ReturnType<InternalUserDocumentQueryRepositoryPort["getCurrentByUsername"]>>;
       try {
         row = await deps.documentRepository.getCurrentByUsername(username);
-      } catch {
-        throw new InternalUserDocumentSearchUnavailableError();
+      } catch (error) {
+        throw new InternalUserDocumentSearchUnavailableError(describeDirectoryReadFailure(error, "query"));
       }
       if (row === null) throw new UserNotFoundError("当前用户目录不可见");
       try {
-        const document = projectPublishedUserDocument(parsePublishedUserDocumentRow(row), authenticatedClientCode);
-        if (document === null) throw new UserNotFoundError("当前用户目录不可见");
-        return document;
+        const { row: validated } = parseUserDocumentColumns(row);
+        if (!validated.searchVisible) throw new DirectoryIntegrityError("searchVisible", validated.userId);
+        const key = clientRoleBucketKey(ClientCodeSchema.parse(authenticatedClientCode));
+        const { global, clients } = validated.employmentRoles;
+        const exists = Object.hasOwn(clients, key);
+        // The full selection includes every public field and the row was strictly validated.
+        return fullProjection.project({
+          ...validated,
+          attributesPresent: validated.customAttributes !== null,
+          globalRoles: global,
+          clientRoleSlots: exists ? clients[key] : null,
+          clientRoleBucketExists: exists,
+          clientRoleBucketType: exists ? "array" : null,
+        }) as UserDocument;
       } catch (error) {
-        if (error instanceof UserNotFoundError) throw error;
-        throw new InternalUserDocumentDetailIntegrityError();
+        const integrity =
+          error instanceof DirectoryIntegrityError ? error : new DirectoryIntegrityError("document", row.userId, error);
+        throw new InternalUserDocumentDetailIntegrityError(describeDirectoryReadFailure(integrity, "integrity"));
       }
     },
   };

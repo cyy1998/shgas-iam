@@ -38,12 +38,12 @@ test("deduplicates membership values before applying the distinct value budget",
     },
   });
 
-  expect(scalarResult.success && scalarResult.data.filter).toEqual({
+  expect<unknown>(scalarResult.success && scalarResult.data.filter).toEqual({
     field: "status",
     op: "in",
     value: [UserStatus.Enable],
   });
-  expect(arrayResult.success && arrayResult.data.filter).toEqual({
+  expect<unknown>(arrayResult.success && arrayResult.data.filter).toEqual({
     exists: {
       path: "employments",
       where: {
@@ -293,3 +293,51 @@ function employmentResponsibilities(where: unknown) {
     },
   };
 }
+
+test("reuses whole employment subtrees and the single nonempty role array", async () => {
+  const position = { code: "position", name: "Position" };
+  const organization = { code: "org", name: "Organization", path: [] };
+  const publicEmployments = [{ isPrimary: true, organization, position, responsibilities: [] }];
+  const globalRoles = [["global:reader"]];
+  const query = createUserDocumentSearchService({
+    documentRepository: {
+      searchCurrentDocuments: async () => ({
+        rows: [
+          {
+            userId: 1,
+            searchVisible: true,
+            publicEmployments,
+            globalRoles,
+            clientRoleSlots: null,
+            clientRoleBucketExists: false,
+            clientRoleBucketType: null,
+            customAttributes: null,
+            attributesPresent: false,
+          },
+        ],
+        total: 1,
+      }),
+    },
+  });
+
+  const publicOnly = await query.searchDocuments(
+    {
+      select: [
+        "employments.isPrimary",
+        "employments.organization",
+        "employments.position",
+        "employments.responsibilities",
+      ],
+    },
+    "client",
+  );
+  expect(publicOnly.items[0]?.employments).toBe(publicEmployments);
+
+  const withRoles = await query.searchDocuments({ select: ["employments", "employments.position.code"] }, "client");
+  expect(withRoles.items[0]?.employments?.[0]?.organization).toBe(organization);
+  expect(withRoles.items[0]?.employments?.[0]?.position).toBe(position);
+  expect(withRoles.items[0]?.employments?.[0]?.roles).toBe(globalRoles[0]);
+
+  const attributes = await query.searchDocuments({ select: ["customAttributes"] }, "client");
+  expect(attributes.items).toEqual([{}]);
+});

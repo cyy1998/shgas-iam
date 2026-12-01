@@ -13,7 +13,7 @@ import { UserDocumentFilterValidationError } from "@iam/documents/user/query";
 import { UserNameWriteSchema, UsernameWriteSchema } from "@iam/domain/user";
 import { validateDirectorySearchBody } from "../_directory-search-body";
 import { internalClientSecurity } from "../authz";
-import { UserDocumentSearchTransportRequestSchema } from "./user.schema";
+import { UserDocumentSearchBodySchema } from "./user.schema";
 
 const tags = ["Internal/User"];
 const PublicUserDocumentSchema = z.object(UserDocumentSchema.shape).openapi("UserDocument");
@@ -43,7 +43,7 @@ export const usersSearchDsl = createRoute({
   middleware: validateDirectorySearchBody(() => new UserDocumentFilterValidationError()),
   request: {
     body: jsonContentRequired(
-      UserDocumentSearchTransportRequestSchema,
+      UserDocumentSearchBodySchema,
       "用户筛选、分页、排序及返回字段；paginate 默认 false，开启时 page 默认 1、pageSize 默认 50",
     ),
   },

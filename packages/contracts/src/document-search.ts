@@ -131,8 +131,11 @@ export function createDocumentSelection<Schema extends z.ZodObject>(
     )
     .describe(`公开字段路径；去重后最多 ${DOCUMENT_SELECT_PATH_LIMIT} 项，省略时返回 ${defaultFields.join("、")}`);
   const selectedDocumentSchema = selectedSchema(schema) as z.ZodType<SelectedDocument<z.output<Schema>>>;
-  function compileSelection(selection: readonly string[] = defaultFields): DocumentSelectionPlan<z.output<Schema>> {
-    const fields = compileSelectionFields(selectSchema.parse(selection).map((path) => path.split(".")));
+  const parsedSelectSchema = selectSchema.brand<"DocumentSelection">();
+  function compileParsedSelection(
+    selection?: z.output<typeof parsedSelectSchema>,
+  ): DocumentSelectionPlan<z.output<Schema>> {
+    const fields = compileSelectionFields((selection ?? defaultFields).map((path) => path.split(".")));
     const projectObject = compileObjectProjection(schema, fields);
     return {
       fields,
@@ -142,10 +145,16 @@ export function createDocumentSelection<Schema extends z.ZodObject>(
     };
   }
 
+  function compileSelection(selection?: readonly string[]) {
+    return compileParsedSelection(selection === undefined ? undefined : parsedSelectSchema.parse(selection));
+  }
+
   return {
     selectSchema,
+    parsedSelectSchema,
     selectedDocumentSchema,
     compileSelection,
+    compileParsedSelection,
     select(document: z.output<Schema>, selection?: readonly string[]) {
       return selectedDocumentSchema.parse(compileSelection(selection).project(document));
     },

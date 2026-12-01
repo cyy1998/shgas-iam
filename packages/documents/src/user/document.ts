@@ -18,6 +18,14 @@ export function clientRoleBucketKey(clientCode: string) {
   return `c:${clientCode}`;
 }
 
+export function clientRoleIndexPrefix(clientCode: string) {
+  return `c:${Buffer.byteLength(clientCode, "utf8")}:${clientCode}:`;
+}
+
+export function globalRoleIndexKey(roleCode: string) {
+  return `g:${roleCode}`;
+}
+
 const ClientRoleBucketKeySchema = z
   .string()
   .refine((key) => key.startsWith("c:") && ClientCodeSchema.safeParse(key.slice(2)).success);
