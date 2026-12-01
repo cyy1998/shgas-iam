@@ -1,5 +1,6 @@
 import { ApiErrorCode } from "@iam/contracts";
 import { SERVICE_UNAVAILABLE, UNPROCESSABLE_ENTITY } from "@iam/contracts/http";
+import type { DirectoryReadFailure } from "../../query/directory-search";
 
 export class UserDocumentFilterValidationError extends Error {
   readonly code = ApiErrorCode.ValidationFailed;
@@ -25,18 +26,8 @@ export class UserDocumentSearchUnavailableError extends Error {
   readonly code = ApiErrorCode.UserSearchUnavailable;
   readonly httpStatus = SERVICE_UNAVAILABLE;
 
-  constructor() {
+  constructor(readonly diagnostic: DirectoryReadFailure) {
     super("用户搜索暂时不可用");
-    this.name = new.target.name;
-  }
-}
-
-export class UserDocumentDocumentIntegrityError extends Error {
-  readonly code = ApiErrorCode.UserSearchUnavailable;
-  readonly httpStatus = SERVICE_UNAVAILABLE;
-
-  constructor() {
-    super("已发布的 User Document不符合严格契约");
     this.name = new.target.name;
   }
 }

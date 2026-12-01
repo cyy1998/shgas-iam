@@ -23,13 +23,17 @@ import {
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 
-export async function seedUserDocumentV2(db: DbClient) {
+export async function seedUserDocumentV2(
+  db: DbClient,
+  {
+    subjectIdentifier = "62b1eede-a7a5-4b6a-a716-54e3314f790f",
+    clientCodes = ["__proto__", "colon:client", "🚀".repeat(64)],
+  }: { subjectIdentifier?: string; clientCodes?: [string, string, string] } = {},
+) {
   const userId = 1;
-  const subjectIdentifier = "62b1eede-a7a5-4b6a-a716-54e3314f790f";
   const username = "split-user";
   const mobile = "13800000000";
   const sourceVersion = "7";
-  const clientCodes = ["__proto__", "colon:client", "🚀".repeat(64)];
   await db.insert(users).values({
     id: userId,
     subjectIdentifier,

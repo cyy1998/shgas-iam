@@ -55,6 +55,28 @@ PostgreSQL 每个用户只保存一份业务文档与技术元数据，Admin 保
 用户与组织的 Internal 搜索和详情只读当前 schema 的可见已发布文档，允许发布延迟，无需联查源表、管理模型或执行全量覆盖检查。
 详情接口无可读文档时返回 404（表示当前目录中无可读记录，对象可能尚未发布或已删除）；读取损坏文档或查询失败返回 503。
 
-用户搜索按认证 Client 生成公开文档并完整校验，再执行 select。角色匹配、计数与输出均使用有效全局角色及当前 Client 的有效应用角色。
-公开结构由 schema 定义；`@iam/filter-engine` 从公开文档 schema 派生校验与参数化 JSONB 条件（先检查语言预算再递归解析），仅拥有语言、作用域与编译，执行、结果预算、排序、超时与错误映射由读模型与入口负责。
+用户搜索按选择路径读取 v2 拆列，并信任发布时已校验的完整公开子树。查询故障、选中列或角色槽结构异常、裁剪时遇到坏容器均返回 503。单行精确详情与应用准入完整校验已发布行。角色匹配、精确计数与公开结果使用 Global Role 及已认证 Client 的 Client Role。
+公开结构由 schema 定义；`@iam/filter-engine` 从公开文档 schema 派生校验与参数化条件（先检查语言预算再递归解析），仅拥有语言、作用域与编译，执行、结果预算、排序、超时与错误映射由读模型与入口负责。
 [搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)
+
+### #518 查询计划与容量基准
+
+使用 `pnpm test:integration -- --file packages/documents/test-integration/user/query/user-document-v2-plan.integration.test.ts` 复跑。测试在隔离库的 `LOGGED` 表上分别写入 12,000 条活文档和 36,000 条墓碑。活文档包含五级组织路径及组织和岗位自定义属性。日志包含普通 GIN 和 `WHERE search_visible` 局部 GIN 下的批量初次写入耗时、`pg_current_wal_lsn()` 差值、索引字节和查询 shared buffers。
+
+PostgreSQL 18.4 单次独立运行记录如下。写入时间覆盖 SQL 批次，WAL 计数取集群 LSN，后台活动与检查点会影响测量。
+
+| 物理写入                  | 普通 GIN     | 局部 GIN     |
+| ------------------------- | ------------ | ------------ |
+| User Document             | 565 ms       | 460 ms       |
+| User Document WAL         | 79,691,776 B | 54,525,952 B |
+| Organization Document     | 286 ms       | 265 ms       |
+| Organization Document WAL | 28,559,440 B | 22,439,256 B |
+
+| GIN 索引列                         | 普通字节  | 局部字节  | 普通 generic buffers | 局部 generic buffers |
+| ---------------------------------- | --------- | --------- | -------------------- | -------------------- |
+| `user_document.org_path_codes`     | 3,325,952 | 2,269,184 | 92                   | 15                   |
+| `user_document.role_keys`          | 1,908,736 | 843,776   | 21                   | 21                   |
+| `user_document.public_employments` | 8,847,360 | 8,650,752 | 240                  | 163                  |
+| `organization_document.path_codes` | 3,325,952 | 2,269,184 | 26                   | 15                   |
+
+在这一墓碑比例下，局部 GIN 对角色索引空间、路径查询和写入 WAL 有明显收益。任职 JSONB GIN 主要由活文档负载决定，体积差距较小。执行计划测试保留这组对比，当前迁移继续使用首批索引。

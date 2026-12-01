@@ -1,0 +1,475 @@
+import { expect, test } from "bun:test";
+import { OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { relations } from "@iam/db/relations";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import {
+  createOrganizationDocumentQueryRepository,
+  createOrganizationDocumentQueryService,
+} from "@iam/documents/organization";
+import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
+import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "@iam/documents/user";
+import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
+import {
+  compileUserDocumentFilter,
+  createUserDocumentQueryRepository,
+  createUserDocumentQueryService,
+  createUserDocumentSearchRepository,
+  createUserDocumentSearchService,
+} from "@iam/documents/user/query";
+import { createSubjectAccessAuthorityRepository } from "@iam/documents/user/worker";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { drizzle } from "drizzle-orm/postgres-js";
+import type { TransactionSql } from "postgres";
+
+const getHarness = useDrizzlePostgresTestHarness({ client: { onnotice() {} } });
+
+test("role-only selection distinguishes a missing Client bucket from malformed persisted buckets", async () => {
+  const { db, sql } = getHarness();
+  const fixture = await seedUserDocumentV2(db);
+  await publishUserDocument(db, fixture.userId, fixture.sourceVersion);
+  const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const request = { select: ["employments.roles"], paginate: true, pageSize: 1 };
+
+  const missing = await search.searchDocuments(request, "unassigned");
+  expect(missing).toEqual({
+    items: [{ employments: [{ roles: ["global:reader"] }, { roles: [] }] }],
+    total: 1,
+    page: 1,
+    pageSize: 1,
+  });
+  for (const invalid of ["null", "[]", "{}"]) {
+    await sql`UPDATE user_document SET employment_roles =
+      jsonb_set(employment_roles, ARRAY['clients', 'c:__proto__'], ${invalid}::jsonb)`;
+    const failure = await search.searchDocuments(request, "__proto__").catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      httpStatus: 503,
+      diagnostic: { failureStage: "integrity", documentId: fixture.userId, failurePath: "employments.roles" },
+    });
+  }
+});
+
+test("50 username values compile to one scalar membership predicate", () => {
+  const values = Array.from({ length: 50 }, (_, index) => `user-${index}`);
+  const query = new PgDialect().sqlToQuery(
+    compileUserDocumentFilter({ field: "username", op: "in", value: values }, "__proto__"),
+  );
+  expect(query.sql).toContain('"user_document"."username" = ANY(');
+  expect(query.sql).not.toMatch(/jsonb|varchar\(|lateral/i);
+  expect(query.params).toEqual(values);
+});
+
+const employment = (where: unknown) => ({ exists: { path: "employments", where } });
+const roles = (op: "containsAny" | "containsAll", ...value: string[]) => ({ field: "roles", op, value });
+const pathCode = (path: string, value: string[]) => ({ exists: { path, where: { field: "code", op: "in", value } } });
+const inValues = (matching: string, count = 50) => [
+  ...Array.from({ length: count - 1 }, (_, index) => `unmatched-${index}`),
+  matching,
+];
+
+test("one publication drives scoped search and totals, strict detail, admission, login and Subject Access", async () => {
+  const { db, sql } = getHarness();
+  const fixture = await seedUserDocumentV2(db);
+  const { subjectIdentifier, username, userId, sourceVersion, mobile, clientCodes } = fixture;
+  await publishUserDocument(db, userId, sourceVersion);
+  const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const detail = createInternalUserDocumentQueryService({
+    documentRepository: createInternalUserDocumentQueryRepository(db),
+  });
+  const login = createUserDocumentQueryService({ documentRepository: createUserDocumentQueryRepository(db) });
+  const admission = createApplicationAdmissionEvaluator(db);
+  const facts = createSubjectAccessAuthorityRepository({
+    db,
+    subjectFactsPublisher: {
+      publish: async (record) => {
+        expect(record).toMatchObject({
+          sourceVersion,
+          facts: {
+            profile: { customAttributes: { remote: false } },
+            employments: [
+              {
+                responsibilities: [
+                  { targetOrganization: { customAttributes: { floor: 0 } } },
+                  { targetOrganization: { customAttributes: { floor: 2 } } },
+                ],
+              },
+              { responsibilities: [] },
+            ],
+          },
+        });
+        return { status: "published" };
+      },
+    },
+  });
+
+  for (const [index, clientCode] of clientCodes.entries()) {
+    const role = `role-${index + 1}`;
+    const matches = {
+      and: [
+        employment(roles("containsAll", role, "global:reader")),
+        employment({ field: "position.code", op: "in", value: inValues("Z") }),
+        employment({
+          exists: { path: "responsibilities", where: pathCode("targetOrganization.path", inValues("TARGET-A")) },
+        }),
+      ],
+    };
+    const result = await search.searchDocuments(
+      {
+        filter: matches,
+        paginate: true,
+        pageSize: 1,
+        select: [
+          "subjectIdentifier",
+          "username",
+          "name",
+          "mobile",
+          "wxId",
+          "status",
+          "userType",
+          "employments",
+          "employments.roles",
+          "customAttributes",
+        ],
+      },
+      clientCode,
+    );
+    expect(result.total).toBe(1);
+    const exact = await detail.getDetailByUsername(username, clientCode);
+    expect(result.items).toEqual([exact]);
+    expect(exact.employments.map(({ roles }) => roles)).toEqual([[role, "global:reader"], []]);
+    expect(exact.employments[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty("customAttributes");
+    const decision = await admission.evaluate({ clientCode, subjectIdentifier, filter: matches });
+    expect(decision).toBe("match");
+    const anotherClient = await admission.evaluate({ clientCode: "unassigned", subjectIdentifier, filter: matches });
+    expect(anotherClient).toBe("no-match");
+  }
+  expect(await login.getLoginProfileByUserId(userId)).toEqual({ username, name: "Split User", mobile });
+  expect(await login.getMobileByUsername(username)).toBe(mobile);
+  expect(await facts.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "current" });
+
+  // A drifted candidate cannot turn an eligible subject into a definitive rejection.
+  await sql`UPDATE user_document SET role_keys = '{}'`;
+  const drifted = await admission.evaluate({
+    clientCode: clientCodes[0],
+    subjectIdentifier,
+    filter: employment(roles("containsAny", "role-1")),
+  });
+  expect(drifted).toBe("unavailable");
+});
+
+test("scalar and nested conditions preserve literal Unicode and two-valued null and UUID semantics", async () => {
+  const { db, sql } = getHarness();
+  const { userId, sourceVersion, subjectIdentifier } = await seedUserDocumentV2(db);
+  await publishUserDocument(db, userId, sourceVersion);
+  const value = 'literal \\u0000 "\\ \t 🚀 �';
+  const username = "x".repeat(64);
+  await sql`UPDATE user_document SET username = ${username}, name = ${value},
+    public_employments = jsonb_set(public_employments, '{0,position,name}', to_jsonb(${value}::text))`;
+  const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const invalid = ["\0", "\ud800"];
+  const cases: [unknown, number][] = [
+    [{ field: "username", op: "in", value: [`${username}x`] }, 0],
+    [{ field: "name", op: "eq", value }, 1],
+    [{ field: "name", op: "in", value: [...invalid, value] }, 1],
+    [{ field: "subjectIdentifier", op: "eq", value: subjectIdentifier.toUpperCase() }, 0],
+    [{ field: "subjectIdentifier", op: "in", value: [subjectIdentifier.toUpperCase(), subjectIdentifier] }, 1],
+    [{ not: { field: "wxId", op: "in", value: ["missing"] } }, 1],
+    [{ not: { field: "mobile", op: "in", value: ["missing"] } }, 1],
+    [employment({ field: "position.name", op: "in", value: [...invalid, value] }), 1],
+    [employment(roles("containsAny", ...invalid, "role-1")), 1],
+    [employment(roles("containsAll", ...invalid, "role-1")), 0],
+    [employment({ not: roles("containsAll", ...invalid, "role-1") }), 1],
+    [{ not: employment(roles("containsAny", ...invalid)) }, 1],
+  ];
+  for (const invalidValue of invalid) {
+    cases.push(
+      [{ field: "name", op: "eq", value: invalidValue }, 0],
+      [{ not: { field: "name", op: "eq", value: invalidValue } }, 1],
+      [employment({ field: "position.name", op: "eq", value: invalidValue }), 0],
+    );
+  }
+  for (const [filter, expected] of cases) {
+    const result = await search.searchDocuments({ filter, select: ["username"] }, "__proto__");
+    expect({ filter, total: result.total }).toEqual({ filter, total: expected });
+  }
+});
+
+type Statement = { text: string; parameters: unknown[] };
+type PlanNode = {
+  "Node Type": string;
+  "Index Name"?: string;
+  "Index Cond"?: string;
+  "Subplan Name"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
+  "Shared Hit Blocks": number;
+  "Shared Read Blocks": number;
+  Output?: string[];
+  Plans?: PlanNode[];
+};
+
+const modes = ["force_custom_plan", "force_generic_plan"] as const;
+
+function observeSearch() {
+  const statements: Statement[] = [];
+  const db = drizzle({
+    client: getHarness().sql,
+    relations,
+    logger: {
+      logQuery(text, parameters) {
+        statements.push({ text, parameters });
+      },
+    },
+  });
+  const service = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const organizations = createOrganizationDocumentQueryService({
+    repository: createOrganizationDocumentQueryRepository(db),
+  });
+  return { statements, organizations, search: (request: unknown) => service.searchDocuments(request, "bench") };
+}
+
+function nodes(plan: PlanNode): PlanNode[] {
+  return [plan, ...(plan.Plans ?? []).flatMap(nodes)];
+}
+
+function literal(parameter: unknown) {
+  if (typeof parameter === "number" && Number.isSafeInteger(parameter)) return String(parameter);
+  if (typeof parameter === "string") return `E'${parameter.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
+  throw new Error("Unexpected plan parameter");
+}
+
+async function explain(tx: TransactionSql, statement: Statement, mode: (typeof modes)[number]) {
+  await tx.unsafe(`SET LOCAL plan_cache_mode = ${mode}`);
+  await tx.unsafe(`PREPARE directory_plan AS ${statement.text}`);
+  try {
+    const params = statement.parameters.length ? `(${statement.parameters.map(literal).join(", ")})` : "";
+    const [result] = await tx.unsafe<{ "QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }] }[]>(
+      `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) EXECUTE directory_plan${params}`,
+    );
+    if (!result) throw new Error("Missing directory plan");
+    return result["QUERY PLAN"][0];
+  } finally {
+    await tx`DEALLOCATE directory_plan`;
+  }
+}
+
+test("selects only projected columns and uses B-tree and single-scan GIN candidates in both plan modes", async () => {
+  const ordinary = await fillCapacityTables();
+  const { statements, search, organizations } = observeSearch();
+  const paginate = { paginate: true, pageSize: 2 };
+  const identity = await search({
+    ...paginate,
+    filter: { field: "username", op: "eq", value: "user-2000" },
+    sort: [{ field: "mobile", direction: "desc" }],
+  });
+  const attrs = await search({
+    ...paginate,
+    filter: { field: "username", op: "eq", value: "user-2000" },
+    select: ["customAttributes"],
+  });
+  const works = await search({
+    ...paginate,
+    filter: employment(pathCode("organization.path", ["RARE"])),
+    select: [
+      "employments.isPrimary",
+      "employments.organization",
+      "employments.position",
+      "employments.responsibilities",
+    ],
+  });
+  const scoped = await search({
+    ...paginate,
+    select: ["employments.roles"],
+    filter: {
+      and: [
+        employment(roles("containsAll", "rare-role", "global:reader")),
+        employment(roles("containsAny", "rare-role")),
+      ],
+    },
+  });
+  const nested = await search({
+    ...paginate,
+    filter: employment({ field: "position.code", op: "in", value: inValues("RARE-POS") }),
+  });
+  const orgs = await organizations.search({ ...paginate, filter: pathCode("path", ["RARE"]), select: ["code"] });
+  expect(orgs.total).toBe(6);
+  expect(identity.total).toBe(1);
+  expect(attrs.items).toEqual([{ customAttributes: { remote: false } }]);
+  expect(works.total).toBe(6);
+  expect(scoped.total).toBe(6);
+  expect(scoped.items[0]).toEqual({ employments: [{ roles: ["rare-role", "global:reader"] }] });
+  expect(nested.total).toBe(6);
+  const [identitySql, attrsSql, worksSql, scopedSql, nestedSql, organizationsSql] = statements;
+  if (!identitySql || !attrsSql || !worksSql || !scopedSql || !nestedSql || !organizationsSql)
+    throw new Error("Missing repository SQL");
+  expect(identitySql.text).not.toMatch(/public_employments|employment_roles|custom_attributes/u);
+  expect(attrsSql.text).toContain("custom_attributes");
+  expect(attrsSql.text).not.toMatch(/public_employments|employment_roles/u);
+  expect(worksSql.text).not.toContain("employment_roles");
+  expect(scopedSql.text).not.toContain("public_employments");
+  const jsonpath = nestedSql.parameters.find((value) => typeof value === "string" && value.startsWith("lax $"));
+  expect(typeof jsonpath === "string" && jsonpath.match(/@ == /gu)).toHaveLength(50);
+  const { sql } = getHarness();
+  const ginQueries = [
+    { index: "user_document_org_path_codes_gin_idx", statement: worksSql },
+    { index: "user_document_role_keys_gin_idx", statement: scopedSql },
+    { index: "user_document_public_employments_gin_idx", statement: nestedSql },
+    { index: "organization_document_path_codes_gin_idx", statement: organizationsSql },
+  ];
+  const ordinaryPlans = await sql.begin(async (tx) => {
+    const plans = [];
+    for (const mode of modes) {
+      const identityNodes = nodes((await explain(tx, identitySql, mode)).Plan);
+      expect(identityNodes).toContainEqual(expect.objectContaining({ "Index Name": "user_document_username_idx" }));
+      const matching = identityNodes.find((node) => node["Subplan Name"] === "CTE matching");
+      expect(matching?.Output?.map((name) => name.split(".").at(-1))).toEqual(["user_id", "mobile"]);
+      for (const { statement, index } of ginQueries) {
+        const plan = await explain(tx, statement, mode);
+        const scans = nodes(plan.Plan).filter((node) => node["Index Name"] === index);
+        expect(scans).toEqual([
+          expect.objectContaining({
+            "Node Type": "Bitmap Index Scan",
+            "Actual Rows": 6,
+            ...(statement === nestedSql ? { "Index Cond": expect.stringContaining("@?") } : {}),
+          }),
+        ]);
+        plans.push(planCosts(index, mode, plan));
+        if (statement !== scopedSql) continue;
+        const rolePlan = nodes(plan.Plan);
+        const slotProducers = rolePlan.filter((node) => node["Subplan Name"] === "CTE user_role_slots");
+        expect(slotProducers).toHaveLength(1);
+        expect(slotProducers[0]).toMatchObject({ "Actual Loops": 6, "Actual Rows": 1 });
+        expect(slotProducers[0]?.Output?.join(" ")).toMatch(/employment_roles.*global.*employment_roles.*clients/u);
+        for (const loop of rolePlan.filter((node) => node["Node Type"] === "Function Scan")) {
+          expect(JSON.stringify(loop)).not.toContain("employment_roles");
+        }
+      }
+    }
+    return plans;
+  });
+  const ordinarySizes = await ginSizes();
+  await sql`TRUNCATE user_document, organization_document`;
+  await sql`DROP INDEX user_document_org_path_codes_gin_idx, user_document_role_keys_gin_idx,
+    user_document_public_employments_gin_idx, organization_document_path_codes_gin_idx`;
+  await sql`CREATE INDEX user_document_org_path_codes_gin_idx ON user_document USING gin (org_path_codes)
+    WHERE search_visible`;
+  await sql`CREATE INDEX user_document_role_keys_gin_idx ON user_document USING gin (role_keys)
+    WHERE search_visible`;
+  await sql`CREATE INDEX user_document_public_employments_gin_idx ON user_document USING gin (public_employments jsonb_path_ops)
+    WHERE search_visible`;
+  await sql`CREATE INDEX organization_document_path_codes_gin_idx ON organization_document USING gin (path_codes)
+    WHERE search_visible`;
+  const partial = await fillCapacityTables();
+  const partialSizes = await ginSizes();
+  const partialPlans = await sql.begin(async (tx) => {
+    const plans = [];
+    for (const mode of modes) {
+      for (const { statement, index } of ginQueries) {
+        const plan = await explain(tx, statement, mode);
+        expect(nodes(plan.Plan)).toContainEqual(
+          expect.objectContaining({
+            "Index Name": index,
+            "Actual Rows": 6,
+          }),
+        );
+        plans.push(planCosts(index, mode, plan));
+      }
+    }
+    return plans;
+  });
+  expect(ordinarySizes).toHaveLength(4);
+  expect(partialSizes.map(({ name }) => name)).toEqual(ordinarySizes.map(({ name }) => name));
+  console.info(
+    "Directory v2 logged batch capacity",
+    JSON.stringify({
+      postgres: (await sql`SHOW server_version`)[0]?.server_version,
+      liveRowsPerTable: 12000,
+      tombstonesPerTable: 36000,
+      ordinary: { publication: ordinary, gin: ordinarySizes, search: ordinaryPlans },
+      partial: { publication: partial, gin: partialSizes, search: partialPlans },
+    }),
+  );
+}, 25_000);
+
+function planCosts(index: string, mode: (typeof modes)[number], plan: Awaited<ReturnType<typeof explain>>) {
+  return {
+    index,
+    mode,
+    elapsedMs: plan["Execution Time"],
+    sharedBuffers: plan.Plan["Shared Hit Blocks"] + plan.Plan["Shared Read Blocks"],
+  };
+}
+
+async function ginSizes() {
+  const { sql } = getHarness();
+  return await sql<{ name: string; bytes: number }[]>`
+    SELECT indexrelid::regclass::text AS name, pg_relation_size(indexrelid)::int AS bytes
+    FROM pg_index
+    JOIN pg_class ON pg_class.oid = indexrelid
+    JOIN pg_am ON pg_am.oid = pg_class.relam
+    WHERE indrelid IN ('user_document'::regclass, 'organization_document'::regclass)
+      AND pg_am.amname = 'gin'
+    ORDER BY name`;
+}
+
+async function measurePublication(write: () => Promise<void>) {
+  const { sql } = getHarness();
+  const [before] = await sql<{ lsn: string }[]>`SELECT pg_current_wal_lsn()::text AS lsn`;
+  if (!before) throw new Error("Missing starting WAL LSN");
+  const started = performance.now();
+  await write();
+  const elapsedMs = Math.round(performance.now() - started);
+  const [after] = await sql<{ walBytes: number }[]>`
+    SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), ${before.lsn}::pg_lsn)::int AS "walBytes"`;
+  if (!after) throw new Error("Missing WAL measurement");
+  expect(after.walBytes).toBeGreaterThan(0);
+  return { elapsedMs, walBytes: after.walBytes };
+}
+
+async function fillCapacityTables() {
+  const { sql } = getHarness();
+  const tables = await sql<{ relpersistence: string }[]>`
+    SELECT relpersistence FROM pg_class
+    WHERE oid IN ('user_document'::regclass, 'organization_document'::regclass)`;
+  expect(tables.map(({ relpersistence }) => relpersistence)).toEqual(["p", "p"]);
+  const organization = await measurePublication(async () => {
+    await sql`INSERT INTO organization_document
+    (organization_id, schema_version, source_version, search_visible, code, name, type, level,
+      status, is_virtual, is_entity, path, custom_attributes, path_codes)
+    SELECT id, 2, 1, true, facts.code, facts.name, ${OrganizationType.Department}, 5, 1, false, true,
+      (SELECT jsonb_agg(jsonb_build_object(
+        'code', node.code, 'name', CASE WHEN depth = 5 THEN facts.name ELSE 'Ancestor ' || depth END,
+        'type', ${OrganizationType.Department}::text, 'level', depth, 'distanceToTarget', 5 - depth
+      ) ORDER BY depth)
+      FROM unnest(facts.path_codes) WITH ORDINALITY AS node(code, depth)),
+      jsonb_build_object('floor', id % 10, 'label', facts.name, 'active', false), facts.path_codes
+    FROM generate_series(1, 12000) AS id
+    CROSS JOIN LATERAL (SELECT 'ORG-' || id AS code, 'Organization ' || id || ' ' || md5(id::text) AS name,
+      ARRAY[CASE WHEN id % 2000 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
+    await sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
+      SELECT id, 2, 1, false FROM generate_series(12001, 48000) AS id`;
+  });
+  const user = await measurePublication(async () => {
+    await sql`INSERT INTO user_document
+    (user_id, subject_identifier, schema_version, source_version, published_at, search_visible, username,
+      name, user_type, status, custom_attributes, public_employments, employment_roles,
+      org_path_codes, role_keys)
+    SELECT organization_id, gen_random_uuid(), 2, 1, now(), true, 'user-' || organization_id,
+      'User ' || organization_id, ${UserType.Formal}, ${UserStatus.Enable}, '{"remote":false}',
+      jsonb_build_array(jsonb_build_object(
+        'isPrimary', true,
+        'organization', jsonb_build_object('code', code, 'name', name, 'type', type, 'path', path, 'customAttributes', custom_attributes),
+        'position', jsonb_build_object('code', CASE WHEN organization_id % 2000 = 0 THEN 'RARE-POS' ELSE 'POSITION-' || organization_id END,
+          'name', 'Position ' || organization_id, 'customAttributes', jsonb_build_object('grade', organization_id % 10, 'label', md5(code))),
+        'responsibilities', '[]'::jsonb)),
+      jsonb_build_object('global', '[["global:reader"]]'::jsonb,
+        'clients', jsonb_build_object('c:bench', jsonb_build_array(jsonb_build_array(roles.client_role)))),
+      path_codes, ARRAY['c:5:bench:' || roles.client_role, 'g:global:reader']
+    FROM organization_document
+    CROSS JOIN LATERAL (SELECT CASE WHEN organization_id % 2000 = 0 THEN 'rare-role' ELSE 'common-role' END AS client_role) AS roles WHERE search_visible`;
+    await sql`INSERT INTO user_document (user_id, subject_identifier, schema_version, source_version, published_at, search_visible)
+    SELECT id, gen_random_uuid(), 2, 1, now(), false FROM generate_series(12001, 48000) AS id`;
+  });
+  await sql`VACUUM (ANALYZE) user_document`;
+  await sql`VACUUM (ANALYZE) organization_document`;
+  return { user, organization };
+}

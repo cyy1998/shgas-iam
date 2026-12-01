@@ -10,6 +10,8 @@ export interface FilterCompileContext {
   readonly paths?: Readonly<Record<string, FilterPathHooks>>;
   /** Disable root-row candidate clauses and skip invoking candidate hooks. Defaults to true. */
   readonly includeCandidates?: boolean;
+  /** Bind shared inputs for exact paths while leaving root-row candidates indexable. */
+  readonly wrapExact?: (predicate: SQL) => SQL;
 }
 
 export interface FilterSqlScope {
@@ -37,7 +39,8 @@ export interface FilterPathHooks {
 }
 
 export function compileFilter(filter: FilterExpression, scope: SearchScope, context: FilterCompileContext): SQL {
-  const exact = compileExactFilter(filter, scope, context);
+  const predicate = compileExactFilter(filter, scope, context);
+  const exact = context.wrapExact?.(predicate) ?? predicate;
   if (context.includeCandidates === false || context.paths === undefined) return exact;
   const candidate = compileCandidateFilter(filter, context.paths);
   return candidate === undefined ? exact : sql`(${candidate} AND ${exact})`;

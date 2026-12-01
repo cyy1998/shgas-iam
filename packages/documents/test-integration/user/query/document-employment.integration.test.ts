@@ -568,7 +568,7 @@ describe("User Document Employment tracer", () => {
       "profile-client",
     );
 
-    expect(normalized.filter).toEqual({
+    expect<unknown>(normalized.filter).toEqual({
       exists: {
         path: "employments",
         where: {

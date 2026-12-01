@@ -1,48 +1,47 @@
-import { resolveDocumentPagination, userDocumentSelection } from "@iam/contracts";
-import { FilterValidationError } from "@iam/filter-engine";
-import { projectPublishedUserDocument, UserDocumentSearchRequestSchema } from "../document-query";
-import { parsePublishedUserDocumentRow } from "../publication/user-document-columns";
+import { ClientCodeSchema, resolveDocumentPagination, userDocumentSelection } from "@iam/contracts";
+import { searchDirectory } from "../../query/directory-search";
+import { type ParsedUserDocumentSearchRequest, UserDocumentSearchRequestSchema } from "../document-query";
 import {
-  UserDocumentDocumentIntegrityError,
   UserDocumentFilterValidationError,
   UserDocumentSearchResultTooLargeError,
   UserDocumentSearchUnavailableError,
 } from "./user-document-search.error";
 import type { UserDocumentSearchRepositoryPort } from "./user-document-search.port";
 import { USER_DOCUMENT_RESULT_LIMIT } from "./user-document-search.port";
+import { prepareUserDocumentProjection } from "./user-document-search.projection";
 export interface UserDocumentSearchServiceDeps {
   readonly documentRepository: UserDocumentSearchRepositoryPort;
 }
 export function createUserDocumentSearchService(deps: UserDocumentSearchServiceDeps) {
+  async function searchParsedDocuments(request: ParsedUserDocumentSearchRequest, authenticatedClientCode: string) {
+    const pagination = resolveDocumentPagination(request);
+    const { filter, select, sort } = request;
+    const projection = prepareUserDocumentProjection(userDocumentSelection.compileParsedSelection(select));
+    return await searchDirectory({
+      pagination,
+      resultLimit: USER_DOCUMENT_RESULT_LIMIT,
+      read: () => {
+        const clientCode = ClientCodeSchema.parse(authenticatedClientCode);
+        return deps.documentRepository.searchCurrentDocuments(
+          filter,
+          clientCode,
+          sort,
+          pagination,
+          projection.select(clientCode),
+        );
+      },
+      project: projection.project,
+      unavailable: (failure) => new UserDocumentSearchUnavailableError(failure),
+      resultTooLarge: () => new UserDocumentSearchResultTooLargeError(),
+    });
+  }
+
   return {
+    searchParsedDocuments,
     async searchDocuments(input: unknown, authenticatedClientCode: string) {
       const request = UserDocumentSearchRequestSchema.safeParse(input);
       if (!request.success) throw new UserDocumentFilterValidationError();
-      const pagination = resolveDocumentPagination(request.data);
-      let result: Awaited<ReturnType<UserDocumentSearchRepositoryPort["searchCurrentDocuments"]>>;
-      try {
-        result = await deps.documentRepository.searchCurrentDocuments(
-          request.data.filter,
-          authenticatedClientCode,
-          request.data.sort,
-          pagination,
-        );
-      } catch (error) {
-        if (error instanceof FilterValidationError) throw new UserDocumentFilterValidationError();
-        throw new UserDocumentSearchUnavailableError();
-      }
-      if (pagination === undefined && result.rows.length > USER_DOCUMENT_RESULT_LIMIT)
-        throw new UserDocumentSearchResultTooLargeError();
-      try {
-        const items = result.rows.map((row) => {
-          const document = projectPublishedUserDocument(parsePublishedUserDocumentRow(row), authenticatedClientCode);
-          if (document === null) throw new Error("Directory query returned a tombstone");
-          return userDocumentSelection.select(document, request.data.select);
-        });
-        return { items, total: result.total, page: pagination?.page ?? null, pageSize: pagination?.pageSize ?? null };
-      } catch {
-        throw new UserDocumentDocumentIntegrityError();
-      }
+      return await searchParsedDocuments(request.data, authenticatedClientCode);
     },
   };
 }
