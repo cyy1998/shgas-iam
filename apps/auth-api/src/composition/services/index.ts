@@ -157,7 +157,9 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   });
   const userMobileBinding = createUserMobileBinding({
     userRepository: repositories.user,
-    mobileService,
+    smsChallenge,
+    checkValidPhoneNumber: mobileService.checkValidPhoneNumber,
+    redis: runtime.smsChallengeRedis,
     auditLogWriter,
   });
 
@@ -224,6 +226,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     subjectAccess,
     subjectAccessLifecycle,
     user: userService,
+    userMobileBinding,
     userPassword: userPasswordHelper,
     userDocumentQuery,
   };

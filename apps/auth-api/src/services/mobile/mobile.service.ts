@@ -1,4 +1,3 @@
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { InvalidMobileError, UserNotFoundError } from "@iam/domain/user";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "./mobile.error";
 import type { MobileServiceDeps } from "./mobile.port";
@@ -25,10 +24,7 @@ export function createMobileService(deps: MobileServiceDeps) {
     if (!checkValidPhoneNumber(phoneNumber)) {
       throw new InvalidMobileError("无效手机号");
     }
-    if (
-      usage !== VerificationCodeUsage.BindPhone &&
-      (await deps.userRepository.getUserByMobile(phoneNumber)) === null
-    ) {
+    if ((await deps.userRepository.getUserByMobile(phoneNumber)) === null) {
       throw new UserNotFoundError("手机号不存在");
     }
     const code = await deliverVerificationCode(phoneNumber);

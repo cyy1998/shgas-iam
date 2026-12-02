@@ -15,13 +15,6 @@ export function sendMessage(
   });
 }
 
-export function selfMobileSendMsg(
-  body: { phoneNumber: string; usage: SmsUsage; capToken?: string },
-  imageCaptchaProof?: string,
-) {
-  return sendMessage(body, imageCaptchaProof);
-}
-
 export function codeVerify(body: { phoneNumber?: string; username?: string; usage: SmsUsage; code: string }) {
   return request<{ result: boolean }>("/auth/sms/verify", {
     method: "POST",

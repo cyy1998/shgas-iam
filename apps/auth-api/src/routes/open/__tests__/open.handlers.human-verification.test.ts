@@ -187,23 +187,6 @@ describe("createOpenHandlers human verification", () => {
     );
   });
 
-  test("sends a bind-phone code to the provided mobile", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeSend(
-      makeContext({
-        json: {
-          capToken: "cap-token",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.BindPhone,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(sendCode).toHaveBeenCalledWith("17721462865", VerificationCodeUsage.BindPhone);
-  });
-
   test("dispatches password-reset code requests to the Account Recovery use-case", async () => {
     const handlers = createHandlers();
 
@@ -355,23 +338,6 @@ describe("createOpenHandlers human verification", () => {
     );
 
     expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.Login, "17721462865", "123456");
-  });
-
-  test("verifies a bind-phone code against the bind-phone Redis namespace", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.BindPhone,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.BindPhone, "17721462865", "123456");
   });
 
   test("dispatches password reset to the Account Recovery use-case", async () => {

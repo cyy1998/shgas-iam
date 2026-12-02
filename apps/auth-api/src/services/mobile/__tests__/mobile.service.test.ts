@@ -71,7 +71,7 @@ describe("createMobileService", () => {
       status: "rejected",
       reason: { code: ApiErrorCode.SmsSendFailed, retryAfterSeconds: 50 },
     });
-    const rejected = await Promise.allSettled([service.sendCode("13800000000", VerificationCodeUsage.BindPhone)]);
+    const rejected = await Promise.allSettled([service.sendCode("13800000000", VerificationCodeUsage.ResetPassword)]);
     expect(rejected[0]).toMatchObject({
       status: "rejected",
       reason: { code: ApiErrorCode.SmsCooldown, retryAfterSeconds: 50 },
@@ -122,7 +122,7 @@ describe("createMobileService", () => {
     await service.sendCode("13800000000", VerificationCodeUsage.Login);
     let failure: unknown;
     try {
-      await service.sendCode("13800000000", VerificationCodeUsage.BindPhone);
+      await service.sendCode("13800000000", VerificationCodeUsage.ResetPassword);
     } catch (error) {
       failure = error;
     }

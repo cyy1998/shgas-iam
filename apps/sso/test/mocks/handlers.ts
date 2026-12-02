@@ -12,6 +12,7 @@ export const handlers = [
   http.post("*/api/iam/auth/sms/verify", () => ok({ result: true })),
   http.post("*/api/iam/auth/recovery/password-reset", () => ok(null)),
   http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: true })),
+  http.post("*/api/iam/auth/account/mobile/send-code", () => ok({ retryAfterSeconds: 60 })),
   http.post("*/api/iam/auth/account/mobile", () => ok(null)),
   http.get("*/api/iam/auth/client/status", () =>
     ok({

@@ -3,10 +3,16 @@ import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
 import { request, ServiceError } from "@sso/lib/request";
 import { message } from "antd";
 
-export async function submitSmsCode(path: string, body: { code: string }, getNewCode: string) {
+export async function submitSmsCode(
+  path: string,
+  body: { code: string },
+  getNewCode: string,
+  headers?: Record<string, string>,
+) {
   try {
     return await request<void>(path, {
       method: "POST",
+      headers,
       body: JSON.stringify(body),
       suppressErrorMessage: true,
     });

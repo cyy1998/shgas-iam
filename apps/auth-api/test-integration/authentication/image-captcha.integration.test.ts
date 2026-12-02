@@ -92,7 +92,7 @@ test("refreshes the image and binds the proof to its operation, target and SMS u
     expect(differentTarget).toBe(false);
     const differentUsage = await service.verifyProof(action, {
       ...original,
-      sms: { ...context.sms, usage: VerificationCodeUsage.BindPhone },
+      sms: { ...context.sms, usage: VerificationCodeUsage.ResetPassword },
     });
     expect(differentUsage).toBe(false);
     const consumed = await service.verifyProof(action, original);

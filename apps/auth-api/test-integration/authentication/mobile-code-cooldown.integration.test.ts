@@ -46,7 +46,7 @@ test("concurrent service instances share one send across purposes and whitespace
   try {
     const results = await Promise.allSettled(
       Array.from({ length: 20 }, (_, i) =>
-        f.services[i % 2]!.sendCode(i % 2 ? " 13800000000 " : "13800000000", i % 2 ? "bindPhone" : "login"),
+        f.services[i % 2]!.sendCode(i % 2 ? " 13800000000 " : "13800000000", i % 2 ? "resetPassword" : "login"),
       ),
     );
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
@@ -74,7 +74,7 @@ test("rejected sends preserve the code and consuming it does not release cooldow
     expect(valid).toBe(true);
     const consumed = await service.consumeVerificationCode("login", "13800000000", "1234");
     expect(consumed).toBe(true);
-    const afterConsume = await Promise.allSettled([f.services[1]!.sendCode("13800000000", "bindPhone")]);
+    const afterConsume = await Promise.allSettled([f.services[1]!.sendCode("13800000000", "resetPassword")]);
     expect(afterConsume[0]).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.SmsCooldown } });
     expect(f.sender).toHaveBeenCalledTimes(1);
   } finally {

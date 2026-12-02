@@ -8,14 +8,12 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
-import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { ServiceError } from "@sso/lib/request";
 import { useSso } from "@sso/models/sso-context";
-import { mobileSet, passwordChange } from "@sso/services/account";
-import { selfMobileSendMsg } from "@sso/services/open";
+import { mobileSet, passwordChange, sendMobileBindingCode } from "@sso/services/account";
 import type { Employment } from "@sso/types/api";
-import { confirmPasswordRule, passwordRule, phoneRule } from "@sso/utils/form-check";
+import { confirmPasswordRule, passwordRule, phoneRule, smsCodeRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
 import { useEffect, useState } from "react";
@@ -32,7 +30,6 @@ import {
 type TabKey = "password" | "mobile";
 
 export default function UserInfoPage() {
-  const { verify: withHumanVerification, captcha, cancel: cancelVerification } = useHumanVerification();
   const navigate = useNavigate();
   const { userInfo, userInfoStatus, loadUserInfo } = useSso();
   const [activeKey, setActiveKey] = useState<TabKey>("password");
@@ -55,11 +52,8 @@ export default function UserInfoPage() {
     if (isCounting || smsSending || submitting) return;
     try {
       setSmsSending(true);
-      const body = { phoneNumber, usage: "bindPhone" } as const;
-      await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        selfMobileSendMsg({ ...body, capToken }, imageCaptchaProof),
-      );
-      startCountdown();
+      const { retryAfterSeconds } = await sendMobileBindingCode(phoneNumber);
+      startCountdown(retryAfterSeconds);
     } catch (e) {
       restoreCountdown(e);
       if (!(e instanceof ServiceError)) throw e;
@@ -86,7 +80,8 @@ export default function UserInfoPage() {
   };
 
   const submitMobile = async () => {
-    const v = await mobileForm.validateFields();
+    const v = await mobileForm.validateFields().catch(() => undefined);
+    if (!v) return;
     setSubmitting(true);
     try {
       await mobileSet({ phoneNumber: v.phoneNumber, code: v.code });
@@ -173,7 +168,6 @@ export default function UserInfoPage() {
                 <Tabs
                   className="settings-tabs"
                   defaultActiveKey="security"
-                  onChange={cancelVerification}
                   items={[
                     {
                       key: "security",
@@ -227,10 +221,7 @@ export default function UserInfoPage() {
 
                             <Tabs
                               activeKey={activeKey}
-                              onChange={(k) => {
-                                cancelVerification();
-                                setActiveKey(k as TabKey);
-                              }}
+                              onChange={(k) => setActiveKey(k as TabKey)}
                               items={[
                                 {
                                   key: "password",
@@ -281,14 +272,7 @@ export default function UserInfoPage() {
                             )}
 
                             {activeKey === "mobile" && (
-                              <Form
-                                form={mobileForm}
-                                layout="vertical"
-                                requiredMark={false}
-                                onValuesChange={(changed) => {
-                                  if ("phoneNumber" in changed) cancelVerification();
-                                }}
-                              >
+                              <Form form={mobileForm} layout="vertical" requiredMark={false}>
                                 <div className="current-mobile">
                                   <span>当前手机号</span>
                                   <strong>{userInfo?.profile?.phone || "-"}</strong>
@@ -296,26 +280,18 @@ export default function UserInfoPage() {
                                 <Form.Item label="新手机号" name="phoneNumber" rules={[phoneRule]}>
                                   <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
                                 </Form.Item>
-                                <Form.Item
-                                  label="验证码"
-                                  name="code"
-                                  rules={[{ required: true, message: "请输入验证码" }]}
-                                >
+                                <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>
                                   <VerificationCodeInput
+                                    format="sms-otp"
                                     placeholder="请输入验证码"
                                     prefix={<LockOutlined />}
                                     buttonDisabled={isCounting || smsSending || submitting}
                                     buttonText={
-                                      smsSending && !captcha
-                                        ? "发送中"
-                                        : countdown <= 0
-                                          ? "获取验证码"
-                                          : `${countdown} s`
+                                      smsSending ? "发送中" : countdown <= 0 ? "获取验证码" : `${countdown} s`
                                     }
                                     onSendCode={sendCode}
                                   />
                                 </Form.Item>
-                                {captcha}
                               </Form>
                             )}
 

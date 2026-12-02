@@ -1,6 +1,9 @@
+import { SMS_CODE_REGEX } from "@iam/contracts";
 import type { Rule } from "antd/es/form";
 
 export const PHONE_REGEX = /^1\d{10}$/;
+
+export const smsCodeRule: Rule = { required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位数字验证码" };
 
 // 至少 8 位、含字母与数字、不含空格
 export const PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d)(?!.*\s).{8,}$/i;
