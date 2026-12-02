@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { SMS_CODE_REGEX } from "@iam/contracts";
 import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import Redis from "ioredis";
 import type { E2EScenarioReferences } from "../seed/seed.ts";
+import type { SmsDeliveryTarget } from "../stubs/sms-provider.ts";
 import { type E2EComposeRun, readE2EComposeRun, runComposeCommand } from "./compose-runtime.ts";
 import { restorePostgresSnapshot } from "./postgres-snapshot.ts";
 
@@ -110,15 +112,18 @@ async function resetE2EStubs(stubsOrigin: string, stubsToken: string, runId: str
 
 export async function readDeliveredSmsCode(
   context: Pick<E2ERunContext, "stubsOrigin" | "stubsToken">,
+  { phoneNumber, purpose }: SmsDeliveryTarget,
   options: { timeoutMs?: number; intervalMs?: number; signal?: AbortSignal } = {},
 ) {
+  const url = new URL("/_stubs/sms", context.stubsOrigin);
+  url.search = new URLSearchParams({ phoneNumber, purpose }).toString();
   const timeoutMs = options.timeoutMs ?? 5_000;
   const intervalMs = options.intervalMs ?? 100;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     options.signal?.throwIfAborted();
     const requestTimeout = AbortSignal.timeout(3_000);
-    const response = await fetch(new URL("/_stubs/sms", context.stubsOrigin), {
+    const response = await fetch(url, {
       headers: { authorization: `Bearer ${context.stubsToken}` },
       redirect: "error",
       signal: options.signal ? AbortSignal.any([options.signal, requestTimeout]) : requestTimeout,
@@ -132,7 +137,7 @@ export async function readDeliveredSmsCode(
       typeof payload === "object" && payload !== null && "code" in payload && typeof payload.code === "string"
         ? payload.code
         : "";
-    if (/^(?:[0-9]{6}|[0-9]{4})$/u.test(code)) return code;
+    if (SMS_CODE_REGEX.test(code)) return code;
     if (Date.now() + intervalMs > deadline) break;
     await delay(intervalMs, undefined, { signal: options.signal });
   }

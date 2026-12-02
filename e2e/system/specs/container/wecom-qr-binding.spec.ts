@@ -144,8 +144,7 @@ test("WeCom SMS binding continues the original Custom SSO application after swit
     expect(sent.request().postDataJSON()).toMatchObject({ phoneNumber: smsBindingMobile });
     expect(sent.status()).toBe(200);
     expect(await sent.json()).toMatchObject({ data: { decision: "sent" } });
-    const code = await readDeliveredSmsCode(runtime);
-    expect(code).toMatch(/^[0-9]{6}$/u);
+    const code = await readDeliveredSmsCode(runtime, { phoneNumber: smsBindingMobile, purpose: "企业微信扫码绑定" });
 
     await page.getByRole("button", { name: "使用密码验证" }).click();
     await page.getByRole("button", { name: "使用短信验证" }).click();

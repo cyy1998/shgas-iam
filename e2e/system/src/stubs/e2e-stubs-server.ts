@@ -52,7 +52,8 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
       if (url.pathname === "/_stubs/sms") {
         if (!isAuthorized(request)) return new Response(null, { status: 401 });
         if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
-        return Response.json({ code: sms.latestCode() }, { headers: { "cache-control": "no-store" } });
+        const code = sms.latestCode(url.searchParams.get("phoneNumber"), url.searchParams.get("purpose"));
+        return Response.json({ code }, { headers: { "cache-control": "no-store" } });
       }
 
       if (url.pathname === "/_stubs/reset") {

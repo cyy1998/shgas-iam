@@ -4,13 +4,19 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { PasswordResetResultSchema, PublicClientStatusDtoSchema, SMS_CODE_PATTERN } from "@iam/contracts";
+import {
+  InternalErrorResponseSchema,
+  StandardErrorResponseSchema,
+} from "@iam/api-core/core/openapi/schemas/error-response-schema";
+import { ApiErrorCode, PasswordResetResultSchema, PublicClientStatusDtoSchema, SMS_CODE_PATTERN } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { MaskedMobileSchema } from "./open.schema";
 
 const routePrefix = "";
 const tags = ["Authentication"];
+const retryAfter = {
+  "Retry-After": { schema: { type: "integer" as const, minimum: 1 }, description: "可重试前等待秒数" },
+};
 
 export const clientStatus = createRoute({
   method: "get",
@@ -65,10 +71,11 @@ export const codeSend = createRoute({
   method: "post",
   path: `${routePrefix}/sms/send`,
   tags,
+  description: "公开发码仅用于短信登录和找回密码。找回密码时按用户名查找已绑定手机号。",
   request: {
     body: jsonContentRequired(
       z.object({
-        phoneNumber: z.string().optional().openapi({ example: "138****1234" }),
+        phoneNumber: z.string().optional().openapi({ example: "13800001234", description: "短信登录的完整手机号" }),
         username: z.string().optional().openapi({ example: "zhangsan" }),
         usage: z.enum(Object.values(VerificationCodeUsage)).openapi({ example: "login" }),
         capToken: z.string().optional(),
@@ -81,9 +88,22 @@ export const codeSend = createRoute({
     [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "短信发送结果"),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
       ...jsonContent(StandardErrorResponseSchema, "短信请求触及来源限流、手机号冷却或发送配额"),
-      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "可重试前等待秒数" } },
+      headers: retryAfter,
     },
-    [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "短信服务暂时不可用"),
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: {
+      ...jsonContent(
+        z.union([
+          StandardErrorResponseSchema.extend({ code: z.literal(ApiErrorCode.SmsSendFailed) }),
+          InternalErrorResponseSchema,
+        ]),
+        "短信发送失败或服务器内部错误。发送失败时可能返回 Retry-After。",
+      ),
+      headers: retryAfter,
+    },
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: {
+      ...jsonContent(StandardErrorResponseSchema, "短信服务暂时不可用。发送结果待确认时返回 Retry-After。"),
+      headers: retryAfter,
+    },
   },
 });
 
@@ -91,6 +111,7 @@ export const passwordReset = createRoute({
   method: "post",
   path: `${routePrefix}/recovery/password-reset`,
   tags,
+  description: "同次提交六位验证码与新密码。密码更新提交后尝试撤销既有会话，响应同时报告撤销与审计结果。",
   request: {
     body: jsonContentRequired(
       z.object({
@@ -111,7 +132,7 @@ export const passwordReset = createRoute({
     ),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
       ...jsonContent(StandardErrorResponseSchema, "找回密码尝试过于频繁"),
-      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "可重试前等待秒数" } },
+      headers: retryAfter,
     },
   },
 });
