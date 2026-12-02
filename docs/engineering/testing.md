@@ -4,13 +4,13 @@
 
 ## 验证选择
 
-| 要验证的事实                      | 选择依据                                                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 类型兼容、包出口、依赖方向        | 消费方 typecheck 与 `pnpm check:architecture`（[架构守卫](#架构守卫)）                                           |
-| 业务规则、DTO 裁剪、前端交互      | Unit（L1）：进程内、内存 Hono、jsdom 或无网络 MSW，Turbo 编排缓存                                                |
-| 事务、恢复、正式接线、POSIX 信号  | Integration（L2）：真实 PostgreSQL/Redis/APISIX/子进程，`pnpm test:integration` 调度                             |
-| 跨服务旅程、真实代理 Cookie、镜像 | Full-system E2E（L3）：独占生产容器 Compose 栈 + 9 个业务旅程（`pnpm test:e2e`）；Cookie 域隔离须经真实 hostname |
-| 目标环境恢复、放流                | 按[运维操作入口](../releases/README.md)核验现场配置、数据与入口                                                  |
+| 要验证的事实                      | 选择依据                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 类型兼容、包出口、依赖方向        | 消费方 typecheck 与 `pnpm check:architecture`（[架构守卫](#架构守卫)）                            |
+| 业务规则、DTO 裁剪、前端交互      | Unit（L1）：进程内、内存 Hono、jsdom 或无网络 MSW，Turbo 编排缓存                                 |
+| 事务、恢复、正式接线、POSIX 信号  | Integration（L2）：真实 PostgreSQL/Redis/APISIX/子进程，`pnpm test:integration` 调度              |
+| 跨服务旅程、真实代理 Cookie、镜像 | Full-system E2E（L3）：独占生产容器 Compose 栈（`pnpm test:e2e`）；Cookie 域隔离须经真实 hostname |
+| 目标环境恢复、放流                | 按[运维操作入口](../releases/README.md)核验现场配置、数据与入口                                   |
 
 ## 路径与命名
 
@@ -68,7 +68,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 ## Full-system E2E
 
-`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行 9 个跨服务旅程。播种后，包含全表截断语句和纯数据导出的 SQL 快照直接生成在 PostgreSQL 容器的临时目录中。每个 spec 边界由容器内的 `psql` 在单事务中原地恢复该快照。Compose 删除容器时一并回收快照文件。Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
+`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行跨服务旅程。短信登录、两步找回密码、IAM 根会话绑手机和企微扫码绑定均经 APISIX `/api/iam/auth/*` 与真实浏览器 Cookie 验证，按手机号和用途从短信桩读回六位数字码。播种后，包含全表截断语句和纯数据导出的 SQL 快照直接生成在 PostgreSQL 容器的临时目录中。每个 spec 边界由容器内的 `psql` 在单事务中原地恢复该快照。Compose 删除容器时一并回收快照文件。Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
 
 ### 托管环境验收
 

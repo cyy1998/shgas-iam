@@ -2,11 +2,10 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { readDeliveredSmsCode } from "../runtime/e2e-context.ts";
 import { createE2EStubsServer } from "../stubs/e2e-stubs-server.ts";
-import { smsBindingMobile, smsSignatureKey } from "../stubs/sms-provider.ts";
+import { accountBindingMobile, smsBindingMobile, smsSignatureKey } from "../stubs/sms-provider.ts";
 import { createWecomAuthorizationCode, wecomCorp, wecomSecret } from "../stubs/wecom-provider.ts";
 
-function signSmsRequest(message: string) {
-  const mobile = smsBindingMobile;
+function signSmsRequest(message: string, mobile = smsBindingMobile) {
   const origin = "SHGAS";
   const timestamp = 1_730_000_000;
   const signature = createHmac("sha256", smsSignatureKey)
@@ -90,9 +89,9 @@ describe("4-in-1 e2e-stubs server", () => {
     const unauthRead = await stubs.handleHttp(new Request("http://127.0.0.1:8080/_stubs/sms"));
     expect(unauthRead.status).toBe(401);
 
-    const initialRead = await stubs.handleHttp(
-      new Request("http://127.0.0.1:8080/_stubs/sms", { headers: authHeaders }),
-    );
+    const readbackUrl = new URL("http://127.0.0.1:8080/_stubs/sms");
+    readbackUrl.search = new URLSearchParams({ phoneNumber: smsBindingMobile, purpose: "企业微信扫码绑定" }).toString();
+    const initialRead = await stubs.handleHttp(new Request(readbackUrl, { headers: authHeaders }));
     expect(initialRead.status).toBe(200);
     expect(await initialRead.json()).toEqual({ code: null });
 
@@ -104,39 +103,56 @@ describe("4-in-1 e2e-stubs server", () => {
           mobile: smsBindingMobile,
           origin: "SHGAS",
           timestamp: 1_730_000_000,
-          message: "验证码：8421",
+          message: "您正在进行短信登录，验证码：004567。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。",
           signature: "bad",
         }),
       }),
     );
     expect(badSig.status).toBe(400);
 
-    for (const [message, code] of [
-      ["验证码：8421", "8421"],
-      [
-        "您正在进行企业微信扫码绑定，验证码：004567。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。",
-        "004567",
-      ],
-    ] as const) {
-      const delivered = await stubs.handleHttp(signSmsRequest(message));
-      expect(delivered.status).toBe(200);
-      expect(await delivered.json()).toEqual({ resultCode: "0000", resultInfo: "ok", result: "" });
+    for (const retiredMessage of [
+      "验证码：8421",
+      "验证码：004567",
+      "您正在进行短信登录，验证码：8421。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。",
+    ]) {
+      const rejected = await stubs.handleHttp(signSmsRequest(retiredMessage));
+      expect(rejected.status).toBe(400);
+    }
 
-      const fetchStub = spyOn(globalThis, "fetch").mockImplementation(
-        Object.assign(
-          (url: Parameters<typeof fetch>[0], init?: RequestInit) => stubs.handleHttp(new Request(url, init)),
-          { preconnect: fetch.preconnect },
-        ),
+    const delivered = await stubs.handleHttp(
+      signSmsRequest(
+        "您正在进行企业微信扫码绑定，验证码：004567。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。",
+      ),
+    );
+    expect(delivered.status).toBe(200);
+    expect(await delivered.json()).toEqual({ resultCode: "0000", resultInfo: "ok", result: "" });
+
+    const loginSms = await stubs.handleHttp(
+      signSmsRequest("您正在进行短信登录，验证码：000321。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。"),
+    );
+    expect(loginSms.status).toBe(200);
+    const bindingSms = await stubs.handleHttp(
+      signSmsRequest(
+        "您正在进行绑定或更换手机号，验证码：000124。请于北京时间 12/02 19:30:00 前使用，请勿向他人透露验证码。",
+        accountBindingMobile,
+      ),
+    );
+    expect(bindingSms.status).toBe(200);
+    const fetchStub = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        (url: Parameters<typeof fetch>[0], init?: RequestInit) => stubs.handleHttp(new Request(url, init)),
+        { preconnect: fetch.preconnect },
+      ),
+    );
+    try {
+      const deliveredCode = await readDeliveredSmsCode(
+        { stubsOrigin: "http://127.0.0.1:8080", stubsToken: token },
+        { phoneNumber: smsBindingMobile, purpose: "企业微信扫码绑定" },
+        { timeoutMs: 100 },
       );
-      try {
-        const deliveredCode = await readDeliveredSmsCode(
-          { stubsOrigin: "http://127.0.0.1:8080", stubsToken: token },
-          { timeoutMs: 100 },
-        );
-        expect(deliveredCode).toBe(code);
-      } finally {
-        fetchStub.mockRestore();
-      }
+      expect(deliveredCode).toBe("004567");
+    } finally {
+      fetchStub.mockRestore();
     }
 
     const unauthReset = await stubs.handleHttp(new Request("http://127.0.0.1:8080/_stubs/reset", { method: "POST" }));
@@ -156,10 +172,25 @@ describe("4-in-1 e2e-stubs server", () => {
     );
     expect(reset.status).toBe(204);
 
-    const readAfterReset = await stubs.handleHttp(
-      new Request("http://127.0.0.1:8080/_stubs/sms", { headers: authHeaders }),
-    );
+    const readAfterReset = await stubs.handleHttp(new Request(readbackUrl, { headers: authHeaders }));
     expect(await readAfterReset.json()).toEqual({ code: null });
+  });
+
+  test("ignores a legacy readback payload and preserves leading zeros on the next delivery", async () => {
+    const codes = ["8421", "004567"];
+    const fetchStub = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => Response.json({ code: codes.shift() ?? null }), { preconnect: fetch.preconnect }),
+    );
+    try {
+      const code = await readDeliveredSmsCode(
+        { stubsOrigin: "http://127.0.0.1:8080", stubsToken: token },
+        { phoneNumber: smsBindingMobile, purpose: "短信登录" },
+        { timeoutMs: 100, intervalMs: 1 },
+      );
+      expect(code).toBe("004567");
+    } finally {
+      fetchStub.mockRestore();
+    }
   });
 
   test("serves RP callback terminal HTML and health probe", async () => {

@@ -200,6 +200,7 @@ export function createSeedUsers(scenario: E2EScenarioSeedReferences, passwordHas
       username: smsBindingUsername,
       name: "E2E WeCom SMS User",
       mobile: smsBindingMobile,
+      password: passwordHash,
       status: UserStatus.Enable,
     },
     {

@@ -792,6 +792,18 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     ]),
   );
   expect(authDocument.paths["/auth/sms/verify"]).toBeUndefined();
+  expect(authDocument.paths["/auth/sms/send"].post).toMatchObject({
+    requestBody: {
+      content: {
+        "application/json": { schema: { properties: { usage: { enum: ["login", "resetPassword"] } } } },
+      },
+    },
+    responses: {
+      429: { headers: { "Retry-After": { schema: { type: "integer" } } } },
+      500: { headers: { "Retry-After": { schema: { type: "integer" } } } },
+      503: { headers: { "Retry-After": { schema: { type: "integer" } } } },
+    },
+  });
   expect(authDocument.paths).toMatchObject({
     "/auth/login/password": { post: expect.any(Object) },
     "/auth/login/mobile": { post: expect.any(Object) },
@@ -802,9 +814,11 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     "/auth/client/status": { get: expect.any(Object) },
     "/auth/recovery/users/{username}/masked-mobile": { get: expect.any(Object) },
     "/auth/recovery/password-reset": { post: expect.any(Object) },
-    "/auth/sms/send": { post: expect.any(Object) },
     "/auth/account/password": { post: expect.any(Object) },
     "/auth/account/mobile": { post: expect.any(Object) },
+    "/auth/account/mobile/send-code": {
+      post: { security: [{ IamRootSessionCookie: [] }, { IamRootSessionAuthorization: [] }] },
+    },
     "/auth/wechat-qr": { post: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/status": { get: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/events": { get: expect.any(Object) },
