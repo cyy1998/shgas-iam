@@ -1,7 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSmsClient } from "@auth-api/lib/integrations/sms";
-import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import type {
   SmsChallengeConfig,
@@ -159,18 +158,22 @@ test("a late gateway success cannot activate an overwritten reservation", async 
     return late.promise;
   });
   const older = f.createService(f.clients[0]);
-  const newer = f.createService(f.clients[1], {}, () => 610728);
+  const newer = f.createService(f.clients[1]);
   const pending = Promise.allSettled([older.issue(login)]);
   try {
     await started.promise;
     expect(await newer.consume(login, "004217")).toBe("missing_or_expired");
     await Bun.sleep(1050);
     await newer.issue(login);
+    const delivered = JSON.parse(String(f.fetchMessage.mock.calls[1]?.[1]?.body));
+    const newCode = String(delivered.message).match(/验证码：([0-9]{6})。/u)?.[1];
+    if (!newCode) throw new Error("Expected a new six-digit code");
+    expect(newCode).not.toBe("004217");
     late.resolve(gatewaySuccess());
     const [oldSend] = await pending;
     expect(oldSend).toMatchObject({ status: "rejected", reason: { code: "SMS.CHALLENGE_EXPIRED" } });
     expect(await older.consume(login, "004217")).toBe("invalid");
-    expect(await older.consume(login, "610728")).toBe("verified");
+    expect(await older.consume(login, newCode)).toBe("verified");
     expect(f.fetchMessage).toHaveBeenCalledTimes(2);
   } finally {
     late.resolve(gatewaySuccess());
@@ -197,8 +200,8 @@ test.each(["rejection", "timeout"] as const)(
       expect(failed).toMatchObject({ status: "rejected", reason: { code: "SMS.SEND_FAILED", retryAfterSeconds: 60 } });
       const [retry] = await Promise.allSettled([second.issue({ ...login, purpose: "password_reset" })]);
       expect(retry).toMatchObject({ status: "rejected", reason: { code: "SMS.COOLDOWN", retryAfterSeconds: 60 } });
-      const legacyWait = await createMobileCodeCooldown(f.clients[1]).acquire(login.phone);
-      expect(legacyWait).toBe(60);
+      const legacyWait = await f.clients[1].pttl(`mobile-code-cooldown:${login.phone}`);
+      expect(Math.ceil(legacyWait / 1000)).toBe(60);
       expect(await second.consume(login, "004217")).toBe("missing_or_expired");
       expect(f.fetchMessage).toHaveBeenCalledTimes(1);
     } finally {

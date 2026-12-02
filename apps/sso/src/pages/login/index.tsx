@@ -344,7 +344,6 @@ export default function LoginPage() {
           {(mode === "SMS" || mode === "BMN") && !wechatQrActive && (
             <SmsLoginForm
               key={mode}
-              binding={mode === "BMN"}
               countdown={countdown}
               isCounting={isCounting}
               smsSending={smsSending}

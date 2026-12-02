@@ -12,7 +12,6 @@ function validEnv(): NodeJS.ProcessEnv {
     IAM_AUTH_API_SMS_URL: "https://sms.example.com/send",
     IAM_AUTH_API_WECHAT_CORP_ID: "corp-id",
     IAM_AUTH_API_WECHAT_CORP_SECRET: "corp-secret",
-    IAM_AUTH_API_MAGIC_CODE: "1234",
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "https://iam.internal.example.com",
     IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "https://iam.example.com",
     IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "2026-05-primary",
@@ -230,7 +229,6 @@ describe("Auth API environment", () => {
     "IAM_AUTH_API_SMS_SIGNATURE_KEY",
     "IAM_AUTH_API_WECHAT_CORP_ID",
     "IAM_AUTH_API_WECHAT_CORP_SECRET",
-    "IAM_AUTH_API_MAGIC_CODE",
     "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID",
   ])("rejects a blank %s", (key) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: " \t " })).toThrow(`${key} must not be blank`);
@@ -382,7 +380,7 @@ test("accepts explicit proxy subnets and rejects an all-address trust boundary",
     IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "192.0.2.1/32, 2001:db8::/64",
   });
   expect(env.trustedProxyCidrs).toEqual(["192.0.2.1/32", "2001:db8::/64"]);
-  for (const cidr of ["0.0.0.0/0", "::/0", "invalid"]) {
+  for (const cidr of ["0.0.0.0/0", "::/0", "127.0.0.1/33", "invalid"]) {
     expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_TRUSTED_PROXY_CIDRS: cidr })).toThrow(
       "IAM_AUTH_API_TRUSTED_PROXY_CIDRS",
     );

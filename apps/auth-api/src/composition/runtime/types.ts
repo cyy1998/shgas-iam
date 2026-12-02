@@ -25,9 +25,6 @@ export interface ClockPort {
 
 export interface ApiRuntimeConfig {
   env: Env;
-  auth: {
-    magicCode: string;
-  };
   cap: {
     enabled: boolean;
     siteKey: string;
@@ -73,7 +70,6 @@ export interface CapIntegrationPort {
 
 export interface SmsIntegrationPort {
   sendVerificationMessage: (phoneNumber: string, message: string) => Promise<boolean>;
-  sendMessage: (phoneNumber: string, message: string) => Promise<unknown>;
 }
 
 export interface WechatIntegrationPort {

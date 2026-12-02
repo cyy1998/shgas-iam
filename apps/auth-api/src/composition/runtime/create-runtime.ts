@@ -56,9 +56,6 @@ export function createApiRuntime(options: CreateApiRuntimeOptions): ApiRuntimePo
     clock: runtimeClock,
     config: {
       env: runtimeEnv,
-      auth: {
-        magicCode: runtimeEnv.auth.magicCode,
-      },
       cap: {
         enabled: runtimeEnv.cap.enabled,
         siteKey: runtimeEnv.cap.siteKey,

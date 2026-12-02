@@ -4,12 +4,13 @@ import * as authRoutes from "@auth-api/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@auth-api/routes/open/image-captcha.routes";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
-import { createRecoverySourceResolver } from "@auth-api/routes/open/recovery-source";
+import { createPublicSourceResolver } from "@auth-api/routes/open/public-source";
 import { createPublicHandlers } from "@auth-api/routes/public/public.handlers";
 import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
 import * as ssoRoutes from "@auth-api/routes/sso/sso.routes";
 import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
+import { createSmsSendRateLimit } from "@auth-api/services/sms-challenge/sms-send-rate-limit";
 import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import {
@@ -102,12 +103,13 @@ export function createAuthApiRoutes(options: {
   const open = createOpenHandlers({
     accountRecovery: useCases.accountRecovery,
     recoveryRateLimit: services.recoveryRateLimit,
-    recoverySourceIp: createRecoverySourceResolver(runtime.config.env.trustedProxyCidrs),
+    publicSourceIp: createPublicSourceResolver(runtime.config.env.trustedProxyCidrs),
     auditLogWriter,
     clientService: services.client,
     humanVerification: services.cap,
     humanRiskService: services.humanRisk,
-    mobileService: services.mobile,
+    smsChallenge: services.smsChallenge,
+    smsLogin: createSmsSendRateLimit(runtime.smsChallengeRedis),
     userService: services.user,
   });
 

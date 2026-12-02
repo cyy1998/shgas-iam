@@ -30,6 +30,7 @@ export enum ApiErrorCode {
 
   SmsSourceLimit = "SMS.SOURCE_LIMIT",
   SmsCooldown = "SMS.COOLDOWN",
+  SmsSendRateLimited = "SMS.SEND_RATE_LIMITED",
   SmsHourlyLimit = "SMS.HOURLY_LIMIT",
   SmsDailyLimit = "SMS.DAILY_LIMIT",
   SmsActivationUnconfirmed = "SMS.ACTIVATION_UNCONFIRMED",

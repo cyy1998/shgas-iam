@@ -1,5 +1,6 @@
 import type { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import type { SessionOrigin } from "@auth-api/services/session/session-origin";
+import type { SmsChallengeConsumeResult, SmsChallengeScope } from "@auth-api/services/sms-challenge/sms-challenge.type";
 import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/contracts/audit";
 import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import type { AuthenticationLoginFailureStatus, AuthenticationLoginRestrictionStatus } from "../login-restriction.type";
@@ -48,9 +49,6 @@ export interface LoginWithMobileDeps {
   auditLogWriter: {
     recordAuditLog: (input: MobileLoginAuditInput) => Promise<void>;
   };
-  config: {
-    magicCode: string;
-  };
   humanRisk: {
     recordLoginFailure: (
       action: HumanVerificationAction.MobileLogin,
@@ -80,7 +78,10 @@ export interface LoginWithMobileDeps {
     getActiveUserByMobile: (phoneNumber: string) => Promise<MobileLoginUser | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
   };
-  verificationCodes: {
-    consumeVerificationCode: (usage: "login", phoneNumber: string, code: string) => Promise<boolean>;
+  smsChallenge: {
+    consume: (
+      scope: Extract<SmsChallengeScope, { purpose: "login" }>,
+      code: string,
+    ) => Promise<SmsChallengeConsumeResult>;
   };
 }

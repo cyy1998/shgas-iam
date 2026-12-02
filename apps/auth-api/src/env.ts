@@ -96,7 +96,6 @@ const RawEnvSchema = z
     IAM_AUTH_API_WECHAT_CORP_SECRET: nonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: optionalNonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: optionalNonEmptyString(),
-    IAM_AUTH_API_MAGIC_CODE: nonEmptyString(),
     NODE_ENV: nodeEnvSchema(),
     IAM_AUTH_API_REDIS_URL: redisUrlString(),
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: httpOriginString(),
@@ -219,9 +218,6 @@ export interface Env extends Record<string, unknown> {
     level: string;
     format: "auto" | "json" | "pretty";
   };
-  auth: {
-    magicCode: string;
-  };
   cap: {
     enabled: boolean;
     siteKey: string;
@@ -281,9 +277,6 @@ function toApiEnv(raw: RawEnv): Env {
     log: {
       level: raw.IAM_AUTH_API_LOG_LEVEL,
       format: raw.IAM_AUTH_API_LOG_FORMAT,
-    },
-    auth: {
-      magicCode: raw.IAM_AUTH_API_MAGIC_CODE,
     },
     cap: {
       enabled: raw.IAM_AUTH_API_CAP_ENABLED,

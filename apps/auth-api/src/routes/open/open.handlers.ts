@@ -8,13 +8,14 @@ import type { CapService } from "@auth-api/services/human-verification/cap.servi
 import { InvalidHumanVerificationSiteError } from "@auth-api/services/human-verification/human-verification.error";
 import type { HumanRiskServicePort } from "@auth-api/services/human-verification/human-verification.port";
 import { createHumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
-import type { MobileService } from "@auth-api/services/mobile/mobile.service";
-import type { UserService } from "@auth-api/services/user/user.service";
+import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
+import type { SmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import type { RequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { ResetPasswordUseCase } from "@auth-api/use-cases/account-recovery/reset-password/reset-password.use-case";
 import * as resp from "@iam/api-core/http";
 import { IMAGE_CAPTCHA_PROOF_HEADER, type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts";
 import { OK } from "@iam/contracts/http";
+import { InvalidMobileError } from "@iam/domain/user";
 import { maskMobile } from "./open.presenter";
 import type { OpenRouteHandler } from "./open.type";
 import { requirePhoneNumber } from "./open.validation";
@@ -26,12 +27,16 @@ export interface CreateOpenHandlersDeps {
   };
   auditLogWriter: AuditLogWriterPort;
   recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
-  recoverySourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
+  publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
   humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
   humanRiskService: Pick<HumanRiskServicePort, "recordOpenUserInfoLookup">;
-  mobileService: Pick<MobileService, "sendCode">;
-  userService: Pick<UserService, "getUserMobileByUsername">;
+  smsChallenge: Pick<SmsChallengeService, "issue">;
+  smsLogin: { checkLoginSource: (ip: string | undefined) => Promise<void> };
+  userService: {
+    getUserMobileByUsername: (username: string) => Promise<string | null>;
+    getActiveUserByMobile: (phone: string) => Promise<{ id: number } | null>;
+  };
 }
 
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
@@ -69,8 +74,8 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
     const requestContext = getApiAuditRequestContext(c);
     const isRecovery = usage === VerificationCodeUsage.ResetPassword;
-    const source = isRecovery ? deps.recoverySourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) : undefined;
-    if (isRecovery) requestContext.ip = source ?? null;
+    const source = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP"));
+    requestContext.ip = source ?? null;
     const context = createHumanVerificationContext(requestContext, isRecovery ? username : (phoneNumber ?? username));
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;
@@ -88,8 +93,12 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
       );
       return c.json(resp.ok(data), OK);
     }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber);
-    const data = await deps.mobileService.sendCode(targetPhoneNumber, usage);
+    const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
+    if (!isValidMobileNumber(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
+    await deps.smsLogin.checkLoginSource(source);
+    const user = await deps.userService.getActiveUserByMobile(targetPhoneNumber);
+    if (user === null) return c.json(resp.ok(true), OK);
+    await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone: targetPhoneNumber });
     await deps.auditLogWriter.recordAuditLog(
       withApiRequestContext(
         requestContext,
@@ -100,14 +109,14 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
         }),
       ),
     );
-    return c.json(resp.ok(data), OK);
+    return c.json(resp.ok(true), OK);
   };
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
     const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
     c.header("Cache-Control", "no-store");
     const requestContext = getApiAuditRequestContext(c);
-    requestContext.ip = deps.recoverySourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
+    requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
     const context = createHumanVerificationContext(requestContext, username);
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;

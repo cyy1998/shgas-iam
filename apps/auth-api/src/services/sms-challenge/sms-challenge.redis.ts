@@ -32,15 +32,27 @@ end
 if dayWait > 0 and dayWait >= hourWait then return { "daily_limit", dayWait } end
 if hourWait > 0 then return { "hourly_limit", hourWait } end
 
+-- A resend must replace the previous code even if the first random candidate repeats it.
+local previous = redis.call("HMGET", KEYS[1], "keyVersion", "digest")
+local digest = ARGV[6]
+local useAlternate = 0
+for i = 11, #ARGV, 2 do
+  if previous[1] == ARGV[i] and previous[2] == ARGV[i+1] then
+    digest = ARGV[10]
+    useAlternate = 1
+    break
+  end
+end
+
 redis.call("SET", KEYS[2], "1", "PX", ARGV[3])
 redis.call("DEL", KEYS[1])
 redis.call("HSET", KEYS[1],
-  "sendId", ARGV[4], "state", "pending", "keyVersion", ARGV[5], "digest", ARGV[6],
+  "sendId", ARGV[4], "state", "pending", "keyVersion", ARGV[5], "digest", digest,
   "attempts", 0, "maxAttempts", ARGV[7])
 redis.call("PEXPIREAT", KEYS[1], deadline)
 redis.call("ZADD", KEYS[3], now, ARGV[4])
 redis.call("PEXPIRE", KEYS[3], day)
-return { "reserved", deadline }
+return { "reserved", deadline, useAlternate }
 `;
 
 export const cancelReservationScript = `

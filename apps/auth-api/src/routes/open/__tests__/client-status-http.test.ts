@@ -43,7 +43,7 @@ function fixture(clientCode = "portal") {
       resetPassword: { execute: unexpectedCall },
     },
     recoveryRateLimit: { enforceSendSource: unexpectedCall },
-    recoverySourceIp: () => undefined,
+    publicSourceIp: () => undefined,
     auditLogWriter: { recordAuditLog: unexpectedCall },
     humanVerification: {
       createChallenge: unexpectedCall,
@@ -52,8 +52,9 @@ function fixture(clientCode = "portal") {
       redeemChallenge: unexpectedCall,
     },
     humanRiskService: { recordOpenUserInfoLookup: unexpectedCall },
-    mobileService: { sendCode: unexpectedCall },
-    userService: { getUserMobileByUsername: unexpectedCall },
+    smsChallenge: { issue: unexpectedCall },
+    smsLogin: { checkLoginSource: unexpectedCall },
+    userService: { getUserMobileByUsername: unexpectedCall, getActiveUserByMobile: unexpectedCall },
   });
   const logger = pino({ enabled: false });
   const app = createApp(

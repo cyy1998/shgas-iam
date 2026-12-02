@@ -4,8 +4,7 @@ import { createLoginCredentialParser } from "@auth-api/services/authentication/l
 import { createCapService } from "@auth-api/services/human-verification/cap.service";
 import { createHumanRiskService } from "@auth-api/services/human-verification/human-risk.service";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
-import { createMobileService } from "@auth-api/services/mobile/mobile.service";
-import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
+import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
@@ -99,23 +98,6 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   });
   const credentials = createClientSecretAuthenticator(clientSnapshots.credential);
 
-  const mobileService = createMobileService({
-    cooldown: createMobileCodeCooldown(runtime.redis),
-    redis: runtime.redis,
-    smsSender: {
-      sendMessage: runtime.integrations.sms.sendMessage,
-      async sendVerificationCode(phoneNumber) {
-        const code = runtime.random.integer(1000, 10000);
-        const success = await runtime.integrations.sms.sendVerificationMessage(phoneNumber, `验证码：${code}`);
-        return { success, code };
-      },
-    },
-    userRepository: repositories.user,
-    config: {
-      verificationCodeTtlSeconds: 180,
-    },
-  });
-
   const smsChallenge = createSmsChallengeService({
     redis: runtime.smsChallengeRedis,
     sender: runtime.integrations.sms,
@@ -159,7 +141,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   const userMobileBinding = createUserMobileBinding({
     userRepository: repositories.user,
     smsChallenge,
-    checkValidPhoneNumber: mobileService.checkValidPhoneNumber,
+    checkValidPhoneNumber: isValidMobileNumber,
     redis: runtime.smsChallengeRedis,
     auditLogWriter,
   });
@@ -227,7 +209,6 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     humanRisk: humanRiskService,
     loginCredential: loginCredentialParser,
     loginRestriction,
-    mobile: mobileService,
     smsChallenge,
     subjectAccess,
     subjectAccessLifecycle,

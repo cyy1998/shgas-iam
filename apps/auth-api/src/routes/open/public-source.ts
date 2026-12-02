@@ -1,6 +1,6 @@
 import { BlockList, isIP } from "node:net";
 
-export function createRecoverySourceResolver(trustedProxyCidrs: readonly string[]) {
+export function createPublicSourceResolver(trustedProxyCidrs: readonly string[]) {
   const trustedProxies = new BlockList();
   for (const cidr of trustedProxyCidrs) {
     const slash = cidr.indexOf("/");

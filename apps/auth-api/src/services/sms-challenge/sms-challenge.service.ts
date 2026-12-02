@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "@auth-api/services/mobile/mobile.error";
 import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
+import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
 import { SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts";
 import { InvalidMobileError } from "@iam/domain/user";
 import { SmsActivationUnconfirmedError, SmsChallengeExpiredError, SmsQuotaError } from "./sms-challenge.error";
@@ -70,9 +71,13 @@ export function createSmsChallengeService({
 
   let inFlightSends = 0;
 
+  function digestsForCode(canonical: string, code: string) {
+    return Array.from(config.peppersByVersion, ([version, key]) => [version, digest(key, canonical, code)]).flat();
+  }
+
   async function issue(...[scope, expiresAt]: [scope: StandardScope] | [scope: WechatScope, expiresAt: number]) {
     const phone = scope.phone.trim();
-    if (!/^1[3-9]\d{9}$/u.test(phone)) throw new InvalidMobileError("无效手机号");
+    if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
     if (scope.purpose === "wechat_bind" && !Number.isSafeInteger(expiresAt)) throw new SmsChallengeExpiredError();
     if (inFlightSends >= config.maxConcurrentSends) throw new SmsUnavailableError();
     inFlightSends += 1;
@@ -80,7 +85,11 @@ export function createSmsChallengeService({
       const canonical = canonicalScope(scope, phone);
       const key = challengeKey(canonical);
       const cooldownKey = mobileCodeCooldownKey(phone);
-      const code = String(random.integer(0, 10 ** SMS_CODE_LENGTH)).padStart(SMS_CODE_LENGTH, "0");
+      const codeSpace = 10 ** SMS_CODE_LENGTH;
+      const primary = random.integer(0, codeSpace);
+      const alternate = random.integer(0, codeSpace - 1);
+      const primaryCode = String(primary).padStart(SMS_CODE_LENGTH, "0");
+      const alternateCode = String(alternate >= primary ? alternate + 1 : alternate).padStart(SMS_CODE_LENGTH, "0");
       const sendId = randomUUID();
       const quotaKey = `sms-challenge-quota:${phone}`;
       const reservation = await redis
@@ -95,10 +104,12 @@ export function createSmsChallengeService({
           config.cooldownSeconds * 1000,
           sendId,
           config.activeKeyVersion,
-          digest(pepper, canonical, code),
+          digest(pepper, canonical, primaryCode),
           config.maxAttempts,
           config.hourlyLimit,
           config.dailyLimit,
+          digest(pepper, canonical, alternateCode),
+          ...digestsForCode(canonical, primaryCode),
         )
         .catch(async () => {
           // The gateway has yet to be called. Release only this send's unused reservation.
@@ -106,14 +117,15 @@ export function createSmsChallengeService({
           throw new SmsUnavailableError();
         });
       if (!Array.isArray(reservation) || typeof reservation[1] !== "number") throw new SmsUnavailableError();
-      const [state, value] = reservation;
+      const [state, value, useAlternate] = reservation;
       const waitSeconds = Math.ceil(value / 1000);
       if (state === "cooldown") throw new SmsCooldownError(waitSeconds);
       if (state === "hourly_limit") throw new SmsQuotaError("hour", waitSeconds);
       if (state === "daily_limit") throw new SmsQuotaError("day", waitSeconds);
       if (state === "expired") throw new SmsChallengeExpiredError();
-      if (state !== "reserved") throw new SmsUnavailableError();
+      if (state !== "reserved" || (useAlternate !== 0 && useAlternate !== 1)) throw new SmsUnavailableError();
 
+      const code = useAlternate === 1 ? alternateCode : primaryCode;
       const message = `您正在进行${operation[scope.purpose]}，验证码：${code}。请于北京时间 ${chinaTime.format(value)} 前使用，请勿向他人透露验证码。`;
       try {
         if (!(await sender.sendVerificationMessage(phone, message))) throw new Error("SMS gateway rejected send");
@@ -136,10 +148,7 @@ export function createSmsChallengeService({
   async function consume(scope: SmsChallengeScope, code: string): Promise<SmsChallengeConsumeResult> {
     const canonical = canonicalScope(scope, scope.phone.trim());
     const candidate = SMS_CODE_REGEX.test(code) ? code : "";
-    const candidates = Array.from(config.peppersByVersion, ([version, key]) => [
-      version,
-      digest(key, canonical, candidate),
-    ]).flat();
+    const candidates = digestsForCode(canonical, candidate);
     const result = await redisCommand(() => redis.eval(consumeScript, 1, challengeKey(canonical), ...candidates));
     switch (result) {
       case "verified":

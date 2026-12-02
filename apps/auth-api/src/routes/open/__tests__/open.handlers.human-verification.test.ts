@@ -11,7 +11,8 @@ type ValidTarget = "json" | "query" | "param";
 
 const ensureActionAllowed = mock(async () => undefined);
 const recordOpenUserInfoLookup = mock(async () => undefined);
-const sendCode = mock(async () => true);
+const issue = mock(async () => ({ retryAfterSeconds: 60 }));
+const checkLoginSource = mock(async () => undefined);
 const recordAuditLog = mock(async () => undefined);
 const getUserMobileByUsername = mock(async (): Promise<string | null> => "17721462865");
 const requestPasswordResetCode = mock(async () => true);
@@ -31,7 +32,7 @@ function createHandlers() {
       resetPassword: { execute: resetAccountPassword },
     },
     recoveryRateLimit: { enforceSendSource: async () => undefined },
-    recoverySourceIp: () => undefined,
+    publicSourceIp: () => undefined,
     auditLogWriter: {
       recordAuditLog,
     },
@@ -47,11 +48,11 @@ function createHandlers() {
     humanRiskService: {
       recordOpenUserInfoLookup,
     },
-    mobileService: {
-      sendCode,
-    },
+    smsChallenge: { issue },
+    smsLogin: { checkLoginSource },
     userService: {
       getUserMobileByUsername,
+      getActiveUserByMobile: mock(async () => ({ id: 1001 })),
     },
   });
 }
@@ -76,8 +77,8 @@ beforeEach(() => {
   ensureActionAllowed.mockResolvedValue(undefined);
   recordOpenUserInfoLookup.mockReset();
   recordOpenUserInfoLookup.mockResolvedValue(undefined);
-  sendCode.mockReset();
-  sendCode.mockResolvedValue(true);
+  issue.mockClear();
+  checkLoginSource.mockClear();
   recordAuditLog.mockReset();
   recordAuditLog.mockResolvedValue(undefined);
   getUserMobileByUsername.mockReset();
@@ -115,7 +116,7 @@ describe("createOpenHandlers human verification", () => {
     [new SmsSendFailedError(50), 500, "50"],
     [new SmsUnavailableError(), 503, null],
   ] as const)("serializes SMS error %s with its retry delay", async (error, status, retryAfter) => {
-    sendCode.mockRejectedValueOnce(error);
+    issue.mockRejectedValueOnce(error);
     const app = createOpenRoute(createHandlers());
     app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
     const response = await app.request("/sms/send", {
@@ -138,8 +139,9 @@ describe("createOpenHandlers human verification", () => {
       }),
     );
 
-    await expect(
-      handlers.codeSend(
+    let failure: unknown;
+    try {
+      await handlers.codeSend(
         makeContext({
           json: {
             capToken: undefined,
@@ -148,10 +150,14 @@ describe("createOpenHandlers human verification", () => {
           },
         }) as never,
         undefined as never,
-      ),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+      );
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
-    expect(sendCode).not.toHaveBeenCalled();
+    expect(checkLoginSource).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
   });
 
   test("sends an SMS code after Cap verification succeeds", async () => {
@@ -174,7 +180,7 @@ describe("createOpenHandlers human verification", () => {
       message: "success",
     });
     expect(ensureActionAllowed).toHaveBeenCalled();
-    expect(sendCode).toHaveBeenCalledWith("17721462865", VerificationCodeUsage.Login);
+    expect(issue).toHaveBeenCalledWith({ purpose: "login", userId: 1001, phone: "17721462865" });
     expect(recordAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "auth.sms_code.send",
@@ -223,15 +229,19 @@ describe("createOpenHandlers human verification", () => {
       }),
     );
 
-    await expect(
-      handlers.maskedMobile(
+    let failure: unknown;
+    try {
+      await handlers.maskedMobile(
         makeContext({
           param: { username: "zhangsan" },
           query: {},
         }) as never,
         undefined as never,
-      ),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+      );
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
     expect(getUserMobileByUsername).not.toHaveBeenCalled();
     expect(recordOpenUserInfoLookup).not.toHaveBeenCalled();

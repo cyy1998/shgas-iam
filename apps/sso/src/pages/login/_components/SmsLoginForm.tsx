@@ -10,7 +10,6 @@ export type SmsLoginValues = {
 };
 
 type SmsLoginFormProps = {
-  binding: boolean;
   countdown: number;
   isCounting: boolean;
   smsSending: boolean;
@@ -24,7 +23,6 @@ type SmsLoginFormProps = {
 };
 
 export function SmsLoginForm({
-  binding,
   countdown,
   isCounting,
   smsSending,
@@ -53,13 +51,9 @@ export function SmsLoginForm({
       >
         <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
       </Form.Item>
-      <Form.Item
-        label="验证码"
-        name="code"
-        rules={[binding ? smsCodeRule : { required: true, message: "请输入验证码" }]}
-      >
+      <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>
         <VerificationCodeInput
-          format={binding ? "sms-otp" : undefined}
+          format={"sms-otp"}
           placeholder="验证码"
           prefix={<LockOutlined />}
           buttonDisabled={isCounting || smsSending || submitting}

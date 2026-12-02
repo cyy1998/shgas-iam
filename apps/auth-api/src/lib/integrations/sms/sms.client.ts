@@ -39,11 +39,6 @@ export function createSmsClient(deps: CreateSmsClientDeps) {
         signal.removeEventListener("abort", abort);
       }
     },
-
-    async sendMessage(phoneNumber: string, message: string) {
-      await transport.sendMessage(phoneNumber, message);
-      return true;
-    },
   };
 }
 

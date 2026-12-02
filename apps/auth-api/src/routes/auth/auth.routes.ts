@@ -3,6 +3,7 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
+import { SMS_CODE_REGEX } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 
 const routePrefix = "";
@@ -45,7 +46,7 @@ export const loginMobile = createRoute({
     body: jsonContentRequired(
       z.object({
         phoneNumber: z.string().openapi({ example: "17721462865" }),
-        code: z.string().openapi({ example: "1234" }),
+        code: z.string().regex(SMS_CODE_REGEX, "请输入 6 位数字验证码").openapi({ example: "001234" }),
         capToken: z.string().optional(),
       }),
       "手机登录参数",

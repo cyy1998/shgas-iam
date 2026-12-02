@@ -122,12 +122,18 @@ it.each([
   expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();
 });
 
-it.each(
-  (["login", "bmn", "accountMobile"] as const).flatMap((page) => [
+it.each([
+  {
+    page: "login" as const,
+    code: ApiErrorCode.SmsSendRateLimited,
+    delay: "22",
+    feedback: "当前网络发码请求过于频繁，请稍后重试",
+  },
+  ...(["login", "bmn", "accountMobile"] as const).flatMap((page) => [
     { page, code: ApiErrorCode.SmsHourlyLimit, delay: "3599", feedback: "一小时内发送次数已达上限" },
     { page, code: ApiErrorCode.SmsDailyLimit, delay: "86399", feedback: "一天内发送次数已达上限" },
   ]),
-)("$page shows the wait and feedback supplied for $code", async ({ page, code, delay, feedback }) => {
+])("$page shows the wait and feedback supplied for $code", async ({ page, code, delay, feedback }) => {
   server.use(
     http.post(smsPath(page), () =>
       HttpResponse.json({ code, message: feedback, data: null }, { status: 429, headers: { "Retry-After": delay } }),
@@ -137,6 +143,8 @@ it.each(
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
   expect(showError).toHaveBeenCalledWith(feedback);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + (Number(delay) + 1) * 1000);
+  expect(await screen.findByRole("button", { name: "获取验证码" }, { timeout: 2000 })).toBeEnabled();
 });
 
 it("supports a six-digit numeric OTP and preserves its leading zeros", () => {
