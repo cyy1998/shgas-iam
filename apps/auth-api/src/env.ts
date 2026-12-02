@@ -1,3 +1,4 @@
+import { BlockList, isIP } from "node:net";
 import {
   booleanString,
   httpOriginString,
@@ -32,6 +33,29 @@ const smsPepperIndependenceRule = "peppers must be distinct from each other, the
 const smsQuotaRule = "must be at least IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT";
 const smsKeyVersion = z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/u);
 const smsPepperRecord = z.record(smsKeyVersion, z.string().regex(/^[a-fA-F0-9]{64}$/u));
+
+const smsTrustedProxies = optionalNonEmptyString().transform((value, ctx) => {
+  const proxies = new BlockList();
+  for (const cidr of value?.split(",") ?? []) {
+    const [address, bits, extra] = cidr.trim().split("/");
+    const version = isIP(address ?? "");
+    const prefix = Number(bits);
+    if (
+      !address ||
+      !version ||
+      !bits ||
+      extra !== undefined ||
+      !/^[0-9]+$/u.test(bits) ||
+      prefix < 1 ||
+      prefix > (version === 4 ? 32 : 128)
+    ) {
+      ctx.addIssue({ code: "custom", message: "must list comma-separated IPv4/IPv6 CIDRs with nonzero prefixes" });
+      return z.NEVER;
+    }
+    proxies.addSubnet(address, prefix, version === 4 ? "ipv4" : "ipv6");
+  }
+  return proxies;
+});
 
 function smsPeppers() {
   return nonEmptyString().transform((value, ctx) => {
@@ -75,6 +99,7 @@ const RawEnvSchema = z
     IAM_AUTH_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
     IAM_AUTH_API_SMS_SIGNATURE_KEY: nonEmptyString(),
     IAM_AUTH_API_SMS_URL: httpUrlString(),
+    IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS: smsTrustedProxies,
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: smsPeppers(),
     IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION: nonEmptyStringWithDefault("v1"),
     IAM_AUTH_API_SMS_OTP_TTL_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
@@ -89,7 +114,6 @@ const RawEnvSchema = z
     IAM_AUTH_API_WECHAT_CORP_SECRET: nonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: optionalNonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: optionalNonEmptyString(),
-    IAM_AUTH_API_MAGIC_CODE: nonEmptyString(),
     NODE_ENV: nodeEnvSchema(),
     IAM_AUTH_API_REDIS_URL: redisUrlString(),
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: httpOriginString(),
@@ -211,9 +235,6 @@ export interface Env extends Record<string, unknown> {
     level: string;
     format: "auto" | "json" | "pretty";
   };
-  auth: {
-    magicCode: string;
-  };
   cap: {
     enabled: boolean;
     siteKey: string;
@@ -242,6 +263,7 @@ export interface Env extends Record<string, unknown> {
     namespace: string;
   };
   smsChallenge: SmsChallengeConfig;
+  smsLoginTrustedProxies: BlockList;
   integrations: {
     sms: {
       url: string;
@@ -273,9 +295,6 @@ function toApiEnv(raw: RawEnv): Env {
       level: raw.IAM_AUTH_API_LOG_LEVEL,
       format: raw.IAM_AUTH_API_LOG_FORMAT,
     },
-    auth: {
-      magicCode: raw.IAM_AUTH_API_MAGIC_CODE,
-    },
     cap: {
       enabled: raw.IAM_AUTH_API_CAP_ENABLED,
       siteKey: raw.IAM_AUTH_API_CAP_SITE_KEY,
@@ -303,6 +322,7 @@ function toApiEnv(raw: RawEnv): Env {
     oidc: {
       namespace: raw.IAM_AUTH_API_OIDC_NAMESPACE,
     },
+    smsLoginTrustedProxies: raw.IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS,
     smsChallenge: {
       ttlSeconds: raw.IAM_AUTH_API_SMS_OTP_TTL_SECONDS,
       maxAttempts: raw.IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS,

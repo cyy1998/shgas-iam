@@ -80,8 +80,8 @@ export const codeSend = createRoute({
     ...commonErrorResponses,
     [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "短信发送结果"),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
-      ...jsonContent(StandardErrorResponseSchema, "同手机号短信冷却中"),
-      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "剩余冷却秒数" } },
+      ...jsonContent(StandardErrorResponseSchema, "短信冷却或发送限额已触发"),
+      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "距可再次尝试的秒数" } },
     },
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "短信服务暂时不可用"),
   },
@@ -96,7 +96,9 @@ export const codeVerify = createRoute({
       z.object({
         phoneNumber: z.string().optional().openapi({ example: "138****1234" }),
         username: z.string().optional().openapi({ example: "zhangsan" }),
-        usage: z.enum(Object.values(VerificationCodeUsage)).openapi({ example: "login" }),
+        usage: z.enum([VerificationCodeUsage.ResetPassword, VerificationCodeUsage.BindPhone]).openapi({
+          example: "resetPassword",
+        }),
         code: z.string().openapi({ example: "1234" }),
       }),
       "验证短信验证码参数",

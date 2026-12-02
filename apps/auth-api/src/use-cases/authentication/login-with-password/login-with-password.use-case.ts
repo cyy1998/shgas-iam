@@ -58,7 +58,7 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
       throw new LoginFailedError(formatTemporaryLoginRestrictionMessage(restriction));
     }
     const isMatch = await deps.users.checkPassword(activeUser.username, input.password);
-    if (!isMatch && input.password !== deps.config.magicCode) {
+    if (!isMatch) {
       await deps.humanRisk.recordLoginFailure(HumanVerificationAction.PasswordLogin, context);
       const failureResult: AuthenticationLoginFailureStatus = await runLoginProtection(() =>
         deps.loginRestriction.recordFailure({

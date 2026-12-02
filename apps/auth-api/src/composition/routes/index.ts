@@ -9,6 +9,7 @@ import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
 import * as ssoRoutes from "@auth-api/routes/sso/sso.routes";
 import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
+import { createSmsSendRateLimit } from "@auth-api/services/sms-challenge/sms-send-rate-limit";
 import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import {
@@ -104,6 +105,11 @@ export function createAuthApiRoutes(options: {
     humanVerification: services.cap,
     humanRiskService: services.humanRisk,
     mobileService: services.mobile,
+    smsChallenge: services.smsChallenge,
+    smsLogin: {
+      ...createSmsSendRateLimit(runtime.smsChallengeRedis),
+      trustedProxies: runtime.config.env.smsLoginTrustedProxies,
+    },
     userService: services.user,
   });
 

@@ -25,9 +25,6 @@ export interface ClockPort {
 
 export interface ApiRuntimeConfig {
   env: Env;
-  auth: {
-    magicCode: string;
-  };
   cap: {
     enabled: boolean;
     siteKey: string;

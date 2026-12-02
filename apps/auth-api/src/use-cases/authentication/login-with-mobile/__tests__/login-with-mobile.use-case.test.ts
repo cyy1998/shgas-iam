@@ -50,7 +50,9 @@ function createFixture(
     : never = [];
   const humanRiskFailures: unknown[][] = [];
   const ensureActionAllowed = mock(async () => undefined);
-  const consumeVerificationCode = mock(async () => overrides.codeValid ?? false);
+  const consume = mock<LoginWithMobileDeps["smsChallenge"]["consume"]>(async () =>
+    overrides.codeValid ? "verified" : "invalid",
+  );
   const getRestriction = mock(async () => overrides.restriction ?? null);
   const recordFailure = mock(async () => ({
     failureCount: 5,
@@ -64,7 +66,6 @@ function createFixture(
   });
   const deps: LoginWithMobileDeps = {
     auditLogWriter: { recordAuditLog },
-    config: { magicCode: "MAGIC" },
     humanRisk: {
       recordLoginFailure: mock(async (...args) => {
         humanRiskFailures.push(args);
@@ -87,13 +88,13 @@ function createFixture(
         mobile: userDetail.mobile,
       })),
     },
-    verificationCodes: { consumeVerificationCode },
+    smsChallenge: { consume },
   };
 
   return {
     auditLogs,
     clearLoginState,
-    consumeVerificationCode,
+    consume,
     createPrincipalSession,
     deps,
     ensureActionAllowed,
@@ -110,30 +111,32 @@ describe("createLoginWithMobileUseCase", () => {
     const useCase = createLoginWithMobileUseCase(fixture.deps);
     const longUserAgent = `mobile-browser/${"x".repeat(600)}`;
 
-    await expect(
-      useCase.execute(
-        {
-          code: "1234",
-          phoneNumber: userDetail.mobile,
+    const result = await useCase.execute(
+      {
+        code: "001234",
+        phoneNumber: userDetail.mobile,
+      },
+      {
+        requestContext: {
+          sourceApp: "iam",
+          requestId: "req-mobile",
+          traceId: null,
+          ip: "203.0.113.12",
+          userAgent: longUserAgent,
+          route: "/auth/login/mobile",
+          method: "POST",
         },
-        {
-          requestContext: {
-            sourceApp: "iam",
-            requestId: "req-mobile",
-            traceId: null,
-            ip: "203.0.113.12",
-            userAgent: longUserAgent,
-            route: "/auth/login/mobile",
-            method: "POST",
-          },
-        },
-      ),
-    ).resolves.toEqual({
+      },
+    );
+    expect(result).toEqual({
       isMobileSet: true,
       token: "session-token",
     });
 
-    expect(fixture.consumeVerificationCode).toHaveBeenCalledWith("login", userDetail.mobile, "1234");
+    expect(fixture.consume).toHaveBeenCalledWith(
+      { purpose: "login", userId: userDetail.id, phone: userDetail.mobile },
+      "001234",
+    );
     expect(fixture.getRestriction).toHaveBeenCalledWith(userDetail.id);
     expect(fixture.clearLoginState).toHaveBeenCalledWith(userDetail.id);
     expect(fixture.createPrincipalSession).toHaveBeenCalledWith(subjectIdentifier, {
@@ -147,25 +150,30 @@ describe("createLoginWithMobileUseCase", () => {
 
   test("rejects replay after the verification code has been consumed", async () => {
     const fixture = createFixture();
-    fixture.consumeVerificationCode.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    fixture.consume.mockResolvedValueOnce("verified").mockResolvedValueOnce("missing_or_expired");
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).resolves.toEqual({
+    const result = await useCase.execute({ code: "001234", phoneNumber: userDetail.mobile });
+    expect(result).toEqual({
       isMobileSet: true,
       token: "session-token",
     });
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toThrow("验证码错误");
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
-    expect(fixture.consumeVerificationCode).toHaveBeenCalledTimes(2);
+    expect(fixture.consume).toHaveBeenCalledTimes(2);
   });
 
   test("invalid code delegates one atomic failure transition with the mobile trigger method", async () => {
     const fixture = createFixture();
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "0000", phoneNumber: userDetail.mobile })).rejects.toThrow(
-      "最后触发方式：手机验证码",
-    );
+    const failure = await useCase
+      .execute({ code: "000000", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
     expect(fixture.humanRiskFailures).toEqual([
       [
@@ -192,30 +200,26 @@ describe("createLoginWithMobileUseCase", () => {
     const fixture = createFixture({ user: null });
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "0000", phoneNumber: userDetail.mobile })).rejects.toThrow("验证码错误");
+    const failure = await useCase
+      .execute({ code: "000000", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
     expect(fixture.humanRiskFailures).toHaveLength(1);
     expect(fixture.recordFailure).not.toHaveBeenCalled();
-  });
-
-  test("preserves user-not-found after a valid code for an unknown mobile", async () => {
-    const fixture = createFixture({ codeValid: true, user: null });
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toThrow("用户不存在");
-
-    expect(fixture.recordFailure).not.toHaveBeenCalled();
+    expect(fixture.consume).not.toHaveBeenCalled();
   });
 
   test("Temporary Login Restriction prevents code consumption with the canonical audit reason", async () => {
     const fixture = createFixture({ restriction: temporaryRestriction("password") });
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toThrow(
-      "最后触发方式：密码",
-    );
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
-    expect(fixture.consumeVerificationCode).not.toHaveBeenCalled();
+    expect(fixture.consume).not.toHaveBeenCalled();
     expect(fixture.auditLogs[0]).toMatchObject({
       details: { reason: "too_many_login_failures" },
       outcome: "failure",
@@ -227,12 +231,15 @@ describe("createLoginWithMobileUseCase", () => {
     fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toMatchObject({
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
 
-    expect(fixture.consumeVerificationCode).not.toHaveBeenCalled();
+    expect(fixture.consume).not.toHaveBeenCalled();
     expect(fixture.auditLogs).toHaveLength(1);
     expect(fixture.auditLogs[0]).toMatchObject({
       details: { reason: "login_protection_unavailable" },
@@ -246,13 +253,16 @@ describe("createLoginWithMobileUseCase", () => {
     fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toMatchObject({
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
 
     expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
-    expect(fixture.consumeVerificationCode).not.toHaveBeenCalled();
+    expect(fixture.consume).not.toHaveBeenCalled();
   });
 
   test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {
@@ -261,7 +271,10 @@ describe("createLoginWithMobileUseCase", () => {
     fixture.getRestriction.mockRejectedValue(cause);
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toBe(cause);
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toBe(cause);
 
     expect(fixture.auditLogs).toEqual([]);
   });
@@ -271,7 +284,10 @@ describe("createLoginWithMobileUseCase", () => {
     fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "0000", phoneNumber: userDetail.mobile })).rejects.toMatchObject({
+    const failure = await useCase
+      .execute({ code: "000000", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -288,7 +304,10 @@ describe("createLoginWithMobileUseCase", () => {
     fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(useCase.execute({ code: "1234", phoneNumber: userDetail.mobile })).rejects.toMatchObject({
+    const failure = await useCase
+      .execute({ code: "001234", phoneNumber: userDetail.mobile })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -301,20 +320,6 @@ describe("createLoginWithMobileUseCase", () => {
     });
   });
 
-  test("accepts the configured magic code without consuming or recording a failure", async () => {
-    const fixture = createFixture();
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    await expect(useCase.execute({ code: "MAGIC", phoneNumber: userDetail.mobile })).resolves.toEqual({
-      isMobileSet: true,
-      token: "session-token",
-    });
-
-    expect(fixture.consumeVerificationCode).not.toHaveBeenCalled();
-    expect(fixture.recordFailure).not.toHaveBeenCalled();
-    expect(fixture.clearLoginState).toHaveBeenCalledWith(userDetail.id);
-  });
-
   test("stops before lookup when human verification is required", async () => {
     const fixture = createFixture();
     fixture.ensureActionAllowed.mockRejectedValue(
@@ -324,16 +329,17 @@ describe("createLoginWithMobileUseCase", () => {
     );
     const useCase = createLoginWithMobileUseCase(fixture.deps);
 
-    await expect(
-      useCase.execute({
+    const failure = await useCase
+      .execute({
         capToken: "invalid-cap-token",
-        code: "0000",
+        code: "000000",
         phoneNumber: userDetail.mobile,
-      }),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+      })
+      .catch((error: unknown) => error);
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
     expect(fixture.deps.users.getActiveUserByMobile).not.toHaveBeenCalled();
-    expect(fixture.consumeVerificationCode).not.toHaveBeenCalled();
+    expect(fixture.consume).not.toHaveBeenCalled();
     expect(fixture.auditLogs).toHaveLength(0);
   });
 });

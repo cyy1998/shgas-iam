@@ -1,4 +1,5 @@
 import { LockOutlined, MobileOutlined } from "@ant-design/icons";
+import { SMS_CODE_REGEX } from "@iam/contracts";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ type SmsLoginFormProps = {
   countdown: number;
   isCounting: boolean;
   smsSending: boolean;
+  smsOtp: boolean;
   submitting: boolean;
   captcha?: ReactNode;
   submitIcon: ReactNode;
@@ -25,6 +27,7 @@ export function SmsLoginForm({
   countdown,
   isCounting,
   smsSending,
+  smsOtp,
   submitting,
   captcha,
   submitIcon,
@@ -50,8 +53,16 @@ export function SmsLoginForm({
       >
         <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
       </Form.Item>
-      <Form.Item label="验证码" name="code" rules={[{ required: true, message: "请输入验证码" }]}>
+      <Form.Item
+        label="验证码"
+        name="code"
+        rules={[
+          { required: true, message: "请输入验证码" },
+          ...(smsOtp ? [{ pattern: SMS_CODE_REGEX, message: "请输入 6 位数字验证码" }] : []),
+        ]}
+      >
         <VerificationCodeInput
+          format={smsOtp ? "sms-otp" : undefined}
           placeholder="验证码"
           prefix={<LockOutlined />}
           buttonDisabled={isCounting || smsSending || submitting}

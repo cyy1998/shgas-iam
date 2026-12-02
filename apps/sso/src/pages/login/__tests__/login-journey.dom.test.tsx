@@ -30,6 +30,32 @@ function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 
+it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
+  const replace = observeContinuation();
+  const submitted = vi.fn();
+  server.use(
+    http.post("*/api/iam/auth/login/mobile", async ({ request }) => {
+      submitted(await request.json());
+      return ok({ isMobileSet: true, token: "sms-session" });
+    }),
+  );
+  renderSsoApp(`${loginPath}&loginType=SMS`);
+  fill(await screen.findByPlaceholderText("请输入手机号"), "17721462865");
+  const code = screen.getByPlaceholderText("验证码");
+  const submit = screen.getByRole("button", { name: /安全登录/ });
+  fill(code, "1234");
+  fireEvent.click(submit);
+  expect(await screen.findByText("请输入 6 位数字验证码")).toBeVisible();
+  expect(submitted).not.toHaveBeenCalled();
+  expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  expect(code).toHaveAttribute("inputmode", "numeric");
+  expect(code).toHaveAttribute("maxlength", "6");
+  fill(code, "001234");
+  fireEvent.click(submit);
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
+});
+
 it.each(["", "BMN"])(
   "continues via the discovered endpoint preserving business parameters with loginType=%s",
   async (loginType) => {

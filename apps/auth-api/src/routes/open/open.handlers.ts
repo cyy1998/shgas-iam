@@ -1,6 +1,8 @@
+import type { BlockList } from "node:net";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { exposeImageCaptchaTicket } from "@auth-api/middlewares/image-captcha-response";
+import { getSmsRequestIp } from "@auth-api/middlewares/sms-request-ip";
 import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext, withApiRequestContext } from "@auth-api/services/audit/audit.context";
 import { buildSmsCodeSendAudit, buildSmsCodeVerifyAudit } from "@auth-api/services/audit/events/auth.audit";
@@ -9,6 +11,7 @@ import { InvalidHumanVerificationSiteError } from "@auth-api/services/human-veri
 import type { HumanRiskServicePort } from "@auth-api/services/human-verification/human-verification.port";
 import { createHumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
 import type { MobileService } from "@auth-api/services/mobile/mobile.service";
+import type { SmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import type { UserService } from "@auth-api/services/user/user.service";
 import type { RequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { ResetPasswordUseCase } from "@auth-api/use-cases/account-recovery/reset-password/reset-password.use-case";
@@ -16,6 +19,7 @@ import type { VerifyPasswordResetCodeUseCase } from "@auth-api/use-cases/account
 import * as resp from "@iam/api-core/http";
 import { IMAGE_CAPTCHA_PROOF_HEADER, type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts";
 import { OK } from "@iam/contracts/http";
+import { InvalidMobileError } from "@iam/domain/user";
 import { maskMobile } from "./open.presenter";
 import type { OpenRouteHandler } from "./open.type";
 import { requirePhoneNumber } from "./open.validation";
@@ -31,7 +35,12 @@ export interface CreateOpenHandlersDeps {
   humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
   humanRiskService: Pick<HumanRiskServicePort, "recordOpenUserInfoLookup">;
   mobileService: Pick<MobileService, "sendCode" | "checkVerificationCode">;
-  userService: Pick<UserService, "getUserMobileByUsername">;
+  smsChallenge: Pick<SmsChallengeService, "issue">;
+  smsLogin: {
+    trustedProxies: BlockList;
+    checkLoginSource: (ip: string | undefined) => Promise<void>;
+  };
+  userService: Pick<UserService, "getUserMobileByUsername" | "getActiveUserByMobile">;
 }
 
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
@@ -68,6 +77,8 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
     const requestContext = getApiAuditRequestContext(c);
+    const smsLogin = usage === VerificationCodeUsage.Login;
+    if (smsLogin) requestContext.ip = getSmsRequestIp(c, deps.smsLogin.trustedProxies) ?? null;
     const context = createHumanVerificationContext(requestContext, phoneNumber ?? username);
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;
@@ -84,8 +95,16 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
       );
       return c.json(resp.ok(data), OK);
     }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber);
-    const data = await deps.mobileService.sendCode(targetPhoneNumber, usage);
+    const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
+    if (smsLogin) {
+      if (!/^1[3-9][0-9]{9}$/u.test(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
+      await deps.smsLogin.checkLoginSource(context.ip);
+      const user = await deps.userService.getActiveUserByMobile(targetPhoneNumber);
+      if (user === null) return c.json(resp.ok(true), OK);
+      await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone: targetPhoneNumber });
+    } else {
+      await deps.mobileService.sendCode(targetPhoneNumber, usage);
+    }
     await deps.auditLogWriter.recordAuditLog(
       withApiRequestContext(
         requestContext,
@@ -96,7 +115,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
         }),
       ),
     );
-    return c.json(resp.ok(data), OK);
+    return c.json(resp.ok(true), OK);
   };
 
   const codeVerify: OpenRouteHandler<"codeVerify"> = async (c) => {

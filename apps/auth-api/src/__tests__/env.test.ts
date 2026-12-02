@@ -12,7 +12,6 @@ function validEnv(): NodeJS.ProcessEnv {
     IAM_AUTH_API_SMS_URL: "https://sms.example.com/send",
     IAM_AUTH_API_WECHAT_CORP_ID: "corp-id",
     IAM_AUTH_API_WECHAT_CORP_SECRET: "corp-secret",
-    IAM_AUTH_API_MAGIC_CODE: "1234",
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "https://iam.internal.example.com",
     IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "https://iam.example.com",
     IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "2026-05-primary",
@@ -230,7 +229,6 @@ describe("Auth API environment", () => {
     "IAM_AUTH_API_SMS_SIGNATURE_KEY",
     "IAM_AUTH_API_WECHAT_CORP_ID",
     "IAM_AUTH_API_WECHAT_CORP_SECRET",
-    "IAM_AUTH_API_MAGIC_CODE",
     "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID",
   ])("rejects a blank %s", (key) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: " \t " })).toThrow(`${key} must not be blank`);
@@ -261,6 +259,9 @@ describe("Auth API environment", () => {
     ["IAM_AUTH_API_LOG_LEVEL", "verbose"],
     ["IAM_AUTH_API_LOG_FORMAT", "text"],
     ["IAM_AUTH_API_HOSTNAME", "auth/internal"],
+    ["IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS", "0.0.0.0/0"],
+    ["IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS", "::/0"],
+    ["IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS", "127.0.0.1/33"],
     ["IAM_AUTH_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
     ["IAM_AUTH_API_OIDC_NAMESPACE", "invalid/namespace"],
   ])("rejects an invalid %s", (key, value) => {

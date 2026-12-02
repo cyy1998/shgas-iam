@@ -58,7 +58,6 @@ test.each([
               IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: authTestSmsPeppersJson,
               IAM_AUTH_API_WECHAT_CORP_ID: "fixture",
               IAM_AUTH_API_WECHAT_CORP_SECRET: "fixture",
-              IAM_AUTH_API_MAGIC_CODE: "000000",
               IAM_AUTH_API_LOG_FORMAT: "json",
               IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "entry-test",
               IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ "entry-test": "1".repeat(64) }),

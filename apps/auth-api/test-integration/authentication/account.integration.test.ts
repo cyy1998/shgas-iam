@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createAuthApiApp } from "@auth-api/app";
 import { createAuthApiComposition } from "@auth-api/composition";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
+import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import createApp from "@iam/api-core/core/create-app";
 import { customSsoLocalSessionCookieName } from "@iam/api-core/http/custom-sso-transport";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
@@ -27,6 +28,7 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createLoginCredential } from "@iam/login-credential";
+import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -36,6 +38,7 @@ import {
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { eq } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
@@ -232,6 +235,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
 
   return {
     auth,
+    env,
     pg,
     redis,
     userId: user.id,
@@ -264,6 +268,24 @@ async function loginToken(response: Response) {
   const { data } = await response.json();
   expect(response.headers.getSetCookie()[0]).toContain(`global_session=${data.token};`);
   return String(data.token);
+}
+
+async function invalidSmsLogin(response: Response) {
+  const body = await response.json();
+  expect(response.status).toBe(400);
+  expect(response.headers.getSetCookie()).toEqual([]);
+  expect(response.headers.get("Retry-After")).toBeNull();
+  expect(body).toEqual({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误", data: null });
+}
+
+function deliveredLoginCode(sms: { message: string } | undefined) {
+  const code = sms?.message.match(/短信登录，验证码：([0-9]{6})。/u)?.[1];
+  if (!code) throw new Error("Expected a six-digit login code in the SMS provider request");
+  return code;
+}
+
+function wrongCode(code: string) {
+  return code === "000000" ? "000001" : "000000";
 }
 
 test("account password changes work with a root Cookie and keep that session usable", async () => {
@@ -342,11 +364,16 @@ test("password and mobile failures count together while an existing session stay
   }
   const invalidSms = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "999999" });
   expect(invalidSms.status).toBe(400);
-  expect(await invalidSms.json()).toMatchObject({ message: expect.stringContaining("当前已连续失败 5 次") });
+  const invalidBody = await invalidSms.json();
+  expect(invalidBody).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
   const restricted = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "000000" });
   expect(restricted.status).toBe(400);
   expect(restricted.headers.getSetCookie()).toEqual([]);
-  expect(await restricted.json()).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
+  expect(restricted.headers.get("Retry-After")).toBeNull();
+  expect(await restricted.json()).toEqual(invalidBody);
+  const deniedPassword = await f.passwordLogin();
+  expect(deniedPassword.status).toBe(400);
+  expect(await deniedPassword.json()).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
   const session = await f.resolveRoot(root);
   expect(session.status).toBe("resolved");
 });
@@ -458,19 +485,233 @@ test("mobile login rejects a request without credentials", async () => {
   expect(response.status).toBe(422);
 });
 
+test.each(["1234", 123456, "12345a", "123456\n"])("rejects malformed SMS credentials: %j", async (code) => {
+  const f = await fixture();
+  const response = await f.post("/auth/login/mobile", { phoneNumber: mobile, code });
+  expect(response.status).toBe(422);
+  expect(response.headers.getSetCookie()).toEqual([]);
+});
+
+test("production rejects the former bypass value for password and SMS login", async () => {
+  const bypass = "884211";
+  const f = await fixture({ NODE_ENV: "production", IAM_AUTH_API_MAGIC_CODE: bypass });
+  const passwordResponse = await f.passwordLogin(bypass);
+  expect(passwordResponse.status).toBe(400);
+  expect(await passwordResponse.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+  const mobileResponse = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: bypass });
+  expect(mobileResponse.status).toBe(400);
+  expect(await mobileResponse.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(passwordResponse.headers.getSetCookie()).toEqual([]);
+  expect(mobileResponse.headers.getSetCookie()).toEqual([]);
+});
+
 test("SMS login consumes a delivered code and keeps the same-phone cooldown", async () => {
   const f = await fixture();
   const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
   expect(sent.status).toBe(200);
-  const code = f.sms[0]?.message.match(/\d{4}/u)?.[0];
-  if (!code) throw new Error("Expected a code in the SMS provider request");
-  const token = await loginToken(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
+  const code = deliveredLoginCode(f.sms[0]);
+  const preflight = await f.post("/auth/sms/verify", { usage: "login", phoneNumber: mobile, code });
+  expect(preflight.status).toBe(422);
+  const responses = await Promise.all([
+    f.post("/auth/login/mobile", { phoneNumber: ` ${mobile} `, code }),
+    f.post("/auth/login/mobile", { phoneNumber: mobile, code }),
+  ]);
+  const [success, replay] = responses.sort((a, b) => a.status - b.status);
+  if (!success || !replay) throw new Error("Expected both login responses");
+  const token = await loginToken(success);
+  await invalidSmsLogin(replay);
   const session = await f.resolveRoot(token);
   expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
+  const loginCooldown = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const cooldownBody = await loginCooldown.json();
+  const loginDelay = Number(loginCooldown.headers.get("Retry-After"));
+  expect(loginCooldown.status).toBe(429);
+  expect(cooldownBody).toMatchObject({ code: ApiErrorCode.SmsCooldown });
+  expect(loginDelay).toBeGreaterThan(0);
+  expect(loginDelay).toBeLessThanOrEqual(60);
   const cooldown = await f.post("/auth/sms/send", { usage: "resetPassword", username });
   expect(cooldown.status).toBe(429);
   expect(Number(cooldown.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect(f.sms).toHaveLength(1);
+});
+
+test("the login endpoint consumes the exact six-digit string with leading zeros", async () => {
+  const f = await fixture();
+  // Seed the exact edge-case value through the real challenge service; the HTTP app still uses production wiring.
+  const issuer = createSmsChallengeService({
+    redis: f.redis,
+    config: f.env.smsChallenge,
+    sender: { sendVerificationMessage: async () => true },
+    random: { integer: () => 1234 },
+  });
+  await issuer.issue({ purpose: "login", userId: f.userId, phone: mobile });
+  const malformed = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "1234" });
+  expect(malformed.status).toBe(422);
+  const token = await loginToken(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "001234" }));
+  const session = await f.resolveRoot(token);
+  expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
+});
+
+test("unknown and paused accounts share the invalid login response and do not receive SMS", async () => {
+  const f = await fixture();
+  const send = (phoneNumber: string) => f.post("/auth/sms/send", { usage: "login", phoneNumber });
+  const submit = (phoneNumber: string) => f.post("/auth/login/mobile", { phoneNumber, code: "123456" });
+  const accepted = await send(mobile);
+  const acceptedBody = await accepted.json();
+  expect(accepted.status).toBe(200);
+  const code = deliveredLoginCode(f.sms[0]);
+  await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
+
+  await f.pg.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, f.userId));
+  await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
+  for (const target of [mobile, "13800000000"]) {
+    const sent = await send(target);
+    const body = await sent.json();
+    expect(sent.status).toBe(200);
+    expect(sent.headers.get("Retry-After")).toBe(accepted.headers.get("Retry-After"));
+    expect(body).toEqual(acceptedBody);
+    await invalidSmsLogin(await submit(target));
+  }
+  expect(f.sms).toHaveLength(1);
+});
+
+test("reassigning a phone to another active account invalidates the old account's challenge", async () => {
+  const f = await fixture();
+  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  expect(sent.status).toBe(200);
+  const code = deliveredLoginCode(f.sms[0]);
+  const newPhone = "13800000001";
+  await f.pg.db.update(users).set({ mobile: newPhone }).where(eq(users.id, f.userId));
+  const subjectIdentifier = randomUUID();
+  const [newOwner] = await f.pg.db
+    .insert(users)
+    .values({
+      username: "new-mobile-owner",
+      name: "New Mobile Owner",
+      subjectIdentifier,
+      mobile,
+      status: UserStatus.Enable,
+      userType: UserType.Formal,
+    })
+    .returning({ id: users.id });
+  if (!newOwner) throw new Error("Expected the new phone owner");
+  await publishUserDocument(f.pg.db, newOwner.id);
+  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
+    [{ subjectIdentifier, state: "enabled" }],
+    new Date(),
+  );
+  for (const phoneNumber of [mobile, newPhone]) {
+    await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber, code }));
+  }
+  expect((await f.listRoots()).total).toBe(0);
+});
+
+test("the fifth failed attempt burns the delivered code independently of Temporary Login Restriction", async () => {
+  const f = await fixture();
+  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  expect(sent.status).toBe(200);
+  const code = deliveredLoginCode(f.sms[0]);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
+  }
+
+  const restriction = createRedisLoginRestrictionStore({ redis: f.redis });
+  const cleared = await restriction.clearLoginState(f.userId);
+  expect(cleared).toMatchObject({ changed: true, restriction: { triggerMethod: "mobile" } });
+  await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
+});
+
+test("reissuing a code resets the challenge budget and preserves the account failure history", async () => {
+  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
+  const send = () => f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const submit = (code: string) => f.post("/auth/login/mobile", { phoneNumber: mobile, code });
+  const first = await send();
+  expect(first.status).toBe(200);
+  const oldCode = deliveredLoginCode(f.sms[0]);
+  for (let attempt = 0; attempt < 4; attempt++) await invalidSmsLogin(await submit(wrongCode(oldCode)));
+  await Bun.sleep(1100);
+  const resent = await send();
+  expect(resent.status).toBe(200);
+  const freshCode = deliveredLoginCode(f.sms[1]);
+  expect(freshCode).not.toBe(oldCode);
+  await invalidSmsLogin(await submit(oldCode));
+  await invalidSmsLogin(await submit(freshCode));
+
+  const restriction = createRedisLoginRestrictionStore({ redis: f.redis });
+  const cleared = await restriction.clearLoginState(f.userId);
+  expect(cleared).toMatchObject({ changed: true, restriction: { triggerMethod: "mobile" } });
+  await loginToken(await submit(freshCode));
+});
+
+test("issuing a new code during Temporary Login Restriction leaves the restriction in effect", async () => {
+  const f = await fixture();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "123456" }));
+  }
+  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  expect(sent.status).toBe(200);
+  const code = deliveredLoginCode(f.sms[0]);
+  await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
+});
+
+test.each([
+  { dailyLimit: "2", expected: ApiErrorCode.SmsHourlyLimit, seconds: 3600 },
+  { dailyLimit: "1", expected: ApiErrorCode.SmsDailyLimit, seconds: 86400 },
+])(
+  "exposes $expected with a Redis-derived Retry-After and no second delivery",
+  async ({ dailyLimit, expected, seconds }) => {
+    const f = await fixture({
+      IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1",
+      IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
+      IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
+    });
+    const send = () => f.post("/auth/sms/send", { usage: "login", phoneNumber: ` ${mobile} ` });
+    expect((await send()).status).toBe(200);
+    await Bun.sleep(1100);
+    const blocked = await send();
+    const body = await blocked.json();
+    const delay = Number(blocked.headers.get("Retry-After"));
+    expect(blocked.status).toBe(429);
+    expect(body).toMatchObject({ code: expected });
+    expect(delay).toBeGreaterThan(seconds - 10);
+    expect(delay).toBeLessThanOrEqual(seconds);
+    expect(f.sms).toHaveLength(1);
+  },
+);
+
+test.each([false, true])("bounds login sends per source with trusted proxy enabled: %s", async (trustedProxy) => {
+  const f = await fixture(trustedProxy ? { IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS: "127.0.0.1/32" } : {});
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: f.auth.app.fetch });
+  try {
+    const send = (forwarded: string, realIp: string, phoneNumber: string) =>
+      fetch(new URL("/auth/sms/send", server.url), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": forwarded, "X-Real-IP": realIp },
+        body: JSON.stringify({ usage: "login", phoneNumber }),
+      });
+    for (let attempt = 1; attempt <= 10; attempt++) {
+      const response = await send(
+        `203.0.113.${attempt}`,
+        trustedProxy ? "198.51.100.1" : `198.51.100.${attempt}`,
+        "13800000000",
+      );
+      expect(response.status).toBe(200);
+    }
+    const blocked = await send("203.0.113.11", trustedProxy ? "198.51.100.1" : "198.51.100.11", mobile);
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SmsSendRateLimited });
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeLessThanOrEqual(60);
+    expect(f.sms).toHaveLength(0);
+
+    if (trustedProxy) {
+      const allowed = await send("203.0.113.11", "198.51.100.2", mobile);
+      expect(allowed.status).toBe(200);
+      expect(f.sms).toHaveLength(1);
+    }
+  } finally {
+    await server.stop(true);
+  }
 });
 
 test("recovery verification leaves the delivered proof for one password reset", async () => {

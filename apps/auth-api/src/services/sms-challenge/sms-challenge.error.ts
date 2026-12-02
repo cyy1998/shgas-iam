@@ -2,6 +2,16 @@ import { ApiErrorCode } from "@iam/contracts";
 import { BAD_REQUEST, SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts/http";
 import { CustomError } from "@iam/runtime/errors";
 
+export class SmsSendRateLimitError extends CustomError {
+  constructor(public readonly retryAfterSeconds: number) {
+    super("当前网络发码请求过于频繁，请稍后重试", {
+      code: ApiErrorCode.SmsSendRateLimited,
+      httpStatus: TOO_MANY_REQUESTS,
+    });
+    this.name = "SmsSendRateLimitError";
+  }
+}
+
 export class SmsQuotaError extends CustomError {
   constructor(
     window: "hour" | "day",

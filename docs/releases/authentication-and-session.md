@@ -15,6 +15,8 @@
 
 更新顺序：停流排空密码登录 → 全量更新 Auth API 副本并核验启动 → 部署匹配公钥构建的 SSO 前端并刷新 CDN → 受控验证有效密码登录、错密+Cap 触发、无效/过期/重放凭证拒绝及时间边界 → 放流。回退须配对恢复 Auth API 与 SSO 前端并清 CDN；严禁批量清空 `login-credential-nonce:<digest>`。
 
+升级时从 Auth API 的部署环境移除 `IAM_AUTH_API_MAGIC_CODE`，并核验旧万能码在密码和短信登录入口均被拒绝。
+
 ## 图片验证码
 
 启用 `IAM_AUTH_API_CAP_ENABLED` 时图片验证码默认开启，设 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED=false` 并重建 Auth API 可单独关闭；全副本共用独立高熵 `IAM_AUTH_API_CAP_SECRET`。若部署收紧了 CSP 图片源，须放行验证码区域的 PNG `data:` URL。
@@ -25,7 +27,8 @@
 
 - 在部署新版 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
 - `IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION` 默认 `v1`，且必须在密钥映射中存在。轮换时先向全部副本分发新旧两把密钥，再切换发码版本。待最后一个旧版本签发的挑战经过其 TTL 后移除旧密钥。保留原有 Redis 冷却与配额键。
-- 新挑战的 `TTL_SECONDS` 默认 **300 秒**，`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。业务入口迁移到新挑战后使用该 TTL，迁移期间旧发码入口仍沿用 **180 秒**。
+- 短信登录挑战的 `TTL_SECONDS` 默认 **300 秒**，取代原有的 **180 秒**。旧版登录码在 Redis 中按原 TTL 自然过期。新挑战的 `MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。
+- 短信登录发码按来源 IP 限制为 **10 次／分钟**。通过 APISIX 部署时，将 `IAM_AUTH_API_SMS_LOGIN_TRUSTED_PROXY_CIDRS` 配为 Auth API 实际连接对端的最小 APISIX CIDR 集合，以逗号分隔，并核验 APISIX 覆盖 `X-Real-IP`。未匹配可信代理时以连接对端地址计数。发布前经实际入口验证同一来源的阈值、`429 Retry-After` 和其他来源各自独立的配额。
 - 网关确认投递后若 Redis 激活回执丢失，用户收到验证码仍可尝试提交。等待返回的冷却时间后再请求发送。预留回执丢失且 Redis 暂时不可达时，未投递的预留配额可能保留至滚动窗口结束。
 
 ## 企业微信扫码登录配置

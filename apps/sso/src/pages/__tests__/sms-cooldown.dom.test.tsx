@@ -109,8 +109,9 @@ it.each([
 });
 
 it.each([
-  ["SMS.HOURLY_LIMIT", "3599", "一小时内发送次数已达上限"],
-  ["SMS.DAILY_LIMIT", "86399", "一天内发送次数已达上限"],
+  [ApiErrorCode.SmsHourlyLimit, "3599", "一小时内发送次数已达上限"],
+  [ApiErrorCode.SmsDailyLimit, "86399", "一天内发送次数已达上限"],
+  [ApiErrorCode.SmsSendRateLimited, "22", "当前网络发码请求过于频繁，请稍后重试"],
 ] as const)("shows the wait and feedback supplied for %s", async (code, delay, feedback) => {
   server.use(
     http.post("*/api/iam/auth/sms/send", () =>
@@ -121,6 +122,8 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
   expect(showError).toHaveBeenCalledWith(feedback);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + (Number(delay) + 1) * 1000);
+  expect(await screen.findByRole("button", { name: "获取验证码" }, { timeout: 2000 })).toBeEnabled();
 });
 
 it("supports a six-digit numeric OTP and preserves its leading zeros", () => {

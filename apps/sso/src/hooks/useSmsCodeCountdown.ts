@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const DEFAULT_COUNTDOWN_SECONDS = 60;
 const SMS_WAIT_CODES = new Set<string | number>([
   ApiErrorCode.SmsCooldown,
+  ApiErrorCode.SmsSendRateLimited,
   ApiErrorCode.SmsSendFailed,
   ApiErrorCode.SmsHourlyLimit,
   ApiErrorCode.SmsDailyLimit,

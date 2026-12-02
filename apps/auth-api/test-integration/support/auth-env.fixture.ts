@@ -17,7 +17,6 @@ export function authTestEnv(databaseUrl: string, overrides: NodeJS.ProcessEnv = 
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: authTestSmsPeppersJson,
     IAM_AUTH_API_WECHAT_CORP_ID: "fixture",
     IAM_AUTH_API_WECHAT_CORP_SECRET: "fixture",
-    IAM_AUTH_API_MAGIC_CODE: "000000",
     IAM_AUTH_API_PASSWORD_HASH_ROUNDS: "4",
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: internalOrigin,
     IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: externalOrigin,

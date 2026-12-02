@@ -346,6 +346,7 @@ export default function LoginPage() {
               countdown={countdown}
               isCounting={isCounting}
               smsSending={smsSending}
+              smsOtp={mode === "SMS"}
               submitting={submitting}
               captcha={captcha}
               onValuesChange={cancelVerification}

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { BlockList } from "node:net";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
 import createApp from "@iam/api-core/core/create-app";
@@ -52,7 +53,9 @@ function fixture(clientCode = "portal") {
     },
     humanRiskService: { recordOpenUserInfoLookup: unexpectedCall },
     mobileService: { sendCode: unexpectedCall, checkVerificationCode: unexpectedCall },
-    userService: { getUserMobileByUsername: unexpectedCall },
+    smsChallenge: { issue: unexpectedCall },
+    smsLogin: { checkLoginSource: unexpectedCall, trustedProxies: new BlockList() },
+    userService: { getUserMobileByUsername: unexpectedCall, getActiveUserByMobile: unexpectedCall },
   });
   const logger = pino({ enabled: false });
   const app = createApp(

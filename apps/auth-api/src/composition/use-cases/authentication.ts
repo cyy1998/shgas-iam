@@ -13,7 +13,6 @@ interface AuthenticationCompositionOptions {
   runtime: {
     clock: LoginWithOaDeps["clock"];
     config: {
-      auth: LoginWithPasswordDeps["config"];
       env: LoginWithOaDeps["config"];
     };
     redis: LoginWithWechatDeps["cache"];
@@ -25,7 +24,7 @@ interface AuthenticationCompositionOptions {
     oaCurrentSessions: LoginWithOaDeps["currentSessions"];
     humanRisk: LoginWithPasswordDeps["humanRisk"] & LoginWithMobileDeps["humanRisk"];
     loginRestriction: LoginWithPasswordDeps["loginRestriction"] & LoginWithMobileDeps["loginRestriction"];
-    mobile: LoginWithMobileDeps["verificationCodes"];
+    smsChallenge: LoginWithMobileDeps["smsChallenge"];
     principalSessions: LoginWithPasswordDeps["principalSessions"] &
       LoginWithMobileDeps["principalSessions"] &
       LoginWithOaDeps["principalSessions"] &
@@ -41,17 +40,15 @@ export function createAuthenticationUseCases({ auditLogWriter, runtime, services
   return {
     loginWithMobile: createLoginWithMobileUseCase({
       auditLogWriter,
-      config: { magicCode: runtime.config.auth.magicCode },
       humanRisk: services.humanRisk,
       humanVerification: services.cap,
       loginRestriction: services.loginRestriction,
       principalSessions: services.principalSessions,
       users: services.user,
-      verificationCodes: services.mobile,
+      smsChallenge: services.smsChallenge,
     }),
     loginWithPassword: createLoginWithPasswordUseCase({
       auditLogWriter,
-      config: { magicCode: runtime.config.auth.magicCode },
       humanRisk: services.humanRisk,
       humanVerification: services.cap,
       loginRestriction: services.loginRestriction,
