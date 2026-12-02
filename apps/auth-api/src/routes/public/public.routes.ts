@@ -4,15 +4,13 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import {
-  InternalErrorResponseSchema,
-  StandardErrorResponseSchema,
-} from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
-import { ApiErrorCode, SMS_CODE_REGEX } from "@iam/contracts";
+import { SMS_CODE_REGEX, SmsSendResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
+
+import { bindingSmsSendErrors } from "../sms-send.openapi";
 
 const routePrefix = "";
 const tags = ["Account"];
@@ -27,7 +25,6 @@ const rootSessionHeaders = z.object({
 const mobileInput = z.object({
   phoneNumber: z.string().openapi({ example: "17721462865" }),
 });
-const retryAfterHeader = { "Retry-After": { schema: { type: "integer" as const, minimum: 1 } } };
 
 export const passwordChange = createRoute({
   method: "post",
@@ -84,27 +81,7 @@ export const mobileSendCode = createRoute({
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(
-      createSuccessResponseSchema(z.object({ retryAfterSeconds: z.int().nonnegative() })),
-      "短信发送成功及剩余冷却秒数",
-    ),
-    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
-      ...jsonContent(StandardErrorResponseSchema, "短信发送冷却中或达到发送限额"),
-      headers: retryAfterHeader,
-    },
-    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: {
-      ...jsonContent(
-        z.union([
-          StandardErrorResponseSchema.extend({ code: z.literal(ApiErrorCode.SmsSendFailed) }),
-          InternalErrorResponseSchema,
-        ]),
-        "短信发送失败或服务器内部错误",
-      ),
-      headers: retryAfterHeader,
-    },
-    [HttpStatusCodes.SERVICE_UNAVAILABLE]: {
-      ...jsonContent(StandardErrorResponseSchema, "短信服务暂不可用或发送结果待确认"),
-      headers: retryAfterHeader,
-    },
+    ...bindingSmsSendErrors,
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(SmsSendResultSchema), "短信发送成功及剩余冷却秒数"),
   },
 });

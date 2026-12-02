@@ -1,5 +1,5 @@
+import type { LoggerPort } from "@auth-api/composition/runtime";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { exposeImageCaptchaTicket } from "@auth-api/middlewares/image-captcha-response";
 import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext, withApiRequestContext } from "@auth-api/services/audit/audit.context";
@@ -14,11 +14,14 @@ import type { RequestPasswordResetCodeUseCase } from "@auth-api/use-cases/accoun
 import type { ResetPasswordUseCase } from "@auth-api/use-cases/account-recovery/reset-password/reset-password.use-case";
 import * as resp from "@iam/api-core/http";
 import { IMAGE_CAPTCHA_PROOF_HEADER, type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts";
-import { OK } from "@iam/contracts/http";
+import { INTERNAL_SERVER_ERROR, OK } from "@iam/contracts/http";
 import { InvalidMobileError } from "@iam/domain/user";
+import { CustomError } from "@iam/runtime/errors";
+import { SystemLogEvent } from "@iam/runtime/logger";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import { maskMobile } from "./open.presenter";
 import type { OpenRouteHandler } from "./open.type";
-import { requirePhoneNumber } from "./open.validation";
+import { requirePhoneNumber, requireRecoveryUsername } from "./open.validation";
 
 export interface CreateOpenHandlersDeps {
   accountRecovery: {
@@ -26,6 +29,8 @@ export interface CreateOpenHandlersDeps {
     resetPassword: ResetPasswordUseCase;
   };
   auditLogWriter: AuditLogWriterPort;
+  logger: Pick<LoggerPort, "warn">;
+  smsCooldownSeconds: number;
   recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
@@ -73,7 +78,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
     const requestContext = getApiAuditRequestContext(c);
-    const isRecovery = usage === VerificationCodeUsage.ResetPassword;
+    const isRecovery = usage === "password_reset";
     const source = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP"));
     requestContext.ip = source ?? null;
     const context = createHumanVerificationContext(requestContext, isRecovery ? username : (phoneNumber ?? username));
@@ -83,33 +88,43 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
+    c.header("Cache-Control", "no-store");
     if (isRecovery) {
+      const targetUsername = requireRecoveryUsername(username);
       await deps.recoveryRateLimit.enforceSendSource(source);
-      const data = await deps.accountRecovery.requestPasswordResetCode.execute(
-        { username },
-        {
-          requestContext,
-        },
-      );
-      return c.json(resp.ok(data), OK);
+      await deps.accountRecovery.requestPasswordResetCode
+        .execute({ username: targetUsername }, { requestContext })
+        .catch(logDeliveryFailure);
+    } else {
+      const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
+      if (!isValidMobileNumber(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
+      await deps.smsLogin.checkLoginSource(source);
+      await sendLoginCode(targetPhoneNumber).catch(logDeliveryFailure);
     }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
-    if (!isValidMobileNumber(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
-    await deps.smsLogin.checkLoginSource(source);
-    const user = await deps.userService.getActiveUserByMobile(targetPhoneNumber);
-    if (user === null) return c.json(resp.ok(true), OK);
-    await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone: targetPhoneNumber });
-    await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
-        requestContext,
-        buildSmsCodeSendAudit({
-          phoneNumber: targetPhoneNumber,
+    // The published wait is identical for every target, including targets that received no SMS.
+    return c.json(resp.ok({ retryAfterSeconds: deps.smsCooldownSeconds }), OK);
+
+    async function sendLoginCode(phone: string) {
+      const user = await deps.userService.getActiveUserByMobile(phone);
+      if (!user) return;
+      await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone });
+      await deps.auditLogWriter.recordAuditLog(
+        withApiRequestContext(requestContext, buildSmsCodeSendAudit({ phoneNumber: phone, usage, username })),
+      );
+    }
+
+    function logDeliveryFailure(error: unknown) {
+      if (error instanceof CustomError && error.httpStatus < INTERNAL_SERVER_ERROR) return;
+      deps.logger.warn(
+        {
+          ...pickObservabilityContext(requestContext),
+          event: SystemLogEvent.PublicSmsDeliveryUnconfirmed,
           usage,
-          username,
-        }),
-      ),
-    );
-    return c.json(resp.ok(true), OK);
+          code: error instanceof CustomError ? error.code : undefined,
+        },
+        "public SMS delivery unconfirmed",
+      );
+    }
   };
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {

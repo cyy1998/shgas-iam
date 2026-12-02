@@ -6,6 +6,7 @@ import { createHumanRiskService } from "@auth-api/services/human-verification/hu
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
 import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
+import { createSmsSendRateLimit } from "@auth-api/services/sms-challenge/sms-send-rate-limit";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
@@ -198,10 +199,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   const services = {
     accountRecovery: accountRecoveryService,
     recoveryRateLimit: createRecoveryRateLimit(runtime.redis),
-    recoverySessionRevocation: {
-      revokeForPasswordReset: (subjectIdentifier: string) =>
-        sessionRevocation.revokeUserSessions({ subjectId: subjectIdentifier }, "password_reset"),
-    },
+    recoverySessionRevocation: { revokeForPasswordReset: sessionRevocation.revokeForPasswordReset },
     cap: capService,
     imageCaptcha,
     client: clientService,
@@ -210,6 +208,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     loginCredential: loginCredentialParser,
     loginRestriction,
     smsChallenge,
+    smsSendRateLimit: createSmsSendRateLimit(runtime.smsChallengeRedis),
     subjectAccess,
     subjectAccessLifecycle,
     user: userService,

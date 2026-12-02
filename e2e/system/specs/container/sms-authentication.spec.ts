@@ -80,6 +80,10 @@ test("the post-login phone prompt sends and binds only through the IAM root sess
 
   const code = await readDeliveredSmsCode(runtime, { phoneNumber: accountBindingMobile, purpose: "绑定或更换手机号" });
   await page.getByPlaceholder("验证码", { exact: true }).fill(code);
+  let bindingRequests = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url() === accountMobile) bindingRequests += 1;
+  });
   const [bound] = await Promise.all([
     page.waitForResponse(accountMobile),
     page.getByRole("button", { name: "绑定手机号" }).click(),
@@ -89,9 +93,16 @@ test("the post-login phone prompt sends and binds only through the IAM root sess
   expect(await bound.request().headerValue("client")).toBe("iam");
   expect(await bound.request().headerValue("cookie")).toContain("global_session=");
   await expect(page).toHaveURL((url) => url.pathname === "/e2e/custom-sso/callback" && url.searchParams.has("token"));
-  const lookup = await page.request.get(
-    `${origin}/api/iam/auth/recovery/users/${runtime.references.adminUsername}/masked-mobile`,
-  );
-  expect(lookup.status()).toBe(200);
-  expect(await lookup.json()).toMatchObject({ data: { mobile: "138****5559" } });
+  await expect
+    .poll(
+      async () => {
+        const lookup = await page.request.get(
+          `${origin}/api/iam/auth/recovery/users/${runtime.references.adminUsername}/masked-mobile`,
+        );
+        return { status: lookup.status(), body: await lookup.json() };
+      },
+      { timeout: 10_000 },
+    )
+    .toMatchObject({ status: 200, body: { data: { mobile: "138****5559" } } });
+  expect(bindingRequests).toBe(1);
 });

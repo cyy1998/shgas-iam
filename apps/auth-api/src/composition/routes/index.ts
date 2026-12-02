@@ -10,7 +10,6 @@ import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
 import * as ssoRoutes from "@auth-api/routes/sso/sso.routes";
 import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
-import { createSmsSendRateLimit } from "@auth-api/services/sms-challenge/sms-send-rate-limit";
 import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import {
@@ -100,16 +99,19 @@ export function createAuthApiRoutes(options: {
   });
   const login = createRootAuthHandlers({ authentication, config, loginCredentialParser: services.loginCredential });
   const callbacks = createRootSsoHandlers({ authentication, config });
+  const publicSourceIp = createPublicSourceResolver(runtime.config.env.trustedProxyCidrs);
   const open = createOpenHandlers({
     accountRecovery: useCases.accountRecovery,
     recoveryRateLimit: services.recoveryRateLimit,
-    publicSourceIp: createPublicSourceResolver(runtime.config.env.trustedProxyCidrs),
+    publicSourceIp,
+    logger: runtime.logger,
+    smsCooldownSeconds: runtime.config.env.smsChallenge.cooldownSeconds,
     auditLogWriter,
     clientService: services.client,
     humanVerification: services.cap,
     humanRiskService: services.humanRisk,
     smsChallenge: services.smsChallenge,
-    smsLogin: createSmsSendRateLimit(runtime.smsChallengeRedis),
+    smsLogin: services.smsSendRateLimit,
     userService: services.user,
   });
 
@@ -124,7 +126,7 @@ export function createAuthApiRoutes(options: {
   });
   health.get("/ready", async (c) => {
     try {
-      await Promise.all([runtime.redis.ping(), options.verifyDatabase()]);
+      await Promise.all([runtime.redis.ping(), runtime.smsChallengeRedis.ping(), options.verifyDatabase()]);
       return c.json({ status: "ok" }, OK);
     } catch {
       return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);
@@ -185,7 +187,7 @@ export function createAuthApiRoutes(options: {
   const sso = createRouter()
     .openapi(ssoRoutes.loginOA, callbacks.loginOA)
     .openapi(ssoRoutes.loginWX, callbacks.loginWX);
-  const qr = createWechatQrRoutes({ ...options, principalSessions });
+  const qr = createWechatQrRoutes({ ...options, principalSessions, publicSourceIp });
   if (qr) {
     auth.route("/wechat-qr", qr.desktop);
     sso.route("/wechat-qr/mobile", qr.mobile);

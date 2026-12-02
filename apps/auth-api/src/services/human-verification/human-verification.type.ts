@@ -1,11 +1,11 @@
-import type { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import type { ApiRequestContext } from "@auth-api/services/audit/audit.context";
+import type { PublicSmsUsage } from "@iam/contracts";
 
 export type HumanVerificationContext = {
   subject?: string;
   imageCaptchaProof?: string;
   wechatQrRequestId?: string;
-  sms?: { usage: VerificationCodeUsage; username?: string; phoneNumber?: string };
+  sms?: { usage: PublicSmsUsage; username?: string; phoneNumber?: string };
   ip?: string;
   requestId?: string | null;
   traceId?: string | null;

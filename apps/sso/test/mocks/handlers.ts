@@ -8,7 +8,7 @@ export const handlers = [
   http.get("*/sso/.well-known/authentication-configuration", () => ok(authenticationConfig)),
   http.get("*/api/iam/sso/user-info", () => ok(currentUserInfo)),
   http.post("*/api/iam/delegations/search", () => ok([])),
-  http.post("*/api/iam/auth/sms/send", () => ok(null)),
+  http.post("*/api/iam/auth/sms/send", () => ok({ retryAfterSeconds: 37 })),
   http.post("*/api/iam/auth/recovery/password-reset", () =>
     ok({ passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" }),
   ),

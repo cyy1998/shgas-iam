@@ -1,28 +1,35 @@
-import type { PasswordResetResult } from "@iam/contracts";
-import { request } from "@sso/lib/request";
-import type { ClientStatusResult, MaskedMobile, SmsUsage } from "@sso/types/api";
+import { ApiErrorCode, PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts";
+import { request, ServiceError } from "@sso/lib/request";
+import type { ClientStatusResult, MaskedMobile } from "@sso/types/api";
 import { toQueryString } from "@sso/utils/url";
+import { message } from "antd";
 import { imageCaptchaProofOptions } from "./image-captcha";
 import { submitSmsCode } from "./submit-sms-code";
 
-export function sendMessage(
-  body: { phoneNumber?: string; username?: string; usage: SmsUsage; capToken?: string },
+export async function sendMessage(
+  body: { phoneNumber?: string; username?: string; usage: PublicSmsUsage; capToken?: string },
   imageCaptchaProof?: string,
 ) {
-  return request<void>("/auth/sms/send", {
+  const data = await request<unknown>("/auth/sms/send", {
     ...imageCaptchaProofOptions(imageCaptchaProof),
     method: "POST",
     body: JSON.stringify(body),
   });
+  const parsed = SmsSendResultSchema.safeParse(data);
+  if (parsed.success) return parsed.data;
+  const failure = new ServiceError("短信发送结果暂时无法确认，请检查短信", ApiErrorCode.InternalError);
+  message.error(failure.message);
+  throw failure;
 }
 
 export function passwordReset(
   body: { username: string; phoneNumber?: string; code: string; newPassword: string; capToken?: string },
   imageCaptchaProof?: string,
 ) {
-  return submitSmsCode<PasswordResetResult>("/auth/recovery/password-reset", body, "在本页重新获取验证码", {
+  return submitSmsCode("/auth/recovery/password-reset", body, "在本页重新获取验证码", {
     imageCaptchaProof,
     skipAuthRedirect: true,
+    parseData: PasswordResetResultSchema.parse,
   });
 }
 

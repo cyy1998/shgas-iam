@@ -198,10 +198,10 @@ export default function LoginPage() {
         startCountdown(retryAfterSeconds);
         return;
       }
-      await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
+      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
         sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
       );
-      startCountdown();
+      startCountdown(retryAfterSeconds);
     } catch (e) {
       restoreCountdown(e);
       if (!(e instanceof ServiceError || e instanceof HumanVerificationCancelled)) throw e;

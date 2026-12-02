@@ -73,7 +73,7 @@ test("records the existing masked password-reset code audit", async () => {
     requestId: "req-1",
     details: {
       phoneNumber: "177****2865",
-      usage: "resetPassword",
+      usage: "password_reset",
       username: "zhangsan",
     },
   });

@@ -63,6 +63,12 @@ async function openPage(page: Page) {
   return view;
 }
 
+it("uses the server cooldown after an accepted public login send", async () => {
+  await openPage("login");
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+});
+
 it.each(
   (["login", "resetPassword", "bmn", "accountMobile"] as const).flatMap((page) => [
     { page, code: ApiErrorCode.SmsCooldown, status: 429 },

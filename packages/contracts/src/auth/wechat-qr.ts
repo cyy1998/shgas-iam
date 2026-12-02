@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiErrorCode } from "../enums/api-error-code";
-import { SMS_CODE_REGEX } from "./sms-code";
+import { SMS_CODE_REGEX, SmsSendResultSchema } from "./sms-code";
 
 export const WechatQrIdSchema = z.string().regex(/^[0-9a-f]{48}$/u);
 export const WechatQrStatusSchema = z.enum(["waiting", "confirmed", "binding_required", "consumed", "restart"]);
@@ -41,7 +41,11 @@ export const WechatQrBindSmsSchema = WechatQrSendSmsSchema.extend({
   code: z.string().regex(SMS_CODE_REGEX),
 });
 export const WechatQrSendSmsResponseSchema = z.object({
-  data: z.object({ decision: z.enum(["sent", "restart", "pending"]) }),
+  data: z.discriminatedUnion("decision", [
+    SmsSendResultSchema.extend({ decision: z.literal("sent") }),
+    z.object({ decision: z.literal("restart") }),
+    z.object({ decision: z.literal("pending") }),
+  ]),
 });
 
 export const WechatQrEventSchema = z.object({ status: WechatQrStatusSchema });

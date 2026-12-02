@@ -47,6 +47,7 @@ export interface WechatQrBindingPorts {
     issue: (scope: WechatBindingSmsScope, expiresAt: number) => Promise<{ retryAfterSeconds: number }>;
     consume: (scope: WechatBindingSmsScope, code: string) => Promise<SmsChallengeConsumeResult>;
   };
+  checkSendSource: (ip: string | undefined) => Promise<void>;
   verifyUserPassword: (user: { password: string | null }, password: string) => Promise<boolean>;
   uow: UnitOfWorkPort<WechatQrBindingTxPorts>;
   state: Pick<WechatQrState, "readDesktop" | "reserveBinding" | "finishBinding">;

@@ -51,15 +51,17 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
       sourceApp: "auth-api",
       targetUserId: user.id,
     };
-    const batch = await deps.sessionRevocation.revokeForPasswordReset(user.subjectIdentifier).catch(() => null);
+    const revocation = await deps.sessionRevocation.revokeForPasswordReset(user.subjectIdentifier);
+    const batch = revocation.status === "completed" ? revocation.batch : undefined;
     const details = {
       revoked: batch ? batch.userSessionsTerminated + batch.clientSessionsTerminated : 0,
       failed: batch?.results.filter(({ status }) => status === "failed").length ?? 0,
       unknown: batch?.results.filter(({ status }) => status === "unknown").length ?? 0,
       unfinished: batch?.unfinished.length ?? 0,
-      batchUnconfirmed: batch === null,
+      captureFailed: revocation.status === "capture_failed",
+      batchUnconfirmed: revocation.status === "execution_unconfirmed",
     };
-    const incomplete = details.batchUnconfirmed || details.unfinished > 0;
+    const incomplete = details.captureFailed || details.batchUnconfirmed || details.unfinished > 0;
     if (incomplete) {
       deps.logger.warn(
         { ...context, ...details, event: SystemLogEvent.PasswordResetRevocationUnconfirmed },

@@ -20,8 +20,6 @@ export type MaskedMobile = {
   mobile: string | null;
 };
 
-export type SmsUsage = "login" | "resetPassword";
-
 export type HumanVerificationAction =
   | "passwordReset"
   | "sendSmsCode"

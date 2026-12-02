@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
 import { HumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
@@ -15,7 +14,7 @@ const issue = mock(async () => ({ retryAfterSeconds: 60 }));
 const checkLoginSource = mock(async () => undefined);
 const recordAuditLog = mock(async () => undefined);
 const getUserMobileByUsername = mock(async (): Promise<string | null> => "17721462865");
-const requestPasswordResetCode = mock(async () => true);
+const requestPasswordResetCode = mock(async () => undefined);
 const resetAccountPassword = mock(
   async () =>
     ({
@@ -33,6 +32,8 @@ function createHandlers() {
     },
     recoveryRateLimit: { enforceSendSource: async () => undefined },
     publicSourceIp: () => undefined,
+    logger: { warn() {} },
+    smsCooldownSeconds: 37,
     auditLogWriter: {
       recordAuditLog,
     },
@@ -111,25 +112,24 @@ describe("createOpenHandlers human verification", () => {
     );
   });
 
-  test.each([
-    [new SmsCooldownError(37), 429, "37"],
-    [new SmsSendFailedError(50), 500, "50"],
-    [new SmsUnavailableError(), 503, null],
-  ] as const)("serializes SMS error %s with its retry delay", async (error, status, retryAfter) => {
-    issue.mockRejectedValueOnce(error);
-    const app = createOpenRoute(createHandlers());
-    app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-    const response = await app.request("/sms/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phoneNumber: "13800000000", usage: "login" }),
-    });
-    const body = await response.json();
-    expect(response.status).toBe(status);
-    expect(response.headers.get("Retry-After")).toBe(retryAfter);
-    expect(body).toMatchObject({ code: error.code });
-    expect(recordAuditLog).not.toHaveBeenCalled();
-  });
+  test.each([new SmsCooldownError(82), new SmsSendFailedError(50), new SmsUnavailableError()])(
+    "keeps the public acceptance and wait uniform for %s",
+    async (error) => {
+      issue.mockRejectedValueOnce(error);
+      const app = createOpenRoute(createHandlers());
+      app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
+      const response = await app.request("/sms/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber: "13800000000", usage: "login" }),
+      });
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Retry-After")).toBeNull();
+      expect(body).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
+      expect(recordAuditLog).not.toHaveBeenCalled();
+    },
+  );
 
   test("does not send an SMS code when Cap verification is required", async () => {
     const handlers = createHandlers();
@@ -146,7 +146,7 @@ describe("createOpenHandlers human verification", () => {
           json: {
             capToken: undefined,
             phoneNumber: "17721462865",
-            usage: VerificationCodeUsage.Login,
+            usage: "login",
           },
         }) as never,
         undefined as never,
@@ -168,7 +168,7 @@ describe("createOpenHandlers human verification", () => {
         json: {
           capToken: "cap-token",
           phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.Login,
+          usage: "login",
         },
       }) as never,
       undefined as never,
@@ -176,7 +176,7 @@ describe("createOpenHandlers human verification", () => {
 
     expect(result as unknown).toEqual({
       code: 200,
-      data: true,
+      data: { retryAfterSeconds: 37 },
       message: "success",
     });
     expect(ensureActionAllowed).toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe("createOpenHandlers human verification", () => {
         traceId: null,
         details: {
           phoneNumber: "177****2865",
-          usage: VerificationCodeUsage.Login,
+          usage: "login",
           username: undefined,
         },
       }),
@@ -205,7 +205,7 @@ describe("createOpenHandlers human verification", () => {
           capToken: "cap-token",
           phoneNumber: "177****2865",
           username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
+          usage: "password_reset",
         },
       }) as never,
       undefined as never,

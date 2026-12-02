@@ -14,11 +14,14 @@ return 0
 `;
 
 export function createSmsSendRateLimit(redis: SmsChallengeRedisPort) {
-  async function checkLoginSource(ip: string | undefined) {
-    const waitMs = await redis.eval(takeSlot, 1, `sms-send-rate:login:${ip ?? "unknown"}`).catch(() => undefined);
+  async function checkSource(purpose: "login" | "wechat_bind", ip: string | undefined) {
+    const waitMs = await redis.eval(takeSlot, 1, `sms-send-rate:${purpose}:${ip ?? "unknown"}`).catch(() => undefined);
     if (typeof waitMs !== "number" || !Number.isSafeInteger(waitMs) || waitMs < 0) throw new SmsUnavailableError();
     if (waitMs > 0) throw new SmsSendRateLimitError(Math.ceil(waitMs / 1000));
   }
 
-  return { checkLoginSource };
+  return {
+    checkLoginSource: (ip: string | undefined) => checkSource("login", ip),
+    checkWechatBindingSource: (ip: string | undefined) => checkSource("wechat_bind", ip),
+  };
 }

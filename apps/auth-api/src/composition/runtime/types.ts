@@ -87,7 +87,7 @@ export interface ApiRuntimePorts {
   logger: Logger;
   afterCommitLogger: AfterCommitLoggerPort;
   redis: RedisPort;
-  smsChallengeRedis: Pick<RedisPort, "eval" | "disconnect">;
+  smsChallengeRedis: Pick<RedisPort, "eval" | "disconnect" | "ping">;
   passwordHasher: PasswordHasherPort;
   random: RandomPort;
   clock: ClockPort;

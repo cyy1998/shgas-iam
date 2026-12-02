@@ -71,6 +71,7 @@ export const SystemLogEvent = {
   HumanVerificationRequired: "human_verification.required",
   RedirectPatternInvalid: "sso.redirect_pattern.invalid",
   SubjectFactsOperationObserved: "subject_facts.operation.observed",
+  PublicSmsDeliveryUnconfirmed: "auth.sms_code.delivery_unconfirmed",
   PasswordResetRevocationUnconfirmed: "auth.password_reset.revocation_unconfirmed",
   PasswordResetRevocationAuditFailed: "auth.password_reset.revocation_audit_failed",
   PasswordResetRevocationAuditFailedAfterEffect: "auth.password_reset.revocation_audit_failed_after_effect",

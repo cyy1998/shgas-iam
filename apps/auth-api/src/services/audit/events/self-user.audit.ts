@@ -75,11 +75,18 @@ export function buildPasswordResetSuccessAudit(user: UserAuditTarget, phoneNumbe
 
 export function buildPasswordResetRevocationAudit(
   user: UserAuditTarget,
-  details: { revoked: number; failed: number; unknown: number; unfinished: number; batchUnconfirmed: boolean },
+  details: {
+    revoked: number;
+    failed: number;
+    unknown: number;
+    unfinished: number;
+    captureFailed: boolean;
+    batchUnconfirmed: boolean;
+  },
 ): AuditLogInput {
   return {
     action: "auth.password.reset.revoke_sessions",
-    outcome: details.batchUnconfirmed || details.unfinished > 0 ? "failure" : "success",
+    outcome: details.captureFailed || details.batchUnconfirmed || details.unfinished > 0 ? "failure" : "success",
     actorType: "anonymous",
     targetType: "user",
     targetId: user.id,

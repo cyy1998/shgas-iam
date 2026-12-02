@@ -46,7 +46,7 @@ test("two-step password recovery through APISIX revokes the old browser session"
       recoveryPage.getByRole("button", { name: "获取验证码" }).click(),
     ]);
     expect(sent.status()).toBe(200);
-    expect(sent.request().postDataJSON()).toEqual({ usage: "resetPassword", username: smsBindingUsername });
+    expect(sent.request().postDataJSON()).toEqual({ usage: "password_reset", username: smsBindingUsername });
     const code = await readDeliveredSmsCode(runtime, { phoneNumber: smsBindingMobile, purpose: "找回密码" });
     const newPassword = "E2eRecovered42Password";
     await recoveryPage.getByPlaceholder("请输入验证码").fill(code);

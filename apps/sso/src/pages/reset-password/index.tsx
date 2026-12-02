@@ -63,7 +63,9 @@ export default function ResetPasswordPage() {
   const [lookupMissing, setLookupMissing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PasswordResetResult>();
-  const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
+  const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown(
+    account ? JSON.stringify([account.username, account.mobile]) : undefined,
+  );
   const [form1] = Form.useForm<Step1>();
   const [form2] = Form.useForm<Step2>();
 
@@ -110,10 +112,10 @@ export default function ResetPasswordPage() {
     if (!account || isCounting || loading || result) return;
     setLoading(true);
     try {
-      await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ username: account.username, usage: "resetPassword", capToken }, imageCaptchaProof),
+      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
+        sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
       );
-      startCountdown();
+      startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
       if (!(error instanceof ServiceError)) throw error;

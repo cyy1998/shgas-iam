@@ -29,7 +29,11 @@ export interface ResetPasswordUseCaseDeps {
   };
   logger: Pick<LoggerPort, "error" | "warn">;
   sessionRevocation: {
-    revokeForPasswordReset: (subjectIdentifier: string) => Promise<RevocationBatch>;
+    revokeForPasswordReset: (
+      subjectIdentifier: string,
+    ) => Promise<
+      { status: "completed"; batch: RevocationBatch } | { status: "capture_failed" | "execution_unconfirmed" }
+    >;
   };
   recoveryRateLimit: { reserveSubmission: (username: string) => Promise<() => Promise<void>> };
   passwordHasher: {

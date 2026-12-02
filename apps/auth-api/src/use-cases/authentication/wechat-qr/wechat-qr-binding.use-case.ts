@@ -157,6 +157,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
       input.capToken,
       smsHumanContext(binding, input, requestContext),
     );
+    await deps.checkSendSource(requestContext.ip ?? undefined);
     const account = await deps.users.getUserByMobile(input.phoneNumber);
     if (!account) {
       await recordFailure(requestContext, "mobile", "user_lookup_failed");
@@ -165,14 +166,14 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
     await assertUnrestricted(account, "mobile", requestContext);
     await assertAccess(account, "mobile", requestContext, false);
     const current = await deps.state.readDesktop(binding.browser, binding.requestId);
-    if (current?.status === "confirmed") return "pending";
-    if (current?.status !== "binding_required") return "restart";
-    if (current.bindingOwner) return "pending";
-    await deps.sms.issue(
+    if (current?.status === "confirmed") return { decision: "pending" } as const;
+    if (current?.status !== "binding_required") return { decision: "restart" } as const;
+    if (current.bindingOwner) return { decision: "pending" } as const;
+    const { retryAfterSeconds } = await deps.sms.issue(
       { purpose: "wechat_bind", requestId: binding.requestId, userId: account.id, phone: input.phoneNumber },
       binding.expiresAt,
     );
-    return "sent";
+    return { decision: "sent", retryAfterSeconds } as const;
   }
 
   async function verifySms(

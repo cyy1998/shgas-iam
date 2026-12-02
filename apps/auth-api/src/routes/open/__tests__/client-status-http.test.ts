@@ -44,6 +44,8 @@ function fixture(clientCode = "portal") {
     },
     recoveryRateLimit: { enforceSendSource: unexpectedCall },
     publicSourceIp: () => undefined,
+    logger: { warn() {} },
+    smsCooldownSeconds: 37,
     auditLogWriter: { recordAuditLog: unexpectedCall },
     humanVerification: {
       createChallenge: unexpectedCall,

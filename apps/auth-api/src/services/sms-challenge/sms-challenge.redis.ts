@@ -6,8 +6,10 @@ if ARGV[2] ~= "" then deadline = math.min(deadline, tonumber(ARGV[2])) end
 if deadline <= now then return { "expired", 0 } end
 
 local cooldown = redis.call("PTTL", KEYS[2])
-if cooldown >= 0 then return { "cooldown", math.max(1, cooldown) } end
-if cooldown ~= -2 then return redis.error_reply("Invalid SMS cooldown state") end
+local reservation = redis.call("PTTL", KEYS[4])
+if cooldown == -1 or reservation == -1 then return redis.error_reply("Invalid SMS reservation state") end
+local wait = math.max(cooldown, reservation)
+if wait >= 0 then return { "cooldown", math.max(1, wait) } end
 
 local hour = 60 * 60 * 1000
 local day = 24 * hour
@@ -36,7 +38,7 @@ if hourWait > 0 then return { "hourly_limit", hourWait } end
 local previous = redis.call("HMGET", KEYS[1], "keyVersion", "digest")
 local digest = ARGV[6]
 local useAlternate = 0
-for i = 11, #ARGV, 2 do
+for i = 12, #ARGV, 2 do
   if previous[1] == ARGV[i] and previous[2] == ARGV[i+1] then
     digest = ARGV[10]
     useAlternate = 1
@@ -50,15 +52,27 @@ redis.call("HSET", KEYS[1],
   "sendId", ARGV[4], "state", "pending", "keyVersion", ARGV[5], "digest", digest,
   "attempts", 0, "maxAttempts", ARGV[7])
 redis.call("PEXPIREAT", KEYS[1], deadline)
-redis.call("ZADD", KEYS[3], now, ARGV[4])
-redis.call("PEXPIRE", KEYS[3], day)
+redis.call("SET", KEYS[4], ARGV[4], "PX", ARGV[11])
 return { "reserved", deadline, useAlternate }
 `;
 
 export const cancelReservationScript = `
-redis.call("ZREM", KEYS[2], ARGV[1])
+if redis.call("GET", KEYS[2]) == ARGV[1] then
+  redis.call("DEL", KEYS[2])
+end
 if redis.call("HGET", KEYS[1], "sendId") == ARGV[1] then
   redis.call("DEL", KEYS[1])
+end
+return 1
+`;
+
+export const recordAttemptScript = `
+local time = redis.call("TIME")
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+redis.call("ZADD", KEYS[1], "NX", now, ARGV[1])
+redis.call("PEXPIRE", KEYS[1], 24 * 60 * 60 * 1000)
+if redis.call("GET", KEYS[2]) == ARGV[1] then
+  redis.call("DEL", KEYS[2])
 end
 return 1
 `;

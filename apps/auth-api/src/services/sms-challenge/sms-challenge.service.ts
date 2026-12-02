@@ -5,7 +5,13 @@ import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
 import { SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts";
 import { InvalidMobileError } from "@iam/domain/user";
 import { SmsActivationUnconfirmedError, SmsChallengeExpiredError, SmsQuotaError } from "./sms-challenge.error";
-import { activateScript, cancelReservationScript, consumeScript, reserveScript } from "./sms-challenge.redis";
+import {
+  activateScript,
+  cancelReservationScript,
+  consumeScript,
+  recordAttemptScript,
+  reserveScript,
+} from "./sms-challenge.redis";
 import type {
   SmsChallengeConfig,
   SmsChallengeConsumeResult,
@@ -22,6 +28,9 @@ interface SmsChallengeDependencies {
   config: SmsChallengeConfig;
   random?: { integer(min: number, max: number): number };
 }
+
+// Covers the Redis command timeout and a retry of the idempotent attempt write.
+const reservationMs = 10_000;
 
 const operation: Record<SmsChallengeScope["purpose"], string> = {
   login: "短信登录",
@@ -92,13 +101,16 @@ export function createSmsChallengeService({
       const alternateCode = String(alternate >= primary ? alternate + 1 : alternate).padStart(SMS_CODE_LENGTH, "0");
       const sendId = randomUUID();
       const quotaKey = `sms-challenge-quota:${phone}`;
+      const reservationKey = `sms-challenge-reservation:${phone}`;
+      const reservationStarted = performance.now();
       const reservation = await redis
         .eval(
           reserveScript,
-          3,
+          4,
           key,
           cooldownKey,
           quotaKey,
+          reservationKey,
           config.ttlSeconds * 1000,
           expiresAt ?? "",
           config.cooldownSeconds * 1000,
@@ -109,11 +121,12 @@ export function createSmsChallengeService({
           config.hourlyLimit,
           config.dailyLimit,
           digest(pepper, canonical, alternateCode),
+          reservationMs,
           ...digestsForCode(canonical, primaryCode),
         )
         .catch(async () => {
           // The gateway has yet to be called. Release only this send's unused reservation.
-          await redis.eval(cancelReservationScript, 2, key, quotaKey, sendId).catch(() => undefined);
+          await redis.eval(cancelReservationScript, 2, key, reservationKey, sendId).catch(() => undefined);
           throw new SmsUnavailableError();
         });
       if (!Array.isArray(reservation) || typeof reservation[1] !== "number") throw new SmsUnavailableError();
@@ -127,14 +140,21 @@ export function createSmsChallengeService({
 
       const code = useAlternate === 1 ? alternateCode : primaryCode;
       const message = `您正在进行${operation[scope.purpose]}，验证码：${code}。请于北京时间 ${chinaTime.format(value)} 前使用，请勿向他人透露验证码。`;
-      try {
-        if (!(await sender.sendVerificationMessage(phone, message))) throw new Error("SMS gateway rejected send");
-      } catch {
+      if (performance.now() - reservationStarted >= reservationMs) throw new SmsUnavailableError();
+
+      // Keep a short reservation until a gateway attempt is recorded. Losing the initial
+      // reservation receipt cannot charge the hour/day quota because no gateway call has started.
+      const delivery = sender.sendVerificationMessage(phone, message).catch(() => false);
+      const recordAttempt = () =>
+        redis.eval(recordAttemptScript, 2, quotaKey, reservationKey, sendId).catch(() => undefined);
+      let attemptRecorded = await recordAttempt();
+      if (attemptRecorded !== 1) attemptRecorded = await recordAttempt();
+      if (!(await delivery)) {
         const remaining = await redis.eval('return redis.call("PTTL", KEYS[1])', 1, cooldownKey).catch(() => undefined);
-        const retryAfterSeconds =
-          typeof remaining === "number" ? Math.max(0, Math.ceil(remaining / 1000)) : config.cooldownSeconds;
-        throw new SmsSendFailedError(retryAfterSeconds);
+        if (typeof remaining !== "number" || remaining === -1) throw new SmsUnavailableError();
+        throw new SmsSendFailedError(Math.max(0, Math.ceil(remaining / 1000)));
       }
+      if (attemptRecorded !== 1) throw new SmsActivationUnconfirmedError(config.cooldownSeconds);
 
       const remaining = await redis.eval(activateScript, 2, key, cooldownKey, sendId).catch(() => undefined);
       if (remaining === -1) throw new SmsChallengeExpiredError();

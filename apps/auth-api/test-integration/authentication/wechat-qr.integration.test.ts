@@ -11,6 +11,7 @@ import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
+  IMAGE_CAPTCHA_PROOF_HEADER,
   IMAGE_CAPTCHA_TICKET_HEADER,
   OidcClientType,
   OidcScope,
@@ -294,10 +295,10 @@ async function setup(
 
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
-function desktop(f: Fixture, suffix: string, init: RequestInit = {}) {
+function desktop(f: Fixture, suffix: string, init: RequestInit = {}, peerIp?: string) {
   const headers = new Headers({ Cookie: f.browserCookie, "X-IAM-Entry-Network": "internal" });
   for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-  return f.auth.app.request(`${internalOrigin}/auth/wechat-qr${suffix}?${f.query}`, { ...init, headers });
+  return f.auth.app.request(`${internalOrigin}/auth/wechat-qr${suffix}?${f.query}`, { ...init, headers }, { peerIp });
 }
 
 async function confirmOnPhone(f: Fixture, mobileUrl: string, code = "fixture-oauth-code") {
@@ -555,6 +556,59 @@ test("WeCom SMS binding rechecks the mobile under its user lock after consuming 
   }
 });
 
+test("WeCom SMS source limits different target phones before gateway delivery or quota reservation", async () => {
+  const f = await setup("custom_sso", true, {
+    environment: { IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "10.0.0.7/32", IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37" },
+  });
+  const qr = await startQr(f);
+  await confirmOnPhone(f, qr.mobileUrl);
+  const subjects = Array.from({ length: 11 }, (_, index) => ({
+    username: `sms-source-user-${index}`,
+    name: `SMS source user ${index}`,
+    mobile: `1380000${String(index).padStart(4, "0")}`,
+    subjectIdentifier: randomUUID(),
+    status: UserStatus.Enable,
+  }));
+  await getDatabase().db.insert(users).values(subjects);
+  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
+    subjects.map(({ subjectIdentifier }) => ({ subjectIdentifier, state: "enabled" })),
+    new Date(),
+  );
+  const send = (phoneNumber: string, peerIp: string, realIp: string) =>
+    desktop(
+      f,
+      `/${qr.requestId}/bind/sms/send`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Real-IP": realIp },
+        body: JSON.stringify({ phoneNumber }),
+      },
+      peerIp,
+    );
+
+  const [blockedTarget, ...allowed] = subjects;
+  if (!blockedTarget) throw new Error("Expected a target outside the source quota");
+  for (const [index, target] of allowed.entries()) {
+    const sent = await send(target.mobile, "192.0.2.11", `198.51.100.${index + 1}`);
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toMatchObject({ data: { decision: "sent", retryAfterSeconds: 37 } });
+  }
+
+  const denied = await send(blockedTarget.mobile, "192.0.2.11", "198.51.100.11");
+  expect(denied.status).toBe(429);
+  expect(await denied.json()).toMatchObject({ code: ApiErrorCode.SmsSendRateLimited });
+  expect(Number(denied.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(f.messages).toHaveLength(10);
+  const quotaKey = `sms-challenge-quota:${blockedTarget.mobile}`;
+  expect(await f.redis.zcard(quotaKey)).toBe(0);
+  expect(await f.redis.exists(`mobile-code-cooldown:${blockedTarget.mobile}`)).toBe(0);
+
+  const sent = await send(blockedTarget.mobile, "10.0.0.7", "198.51.100.11");
+  expect(sent.status).toBe(200);
+  expect(f.messages).toHaveLength(11);
+  expect(await f.redis.zcard(quotaKey)).toBe(1);
+});
+
 test.each([
   { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, seconds: 3600 },
   { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, seconds: 86400 },
@@ -795,15 +849,47 @@ test("development OpenAPI includes canonical authentication and both WeCom route
   expect(authDocument.paths["/auth/sms/send"].post).toMatchObject({
     requestBody: {
       content: {
-        "application/json": { schema: { properties: { usage: { enum: ["login", "resetPassword"] } } } },
+        "application/json": { schema: { properties: { usage: { enum: ["login", "password_reset"] } } } },
       },
     },
     responses: {
       429: { headers: { "Retry-After": { schema: { type: "integer" } } } },
-      500: { headers: { "Retry-After": { schema: { type: "integer" } } } },
-      503: { headers: { "Retry-After": { schema: { type: "integer" } } } },
+      200: {
+        content: {
+          "application/json": { schema: { properties: { data: { required: ["retryAfterSeconds"] } } } },
+        },
+      },
+      503: { content: { "application/json": expect.any(Object) } },
     },
   });
+  const reset = authDocument.paths["/auth/recovery/password-reset"].post;
+  expect(reset.parameters).toContainEqual(
+    expect.objectContaining({
+      in: "header",
+      name: IMAGE_CAPTCHA_PROOF_HEADER,
+      required: false,
+    }),
+  );
+  expect(reset.responses).toMatchObject({
+    400: { headers: { [IMAGE_CAPTCHA_TICKET_HEADER]: { schema: { type: "string" } } } },
+    503: { content: { "application/json": expect.any(Object) } },
+  });
+  const bindingSend = authDocument.paths["/auth/account/mobile/send-code"].post.responses;
+  const wecomSend = authDocument.paths["/auth/wechat-qr/{requestId}/bind/sms/send"].post.responses;
+  for (const status of [429, 500, 503]) expect(wecomSend[status]).toEqual(bindingSend[status]);
+  expect(wecomSend[500].content["application/json"].schema.anyOf).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: {
+          data: expect.objectContaining({
+            properties: { requestId: expect.objectContaining({ type: "string" }) },
+          }),
+          code: expect.any(Object),
+          message: expect.any(Object),
+        },
+      }),
+    ]),
+  );
   expect(authDocument.paths).toMatchObject({
     "/auth/login/password": { post: expect.any(Object) },
     "/auth/login/mobile": { post: expect.any(Object) },

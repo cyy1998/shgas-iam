@@ -4,7 +4,6 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import {
   SMS_CODE_REGEX,
   WechatQrBindPasswordSchema,
@@ -17,6 +16,7 @@ import {
   WechatQrStartResultSchema,
 } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
+import { bindingSmsSendErrors } from "../sms-send.openapi";
 import { WechatQrContinuationQuery } from "./wechat-qr-continuation.http";
 
 const tags = ["企业微信扫码"];
@@ -35,25 +35,7 @@ const smsBindingBody = WechatQrBindSmsSchema.extend({
   code: z.string().regex(SMS_CODE_REGEX).openapi({ pattern: SMS_CODE_REGEX.source }),
 });
 const desktopDescription = "仅接受内网入口。发送原协议的续接参数和浏览器绑定 Cookie。";
-const retryAfter = {
-  "Retry-After": { schema: { type: "integer" as const, minimum: 1 }, description: "重试前等待秒数" },
-};
-const smsSendErrors = {
-  [HttpStatusCodes.TOO_MANY_REQUESTS]: {
-    ...jsonContent(StandardErrorResponseSchema, "手机号短信冷却中或已达小时、日发送限额"),
-    headers: retryAfter,
-  },
-  [HttpStatusCodes.INTERNAL_SERVER_ERROR]: {
-    ...jsonContent(StandardErrorResponseSchema, "短信发送失败"),
-    headers: retryAfter,
-  },
-  [HttpStatusCodes.SERVICE_UNAVAILABLE]: {
-    ...jsonContent(StandardErrorResponseSchema, "短信服务暂不可用或发送结果待确认"),
-    headers: retryAfter,
-  },
-};
-
-export function registerWechatQrDesktopPaths(router: ReturnType<typeof createRouter>) {
+export function registerWechatQrDesktopPaths(router: Pick<ReturnType<typeof createRouter>, "openAPIRegistry">) {
   router.openAPIRegistry.register(continuationSchema, WechatQrContinuationQuery);
   router.openAPIRegistry.registerPath(
     createRoute({
@@ -138,7 +120,7 @@ export function registerWechatQrDesktopPaths(router: ReturnType<typeof createRou
         request: { params: requestId, body: jsonContentRequired(binding.body, "企业微信身份绑定凭据") },
         responses: {
           ...commonErrorResponses,
-          ...(sendingSms ? smsSendErrors : {}),
+          ...(sendingSms ? bindingSmsSendErrors : {}),
           [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(result.shape.data), "绑定流程结果"),
         },
       }),

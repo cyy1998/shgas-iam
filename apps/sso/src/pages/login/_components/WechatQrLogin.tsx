@@ -194,7 +194,7 @@ export function WechatQrLogin({
       const result = await verify("wechatBindingSmsSend", (capToken, imageCaptchaProof) =>
         sendWechatQrSms(continuation, request.requestId, { phoneNumber, capToken, imageCaptchaProof }),
       );
-      if (result.decision === "sent") startCountdown();
+      if (result.decision === "sent") startCountdown(result.retryAfterSeconds);
       if (!displayed.current) return;
       if (result.decision === "restart") setNeedsNewQr(true);
     } catch (error) {

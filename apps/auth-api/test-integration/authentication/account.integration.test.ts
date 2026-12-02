@@ -61,7 +61,7 @@ afterEach(resetAuthApiRedisTestDatabase);
 
 async function authWithSessionFault(
   options: Parameters<typeof createAuthApiApp>[0],
-  fault: { action: "revoke" | "create"; after: boolean; armed: boolean; confirmedFailure?: boolean },
+  fault: { action: "revoke" | "create" | "capture"; after: boolean; armed: boolean; confirmedFailure?: boolean },
 ) {
   const composition = await createAuthApiComposition(options);
   const { redis } = composition.runtime;
@@ -534,9 +534,9 @@ test("a binding send and a public login send share the same phone cooldown", asy
   const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: mobile }, headers);
   expect(sent.status).toBe(200);
   const loginSend = await f.post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
-  expect(loginSend.status).toBe(429);
-  expect(await loginSend.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
-  expect(Number(loginSend.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(loginSend.status).toBe(200);
+  expect(await loginSend.json()).toMatchObject({ data: { retryAfterSeconds: 60 } });
+  expect(loginSend.headers.get("Retry-After")).toBeNull();
   expect(f.sms).toHaveLength(1);
 });
 
@@ -760,16 +760,17 @@ test("SMS login consumes a delivered code and keeps the same-phone cooldown", as
   await invalidSmsLogin(replay);
   const session = await f.resolveRoot(token);
   expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
-  const loginCooldown = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
-  const cooldownBody = await loginCooldown.json();
-  const loginDelay = Number(loginCooldown.headers.get("Retry-After"));
-  expect(loginCooldown.status).toBe(429);
-  expect(cooldownBody).toMatchObject({ code: ApiErrorCode.SmsCooldown });
-  expect(loginDelay).toBeGreaterThan(0);
-  expect(loginDelay).toBeLessThanOrEqual(60);
-  const cooldown = await f.post("/auth/sms/send", { usage: "resetPassword", username });
-  expect(cooldown.status).toBe(429);
-  expect(Number(cooldown.headers.get("Retry-After"))).toBeGreaterThan(0);
+  const cooldownKey = `mobile-code-cooldown:${mobile}`;
+  expect(await f.redis.pttl(cooldownKey)).toBeGreaterThan(0);
+  for (const body of [
+    { usage: "login", phoneNumber: mobile },
+    { usage: "password_reset", username },
+  ]) {
+    const cooldown = await f.post("/auth/sms/send", body);
+    expect(cooldown.status).toBe(200);
+    expect(cooldown.headers.get("Retry-After")).toBeNull();
+    expect(await cooldown.json()).toMatchObject({ data: { retryAfterSeconds: 60 } });
+  }
   expect(f.sms).toHaveLength(1);
 });
 
@@ -799,6 +800,13 @@ test("unknown and paused accounts share the invalid login response and do not re
   expect(accepted.status).toBe(200);
   const code = deliveredLoginCode(f.sms[0]);
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
+
+  for (const target of [mobile, "13800000000", "13800000000"]) {
+    const sent = await send(target);
+    expect(sent.status).toBe(200);
+    expect(sent.headers.get("Retry-After")).toBeNull();
+    expect(await sent.json()).toEqual(acceptedBody);
+  }
 
   await f.pg.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, f.userId));
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
@@ -893,29 +901,47 @@ test("issuing a new code during Temporary Login Restriction leaves the restricti
 });
 
 test.each([
-  { dailyLimit: "2", expected: ApiErrorCode.SmsHourlyLimit, seconds: 3600 },
-  { dailyLimit: "1", expected: ApiErrorCode.SmsDailyLimit, seconds: 86400 },
-])(
-  "exposes $expected with a Redis-derived Retry-After and no second delivery",
-  async ({ dailyLimit, expected, seconds }) => {
-    const f = await fixture({
-      IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1",
-      IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
-      IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
-    });
-    const send = () => f.post("/auth/sms/send", { usage: "login", phoneNumber: ` ${mobile} ` });
-    expect((await send()).status).toBe(200);
-    await Bun.sleep(1100);
-    const blocked = await send();
-    const body = await blocked.json();
-    const delay = Number(blocked.headers.get("Retry-After"));
-    expect(blocked.status).toBe(429);
-    expect(body).toMatchObject({ code: expected });
-    expect(delay).toBeGreaterThan(seconds - 10);
-    expect(delay).toBeLessThanOrEqual(seconds);
-    expect(f.sms).toHaveLength(1);
-  },
-);
+  { dailyLimit: "2", window: "hourly" },
+  { dailyLimit: "1", window: "daily" },
+])("public SMS sends retain the $window quota and the uniform response", async ({ dailyLimit }) => {
+  const f = await fixture({
+    IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37",
+    IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
+    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
+  });
+  const send = (body: object) => f.post("/auth/sms/send", body);
+  const known = [
+    { usage: "login", phoneNumber: ` ${mobile} ` },
+    { usage: "password_reset", username },
+  ] as const;
+  const unknown = [
+    { usage: "login", phoneNumber: "13800000000" },
+    { usage: "password_reset", username: "unknown-account" },
+  ];
+  const first = await send(known[0]);
+  expect(first.status).toBe(200);
+  expect(first.headers.get("Retry-After")).toBeNull();
+  const body = await first.json();
+  expect(body).toMatchObject({ data: { retryAfterSeconds: 37 } });
+
+  for (const request of [...unknown, ...known]) {
+    const duringCooldown = await send(request);
+    expect(duringCooldown.status).toBe(200);
+    expect(duringCooldown.headers.get("Retry-After")).toBeNull();
+    expect(await duringCooldown.json()).toEqual(body);
+  }
+  await f.redis.del(`mobile-code-cooldown:${mobile}`);
+  for (const request of [...unknown, ...known]) {
+    const atQuota = await send(request);
+    expect(atQuota.status).toBe(200);
+    expect(atQuota.headers.get("Retry-After")).toBeNull();
+    expect(await atQuota.json()).toEqual(body);
+  }
+
+  expect(f.sms).toHaveLength(1);
+  expect(await f.redis.zcard(`sms-challenge-quota:${mobile}`)).toBe(1);
+  expect(await f.redis.zcard("sms-challenge-quota:13800000000")).toBe(0);
+});
 
 test.each([false, true])("bounds login sends per source with trusted proxy enabled: %s", async (trustedProxy) => {
   const f = await fixture(trustedProxy ? { IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "127.0.0.1/32" } : {});
@@ -966,7 +992,7 @@ test("the public SMS verification route is absent for every legacy usage", async
 
 test("malformed codes and weak passwords leave the six-digit recovery challenge usable", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  const sent = await f.post("/auth/sms/send", { usage: "password_reset", username });
   expect(sent.status).toBe(200);
   const code = f.sms[0]?.message.match(/验证码：([0-9]{6})。/u)?.[1];
   if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
@@ -1037,7 +1063,7 @@ test("password reset requires a one-use human-verification proof for the recover
 });
 
 async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
-  const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  const sent = await f.post("/auth/sms/send", { usage: "password_reset", username });
   expect(sent.status).toBe(200);
   const code = f.sms.at(-1)?.message.match(/验证码：([0-9]{6})。/u)?.[1];
   if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
@@ -1087,7 +1113,7 @@ test("recovery send limits the observed source before touching the target phone 
   const send = (name: string, peerIp: string, claimedIp: string) =>
     f.post(
       "/auth/sms/send",
-      { usage: "resetPassword", username: name },
+      { usage: "password_reset", username: name },
       {
         "X-Real-IP": claimedIp,
         "X-Forwarded-For": claimedIp,
@@ -1096,7 +1122,7 @@ test("recovery send limits the observed source before touching the target phone 
     );
   for (let attempt = 1; attempt <= 20; attempt++) {
     const response = await send("unknown-account", "192.0.2.11", `198.51.100.${attempt}`);
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
   }
   const limited = await send(username, "192.0.2.11", "198.51.100.21");
   expect(limited.status).toBe(429);
@@ -1132,23 +1158,26 @@ test("the fifth incorrect recovery submission spends the issued code", async () 
   await loginToken(await f.passwordLogin());
 });
 
-test.each([
-  { dailyLimit: "2", error: ApiErrorCode.SmsHourlyLimit, wait: 3600 },
-  { dailyLimit: "1", error: ApiErrorCode.SmsDailyLimit, wait: 86400 },
-])("recovery SMS returns the $error retry delay", async ({ dailyLimit, error, wait }) => {
-  const f = await fixture({ IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1", IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit });
-  await issueRecoveryCode(f);
-  await f.redis.pexpire(`mobile-code-cooldown:${mobile}`, 0);
-  const limited = await f.post("/auth/sms/send", { usage: "resetPassword", username });
-  expect(limited.status).toBe(429);
-  expect(await limited.json()).toMatchObject({ code: error });
-  expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(wait - 5);
-  expect(f.sms).toHaveLength(1);
+test("recovery send accepts repeated requests uniformly for bound, unknown and unbound accounts", async () => {
+  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37" });
+  await f.createOtherAccount();
+  const send = (name: string) => f.post("/auth/sms/send", { usage: "password_reset", username: name });
+  for (const name of [username, "unknown-account", "second-auth-fixture-user"]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const accepted = await send(name);
+      expect(accepted.status).toBe(200);
+      expect(accepted.headers.get("Retry-After")).toBeNull();
+      expect(await accepted.json()).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
+    }
+  }
+  expect(f.sms).toEqual([expect.objectContaining({ mobile })]);
 });
 
 test("recovery sending uses the account's bound phone even if the client suggests another", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username, phoneNumber: "13900000000" });
+  const legacy = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  expect(legacy.status).toBe(422);
+  const sent = await f.post("/auth/sms/send", { usage: "password_reset", username, phoneNumber: "13900000000" });
   expect(sent.status).toBe(200);
   expect(f.sms).toEqual([expect.objectContaining({ mobile, message: expect.stringContaining("找回密码") })]);
 });
@@ -1245,8 +1274,10 @@ test("a failed password audit rolls back the password and spends the challenge",
   const retry = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
   expect(retry.status).toBe(400);
   expect(await retry.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-  const resend = await f.post("/auth/sms/send", { usage: "resetPassword", username });
-  expect(resend.status).toBe(429);
+  const resend = await f.post("/auth/sms/send", { usage: "password_reset", username });
+  expect(resend.status).toBe(200);
+  expect(resend.headers.get("Retry-After")).toBeNull();
+  expect(f.sms).toHaveLength(1);
 });
 
 test.each([
@@ -1281,13 +1312,23 @@ test.each([
     failed: expected.failed,
     unknown: expected.unknown,
     unfinished: 1,
+    captureFailed: false,
     batchUnconfirmed: false,
   });
 });
 
 test.each([
-  { after: false, confirmedFailure: true, audit: "failed", revocation: "incomplete", changed: false, maybe: false },
   {
+    action: "revoke",
+    after: false,
+    confirmedFailure: true,
+    audit: "failed",
+    revocation: "incomplete",
+    changed: false,
+    maybe: false,
+  },
+  {
+    action: "revoke",
     after: true,
     confirmedFailure: false,
     audit: "failed_after_effect",
@@ -1296,6 +1337,7 @@ test.each([
     maybe: true,
   },
   {
+    action: "revoke",
     after: false,
     confirmedFailure: false,
     audit: "failed_after_effect",
@@ -1303,14 +1345,23 @@ test.each([
     changed: true,
     maybe: false,
   },
+  {
+    action: "capture",
+    after: false,
+    confirmedFailure: false,
+    audit: "failed",
+    revocation: "incomplete",
+    changed: false,
+    maybe: false,
+  },
 ] as const)("reports $audit when revocation is $revocation and audit storage fails", async (expected) => {
   const logs: Record<string, unknown>[] = [];
   const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
-  const fault = { ...expected, action: "revoke" as const, armed: false };
+  const fault = { ...expected, armed: false };
   const f = await fixture({}, fault, fixtureLogger);
-  await loginToken(await f.passwordLogin());
+  const original = await loginToken(await f.passwordLogin());
   const code = await issueRecoveryCode(f);
-  fault.armed = expected.confirmedFailure || expected.after;
+  fault.armed = expected.action === "capture" || expected.confirmedFailure || expected.after;
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset.revoke_sessions");
   try {
     const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
@@ -1318,6 +1369,7 @@ test.each([
     expect(await reset.json()).toMatchObject({
       data: { passwordReset: true, sessionRevocation: expected.revocation, revocationAudit: expected.audit },
     });
+    if (expected.action === "capture") expect((await f.resolveRoot(original)).status).toBe("resolved");
     await loginToken(await f.passwordLogin(newPassword));
     const event =
       expected.audit === "failed"
@@ -1329,6 +1381,8 @@ test.each([
       targetUserId: f.userId,
       changed: expected.changed,
       effectMayHaveOccurred: expected.maybe,
+      captureFailed: expected.action === "capture",
+      batchUnconfirmed: false,
     });
     expect(logged).not.toHaveProperty("err");
     const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
@@ -1348,4 +1402,31 @@ test("a PostgreSQL connection failure leaves Redis health available and readines
   expect(await health.json()).toEqual({ status: "ok" });
   expect(ready.status).toBe(503);
   expect(await ready.json()).toEqual({ status: "unavailable" });
+});
+
+test("an independent SMS Redis disconnect makes only readiness unavailable", async () => {
+  const composition = await createAuthApiComposition({
+    env: authTestEnv(getDatabase().databaseUrl),
+    logger,
+  });
+  authRedis.registerStopExecutor(composition.close);
+  const app = createApp(appConfig, {
+    env: composition.env,
+    logger: composition.logger,
+    routes: composition.routes,
+    middlewares: {},
+  });
+  let ready = await app.request("/ready");
+  for (let attempt = 0; ready.status !== 200 && attempt < 10; attempt++) {
+    await Bun.sleep(25);
+    ready = await app.request("/ready");
+  }
+  expect(ready.status).toBe(200);
+
+  composition.runtime.smsChallengeRedis.disconnect();
+  const health = await app.request("/health");
+  const unavailable = await app.request("/ready");
+  expect(health.status).toBe(200);
+  expect(unavailable.status).toBe(503);
+  expect(await unavailable.json()).toEqual({ status: "unavailable" });
 });

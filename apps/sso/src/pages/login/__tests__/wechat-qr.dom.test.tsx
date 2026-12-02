@@ -46,6 +46,17 @@ async function openWechatSmsBinding() {
   return user;
 }
 
+it("uses the server cooldown after sending a WeCom binding code", async () => {
+  server.use(
+    http.post(`*${basePath}/${requestId}/bind/sms/send`, () =>
+      HttpResponse.json({ data: { decision: "sent", retryAfterSeconds: 37 } }),
+    ),
+  );
+  const user = await openWechatSmsBinding();
+  await user.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+});
+
 it.each([
   {
     protocol: "custom_sso",

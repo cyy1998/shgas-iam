@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSmsClient } from "@auth-api/lib/integrations/sms";
+import { activateScript } from "@auth-api/services/sms-challenge/sms-challenge.redis";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import type {
   SmsChallengeConfig,
@@ -214,15 +215,10 @@ test("a lost activation receipt reports an unconfirmed send without retrying gat
   const f = await fixture();
   const redis = f.clients[0];
   try {
-    let deliveryConfirmed = false;
-    f.fetchMessage.mockImplementationOnce(async () => {
-      deliveryConfirmed = true;
-      return gatewaySuccess();
-    });
     const sender = f.createService({
       async eval(script, keys, ...args) {
         const result = await redis.eval(script, keys, ...args);
-        if (deliveryConfirmed) throw new Error("connection closed after write");
+        if (script === activateScript) throw new Error("connection closed after write");
         return result;
       },
     });
@@ -324,6 +320,63 @@ test("a lost reservation receipt releases the unused gateway quota", async () =>
     expect(f.fetchMessage).toHaveBeenCalledTimes(1);
     const delivery = JSON.parse(String(f.fetchMessage.mock.calls[0]?.[1]?.body));
     expect(delivery.message).toContain("绑定或更换手机号");
+  } finally {
+    await f.close();
+  }
+});
+
+test("two Redis failures leave a bounded phone reservation and no quota charge without gateway delivery", async () => {
+  const f = await fixture({ cooldownSeconds: 1, hourlyLimit: 1, dailyLimit: 1 });
+  const [redis, other] = f.clients;
+  try {
+    let calls = 0;
+    const sender = f.createService({
+      async eval(script, keyCount, ...args) {
+        calls += 1;
+        if (calls === 1) await redis.eval(script, keyCount, ...args);
+        throw new Error("Redis connection unavailable");
+      },
+    });
+    const [failed] = await Promise.allSettled([sender.issue(login)]);
+    expect(failed).toMatchObject({ status: "rejected", reason: { code: "SMS.UNAVAILABLE" } });
+    expect(calls).toBe(2);
+    expect(f.fetchMessage).toHaveBeenCalledTimes(0);
+    const reservationKey = `sms-challenge-reservation:${login.phone}`;
+    const remaining = await other.pttl(reservationKey);
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThanOrEqual(10_000);
+    const quotaKey = `sms-challenge-quota:${login.phone}`;
+    expect(await other.zcard(quotaKey)).toBe(0);
+
+    await Bun.sleep(remaining + 25);
+    expect(await other.exists(reservationKey)).toBe(0);
+    await f.createService(other).issue(login);
+    expect(f.fetchMessage).toHaveBeenCalledTimes(1);
+    expect(await other.zcard(quotaKey)).toBe(1);
+  } finally {
+    await f.close();
+  }
+}, 15_000);
+
+test("a gateway failure and unreadable cooldown report SMS.UNAVAILABLE without retry advice", async () => {
+  const f = await fixture();
+  const [redis] = f.clients;
+  try {
+    f.fetchMessage.mockRejectedValueOnce(new Error("gateway unavailable"));
+    const service = f.createService({
+      async eval(script, keyCount, ...args) {
+        if (keyCount === 1 && args[0] === `mobile-code-cooldown:${login.phone}`) {
+          throw new Error("cooldown state unavailable");
+        }
+        return await redis.eval(script, keyCount, ...args);
+      },
+    });
+    const [failed] = await Promise.allSettled([service.issue(login)]);
+    expect(failed).toMatchObject({ status: "rejected", reason: { code: "SMS.UNAVAILABLE", httpStatus: 503 } });
+    if (failed?.status !== "rejected") throw new Error("Expected send failure");
+    expect(failed.reason).not.toHaveProperty("retryAfterSeconds");
+    expect(await redis.zcard(`sms-challenge-quota:${login.phone}`)).toBe(1);
+    expect(f.fetchMessage).toHaveBeenCalledTimes(1);
   } finally {
     await f.close();
   }

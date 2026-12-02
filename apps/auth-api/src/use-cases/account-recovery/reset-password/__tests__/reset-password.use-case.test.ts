@@ -13,10 +13,8 @@ const input = { username: user.username, code: "012345", newPassword: "NewPasswo
 
 function setup() {
   const revokeForPasswordReset = mock(async () => ({
-    userSessionsTerminated: 0,
-    clientSessionsTerminated: 0,
-    results: [],
-    unfinished: [],
+    status: "completed" as const,
+    batch: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
   }));
   const deps = {
     auditLogWriter: { recordAuditLog: async () => {} },

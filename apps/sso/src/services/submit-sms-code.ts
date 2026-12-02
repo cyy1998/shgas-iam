@@ -8,11 +8,16 @@ export async function submitSmsCode<T = void>(
   path: string,
   body: { code: string },
   getNewCode: string,
-  options?: { headers?: Record<string, string>; imageCaptchaProof?: string; skipAuthRedirect?: boolean },
+  options?: {
+    headers?: Record<string, string>;
+    imageCaptchaProof?: string;
+    skipAuthRedirect?: boolean;
+    parseData?: (data: unknown) => T;
+  },
 ) {
   const proof = imageCaptchaProofOptions(options?.imageCaptchaProof);
   try {
-    return await request<T>(path, {
+    const data = await request<T>(path, {
       ...proof,
       skipAuthRedirect: options?.skipAuthRedirect,
       method: "POST",
@@ -20,6 +25,7 @@ export async function submitSmsCode<T = void>(
       body: JSON.stringify(body),
       suppressErrorMessage: true,
     });
+    return options?.parseData ? options.parseData(data) : data;
   } catch (error) {
     const failure =
       error instanceof ServiceError ? error : new ServiceError("提交结果暂时无法确认", ApiErrorCode.InternalError);

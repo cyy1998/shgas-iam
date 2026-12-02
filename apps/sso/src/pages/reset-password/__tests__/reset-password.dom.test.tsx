@@ -23,8 +23,8 @@ function next() {
   fireEvent.click(screen.getByRole("button", { name: "下一步" }));
 }
 
-async function enterUsername() {
-  fill(await screen.findByPlaceholderText("请输入用户名"), "zhangsan");
+async function enterUsername(username = "zhangsan") {
+  fill(await screen.findByPlaceholderText("请输入用户名"), username);
   next();
 }
 
@@ -58,6 +58,70 @@ it("submits the six-digit code and new password together on the second step", as
     { username: "zhangsan", phoneNumber: "138****0000", code: "012345", newPassword: "Abc12345" },
   ]);
 });
+
+it.each([true, { passwordReset: true, sessionRevocation: "complete" }])(
+  "asks the user to confirm the result after a malformed success response",
+  async (body) => {
+    let submissions = 0;
+    server.use(
+      http.post(resetPath, () => {
+        submissions++;
+        return ok(body);
+      }),
+    );
+    fireEvent.click(await enterNewPassword());
+    expect(await screen.findByText(/请先确认变更是否已生效/)).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "密码重置完成" })).not.toBeInTheDocument();
+    expect(submissions).toBe(1);
+  },
+);
+
+it("sends the recovery usage and uses the cooldown returned by the server", async () => {
+  const requests: unknown[] = [];
+  server.use(
+    http.post(smsPath, async ({ request }) => {
+      requests.push(await request.json());
+      return ok({ retryAfterSeconds: 37 });
+    }),
+  );
+  renderSsoApp("/portal/reset-password");
+  await enterUsername();
+  fireEvent.click(await screen.findByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "37 秒后重试" })).toBeDisabled();
+  expect(requests).toEqual([{ username: "zhangsan", usage: "password_reset" }]);
+});
+
+it.each([
+  { code: ApiErrorCode.SmsDailyLimit, seconds: "86400", nextAccountWaits: false },
+  { code: ApiErrorCode.SmsSourceLimit, seconds: "37", nextAccountWaits: true },
+])(
+  "keeps the $code waiting period within its scope after changing accounts",
+  async ({ code, seconds, nextAccountWaits }) => {
+    server.use(
+      http.get(lookupPath, ({ params }) =>
+        ok({ mobile: params.username === "zhangsan" ? "138****0000" : "139****0001" }),
+      ),
+      http.post(smsPath, () => serviceFailure(429, code, "请稍后重试", { "Retry-After": seconds })),
+    );
+    renderSsoApp("/portal/reset-password");
+    await enterUsername();
+    fireEvent.click(await screen.findByRole("button", { name: "获取验证码" }));
+    const waiting = { name: new RegExp(nextAccountWaits ? "3[0-7] 秒后重试" : "86[0-9]{3} 秒后重试") };
+    expect(await screen.findByRole("button", waiting)).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+    await enterUsername("lisi");
+    if (nextAccountWaits) {
+      expect(await screen.findByRole("button", waiting)).toBeDisabled();
+    } else {
+      expect(await screen.findByRole("button", { name: "获取验证码" })).toBeEnabled();
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+    await enterUsername();
+    expect(await screen.findByRole("button", waiting)).toBeDisabled();
+  },
+);
 
 it("guides recovery after an unknown result and an invalid code, retaining the SMS countdown", async () => {
   let attempts = 0;
@@ -95,7 +159,7 @@ it("uses inline image verification for both masked-mobile lookup and SMS sending
     http.post(smsPath, ({ request }) => {
       const proof = request.headers.get(IMAGE_CAPTCHA_PROOF_HEADER);
       proofs.push(proof);
-      return proof === "test-proof" ? ok(true) : requireImageCaptcha();
+      return proof === "test-proof" ? ok({ retryAfterSeconds: 37 }) : requireImageCaptcha();
     }),
   );
   renderSsoApp("/portal/reset-password?client=iam-admin");
