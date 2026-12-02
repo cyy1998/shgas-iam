@@ -5,46 +5,38 @@
 ## 阅读顺序
 
 1. **事实与目标**：当前行为以实现、生效配置与可执行测试为最高依据，其次是现行维护文档，最后是历史线索；证据冲突时调查并上报。修改范围以用户授权与适用 Spec/ticket 为准。
-2. **按需加载**：调查、设计或改动前读取下表全部命中项（跨边界叠加阅读，已读且未变的内容不重复加载）；首次落盘、实施、提交、推送、PR 交付或发布前，必读[工作流补充](docs/agents/workflow.md)。
+2. **按需加载**：调查、设计或改动前读取下表命中项（跨边界叠加阅读，已读且未变的内容不重复加载）；涉及落盘、分支、Issue、AFK 交接、PR 交付或子代理协作时，见下方[工作流与 Issue 路由](#工作流与-issue-路由)。
 
-| 任务触发条件                                                               | 必读文档                                                                                                                                  |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 跨 runtime 拓扑、入口、信任边界、数据权威、恢复责任或 vendored 禁改目录    | [系统架构视图](docs/engineering/system-architecture.md)                                                                                   |
-| 理解业务语义、设计功能或修改业务规则                                       | 按[领域文档消费规则](docs/agents/domain.md)分层读取：[功能与业务规则](docs/features/README.md) → [GLOSSARY.md](GLOSSARY.md) → `docs/adr/` |
-| 后端代码或配置、协议入口、composition、Admin 同对象写入与恢复、审计与日志  | [后端架构与实现约定](docs/engineering/backend-architecture.md)                                                                            |
-| Admin/SSO 前端页面、请求、路由、权限展示与恢复                             | [前端架构](docs/engineering/frontend-architecture.md)                                                                                     |
-| 共享包选址、package exports、DTO/schema 演进或数据库 schema/relations/迁移 | [共享契约与数据库](docs/engineering/contracts-and-database.md)（数据库改动按该文档使用 schema 相关 skill）                                |
-| 新增/修改测试、运行命令与 CI 排查、测试收集/隔离、架构守卫                 | [测试与验证](docs/engineering/testing.md)                                                                                                 |
-| Gateway、Docker 配置，或部署、日志接入、数据维护、运维恢复                 | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）              |
-| 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                          |
+| 任务触发条件                                                               | 必读文档                                                                                                                          |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 跨 runtime 拓扑、入口、信任边界、数据权威、恢复责任或 vendored 禁改目录    | [系统架构视图](docs/engineering/system-architecture.md)                                                                           |
+| 理解业务语义、设计功能或修改业务规则                                       | 按需分层读取：[功能与业务规则](docs/features/README.md) → [GLOSSARY.md](GLOSSARY.md) → `docs/adr/`（沿用术语，冲突 ADR 显式上报） |
+| 后端代码或配置、协议入口、composition、Admin 同对象写入与恢复、审计与日志  | [后端架构与实现约定](docs/engineering/backend-architecture.md)                                                                    |
+| Admin/SSO 前端页面、请求、路由、权限展示与恢复                             | [前端架构](docs/engineering/frontend-architecture.md)                                                                             |
+| 共享包选址、package exports、DTO/schema 演进或数据库 schema/relations/迁移 | [共享契约与数据库](docs/engineering/contracts-and-database.md)（数据库改动按该文档使用 schema 相关 skill）                        |
+| 新增/修改测试、验证节奏、运行命令与 CI 排查、测试收集/隔离、架构守卫       | [测试与验证](docs/engineering/testing.md)                                                                                         |
+| Gateway、Docker 配置，或部署、日志接入、数据维护、运维恢复                 | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）      |
+| 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                  |
 
-## Agent 交互与子代理协作
+## 交互与测试硬约束
 
-- 面向用户的回复默认使用自然、地道的中文；代码标识符、命令、文件路径、API 名称和引用源文本保持原语言。
-- 当前环境具备子代理或任务委派能力时，允许并行开展只读代码调查、双轴评审或独立任务拆分，主会话负责整合与串行验证；角色职责、升级边界与编排约定见[代码调查与子代理协作](docs/agents/code-investigation.md)。
+- **语言**：面向用户的回复默认使用自然、地道的中文；代码标识符、命令、文件路径、API 名称和引用源文本保持原语言。
+- **Bun 异步断言**：对数据库、Redis、HTTP、subprocess、readiness 等真实 I/O Promise，先用普通 `await` 完成（失败路径先捕获 rejection），再做同步断言；禁止使用 `await expect(...).resolves` / `.rejects` 或 async `toThrow`（规避 Bun 1.3.14 event loop 重入悬挂，详见[Bun 异步断言](docs/engineering/testing.md#bun-异步断言)）。
 
-## Bun 测试硬约束
+## 工作流与 Issue 路由
 
-- 对数据库、Redis、HTTP、subprocess、readiness 等真实 I/O Promise，先用普通 `await` 完成（失败路径先捕获 rejection），再做同步断言；禁止使用 `await expect(...).resolves` / `.rejects` 或 async `toThrow`（规避 Bun 1.3.14 event loop 重入悬挂，详见[Bun 异步断言](docs/engineering/testing.md#bun-异步断言)）。
+通用开发流（选型、分支与 PR 交付、Issue/标签、AFK 交接与回流、子代理协作）唯一权威在 [`cyy1998/shgas-afk`](https://github.com/cyy1998/shgas-afk/tree/main/docs/workflow) 的 `docs/workflow/`（优先读本机同级 `../shgas-afk/docs/workflow/<file>`，否则执行 `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/<file> --jq '.content | @base64d'`）：
 
-## 开发方法与 Issue 路由
+- 选型、落盘、分支、手动 PR 交付 → [`README.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/README.md)
+- Issue、标签、`/to-spec`、`/to-tickets`、`/triage`、`/wayfinder`、AFK 交接/回流 → [`issues-and-afk.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md)
+- 跨文件调查、深度反证、子代理与双轴评审 → [`collaboration.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/collaboration.md)
 
-- **三轨开发流**（详见[工作流补充](docs/agents/workflow.md)）：
-  - **分析与设计（交互式会话）**：由任意交互式 Agent 协助调查、澄清、落盘设计与发布 Spec/tickets；交接 AFK 前读[设计与执行交接](docs/agents/sandcastle-afk.md#设计与执行交接)。
-  - **完整 Spec 执行**：默认交由独立 `shgas-afk` 服务的[Sandcastle AFK](docs/agents/sandcastle-afk.md)；仅用户明确指定时手动运行 [`implement-spec`](.agents/skills/implement-spec/SKILL.md)。
-  - **轻量直改与异常介入（Fast Track）**：单会话内直接完成实施、验证并按 `$pr` 创建 PR 交付；显式调用 [`implement`](.agents/skills/implement/SKILL.md) 时走其 TDD 与双轴评审流程。
-- 上游高频流程 skills 需用户点名后直接读取对应 `SKILL.md`：[`to-spec`](.agents/skills/to-spec/SKILL.md)、[`to-tickets`](.agents/skills/to-tickets/SKILL.md)、[`wayfinder`](.agents/skills/wayfinder/SKILL.md)、[`grill-with-docs`](.agents/skills/grill-with-docs/SKILL.md)、[`grill-me`](.agents/skills/grill-me/SKILL.md)、[`triage`](.agents/skills/triage/SKILL.md)；文中 `Call the Skill tool with "<name>"` 等效于直接读取 `.agents/skills/<name>/SKILL.md`。
+**本仓参数**：
 
-## Agent skills
+- **Issue tracker**：GitHub `cyy1998/shgas-iam` · 默认分支 `main` · `PRs as a request surface: no`
+- **Triage labels**：与 `shgas-afk` 默认约定一致（无仓级覆写）
+- **AFK 与本地验证**：契约 [`.sandcastle/repo.yaml`](.sandcastle/repo.yaml)（控制面保持 `draftPr: false`，角色参考 `.codex/agents/*.toml`）· 验证节奏见[测试与验证](docs/engineering/testing.md#验证节奏)
+- **Domain docs**：单上下文布局（[GLOSSARY.md](GLOSSARY.md)、`docs/adr/`、[docs/features/](docs/features/README.md)），沿用 `GLOSSARY.md` 术语，冲突 ADR 显式上报
+- **显式 Skills**：用户点名后直接读取 `.agents/skills/<name>/SKILL.md`（[`to-spec`](.agents/skills/to-spec/SKILL.md)、[`to-tickets`](.agents/skills/to-tickets/SKILL.md)、[`wayfinder`](.agents/skills/wayfinder/SKILL.md)、[`grill-with-docs`](.agents/skills/grill-with-docs/SKILL.md)、[`grill-me`](.agents/skills/grill-me/SKILL.md)、[`triage`](.agents/skills/triage/SKILL.md)、[`implement`](.agents/skills/implement/SKILL.md)、[`code-review`](.agents/skills/code-review/SKILL.md)、[`implement-spec`](.agents/skills/implement-spec/SKILL.md)）
 
-### Issue tracker
-
-跨会话 Spec、tickets 与 wayfinding 记录存放在 `cyy1998/shgas-iam` GitHub Issues（通过 `gh` CLI 操作）。See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
-
-### Triage labels
-
-采用上游 5 个默认 canonical triage labels，并扩展 Spec/ticket 类型与 AFK 档位/暂停标签。See [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
-
-### Domain docs
-
-单上下文（single-context）布局：根级 `GLOSSARY.md`、`docs/adr/` 与 `docs/features/`。See [docs/agents/domain.md](docs/agents/domain.md).
+**硬护栏**：① 所有 `gh` 命令显式传 `--repo cyy1998/shgas-iam`；② 发布多票 `Spec`/`Ticket` 时先建完原生任务图并推送分支，最后按**先全部子 `Ticket`、最后父 `Spec`** 顺序补打 `ready-for-agent`。

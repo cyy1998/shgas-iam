@@ -2,7 +2,7 @@
 
 ## Standards 轴只读审查规范
 
-- 按 `AGENTS.md` 路由阅读命中的工程文档、`docs/agents/workflow.md`、`GLOSSARY.md` 及相关已接受 ADR。
+- 按 `AGENTS.md` 路由阅读命中的工程文档、`GLOSSARY.md` 及相关已接受 ADR。
 - 你负责双轴评审中的 **Standards** 轴（Spec 轴由独立只读会话并行执行，不要用 Spec 结论掩盖 Standards 问题，也不要派生子代理）。
 - 先核对 `git rev-parse HEAD` 精确等于 `{{CANDIDATE_SHA}}`，再审阅 `git diff {{BASE_SHA}}...HEAD` 与 `git log {{BASE_SHA}}..HEAD --oneline`。
 - 检查范围覆盖全部仓库工程约定、架构与依赖边界、测试质量原则、Bun 真实 I/O 先 `await` 再同步断言规则以及下方完整 smell baseline；跳过工具已自动检查的格式规则。

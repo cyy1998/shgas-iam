@@ -1,6 +1,15 @@
 # 测试与验证
 
-本页维护验证分层、质量与 Bun 异步约束、资源隔离、核心命令坑点与 CI 门禁。交付时机见[验证节奏](../agents/workflow.md#验证节奏)，分层与 CI 决策见 [ADR-0060](../adr/0060-unify-test-architecture-sandbox-and-ci-gate.md)。
+本页维护验证分层、验证节奏、质量与 Bun 异步约束、资源隔离、核心命令坑点与 CI 门禁。分层与 CI 决策见 [ADR-0060](../adr/0060-unify-test-architecture-sandbox-and-ci-gate.md)。
+
+## 验证节奏
+
+- **分级门禁**：合入 `main` 的唯一权威门禁是远端 GitHub Actions `ci-gate`。
+  - 仅属 `docs-only` 范围的改动：本地跑 `pnpm check:docs` 与 `git diff --check`（或 `pnpm check`）；交接 AFK 的设计文档提交同此标准。
+  - 常规代码/配置改动：实施中跑受影响 workspace 的 Unit、typecheck、适用文档检查与定向 `pnpm test:integration`（`--workspace <pkg>` / `--file <path>`）；手动交付前完成 `pnpm check`、`pnpm test:unit` 与受影响范围 `pnpm test:integration`（或 `pnpm verify`），跨服务旅程、Dockerfile 或网关改动按需补跑 `pnpm test:e2e`。
+  - **AFK 沙箱验证边界**：实施阶段仅运行受影响范围的聚焦验证与 `git diff --check`，**禁止**运行全仓 `pnpm verify`、全量 Integration 或 `pnpm test:e2e`；集中 `repair-and-verify` 在干净候选上运行 `pnpm check`、相关定向 Unit/Integration 与 `git diff --check`（无特权沙箱内不含 `docker.sock`，不跑 E2E）。
+- **同宿主串行**：共享宿主机本地 `iam-test-infra` 端点的交互会话与 worktree 须串行执行 `pnpm verify`、全量 `pnpm test:integration` 与 `pnpm test:e2e`，待上一轮退出并清理资源后再启下一轮（`shgas-afk` 在无特权单容器内独立启动测试栈，不占宿主机测试端口，由其全局并发槽位 `maxConcurrentSandboxes` 控制）。
+- **证据复用与基线失败**：同一候选 SHA 在依赖、配置与环境未变时，可复用已通过结果，仅补跑缺失或失效项；后续改动须重评有效范围。最终证据记录候选 SHA、命令、范围、结果与未执行项。认定基线失败须在固定基线与可比环境复现举证并经维护者接受。
 
 ## 验证选择
 

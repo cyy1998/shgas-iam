@@ -36,15 +36,6 @@
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 
-### Agent 工作流
-
-- [代码调查与子代理协作](agents/code-investigation.md) — 只读调查分层、独立评审角色与子代理协作约定
-- [领域文档消费规则](agents/domain.md) — 单上下文领域布局、分层消费顺序、术语一致与 ADR 冲突上报
-- [GitHub 议题跟踪](agents/issue-tracker.md) — Issue 操作约定、原生任务图、AFK 交接与 Wayfinding
-- [Sandcastle AFK 工作流](agents/sandcastle-afk.md) — AFK 设计交接、`linkedBranches`、授权边界与回流
-- [Triage Labels](agents/triage-labels.md) — 上游 5 类 canonical triage labels、Spec/ticket 类型与 AFK 控制标签
-- [开发工作流补充](agents/workflow.md) — 三轨开发流、分支授权、分级验证节奏与 PR 交付
-
 ### 工程文档
 
 - [系统架构视图](engineering/system-architecture.md) — 逻辑拓扑、请求入口、信任边界、数据权威与恢复责任

@@ -2,11 +2,11 @@
 
 ## 任务与仓库规范
 
-- 按 `AGENTS.md` 路由阅读命中的工程文档，并核对 `docs/agents/workflow.md` 与 `GLOSSARY.md`。
+- 按 `AGENTS.md` 路由阅读命中的工程文档与 `GLOSSARY.md`。
 - 父 Spec、当前 ticket、阻塞关系与人工评论已由宿主注入下方上下文。
 - 开始修改前核对当前分支、工作树与已有恢复提交，保留有效的既有进度，只修改本票授权范围。
 - 遵循下方 TDD 与深模块设计规范实施（AFK 无人值守模式覆盖：不要停下来向用户提问确认 seams，也不要调用 `Skill` 工具；直接依据父 Spec、当前 ticket 验收条件、ADR 与现有公开接口确定测试 seams 并推进实现）。
-- 遵循 `docs/agents/workflow.md#验证节奏`：票级实施阶段只运行受影响范围的**聚焦测试**（相关 workspace 的 Unit、typecheck、适用文档检查、受影响包的定向 Integration `pnpm test:integration -- --workspace <pkg>` / `--file <path>` 与 `git diff --check`）；**禁止**在本阶段运行全仓 `pnpm verify` 或全量 Integration。
+- 遵循 `docs/engineering/testing.md#验证节奏`：票级实施阶段只运行受影响范围的**聚焦测试**（相关 workspace 的 Unit、typecheck、适用文档检查、受影响包的定向 Integration `pnpm test:integration -- --workspace <pkg>` / `--file <path>` 与 `git diff --check`）；**禁止**在本阶段运行全仓 `pnpm verify` 或全量 Integration。
 - 在当前工作分支（Integration Branch）以 Conventional Commits 格式的中文提交信息创建聚焦提交并引用本票编号，保持工作树干净。
 - 完成标记由宿主写入，禁止手工写入 `Sandcastle-Ticket:` trailer。
 - 在最终输出中给出交接摘要（实际命令、结果、未验证项与干净候选 SHA）。

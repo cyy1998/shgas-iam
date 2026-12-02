@@ -7,7 +7,7 @@ superseded-by: ADR-0061
 
 > 已由 [ADR-0061](0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) 取代：AFK 编排引擎与宿主机运行态已迁出至独立多仓库服务 `shgas-afk`，本仓仅保留 `.sandcastle/repo.yaml` 等薄接入契约。
 
-在纯 Linux 运行面下，采用零补丁上游 `@ai-hero/sandcastle`（`>= 0.14.0`）与原生 `docker()` 沙箱，将 AFK 编排收拢在单目录 `.sandcastle/` 内，以 **Git 与 GitHub 作为仅有的两个持久事实来源**（取代早期通过 GitHub Projects `Status` 同步进度、要求本地调用分支严格对齐远端及按 PR `mergeCommit` 校验外部前置的方案；改用 `needs-attention` 标签评论、`origin/<base>` + `merge-base` 动态基线与 `CLOSED` 外部前置判定）。交接门禁见[Sandcastle AFK 工作流](../agents/sandcastle-afk.md)（原宿主机运维手册 `.sandcastle/README.md` 已随 ADR-0061 移除）。
+在纯 Linux 运行面下，采用零补丁上游 `@ai-hero/sandcastle`（`>= 0.14.0`）与原生 `docker()` 沙箱，将 AFK 编排收拢在单目录 `.sandcastle/` 内，以 **Git 与 GitHub 作为仅有的两个持久事实来源**（取代早期通过 GitHub Projects `Status` 同步进度、要求本地调用分支严格对齐远端及按 PR `mergeCommit` 校验外部前置的方案；改用 `needs-attention` 标签评论、`origin/<base>` + `merge-base` 动态基线与 `CLOSED` 外部前置判定）。交接门禁见[工作流与 Issue 路由](../../AGENTS.md#工作流与-issue-路由)（原宿主机运维手册 `.sandcastle/README.md` 已随 ADR-0061 移除）。
 
 ## 核心取舍
 
