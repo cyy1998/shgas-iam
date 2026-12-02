@@ -5,7 +5,7 @@
 ## 阅读顺序
 
 1. **事实与目标**：当前行为以实现、生效配置与可执行测试为最高依据，其次是现行维护文档，最后是历史线索；证据冲突时调查并上报。修改范围以用户授权与适用 Spec/ticket 为准。
-2. **按需加载**：调查、设计或改动前读取下表命中项（跨边界叠加阅读，已读且未变的内容不重复加载）；涉及落盘、分支、Issue、AFK 交接、PR 交付或子代理协作时，见下方[工作流与 Issue 路由](#工作流与-issue-路由)。
+2. **按需加载**：调查、设计或改动前读取下表命中项（跨边界叠加阅读，已读且未变的内容不重复加载）；涉及选型、分支、Issue、AFK 交接、PR 交付或工程原则时，见下方[工作流与 Issue 路由](#工作流与-issue-路由)。
 
 | 任务触发条件                                                               | 必读文档                                                                                                                          |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,11 +25,11 @@
 
 ## 工作流与 Issue 路由
 
-通用开发流（选型、分支与 PR 交付、Issue/标签、AFK 交接与回流、子代理协作）唯一权威在 [`cyy1998/shgas-afk`](https://github.com/cyy1998/shgas-afk/tree/main/docs/workflow) 的 `docs/workflow/`（优先读本机同级 `../shgas-afk/docs/workflow/<file>`，否则执行 `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/<file> --jq '.content | @base64d'`）：
+通用开发流（选型、分支与 PR 交付、Issue/标签、AFK 交接与回流、工程原则）唯一权威在 [`cyy1998/shgas-afk`](https://github.com/cyy1998/shgas-afk/tree/main/docs/workflow) 的 `docs/workflow/`（优先读本机同级 `../shgas-afk/docs/workflow/<file>`，否则执行 `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/<file> --jq '.content | @base64d'`）：
 
-- 选型、落盘、分支、手动 PR 交付 → [`README.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/README.md)
+- 选型、分支、手动 PR 交付 → [`README.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/README.md)
 - Issue、标签、`/to-spec`、`/to-tickets`、`/triage`、`/wayfinder`、AFK 交接/回流 → [`issues-and-afk.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md)
-- 跨文件调查、深度反证、子代理与双轴评审 → [`collaboration.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/collaboration.md)
+- 高层工程原则（pstack 24 条） → [`principles.md`](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/principles.md)
 
 **本仓参数**：
 
