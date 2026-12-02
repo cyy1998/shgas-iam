@@ -26,6 +26,10 @@ export enum ApiErrorCode {
   ImageCaptchaTicketExpired = "HUMAN_VERIFICATION.IMAGE_TICKET_EXPIRED",
 
   SmsCooldown = "SMS.COOLDOWN",
+  SmsHourlyLimit = "SMS.HOURLY_LIMIT",
+  SmsDailyLimit = "SMS.DAILY_LIMIT",
+  SmsActivationUnconfirmed = "SMS.ACTIVATION_UNCONFIRMED",
+  SmsChallengeExpired = "SMS.CHALLENGE_EXPIRED",
   SmsSendFailed = "SMS.SEND_FAILED",
   SmsUnavailable = "SMS.UNAVAILABLE",
 

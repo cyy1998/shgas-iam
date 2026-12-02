@@ -40,6 +40,7 @@ export async function createAuthApiComposition(options: CreateAuthApiComposition
 
   async function close() {
     const results = await Promise.allSettled([userDocuments.close(), pg.end({ timeout: 5 })]);
+    runtime.smsChallengeRedis.disconnect();
     runtime.redis.disconnect();
     const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, "Auth API resource shutdown failed");
