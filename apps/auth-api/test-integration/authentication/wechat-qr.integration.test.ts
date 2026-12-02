@@ -11,6 +11,7 @@ import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
+  IMAGE_CAPTCHA_TICKET_HEADER,
   OidcClientType,
   OidcScope,
   SubjectClaim,
@@ -235,6 +236,7 @@ async function setup(
       keys,
       protocol,
       messages,
+      redis,
       browserCookie: `oidc_interaction_binding=${initial.browserBinding}`,
       query: new URLSearchParams({ protocol, oidcReturn: initial.handle }),
       resume: (token: string) =>
@@ -353,12 +355,16 @@ function bindPassword(f: Fixture, requestId: string, username = "test-qr-user") 
   });
 }
 
-function bindSms(f: Fixture, requestId: string, code?: string) {
+async function bindSms(f: Fixture, requestId: string, code?: string, phoneNumber = mobile) {
   return desktop(f, `/${requestId}/bind/sms${code === undefined ? "/send" : ""}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phoneNumber: mobile, code }),
+    body: JSON.stringify({ phoneNumber, code }),
   });
+}
+
+function deliveredWechatCode(message: string | undefined) {
+  return required(message?.match(/企业微信扫码绑定，验证码：([0-9]{6})。/u)?.[1] ?? null);
 }
 
 test("five invalid WeCom binding codes restrict SMS send and verification for the account", async () => {
@@ -367,13 +373,23 @@ test("five invalid WeCom binding codes restrict SMS send and verification for th
   await confirmOnPhone(f, qr.mobileUrl);
   const sent = await bindSms(f, qr.requestId);
   expect(await sent.json()).toMatchObject({ data: { decision: "sent" } });
-  const code = required(f.messages[0]?.match(/\d{4}/u)?.[0] ?? null);
+  const code = deliveredWechatCode(f.messages[0]);
+  const wrongCode = code === "004567" ? "000000" : "004567";
+  const malformed = await bindSms(f, qr.requestId, "4567");
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const rejected = await bindSms(f, qr.requestId, "0000");
+    const rejected = await bindSms(f, qr.requestId, wrongCode);
     expect(rejected.status).toBe(400);
     expect(rejected.headers.getSetCookie()).toEqual([]);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await rejected.json()).toMatchObject({
+      code: ApiErrorCode.LoginFailed,
+      message:
+        attempt === 4 ? expect.stringContaining("账号已被临时限制") : "验证码错误，请核对短信；若已使用请重新获取",
+    });
+    const challenges = await f.redis.keys("sms-challenge:*");
+    expect(challenges).toHaveLength(attempt === 4 ? 0 : 1);
   }
   for (const input of [undefined, code]) {
     const restricted = await bindSms(f, qr.requestId, input);
@@ -403,21 +419,162 @@ test("resending a WeCom binding code preserves the original QR expiry", async ()
   const resent = await bindSms(f, qr.requestId);
   expect(await resent.json()).toMatchObject({ data: { decision: "sent" } });
   expect(f.messages).toHaveLength(2);
-  const code = required(f.messages[1]?.match(/\d{4}/u)?.[0] ?? null);
-  const codeKey = `wechat-binding-code:${qr.requestId}:${f.userId}:${mobile}`;
-  const storedCode = await f.redis.get(codeKey);
-  expect(storedCode).toBe(code);
+  const code = deliveredWechatCode(f.messages[1]);
+  const challenges = await f.redis.keys("sms-challenge:*");
+  expect(challenges).toHaveLength(1);
+  const [codeKey] = challenges;
+  if (!codeKey) throw new Error("Expected a WeCom SMS challenge");
   const storedDeadline = await f.redis.pexpiretime(codeKey);
   expect(storedDeadline).toBeGreaterThan(Date.now());
-  expect(storedDeadline).toBeLessThanOrEqual(qr.expiresAt);
+  expect(storedDeadline).toBe(qr.expiresAt);
+  const chinaDeadline = new Date(qr.expiresAt + 8 * 60 * 60 * 1000).toISOString();
+  expect(f.messages[1]).toContain(
+    `北京时间 ${chinaDeadline.slice(5, 10).replace("-", "/")} ${chinaDeadline.slice(11, 19)} 前使用`,
+  );
 
   await Bun.sleep(Math.max(0, qr.expiresAt - Date.now()) + 100);
   const expired = await bindSms(f, qr.requestId, code);
   expect(expired.status).toBe(400);
   expect(expired.headers.getSetCookie()).toEqual([]);
+  const expiredSend = await bindSms(f, qr.requestId);
+  expect(expiredSend.status).toBe(400);
+  expect(await expiredSend.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
+  expect(f.messages).toHaveLength(2);
   const remaining = await f.redis.exists(codeKey);
   expect(remaining).toBe(0);
 }, 15_000);
+
+test("WeCom SMS binding requires the originating browser, phone confirmation and human verification", async () => {
+  const f = await setup("custom_sso", true, { environment: { IAM_AUTH_API_CAP_ENABLED: "true" } });
+  if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
+  const otherBrowser = { ...f, ...(await f.newCustomBrowser()) };
+  const qr = await startQr(f);
+  const waiting = await bindSms(f, qr.requestId);
+  expect(await waiting.json()).toMatchObject({ data: { decision: "restart" } });
+
+  await confirmOnPhone(f, qr.mobileUrl);
+  const foreign = await bindSms(otherBrowser, qr.requestId);
+  expect(await foreign.json()).toMatchObject({ data: { decision: "restart" } });
+  const unverified = await bindSms(f, qr.requestId);
+  expect(unverified.status).toBe(400);
+  expect(await unverified.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  expect(unverified.headers.get(IMAGE_CAPTCHA_TICKET_HEADER)).toBeTruthy();
+  expect(f.messages).toEqual([]);
+});
+
+test("WeCom codes are scoped to the QR request, the current account and its phone", async () => {
+  const f = await setup("custom_sso", true);
+  if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
+  const qr = await startQr(f);
+  const otherBrowser = { ...f, ...(await f.newCustomBrowser()) };
+  const otherQr = await startQr(otherBrowser);
+  await confirmOnPhone(f, qr.mobileUrl);
+  await confirmOnPhone(otherBrowser, otherQr.mobileUrl, "member-other");
+  const sent = await bindSms(f, qr.requestId);
+  expect(await sent.json()).toMatchObject({ data: { decision: "sent" } });
+  const code = deliveredWechatCode(f.messages[0]);
+
+  async function expectCodeRejected(response: Response) {
+    expect(response.status).toBe(400);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+  }
+
+  await expectCodeRejected(await bindSms(otherBrowser, otherQr.requestId, code));
+
+  const { db } = getDatabase();
+  const replacementPhone = "17721462866";
+  await db.update(users).set({ mobile: replacementPhone }).where(eq(users.id, f.userId));
+  await expectCodeRejected(await bindSms(f, qr.requestId, code, replacementPhone));
+
+  const subjectIdentifier = randomUUID();
+  await db.insert(users).values({
+    username: "new-phone-owner",
+    name: "New Phone Owner",
+    subjectIdentifier,
+    status: UserStatus.Enable,
+    mobile,
+  });
+  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
+    [{ subjectIdentifier, state: "enabled" }],
+    new Date(),
+  );
+  await expectCodeRejected(await bindSms(f, qr.requestId, code));
+
+  await db.update(users).set({ mobile: null }).where(eq(users.subjectIdentifier, subjectIdentifier));
+  await db.update(users).set({ mobile }).where(eq(users.id, f.userId));
+  const attempts = await Promise.all([bindSms(f, qr.requestId, code), bindSms(f, qr.requestId, code)]);
+  const delivered = attempts.filter((response) => response.headers.has("Set-Cookie"));
+  expect(delivered).toHaveLength(1);
+  const [success] = delivered;
+  if (!success) throw new Error("Expected one successful WeCom binding");
+  expect(cookie(success, "global_session")).toStartWith("global_session=");
+  expect(await success.json()).toMatchObject({ data: { decision: "continue" } });
+  await Promise.all(attempts.filter((response) => response !== success).map((response) => response.body?.cancel()));
+  const challenges = await f.redis.keys("sms-challenge:*");
+  expect(challenges).toHaveLength(0);
+});
+
+test("WeCom SMS binding rechecks the mobile under its user lock after consuming the code", async () => {
+  const f = await setup("custom_sso", true);
+  if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
+  const qr = await startQr(f);
+  await confirmOnPhone(f, qr.mobileUrl);
+  expect(await (await bindSms(f, qr.requestId)).json()).toMatchObject({ data: { decision: "sent" } });
+  const code = deliveredWechatCode(f.messages[0]);
+  const keys = await f.redis.keys("sms-challenge:*");
+  expect(keys).toHaveLength(1);
+  const [codeKey] = keys;
+  if (!codeKey) throw new Error("Expected a WeCom SMS challenge");
+  const { db } = getDatabase();
+  let verification: Promise<Response> | undefined;
+  try {
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ mobile: "17721462866" }).where(eq(users.id, f.userId));
+      verification = bindSms(f, qr.requestId, code);
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        const remaining = await f.redis.exists(codeKey);
+        if (remaining === 0) return;
+        await Bun.sleep(10);
+      }
+      throw new Error("Expected the WeCom code to be consumed while the phone change held the user lock");
+    });
+    if (!verification) throw new Error("Expected a WeCom verification request");
+    const result = await verification;
+    expect(result.status).toBe(400);
+    expect(result.headers.getSetCookie()).toEqual([]);
+    expect(await result.json()).toMatchObject({
+      code: ApiErrorCode.LoginFailed,
+      message: "账号状态已变化，请重新验证",
+    });
+    const account = await db.query.users.findFirst({ where: { id: f.userId } });
+    expect(account?.wxId).toBeNull();
+  } finally {
+    await Promise.allSettled([verification]);
+  }
+});
+
+test.each([
+  { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, seconds: 3600 },
+  { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, seconds: 86400 },
+])("WeCom SMS send returns Retry-After for $code", async ({ dailyLimit, code, seconds }) => {
+  const f = await setup("custom_sso", true, {
+    environment: { IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1", IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit },
+  });
+  if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
+  const qr = await startQr(f);
+  await confirmOnPhone(f, qr.mobileUrl);
+  expect(await (await bindSms(f, qr.requestId)).json()).toMatchObject({ data: { decision: "sent" } });
+  await f.redis.del(`mobile-code-cooldown:${mobile}`);
+  const rejected = await bindSms(f, qr.requestId);
+  expect(rejected.status).toBe(429);
+  expect(await rejected.json()).toMatchObject({ code });
+  const wait = Number(rejected.headers.get("Retry-After"));
+  expect(wait).toBeGreaterThan(seconds - 5);
+  expect(wait).toBeLessThanOrEqual(seconds);
+  expect(f.messages).toHaveLength(1);
+});
 
 for (const protocol of ["custom_sso", "oidc"] as const) {
   for (const method of ["linked", "password", "sms"] as const) {
@@ -447,19 +604,10 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       if (method === "password") {
         completed = await bindPassword(f, qr.requestId);
       } else if (method === "sms") {
-        const send = await desktop(f, `/${qr.requestId}/bind/sms/send`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phoneNumber: mobile }),
-        });
+        const send = await bindSms(f, qr.requestId);
         expect(await send.json()).toMatchObject({ data: { decision: "sent" } });
-        const code = f.messages[0]?.match(/\d{4}/u)?.[0];
-        if (!code) throw new Error("Expected a WeCom binding code");
-        completed = await desktop(f, `/${qr.requestId}/bind/sms`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phoneNumber: mobile, code }),
-        });
+        const code = deliveredWechatCode(f.messages[0]);
+        completed = await bindSms(f, qr.requestId, code);
       } else {
         const attempts = await Promise.all([
           desktop(f, completePath, { method: "POST" }),
@@ -662,8 +810,18 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     "/auth/wechat-qr/{requestId}/events": { get: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/complete": { post: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/bind/password": { post: expect.any(Object) },
-    "/auth/wechat-qr/{requestId}/bind/sms": { post: expect.any(Object) },
-    "/auth/wechat-qr/{requestId}/bind/sms/send": { post: expect.any(Object) },
+    "/auth/wechat-qr/{requestId}/bind/sms": {
+      post: {
+        requestBody: {
+          content: {
+            "application/json": { schema: { properties: { code: { type: "string", pattern: "^[0-9]{6}$" } } } },
+          },
+        },
+      },
+    },
+    "/auth/wechat-qr/{requestId}/bind/sms/send": {
+      post: { responses: { 429: { headers: { "Retry-After": { schema: { type: "integer" } } } } } },
+    },
   });
   const sso = await f.auth.app.request("/sso/doc");
   expect(sso.status).toBe(200);

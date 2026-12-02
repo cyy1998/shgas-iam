@@ -33,6 +33,7 @@ class BindingRejected extends Error {
 }
 
 type SmsInput = { phoneNumber: string; capToken?: string; imageCaptchaProof?: string };
+const invalidSmsMessage = "验证码错误，请核对短信；若已使用请重新获取";
 
 export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function authorize(continuation: WechatQrDesktopContinuation, requestId: string) {
@@ -98,7 +99,10 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
       auditUnavailable: () => recordFailure(requestContext, method, "login_protection_unavailable", account),
     });
     await recordFailure(requestContext, method, reason, account);
-    throw new LoginFailedError(formatLoginFailureMessage(message, failure));
+    if (method === "password") throw new LoginFailedError(formatLoginFailureMessage(message, failure));
+    throw new LoginFailedError(
+      failure.restriction ? formatTemporaryLoginRestrictionMessage(failure.restriction) : message,
+    );
   }
 
   async function verifyPassword(
@@ -164,13 +168,11 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
     if (current?.status === "confirmed") return "pending";
     if (current?.status !== "binding_required") return "restart";
     if (current.bindingOwner) return "pending";
-    const sent = await deps.sms.sendWechatBindingCode({
-      requestId: binding.requestId,
-      expiresAt: binding.expiresAt,
-      userId: account.id,
-      phoneNumber: input.phoneNumber,
-    });
-    return sent ? "sent" : "restart";
+    await deps.sms.issue(
+      { purpose: "wechat_bind", requestId: binding.requestId, userId: account.id, phone: input.phoneNumber },
+      binding.expiresAt,
+    );
+    return "sent";
   }
 
   async function verifySms(
@@ -185,19 +187,14 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
     if (!account) {
       await deps.humanRisk.recordLoginFailure(action, humanContext);
       await recordFailure(requestContext, "mobile", "user_lookup_failed");
-      throw new LoginFailedError("验证码错误");
+      throw new LoginFailedError(invalidSmsMessage);
     }
     await assertUnrestricted(account, "mobile", requestContext);
-    const valid = await deps.sms.consumeWechatBindingCode(
-      {
-        requestId: binding.requestId,
-        expiresAt: binding.expiresAt,
-        userId: account.id,
-        phoneNumber: input.phoneNumber,
-      },
+    const result = await deps.sms.consume(
+      { purpose: "wechat_bind", requestId: binding.requestId, userId: account.id, phone: input.phoneNumber },
       input.code,
     );
-    if (!valid) {
+    if (result !== "verified") {
       return await rejectInvalidCredential({
         action,
         humanContext,
@@ -205,7 +202,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
         account,
         method: "mobile",
         reason: "invalid_verification_code",
-        message: "验证码错误，请核对短信；若已使用请重新获取",
+        message: invalidSmsMessage,
       });
     }
     return { ...account, method: "mobile", mobile: input.phoneNumber };

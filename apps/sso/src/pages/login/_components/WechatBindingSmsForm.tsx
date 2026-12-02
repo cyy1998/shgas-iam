@@ -1,3 +1,4 @@
+import { SMS_CODE_REGEX } from "@iam/contracts";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";
@@ -43,10 +44,10 @@ export function WechatBindingSmsForm({
       <Form.Item
         label="短信验证码"
         name="code"
-        rules={[{ required: true, pattern: /^\d{4}$/u, message: "请输入 4 位短信验证码" }]}
+        rules={[{ required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位短信验证码" }]}
       >
         <VerificationCodeInput
-          autoComplete="one-time-code"
+          format="sms-otp"
           disabled={busy}
           buttonDisabled={busy || countdown > 0}
           buttonText={sending && !captcha ? "发送中" : countdown > 0 ? `${countdown} s` : "获取验证码"}

@@ -130,9 +130,9 @@ export async function readDeliveredSmsCode(
     const payload: unknown = await response.json();
     const code =
       typeof payload === "object" && payload !== null && "code" in payload && typeof payload.code === "string"
-        ? payload.code.trim()
+        ? payload.code
         : "";
-    if (/^\d{4}$/u.test(code)) return code;
+    if (/^(?:[0-9]{6}|[0-9]{4})$/u.test(code)) return code;
     if (Date.now() + intervalMs > deadline) break;
     await delay(intervalMs, undefined, { signal: options.signal });
   }

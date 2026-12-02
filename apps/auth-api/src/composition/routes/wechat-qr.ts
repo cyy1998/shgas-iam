@@ -43,7 +43,7 @@ export function createWechatQrRoutes(options: {
   const binding = createWechatQrBindingUseCase({
     state,
     users: repositories.user,
-    sms: services.mobile,
+    sms: services.smsChallenge,
     verifyUserPassword: services.userPassword.verifyUserPassword,
     credentials: services.loginCredential,
     humanVerification: services.cap,

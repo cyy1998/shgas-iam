@@ -4,6 +4,10 @@ export const smsBindingUsername = "e2e-wecom-sms";
 export const smsBindingMobile = "13800005558";
 export const smsSignatureKey = "e2e-sms";
 
+const challengeMessage =
+  /^您正在进行(?:短信登录|找回密码|绑定或更换手机号|企业微信扫码绑定)，验证码：([0-9]{6})。请于北京时间 [0-9]{2}\/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} 前使用，请勿向他人透露验证码。$/u;
+const legacyMessage = /^验证码：([0-9]{4})$/u;
+
 export function createSmsStub() {
   let latestSmsCode: string | null = null;
 
@@ -26,7 +30,7 @@ export function createSmsStub() {
       ) {
         return Response.json(failure, { status: 400 });
       }
-      const code = /^验证码：(\d{4})$/u.exec(body.message)?.[1];
+      const code = challengeMessage.exec(body.message)?.[1] ?? legacyMessage.exec(body.message)?.[1];
       const expected = createHmac("sha256", smsSignatureKey)
         .update(`${body.timestamp}${body.origin}${body.mobile}${body.message}`)
         .digest("hex");
