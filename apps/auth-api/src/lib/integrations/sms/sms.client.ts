@@ -1,6 +1,6 @@
-import type { ClockPort, RandomPort } from "@auth-api/composition/runtime";
-import { z } from "@hono/zod-openapi";
+import type { ClockPort } from "@auth-api/composition/runtime";
 import { createSmsTransport } from "@iam/sms";
+import { z } from "zod";
 
 const SMSServiceResultSchema = z.object({
   resultCode: z.string(),
@@ -8,15 +8,8 @@ const SMSServiceResultSchema = z.object({
   result: z.string(),
 });
 
-const SMS_SERVICE_RESULT_FALLBACK = {
-  resultCode: "-1",
-  resultInfo: "短信服务返回格式异常",
-  result: "",
-};
-
 export interface CreateSmsClientDeps {
   clock: Pick<ClockPort, "now">;
-  random: Pick<RandomPort, "integer">;
   config: {
     smsUrl: string;
     signatureKey: string;
@@ -28,27 +21,23 @@ export function createSmsClient(deps: CreateSmsClientDeps) {
   const transport = createSmsTransport(deps);
 
   return {
-    async sendVerificationCode(phoneNumber: string) {
+    async sendVerificationMessage(phoneNumber: string, message: string): Promise<boolean> {
       const signal = AbortSignal.timeout(10_000);
-      const random4Digit = deps.random.integer(1000, 10000);
-      const message = `验证码：${random4Digit}`;
-      const res = await transport.sendMessage(phoneNumber, message, signal);
-      const smsResult = SMSServiceResultSchema.catch(SMS_SERVICE_RESULT_FALLBACK).parse(
-        await res.json().catch(() => null),
-      );
       signal.throwIfAborted();
-      if (smsResult.resultCode !== "0000") {
-        return {
-          success: false,
-          message: smsResult.resultInfo,
-          code: -1,
-        };
-      }
-      return {
-        success: true,
-        message: "success",
-        code: random4Digit,
+      const timeout = Promise.withResolvers<never>();
+      const abort = () => timeout.reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      const send = async () => {
+        const response = await transport.sendMessage(phoneNumber, message, signal);
+        const result = SMSServiceResultSchema.safeParse(await response.json().catch(() => null));
+        signal.throwIfAborted();
+        return result.success && result.data.resultCode === "0000";
       };
+      try {
+        return await Promise.race([send(), timeout.promise]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
     },
 
     async sendMessage(phoneNumber: string, message: string) {

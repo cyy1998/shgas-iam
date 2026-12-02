@@ -3,6 +3,13 @@ import { ServiceError } from "@sso/lib/request";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const DEFAULT_COUNTDOWN_SECONDS = 60;
+const SMS_WAIT_CODES = new Set<string | number>([
+  ApiErrorCode.SmsCooldown,
+  ApiErrorCode.SmsSendFailed,
+  ApiErrorCode.SmsHourlyLimit,
+  ApiErrorCode.SmsDailyLimit,
+  ApiErrorCode.SmsActivationUnconfirmed,
+]);
 
 export function useSmsCodeCountdown() {
   const [countdown, setCountdown] = useState(0);
@@ -23,15 +30,12 @@ export function useSmsCodeCountdown() {
         return;
       }
 
+      const deadline = Date.now() + seconds * 1000;
       setCountdown(seconds);
       timerRef.current = setInterval(() => {
-        setCountdown((value) => {
-          if (value <= 1) {
-            clearTimer();
-            return 0;
-          }
-          return value - 1;
-        });
+        const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        setCountdown(remaining);
+        if (remaining === 0) clearTimer();
       }, 1000);
     },
     [clearTimer],
@@ -41,11 +45,7 @@ export function useSmsCodeCountdown() {
 
   const restoreCountdown = useCallback(
     (error: unknown) => {
-      if (
-        error instanceof ServiceError &&
-        (error.code === ApiErrorCode.SmsCooldown || error.code === ApiErrorCode.SmsSendFailed) &&
-        error.retryAfterSeconds !== undefined
-      ) {
+      if (error instanceof ServiceError && SMS_WAIT_CODES.has(error.code) && error.retryAfterSeconds !== undefined) {
         startCountdown(error.retryAfterSeconds);
       }
     },

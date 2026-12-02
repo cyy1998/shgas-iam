@@ -5,6 +5,7 @@ import { createHumanRiskService } from "@auth-api/services/human-verification/hu
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
 import { createMobileService } from "@auth-api/services/mobile/mobile.service";
 import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
+import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
@@ -100,11 +101,24 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   const mobileService = createMobileService({
     cooldown: createMobileCodeCooldown(runtime.redis),
     redis: runtime.redis,
-    smsSender: runtime.integrations.sms,
+    smsSender: {
+      sendMessage: runtime.integrations.sms.sendMessage,
+      async sendVerificationCode(phoneNumber) {
+        const code = runtime.random.integer(1000, 10000);
+        const success = await runtime.integrations.sms.sendVerificationMessage(phoneNumber, `验证码：${code}`);
+        return { success, code };
+      },
+    },
     userRepository: repositories.user,
     config: {
       verificationCodeTtlSeconds: 180,
     },
+  });
+
+  const smsChallenge = createSmsChallengeService({
+    redis: runtime.smsChallengeRedis,
+    sender: runtime.integrations.sms,
+    config: runtime.config.env.smsChallenge,
   });
 
   const humanRiskService = createHumanRiskService({
@@ -206,6 +220,7 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     loginCredential: loginCredentialParser,
     loginRestriction,
     mobile: mobileService,
+    smsChallenge,
     subjectAccess,
     subjectAccessLifecycle,
     user: userService,

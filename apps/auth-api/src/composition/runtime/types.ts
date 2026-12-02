@@ -72,7 +72,7 @@ export interface CapIntegrationPort {
 }
 
 export interface SmsIntegrationPort {
-  sendVerificationCode: (phoneNumber: string) => Promise<{ success: boolean; code: number | string }>;
+  sendVerificationMessage: (phoneNumber: string, message: string) => Promise<boolean>;
   sendMessage: (phoneNumber: string, message: string) => Promise<unknown>;
 }
 
@@ -91,6 +91,7 @@ export interface ApiRuntimePorts {
   logger: Logger;
   afterCommitLogger: AfterCommitLoggerPort;
   redis: RedisPort;
+  smsChallengeRedis: Pick<RedisPort, "eval" | "disconnect">;
   passwordHasher: PasswordHasherPort;
   random: RandomPort;
   clock: ClockPort;

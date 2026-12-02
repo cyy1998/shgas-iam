@@ -12,7 +12,7 @@ end
 return remaining
 `;
 
-function key(phone: string) {
+export function mobileCodeCooldownKey(phone: string) {
   return `mobile-code-cooldown:${phone.trim()}`;
 }
 
@@ -25,10 +25,10 @@ function seconds(value: unknown): number {
 export function createMobileCodeCooldown(redis: Pick<RedisPort, "eval">, cooldownMilliseconds = COOLDOWN_MILLISECONDS) {
   return {
     async acquire(phone: string): Promise<number> {
-      return seconds(await redis.eval(acquireScript, 1, key(phone), String(cooldownMilliseconds)));
+      return seconds(await redis.eval(acquireScript, 1, mobileCodeCooldownKey(phone), String(cooldownMilliseconds)));
     },
     async remainingSeconds(phone: string): Promise<number> {
-      const remaining = await redis.eval('return redis.call("PTTL", KEYS[1])', 1, key(phone));
+      const remaining = await redis.eval('return redis.call("PTTL", KEYS[1])', 1, mobileCodeCooldownKey(phone));
       return remaining === -2 ? 0 : seconds(remaining);
     },
   };

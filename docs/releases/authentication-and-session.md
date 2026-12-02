@@ -21,6 +21,13 @@
 
 限流与时效：取图/换图同操作目标 10 次/分、同 IP 120 次/分；答题同操作目标 1 次/秒、同 IP 180 次/分（IP 取自可信代理配置）；领图票据 5 分钟、答对凭证 1 分钟。验收时在测试浏览器阻断 Cap 核对自动降级、换图失效与 `429 Retry-After`。
 
+## 短信挑战配置
+
+- 在部署新版 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
+- `IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION` 默认 `v1`，且必须在密钥映射中存在。轮换时先向全部副本分发新旧两把密钥，再切换发码版本。待最后一个旧版本签发的挑战经过其 TTL 后移除旧密钥。保留原有 Redis 冷却与配额键。
+- 新挑战的 `TTL_SECONDS` 默认 **300 秒**，`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。业务入口迁移到新挑战后使用该 TTL，迁移期间旧发码入口仍沿用 **180 秒**。
+- 网关确认投递后若 Redis 激活回执丢失，用户收到验证码仍可尝试提交。等待返回的冷却时间后再请求发送。预留回执丢失且 Redis 暂时不可达时，未投递的预留配额可能保留至滚动窗口结束。
+
 ## 企业微信扫码登录配置
 
 1. **企微后台与服务配置**：企微自建应用配置公网 HTTPS 可信域名，确认 Auth API 可出网 HTTPS 访问 `qyapi.weixin.qq.com`。Auth API 全副本配齐 `IAM_AUTH_API_WECHAT_CORP_ID`/`CORP_SECRET`/`WECHAT_QR_AGENT_ID`/`WECHAT_QR_CALLBACK_URL`（使用 `IAM_AUTH_API_SSO_EXTERNAL_ORIGIN` 域名 + 固定路径 `/sso/wechat-qr/mobile/callback`），SSO API 设 `IAM_SSO_API_WECHAT_QR_ENABLED=true`；内外网须使用不同 hostname。

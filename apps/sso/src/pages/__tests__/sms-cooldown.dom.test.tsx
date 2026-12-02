@@ -1,4 +1,5 @@
 import { ApiErrorCode } from "@iam/contracts";
+import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import LoginPage from "@sso/pages/login";
 import ResetPasswordPage from "@sso/pages/reset-password";
 import UserInfoPage from "@sso/pages/user-info";
@@ -105,4 +106,32 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   await waitFor(() => expect(showError).toHaveBeenCalledWith("暂时不可用"));
   expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();
+});
+
+it.each([
+  ["SMS.HOURLY_LIMIT", "3599", "一小时内发送次数已达上限"],
+  ["SMS.DAILY_LIMIT", "86399", "一天内发送次数已达上限"],
+] as const)("shows the wait and feedback supplied for %s", async (code, delay, feedback) => {
+  server.use(
+    http.post("*/api/iam/auth/sms/send", () =>
+      HttpResponse.json({ code, message: feedback, data: null }, { status: 429, headers: { "Retry-After": delay } }),
+    ),
+  );
+  await openPage("login");
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
+  expect(showError).toHaveBeenCalledWith(feedback);
+});
+
+it("supports a six-digit numeric OTP and preserves its leading zeros", () => {
+  render(<VerificationCodeInput format="sms-otp" buttonText="获取验证码" onSendCode={vi.fn()} />);
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveAttribute("maxlength", "6");
+  expect(input).toHaveAttribute("inputmode", "numeric");
+  expect(input).toHaveAttribute("autocomplete", "one-time-code");
+  fireEvent.change(input, { target: { value: "04x217" } });
+  expect(input).toBeInvalid();
+  fireEvent.change(input, { target: { value: "004217" } });
+  expect(input).toBeValid();
+  expect(input).toHaveValue("004217");
 });
