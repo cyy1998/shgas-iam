@@ -1,10 +1,12 @@
 import { createAccountRecoveryService } from "@auth-api/services/account-recovery/account-recovery.service";
+import { createRecoveryRateLimit } from "@auth-api/services/account-recovery/recovery-rate-limit.service";
 import { createLoginCredentialParser } from "@auth-api/services/authentication/login-credential.parser";
 import { createCapService } from "@auth-api/services/human-verification/cap.service";
 import { createHumanRiskService } from "@auth-api/services/human-verification/human-risk.service";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
-import { createMobileService } from "@auth-api/services/mobile/mobile.service";
-import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
+import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
+import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
+import { createSmsSendRateLimit } from "@auth-api/services/sms-challenge/sms-send-rate-limit";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
@@ -97,14 +99,10 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   });
   const credentials = createClientSecretAuthenticator(clientSnapshots.credential);
 
-  const mobileService = createMobileService({
-    cooldown: createMobileCodeCooldown(runtime.redis),
-    redis: runtime.redis,
-    smsSender: runtime.integrations.sms,
-    userRepository: repositories.user,
-    config: {
-      verificationCodeTtlSeconds: 180,
-    },
+  const smsChallenge = createSmsChallengeService({
+    redis: runtime.smsChallengeRedis,
+    sender: runtime.integrations.sms,
+    config: runtime.config.env.smsChallenge,
   });
 
   const humanRiskService = createHumanRiskService({
@@ -143,7 +141,9 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
   });
   const userMobileBinding = createUserMobileBinding({
     userRepository: repositories.user,
-    mobileService,
+    smsChallenge,
+    checkValidPhoneNumber: isValidMobileNumber,
+    redis: runtime.smsChallengeRedis,
     auditLogWriter,
   });
 
@@ -198,6 +198,8 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
 
   const services = {
     accountRecovery: accountRecoveryService,
+    recoveryRateLimit: createRecoveryRateLimit(runtime.redis),
+    recoverySessionRevocation: { revokeForPasswordReset: sessionRevocation.revokeForPasswordReset },
     cap: capService,
     imageCaptcha,
     client: clientService,
@@ -205,10 +207,12 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     humanRisk: humanRiskService,
     loginCredential: loginCredentialParser,
     loginRestriction,
-    mobile: mobileService,
+    smsChallenge,
+    smsSendRateLimit: createSmsSendRateLimit(runtime.smsChallengeRedis),
     subjectAccess,
     subjectAccessLifecycle,
     user: userService,
+    userMobileBinding,
     userPassword: userPasswordHelper,
     userDocumentQuery,
   };

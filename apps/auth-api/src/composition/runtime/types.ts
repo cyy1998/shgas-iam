@@ -25,9 +25,6 @@ export interface ClockPort {
 
 export interface ApiRuntimeConfig {
   env: Env;
-  auth: {
-    magicCode: string;
-  };
   cap: {
     enabled: boolean;
     siteKey: string;
@@ -72,8 +69,7 @@ export interface CapIntegrationPort {
 }
 
 export interface SmsIntegrationPort {
-  sendVerificationCode: (phoneNumber: string) => Promise<{ success: boolean; code: number | string }>;
-  sendMessage: (phoneNumber: string, message: string) => Promise<unknown>;
+  sendVerificationMessage: (phoneNumber: string, message: string) => Promise<boolean>;
 }
 
 export interface WechatIntegrationPort {
@@ -91,6 +87,7 @@ export interface ApiRuntimePorts {
   logger: Logger;
   afterCommitLogger: AfterCommitLoggerPort;
   redis: RedisPort;
+  smsChallengeRedis: Pick<RedisPort, "eval" | "disconnect" | "ping">;
   passwordHasher: PasswordHasherPort;
   random: RandomPort;
   clock: ClockPort;

@@ -1,36 +1,36 @@
-import { request } from "@sso/lib/request";
-import type { ClientStatusResult, MaskedMobile, SmsUsage } from "@sso/types/api";
+import { ApiErrorCode, PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts";
+import { request, ServiceError } from "@sso/lib/request";
+import type { ClientStatusResult, MaskedMobile } from "@sso/types/api";
 import { toQueryString } from "@sso/utils/url";
+import { message } from "antd";
 import { imageCaptchaProofOptions } from "./image-captcha";
 import { submitSmsCode } from "./submit-sms-code";
 
-export function sendMessage(
-  body: { phoneNumber?: string; username?: string; usage: SmsUsage; capToken?: string },
+export async function sendMessage(
+  body: { phoneNumber?: string; username?: string; usage: PublicSmsUsage; capToken?: string },
   imageCaptchaProof?: string,
 ) {
-  return request<void>("/auth/sms/send", {
+  const data = await request<unknown>("/auth/sms/send", {
     ...imageCaptchaProofOptions(imageCaptchaProof),
     method: "POST",
     body: JSON.stringify(body),
   });
+  const parsed = SmsSendResultSchema.safeParse(data);
+  if (parsed.success) return parsed.data;
+  const failure = new ServiceError("短信发送结果暂时无法确认，请检查短信", ApiErrorCode.InternalError);
+  message.error(failure.message);
+  throw failure;
 }
 
-export function selfMobileSendMsg(
-  body: { phoneNumber: string; usage: SmsUsage; capToken?: string },
+export function passwordReset(
+  body: { username: string; phoneNumber?: string; code: string; newPassword: string; capToken?: string },
   imageCaptchaProof?: string,
 ) {
-  return sendMessage(body, imageCaptchaProof);
-}
-
-export function codeVerify(body: { phoneNumber?: string; username?: string; usage: SmsUsage; code: string }) {
-  return request<{ result: boolean }>("/auth/sms/verify", {
-    method: "POST",
-    body: JSON.stringify(body),
+  return submitSmsCode("/auth/recovery/password-reset", body, "在本页重新获取验证码", {
+    imageCaptchaProof,
+    skipAuthRedirect: true,
+    parseData: PasswordResetResultSchema.parse,
   });
-}
-
-export function passwordReset(body: { username: string; phoneNumber?: string; code: string; newPassword: string }) {
-  return submitSmsCode("/auth/recovery/password-reset", body, "返回上一步重新获取验证码");
 }
 
 export function clientStatus(

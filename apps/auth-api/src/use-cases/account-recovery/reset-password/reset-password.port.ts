@@ -1,39 +1,50 @@
+import type { LoggerPort } from "@auth-api/composition/runtime";
+import type { BoundRecoveryAccount } from "@auth-api/services/account-recovery/account-recovery.type";
+import type { SmsChallengeConsumeResult } from "@auth-api/services/sms-challenge/sms-challenge.type";
 import type { AuditLogInput } from "@iam/contracts/audit";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
-import type { AccountRecoveryUser } from "./reset-password.type";
 
-export interface ResetPasswordAuditWriterPort {
+interface ResetPasswordAuditWriterPort {
   recordAuditLog: (input: AuditLogInput) => Promise<void>;
 }
 
-export interface ResetPasswordBoundMobileResolverPort {
-  resolveBoundMobile: (username?: string, phoneNumber?: string) => Promise<string>;
-}
-
-export interface ResetPasswordUserLookupPort {
-  getActiveUserByUsername: (username: string) => Promise<AccountRecoveryUser | null>;
-}
-
-export interface ResetPasswordVerificationCodePort {
-  consumeVerificationCode: (usage: "resetPassword", phoneNumber: string, code: string) => Promise<boolean>;
-}
-
-export interface ResetPasswordHasherPort {
-  hashUserPassword: (password: string) => Promise<string>;
-}
-
-export interface ResetPasswordTransactionPorts {
+interface ResetPasswordTransactionPorts {
   auditLogWriter: ResetPasswordAuditWriterPort;
   userWriter: {
-    setPassword: (userId: number, passwordHash: string) => Promise<unknown>;
+    resetPasswordForBoundMobile: (userId: number, mobile: string, passwordHash: string) => Promise<boolean>;
   };
 }
 
+type RevocationBatch = {
+  userSessionsTerminated: number;
+  clientSessionsTerminated: number;
+  results: readonly { status: string }[];
+  unfinished: readonly unknown[];
+};
+
 export interface ResetPasswordUseCaseDeps {
   auditLogWriter: ResetPasswordAuditWriterPort;
-  boundMobileResolver: ResetPasswordBoundMobileResolverPort;
-  passwordHasher: ResetPasswordHasherPort;
-  userLookup: ResetPasswordUserLookupPort;
-  verificationCodes: ResetPasswordVerificationCodePort;
+  boundMobileResolver: {
+    resolveBoundAccount: (username: string, phoneNumber?: string) => Promise<BoundRecoveryAccount | null>;
+  };
+  logger: Pick<LoggerPort, "error" | "warn">;
+  sessionRevocation: {
+    revokeForPasswordReset: (
+      subjectIdentifier: string,
+    ) => Promise<
+      { status: "completed"; batch: RevocationBatch } | { status: "capture_failed" | "execution_unconfirmed" }
+    >;
+  };
+  recoveryRateLimit: { reserveSubmission: (username: string) => Promise<() => Promise<void>> };
+  passwordHasher: {
+    assertStrongPassword: (password: string) => void;
+    hashUserPassword: (password: string) => Promise<string>;
+  };
+  smsChallenge: {
+    consume: (
+      scope: { purpose: "password_reset"; userId: number; phone: string },
+      code: string,
+    ) => Promise<SmsChallengeConsumeResult>;
+  };
   uow: UnitOfWorkPort<ResetPasswordTransactionPorts>;
 }

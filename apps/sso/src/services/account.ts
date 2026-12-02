@@ -2,6 +2,8 @@ import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
 import { request } from "@sso/lib/request";
 import { submitSmsCode } from "./submit-sms-code";
 
+const rootSessionHeaders = { Client: "iam" };
+
 export async function getCurrentUserInfo() {
   const response = await request<unknown>("/sso/user-info", { suppressErrorMessage: true });
   return CustomSsoSubjectProjectionSchema.parse(response);
@@ -15,5 +17,13 @@ export function passwordChange(body: { oldPassword: string; newPassword: string 
 }
 
 export function mobileSet(body: { phoneNumber: string; code: string }) {
-  return submitSmsCode("/auth/account/mobile", body, "重新获取验证码");
+  return submitSmsCode("/auth/account/mobile", body, "重新获取验证码", { headers: rootSessionHeaders });
+}
+
+export function sendMobileBindingCode(phoneNumber: string) {
+  return request<{ retryAfterSeconds: number }>("/auth/account/mobile/send-code", {
+    method: "POST",
+    headers: rootSessionHeaders,
+    body: JSON.stringify({ phoneNumber }),
+  });
 }

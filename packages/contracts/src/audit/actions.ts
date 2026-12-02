@@ -47,6 +47,7 @@ export const auditActionCatalog = [
     action: "auth.password.reset",
     label: "重置密码",
   },
+  { action: "auth.password.reset.revoke_sessions", label: "密码重置后撤销会话" },
   {
     action: "self.password.change",
     label: "自助改密",

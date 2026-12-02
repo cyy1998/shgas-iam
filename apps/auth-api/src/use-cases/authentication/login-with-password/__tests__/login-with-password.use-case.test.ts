@@ -63,7 +63,6 @@ function createFixture(
   });
   const deps: LoginWithPasswordDeps = {
     auditLogWriter: { recordAuditLog },
-    config: { magicCode: "MAGIC" },
     humanRisk: {
       recordLoginFailure: mock(async (...args) => {
         humanRiskFailures.push(args);
@@ -346,21 +345,5 @@ describe("createLoginWithPasswordUseCase", () => {
     expect(fixture.deps.users.getActiveUserByUsername).not.toHaveBeenCalled();
     expect(fixture.auditLogs).toHaveLength(0);
     expect(fixture.humanRiskFailures).toHaveLength(0);
-  });
-
-  test("accepts the configured magic code without recording credential failure", async () => {
-    const fixture = createFixture();
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-
-    await expect(
-      useCase.execute({
-        password: "MAGIC",
-        username: userDetail.username,
-      }),
-    ).resolves.toEqual({ isMobileSet: true, token: "session-token" });
-
-    expect(fixture.recordFailure).not.toHaveBeenCalled();
-    expect(fixture.humanRiskFailures).toHaveLength(0);
-    expect(fixture.clearLoginState).toHaveBeenCalledWith(userDetail.id);
   });
 });

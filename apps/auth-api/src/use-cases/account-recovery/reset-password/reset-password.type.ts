@@ -10,10 +10,3 @@ export interface ResetPasswordInput {
 export interface ResetPasswordOptions {
   requestContext?: ApiRequestContext;
 }
-
-export interface AccountRecoveryUser {
-  id: number;
-  username: string;
-  name?: string | null;
-  mobile: string | null;
-}

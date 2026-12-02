@@ -48,7 +48,11 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     if (!deps.config.capEnabled) {
       return false;
     }
-    if (action === HumanVerificationAction.SendSmsCode || action === HumanVerificationAction.WechatBindingSmsSend) {
+    if (
+      action === HumanVerificationAction.SendSmsCode ||
+      action === HumanVerificationAction.WechatBindingSmsSend ||
+      action === HumanVerificationAction.PasswordReset
+    ) {
       return true;
     }
     if (action === HumanVerificationAction.OpenUserInfoLookup) {

@@ -1,3 +1,4 @@
+import type { createPublicSourceResolver } from "@auth-api/routes/open/public-source";
 import { createWechatQrDesktopRouter, createWechatQrMobileRouter } from "@auth-api/routes/sso/wechat-qr.http";
 import { createWechatQrContinuationHttp } from "@auth-api/routes/sso/wechat-qr-continuation.http";
 import type { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
@@ -20,6 +21,7 @@ export function createWechatQrRoutes(options: {
   repositories: AuthApiRepositories;
   auditLogWriter: AuditLogWriter;
   unitOfWork: ReturnType<typeof createAuthApiUnitOfWork>;
+  publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
   principalSessions: ReturnType<typeof createUserSessionAuthenticationAdapter>;
 }) {
   const { runtime, services, repositories, auditLogWriter, unitOfWork, principalSessions } = options;
@@ -43,7 +45,8 @@ export function createWechatQrRoutes(options: {
   const binding = createWechatQrBindingUseCase({
     state,
     users: repositories.user,
-    sms: services.mobile,
+    sms: services.smsChallenge,
+    checkSendSource: services.smsSendRateLimit.checkWechatBindingSource,
     verifyUserPassword: services.userPassword.verifyUserPassword,
     credentials: services.loginCredential,
     humanVerification: services.cap,
@@ -86,6 +89,7 @@ export function createWechatQrRoutes(options: {
       state,
       complete,
       binding,
+      publicSourceIp: options.publicSourceIp,
       internalOrigin: env.sso.internalOrigin,
     }),
     mobile: createWechatQrMobileRouter(workflow),

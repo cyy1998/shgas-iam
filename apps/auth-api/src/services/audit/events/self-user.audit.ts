@@ -41,11 +41,7 @@ export function buildSelfPasswordChangeSuccessAudit(user: UserAuditTarget): Audi
   };
 }
 
-export function buildPasswordResetFailureAudit(
-  user: UserAuditTarget,
-  phoneNumber: string,
-  reason: "mobile_mismatch" | "invalid_verification_code",
-): AuditLogInput {
+export function buildPasswordResetFailureAudit(user: UserAuditTarget, phoneNumber: string): AuditLogInput {
   return {
     action: "auth.password.reset",
     outcome: "failure",
@@ -56,7 +52,7 @@ export function buildPasswordResetFailureAudit(
     targetName: user.name,
     details: {
       phoneNumber: maskMobileForAudit(phoneNumber),
-      reason,
+      reason: "invalid_verification_code",
     },
   };
 }
@@ -74,6 +70,29 @@ export function buildPasswordResetSuccessAudit(user: UserAuditTarget, phoneNumbe
       phoneNumber: maskMobileForAudit(phoneNumber),
       passwordReset: true,
     },
+  };
+}
+
+export function buildPasswordResetRevocationAudit(
+  user: UserAuditTarget,
+  details: {
+    revoked: number;
+    failed: number;
+    unknown: number;
+    unfinished: number;
+    captureFailed: boolean;
+    batchUnconfirmed: boolean;
+  },
+): AuditLogInput {
+  return {
+    action: "auth.password.reset.revoke_sessions",
+    outcome: details.captureFailed || details.batchUnconfirmed || details.unfinished > 0 ? "failure" : "success",
+    actorType: "anonymous",
+    targetType: "user",
+    targetId: user.id,
+    targetCode: user.username,
+    targetName: user.name,
+    details: { reason: "password_reset", ...details },
   };
 }
 

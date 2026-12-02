@@ -44,14 +44,18 @@ export function createApiRuntime(options: CreateApiRuntimeOptions): ApiRuntimePo
     logger: runtimeLogger,
     afterCommitLogger: runtimeLogger,
     redis: runtimeRedis,
+    smsChallengeRedis: runtimeRedis.duplicate({
+      // Replaying a mutation can burn an extra attempt or hide a successful activation.
+      autoResendUnfulfilledCommands: false,
+      enableOfflineQueue: false,
+      maxRetriesPerRequest: 0,
+      commandTimeout: 3_000,
+    }),
     passwordHasher: createApiPasswordHasher(runtimeEnv.passwordHashRounds),
     random: runtimeRandom,
     clock: runtimeClock,
     config: {
       env: runtimeEnv,
-      auth: {
-        magicCode: runtimeEnv.auth.magicCode,
-      },
       cap: {
         enabled: runtimeEnv.cap.enabled,
         siteKey: runtimeEnv.cap.siteKey,
@@ -85,7 +89,6 @@ export function createApiRuntime(options: CreateApiRuntimeOptions): ApiRuntimePo
       sms: createSmsClient({
         fetch: options.integrationFetch?.sms,
         clock: runtimeClock,
-        random: runtimeRandom,
         config: {
           smsUrl: runtimeEnv.integrations.sms.url,
           signatureKey: runtimeEnv.integrations.sms.signatureKey,

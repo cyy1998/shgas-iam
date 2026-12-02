@@ -1,11 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import process from "node:process";
 import { createAuthApiRepositories } from "@auth-api/composition/repositories";
 import { createAuthApiUnitOfWork } from "@auth-api/composition/tx";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
-import { createMobileService } from "@auth-api/services/mobile/mobile.service";
-import { createMobileCodeCooldown } from "@auth-api/services/mobile/mobile-code-cooldown";
-import type { UserMobileBindingPort } from "@auth-api/services/user/user.port";
+import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
+import type { UserMobileBindingDeps } from "@auth-api/services/user/user.port";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
 import { ApiErrorCode, UserStatus } from "@iam/contracts";
@@ -15,6 +12,7 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { UserNotFoundError } from "@iam/domain/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import Redis from "ioredis";
+import { authTestEnv } from "../support/auth-env.fixture";
 import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 const getDatabase = useDrizzlePostgresTestHarness();
@@ -34,22 +32,27 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   const consumed = Promise.withResolvers<void>();
   const continueWrite = Promise.withResolvers<void>();
   const phone = "13900000000";
-  const { mobileService, closeRedis } = createSmsFixture("1234");
+  const scope = { purpose: "bind_mobile", userId: user.id, phone } as const;
+  const code = "004217";
+  const { smsChallenge, redis, closeRedis } = createSmsFixture();
   const repositories = createAuthApiRepositories(getDatabase().db);
-  const service = makeUserService({
-    ...mobileService,
-    async consumeVerificationCode(...args) {
-      const valid = await mobileService.consumeVerificationCode(...args);
-      if (valid) {
-        consumed.resolve();
-        await continueWrite.promise;
-      }
-      return valid;
+  const service = makeUserService(
+    {
+      ...smsChallenge,
+      async consume(...args) {
+        const result = await smsChallenge.consume(...args);
+        if (result === "verified") {
+          consumed.resolve();
+          await continueWrite.promise;
+        }
+        return result;
+      },
     },
-  });
+    redis,
+  );
   try {
-    await mobileService.sendCode(phone, VerificationCodeUsage.BindPhone);
-    const pending = service.setMobile(user.id, phone, "1234");
+    await smsChallenge.issue(scope);
+    const pending = service.setMobile(user.id, phone, code);
     try {
       await Promise.race([consumed.promise, pending]);
       const paused = await repositories.user.updateEnabledUserStatus(user.id, UserStatus.Pause);
@@ -68,8 +71,8 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
     expect(audits).toEqual([]);
     expect(work).toEqual([]);
     const [repeat, resend] = await Promise.allSettled([
-      service.setMobile(user.id, phone, "1234"),
-      mobileService.sendCode(phone, VerificationCodeUsage.BindPhone),
+      service.setMobile(user.id, phone, code),
+      smsChallenge.issue(scope),
     ]);
     expect(repeat).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.InvalidVerificationCode } });
     expect(resend).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.SmsCooldown } });
@@ -81,7 +84,7 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   }
 });
 
-function makeUserService(mobileService: UserMobileBindingPort) {
+function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], redis: UserMobileBindingDeps["redis"]) {
   const repositories = createAuthApiRepositories(getDatabase().db);
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: repositories.audit });
   const uow = createAuthApiUnitOfWork({
@@ -100,7 +103,9 @@ function makeUserService(mobileService: UserMobileBindingPort) {
     mobileBinding: createUserMobileBinding({
       userRepository: repositories.user,
       auditLogWriter,
-      mobileService,
+      smsChallenge,
+      redis,
+      checkValidPhoneNumber: () => true,
     }),
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },
     sessionRevocation: { revokeUserSessions: unused },
@@ -114,20 +119,14 @@ function makeUserService(mobileService: UserMobileBindingPort) {
   });
 }
 
-function createSmsFixture(code: string) {
+function createSmsFixture() {
   const redis = new Redis(authRedis.url, { lazyConnect: true, maxRetriesPerRequest: 0 });
   const closeRedis = authRedis.registerClient(redis);
-  const mobileService = createMobileService({
-    cooldown: createMobileCodeCooldown(redis),
+  const smsChallenge = createSmsChallengeService({
     redis,
-    smsSender: {
-      async sendVerificationCode() {
-        return { success: true, code };
-      },
-      sendMessage: unused,
-    },
-    userRepository: createAuthApiRepositories(getDatabase().db).user,
-    config: { verificationCodeTtlSeconds: 180 },
+    sender: { sendVerificationMessage: async () => true },
+    random: { integer: () => 4217 },
+    config: authTestEnv(getDatabase().databaseUrl).smsChallenge,
   });
-  return { mobileService, closeRedis };
+  return { smsChallenge, redis, closeRedis };
 }

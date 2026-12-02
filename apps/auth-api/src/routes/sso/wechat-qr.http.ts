@@ -1,4 +1,6 @@
 import { exposeImageCaptchaTicket } from "@auth-api/middlewares/image-captcha-response";
+import type { OpenBindings } from "@auth-api/routes/open/open.type";
+import type { createPublicSourceResolver } from "@auth-api/routes/open/public-source";
 import type { ApiRequestContext } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext } from "@auth-api/services/audit/audit.context";
 import type { AuthorizedWechatQrBinding, WechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
@@ -52,9 +54,10 @@ export function createWechatQrDesktopRouter(options: {
   internalOrigin?: string;
   complete?: WechatQrCompletionUseCase;
   binding?: WechatQrBindingUseCase;
+  publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
   prepareContinuation?: (c: Context, root: Parameters<PrepareWechatQrContinuation>[0]) => Promise<void>;
 }) {
-  const router = createRouter();
+  const router = createRouter<OpenBindings>();
   registerWechatQrDesktopPaths(router);
   const subjectAccess = createSubjectAccessHttpAdapter();
   const secure = options.internalOrigin?.startsWith("https:") ?? false;
@@ -133,7 +136,7 @@ export function createWechatQrDesktopRouter(options: {
           binding: AuthorizedWechatQrBinding,
           input: T & { imageCaptchaProof?: string },
           context: ApiRequestContext,
-        ) => Promise<"ready" | "pending" | "restart" | "sent">,
+        ) => Promise<{ decision: "ready" | "pending" | "restart" } | { decision: "sent"; retryAfterSeconds: number }>,
         completesLogin = true,
       ) => {
         router.post(`/:requestId/${suffix}`, bodyLimit({ maxSize: 12_288 }), async (c) => {
@@ -142,6 +145,9 @@ export function createWechatQrDesktopRouter(options: {
             return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
           const continuation = await options.inspect(c);
           const requestContext = auditContext(c, suffix);
+          if (!completesLogin) {
+            requestContext.ip = options.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
+          }
           const authorization = await binding.authorize(continuation, requestId.data);
           if (authorization.kind === "ready") {
             if (completesLogin) return await finish(c, continuation, requestId.data, requestContext);
@@ -161,18 +167,18 @@ export function createWechatQrDesktopRouter(options: {
               handle(authorization.binding, { ...input.data, imageCaptchaProof: proof }, requestContext),
             )
             .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-          if (result !== "ready") return c.json(resp.ok({ decision: result }));
+          if (result.decision !== "ready") return c.json(resp.ok(result));
           return await finish(c, continuation, requestId.data, requestContext);
         });
       };
       registerBindingRoute("bind/password", WechatQrBindPasswordSchema, async (authorized, input, context) => {
         const account = await binding.verifyPassword(authorized, input, context);
-        return await binding.bind(authorized, account, context);
+        return { decision: await binding.bind(authorized, account, context) };
       });
       registerBindingRoute("bind/sms/send", WechatQrSendSmsSchema, binding.sendSms, false);
       registerBindingRoute("bind/sms", WechatQrBindSmsSchema, async (authorized, input, context) => {
         const account = await binding.verifySms(authorized, input, context);
-        return await binding.bind(authorized, account, context);
+        return { decision: await binding.bind(authorized, account, context) };
       });
     }
   }

@@ -33,6 +33,7 @@ export function createSubjectAccessSessionRevocation(
     operation: SubjectAccessOperation,
     targets: readonly CapturedSession[],
     excludeUserSessionId?: string,
+    onExecutionStart?: () => void,
   ) {
     const uniqueTargets = [
       ...new Map(targets.map((target) => [`${target.kind}:${target.id}:${target.instance}`, target])).values(),
@@ -45,7 +46,9 @@ export function createSubjectAccessSessionRevocation(
       unfinished: [],
     };
     for (let offset = 0; offset < uniqueTargets.length; offset += 1000) {
-      const result = await kernel.forOperation(operation).executeCapturedSessions({
+      const sessions = kernel.forOperation(operation);
+      onExecutionStart?.();
+      const result = await sessions.executeCapturedSessions({
         targets: uniqueTargets.slice(offset, offset + 1000),
         excludeUserSessionId,
       });
@@ -57,22 +60,45 @@ export function createSubjectAccessSessionRevocation(
     return summary;
   }
 
+  async function captureRootTargets(
+    operation: SubjectAccessOperation,
+    subjectIdentifier: string,
+    contexts?: ReadonlySet<string>,
+  ) {
+    const roots = await capture(operation, { subjectIdentifier });
+    const selected = roots.records.filter((record) => contexts === undefined || contexts.has(record.subjectContext));
+    const ids = new Set(selected.map((record) => (record.kind === "userSession" ? record.userSessionId : "")));
+    const targets = roots.targets.filter((target) => ids.has(target.id));
+    for (const id of ids) {
+      const children = await capture(operation, { userSessionId: id });
+      targets.push(...children.targets);
+      if (targets.length > 10000) throw new Error("Session capture exceeds the request budget");
+    }
+    return targets;
+  }
+
   async function revokeRoots(subjectIdentifier: string, contexts?: ReadonlySet<string>, excludeUserSessionId?: string) {
     return await operations.run(async (operation) => {
-      const roots = await capture(operation, { subjectIdentifier });
-      const selected = roots.records.filter((record) => contexts === undefined || contexts.has(record.subjectContext));
-      const ids = new Set(selected.map((record) => (record.kind === "userSession" ? record.userSessionId : "")));
-      const targets = roots.targets.filter((target) => ids.has(target.id));
-      for (const id of ids) {
-        const children = await capture(operation, { userSessionId: id });
-        targets.push(...children.targets);
-        if (targets.length > 10000) throw new Error("Session capture exceeds the request budget");
-      }
+      const targets = await captureRootTargets(operation, subjectIdentifier, contexts);
       return await execute(operation, targets, excludeUserSessionId);
     });
   }
 
   return {
+    async revokeForPasswordReset(subjectIdentifier: string) {
+      let executionStarted = false;
+      try {
+        const batch = await operations.run(async (operation) => {
+          const targets = await captureRootTargets(operation, subjectIdentifier);
+          return await execute(operation, targets, undefined, () => {
+            executionStarted = true;
+          });
+        });
+        return { status: "completed", batch } as const;
+      } catch {
+        return { status: executionStarted ? ("execution_unconfirmed" as const) : ("capture_failed" as const) };
+      }
+    },
     async executeCapturedSessions(targets: readonly CapturedSession[], excludeUserSessionId?: string) {
       return await operations.run(async (operation) => await execute(operation, targets, excludeUserSessionId));
     },

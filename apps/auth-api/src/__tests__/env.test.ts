@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { parseAuthApiEnv } from "../env";
 
+const pepper = "a3f88408bed63458e9610aa2a66ff9f3dd81e23545a3b7e9eb5a4c79e4d63f19";
+
 function validEnv(): NodeJS.ProcessEnv {
   return {
     IAM_AUTH_API_DATABASE_URL: "postgresql://iam:password@localhost/iam",
     IAM_AUTH_API_REDIS_URL: "redis://localhost:6379/0",
     IAM_AUTH_API_SMS_SIGNATURE_KEY: "sms-signature",
+    IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: JSON.stringify({ v1: pepper }),
     IAM_AUTH_API_SMS_URL: "https://sms.example.com/send",
     IAM_AUTH_API_WECHAT_CORP_ID: "corp-id",
     IAM_AUTH_API_WECHAT_CORP_SECRET: "corp-secret",
-    IAM_AUTH_API_MAGIC_CODE: "1234",
     IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "https://iam.internal.example.com",
     IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "https://iam.example.com",
     IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "2026-05-primary",
@@ -124,6 +126,67 @@ describe("Auth API environment", () => {
     expect(parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_HOSTNAME: " \t " }).hostname).toBeUndefined();
   });
 
+  test("loads OTP defaults and a versioned pepper without changing the SMS gateway config", () => {
+    const { smsChallenge } = parseAuthApiEnv(validEnv());
+    expect(smsChallenge).toMatchObject({
+      ttlSeconds: 300,
+      maxAttempts: 5,
+      cooldownSeconds: 60,
+      hourlyLimit: 5,
+      dailyLimit: 10,
+      maxConcurrentSends: 32,
+      activeKeyVersion: "v1",
+    });
+    expect(smsChallenge.peppersByVersion.get("v1")).toEqual(Buffer.from(pepper, "hex"));
+  });
+
+  test("accepts OTP overrides and two configured generations", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION: "v2",
+      IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: JSON.stringify({ v1: pepper, v2: `29${pepper.slice(2)}` }),
+      IAM_AUTH_API_SMS_OTP_TTL_SECONDS: "240",
+      IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS: "4",
+      IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "30",
+      IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "3",
+      IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: "9",
+      IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS: "2",
+    });
+    expect(env.smsChallenge).toMatchObject({
+      ttlSeconds: 240,
+      maxAttempts: 4,
+      cooldownSeconds: 30,
+      hourlyLimit: 3,
+      dailyLimit: 9,
+      maxConcurrentSends: 2,
+      activeKeyVersion: "v2",
+    });
+    expect(Array.from(env.smsChallenge.peppersByVersion.keys())).toEqual(["v1", "v2"]);
+  });
+
+  test.each([
+    ["IAM_AUTH_API_SMS_OTP_PEPPERS_JSON", undefined, "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
+    ["IAM_AUTH_API_SMS_OTP_PEPPERS_JSON", '{"v1":"sensitive-input"}', "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
+    ["IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION", "v2", "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION"],
+    ["IAM_AUTH_API_SMS_OTP_TTL_SECONDS", "0", "IAM_AUTH_API_SMS_OTP_TTL_SECONDS"],
+    ["IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS", "0", "IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS"],
+    ["IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS", "-1", "IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS"],
+    ["IAM_AUTH_API_SMS_OTP_DAILY_LIMIT", "4", "IAM_AUTH_API_SMS_OTP_DAILY_LIMIT"],
+    ["IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS", "0", "IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS"],
+    ["IAM_AUTH_API_CAP_SECRET", pepper, "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
+    ["IAM_AUTH_API_SMS_SIGNATURE_KEY", pepper.toUpperCase(), "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
+  ])("rejects unsafe OTP startup configuration from %s without disclosing values", (key, value, expected) => {
+    let error: unknown;
+    try {
+      parseAuthApiEnv({ ...validEnv(), [key]: value });
+    } catch (caught) {
+      error = caught;
+    }
+    const message = String(error);
+    expect(message).toContain(expected);
+    expect(message).not.toMatch(/sensitive-input|a3f88408/iu);
+  });
+
   test("rejects a malformed SMS gateway URL", () => {
     expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_SMS_URL: "http:///send" })).toThrow(
       "IAM_AUTH_API_SMS_URL",
@@ -166,7 +229,6 @@ describe("Auth API environment", () => {
     "IAM_AUTH_API_SMS_SIGNATURE_KEY",
     "IAM_AUTH_API_WECHAT_CORP_ID",
     "IAM_AUTH_API_WECHAT_CORP_SECRET",
-    "IAM_AUTH_API_MAGIC_CODE",
     "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID",
   ])("rejects a blank %s", (key) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: " \t " })).toThrow(`${key} must not be blank`);
@@ -310,4 +372,17 @@ describe("Auth API environment", () => {
       }),
     ).toThrow("IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID must exist");
   });
+});
+
+test("accepts explicit proxy subnets and rejects an all-address trust boundary", () => {
+  const env = parseAuthApiEnv({
+    ...validEnv(),
+    IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "192.0.2.1/32, 2001:db8::/64",
+  });
+  expect(env.trustedProxyCidrs).toEqual(["192.0.2.1/32", "2001:db8::/64"]);
+  for (const cidr of ["0.0.0.0/0", "::/0", "127.0.0.1/33", "invalid"]) {
+    expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_TRUSTED_PROXY_CIDRS: cidr })).toThrow(
+      "IAM_AUTH_API_TRUSTED_PROXY_CIDRS",
+    );
+  }
 });

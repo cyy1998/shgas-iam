@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
 import { ApiErrorCode } from "@iam/contracts";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
@@ -74,7 +73,7 @@ test("refreshes the image and binds the proof to its operation, target and SMS u
   try {
     const action = HumanVerificationAction.SendSmsCode;
     const phoneNumber = "13800000000";
-    const context = { subject: phoneNumber, sms: { usage: VerificationCodeUsage.Login, phoneNumber } };
+    const context = { subject: phoneNumber, sms: { usage: "login" as const, phoneNumber } };
     const ticket = service.issueTicket(action, context);
     if (!ticket) throw new Error("Expected image CAPTCHA ticket");
     const first = await service.createChallenge(ticket);
@@ -92,7 +91,7 @@ test("refreshes the image and binds the proof to its operation, target and SMS u
     expect(differentTarget).toBe(false);
     const differentUsage = await service.verifyProof(action, {
       ...original,
-      sms: { ...context.sms, usage: VerificationCodeUsage.BindPhone },
+      sms: { ...context.sms, usage: "password_reset" },
     });
     expect(differentUsage).toBe(false);
     const consumed = await service.verifyProof(action, original);

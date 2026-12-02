@@ -10,6 +10,8 @@ import {
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
 
+import { authTestSmsPeppersJson } from "../support/auth-env.fixture";
+
 const getDatabase = useDrizzlePostgresTestHarness();
 const entryOptions = {
   label: "Auth API production entry",
@@ -53,9 +55,9 @@ test.each([
               IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "https://external.example.test",
               IAM_AUTH_API_SMS_URL: "http://127.0.0.1:1/sms",
               IAM_AUTH_API_SMS_SIGNATURE_KEY: "fixture",
+              IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: authTestSmsPeppersJson,
               IAM_AUTH_API_WECHAT_CORP_ID: "fixture",
               IAM_AUTH_API_WECHAT_CORP_SECRET: "fixture",
-              IAM_AUTH_API_MAGIC_CODE: "000000",
               IAM_AUTH_API_LOG_FORMAT: "json",
               IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "entry-test",
               IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ "entry-test": "1".repeat(64) }),

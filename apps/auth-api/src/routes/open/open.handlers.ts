@@ -1,37 +1,47 @@
+import type { LoggerPort } from "@auth-api/composition/runtime";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { exposeImageCaptchaTicket } from "@auth-api/middlewares/image-captcha-response";
 import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext, withApiRequestContext } from "@auth-api/services/audit/audit.context";
-import { buildSmsCodeSendAudit, buildSmsCodeVerifyAudit } from "@auth-api/services/audit/events/auth.audit";
+import { buildSmsCodeSendAudit } from "@auth-api/services/audit/events/auth.audit";
 import type { CapService } from "@auth-api/services/human-verification/cap.service";
 import { InvalidHumanVerificationSiteError } from "@auth-api/services/human-verification/human-verification.error";
 import type { HumanRiskServicePort } from "@auth-api/services/human-verification/human-verification.port";
 import { createHumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
-import type { MobileService } from "@auth-api/services/mobile/mobile.service";
-import type { UserService } from "@auth-api/services/user/user.service";
+import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
+import type { SmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import type { RequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { ResetPasswordUseCase } from "@auth-api/use-cases/account-recovery/reset-password/reset-password.use-case";
-import type { VerifyPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/verify-password-reset-code/verify-password-reset-code.use-case";
 import * as resp from "@iam/api-core/http";
 import { IMAGE_CAPTCHA_PROOF_HEADER, type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts";
-import { OK } from "@iam/contracts/http";
+import { INTERNAL_SERVER_ERROR, OK } from "@iam/contracts/http";
+import { InvalidMobileError } from "@iam/domain/user";
+import { CustomError } from "@iam/runtime/errors";
+import { SystemLogEvent } from "@iam/runtime/logger";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import { maskMobile } from "./open.presenter";
 import type { OpenRouteHandler } from "./open.type";
-import { requirePhoneNumber } from "./open.validation";
+import { requirePhoneNumber, requireRecoveryUsername } from "./open.validation";
 
 export interface CreateOpenHandlersDeps {
   accountRecovery: {
     requestPasswordResetCode: RequestPasswordResetCodeUseCase;
     resetPassword: ResetPasswordUseCase;
-    verifyPasswordResetCode: VerifyPasswordResetCodeUseCase;
   };
   auditLogWriter: AuditLogWriterPort;
+  logger: Pick<LoggerPort, "warn">;
+  smsCooldownSeconds: number;
+  recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
+  publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
   humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
   humanRiskService: Pick<HumanRiskServicePort, "recordOpenUserInfoLookup">;
-  mobileService: Pick<MobileService, "sendCode" | "checkVerificationCode">;
-  userService: Pick<UserService, "getUserMobileByUsername">;
+  smsChallenge: Pick<SmsChallengeService, "issue">;
+  smsLogin: { checkLoginSource: (ip: string | undefined) => Promise<void> };
+  userService: {
+    getUserMobileByUsername: (username: string) => Promise<string | null>;
+    getActiveUserByMobile: (phone: string) => Promise<{ id: number } | null>;
+  };
 }
 
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
@@ -68,70 +78,66 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
     const requestContext = getApiAuditRequestContext(c);
-    const context = createHumanVerificationContext(requestContext, phoneNumber ?? username);
+    const isRecovery = usage === "password_reset";
+    const source = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP"));
+    requestContext.ip = source ?? null;
+    const context = createHumanVerificationContext(requestContext, isRecovery ? username : (phoneNumber ?? username));
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;
-    context.sms = { usage, username, phoneNumber };
+    context.sms = { usage, username, phoneNumber: isRecovery ? undefined : phoneNumber };
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    if (usage === VerificationCodeUsage.ResetPassword) {
-      const data = await deps.accountRecovery.requestPasswordResetCode.execute(
-        { username, phoneNumber },
-        {
-          requestContext,
-        },
-      );
-      return c.json(resp.ok(data), OK);
+    c.header("Cache-Control", "no-store");
+    if (isRecovery) {
+      const targetUsername = requireRecoveryUsername(username);
+      await deps.recoveryRateLimit.enforceSendSource(source);
+      await deps.accountRecovery.requestPasswordResetCode
+        .execute({ username: targetUsername }, { requestContext })
+        .catch(logDeliveryFailure);
+    } else {
+      const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
+      if (!isValidMobileNumber(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
+      await deps.smsLogin.checkLoginSource(source);
+      await sendLoginCode(targetPhoneNumber).catch(logDeliveryFailure);
     }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber);
-    const data = await deps.mobileService.sendCode(targetPhoneNumber, usage);
-    await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
-        requestContext,
-        buildSmsCodeSendAudit({
-          phoneNumber: targetPhoneNumber,
-          usage,
-          username,
-        }),
-      ),
-    );
-    return c.json(resp.ok(data), OK);
-  };
+    // The published wait is identical for every target, including targets that received no SMS.
+    return c.json(resp.ok({ retryAfterSeconds: deps.smsCooldownSeconds }), OK);
 
-  const codeVerify: OpenRouteHandler<"codeVerify"> = async (c) => {
-    const { phoneNumber, username, usage, code } = c.req.valid("json");
-    const requestContext = getApiAuditRequestContext(c);
-    if (usage === VerificationCodeUsage.ResetPassword) {
-      const data = await deps.accountRecovery.verifyPasswordResetCode.execute(
-        {
-          code,
-          phoneNumber,
-          username,
-        },
-        { requestContext },
+    async function sendLoginCode(phone: string) {
+      const user = await deps.userService.getActiveUserByMobile(phone);
+      if (!user) return;
+      await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone });
+      await deps.auditLogWriter.recordAuditLog(
+        withApiRequestContext(requestContext, buildSmsCodeSendAudit({ phoneNumber: phone, usage, username })),
       );
-      return c.json(resp.ok({ result: data }), OK);
     }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber);
-    const data = await deps.mobileService.checkVerificationCode(usage, targetPhoneNumber, code);
-    await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
-        requestContext,
-        buildSmsCodeVerifyAudit({
-          phoneNumber: targetPhoneNumber,
+
+    function logDeliveryFailure(error: unknown) {
+      if (error instanceof CustomError && error.httpStatus < INTERNAL_SERVER_ERROR) return;
+      deps.logger.warn(
+        {
+          ...pickObservabilityContext(requestContext),
+          event: SystemLogEvent.PublicSmsDeliveryUnconfirmed,
           usage,
-          username,
-          verified: data,
-        }),
-      ),
-    );
-    return c.json(resp.ok({ result: data }), OK);
+          code: error instanceof CustomError ? error.code : undefined,
+        },
+        "public SMS delivery unconfirmed",
+      );
+    }
   };
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
-    const { username, phoneNumber, code, newPassword } = c.req.valid("json");
+    const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
+    c.header("Cache-Control", "no-store");
     const requestContext = getApiAuditRequestContext(c);
+    requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
+    const context = createHumanVerificationContext(requestContext, username);
+    const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    if (proof) context.imageCaptchaProof = proof;
+    await deps.humanVerification
+      .ensureActionAllowed(HumanVerificationAction.PasswordReset, capToken, context)
+      .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     const data = await deps.accountRecovery.resetPassword.execute(
       {
         code,
@@ -169,7 +175,6 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     capRedeem,
     clientStatus,
     codeSend,
-    codeVerify,
     passwordReset,
     maskedMobile,
   };

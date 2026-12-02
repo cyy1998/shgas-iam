@@ -1,4 +1,3 @@
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { withApiRequestContext } from "@auth-api/services/audit/audit.context";
 import { buildSmsCodeSendAudit } from "@auth-api/services/audit/events/auth.audit";
 import type { RequestPasswordResetCodeUseCaseDeps } from "./request-password-reset-code.port";
@@ -11,20 +10,21 @@ export function createRequestPasswordResetCodeUseCase(deps: RequestPasswordReset
   async function execute(
     input: RequestPasswordResetCodeInput,
     options: RequestPasswordResetCodeOptions = {},
-  ): Promise<boolean> {
-    const phoneNumber = await deps.boundMobileResolver.resolveBoundMobile(input.username, input.phoneNumber);
-    const result = await deps.mobileCodeSender.sendCode(phoneNumber, VerificationCodeUsage.ResetPassword);
+  ): Promise<void> {
+    const account = await deps.boundMobileResolver.resolveBoundAccount(input.username);
+    if (!account) return;
+    const phoneNumber = account.mobile;
+    await deps.smsChallenge.issue({ purpose: "password_reset", userId: account.id, phone: phoneNumber });
     await deps.auditLogWriter.recordAuditLog(
       withApiRequestContext(
         options.requestContext,
         buildSmsCodeSendAudit({
           phoneNumber,
-          usage: VerificationCodeUsage.ResetPassword,
+          usage: "password_reset",
           username: input.username,
         }),
       ),
     );
-    return result;
   }
 
   return { execute };

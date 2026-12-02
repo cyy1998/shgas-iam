@@ -1,30 +1,50 @@
 import { expect, mock, spyOn, test } from "bun:test";
 import { createSmsClient } from "../sms.client";
 
-test("verification send aborts after its 10 second deadline and rejects a late response", async () => {
+const phone = "13800000000";
+const message = "验证码：004217";
+
+function fixture(fetchMessage: (init?: RequestInit) => Promise<Response>) {
+  return createSmsClient({
+    clock: { now: () => 0 },
+    config: { smsUrl: "https://sms.example.test", signatureKey: "test" },
+    fetch: Object.assign((_input: string | URL | Request, init?: RequestInit) => fetchMessage(init), {
+      preconnect() {},
+    }),
+  });
+}
+
+test("verification delivery forwards the supplied text and requires gateway business success", async () => {
+  const fetchMessage = mock(async () => Response.json({ resultCode: "1234", resultInfo: "rejected", result: "" }));
+  const delivered = await fixture(fetchMessage).sendVerificationMessage(phone, message);
+  expect(delivered).toBe(false);
+  expect(fetchMessage).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(message) }));
+});
+
+test("verification delivery aborts a stalled response body at the 10 second deadline", async () => {
   const controller = new AbortController();
   const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
-  const response = Promise.withResolvers<Response>();
-  let requestSignal: AbortSignal | null | undefined;
-  const fetchFn = mock(async (_input: string | URL | Request, init?: RequestInit) => {
-    requestSignal = init?.signal;
-    return response.promise;
-  });
-  const client = createSmsClient({
-    clock: { now: () => 0 },
-    random: { integer: () => 1234 },
-    config: { smsUrl: "https://sms.example.test", signatureKey: "test" },
-    fetch: Object.assign(fetchFn, { preconnect() {} }),
-  });
+  const reading = Promise.withResolvers<void>();
+  const fetchMessage = mock(
+    async () =>
+      new Response(
+        new ReadableStream({
+          pull() {
+            reading.resolve();
+            return new Promise<void>(() => {});
+          },
+        }),
+      ),
+  );
   try {
-    const pending = client.sendVerificationCode("13800000000");
+    const pending = fixture(fetchMessage).sendVerificationMessage(phone, message);
+    const result = Promise.allSettled([pending]);
+    await reading.promise;
     controller.abort(new DOMException("SMS timeout", "TimeoutError"));
-    response.resolve(Response.json({ resultCode: "0000", resultInfo: "ok", result: "" }));
-    const result = await Promise.allSettled([pending]);
+    const [settled] = await result;
     expect(timeout).toHaveBeenCalledWith(10_000);
-    expect(requestSignal).toBe(controller.signal);
-    expect(result[0]).toMatchObject({ status: "rejected", reason: { name: "TimeoutError" } });
-    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(settled).toMatchObject({ status: "rejected", reason: { name: "TimeoutError" } });
+    expect(fetchMessage).toHaveBeenCalledTimes(1);
   } finally {
     timeout.mockRestore();
   }

@@ -8,7 +8,7 @@ export async function createAuthApiApp(options: CreateAuthApiCompositionOptions 
   const app = createApp(appConfig, {
     env: composition.env,
     logger: composition.logger,
-    redactLogPath: getWechatLoginLogPath,
+    redactLogPath: (path) => (path === "/auth/recovery/password-reset" ? path : getWechatLoginLogPath(path)),
     routes: composition.routes,
     middlewares: {},
   });

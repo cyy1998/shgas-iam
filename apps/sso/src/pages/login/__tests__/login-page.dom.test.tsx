@@ -94,7 +94,7 @@ describe("LoginPage", () => {
         } else {
           fireEvent.click(screen.getByRole("tab", { name: method }));
           fireEvent.change(screen.getByPlaceholderText("请输入手机号"), { target: { value: "17721462865" } });
-          fireEvent.change(screen.getByPlaceholderText("验证码"), { target: { value: "1234" } });
+          fireEvent.change(screen.getByPlaceholderText("验证码"), { target: { value: "001234" } });
         }
         fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
         await waitFor(() =>

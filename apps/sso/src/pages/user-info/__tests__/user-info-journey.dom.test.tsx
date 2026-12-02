@@ -15,8 +15,15 @@ registerSsoAppLifecycle();
 const userInfoPath = "*/api/iam/sso/user-info";
 
 it("recovers mobile binding after a missing response and a spent SMS code", async () => {
+  const phones: unknown[] = [];
   const writes: { phoneNumber: string; code: string }[] = [];
   server.use(
+    http.post("*/api/iam/auth/account/mobile/send-code", async ({ request }) => {
+      expect(request.headers.get("Client")).toBe("iam");
+      expect(request.credentials).toBe("include");
+      phones.push(await request.json());
+      return ok({ retryAfterSeconds: 37 });
+    }),
     http.post<never, { phoneNumber: string; code: string }>("*/api/iam/auth/account/mobile", async ({ request }) => {
       writes.push(await request.json());
       if (writes.length === 1) return HttpResponse.error();
@@ -39,11 +46,17 @@ it("recovers mobile binding after a missing response and a spent SMS code", asyn
   const send = screen.getByRole("button", { name: "获取验证码" });
   expect(send).toBeEnabled();
   await user.click(send);
-  await screen.findByRole("button", { name: /^\d+ s$/ });
-  fireEvent.change(code, { target: { value: "234567" } });
+  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+  expect(phones).toEqual([{ phoneNumber: "13900000001" }]);
+  expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  fireEvent.change(code, { target: { value: "0042" } });
+  await user.click(submit);
+  expect(await screen.findByText("请输入 6 位数字验证码")).toBeVisible();
+  expect(writes).toHaveLength(2);
+  fireEvent.change(code, { target: { value: "004217" } });
   await user.click(submit);
   expect(await screen.findByText("更换成功！")).toBeVisible();
-  expect(writes).toEqual(["123456", "123456", "234567"].map((code) => ({ phoneNumber: "13900000001", code })));
+  expect(writes).toEqual(["123456", "123456", "004217"].map((code) => ({ phoneNumber: "13900000001", code })));
 });
 
 it("keeps a malformed organization projection unavailable until explicitly retried", async () => {

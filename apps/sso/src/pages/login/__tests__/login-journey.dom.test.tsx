@@ -30,6 +30,82 @@ function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 
+it("binds a phone with a six-digit code after password login", async () => {
+  const replace = observeContinuation();
+  const phoneNumber = "13900000001";
+  const sends: unknown[] = [];
+  const writes: unknown[] = [];
+  server.use(
+    http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })),
+    http.post("*/api/iam/auth/account/mobile/send-code", async ({ request }) => {
+      expect(request.headers.get("Client")).toBe("iam");
+      expect(request.credentials).toBe("include");
+      sends.push(await request.json());
+      return ok({ retryAfterSeconds: 42 });
+    }),
+    http.post("*/api/iam/auth/account/mobile", async ({ request }) => {
+      expect(request.headers.get("Client")).toBe("iam");
+      expect(request.credentials).toBe("include");
+      writes.push(await request.json());
+      return ok(true);
+    }),
+  );
+
+  const { user } = renderSsoApp(loginPath);
+  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
+  await user.click(screen.getByRole("button", { name: /安全登录/ }));
+  fill(await screen.findByPlaceholderText("请输入手机号"), phoneNumber);
+  await user.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "42 s" })).toBeDisabled();
+  expect(sends).toEqual([{ phoneNumber }]);
+  const input = screen.getByPlaceholderText("验证码");
+  expect(input).toHaveAttribute("autocomplete", "one-time-code");
+  fill(input, "004217");
+  await user.click(screen.getByRole("button", { name: /绑定手机号/ }));
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  expect(writes).toEqual([{ phoneNumber, code: "004217" }]);
+});
+
+it("continues the original login when the user skips binding a phone", async () => {
+  const replace = observeContinuation();
+  server.use(http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })));
+  const { user } = renderSsoApp(loginPath);
+  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
+  await user.click(screen.getByRole("button", { name: /安全登录/ }));
+  await user.click(await screen.findByRole("button", { name: "跳过" }));
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  const target = new URL(replace.mock.calls[0][0], location.origin);
+  expect(target.searchParams.get("client")).toBe("iam-admin");
+});
+
+it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
+  const replace = observeContinuation();
+  const submitted = vi.fn();
+  server.use(
+    http.post("*/api/iam/auth/login/mobile", async ({ request }) => {
+      submitted(await request.json());
+      return ok({ isMobileSet: true, token: "sms-session" });
+    }),
+  );
+  renderSsoApp(`${loginPath}&loginType=SMS`);
+  fill(await screen.findByPlaceholderText("请输入手机号"), "17721462865");
+  const code = screen.getByPlaceholderText("验证码");
+  const submit = screen.getByRole("button", { name: /安全登录/ });
+  fill(code, "1234");
+  fireEvent.click(submit);
+  expect(await screen.findByText("请输入 6 位数字验证码")).toBeVisible();
+  expect(submitted).not.toHaveBeenCalled();
+  expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  expect(code).toHaveAttribute("inputmode", "numeric");
+  expect(code).toHaveAttribute("maxlength", "6");
+  fill(code, "001234");
+  fireEvent.click(submit);
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
+});
+
 it.each(["", "BMN"])(
   "continues via the discovered endpoint preserving business parameters with loginType=%s",
   async (loginType) => {

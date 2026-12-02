@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
 import { HumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
@@ -11,21 +10,30 @@ type ValidTarget = "json" | "query" | "param";
 
 const ensureActionAllowed = mock(async () => undefined);
 const recordOpenUserInfoLookup = mock(async () => undefined);
-const checkVerificationCode = mock(async () => true);
-const sendCode = mock(async () => true);
+const issue = mock(async () => ({ retryAfterSeconds: 60 }));
+const checkLoginSource = mock(async () => undefined);
 const recordAuditLog = mock(async () => undefined);
 const getUserMobileByUsername = mock(async (): Promise<string | null> => "17721462865");
-const requestPasswordResetCode = mock(async () => true);
-const verifyPasswordResetCode = mock(async () => true);
-const resetAccountPassword = mock(async () => true);
+const requestPasswordResetCode = mock(async () => undefined);
+const resetAccountPassword = mock(
+  async () =>
+    ({
+      passwordReset: true,
+      sessionRevocation: "complete",
+      revocationAudit: "recorded",
+    }) as const,
+);
 
 function createHandlers() {
   return createOpenHandlers({
     accountRecovery: {
       requestPasswordResetCode: { execute: requestPasswordResetCode },
       resetPassword: { execute: resetAccountPassword },
-      verifyPasswordResetCode: { execute: verifyPasswordResetCode },
     },
+    recoveryRateLimit: { enforceSendSource: async () => undefined },
+    publicSourceIp: () => undefined,
+    logger: { warn() {} },
+    smsCooldownSeconds: 37,
     auditLogWriter: {
       recordAuditLog,
     },
@@ -41,14 +49,13 @@ function createHandlers() {
     humanRiskService: {
       recordOpenUserInfoLookup,
     },
-    mobileService: {
-      checkVerificationCode,
-      sendCode,
-    },
+    smsChallenge: { issue },
+    smsLogin: { checkLoginSource },
     userService: {
       getUserMobileByUsername,
+      getActiveUserByMobile: mock(async () => ({ id: 1001 })),
     },
-  } as any);
+  });
 }
 
 function makeContext(input: Partial<Record<ValidTarget, unknown>>) {
@@ -61,6 +68,7 @@ function makeContext(input: Partial<Record<ValidTarget, unknown>>) {
       valid: mock((target: ValidTarget) => input[target]),
     },
     get: mock((name: string) => (name === "requestId" ? "req-1" : undefined)),
+    header: mock(() => undefined),
     json: mock((data: unknown) => data),
   };
 }
@@ -70,16 +78,13 @@ beforeEach(() => {
   ensureActionAllowed.mockResolvedValue(undefined);
   recordOpenUserInfoLookup.mockReset();
   recordOpenUserInfoLookup.mockResolvedValue(undefined);
-  checkVerificationCode.mockReset();
-  checkVerificationCode.mockResolvedValue(true);
-  sendCode.mockReset();
-  sendCode.mockResolvedValue(true);
+  issue.mockClear();
+  checkLoginSource.mockClear();
   recordAuditLog.mockReset();
   recordAuditLog.mockResolvedValue(undefined);
   getUserMobileByUsername.mockReset();
   getUserMobileByUsername.mockResolvedValue("17721462865");
   requestPasswordResetCode.mockClear();
-  verifyPasswordResetCode.mockClear();
   resetAccountPassword.mockClear();
 });
 
@@ -107,25 +112,24 @@ describe("createOpenHandlers human verification", () => {
     );
   });
 
-  test.each([
-    [new SmsCooldownError(37), 429, "37"],
-    [new SmsSendFailedError(50), 500, "50"],
-    [new SmsUnavailableError(), 503, null],
-  ] as const)("serializes SMS error %s with its retry delay", async (error, status, retryAfter) => {
-    sendCode.mockRejectedValueOnce(error);
-    const app = createOpenRoute(createHandlers());
-    app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-    const response = await app.request("/sms/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phoneNumber: "13800000000", usage: "login" }),
-    });
-    const body = await response.json();
-    expect(response.status).toBe(status);
-    expect(response.headers.get("Retry-After")).toBe(retryAfter);
-    expect(body).toMatchObject({ code: error.code });
-    expect(recordAuditLog).not.toHaveBeenCalled();
-  });
+  test.each([new SmsCooldownError(82), new SmsSendFailedError(50), new SmsUnavailableError()])(
+    "keeps the public acceptance and wait uniform for %s",
+    async (error) => {
+      issue.mockRejectedValueOnce(error);
+      const app = createOpenRoute(createHandlers());
+      app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
+      const response = await app.request("/sms/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber: "13800000000", usage: "login" }),
+      });
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Retry-After")).toBeNull();
+      expect(body).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
+      expect(recordAuditLog).not.toHaveBeenCalled();
+    },
+  );
 
   test("does not send an SMS code when Cap verification is required", async () => {
     const handlers = createHandlers();
@@ -135,20 +139,25 @@ describe("createOpenHandlers human verification", () => {
       }),
     );
 
-    await expect(
-      handlers.codeSend(
+    let failure: unknown;
+    try {
+      await handlers.codeSend(
         makeContext({
           json: {
             capToken: undefined,
             phoneNumber: "17721462865",
-            usage: VerificationCodeUsage.Login,
+            usage: "login",
           },
         }) as never,
         undefined as never,
-      ),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+      );
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
-    expect(sendCode).not.toHaveBeenCalled();
+    expect(checkLoginSource).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
   });
 
   test("sends an SMS code after Cap verification succeeds", async () => {
@@ -159,7 +168,7 @@ describe("createOpenHandlers human verification", () => {
         json: {
           capToken: "cap-token",
           phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.Login,
+          usage: "login",
         },
       }) as never,
       undefined as never,
@@ -167,11 +176,11 @@ describe("createOpenHandlers human verification", () => {
 
     expect(result as unknown).toEqual({
       code: 200,
-      data: true,
+      data: { retryAfterSeconds: 37 },
       message: "success",
     });
     expect(ensureActionAllowed).toHaveBeenCalled();
-    expect(sendCode).toHaveBeenCalledWith("17721462865", VerificationCodeUsage.Login);
+    expect(issue).toHaveBeenCalledWith({ purpose: "login", userId: 1001, phone: "17721462865" });
     expect(recordAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "auth.sms_code.send",
@@ -180,28 +189,11 @@ describe("createOpenHandlers human verification", () => {
         traceId: null,
         details: {
           phoneNumber: "177****2865",
-          usage: VerificationCodeUsage.Login,
+          usage: "login",
           username: undefined,
         },
       }),
     );
-  });
-
-  test("sends a bind-phone code to the provided mobile", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeSend(
-      makeContext({
-        json: {
-          capToken: "cap-token",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.BindPhone,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(sendCode).toHaveBeenCalledWith("17721462865", VerificationCodeUsage.BindPhone);
   });
 
   test("dispatches password-reset code requests to the Account Recovery use-case", async () => {
@@ -213,7 +205,7 @@ describe("createOpenHandlers human verification", () => {
           capToken: "cap-token",
           phoneNumber: "177****2865",
           username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
+          usage: "password_reset",
         },
       }) as never,
       undefined as never,
@@ -221,7 +213,6 @@ describe("createOpenHandlers human verification", () => {
 
     expect(requestPasswordResetCode).toHaveBeenCalledWith(
       {
-        phoneNumber: "177****2865",
         username: "zhangsan",
       },
       {
@@ -238,15 +229,19 @@ describe("createOpenHandlers human verification", () => {
       }),
     );
 
-    await expect(
-      handlers.maskedMobile(
+    let failure: unknown;
+    try {
+      await handlers.maskedMobile(
         makeContext({
           param: { username: "zhangsan" },
           query: {},
         }) as never,
         undefined as never,
-      ),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+      );
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
     expect(getUserMobileByUsername).not.toHaveBeenCalled();
     expect(recordOpenUserInfoLookup).not.toHaveBeenCalled();
@@ -289,89 +284,6 @@ describe("createOpenHandlers human verification", () => {
     const response = await createOpenRoute(createHandlers()).request(`/recovery/users/${segment}/masked-mobile`);
     expect(response.status).toBe(200);
     expect(getUserMobileByUsername).toHaveBeenCalledWith(username);
-  });
-
-  test("returns the Account Recovery verification result without consuming in the route", async () => {
-    const handlers = createHandlers();
-
-    const result = await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(result as unknown).toEqual({
-      code: 200,
-      data: { result: true },
-      message: "success",
-    });
-  });
-
-  test("dispatches password-reset code verification to the Account Recovery use-case", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "177****2865",
-          username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(verifyPasswordResetCode).toHaveBeenCalledWith(
-      {
-        code: "123456",
-        phoneNumber: "177****2865",
-        username: "zhangsan",
-      },
-      {
-        requestContext: expect.objectContaining({ requestId: "req-1" }),
-      },
-    );
-  });
-
-  test("verifies a login code against the login Redis namespace", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.Login,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.Login, "17721462865", "123456");
-  });
-
-  test("verifies a bind-phone code against the bind-phone Redis namespace", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.BindPhone,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.BindPhone, "17721462865", "123456");
   });
 
   test("dispatches password reset to the Account Recovery use-case", async () => {

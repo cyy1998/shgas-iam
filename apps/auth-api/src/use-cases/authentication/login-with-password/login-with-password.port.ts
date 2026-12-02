@@ -48,9 +48,6 @@ export interface LoginWithPasswordDeps {
   auditLogWriter: {
     recordAuditLog: (input: PasswordLoginAuditInput) => Promise<void>;
   };
-  config: {
-    magicCode: string;
-  };
   humanRisk: {
     recordLoginFailure: (
       action: HumanVerificationAction.PasswordLogin,

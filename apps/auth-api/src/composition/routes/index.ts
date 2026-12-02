@@ -4,6 +4,7 @@ import * as authRoutes from "@auth-api/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@auth-api/routes/open/image-captcha.routes";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
+import { createPublicSourceResolver } from "@auth-api/routes/open/public-source";
 import { createPublicHandlers } from "@auth-api/routes/public/public.handlers";
 import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
@@ -28,6 +29,7 @@ import {
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@iam/subject-access";
+import type { MiddlewareHandler } from "hono";
 import type { AuthApiRepositories } from "../repositories";
 import type { ApiRuntimePorts } from "../runtime";
 import type { ApiServices } from "../services";
@@ -97,13 +99,19 @@ export function createAuthApiRoutes(options: {
   });
   const login = createRootAuthHandlers({ authentication, config, loginCredentialParser: services.loginCredential });
   const callbacks = createRootSsoHandlers({ authentication, config });
+  const publicSourceIp = createPublicSourceResolver(runtime.config.env.trustedProxyCidrs);
   const open = createOpenHandlers({
     accountRecovery: useCases.accountRecovery,
+    recoveryRateLimit: services.recoveryRateLimit,
+    publicSourceIp,
+    logger: runtime.logger,
+    smsCooldownSeconds: runtime.config.env.smsChallenge.cooldownSeconds,
     auditLogWriter,
     clientService: services.client,
     humanVerification: services.cap,
     humanRiskService: services.humanRisk,
-    mobileService: services.mobile,
+    smsChallenge: services.smsChallenge,
+    smsLogin: services.smsSendRateLimit,
     userService: services.user,
   });
 
@@ -118,7 +126,7 @@ export function createAuthApiRoutes(options: {
   });
   health.get("/ready", async (c) => {
     try {
-      await Promise.all([runtime.redis.ping(), options.verifyDatabase()]);
+      await Promise.all([runtime.redis.ping(), runtime.smsChallengeRedis.ping(), options.verifyDatabase()]);
       return c.json({ status: "ok" }, OK);
     } catch {
       return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);
@@ -131,6 +139,25 @@ export function createAuthApiRoutes(options: {
     CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
     CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   );
+  account.openAPIRegistry.registerComponent("securitySchemes", "IamRootSessionCookie", {
+    type: "apiKey",
+    in: "cookie",
+    name: "global_session",
+  });
+  account.openAPIRegistry.registerComponent("securitySchemes", "IamRootSessionAuthorization", {
+    type: "apiKey",
+    in: "header",
+    name: "Authorization",
+    description: "Opaque IAM root UserSession token without a Bearer prefix.",
+  });
+  const requireIamRootClient: MiddlewareHandler = async (c, next) => {
+    if (c.req.header("Client") !== "iam") {
+      throw new AuthzUnauthorizedError("未登录");
+    }
+    await next();
+  };
+  account.use(accountRoutes.mobileSet.path, requireIamRootClient);
+  account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
     createApiPublicAuthenticationHandler({
@@ -143,9 +170,13 @@ export function createAuthApiRoutes(options: {
       retryAfterSeconds,
     }),
   );
-  const accountHandlers = createPublicHandlers({ userService: services.user });
+  const accountHandlers = createPublicHandlers({
+    userService: services.user,
+    mobileBinding: services.userMobileBinding,
+  });
   account.openapi(accountRoutes.passwordChange, accountHandlers.passwordChange);
   account.openapi(accountRoutes.mobileSet, accountHandlers.mobileSet);
+  account.openapi(accountRoutes.mobileSendCode, accountHandlers.mobileSendCode);
 
   const auth = createRouter()
     .openapi(authRoutes.loginPassword, login.loginPassword)
@@ -156,7 +187,7 @@ export function createAuthApiRoutes(options: {
   const sso = createRouter()
     .openapi(ssoRoutes.loginOA, callbacks.loginOA)
     .openapi(ssoRoutes.loginWX, callbacks.loginWX);
-  const qr = createWechatQrRoutes({ ...options, principalSessions });
+  const qr = createWechatQrRoutes({ ...options, principalSessions, publicSourceIp });
   if (qr) {
     auth.route("/wechat-qr", qr.desktop);
     sso.route("/wechat-qr/mobile", qr.mobile);

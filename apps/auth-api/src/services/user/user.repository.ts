@@ -36,11 +36,11 @@ export function createUserRepository(db: DbClient) {
 
   return {
     findRegisteredWechatExternalIdentity,
-    async isMobileRegistered(mobile: string) {
+    async isMobileRegisteredByOtherUser(mobile: string, userId: number) {
       return (
         (await db.query.users.findFirst({
           columns: { id: true },
-          where: { mobile, isDelete: false },
+          where: { mobile, isDelete: false, id: { ne: userId } },
         })) !== undefined
       );
     },
@@ -148,6 +148,18 @@ export function createUserRepository(db: DbClient) {
           .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
           .returning(),
       )!;
+    },
+    async resetPasswordForBoundMobile(userId: number, mobile: string, password: string): Promise<boolean> {
+      const activeBinding = and(
+        eq(users.id, userId),
+        eq(users.status, UserStatus.Enable),
+        eq(users.isDelete, false),
+        eq(users.mobile, mobile),
+      );
+      const locked = await db.select({ id: users.id }).from(users).where(activeBinding).for("update");
+      if (locked.length !== 1) return false;
+      const updated = await db.update(users).set({ password }).where(activeBinding).returning({ id: users.id });
+      return updated.length === 1;
     },
     async setFirstWechatBinding(userId: number, wxId: string) {
       try {

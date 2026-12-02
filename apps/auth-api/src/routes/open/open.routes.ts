@@ -1,16 +1,41 @@
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { PublicClientStatusDtoSchema } from "@iam/contracts";
+import {
+  IMAGE_CAPTCHA_PROOF_HEADER,
+  IMAGE_CAPTCHA_TICKET_HEADER,
+  PasswordResetResultSchema,
+  PublicClientStatusDtoSchema,
+  PublicSmsUsageSchema,
+  SMS_CODE_PATTERN,
+  SmsSendResultSchema,
+} from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
+import { retryAfter, smsSendErrors } from "../sms-send.openapi";
 import { MaskedMobileSchema } from "./open.schema";
 
 const routePrefix = "";
 const tags = ["Authentication"];
+const humanVerificationHeaders = z.object({
+  [IMAGE_CAPTCHA_PROOF_HEADER]: z
+    .string()
+    .optional()
+    .openapi({
+      param: { description: "图片验证码答对后取得的单次证明，用于重试原操作" },
+    }),
+});
+const humanVerificationBadRequest = {
+  ...jsonContent(StandardErrorResponseSchema, "请求参数错误或需要人机校验"),
+  headers: {
+    [IMAGE_CAPTCHA_TICKET_HEADER]: {
+      schema: { type: "string" as const },
+      description: "需要图片验证码时返回，用于获取同源图片挑战",
+    },
+  },
+};
 
 export const clientStatus = createRoute({
   method: "get",
@@ -65,12 +90,14 @@ export const codeSend = createRoute({
   method: "post",
   path: `${routePrefix}/sms/send`,
   tags,
+  description: "公开发码仅用于短信登录和找回密码。统一受理结果与等待时间。找回密码时按用户名查找已绑定手机号。",
   request: {
+    headers: humanVerificationHeaders,
     body: jsonContentRequired(
       z.object({
-        phoneNumber: z.string().optional().openapi({ example: "138****1234" }),
+        phoneNumber: z.string().optional().openapi({ example: "13800001234", description: "短信登录的完整手机号" }),
         username: z.string().optional().openapi({ example: "zhangsan" }),
-        usage: z.enum(Object.values(VerificationCodeUsage)).openapi({ example: "login" }),
+        usage: z.enum(PublicSmsUsageSchema.options).openapi({ example: "login" }),
         capToken: z.string().optional(),
       }),
       "发送短信验证码参数",
@@ -78,33 +105,9 @@ export const codeSend = createRoute({
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "短信发送结果"),
-    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
-      ...jsonContent(StandardErrorResponseSchema, "同手机号短信冷却中"),
-      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "剩余冷却秒数" } },
-    },
-    [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "短信服务暂时不可用"),
-  },
-});
-
-export const codeVerify = createRoute({
-  method: "post",
-  path: `${routePrefix}/sms/verify`,
-  tags,
-  request: {
-    body: jsonContentRequired(
-      z.object({
-        phoneNumber: z.string().optional().openapi({ example: "138****1234" }),
-        username: z.string().optional().openapi({ example: "zhangsan" }),
-        usage: z.enum(Object.values(VerificationCodeUsage)).openapi({ example: "login" }),
-        code: z.string().openapi({ example: "1234" }),
-      }),
-      "验证短信验证码参数",
-    ),
-  },
-  responses: {
-    ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.object({ result: z.boolean() })), "短信验证结果"),
+    ...smsSendErrors,
+    [HttpStatusCodes.BAD_REQUEST]: humanVerificationBadRequest,
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(SmsSendResultSchema), "受理结果及再次请求前等待秒数"),
   },
 });
 
@@ -112,20 +115,32 @@ export const passwordReset = createRoute({
   method: "post",
   path: `${routePrefix}/recovery/password-reset`,
   tags,
+  description: "同次提交六位验证码与新密码。密码更新提交后尝试撤销既有会话，响应同时报告撤销与审计结果。",
   request: {
+    headers: humanVerificationHeaders,
     body: jsonContentRequired(
       z.object({
         username: z.string().openapi({ example: "138550" }),
         phoneNumber: z.string().optional().openapi({ example: "177****2865" }),
-        code: z.string().openapi({ example: "1234" }),
-        newPassword: z.string().openapi({ example: "abcd1234" }),
+        code: z.string().openapi({ example: "012345", pattern: `^${SMS_CODE_PATTERN}$` }),
+        newPassword: z.string().openapi({ example: "NewPassword123" }),
+        capToken: z.string().optional(),
       }),
       "重置密码参数",
     ),
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "密码重置结果"),
+    [HttpStatusCodes.BAD_REQUEST]: humanVerificationBadRequest,
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "账号恢复服务暂时不可用"),
+    [HttpStatusCodes.OK]: jsonContent(
+      createSuccessResponseSchema(z.object(PasswordResetResultSchema.shape)),
+      "密码重置结果",
+    ),
+    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
+      ...jsonContent(StandardErrorResponseSchema, "找回密码尝试过于频繁"),
+      headers: retryAfter,
+    },
   },
 });
 

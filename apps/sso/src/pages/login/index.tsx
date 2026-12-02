@@ -14,7 +14,7 @@ import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { HumanVerificationCancelled } from "@sso/lib/human-verification";
 import { ServiceError } from "@sso/lib/request";
-import { mobileSet } from "@sso/services/account";
+import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
 import { sendMessage } from "@sso/services/open";
 import { Button, Form, Modal, message, Tabs } from "antd";
@@ -193,17 +193,18 @@ export default function LoginPage() {
     }
     try {
       setSmsSending(true);
-      const body = {
-        phoneNumber: phoneNumber.trim(),
-        usage: mode === "BMN" ? "bindPhone" : "login",
-      } as const;
-      await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ ...body, capToken }, imageCaptchaProof),
+      if (mode === "BMN") {
+        const { retryAfterSeconds } = await sendMobileBindingCode(phoneNumber);
+        startCountdown(retryAfterSeconds);
+        return;
+      }
+      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
+        sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
       );
-      startCountdown();
+      startCountdown(retryAfterSeconds);
     } catch (e) {
       restoreCountdown(e);
-      if (!(e instanceof ServiceError)) throw e;
+      if (!(e instanceof ServiceError || e instanceof HumanVerificationCancelled)) throw e;
     } finally {
       setSmsSending(false);
     }

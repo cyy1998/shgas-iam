@@ -7,10 +7,24 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
+import { SMS_CODE_REGEX, SmsSendResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
+
+import { bindingSmsSendErrors } from "../sms-send.openapi";
 
 const routePrefix = "";
 const tags = ["Account"];
+const rootSessionSecurity: Record<string, string[]>[] = [
+  { IamRootSessionCookie: [] },
+  { IamRootSessionAuthorization: [] },
+];
+const rootSessionDescription = "Requires Client: iam and a valid IAM root UserSession.";
+const rootSessionHeaders = z.object({
+  Client: z.literal("iam").openapi({ param: { description: "IAM 根会话的 Client" } }),
+});
+const mobileInput = z.object({
+  phoneNumber: z.string().openapi({ example: "17721462865" }),
+});
 
 export const passwordChange = createRoute({
   method: "post",
@@ -38,14 +52,13 @@ export const mobileSet = createRoute({
   method: "post",
   path: `${routePrefix}/mobile`,
   tags,
-  security: [{ [CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME]: [] }],
-  description: "Requires the encoded Client header and a valid global or Custom SSO session.",
+  security: rootSessionSecurity,
+  description: rootSessionDescription,
   request: {
-    headers: CustomSsoDeliveryRequestHeadersSchema,
+    headers: rootSessionHeaders,
     body: jsonContentRequired(
-      z.object({
-        phoneNumber: z.string().openapi({ example: "17721462865" }),
-        code: z.string().openapi({ example: "1234" }),
+      mobileInput.extend({
+        code: z.string().regex(SMS_CODE_REGEX).openapi({ pattern: SMS_CODE_REGEX.source, example: "004217" }),
       }),
       "移动电话设置请求参数",
     ),
@@ -53,5 +66,22 @@ export const mobileSet = createRoute({
   responses: {
     ...commonErrorResponses,
     [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "移动电话设置成功"),
+  },
+});
+
+export const mobileSendCode = createRoute({
+  method: "post",
+  path: `${routePrefix}/mobile/send-code`,
+  tags,
+  security: rootSessionSecurity,
+  description: rootSessionDescription,
+  request: {
+    headers: rootSessionHeaders,
+    body: jsonContentRequired(mobileInput, "绑定或更换手机号发码参数"),
+  },
+  responses: {
+    ...commonErrorResponses,
+    ...bindingSmsSendErrors,
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(SmsSendResultSchema), "短信发送成功及剩余冷却秒数"),
   },
 });

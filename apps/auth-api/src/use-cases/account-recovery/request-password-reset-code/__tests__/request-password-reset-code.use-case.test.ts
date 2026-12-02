@@ -2,6 +2,13 @@ import { expect, test } from "bun:test";
 import { createRequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { AuditLogInput } from "@iam/contracts/audit";
 
+const boundAccount = {
+  id: 1,
+  username: "zhangsan",
+  mobile: "17721462865",
+  subjectIdentifier: "20000000-0000-4000-8000-000000000001",
+};
+
 test("requests a password-reset code for the bound mobile before auditing", async () => {
   const events: string[] = [];
   const useCase = createRequestPasswordResetCodeUseCase({
@@ -11,20 +18,20 @@ test("requests a password-reset code for the bound mobile before auditing", asyn
       },
     },
     boundMobileResolver: {
-      resolveBoundMobile: async () => {
+      resolveBoundAccount: async () => {
         events.push("resolve");
-        return "17721462865";
+        return boundAccount;
       },
     },
-    mobileCodeSender: {
-      sendCode: async () => {
+    smsChallenge: {
+      issue: async () => {
         events.push("send");
-        return true;
+        return { retryAfterSeconds: 60 };
       },
     },
   });
 
-  await useCase.execute({ username: "zhangsan", phoneNumber: "177****2865" });
+  await useCase.execute({ username: "zhangsan" });
 
   expect(events).toEqual(["resolve", "send", "audit"]);
 });
@@ -38,15 +45,15 @@ test("records the existing masked password-reset code audit", async () => {
       },
     },
     boundMobileResolver: {
-      resolveBoundMobile: async () => "17721462865",
+      resolveBoundAccount: async () => boundAccount,
     },
-    mobileCodeSender: {
-      sendCode: async () => true,
+    smsChallenge: {
+      issue: async () => ({ retryAfterSeconds: 60 }),
     },
   });
 
   await useCase.execute(
-    { username: "zhangsan", phoneNumber: "177****2865" },
+    { username: "zhangsan" },
     {
       requestContext: {
         sourceApp: "iam",
@@ -66,7 +73,7 @@ test("records the existing masked password-reset code audit", async () => {
     requestId: "req-1",
     details: {
       phoneNumber: "177****2865",
-      usage: "resetPassword",
+      usage: "password_reset",
       username: "zhangsan",
     },
   });
@@ -81,16 +88,17 @@ test("does not audit when password-reset SMS send fails", async () => {
       },
     },
     boundMobileResolver: {
-      resolveBoundMobile: async () => "17721462865",
+      resolveBoundAccount: async () => boundAccount,
     },
-    mobileCodeSender: {
-      sendCode: async () => {
+    smsChallenge: {
+      issue: async () => {
         throw new Error("sms failed");
       },
     },
   });
 
-  await expect(useCase.execute({ username: "zhangsan" })).rejects.toThrow("sms failed");
+  const [result] = await Promise.allSettled([useCase.execute({ username: "zhangsan" })]);
+  expect(result).toMatchObject({ status: "rejected", reason: { message: "sms failed" } });
 
   expect(audited).toBeFalse();
 });
@@ -103,12 +111,13 @@ test("propagates password-reset code audit failures", async () => {
       },
     },
     boundMobileResolver: {
-      resolveBoundMobile: async () => "17721462865",
+      resolveBoundAccount: async () => boundAccount,
     },
-    mobileCodeSender: {
-      sendCode: async () => true,
+    smsChallenge: {
+      issue: async () => ({ retryAfterSeconds: 60 }),
     },
   });
 
-  await expect(useCase.execute({ username: "zhangsan" })).rejects.toThrow("audit failed");
+  const [result] = await Promise.allSettled([useCase.execute({ username: "zhangsan" })]);
+  expect(result).toMatchObject({ status: "rejected", reason: { message: "audit failed" } });
 });
