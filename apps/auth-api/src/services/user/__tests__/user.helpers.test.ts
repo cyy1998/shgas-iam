@@ -9,29 +9,11 @@ describe("user helper factories", () => {
       passwordHasher: createFakePasswordHasher(),
     });
 
-    await expect(passwordHelper.hashUserPassword("Abcd1234")).resolves.toBe("hashed:Abcd1234");
-    await expect(passwordHelper.verifyUserPassword({ password: "hashed:Abcd1234" } as any, "Abcd1234")).resolves.toBe(
-      true,
-    );
+    const hashed = await passwordHelper.hashUserPassword("Abcd1234");
+    expect(hashed).toBe("hashed:Abcd1234");
+    const verified = await passwordHelper.verifyUserPassword({ password: "hashed:Abcd1234" }, "Abcd1234");
+    expect(verified).toBe(true);
     expect(() => passwordHelper.assertStrongPassword("short")).toThrow("新密码强度过低");
-  });
-
-  test("validates mobile binding before allowing mutation", async () => {
-    const auditLogWriter = {
-      recordAuditLog: mock(async () => undefined),
-    };
-    const consumeVerificationCode = mock(async () => true);
-    const mobileBinding = createUserMobileBinding({
-      userRepository: { isMobileRegistered: async () => false },
-      auditLogWriter,
-      mobileService: {
-        checkValidPhoneNumber: mock(() => true),
-        consumeVerificationCode,
-      },
-    });
-
-    await mobileBinding.consumeBindingCode(1, "13800000000", "1234");
-    expect(consumeVerificationCode).toHaveBeenCalledWith("bindPhone", "13800000000", "1234");
   });
 
   test("records mobile binding failures with request context", async () => {
@@ -39,27 +21,33 @@ describe("user helper factories", () => {
       recordAuditLog: mock(async () => undefined),
     };
     const mobileBinding = createUserMobileBinding({
-      userRepository: { isMobileRegistered: async () => false },
+      userRepository: { isMobileRegisteredByOtherUser: async () => false },
       auditLogWriter,
-      mobileService: {
-        checkValidPhoneNumber: mock(() => true),
-        consumeVerificationCode: mock(async () => false),
+      checkValidPhoneNumber: () => true,
+      redis: { eval: async () => 0 },
+      smsChallenge: {
+        issue: async () => ({ retryAfterSeconds: 60 }),
+        consume: async () => "invalid",
       },
     });
 
-    await expect(
-      mobileBinding.consumeBindingCode(1, "13800000000", "bad-code", {
+    let failure: unknown;
+    try {
+      await mobileBinding.consumeBindingCode(1, "13800000000", "004217", {
         requestContext: {
           sourceApp: "iam",
           requestId: "req-mobile-bind",
           traceId: "11111111111111111111111111111111",
           ip: "203.0.113.10",
           userAgent: "user-helper-test",
-          route: "/public/mobile",
+          route: "/auth/account/mobile",
           method: "POST",
         },
-      }),
-    ).rejects.toThrow("验证码错误");
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
     expect(auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -36,11 +36,11 @@ export function createUserRepository(db: DbClient) {
 
   return {
     findRegisteredWechatExternalIdentity,
-    async isMobileRegistered(mobile: string) {
+    async isMobileRegisteredByOtherUser(mobile: string, userId: number) {
       return (
         (await db.query.users.findFirst({
           columns: { id: true },
-          where: { mobile, isDelete: false },
+          where: { mobile, isDelete: false, id: { ne: userId } },
         })) !== undefined
       );
     },

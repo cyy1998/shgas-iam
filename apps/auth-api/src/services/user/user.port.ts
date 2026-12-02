@@ -1,5 +1,6 @@
-import type { PasswordHasherPort } from "@auth-api/composition/runtime";
+import type { PasswordHasherPort, RedisPort } from "@auth-api/composition/runtime";
 import type { ApiRequestContext, AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
+import type { SmsChallengeConsumeResult, SmsChallengeScope } from "@auth-api/services/sms-challenge/sms-challenge.type";
 import type { PublishedUserLoginProfile, User } from "@iam/domain/user";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
@@ -12,11 +13,6 @@ export interface ApiUserDocumentChange {
 export interface UserDocumentReaderPort {
   getLoginProfileByUserId: (userId: number) => Promise<PublishedUserLoginProfile>;
   getMobileByUsername: (username: string) => Promise<string | null>;
-}
-
-export interface UserMobileBindingPort {
-  checkValidPhoneNumber: (phone: string) => boolean;
-  consumeVerificationCode: (usage: "bindPhone", phone: string, code: string) => Promise<boolean>;
 }
 
 export interface UserStorePort {
@@ -36,9 +32,16 @@ export interface UserTransactionStorePort {
   updateEnabledUserStatus: (userId: number, status: User["status"]) => Promise<User | null>;
 }
 
+type MobileBindingScope = Extract<SmsChallengeScope, { purpose: "bind_mobile" }>;
+
 export interface UserMobileBindingDeps {
-  userRepository: { isMobileRegistered: (phone: string) => Promise<boolean> };
-  mobileService: UserMobileBindingPort;
+  userRepository: { isMobileRegisteredByOtherUser: (phone: string, userId: number) => Promise<boolean> };
+  smsChallenge: {
+    issue: (scope: MobileBindingScope) => Promise<{ retryAfterSeconds: number }>;
+    consume: (scope: MobileBindingScope, code: string) => Promise<SmsChallengeConsumeResult>;
+  };
+  checkValidPhoneNumber: (phone: string) => boolean;
+  redis: Pick<RedisPort, "eval">;
   auditLogWriter: AuditLogWriterPort;
 }
 

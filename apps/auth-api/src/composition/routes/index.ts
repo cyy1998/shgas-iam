@@ -28,6 +28,7 @@ import {
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@iam/subject-access";
+import type { MiddlewareHandler } from "hono";
 import type { AuthApiRepositories } from "../repositories";
 import type { ApiRuntimePorts } from "../runtime";
 import type { ApiServices } from "../services";
@@ -131,6 +132,25 @@ export function createAuthApiRoutes(options: {
     CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
     CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   );
+  account.openAPIRegistry.registerComponent("securitySchemes", "IamRootSessionCookie", {
+    type: "apiKey",
+    in: "cookie",
+    name: "global_session",
+  });
+  account.openAPIRegistry.registerComponent("securitySchemes", "IamRootSessionAuthorization", {
+    type: "apiKey",
+    in: "header",
+    name: "Authorization",
+    description: "Opaque IAM root UserSession token without a Bearer prefix.",
+  });
+  const requireIamRootClient: MiddlewareHandler = async (c, next) => {
+    if (c.req.header("Client") !== "iam") {
+      throw new AuthzUnauthorizedError("未登录");
+    }
+    await next();
+  };
+  account.use(accountRoutes.mobileSet.path, requireIamRootClient);
+  account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
     createApiPublicAuthenticationHandler({
@@ -143,9 +163,13 @@ export function createAuthApiRoutes(options: {
       retryAfterSeconds,
     }),
   );
-  const accountHandlers = createPublicHandlers({ userService: services.user });
+  const accountHandlers = createPublicHandlers({
+    userService: services.user,
+    mobileBinding: services.userMobileBinding,
+  });
   account.openapi(accountRoutes.passwordChange, accountHandlers.passwordChange);
   account.openapi(accountRoutes.mobileSet, accountHandlers.mobileSet);
+  account.openapi(accountRoutes.mobileSendCode, accountHandlers.mobileSendCode);
 
   const auth = createRouter()
     .openapi(authRoutes.loginPassword, login.loginPassword)

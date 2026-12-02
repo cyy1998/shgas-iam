@@ -36,6 +36,7 @@ import {
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { eq } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
@@ -180,9 +181,9 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
     });
   }
 
-  function passwordLogin(input = password) {
+  function passwordLogin(input = password, accountName = username) {
     const credential = createLoginCredential({
-      username,
+      username: accountName,
       password: input,
       kid: "fixture",
       publicKey: keys.publicKey,
@@ -190,6 +191,36 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
       nonce: randomUUID(),
     });
     return post("/auth/login/password", { credential });
+  }
+
+  async function createOtherAccount({
+    mobile,
+    status = UserStatus.Enable,
+  }: {
+    mobile?: string;
+    status?: UserStatus;
+  } = {}) {
+    const accountName = "second-auth-fixture-user";
+    const subjectIdentifier = randomUUID();
+    const [created] = await pg.db
+      .insert(users)
+      .values({
+        username: accountName,
+        name: "Second Fixture User",
+        subjectIdentifier,
+        status,
+        userType: UserType.Formal,
+        password: await createApiPasswordHasher(4).hashPassword(password),
+        mobile,
+      })
+      .returning({ id: users.id });
+    if (!created) throw new Error("Second fixture account was not created");
+    await publishUserDocument(pg.db, created.id);
+    await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
+      [{ subjectIdentifier, state: status === UserStatus.Enable ? "enabled" : "disabled" }],
+      new Date(),
+    );
+    return { id: created.id, login: () => passwordLogin(password, accountName) };
   }
 
   async function issueLocalSession(root: string) {
@@ -238,6 +269,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
     subjectIdentifier,
     post,
     passwordLogin,
+    createOtherAccount,
     sms,
     resolveRoot,
     listRoots,
@@ -266,6 +298,12 @@ async function loginToken(response: Response) {
   return String(data.token);
 }
 
+function bindingCode(sms: { message: string } | undefined) {
+  const code = sms?.message.match(/验证码：([0-9]{6})。/u)?.[1];
+  if (!code) throw new Error("Expected a six-digit code in the SMS provider request");
+  return code;
+}
+
 test("account password changes work with a root Cookie and keep that session usable", async () => {
   const f = await fixture();
   const root = await loginToken(await f.passwordLogin());
@@ -289,44 +327,237 @@ test("account password changes work with a root Cookie and keep that session usa
   expect(audits.some((audit) => audit.action === "self.password.change" && audit.sourceApp === "auth-api")).toBe(true);
 });
 
-test("account mobile accepts Local Session authentication and spends the SMS proof once", async () => {
+test("a root session can request a binding code and spend it only once", async () => {
+  const f = await fixture();
+  const root = await loginToken(await f.passwordLogin());
+  const headers = { Client: "iam", Cookie: `global_session=${root}` };
+  const phoneNumber = "17721462866";
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: ` ${phoneNumber} ` }, headers);
+  expect(sent.status).toBe(200);
+  const { data } = await sent.json();
+  expect(data.retryAfterSeconds).toBeGreaterThan(0);
+  expect(data.retryAfterSeconds).toBeLessThanOrEqual(60);
+  const code = bindingCode(f.sms[0]);
+  expect(f.sms[0]?.mobile).toBe(phoneNumber);
+
+  const responses = await Promise.all([
+    f.post("/auth/account/mobile", { phoneNumber: ` ${phoneNumber} `, code }, headers),
+    f.post("/auth/account/mobile", { phoneNumber, code }, headers),
+  ]);
+  expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+  const rejected = responses.find((response) => response.status === 400);
+  expect(await rejected?.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  const recorded = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
+  expect(recorded?.mobile).toBe(phoneNumber);
+  const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
+  expect(outbox).toHaveLength(1);
+});
+
+test("rejects anonymous and application sessions at both binding endpoints and public bindPhone requests", async () => {
   const f = await fixture();
   const root = await loginToken(await f.passwordLogin());
   const local = await f.issueLocalSession(root);
-  const number = "17721462866";
-  const sent = await f.post("/auth/sms/send", { usage: "bindPhone", phoneNumber: number });
+  const phoneNumber = "17721462866";
+  const unauthorizedHeaders: Record<string, string>[] = [
+    {},
+    { Client: "iam" },
+    { Client: "app", Cookie: `${customSsoLocalSessionCookieName("app")}=${local.token}` },
+    { Client: "app", Authorization: local.token },
+    { Client: "iam", Authorization: local.token },
+    { Client: "app", Cookie: `global_session=${root}` },
+  ];
+  for (const headers of unauthorizedHeaders) {
+    const send = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+    const bind = await f.post("/auth/account/mobile", { phoneNumber, code: "004217" }, headers);
+    expect(send.status).toBe(401);
+    expect(bind.status).toBe(401);
+  }
+  for (const endpoint of ["send", "verify"]) {
+    const response = await f.post(`/auth/sms/${endpoint}`, { usage: "bindPhone", phoneNumber, code: "004217" });
+    expect(response.status).toBe(422);
+  }
+  expect(f.sms).toEqual([]);
+});
+
+test("binding issuance rejects invalid or occupied phones before SMS delivery and releases soft-deleted numbers", async () => {
+  const f = await fixture();
+  const phoneNumber = "17721462866";
+  const other = await f.createOtherAccount({ mobile: phoneNumber, status: UserStatus.Pause });
+  const root = await loginToken(await f.passwordLogin());
+  const headers = { Client: "iam", Cookie: `global_session=${root}` };
+  const invalid = await f.post("/auth/account/mobile/send-code", { phoneNumber: "1234" }, headers);
+  const occupied = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toMatchObject({ code: ApiErrorCode.InvalidMobile });
+  expect(occupied.status).toBe(409);
+  expect(await occupied.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
+  expect(f.sms).toEqual([]);
+
+  await f.pg.db.update(users).set({ isDelete: true }).where(eq(users.id, other.id));
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
   expect(sent.status).toBe(200);
-  const code = f.sms[0]?.message.match(/\d{4}/u)?.[0];
-  if (!code) throw new Error("Expected a code in the SMS provider request");
-  const wrongClient = await f.post(
-    "/auth/account/mobile",
-    { phoneNumber: number, code },
-    {
-      Client: "other-app",
-      Cookie: `${customSsoLocalSessionCookieName("other-app")}=${local.token}`,
+  expect(f.sms).toHaveLength(1);
+});
+
+test("OpenAPI describes the IAM root session boundary and the six-digit binding proof", async () => {
+  const f = await fixture();
+  const response = await f.auth.app.request("/auth/doc");
+  expect(response.status).toBe(200);
+  const document = await response.json();
+  const security = [{ IamRootSessionCookie: [] }, { IamRootSessionAuthorization: [] }];
+  expect(document.paths["/auth/account/mobile"].post).toMatchObject({
+    security,
+    requestBody: {
+      content: {
+        "application/json": {
+          schema: {
+            properties: { code: { type: "string", pattern: "^[0-9]{6}$" } },
+          },
+        },
+      },
     },
-  );
-  expect(wrongClient.status).toBe(401);
-  expect(wrongClient.headers.getSetCookie()).toEqual([]);
-  const headers = { Client: "app", Cookie: `${customSsoLocalSessionCookieName("app")}=${local.token}` };
-  const responses = await Promise.all([
-    f.post("/auth/account/mobile", { phoneNumber: ` ${number} `, code }, headers),
-    f.post("/auth/account/mobile", { phoneNumber: number, code }, headers),
+  });
+  expect(document.paths["/auth/account/mobile/send-code"].post).toMatchObject({
+    security,
+    responses: { "429": { headers: { "Retry-After": { schema: { type: "integer" } } } } },
+  });
+  expect(document.components.securitySchemes.IamRootSessionCookie).toMatchObject({
+    in: "cookie",
+    name: "global_session",
+  });
+});
+
+test("a binding challenge can only be used for its issuing user and phone", async () => {
+  const f = await fixture();
+  const phoneNumber = "17721462866";
+  const other = await f.createOtherAccount();
+  const headersA = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const headersB = { Client: "iam", Authorization: await loginToken(await other.login()) };
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersA);
+  expect(sent.status).toBe(200);
+  const code = bindingCode(f.sms[0]);
+
+  const wrongUser = await f.post("/auth/account/mobile", { phoneNumber, code }, headersB);
+  const wrongPhone = await f.post("/auth/account/mobile", { phoneNumber: "17721462867", code }, headersA);
+  for (const response of [wrongUser, wrongPhone]) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  }
+  const bound = await f.post("/auth/account/mobile", { phoneNumber, code }, headersA);
+  expect(bound.status).toBe(200);
+  const recorded = await f.pg.db.query.users.findFirst({ where: { id: other.id } });
+  expect(recorded?.mobile).toBeNull();
+});
+
+test.each([
+  { attempts: 4, expectedStatus: 200 },
+  { attempts: 5, expectedStatus: 400 },
+])("a correct binding code returns $expectedStatus after $attempts errors", async ({ attempts, expectedStatus }) => {
+  const f = await fixture();
+  const root = await loginToken(await f.passwordLogin());
+  const headers = { Client: "iam", Cookie: `global_session=${root}` };
+  const phoneNumber = "17721462866";
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  expect(sent.status).toBe(200);
+  const code = bindingCode(f.sms[0]);
+  const wrong = code === "000000" ? "000001" : "000000";
+  const malformed = await f.post("/auth/account/mobile", { phoneNumber, code: "4217" }, headers);
+  expect(malformed.status).toBe(422);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const rejected = await f.post("/auth/account/mobile", { phoneNumber, code: wrong }, headers);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  }
+  const result = await f.post("/auth/account/mobile", { phoneNumber, code }, headers);
+  expect(result.status).toBe(expectedStatus);
+  if (expectedStatus === 400) expect(await result.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+});
+
+test("PostgreSQL allows only one user to bind the same phone with two valid challenges", async () => {
+  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
+  const phoneNumber = "17721462866";
+  const other = await f.createOtherAccount();
+  const headersA = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const headersB = { Client: "iam", Authorization: await loginToken(await other.login()) };
+  const sendA = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersA);
+  expect(sendA.status).toBe(200);
+  await Bun.sleep(1_100);
+  const sendB = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersB);
+  expect(sendB.status).toBe(200);
+  const results = await Promise.all([
+    f.post("/auth/account/mobile", { phoneNumber, code: bindingCode(f.sms[0]) }, headersA),
+    f.post("/auth/account/mobile", { phoneNumber, code: bindingCode(f.sms[1]) }, headersB),
   ]);
-  expect(responses.filter((response) => response.status === 200)).toHaveLength(1);
-  const rejected = responses.find((response) => response.status !== 200);
-  if (!rejected) throw new Error("Expected one concurrent bind request to be rejected");
-  const failure = { status: rejected.status, code: (await rejected.json()).code };
-  expect([
-    { status: 400, code: ApiErrorCode.InvalidVerificationCode },
-    { status: 409, code: ApiErrorCode.MobileAlreadyExists },
-  ]).toContainEqual(failure);
-  const recorded = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
-  expect(recorded?.mobile).toBe(number);
+  expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+  const conflict = results.find((response) => response.status === 409);
+  expect(await conflict?.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
+  const owners = await f.pg.db.query.users.findMany({ where: { mobile: phoneNumber } });
+  expect(owners).toHaveLength(1);
   const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
   expect(outbox).toHaveLength(1);
-  const verified = await f.post("/auth/sms/verify", { usage: "bindPhone", phoneNumber: number, code });
-  expect(await verified.json()).toMatchObject({ data: { result: false } });
+});
+
+test("a binding send and a public login send share the same phone cooldown", async () => {
+  const f = await fixture();
+  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: mobile }, headers);
+  expect(sent.status).toBe(200);
+  const loginSend = await f.post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
+  expect(loginSend.status).toBe(429);
+  expect(await loginSend.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
+  expect(Number(loginSend.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(f.sms).toHaveLength(1);
+});
+
+test.each([
+  { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, wait: 3_600 },
+  { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, wait: 86_400 },
+])("binding reports $code and Retry-After once the phone quota is reached", async ({ dailyLimit, code, wait }) => {
+  const f = await fixture({
+    IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1",
+    IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
+    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
+  });
+  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const phoneNumber = "17721462866";
+  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  expect(sent.status).toBe(200);
+  await Bun.sleep(1_100);
+
+  const rejected = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  expect(rejected.status).toBe(429);
+  expect(await rejected.json()).toMatchObject({ code });
+  expect(Number(rejected.headers.get("Retry-After"))).toBeGreaterThan(wait / 2);
+  expect(Number(rejected.headers.get("Retry-After"))).toBeLessThanOrEqual(wait);
+  expect(f.sms).toHaveLength(1);
+});
+
+test("binding send is limited per user across phones and root sessions before reserving the phone", async () => {
+  const f = await fixture();
+  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  for (let suffix = 100; suffix < 110; suffix++) {
+    const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: `17800000${suffix}` }, headers);
+    expect(sent.status).toBe(200);
+  }
+  const phoneNumber = "17800000110";
+  const secondSession = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const limited = await f.post("/auth/account/mobile/send-code", { phoneNumber }, secondSession);
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
+  expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(f.sms).toHaveLength(10);
+
+  const other = await f.createOtherAccount();
+  const sent = await f.post(
+    "/auth/account/mobile/send-code",
+    { phoneNumber },
+    {
+      Client: "iam",
+      Authorization: await loginToken(await other.login()),
+    },
+  );
+  expect(sent.status).toBe(200);
+  expect(f.sms).toHaveLength(11);
 });
 
 test("password and mobile failures count together while an existing session stays valid", async () => {
