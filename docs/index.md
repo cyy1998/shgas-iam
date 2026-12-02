@@ -36,10 +36,6 @@
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 
-### Agent 工作流
-
-- [领域文档消费规则](agents/domain.md) — 单上下文领域布局、分层消费顺序、术语一致与 ADR 冲突上报（通用工作流指针与本仓参数见 [AGENTS.md](../AGENTS.md#工作流与-issue-路由)）
-
 ### 工程文档
 
 - [系统架构视图](engineering/system-architecture.md) — 逻辑拓扑、请求入口、信任边界、数据权威与恢复责任

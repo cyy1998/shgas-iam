@@ -7,16 +7,16 @@
 1. **事实与目标**：当前行为以实现、生效配置与可执行测试为最高依据，其次是现行维护文档，最后是历史线索；证据冲突时调查并上报。修改范围以用户授权与适用 Spec/ticket 为准。
 2. **按需加载**：调查、设计或改动前读取下表命中项（跨边界叠加阅读，已读且未变的内容不重复加载）；涉及落盘、分支、Issue、AFK 交接、PR 交付或子代理协作时，见下方[工作流与 Issue 路由](#工作流与-issue-路由)。
 
-| 任务触发条件                                                               | 必读文档                                                                                                                                  |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 跨 runtime 拓扑、入口、信任边界、数据权威、恢复责任或 vendored 禁改目录    | [系统架构视图](docs/engineering/system-architecture.md)                                                                                   |
-| 理解业务语义、设计功能或修改业务规则                                       | 按[领域文档消费规则](docs/agents/domain.md)分层读取：[功能与业务规则](docs/features/README.md) → [GLOSSARY.md](GLOSSARY.md) → `docs/adr/` |
-| 后端代码或配置、协议入口、composition、Admin 同对象写入与恢复、审计与日志  | [后端架构与实现约定](docs/engineering/backend-architecture.md)                                                                            |
-| Admin/SSO 前端页面、请求、路由、权限展示与恢复                             | [前端架构](docs/engineering/frontend-architecture.md)                                                                                     |
-| 共享包选址、package exports、DTO/schema 演进或数据库 schema/relations/迁移 | [共享契约与数据库](docs/engineering/contracts-and-database.md)（数据库改动按该文档使用 schema 相关 skill）                                |
-| 新增/修改测试、验证节奏、运行命令与 CI 排查、测试收集/隔离、架构守卫       | [测试与验证](docs/engineering/testing.md)                                                                                                 |
-| Gateway、Docker 配置，或部署、日志接入、数据维护、运维恢复                 | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）              |
-| 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                          |
+| 任务触发条件                                                               | 必读文档                                                                                                                          |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 跨 runtime 拓扑、入口、信任边界、数据权威、恢复责任或 vendored 禁改目录    | [系统架构视图](docs/engineering/system-architecture.md)                                                                           |
+| 理解业务语义、设计功能或修改业务规则                                       | 按需分层读取：[功能与业务规则](docs/features/README.md) → [GLOSSARY.md](GLOSSARY.md) → `docs/adr/`（沿用术语，冲突 ADR 显式上报） |
+| 后端代码或配置、协议入口、composition、Admin 同对象写入与恢复、审计与日志  | [后端架构与实现约定](docs/engineering/backend-architecture.md)                                                                    |
+| Admin/SSO 前端页面、请求、路由、权限展示与恢复                             | [前端架构](docs/engineering/frontend-architecture.md)                                                                             |
+| 共享包选址、package exports、DTO/schema 演进或数据库 schema/relations/迁移 | [共享契约与数据库](docs/engineering/contracts-and-database.md)（数据库改动按该文档使用 schema 相关 skill）                        |
+| 新增/修改测试、验证节奏、运行命令与 CI 排查、测试收集/隔离、架构守卫       | [测试与验证](docs/engineering/testing.md)                                                                                         |
+| Gateway、Docker 配置，或部署、日志接入、数据维护、运维恢复                 | [系统架构视图](docs/engineering/system-architecture.md)与[运维操作入口](docs/releases/README.md)（执行命令前读完整适用手册）      |
+| 修改文档、`AGENTS.md` 或 skill                                             | [文档索引的维护方式](docs/index.md#维护方式)（涉及的架构或领域规则仍按上表叠加）                                                  |
 
 ## 交互与测试硬约束
 
@@ -36,7 +36,7 @@
 - **Issue tracker**：GitHub `cyy1998/shgas-iam` · 默认分支 `main` · `PRs as a request surface: no`
 - **Triage labels**：与 `shgas-afk` 默认约定一致（无仓级覆写）
 - **AFK 与本地验证**：契约 [`.sandcastle/repo.yaml`](.sandcastle/repo.yaml)（控制面保持 `draftPr: false`，角色参考 `.codex/agents/*.toml`）· 验证节奏见[测试与验证](docs/engineering/testing.md#验证节奏)
-- **Domain docs**：单上下文布局（`GLOSSARY.md`、`docs/adr/`、`docs/features/`），见[领域文档消费规则](docs/agents/domain.md)
+- **Domain docs**：单上下文布局（[GLOSSARY.md](GLOSSARY.md)、`docs/adr/`、[docs/features/](docs/features/README.md)），沿用 `GLOSSARY.md` 术语，冲突 ADR 显式上报
 - **显式 Skills**：用户点名后直接读取 `.agents/skills/<name>/SKILL.md`（[`to-spec`](.agents/skills/to-spec/SKILL.md)、[`to-tickets`](.agents/skills/to-tickets/SKILL.md)、[`wayfinder`](.agents/skills/wayfinder/SKILL.md)、[`grill-with-docs`](.agents/skills/grill-with-docs/SKILL.md)、[`grill-me`](.agents/skills/grill-me/SKILL.md)、[`triage`](.agents/skills/triage/SKILL.md)、[`implement`](.agents/skills/implement/SKILL.md)、[`code-review`](.agents/skills/code-review/SKILL.md)、[`implement-spec`](.agents/skills/implement-spec/SKILL.md)）
 
 **硬护栏**：① 所有 `gh` 命令显式传 `--repo cyy1998/shgas-iam`；② 发布多票 `Spec`/`Ticket` 时先建完原生任务图并推送分支，最后按**先全部子 `Ticket`、最后父 `Spec`** 顺序补打 `ready-for-agent`。
