@@ -54,7 +54,7 @@ test("two-step password recovery through APISIX revokes the old browser session"
     await recoveryPage.getByPlaceholder("请再次输入新密码").fill(newPassword);
     const [reset] = await Promise.all([
       recoveryPage.waitForResponse(`${origin}/api/iam/auth/recovery/password-reset`),
-      recoveryPage.getByRole("button", { name: "确定", exact: true }).click(),
+      recoveryPage.getByRole("button", { name: /^确\s*定$/u }).click(),
     ]);
     expect(reset.status()).toBe(200);
     expect(reset.request().postDataJSON()).toMatchObject({
