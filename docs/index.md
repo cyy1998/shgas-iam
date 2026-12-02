@@ -38,8 +38,7 @@
 
 ### Agent 工作流
 
-- [Agent 工作流指针](agents/README.md) — 指向 `shgas-afk` 唯一权威工作流指南的路由、本仓参数与操作护栏
-- [领域文档消费规则](agents/domain.md) — 单上下文领域布局、分层消费顺序、术语一致与 ADR 冲突上报
+- [领域文档消费规则](agents/domain.md) — 单上下文领域布局、分层消费顺序、术语一致与 ADR 冲突上报（通用工作流指针与本仓参数见 [AGENTS.md](../AGENTS.md#工作流与-issue-路由)）
 
 ### 工程文档
 
