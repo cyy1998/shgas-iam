@@ -8,7 +8,6 @@
 | ------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------ |
 | [`code_researcher`](../../.codex/agents/code-researcher.toml)       | 跨文件入口定位、调用链追踪、隔离搜索噪声                  | 严格只读；优先用轻/常规推理档位并行切片调查            |
 | [`deep_researcher`](../../.codex/agents/deep-researcher.toml)       | 事务/并发/幂等/安全边界、证据冲突反证、AFK 难解失败定位   | 严格只读；优先高推理能力或异构模型复核，单次只启动一个 |
-| `ready-for-agent` 轻量门禁                                          | Spec 与 tickets 交接 AFK 前的四项独立核查                 | 严格只读；优先独立高推理/异构子代理核查                |
 | [`standards_reviewer`](../../.codex/agents/standards-reviewer.toml) | 显式 `code-review` 的 Standards 轴（规范 + Fowler smell） | 严格只读；固定候选 SHA 后与 `spec_reviewer` 并发执行   |
 | [`spec_reviewer`](../../.codex/agents/spec-reviewer.toml)           | 显式 `code-review` 的 Spec 轴（需求验收与 scope creep）   | 严格只读；固定候选 SHA 后与 `standards_reviewer` 并发  |
 | 浏览器与 UI 视觉验收（按需）                                        | 仅用户明确要求页面检查、交互验证、截图或可视化原型时      | 使用当前环境可用的浏览器或预览工具，不未经请求触发     |

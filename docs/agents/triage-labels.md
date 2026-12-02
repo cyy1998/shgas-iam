@@ -13,7 +13,7 @@
 当 skill 要求应用某个 triage role（例如“apply the AFK-ready triage label”）时，使用上表对应字符串。注意消费边界：
 
 - **单独带 `ready-for-agent` 的普通 Issue**（如经 `/triage` 整理的 `bug` / `enhancement`）**不会被 `shgas-afk` 拾取**，仅面向交互式 Fast Track 或显式 `/implement`；
-- 要交由 `shgas-afk` 无人值守执行，必须具备 `type:spec` + `ready-for-agent` 且至少挂载 1 张 `type:ticket` 子票（不得仅给单 Issue 加 `type:spec` 而不拆票）；打标顺序须遵守[设计与执行交接](sandcastle-afk.md#设计与执行交接)（先建图、推分支并过门禁，最后先子票后父 Spec 补打 `ready-for-agent`）。
+- 要交由 `shgas-afk` 无人值守执行，必须具备 `type:spec` + `ready-for-agent` 且至少挂载 1 张 `type:ticket` 子票（不得仅给单 Issue 加 `type:spec` 而不拆票）；打标顺序须遵守[设计与执行交接](sandcastle-afk.md#设计与执行交接)（先建图并推分支，最后先子票后父 Spec 补打 `ready-for-agent`）。
 
 ## Spec 与实施票类型
 
