@@ -11,21 +11,27 @@ type ValidTarget = "json" | "query" | "param";
 
 const ensureActionAllowed = mock(async () => undefined);
 const recordOpenUserInfoLookup = mock(async () => undefined);
-const checkVerificationCode = mock(async () => true);
 const sendCode = mock(async () => true);
 const recordAuditLog = mock(async () => undefined);
 const getUserMobileByUsername = mock(async (): Promise<string | null> => "17721462865");
 const requestPasswordResetCode = mock(async () => true);
-const verifyPasswordResetCode = mock(async () => true);
-const resetAccountPassword = mock(async () => true);
+const resetAccountPassword = mock(
+  async () =>
+    ({
+      passwordReset: true,
+      sessionRevocation: "complete",
+      revocationAudit: "recorded",
+    }) as const,
+);
 
 function createHandlers() {
   return createOpenHandlers({
     accountRecovery: {
       requestPasswordResetCode: { execute: requestPasswordResetCode },
       resetPassword: { execute: resetAccountPassword },
-      verifyPasswordResetCode: { execute: verifyPasswordResetCode },
     },
+    recoveryRateLimit: { enforceSendSource: async () => undefined },
+    recoverySourceIp: () => undefined,
     auditLogWriter: {
       recordAuditLog,
     },
@@ -42,13 +48,12 @@ function createHandlers() {
       recordOpenUserInfoLookup,
     },
     mobileService: {
-      checkVerificationCode,
       sendCode,
     },
     userService: {
       getUserMobileByUsername,
     },
-  } as any);
+  });
 }
 
 function makeContext(input: Partial<Record<ValidTarget, unknown>>) {
@@ -61,6 +66,7 @@ function makeContext(input: Partial<Record<ValidTarget, unknown>>) {
       valid: mock((target: ValidTarget) => input[target]),
     },
     get: mock((name: string) => (name === "requestId" ? "req-1" : undefined)),
+    header: mock(() => undefined),
     json: mock((data: unknown) => data),
   };
 }
@@ -70,8 +76,6 @@ beforeEach(() => {
   ensureActionAllowed.mockResolvedValue(undefined);
   recordOpenUserInfoLookup.mockReset();
   recordOpenUserInfoLookup.mockResolvedValue(undefined);
-  checkVerificationCode.mockReset();
-  checkVerificationCode.mockResolvedValue(true);
   sendCode.mockReset();
   sendCode.mockResolvedValue(true);
   recordAuditLog.mockReset();
@@ -79,7 +83,6 @@ beforeEach(() => {
   getUserMobileByUsername.mockReset();
   getUserMobileByUsername.mockResolvedValue("17721462865");
   requestPasswordResetCode.mockClear();
-  verifyPasswordResetCode.mockClear();
   resetAccountPassword.mockClear();
 });
 
@@ -221,7 +224,6 @@ describe("createOpenHandlers human verification", () => {
 
     expect(requestPasswordResetCode).toHaveBeenCalledWith(
       {
-        phoneNumber: "177****2865",
         username: "zhangsan",
       },
       {
@@ -289,89 +291,6 @@ describe("createOpenHandlers human verification", () => {
     const response = await createOpenRoute(createHandlers()).request(`/recovery/users/${segment}/masked-mobile`);
     expect(response.status).toBe(200);
     expect(getUserMobileByUsername).toHaveBeenCalledWith(username);
-  });
-
-  test("returns the Account Recovery verification result without consuming in the route", async () => {
-    const handlers = createHandlers();
-
-    const result = await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(result as unknown).toEqual({
-      code: 200,
-      data: { result: true },
-      message: "success",
-    });
-  });
-
-  test("dispatches password-reset code verification to the Account Recovery use-case", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "177****2865",
-          username: "zhangsan",
-          usage: VerificationCodeUsage.ResetPassword,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(verifyPasswordResetCode).toHaveBeenCalledWith(
-      {
-        code: "123456",
-        phoneNumber: "177****2865",
-        username: "zhangsan",
-      },
-      {
-        requestContext: expect.objectContaining({ requestId: "req-1" }),
-      },
-    );
-  });
-
-  test("verifies a login code against the login Redis namespace", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.Login,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.Login, "17721462865", "123456");
-  });
-
-  test("verifies a bind-phone code against the bind-phone Redis namespace", async () => {
-    const handlers = createHandlers();
-
-    await handlers.codeVerify(
-      makeContext({
-        json: {
-          code: "123456",
-          phoneNumber: "17721462865",
-          usage: VerificationCodeUsage.BindPhone,
-        },
-      }) as never,
-      undefined as never,
-    );
-
-    expect(checkVerificationCode).toHaveBeenCalledWith(VerificationCodeUsage.BindPhone, "17721462865", "123456");
   });
 
   test("dispatches password reset to the Account Recovery use-case", async () => {

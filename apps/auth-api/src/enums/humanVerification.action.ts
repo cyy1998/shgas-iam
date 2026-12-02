@@ -1,5 +1,6 @@
 export enum HumanVerificationAction {
   SendSmsCode = "sendSmsCode",
+  PasswordReset = "passwordReset",
   PasswordLogin = "passwordLogin",
   WechatBindingPassword = "wechatBindingPassword",
   WechatBindingSmsSend = "wechatBindingSmsSend",

@@ -70,8 +70,6 @@ test("rejected sends preserve the code and consuming it does not release cooldow
     expect(f.sender).toHaveBeenCalledWith("13800000000");
     const rejected = await Promise.allSettled([service.sendCode("13800000000", "login")]);
     expect(rejected[0]!.status).toBe("rejected");
-    const valid = await service.checkVerificationCode("login", "13800000000", "1234");
-    expect(valid).toBe(true);
     const consumed = await service.consumeVerificationCode("login", "13800000000", "1234");
     expect(consumed).toBe(true);
     const afterConsume = await Promise.allSettled([f.services[1]!.sendCode("13800000000", "bindPhone")]);

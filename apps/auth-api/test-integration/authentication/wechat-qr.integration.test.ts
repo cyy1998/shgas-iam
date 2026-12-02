@@ -643,6 +643,7 @@ test("development OpenAPI includes canonical authentication and both WeCom route
       }),
     ]),
   );
+  expect(authDocument.paths["/auth/sms/verify"]).toBeUndefined();
   expect(authDocument.paths).toMatchObject({
     "/auth/login/password": { post: expect.any(Object) },
     "/auth/login/mobile": { post: expect.any(Object) },
@@ -654,7 +655,6 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     "/auth/recovery/users/{username}/masked-mobile": { get: expect.any(Object) },
     "/auth/recovery/password-reset": { post: expect.any(Object) },
     "/auth/sms/send": { post: expect.any(Object) },
-    "/auth/sms/verify": { post: expect.any(Object) },
     "/auth/account/password": { post: expect.any(Object) },
     "/auth/account/mobile": { post: expect.any(Object) },
     "/auth/wechat-qr": { post: expect.any(Object) },

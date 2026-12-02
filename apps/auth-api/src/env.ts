@@ -69,6 +69,10 @@ function jsonRecordString() {
   });
 }
 
+const trustedProxyCidr = z
+  .union([z.cidrv4(), z.cidrv6()])
+  .refine((cidr) => Number(cidr.slice(cidr.lastIndexOf("/") + 1)) > 0, "must not trust all addresses");
+
 const RawEnvSchema = z
   .object({
     IAM_AUTH_API_DATABASE_URL: postgresUrlString(),
@@ -85,6 +89,9 @@ const RawEnvSchema = z
     IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS: intString({ default: 32, min: 1 }),
     IAM_AUTH_API_PORT: portString(30000),
     IAM_AUTH_API_HOSTNAME: optionalHostnameString(),
+    IAM_AUTH_API_TRUSTED_PROXY_CIDRS: optionalNonEmptyString()
+      .transform((value) => value?.split(",").map((cidr) => cidr.trim()) ?? [])
+      .pipe(z.array(trustedProxyCidr)),
     IAM_AUTH_API_WECHAT_CORP_ID: nonEmptyString(),
     IAM_AUTH_API_WECHAT_CORP_SECRET: nonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: optionalNonEmptyString(),
@@ -205,6 +212,7 @@ export interface Env extends Record<string, unknown> {
   passwordHashRounds: number;
   port: number;
   hostname?: string;
+  trustedProxyCidrs: readonly string[];
   nodeEnv: string;
   redis: RedisConfig;
   log: {
@@ -267,6 +275,7 @@ function toApiEnv(raw: RawEnv): Env {
     passwordHashRounds: raw.IAM_AUTH_API_PASSWORD_HASH_ROUNDS,
     port: raw.IAM_AUTH_API_PORT,
     hostname: raw.IAM_AUTH_API_HOSTNAME,
+    trustedProxyCidrs: raw.IAM_AUTH_API_TRUSTED_PROXY_CIDRS,
     nodeEnv: raw.NODE_ENV,
     redis: raw.IAM_AUTH_API_REDIS_URL,
     log: {

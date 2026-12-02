@@ -375,3 +375,16 @@ describe("Auth API environment", () => {
     ).toThrow("IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID must exist");
   });
 });
+
+test("accepts explicit proxy subnets and rejects an all-address trust boundary", () => {
+  const env = parseAuthApiEnv({
+    ...validEnv(),
+    IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "192.0.2.1/32, 2001:db8::/64",
+  });
+  expect(env.trustedProxyCidrs).toEqual(["192.0.2.1/32", "2001:db8::/64"]);
+  for (const cidr of ["0.0.0.0/0", "::/0", "invalid"]) {
+    expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_TRUSTED_PROXY_CIDRS: cidr })).toThrow(
+      "IAM_AUTH_API_TRUSTED_PROXY_CIDRS",
+    );
+  }
+});

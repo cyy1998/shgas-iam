@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createAuthApiApp } from "@auth-api/app";
 import { createAuthApiComposition } from "@auth-api/composition";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
+import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
 import createApp from "@iam/api-core/core/create-app";
 import { customSsoLocalSessionCookieName } from "@iam/api-core/http/custom-sso-transport";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
@@ -12,6 +13,8 @@ import {
   ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
+  IMAGE_CAPTCHA_PROOF_HEADER,
+  IMAGE_CAPTCHA_TICKET_HEADER,
   SubjectClaim,
   UserStatus,
   UserType,
@@ -36,6 +39,7 @@ import {
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { eq, sql } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
@@ -55,7 +59,7 @@ afterEach(resetAuthApiRedisTestDatabase);
 
 async function authWithSessionFault(
   options: Parameters<typeof createAuthApiApp>[0],
-  fault: { action: "revoke" | "create"; after: boolean; armed: boolean },
+  fault: { action: "revoke" | "create"; after: boolean; armed: boolean; confirmedFailure?: boolean },
 ) {
   const composition = await createAuthApiComposition(options);
   const { redis } = composition.runtime;
@@ -65,6 +69,7 @@ async function authWithSessionFault(
     const run = (): Promise<unknown> => Reflect.apply(evalRedis, redis, [script, keyCount, ...args]);
     if (fault.armed && keyCount === 0 && args[0] === prefix && JSON.parse(String(args[1])).action === fault.action) {
       fault.armed = false;
+      if (fault.confirmedFailure) return JSON.stringify({ status: "failed", observedAt: Date.now() });
       if (fault.after) await run();
       throw new Error("Injected Redis transport failure");
     }
@@ -81,7 +86,11 @@ async function authWithSessionFault(
   };
 }
 
-async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typeof authWithSessionFault>[1]) {
+async function fixture(
+  overrides: NodeJS.ProcessEnv = {},
+  fault?: Parameters<typeof authWithSessionFault>[1],
+  fixtureLogger = logger,
+) {
   const pg = getDatabase();
   const keys = sm2.generateKeyPairHex();
   const env = authTestEnv(pg.databaseUrl, {
@@ -91,7 +100,7 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
   const sms: { mobile: string; message: string }[] = [];
   const options: NonNullable<Parameters<typeof createAuthApiApp>[0]> = {
     env,
-    logger,
+    logger: fixtureLogger,
     integrationFetch: {
       sms: Object.assign(
         async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -172,12 +181,16 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, fault?: Parameters<typ
       kernel.forOperation(operation).listSessions({ kind: "userSession", offset: 0, limit: 10 }),
     );
 
-  function post(path: string, body: object, headers: Record<string, string> = {}) {
-    return auth.app.request(`${internalOrigin}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    });
+  function post(path: string, body: object, headers: Record<string, string> = {}, peerIp?: string) {
+    return auth.app.request(
+      `${internalOrigin}${path}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      },
+      { peerIp },
+    );
   }
 
   function passwordLogin(input = password) {
@@ -325,8 +338,6 @@ test("account mobile accepts Local Session authentication and spends the SMS pro
   expect(recorded?.mobile).toBe(number);
   const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
   expect(outbox).toHaveLength(1);
-  const verified = await f.post("/auth/sms/verify", { usage: "bindPhone", phoneNumber: number, code });
-  expect(await verified.json()).toMatchObject({ data: { result: false } });
 });
 
 test("password and mobile failures count together while an existing session stays valid", async () => {
@@ -473,19 +484,386 @@ test("SMS login consumes a delivered code and keeps the same-phone cooldown", as
   expect(f.sms).toHaveLength(1);
 });
 
-test("recovery verification leaves the delivered proof for one password reset", async () => {
+test("the public SMS verification route is absent for every legacy usage", async () => {
+  const f = await fixture();
+  for (const usage of ["login", "resetPassword", "bindPhone"]) {
+    const response = await f.post("/auth/sms/verify", { usage, username, phoneNumber: mobile, code: "000000" });
+    expect(response.status).toBe(404);
+  }
+});
+
+test("malformed codes and weak passwords leave the six-digit recovery challenge usable", async () => {
   const f = await fixture();
   const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username });
   expect(sent.status).toBe(200);
-  const code = f.sms[0]?.message.match(/\d{4}/u)?.[0];
-  if (!code) throw new Error("Expected a code in the SMS provider request");
-  const verified = await f.post("/auth/sms/verify", { usage: "resetPassword", username, code });
-  expect(await verified.json()).toMatchObject({ data: { result: true } });
+  const code = f.sms[0]?.message.match(/验证码：([0-9]{6})。/u)?.[1];
+  if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
+  const submit = (body: object) => f.post("/auth/recovery/password-reset", { username, code, newPassword, ...body });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const malformed = await submit({ code: "1234" });
+    expect(malformed.status).toBe(400);
+    const weak = await submit({ newPassword: "onlyletters" });
+    expect(weak.status).toBe(400);
+    expect(await weak.json()).toMatchObject({ code: ApiErrorCode.WeakPassword });
+  }
+  const reset = await submit({ phoneNumber: "177****2865" });
+  expect(reset.status).toBe(200);
+  await loginToken(await f.passwordLogin(newPassword));
+});
+
+test("reissuing a code preserves the recovery budget without restricting login", async () => {
+  const f = await fixture();
+  let code = await issueRecoveryCode(f);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (attempt === 5) {
+      await f.redis.pexpire(`mobile-code-cooldown:${mobile}`, 0);
+      code = await issueRecoveryCode(f);
+    }
+    const wrongCode = code === "000000" ? "111111" : "000000";
+    const failure = await f.post("/auth/recovery/password-reset", { username, code: wrongCode, newPassword });
+    expect(failure.status).toBe(400);
+    expect(await failure.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  }
+  const limited = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toMatchObject({ code: ApiErrorCode.RecoveryRateLimited });
+  expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+  await loginToken(await f.passwordLogin());
+});
+
+test("password reset requires a one-use human-verification proof for the recovery account", async () => {
+  const secret = "test-password-reset-image-captcha-secret";
+  const f = await fixture({ IAM_AUTH_API_CAP_ENABLED: "true", IAM_AUTH_API_CAP_SECRET: secret });
+  const body = { username, code: "1234", newPassword: "weak" };
+  const required = await f.post("/auth/recovery/password-reset", body);
+  expect(required.status).toBe(400);
+  expect(await required.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
+  if (!ticket) throw new Error("Expected password reset image fallback");
+  expect(required.headers.get("Cache-Control")).toBe("no-store");
+
+  const images = createImageCaptchaService({
+    redis: f.redis,
+    clock: { now: Date.now },
+    enabled: true,
+    secret,
+    render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
+  });
+  const { challengeId } = await images.createChallenge(ticket);
+  const answered = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: "AC9TV3" });
+  expect(answered.status).toBe(200);
+  const { data } = await answered.json();
+  expect(data.result).toBe("verified");
+  expect(typeof data.proof).toBe("string");
+  const headers = { [IMAGE_CAPTCHA_PROOF_HEADER]: data.proof };
+  const wrongAccount = await f.post("/auth/recovery/password-reset", { ...body, username: "other" }, headers);
+  expect(await wrongAccount.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  const withProof = await f.post("/auth/recovery/password-reset", body, headers);
+  expect(await withProof.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  const reused = await f.post("/auth/recovery/password-reset", body, headers);
+  expect(await reused.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+});
+
+async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
+  const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  expect(sent.status).toBe(200);
+  const code = f.sms.at(-1)?.message.match(/验证码：([0-9]{6})。/u)?.[1];
+  if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
+  return code;
+}
+
+test("password reset revokes all captured roots, including the submitting root and its ClientSession", async () => {
+  const f = await fixture();
+  const root = await loginToken(await f.passwordLogin());
+  const secondRoot = await loginToken(await f.passwordLogin());
+  const local = await f.issueLocalSession(root);
+  const code = await issueRecoveryCode(f);
+  const reset = await f.post(
+    "/auth/recovery/password-reset",
+    { username, code, newPassword },
+    {
+      Cookie: `global_session=${root}`,
+    },
+  );
+  expect(reset.status).toBe(200);
+  expect(await reset.json()).toMatchObject({
+    data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
+  });
+  expect((await f.resolveRoot(root)).status).toBe("terminated");
+  expect((await f.resolveRoot(secondRoot)).status).toBe("terminated");
+  const fromClient = await f.post(
+    "/auth/account/password",
+    { oldPassword: newPassword, newPassword: password },
+    {
+      Client: "app",
+      Cookie: `${customSsoLocalSessionCookieName("app")}=${local.token}`,
+    },
+  );
+  expect(fromClient.status).toBe(401);
+  const audit = await f.pg.db.select().from(auditLogs);
+  expect(audit).toContainEqual(
+    expect.objectContaining({
+      action: "auth.password.reset.revoke_sessions",
+      outcome: "success",
+      details: expect.objectContaining({ revoked: 3, failed: 0, unknown: 0, unfinished: 0 }),
+    }),
+  );
+});
+
+test("recovery send limits the observed source before touching the target phone cooldown", async () => {
+  const f = await fixture({ IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "10.0.0.7/32" });
+  const send = (name: string, peerIp: string, claimedIp: string) =>
+    f.post(
+      "/auth/sms/send",
+      { usage: "resetPassword", username: name },
+      {
+        "X-Real-IP": claimedIp,
+        "X-Forwarded-For": claimedIp,
+      },
+      peerIp,
+    );
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const response = await send("unknown-account", "192.0.2.11", `198.51.100.${attempt}`);
+    expect(response.status).toBe(400);
+  }
+  const limited = await send(username, "192.0.2.11", "198.51.100.21");
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toMatchObject({ code: "SMS.SOURCE_LIMIT" });
+  expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(f.sms).toHaveLength(0);
+
+  const sent = await send(username, "10.0.0.7", "192.0.2.12");
+  expect(sent.status).toBe(200);
+  expect(f.sms).toHaveLength(1);
+  const forwardedLimited = await send(username, "10.0.0.7", "192.0.2.11");
+  expect(await forwardedLimited.json()).toMatchObject({ code: "SMS.SOURCE_LIMIT" });
+});
+
+test("a recovery challenge can reset the password only once under concurrent submission", async () => {
+  const f = await fixture();
+  const code = await issueRecoveryCode(f);
+  const submit = () => f.post("/auth/recovery/password-reset", { username, code, newPassword, phoneNumber: mobile });
+  const [first, second] = await Promise.all([submit(), submit()]);
+  expect([first.status, second.status].sort()).toEqual([200, 400]);
+  const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
+  expect(audits.filter(({ outcome }) => outcome === "success")).toHaveLength(1);
+});
+
+test("the fifth incorrect recovery submission spends the issued code", async () => {
+  const f = await fixture();
+  const code = await issueRecoveryCode(f);
+  for (const candidate of [...Array<string>(5).fill(code === "000000" ? "111111" : "000000"), code]) {
+    const response = await f.post("/auth/recovery/password-reset", { username, code: candidate, newPassword });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
+  }
+  await loginToken(await f.passwordLogin());
+});
+
+test.each([
+  { dailyLimit: "2", error: ApiErrorCode.SmsHourlyLimit, wait: 3600 },
+  { dailyLimit: "1", error: ApiErrorCode.SmsDailyLimit, wait: 86400 },
+])("recovery SMS returns the $error retry delay", async ({ dailyLimit, error, wait }) => {
+  const f = await fixture({ IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1", IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit });
+  await issueRecoveryCode(f);
+  await f.redis.pexpire(`mobile-code-cooldown:${mobile}`, 0);
+  const limited = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toMatchObject({ code: error });
+  expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(wait - 5);
+  expect(f.sms).toHaveLength(1);
+});
+
+test("recovery sending uses the account's bound phone even if the client suggests another", async () => {
+  const f = await fixture();
+  const sent = await f.post("/auth/sms/send", { usage: "resetPassword", username, phoneNumber: "13900000000" });
+  expect(sent.status).toBe(200);
+  expect(f.sms).toEqual([expect.objectContaining({ mobile, message: expect.stringContaining("找回密码") })]);
+});
+
+test.each([
+  { label: "disabled", patch: { status: UserStatus.Disable } },
+  { label: "deleted", patch: { isDelete: true } },
+  { label: "rebound", patch: { mobile: "13900000000" } },
+])("rejects a password reset when the account was $label while the row was locked", async ({ patch }) => {
+  const f = await fixture();
+  const code = await issueRecoveryCode(f);
+  const outcome = await f.pg.db.transaction(async (tx) => {
+    await tx.update(users).set(patch).where(eq(users.id, f.userId));
+    const submission = f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    // The API can read the previous binding while this transaction holds its row lock.
+    // Wait for the code to be spent, then publish the competing account change.
+    const deadline = Date.now() + 3_000;
+    while ((await f.redis.keys("sms-challenge:*")).length > 0) {
+      if (Date.now() >= deadline) throw new Error("Password reset did not consume the challenge before the row lock");
+      await Bun.sleep(10);
+    }
+    return { submission };
+  });
+  const reset = await outcome.submission;
+  expect(reset.status).toBe(400);
+  expect(await reset.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
+  expect(audits.filter(({ outcome }) => outcome === "success")).toHaveLength(0);
+});
+
+test("a zero-row password update neither reports success nor writes a success audit", async () => {
+  const f = await fixture();
+  const code = await issueRecoveryCode(f);
+  await f.pg.db.execute(sql`CREATE FUNCTION skip_recovery_password_update() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`);
+  try {
+    await f.pg.db.execute(sql`CREATE TRIGGER skip_recovery_password_update BEFORE UPDATE OF password ON ${users}
+      FOR EACH ROW EXECUTE FUNCTION skip_recovery_password_update()`);
+    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    expect(reset.status).toBe(400);
+    expect(await reset.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+    await loginToken(await f.passwordLogin());
+    const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
+    expect(audits).toHaveLength(0);
+  } finally {
+    await f.pg.db.execute(sql`DROP FUNCTION skip_recovery_password_update() CASCADE`);
+  }
+});
+
+async function rejectAuditInsert(f: Awaited<ReturnType<typeof fixture>>, action: string) {
+  await f.pg.db.execute(sql`CREATE FUNCTION reject_recovery_audit_insert() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.action = TG_ARGV[0] AND (TG_ARGV[1] <> 'success' OR NEW.outcome = 'success') THEN
+        RAISE EXCEPTION 'forced audit write failure';
+      END IF;
+      RETURN NEW;
+    END $$`);
+  try {
+    if (action === "auth.password.reset") {
+      await f.pg.db.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
+        FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert('auth.password.reset', 'success')`);
+    } else {
+      await f.pg.db.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
+        FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert('auth.password.reset.revoke_sessions', 'any')`);
+    }
+  } catch (error) {
+    await f.pg.db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
+    throw error;
+  }
+  return async () => {
+    await f.pg.db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
+  };
+}
+
+test("a failed password audit rolls back the password and spends the challenge", async () => {
+  const logs: Record<string, unknown>[] = [];
+  const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
+  const f = await fixture({}, undefined, fixtureLogger);
+  const root = await loginToken(await f.passwordLogin());
+  const code = await issueRecoveryCode(f);
+  const restoreAudit = await rejectAuditInsert(f, "auth.password.reset");
+  try {
+    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    expect(reset.status).toBe(500);
+    const failure = logs.find((line) => line.statusCode === 500 && line.path === "/auth/recovery/password-reset");
+    expect(failure).toBeDefined();
+    expect(failure).not.toHaveProperty("err");
+    expect((await f.resolveRoot(root)).status).toBe("resolved");
+    await loginToken(await f.passwordLogin());
+  } finally {
+    await restoreAudit();
+  }
+  const retry = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  expect(retry.status).toBe(400);
+  expect(await retry.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  const resend = await f.post("/auth/sms/send", { usage: "resetPassword", username });
+  expect(resend.status).toBe(429);
+});
+
+test.each([
+  { after: false, confirmedFailure: true, status: "resolved", failed: 1, unknown: 0 },
+  { after: true, confirmedFailure: false, status: "terminated", failed: 0, unknown: 1 },
+] as const)("retains the committed password with $failed failed and $unknown unknown revocations", async (expected) => {
+  const fault = { ...expected, action: "revoke" as const, armed: false };
+  const f = await fixture({}, fault);
+  const root = await loginToken(await f.passwordLogin());
+  const otherRoot = await loginToken(await f.passwordLogin());
+  const code = await issueRecoveryCode(f);
+  fault.armed = true;
   const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
   expect(reset.status).toBe(200);
-  const replay = await f.post("/auth/recovery/password-reset", { username, code, newPassword: password });
-  expect(replay.status).toBe(400);
+  expect(await reset.json()).toMatchObject({
+    data: { passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "recorded" },
+  });
+  const statuses = await Promise.all([f.resolveRoot(root), f.resolveRoot(otherRoot)]);
+  const expectedStatuses = [expected.status, "terminated"] as const;
+  expect(statuses.map(({ status }) => status).sort()).toEqual([...expectedStatuses].sort());
   await loginToken(await f.passwordLogin(newPassword));
+  const audits = await f.pg.db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.action, "auth.password.reset.revoke_sessions"));
+  expect(audits).toHaveLength(1);
+  expect(audits[0]?.outcome).toBe("failure");
+  expect(audits[0]?.details).toEqual({
+    reason: "password_reset",
+    targetName: "Fixture User",
+    revoked: 1,
+    failed: expected.failed,
+    unknown: expected.unknown,
+    unfinished: 1,
+    batchUnconfirmed: false,
+  });
+});
+
+test.each([
+  { after: false, confirmedFailure: true, audit: "failed", revocation: "incomplete", changed: false, maybe: false },
+  {
+    after: true,
+    confirmedFailure: false,
+    audit: "failed_after_effect",
+    revocation: "incomplete",
+    changed: false,
+    maybe: true,
+  },
+  {
+    after: false,
+    confirmedFailure: false,
+    audit: "failed_after_effect",
+    revocation: "complete",
+    changed: true,
+    maybe: false,
+  },
+] as const)("reports $audit when revocation is $revocation and audit storage fails", async (expected) => {
+  const logs: Record<string, unknown>[] = [];
+  const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
+  const fault = { ...expected, action: "revoke" as const, armed: false };
+  const f = await fixture({}, fault, fixtureLogger);
+  await loginToken(await f.passwordLogin());
+  const code = await issueRecoveryCode(f);
+  fault.armed = expected.confirmedFailure || expected.after;
+  const restoreAudit = await rejectAuditInsert(f, "auth.password.reset.revoke_sessions");
+  try {
+    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    expect(reset.status).toBe(200);
+    expect(await reset.json()).toMatchObject({
+      data: { passwordReset: true, sessionRevocation: expected.revocation, revocationAudit: expected.audit },
+    });
+    await loginToken(await f.passwordLogin(newPassword));
+    const event =
+      expected.audit === "failed"
+        ? "auth.password_reset.revocation_audit_failed"
+        : "auth.password_reset.revocation_audit_failed_after_effect";
+    const logged = logs.find((line) => line.event === event);
+    expect(logged).toMatchObject({
+      sourceApp: "auth-api",
+      targetUserId: f.userId,
+      changed: expected.changed,
+      effectMayHaveOccurred: expected.maybe,
+    });
+    expect(logged).not.toHaveProperty("err");
+    const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
+    expect(audits).toContainEqual(expect.objectContaining({ outcome: "success" }));
+  } finally {
+    await restoreAudit();
+  }
 });
 
 test("a PostgreSQL connection failure leaves Redis health available and readiness unavailable", async () => {

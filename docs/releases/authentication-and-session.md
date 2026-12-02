@@ -26,6 +26,8 @@
 - 在部署新版 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
 - `IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION` 默认 `v1`，且必须在密钥映射中存在。轮换时先向全部副本分发新旧两把密钥，再切换发码版本。待最后一个旧版本签发的挑战经过其 TTL 后移除旧密钥。保留原有 Redis 冷却与配额键。
 - 新挑战的 `TTL_SECONDS` 默认 **300 秒**，`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。业务入口迁移到新挑战后使用该 TTL，迁移期间旧发码入口仍沿用 **180 秒**。
+- 找回密码发码按来源 IP 限制每分钟 20 次请求。在 Auth API 的 `IAM_AUTH_API_TRUSTED_PROXY_CIDRS` 填入逗号分隔的 APISIX 实际上游连接地址或最小网段，按 Auth API 容器观察到的对端地址填写。可信 APISIX 应覆盖 `X-Real-IP`，并仅从受信任的前置代理解析客户端地址。配置为空、对端不匹配或头部无有效地址时，Auth API 按连接的对端 IP 限流。
+- 找回密码包含协同发布的 SSO 表单与 Auth API。旧恢复码沿用原 TTL 自然过期，已打开的旧表单须刷新后重新发码。放流前通过 APISIX 核验不同客户端的来源配额、六位验证码同页提交和会话下线结果。
 - 网关确认投递后若 Redis 激活回执丢失，用户收到验证码仍可尝试提交。等待返回的冷却时间后再请求发送。预留回执丢失且 Redis 暂时不可达时，未投递的预留配额可能保留至滚动窗口结束。
 
 ## 企业微信扫码登录配置
