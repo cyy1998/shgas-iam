@@ -1,6 +1,6 @@
 # 网关配置接入
 
-向运维取得目标环境的 Gateway 配置服务地址，向 IAM 管理员取得本应用的 Internal API Secret，每次请求通过 `apikey` 请求头传递（目标 Client 须启用且未删除，凭据仅存服务端）。详见[应用与凭据](README.md#应用与凭据)。
+向运维取得目标环境的 Gateway 配置服务地址，向 IAM 管理员取得本应用的 Internal API Secret，每次请求通过 `apikey` 请求头传递（目标 Client 须启用且未删除，凭据仅存服务端）。详见[应用与凭据](shared-conventions.md#应用与凭据)。
 
 ## 第一次校验
 

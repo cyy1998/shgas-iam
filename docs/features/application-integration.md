@@ -25,10 +25,14 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 - **仅作用于新授权**：在签发新登录授权前按合法已发布 User Document 与目标应用的有效 Client Role / Global Role 判定（独立于披露配置），空值原子比较为假、外层 `not` 可为真。**已签发 Code、Token 及既有会话不受策略调整影响。**
 - **拒绝与暂态结果**：明确不匹配时，Custom SSO 跳至 IAM 无权限页，交互式 OIDC 返回 `access_denied` 及 `error_uri`，静默 OIDC（`prompt=none`）仅返回协议错误；文档暂不可得或无法可靠判断时返回可重试错误。审计与运行日志均省略条件值与用户属性。
 
-## 单点登录
+## OIDC、Custom SSO 与企微扫码续接
 
 - **入口与重认证边界**：内外网入口可能对应不同 OIDC issuer，接入方须固定入口不可混用。已有有效 `UserSession` 时不支持再次弹出认证表单，要求新鲜认证的 OIDC 请求返回 `login_required`。OA/微信可信登录的源应用与目标应用可不同。
 - **一次消费与失败撤销**：Code 仅消费一次，失败或结果未知均不恢复、须返回应用重发授权；OIDC 与 Custom SSO 业务兑换在完成适用认证并定位原 `ClientSession` 后失败（含遇到 Maintenance），会有界尝试撤销该 `ClientSession`；Custom SSO 托管回调保留共享 `ClientSession`。具体协议参数见 [Custom SSO 指南](../guides/custom-sso.md) 与 [OIDC 指南](../guides/oidc.md)。
+
+- **Custom SSO 托管回调**。`managed` 模式取登记并校验过的 `redirectUrl` 的 origin（协议、主机和端口），拼接固定路径 `/sso/callback`。原 URL 的路径和查询参数不参与推导。
+- **企微扫码续接**。桌面浏览器经可信内网访问 Auth API 的 `/api/iam/auth/wechat-qr*`，手机走公网 `/sso/wechat-qr/mobile/*`。桌面端在 `custom_sso` 续接时保留 `ssoReturn`、`client`、`redirectUrl`、`state` 与 `custom_sso_continuation`，在 `oidc` 续接时保留 `oidcReturn` 与 `oidc_interaction_binding`。SSO API 将 `oidc_interaction_binding` 设为 `Path=/`，让浏览器也向 Auth API 的桌面扫码路径发送该 Cookie。
+- **领取与交付**。只有绑定浏览器可领取一次扫码结果。OIDC 完成证明只绑定本次扫码创建的根会话，续接期限保持原值。交付 Cookie 前失败会撤销未交付根会话，已提交的企微绑定仍保留。
 
 ## 用户信息共享
 
@@ -37,8 +41,8 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 
 ## 退出责任
 
-IAM 退出仅终止 IAM 侧登录关系与在线访问；接入应用自行清理本地会话、Cookie 与离线凭证。
+IAM 退出终止 IAM 侧登录关系与在线访问。接入方如何清理本地状态见[单点登录的共同处理](../guides/shared-conventions.md#单点登录的共同处理)。
 
 ## 网关配置发布
 
-启用的未删除应用凭 Internal API Secret 校验、预览与发布本 scope 配置。校验/预览只读；正式发布仅在显式开启 `prune` 时删除本 scope 下的 `repo-manifest` 资源，且待删 Consumer 有独立子凭据时写入前拒绝。单实例串行执行并在失败后有界补偿（期间可能短暂混用新旧配置）；超时断连时原发布可能继续；补偿失败或结果未知会阻断该实例后续发布，须人工核验现场后重启解阻。
+启用的未删除应用凭 Internal API Secret 校验、预览与发布本 scope 配置。校验与预览只读。正式发布仅在显式开启 `prune` 时删除本 scope 下的 `repo-manifest` 资源，待删 Consumer 有独立子凭据时在写入前拒绝。发布与补偿期间可能短暂混用新旧配置。实例阻断与结果未知的处理见[网关发布恢复](../releases/apisix-gateway-release.md#失败与恢复)。

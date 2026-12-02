@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
 
-The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+Use the GitHub tracker and label conventions in [AGENTS.md](../../../AGENTS.md). Follow `../shgas-afk/docs/workflow/issues-and-afk.md` for issue and AFK operations.
 
 The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
 

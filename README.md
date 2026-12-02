@@ -15,7 +15,7 @@ IAM 提供统一登录、应用接入、组织与任职管理、角色授权和�
 - `packages/` 存放共享能力。
 - `e2e/system/` 存放整套系统的端到端测试。
 
-运行时拓扑、请求入口与恢复边界见[系统架构](docs/engineering/system-architecture.md)，脚本清单见 [package.json](package.json)。
+运行时拓扑、请求入口与恢复边界见[系统架构](docs/engineering/system-architecture.md)。
 
 ## 快速开始
 
@@ -72,22 +72,23 @@ pnpm --filter @iam/sso dev
 - Auth API：<http://localhost:30000>
 - SSO API：<http://localhost:30002>
 - Integration API：<http://localhost:30005>
-- 管理端 API 和 Scalar 文档首页：<http://localhost:30001>
+- 管理端 API：<http://localhost:30001>
+- Gateway（单独启动）：<http://localhost:30004>
 - 管理后台：<http://localhost:8001/iam-admin/>
 - SSO 门户：<http://localhost:8000/portal/>
 
-源码开发默认启用 Scalar 首页和 OpenAPI JSON，例如 Auth API 的 `/auth/doc` 与 `/sso/doc`、SSO API 的 `/oidc/doc`、Integration API 的 `/doc` 和 Admin API 的 `/admin/doc`。
+源码开发默认启用 Scalar 和 OpenAPI JSON，路径见[接入通用约定](docs/guides/shared-conventions.md)。
 开发 Compose 默认以生产模式运行这些服务。本地调试时可在 `docker/.env` 中把对应的
 `IAM_AUTH_API_NODE_ENV`、`IAM_SSO_API_NODE_ENV`、`IAM_INTEGRATION_API_NODE_ENV` 或 `IAM_ADMIN_API_NODE_ENV` 设为 `development`。
 
-Gateway 与人工维护命令分别见 [Gateway README](apps/gateway/README.md) 和 [Ops README](apps/ops/README.md)。
+后台进程、网关与维护命令见 [Worker](apps/worker/README.md)、[Gateway](apps/gateway/README.md)和 [Ops](apps/ops/README.md)。
 
 ## 开发与项目文档
 
-- [测试与验证](docs/engineering/testing.md)说明验证分层、6 个核心根命令（`pnpm check`、`pnpm fix`、`pnpm test:unit`、`pnpm test:integration`、`pnpm test:e2e`、`pnpm verify`，完整脚本见 [package.json](package.json)）、资源隔离与 GitHub Actions `ci-gate`。
+- [测试与验证](docs/engineering/testing.md)说明验证分层、资源隔离与 GitHub Actions `ci-gate`。脚本清单见 [package.json](package.json)。
 - [文档索引](docs/index.md)登记工程规范、功能规则、接入指南、运维手册和 ADR；[AGENTS.md](AGENTS.md)按任务指向适用规则。
-- [功能与业务规则](docs/features/README.md)和 [GLOSSARY.md](GLOSSARY.md)维护业务不变量与领域术语。
-- [使用与接入指南](docs/guides/README.md)面向管理员和接入应用，[运维操作入口](docs/releases/README.md)覆盖部署、维护和恢复。
+- [功能与业务规则](docs/index.md#功能说明)和 [GLOSSARY.md](GLOSSARY.md)维护业务不变量与领域术语。
+- [使用与接入指南](docs/index.md#使用与接入指南)面向管理员和接入应用，[发布与维护](docs/index.md#发布与维护)覆盖部署、维护和恢复。
 
 ## 贡献指南
 

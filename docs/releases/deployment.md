@@ -1,6 +1,6 @@
 # 部署与发布
 
-适用于首次部署（含空库初始化）、常规更新、前端独立回退与定向停止。近期 2026-11 批次的协调升级与历史审计清洗见[2026-11 临时升级笔记](upgrading-2026-11.md)；本地源码开发见 [README.md](../../README.md#快速开始)。
+适用于首次部署（含空库初始化）、常规更新、前端独立回退与定向停止。操作前阅读[运维通用约定](ops-conventions.md)。本地源码开发见[快速开始](../../README.md#快速开始)。
 
 ## 部署输入
 
@@ -18,33 +18,15 @@
 - **前端构建输入**：Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`（构建时写入静态资源，变更须重建对应镜像；代理构建按需传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，容器访问宿主代理用 `host.docker.internal`）。
 - **短信挑战配置**：首次部署和升级均须为全部 Auth API 副本预先配置同一份独立 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。策略参数、密钥轮换与 SSO 协同切换见[短信挑战配置](authentication-and-session.md#短信挑战配置)。
 
-本地开发 Compose 默认挂载仓库内的 APISIX 配置。发布开发 manifest 时，从示例准备自己的 `variables.json`，再按网关手册试运行并发布。[开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml) · [开发发布变量 JSON](../../docker/gateway/iam.dev.variables.example.json) · [网关发布步骤](apisix-gateway-release.md#发布配置)
+### Compose 覆盖配置
 
-应用内部参数由各应用提供默认值。已有部署若使用自定义批量大小、超时等参数，请在部署自己的 Compose 覆盖文件中通过对应服务的 `environment` 显式传入，或用 `compose run -e` 为一次性 Ops 命令指定。
+为需显式传入容器的自定义配置建立部署专用的 Compose 覆盖文件，在目标服务的 `environment` 中声明变量。执行 `docker compose` 时按顺序用 `-f` 加载基础文件与覆盖文件，先运行 `config --quiet`，再重建目标服务。一次性 Ops 命令可用 `compose run -e` 传入变量。
 
 ## 日志与监控
 
 IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/stderr。后端将 `requestId` 与上游提供的 `traceId` 透传至日志与适用的业务审计。管理后台提供业务审计查询，可从详情复制关联 ID。
 
 由外部统一监控平台采集、存储、展示日志并配置告警。验收时经正式入口发起一条受控请求，在平台上按时间窗口、`sourceApp` 与 `requestId` 查到对应日志。请求携带有效追踪头时，同时核对 `traceId`。网关侧的请求关联与脱敏要求见[网关数据面检查](apisix-gateway-release.md#数据面检查)。
-
-### 退役旧观测项目
-
-从自建观测栈升级时，业务项目重建后，`iam-service-observability` 的 Alloy、Grafana 和 Loki 容器仍会运行，Alloy 仍可访问宿主 Docker socket。先按上一段核验外部采集与告警，再在观测宿主机使用留存的旧 Compose 文件和私有 env 定向停止三个服务。下面的路径须指向实际留存的文件。
-
-```bash
-docker compose -p iam-service-observability --env-file /path/to/old/.env \
-  -f /path/to/old/compose.prod.observability.yaml stop alloy grafana loki
-```
-
-再次发起受控请求，确认外部平台独立采集正常后，定向移除已停止的容器。
-
-```bash
-docker compose -p iam-service-observability --env-file /path/to/old/.env \
-  -f /path/to/old/compose.prod.observability.yaml rm -f alloy grafana loki
-```
-
-核对该项目已无上述容器，保留宿主数据目录、持久卷和受控的旧配置供历史留存与恢复。
 
 ## 一次性 Ops 维护环境
 
@@ -60,7 +42,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
 ## 首次部署
 
-仅适用于空库新环境；已有数据库按[常规更新](#常规更新)或[临时升级笔记](upgrading-2026-11.md)操作。
+空库新环境按以下步骤部署。已有数据库按[常规更新](#常规更新)操作。
 
 1. **启动数据层与网关底座**：在对应主机仅启动分配的服务，确认 PG/Redis 可连通且 APISIX 管理面仅限管理网：
 
@@ -119,14 +101,6 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```
 
    完成[完成检查与回退](#完成检查与回退)核验后恢复流量。
-
-## Admin 协调更新和回退
-
-跨越移除 `systemLog` 的版本时，在同一发布窗口切流排空 Admin。新版 Admin 会拒绝旧版 Admin API 为完整管理员返回的能力摘要，相关受保护页面会进入 403。
-
-1. 先升级所有 `admin-api` 副本，确认负载均衡入口仅指向新版副本，再发布新版 `admin` 并刷新静态资源缓存。
-2. 放流前经实际入口以完整管理员（`iam:admin`）登录，确认能力摘要请求成功、`visibleModules` 已移除 `systemLog`，并打开受保护的业务审计页。
-3. 配对回退时先切流排空，恢复旧版 `admin` 并刷新缓存，再回退所有 `admin-api` 副本。以完整管理员核对旧版能力摘要和受保护页面后恢复流量。
 
 ## 独立更新和回退前端
 

@@ -1,6 +1,6 @@
 # 登录与会话
 
-用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新不自动清空会话；CLI 通用 env 规则见 [Ops README](../../apps/ops/README.md)。
+用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，CLI 环境变量规则见 [Ops README](../../apps/ops/README.md)。
 
 ## 密码登录配置
 
@@ -15,22 +15,22 @@
 
 更新顺序：停流排空密码登录 → 全量更新 Auth API 副本并核验启动 → 部署匹配公钥构建的 SSO 前端并刷新 CDN → 受控验证有效密码登录、错密+Cap 触发、无效/过期/重放凭证拒绝及时间边界 → 放流。回退须配对恢复 Auth API 与 SSO 前端并清 CDN；严禁批量清空 `login-credential-nonce:<digest>`。
 
-升级时从 Auth API 的部署环境移除 `IAM_AUTH_API_MAGIC_CODE`，并核验旧万能码在密码和短信登录入口均被拒绝。
-
 ## 图片验证码
 
-启用 `IAM_AUTH_API_CAP_ENABLED` 时图片验证码默认开启，设 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED=false` 并重建 Auth API 可单独关闭；全副本共用独立高熵 `IAM_AUTH_API_CAP_SECRET`。若部署收紧了 CSP 图片源，须放行验证码区域的 PNG `data:` URL。
+启用 `IAM_AUTH_API_CAP_ENABLED` 时图片验证码默认开启。开发和生产应用 Compose（[compose.dev.yaml](../../docker/compose.dev.yaml)、[compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)）默认均未向容器传入 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED`。要单独关闭图片验证码，在 [Compose 覆盖文件](deployment.md#compose-覆盖配置)的 `auth-api.environment` 中加入 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED: "false"` 并重建全部 Auth API 副本。
+
+全部 Auth API 副本共用独立高熵 `IAM_AUTH_API_CAP_SECRET`。若部署收紧了 CSP 图片源，须放行验证码区域的 PNG `data:` URL。
 
 限流与时效：取图/换图同操作目标 10 次/分、同 IP 120 次/分；答题同操作目标 1 次/秒、同 IP 180 次/分（IP 取自可信代理配置）；领图票据 5 分钟、答对凭证 1 分钟。验收时在测试浏览器阻断 Cap 核对自动降级、换图失效与 `429 Retry-After`。
 
 ## 短信挑战配置
 
-- 在部署新版 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
+- 在启动 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
 - `IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION` 默认 `v1`，且必须在密钥映射中存在。轮换时先向全部副本分发新旧两把密钥，再切换发码版本。待最后一个旧版本签发的挑战经过其 TTL 后移除旧密钥。保留原有 Redis 冷却与配额键。
-- 短信挑战的 `TTL_SECONDS` 默认 **300 秒**，取代原有的 **180 秒**。`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。旧版验证码在 Redis 中按原 TTL 自然过期。
+- 短信挑战的 `TTL_SECONDS` 默认 **300 秒**。`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。
 - 短信发码按来源 IP 限流。短信登录和企微首次绑定各每分钟最多 10 次，找回密码每分钟最多 20 次。在 Auth API 的 `IAM_AUTH_API_TRUSTED_PROXY_CIDRS` 填入逗号分隔的 APISIX 实际上游连接地址或最小网段，按 Auth API 容器观察到的对端地址填写。可信 APISIX 应覆盖 `X-Real-IP`，并仅从受信任的前置代理解析客户端地址。配置为空、对端不匹配或头部无有效地址时，Auth API 按连接的对端 IP 限流。
 - 发布前与短信网关供应商确认四种消息正文（短信登录、找回密码、绑定或更换手机号、企微扫码绑定）的模板白名单和分段。网关签名覆盖完整正文，正文含用途、北京时间截止时刻和保密提醒。
-- 协同发布 SSO 表单与 Auth API，并刷新前端缓存。已打开的旧表单须刷新后重新发码。核对 APISIX 路由允许列表覆盖已登录绑手机的发码与提交，以及企微桌面绑定。经正式入口确认旧只读验码路由返回 `404`、匿名绑定发码被拒绝，并核验可信来源配额、`429 Retry-After`、六位码登录和找回密码同页提交后的会话下线结果。
+- 协同发布 SSO 表单与 Auth API，并刷新前端缓存。核对 APISIX 路由允许列表覆盖已登录绑手机的发码与提交，以及企微桌面绑定。经正式入口确认匿名绑定发码被拒绝，并核验可信来源配额、`429 Retry-After`、六位码登录和找回密码同页提交后的会话下线结果。
 - 网关确认投递后若 Redis 激活回执丢失，用户收到验证码仍可尝试提交。等待返回的冷却时间后再请求发送。公开发码统一报告受理和配置的等待秒数，手机号发送配额在服务端独立执行。未触达网关的短预留最多保留 10 秒，原手机号冷却按配置过期，小时／日配额在调用网关后登记。
 
 ## 企业微信扫码登录配置
@@ -58,25 +58,42 @@
 
 1. **停流排空**：备齐新 key B、预期公开 JWK 与回退配置，关闭 OIDC 入口与直连重试，停旧 SSO API signer 并排空，记录最后签名时刻上界。
 2. **切换启动**：将 A 移入 `PREVIOUS`、B 设为 `CURRENT`，启动全部 SSO API 副本（含扩容模板）。
-3. **逐副本与双入口核验**：直连各副本与两个 Gateway 入口检查 Discovery 与 JWKS 公开字段（下示脚本校验 `kty/kid/alg/use/n/e` 精确集合且无私钥泄露），并在各副本实测 B 签发、RP 刷新 JWKS 验 B 及仍有效的 A Token/hint：
+3. **逐副本与双入口核验**。在每个 APISIX 入口及每个 SSO API 副本核对 Discovery 和 JWKS。经 APISIX 请求时由网关注入可信入口头。直连只在受控管理网进行，并为每个适用的入口标签显式传入 `X-IAM-Entry-Network: internal` 或 `external`。缺少有效入口头时直连返回 `400`。
 
-```bash
-(
-  set -euo pipefail
-  : "${IAM_OIDC_CHECK_ORIGIN:?请设置 IAM_OIDC_CHECK_ORIGIN}"
-  oidc_origin=${IAM_OIDC_CHECK_ORIGIN%/}
-  curl --disable --fail --silent --show-error --max-time 10 \
-    --url "$oidc_origin/oidc/.well-known/openid-configuration" | jq -es '
-    if length == 1 and (.[0] | type) == "object" then .[0] else error("Discovery 响应不可读") end
-  '
-  curl --disable --fail --silent --show-error --max-time 10 --url "$oidc_origin/oidc/jwks" | jq -es '
-    (if length == 1 then .[0] else null end)
-    | if (.keys | type) == "array" and (.keys | length) > 0 and
-       all(.keys[]; type == "object" and keys == ["alg", "e", "kid", "kty", "n", "use"])
-    then {keys} else error("JWKS 缺少预期公钥或含非公开字段") end
-  '
-)
-```
+   将 `IAM_OIDC_CHECK_ORIGIN` 设为本次请求的 origin，将 `IAM_OIDC_EXPECTED_ISSUER` 设为该入口实际配置的 issuer（以 `/oidc` 结尾）。直连时设置 `IAM_OIDC_CHECK_ENTRY` 为对应标签，经 APISIX 时留空。将 `IAM_OIDC_EXPECTED_JWKS_FILE` 指向预先准备的公开 JWKS JSON，`keys` 包含 A、B 各自的 `kty/kid/alg/use/n/e`。脚本核对 Discovery 的 issuer 和 JWKS URI，以及两个预期公钥的完整字段和值。
+
+   ```bash
+   (
+     set -euo pipefail
+     : "${IAM_OIDC_CHECK_ORIGIN:?请设置 IAM_OIDC_CHECK_ORIGIN}"
+     : "${IAM_OIDC_EXPECTED_ISSUER:?请设置 IAM_OIDC_EXPECTED_ISSUER}"
+     : "${IAM_OIDC_EXPECTED_JWKS_FILE:?请设置 IAM_OIDC_EXPECTED_JWKS_FILE}"
+     oidc_origin=${IAM_OIDC_CHECK_ORIGIN%/}
+     entry_header=()
+     case "${IAM_OIDC_CHECK_ENTRY:-}" in
+       internal|external) entry_header=(--header "X-IAM-Entry-Network: $IAM_OIDC_CHECK_ENTRY") ;;
+       '') ;;
+       *) printf '%s\n' 'IAM_OIDC_CHECK_ENTRY 必须是 internal 或 external' >&2; exit 1 ;;
+     esac
+     curl --disable --fail --silent --show-error --max-time 10 "${entry_header[@]}" \
+       --url "$oidc_origin/oidc/.well-known/openid-configuration" |
+       jq -es --arg issuer "$IAM_OIDC_EXPECTED_ISSUER" '
+         length == 1 and (.[0] | .issuer == $issuer and .jwks_uri == ($issuer + "/jwks"))
+       ' >/dev/null
+     curl --disable --fail --silent --show-error --max-time 10 "${entry_header[@]}" \
+       --url "$oidc_origin/oidc/jwks" |
+       jq -es --slurpfile expected "$IAM_OIDC_EXPECTED_JWKS_FILE" '
+         length == 1 and ($expected | length) == 1 and
+         (.[0] | type == "object" and keys == ["keys"] and
+           (.keys | type == "array" and length == 2 and
+             ([.[].kid] | unique | length) == 2 and
+             all(.[]; type == "object" and keys == ["alg", "e", "kid", "kty", "n", "use"]) and
+             sort_by(.kid) == ($expected[0].keys | sort_by(.kid))))
+       ' >/dev/null
+   )
+   ```
+
+   在各副本实测 B 签发，确认 RP 刷新 JWKS 后可验证 B Token 和仍有效的 A Token，并验证须保留的 A 退出 hint。
 
 4. 全部通过后恢复流量。
 

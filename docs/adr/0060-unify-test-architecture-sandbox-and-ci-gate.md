@@ -19,7 +19,7 @@ status: accepted
 ## 无特权单容器沙箱与生产容器 E2E
 
 - **预装四件套的无特权单容器**：沙箱镜像预装 PG/Redis/etcd/APISIX 且非 root 按需拉起，彻底移除 `docker.sock`、`--network=host`、Sysbox 与 Sidecar；代价是镜像体积增大，换取更窄安全边界与自动随容器回收。
-- **单生产容器 E2E + `e2e-stubs` + 原地快照复位**：退役 Hybrid 宿主混跑与独立 Container Smoke，9 个业务旅程直跑生产 Dockerfile 构建的 Compose 栈。测试侧替身收口至独立轻量 `e2e-stubs` 容器（拦截企微 HTTPS、承接 SMS 轮询、托管 RP 回调页），不侵入生产镜像。单 Playwright worker 在每个 spec 边界原地恢复 PG/Redis 快照并重置桩状态，依赖单 worker 串行与资源独占换取整轮免重建容器。
+- **单生产容器 E2E + `e2e-stubs` + 原地快照复位**：退役 Hybrid 宿主混跑与独立 Container Smoke，[Playwright 容器套件](../../e2e/system/playwright.config.ts)收集 `specs/container/` 下的业务旅程，直接运行生产 Dockerfile 构建的 Compose 栈。测试侧替身收口至独立轻量 `e2e-stubs` 容器（拦截企微 HTTPS、承接 SMS 轮询、托管 RP 回调页），不侵入生产镜像。单 Playwright worker 在每个 spec 边界原地恢复 PG/Redis 快照并重置桩状态，依赖单 worker 串行与资源独占换取整轮免重建容器。
 
 ## GitHub Actions `ci-gate` 合入门禁
 

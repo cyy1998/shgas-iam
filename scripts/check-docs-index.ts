@@ -1,7 +1,13 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import GithubSlugger from "github-slugger";
 import MarkdownIt from "markdown-it";
+import {
+  collectManagedWorkspaceReadmes,
+  FORBIDDEN_SUB_ROUTERS,
+  PROMPT_LINK_CHECK_DIR,
+  ROOT_DOCUMENTATION_FILES,
+} from "./docs-scope.ts";
 
 type Finding = {
   file: string;
@@ -16,18 +22,22 @@ type MarkdownDocument = {
 const repoRoot = join(import.meta.dirname, "..");
 const docsRoot = join(repoRoot, "docs");
 const indexPath = join(docsRoot, "index.md");
-const rootMarkdownFiles = ["README.md", "AGENTS.md", "GLOSSARY.md", "e2e/system/test-assets/README.md"];
-const workspaceRoots = ["apps", "packages"];
-
 const findings: Finding[] = [];
 const markdown = new MarkdownIt({ html: true });
 const markdownCache = new Map<string, MarkdownDocument>();
 
 const indexedDocs = parseIndex();
 const allDocsFiles = listMarkdownFiles(docsRoot).map((file) => toRepoPath(file));
-const docs = allDocsFiles.filter((file) => file !== "docs/index.md").sort();
-const linkCheckFiles = collectLinkCheckFiles(allDocsFiles);
+const workspaceReadmes = collectManagedWorkspaceReadmes(repoRoot);
+const docs = [...allDocsFiles.filter((file) => file !== "docs/index.md"), ...workspaceReadmes].sort();
+const promptFiles = new Set(listPromptFiles());
+const linkCheckFiles = [...allDocsFiles, ...workspaceReadmes, ...ROOT_DOCUMENTATION_FILES, ...promptFiles].sort();
 
+for (const file of FORBIDDEN_SUB_ROUTERS) {
+  if (lstatSync(join(repoRoot, file), { throwIfNoEntry: false })) {
+    fail(file, "move navigation entries to docs/index.md and remove this sub-router");
+  }
+}
 checkIndexCoverage(indexedDocs, docs);
 const checkedFileCount = checkMarkdownLinks(linkCheckFiles);
 
@@ -113,40 +123,27 @@ function checkIndexCoverage(indexed: Set<string>, docs: string[]): void {
 
   for (const doc of indexed) {
     if (!docsSet.has(doc)) {
-      fail("docs/index.md", `${doc} is indexed but no file exists under docs/`);
+      fail("docs/index.md", `${doc} is indexed but is not a managed document`);
     }
   }
 }
 
-function collectLinkCheckFiles(docsFiles: string[]): string[] {
-  const files = new Set<string>(docsFiles);
-
-  for (const rootFile of rootMarkdownFiles) {
-    if (existsSync(join(repoRoot, rootFile))) {
-      files.add(rootFile);
-    }
-  }
-
-  for (const workspaceRoot of workspaceRoots) {
-    const absoluteRoot = join(repoRoot, workspaceRoot);
-    if (!existsSync(absoluteRoot)) continue;
-
-    for (const dirEntry of readdirSync(absoluteRoot, { withFileTypes: true })) {
-      if (!dirEntry.isDirectory()) continue;
-      const readmeFile = join(absoluteRoot, dirEntry.name, "README.md");
-      if (existsSync(readmeFile)) {
-        files.add(toRepoPath(readmeFile));
-      }
-    }
-  }
-
-  return [...files].sort();
+function listPromptFiles(): string[] {
+  const directory = join(repoRoot, PROMPT_LINK_CHECK_DIR);
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => `${PROMPT_LINK_CHECK_DIR}/${entry.name}`);
 }
 
 function checkMarkdownLinks(initialFiles: string[]): number {
   const visited = new Set<string>(initialFiles);
 
   for (const file of visited) {
+    if (!statSync(join(repoRoot, file), { throwIfNoEntry: false })?.isFile()) {
+      fail(file, "managed markdown file is missing");
+      continue;
+    }
     for (const target of getMarkdownDocument(file).links) {
       if (!target || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) continue;
 
@@ -182,7 +179,9 @@ function getMarkdownDocument(file: string): MarkdownDocument {
   if (cached) return cached;
 
   const env = {};
-  const tokens = markdown.parse(read(file), env);
+  const isPrompt = promptFiles.has(file);
+  const source = read(file);
+  const tokens = markdown.parse(isPrompt ? source.replace(/\{\{[^{}]*\}\}/gu, "") : source, env);
   const anchors = new Set<string>();
   const slugger = new GithubSlugger();
 
@@ -196,6 +195,15 @@ function getMarkdownDocument(file: string): MarkdownDocument {
   }
 
   const links = new Set<string>();
+  if (isPrompt) {
+    for (const token of tokens) {
+      for (const child of token.children ?? []) {
+        if (child.type === "code_inline" && /^\/?(?:[^\s/?#]+\/)*[^\s/?#]+\.md(?:#[^\s]+)?$/u.test(child.content)) {
+          links.add(child.content.startsWith("/") ? child.content : `/${child.content}`);
+        }
+      }
+    }
+  }
   new HTMLRewriter()
     .on("a[href], img[src]", {
       element(element) {

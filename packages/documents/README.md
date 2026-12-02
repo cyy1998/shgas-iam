@@ -69,34 +69,3 @@ v2 发布行包含根标量列、独立的 `path` 和可选 `custom_attributes` 
 3. 用户长尾嵌套条件用 `public_employments @? ($param::jsonpath)` 走 `jsonb_path_ops` GIN 候选加速，单叶 `in` 最多 50 值，始终保留精确复核。跨树责任的路径不用任职组织的倒排数组。应用准入按 Subject Identifier 点查和严格校验权威列。全列 PostgreSQL 核验独立检测衍生数组漂移。
 
 [搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)
-
-### #518 查询计划与容量基准
-
-使用 `pnpm test:integration -- --file packages/documents/test-integration/user/query/user-document-v2-plan.integration.test.ts` 复跑。测试在隔离库的 `LOGGED` 表上分别写入 12,000 条活文档和 36,000 条墓碑。活文档包含五级组织路径及组织和岗位自定义属性。日志包含普通 GIN 和 `WHERE search_visible` 局部 GIN 下的批量初次写入耗时、`pg_current_wal_lsn()` 差值、索引字节和查询 shared buffers。
-
-PostgreSQL 18.4 单次独立运行记录如下。写入时间覆盖 SQL 批次，WAL 计数取集群 LSN，后台活动与检查点会影响测量。
-
-| 物理写入                  | 普通 GIN     | 局部 GIN     |
-| ------------------------- | ------------ | ------------ |
-| User Document             | 565 ms       | 460 ms       |
-| User Document WAL         | 79,691,776 B | 54,525,952 B |
-| Organization Document     | 286 ms       | 265 ms       |
-| Organization Document WAL | 28,559,440 B | 22,439,256 B |
-
-| GIN 索引列                         | 普通字节  | 局部字节  | 普通 generic buffers | 局部 generic buffers |
-| ---------------------------------- | --------- | --------- | -------------------- | -------------------- |
-| `user_document.org_path_codes`     | 3,325,952 | 2,269,184 | 92                   | 15                   |
-| `user_document.role_keys`          | 1,908,736 | 843,776   | 21                   | 21                   |
-| `user_document.public_employments` | 8,847,360 | 8,650,752 | 240                  | 163                  |
-| `organization_document.path_codes` | 3,325,952 | 2,269,184 | 26                   | 15                   |
-
-在这一墓碑比例下，局部 GIN 对角色索引空间、路径查询和写入 WAL 有明显收益。任职 JSONB GIN 主要由活文档负载决定，体积差距较小。执行计划测试保留这组对比，当前迁移继续使用首批索引。
-
-同一测试在 PostgreSQL 18.4 用正式 Worker 批量入口更新迁移占位行。每种文档发布 400 条活文档和 1,200 条墓碑，另有 4 条公共祖先组织文档，批次上限 100。计时覆盖源快照读取、拆列、字节分批、`ON CONFLICT` 发布和同事务回执。用户侧还执行后处理的 PostgreSQL 工作，Redis Facts 与 Subject Access 外部调用使用测试替身。
-
-| Worker 批量发布       | 普通 GIN                 | 局部 GIN                 |
-| --------------------- | ------------------------ | ------------------------ |
-| User Document         | 500 ms / 6,782,976 B WAL | 474 ms / 7,512,064 B WAL |
-| Organization Document | 722 ms / 3,858,432 B WAL | 629 ms / 2,736,128 B WAL |
-
-用例同时输出实际发布后的索引大小。上述采样用于比较沙箱内的读写路径，生产维护窗口的估算还要计入真实队列、Redis 后处理和现场负载。

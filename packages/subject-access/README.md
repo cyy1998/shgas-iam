@@ -28,5 +28,5 @@
 - 判定时必须纳入 Redis 中保留的更新版本状态（尤其是删除墓碑）：不得在屏障缺失时直接创建 `enabled`，删除屏障始终保持 `disabled`，重新启用也不恢复旧代际会话。
 
 PostgreSQL 提供 transition intent，User Document 提供发布依据。Worker 与 Ops 会先按 PostgreSQL 服务端时间回收过期的待处理 intent（跳过活跃行锁），回收失败则立即停止，随后再处理 Redis 状态切换与账号修复。修复任务的领取、lease 和确认与新的状态切换原子协调，旧 worker 不得删除或延迟新任务。
-积压时长统计始终保留最早可恢复任务的发现时间。专用 repair（`--subject-access-only`）同样需要数据库写权限，且文档侧的 stale 参数不会改变 intent 的过期阈值。
+积压时长统计始终保留最早可恢复任务的发现时间。
 [数据维护](../../docs/releases/data-maintenance.md#subject-access-恢复) · [许可测试](test-integration/subject-access/subject-access-operation-kernel.integration.test.ts)

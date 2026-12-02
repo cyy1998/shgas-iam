@@ -8,7 +8,7 @@
 
 - **`@iam/contracts`**：跨端或跨应用稳定枚举、schema、类型与紧贴契约的 helper（`@iam/contracts/http` 导出数字字面量 HTTP 状态码）。
 - **`@iam/domain`**：同时包含纯业务规则（不依赖 DB/OpenAPI/网络/runtime，亦不反向依赖 DTO）与后端复用的 DB 派生 DTO/mapper/audit helper，**不能把整个包视为浏览器安全或纯模块**。
-- **专用业务能力包**：`client-snapshot`、`login-credential`、`login-restriction`、`subject-access`、`session-kernel`、`custom-sso`、`oidc`、`client-subject-projection`、`delegation`、`assignment-resolution`、`documents`、`filter-engine`、`sms`；有浏览器消费者时仅通过显式 `/wire` 子路径暴露（如 `@iam/custom-sso/wire`、`@iam/delegation/wire`）或独立薄包（如 `@iam/login-credential`），隔离场景通过窄子路径解耦（如 `auth-api` 仅消费 `@iam/oidc/wechat-qr`）。
+- **专用业务能力包**：将跨应用共用的领域能力放入其所属模块，入口见[模块实现契约](../index.md#模块实现契约)。有浏览器消费者时仅通过显式 `/wire` 子路径暴露（如 `@iam/custom-sso/wire`、`@iam/delegation/wire`）或独立薄包（如 `@iam/login-credential`），隔离场景通过窄子路径解耦（如 `auth-api` 仅消费 `@iam/oidc/wechat-qr`）。
 - **基础设施包**：`db`（schema/relations/migrations/query helpers）、`api-core`（Hono/OpenAPI/tRPC 装配与认证中间件）、`jobs`（BullMQ 资源与队列接线）、`runtime`（日志/观测/Redis/进程/维护/通用错误）、`unit-of-work`（事务与 `afterCommit`）、`test-support`（仅开发与测试依赖）。
 
 ## 公开接口与运行环境
@@ -30,4 +30,4 @@
 
 - Repository 经 factory 接收 root 或 transaction `DbClient`，事务由调用方 UnitOfWork 统一拥有；数据库约束守存储完整性，应用 schema 守输入输出。
 - 修改 PostgreSQL schema、索引、约束或 Drizzle 派生 schema 前必须阅读 [`db-schema` skill](../../.agents/skills/db-schema/SKILL.md)；涉及 Relations v2 或 RQB v2 时叠加阅读 [`drizzle-v1` skill](../../.agents/skills/drizzle-v1/SKILL.md)。
-- **文件约定**：表定义放 `packages/db/src/schema/<domain>/`（列 helper 在 `schema/_shared/`），关系放 `relations/<domain>/`，迁移放 `src/migrations/`，同步维护领域与顶层导出；使用 `snakeCase.table`/`schema`、TS camelCase、DB snake_case；表派生 Zod 用 `drizzle-orm/zod`，关联表显式声明主键、索引与唯一约束。
+- 关系定义沿用 `packages/db/src/relations/<domain>/`，同步维护领域与顶层导出。迁移目录以 [Drizzle 配置](../../packages/db/drizzle.config.ts)为准。
