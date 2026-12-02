@@ -1,5 +1,4 @@
 import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
-import type { WechatBindingCodeScope } from "@auth-api/services/authentication/wechat-binding.type";
 import { InvalidMobileError, UserNotFoundError } from "@iam/domain/user";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "./mobile.error";
 import type { MobileServiceDeps } from "./mobile.port";
@@ -19,19 +18,6 @@ return 1
 function mobileCodeKey(usage: string, phone: string) {
   return `mobile-code:${usage}:${phone}`;
 }
-
-function wechatBindingCodeKey(scope: WechatBindingCodeScope) {
-  return `wechat-binding-code:${scope.requestId}:${scope.userId}:${scope.phoneNumber}`;
-}
-
-const saveWechatBindingCodeScript = `
-local time = redis.call("TIME")
-local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local ttl = math.min(tonumber(ARGV[2]) - now, tonumber(ARGV[3]))
-if ttl <= 0 then return 0 end
-redis.call("SET", KEYS[1], ARGV[1], "PX", ttl)
-return 1
-`;
 
 export function createMobileService(deps: MobileServiceDeps) {
   async function sendCode(inputPhoneNumber: string, usage: string) {
@@ -77,31 +63,6 @@ export function createMobileService(deps: MobileServiceDeps) {
     }
   }
 
-  async function sendWechatBindingCode(scope: WechatBindingCodeScope): Promise<boolean> {
-    const code = await deliverVerificationCode(scope.phoneNumber);
-    try {
-      const saved = await deps.redis.eval(
-        saveWechatBindingCodeScript,
-        1,
-        wechatBindingCodeKey(scope),
-        String(code),
-        String(scope.expiresAt),
-        String(deps.config.verificationCodeTtlSeconds * 1000),
-      );
-      return saved === 1;
-    } catch {
-      throw new SmsUnavailableError();
-    }
-  }
-
-  async function consumeWechatBindingCode(scope: WechatBindingCodeScope, code: string): Promise<boolean> {
-    try {
-      return (await deps.redis.eval(consumeVerificationCodeScript, 1, wechatBindingCodeKey(scope), code)) === 1;
-    } catch {
-      throw new SmsUnavailableError();
-    }
-  }
-
   async function sendMessage(phoneNumber: string, message: string) {
     await deps.smsSender.sendMessage(phoneNumber, message);
     return true;
@@ -135,8 +96,6 @@ export function createMobileService(deps: MobileServiceDeps) {
     getPurveyorWelcomeMessage,
     checkVerificationCode,
     consumeVerificationCode,
-    sendWechatBindingCode,
-    consumeWechatBindingCode,
   };
 }
 

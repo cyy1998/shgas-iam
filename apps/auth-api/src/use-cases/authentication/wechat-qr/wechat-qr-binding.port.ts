@@ -1,9 +1,9 @@
 import type { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
-import type { WechatBindingCodeScope } from "@auth-api/services/authentication/wechat-binding.type";
 import type { AuthorizedWechatQrBinding, WechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
 import type { WechatExternalIdentity } from "@auth-api/services/authentication/wechat-qr-identity.type";
 import type { HumanRiskServicePort } from "@auth-api/services/human-verification/human-verification.port";
 import type { HumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
+import type { SmsChallengeConsumeResult, SmsChallengeScope } from "@auth-api/services/sms-challenge/sms-challenge.type";
 import type { ApiUserDocumentChange } from "@auth-api/services/user/user.port";
 import type { AuditLogInput } from "@iam/contracts/audit";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
@@ -17,6 +17,7 @@ export type WechatBindingAccount = {
 };
 
 type CredentialAccount = WechatBindingAccount & { password: string | null };
+type WechatBindingSmsScope = Extract<SmsChallengeScope, { purpose: "wechat_bind" }>;
 
 export type VerifiedWechatBindingAccount = WechatBindingAccount &
   ({ method: "password"; password: string } | { method: "mobile"; mobile: string });
@@ -43,8 +44,8 @@ export interface WechatQrBindingPorts {
     getUserByMobile: (mobile: string) => Promise<WechatBindingAccount | null>;
   };
   sms: {
-    sendWechatBindingCode: (scope: WechatBindingCodeScope) => Promise<boolean>;
-    consumeWechatBindingCode: (scope: WechatBindingCodeScope, code: string) => Promise<boolean>;
+    issue: (scope: WechatBindingSmsScope, expiresAt: number) => Promise<{ retryAfterSeconds: number }>;
+    consume: (scope: WechatBindingSmsScope, code: string) => Promise<SmsChallengeConsumeResult>;
   };
   verifyUserPassword: (user: { password: string | null }, password: string) => Promise<boolean>;
   uow: UnitOfWorkPort<WechatQrBindingTxPorts>;
