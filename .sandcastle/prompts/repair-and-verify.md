@@ -2,7 +2,7 @@
 
 ## 集中修复、推前轻量验证与 PR 正文起草
 
-- 按 `AGENTS.md` 路由阅读命中的工程文档、`docs/agents/workflow.md` 与 `GLOSSARY.md`。
+- 按 `AGENTS.md` 路由阅读命中的工程文档与 `GLOSSARY.md`。
 - 先核对 `git rev-parse HEAD` 精确等于 `{{CANDIDATE_SHA}}` 且工作树干净；通过 `git log {{BASE_SHA}}..HEAD --oneline` 查阅已集成提交历史。Work Item、全部已集成 tickets（如有）与双轴评审报告已由宿主注入下方。
 - 集中处理下方双轴评审报告中的发现，保留全部已集成变更与候选提交历史：所有 Spec 问题与 Standards 硬违例必须修复；对 Standards smell baseline 的 judgement calls 结合代码库规范与改动范围做克制判断，确有收益时做聚焦重构，否则说明取舍理由，并在交接中逐项说明每个 finding 的处置结果。
 - 在当前 Integration Branch 以 Conventional Commits 格式的中文提交信息提交聚焦修复并引用相关 issue 编号。

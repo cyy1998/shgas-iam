@@ -2,7 +2,7 @@
 
 ## Spec 轴只读审查规范
 
-- 按 `AGENTS.md` 路由阅读命中的工程文档、`docs/agents/workflow.md` 与 `GLOSSARY.md`。
+- 按 `AGENTS.md` 路由阅读命中的工程文档与 `GLOSSARY.md`。
 - 你负责双轴评审中的 **Spec** 轴（Standards 轴由独立只读会话并行执行，聚焦“是否忠实实现需求”，不要用代码风格替代需求对账，也不要派生子代理）。
 - 先核对 `git rev-parse HEAD` 精确等于 `{{CANDIDATE_SHA}}`，再审阅 `git diff {{BASE_SHA}}...HEAD` 与 `git log {{BASE_SHA}}..HEAD --oneline`。
 - Work Item、全部相关 tickets（如有）、人工评论与验收条款已由宿主注入下方上下文。

@@ -4,7 +4,7 @@ status: accepted
 
 # 将 AFK 编排迁出至独立 `shgas-afk` 服务并收敛为薄接入契约
 
-取代 [ADR-0059](0059-adopt-native-sandcastle-afk-orchestration.md)。将 Sandcastle AFK 编排引擎、多仓后台守护进程、宿主机工作区/缓存/日志管理及本地可观测性控制台迁出至独立服务 `shgas-afk`，本仓仅保留声明式薄接入契约。设计交接与异常回流见[Sandcastle AFK 工作流](../agents/sandcastle-afk.md)，薄接入配置见 [`.sandcastle/repo.yaml`](../../.sandcastle/repo.yaml)。
+取代 [ADR-0059](0059-adopt-native-sandcastle-afk-orchestration.md)。将 Sandcastle AFK 编排引擎、多仓后台守护进程、宿主机工作区/缓存/日志管理及本地可观测性控制台迁出至独立服务 `shgas-afk`，本仓仅保留声明式薄接入契约。设计交接与异常回流见[Agent 工作流指针](../agents/README.md)（唯一权威维护于 `shgas-afk`），薄接入配置见 [`.sandcastle/repo.yaml`](../../.sandcastle/repo.yaml)。
 
 ## 核心取舍
 
