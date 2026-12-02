@@ -1,4 +1,5 @@
 import { createAccountRecoveryService } from "@auth-api/services/account-recovery/account-recovery.service";
+import { createRecoveryRateLimit } from "@auth-api/services/account-recovery/recovery-rate-limit.service";
 import { createLoginCredentialParser } from "@auth-api/services/authentication/login-credential.parser";
 import { createCapService } from "@auth-api/services/human-verification/cap.service";
 import { createHumanRiskService } from "@auth-api/services/human-verification/human-risk.service";
@@ -214,6 +215,11 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
 
   const services = {
     accountRecovery: accountRecoveryService,
+    recoveryRateLimit: createRecoveryRateLimit(runtime.redis),
+    recoverySessionRevocation: {
+      revokeForPasswordReset: (subjectIdentifier: string) =>
+        sessionRevocation.revokeUserSessions({ subjectId: subjectIdentifier }, "password_reset"),
+    },
     cap: capService,
     imageCaptcha,
     client: clientService,

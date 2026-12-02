@@ -117,26 +117,6 @@ export function buildSmsCodeSendAudit(input: { phoneNumber: string; usage: strin
   };
 }
 
-export function buildSmsCodeVerifyAudit(input: {
-  phoneNumber: string;
-  usage: string;
-  username?: string;
-  verified: boolean;
-}): AuditLogInput {
-  return {
-    action: "auth.sms_code.verify",
-    outcome: input.verified ? "success" : "failure",
-    actorType: "anonymous",
-    targetType: "mobile",
-    targetCode: maskMobileForAudit(input.phoneNumber),
-    details: {
-      phoneNumber: maskMobileForAudit(input.phoneNumber),
-      usage: input.usage,
-      username: input.username,
-    },
-  };
-}
-
 function buildUserLoginSuccessAudit(
   action: string,
   user: UserAuditTarget,

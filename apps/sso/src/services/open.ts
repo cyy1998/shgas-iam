@@ -1,3 +1,4 @@
+import type { PasswordResetResult } from "@iam/contracts";
 import { request } from "@sso/lib/request";
 import type { ClientStatusResult, MaskedMobile, SmsUsage } from "@sso/types/api";
 import { toQueryString } from "@sso/utils/url";
@@ -15,15 +16,14 @@ export function sendMessage(
   });
 }
 
-export function codeVerify(body: { phoneNumber?: string; username?: string; usage: SmsUsage; code: string }) {
-  return request<{ result: boolean }>("/auth/sms/verify", {
-    method: "POST",
-    body: JSON.stringify(body),
+export function passwordReset(
+  body: { username: string; phoneNumber?: string; code: string; newPassword: string; capToken?: string },
+  imageCaptchaProof?: string,
+) {
+  return submitSmsCode<PasswordResetResult>("/auth/recovery/password-reset", body, "在本页重新获取验证码", {
+    imageCaptchaProof,
+    skipAuthRedirect: true,
   });
-}
-
-export function passwordReset(body: { username: string; phoneNumber?: string; code: string; newPassword: string }) {
-  return submitSmsCode("/auth/recovery/password-reset", body, "返回上一步重新获取验证码");
 }
 
 export function clientStatus(

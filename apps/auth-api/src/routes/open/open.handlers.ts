@@ -3,7 +3,7 @@ import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
 import { exposeImageCaptchaTicket } from "@auth-api/middlewares/image-captcha-response";
 import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext, withApiRequestContext } from "@auth-api/services/audit/audit.context";
-import { buildSmsCodeSendAudit, buildSmsCodeVerifyAudit } from "@auth-api/services/audit/events/auth.audit";
+import { buildSmsCodeSendAudit } from "@auth-api/services/audit/events/auth.audit";
 import type { CapService } from "@auth-api/services/human-verification/cap.service";
 import { InvalidHumanVerificationSiteError } from "@auth-api/services/human-verification/human-verification.error";
 import type { HumanRiskServicePort } from "@auth-api/services/human-verification/human-verification.port";
@@ -12,7 +12,6 @@ import type { MobileService } from "@auth-api/services/mobile/mobile.service";
 import type { UserService } from "@auth-api/services/user/user.service";
 import type { RequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { ResetPasswordUseCase } from "@auth-api/use-cases/account-recovery/reset-password/reset-password.use-case";
-import type { VerifyPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/verify-password-reset-code/verify-password-reset-code.use-case";
 import * as resp from "@iam/api-core/http";
 import { IMAGE_CAPTCHA_PROOF_HEADER, type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts";
 import { OK } from "@iam/contracts/http";
@@ -24,13 +23,14 @@ export interface CreateOpenHandlersDeps {
   accountRecovery: {
     requestPasswordResetCode: RequestPasswordResetCodeUseCase;
     resetPassword: ResetPasswordUseCase;
-    verifyPasswordResetCode: VerifyPasswordResetCodeUseCase;
   };
   auditLogWriter: AuditLogWriterPort;
+  recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
+  recoverySourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
   humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
   humanRiskService: Pick<HumanRiskServicePort, "recordOpenUserInfoLookup">;
-  mobileService: Pick<MobileService, "sendCode" | "checkVerificationCode">;
+  mobileService: Pick<MobileService, "sendCode">;
   userService: Pick<UserService, "getUserMobileByUsername">;
 }
 
@@ -68,16 +68,20 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
     const requestContext = getApiAuditRequestContext(c);
-    const context = createHumanVerificationContext(requestContext, phoneNumber ?? username);
+    const isRecovery = usage === VerificationCodeUsage.ResetPassword;
+    const source = isRecovery ? deps.recoverySourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) : undefined;
+    if (isRecovery) requestContext.ip = source ?? null;
+    const context = createHumanVerificationContext(requestContext, isRecovery ? username : (phoneNumber ?? username));
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;
-    context.sms = { usage, username, phoneNumber };
+    context.sms = { usage, username, phoneNumber: isRecovery ? undefined : phoneNumber };
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    if (usage === VerificationCodeUsage.ResetPassword) {
+    if (isRecovery) {
+      await deps.recoveryRateLimit.enforceSendSource(source);
       const data = await deps.accountRecovery.requestPasswordResetCode.execute(
-        { username, phoneNumber },
+        { username },
         {
           requestContext,
         },
@@ -99,39 +103,17 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     return c.json(resp.ok(data), OK);
   };
 
-  const codeVerify: OpenRouteHandler<"codeVerify"> = async (c) => {
-    const { phoneNumber, username, usage, code } = c.req.valid("json");
-    const requestContext = getApiAuditRequestContext(c);
-    if (usage === VerificationCodeUsage.ResetPassword) {
-      const data = await deps.accountRecovery.verifyPasswordResetCode.execute(
-        {
-          code,
-          phoneNumber,
-          username,
-        },
-        { requestContext },
-      );
-      return c.json(resp.ok({ result: data }), OK);
-    }
-    const targetPhoneNumber = requirePhoneNumber(phoneNumber);
-    const data = await deps.mobileService.checkVerificationCode(usage, targetPhoneNumber, code);
-    await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
-        requestContext,
-        buildSmsCodeVerifyAudit({
-          phoneNumber: targetPhoneNumber,
-          usage,
-          username,
-          verified: data,
-        }),
-      ),
-    );
-    return c.json(resp.ok({ result: data }), OK);
-  };
-
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
-    const { username, phoneNumber, code, newPassword } = c.req.valid("json");
+    const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
+    c.header("Cache-Control", "no-store");
     const requestContext = getApiAuditRequestContext(c);
+    requestContext.ip = deps.recoverySourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
+    const context = createHumanVerificationContext(requestContext, username);
+    const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    if (proof) context.imageCaptchaProof = proof;
+    await deps.humanVerification
+      .ensureActionAllowed(HumanVerificationAction.PasswordReset, capToken, context)
+      .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     const data = await deps.accountRecovery.resetPassword.execute(
       {
         code,
@@ -169,7 +151,6 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     capRedeem,
     clientStatus,
     codeSend,
-    codeVerify,
     passwordReset,
     maskedMobile,
   };

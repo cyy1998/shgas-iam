@@ -76,7 +76,7 @@ describe("createMobileService", () => {
       status: "rejected",
       reason: { code: ApiErrorCode.SmsCooldown, retryAfterSeconds: 50 },
     });
-    const codeExists = await service.checkVerificationCode("login", "13800000000", "1234");
+    const codeExists = await service.consumeVerificationCode("login", "13800000000", "1234");
     expect(codeExists).toBe(false);
     expect(smsSender.sendVerificationCode).toHaveBeenCalledTimes(1);
   });

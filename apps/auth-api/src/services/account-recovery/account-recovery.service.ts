@@ -1,25 +1,23 @@
-import { BadRequestError } from "@iam/runtime/errors";
 import type { AccountRecoveryServiceDeps } from "./account-recovery.port";
+import type { BoundRecoveryAccount } from "./account-recovery.type";
 
 export function createAccountRecoveryService(deps: AccountRecoveryServiceDeps) {
-  async function resolveBoundMobile(username?: string, phoneNumber?: string): Promise<string> {
-    if (!username) {
-      throw new BadRequestError("用户名不能为空");
-    }
+  async function resolveBoundAccount(username: string, phoneNumber?: string): Promise<BoundRecoveryAccount | null> {
     const user = await deps.userLookup.getActiveUserByUsername(username);
-    if (user === null) {
-      throw new BadRequestError("用户不存在");
+    if (!user?.mobile) return null;
+    if (phoneNumber !== undefined && phoneNumber !== user.mobile && phoneNumber !== maskBoundMobile(user.mobile)) {
+      return null;
     }
-    if (!user.mobile) {
-      throw new BadRequestError("该用户暂未绑定手机号");
-    }
-    if (phoneNumber && phoneNumber !== user.mobile && phoneNumber !== maskBoundMobile(user.mobile)) {
-      throw new BadRequestError("用户名与手机号不匹配");
-    }
-    return user.mobile;
+    return {
+      id: user.id,
+      username: user.username,
+      name: user.name,
+      subjectIdentifier: user.subjectIdentifier,
+      mobile: user.mobile,
+    };
   }
 
-  return { resolveBoundMobile };
+  return { resolveBoundAccount };
 }
 
 export type AccountRecoveryService = ReturnType<typeof createAccountRecoveryService>;

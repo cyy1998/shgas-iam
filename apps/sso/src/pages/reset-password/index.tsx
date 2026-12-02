@@ -3,24 +3,24 @@ import {
   CheckCircleOutlined,
   KeyOutlined,
   LockOutlined,
-  MobileOutlined,
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
+import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts";
 import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { ServiceError } from "@sso/lib/request";
-import { codeVerify, getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
+import { getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
 import { confirmPasswordRule, passwordRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
-import { Button, Form, Input, Modal, message, Spin } from "antd";
+import { Button, Form, Input, Modal, Spin } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import "./index.less";
 
-function StepBar({ current }: { current: 0 | 1 | 2 }) {
+function StepBar({ current }: { current: 0 | 1 }) {
   const steps = [
     {
       title: "确认账号",
@@ -28,13 +28,8 @@ function StepBar({ current }: { current: 0 | 1 | 2 }) {
       icon: <UserOutlined />,
     },
     {
-      title: "安全验证",
-      desc: "校验绑定手机",
-      icon: <MobileOutlined />,
-    },
-    {
       title: "设置密码",
-      desc: "更新登录凭证",
+      desc: "验证手机并更新密码",
       icon: <KeyOutlined />,
     },
   ];
@@ -59,102 +54,69 @@ function StepBar({ current }: { current: 0 | 1 | 2 }) {
 }
 
 type Step1 = { username: string };
-type Step2 = { code: string };
-type Step3 = { newPassword: string; newPasswordCopy: string };
+type Step2 = { code: string; newPassword: string; newPasswordCopy: string };
 
 export default function ResetPasswordPage() {
   const { verify: withHumanVerification, captcha, cancel: cancelVerification } = useHumanVerification();
   const navigate = useNavigate();
-  const [current, setCurrent] = useState(0);
+  const [account, setAccount] = useState<{ username: string; mobile: string }>();
+  const [lookupMissing, setLookupMissing] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
-  const [maskedMobile, setMaskedMobile] = useState<string | null>(null);
+  const [result, setResult] = useState<PasswordResetResult>();
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
   const [form1] = Form.useForm<Step1>();
   const [form2] = Form.useForm<Step2>();
-  const [form3] = Form.useForm<Step3>();
 
   useEffect(() => {
     const username = getQuery("username");
     if (username) form1.setFieldValue("username", username);
   }, [form1]);
 
-  const handleNext = async () => {
+  const confirmAccount = async ({ username }: Step1) => {
     if (loading) return;
     setLoading(true);
+    setLookupMissing(false);
     try {
-      if (current === 0) {
-        const v = await form1.validateFields();
-        const body = { username: v.username };
-        const data = await withHumanVerification("openUserInfoLookup", (capToken, imageCaptchaProof) =>
-          getMaskedMobile({ ...body, capToken }, imageCaptchaProof),
-        );
-        setMaskedMobile(data.mobile);
-        setCurrent(1);
-        return;
-      }
-      if (maskedMobile === null) {
-        message.warning("无法获取绑定手机号");
-        return;
-      }
-      if (current === 1) {
-        const v = await form2.validateFields();
-        const verification = await codeVerify({
-          username: form1.getFieldValue("username"),
-          phoneNumber: maskedMobile,
-          usage: "resetPassword",
-          code: v.code,
-        });
-        if (!verification.result) {
-          message.error("验证码无效，请检查输入或重新获取验证码。");
-          return;
-        }
-        setCurrent(2);
-        return;
-      }
-      if (current === 2) {
-        const v = await form3.validateFields();
-        await passwordReset({
-          username: form1.getFieldValue("username"),
-          phoneNumber: maskedMobile,
-          code: form2.getFieldValue("code"),
-          newPassword: v.newPassword,
-        });
-        setDone(true);
-      }
-    } catch (e) {
-      if (!(e instanceof ServiceError)) throw e;
+      const { mobile } = await withHumanVerification("openUserInfoLookup", (capToken, imageCaptchaProof) =>
+        getMaskedMobile({ username, capToken }, imageCaptchaProof),
+      );
+      if (mobile) setAccount({ username, mobile });
+      else setLookupMissing(true);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
     } finally {
       setLoading(false);
     }
   };
 
-  const handlePrev = () => {
-    cancelVerification();
-    if (current === 1) setCurrent(0);
-    else if (current === 2) setCurrent(1);
+  const submitPassword = async ({ code, newPassword }: Step2) => {
+    if (!account || loading || result) return;
+    const body = { username: account.username, phoneNumber: account.mobile, code, newPassword };
+    setLoading(true);
+    try {
+      const next = await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
+        passwordReset({ ...body, capToken }, imageCaptchaProof),
+      );
+      setResult(next);
+      form2.resetFields();
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+    } finally {
+      setLoading(false);
+    }
   };
 
   const sendCode = async () => {
-    if (maskedMobile === null) {
-      message.warning("无法获取绑定手机号");
-      return;
-    }
-    if (isCounting || loading) return;
+    if (!account || isCounting || loading || result) return;
     setLoading(true);
     try {
-      const body = {
-        username: form1.getFieldValue("username"),
-        phoneNumber: maskedMobile,
-        usage: "resetPassword",
-      } as const;
       await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ ...body, capToken }, imageCaptchaProof),
+        sendMessage({ username: account.username, usage: "resetPassword", capToken }, imageCaptchaProof),
       );
       startCountdown();
-    } catch (e) {
-      restoreCountdown(e);
-      if (!(e instanceof ServiceError)) throw e;
+    } catch (error) {
+      restoreCountdown(error);
+      if (!(error instanceof ServiceError)) throw error;
     } finally {
       setLoading(false);
     }
@@ -204,29 +166,28 @@ export default function ResetPasswordPage() {
               </div>
             </div>
 
-            <StepBar current={current as 0 | 1 | 2} />
+            <StepBar current={account ? 1 : 0} />
 
             <div className="reset-form">
-              {current === 0 && (
-                <Form form={form1} layout="vertical" onValuesChange={cancelVerification}>
-                  <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>
-                    <Input size="large" placeholder="请输入用户名" prefix={<UserOutlined />} allowClear />
+              {account ? (
+                <Form
+                  key="reset"
+                  form={form2}
+                  layout="vertical"
+                  clearOnDestroy
+                  onFinish={submitPassword}
+                  onValuesChange={cancelVerification}
+                >
+                  <Form.Item label="绑定手机号">
+                    <Input size="large" value={account.mobile} readOnly />
                   </Form.Item>
-                  {captcha}
-                </Form>
-              )}
-
-              {current === 1 && (
-                <Form form={form2} layout="vertical">
-                  <Form.Item label="验证方式">
-                    {maskedMobile === null ? (
-                      "无法获取绑定手机号"
-                    ) : (
-                      <Input size="large" value={`手机号：${maskedMobile}`} readOnly />
-                    )}
-                  </Form.Item>
-                  <Form.Item label="验证码" name="code" rules={[{ required: true, message: "请输入验证码" }]}>
+                  <Form.Item
+                    label="验证码"
+                    name="code"
+                    rules={[{ required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位数字验证码" }]}
+                  >
                     <VerificationCodeInput
+                      format="sms-otp"
                       placeholder="请输入验证码"
                       prefix={<LockOutlined />}
                       buttonDisabled={isCounting || loading}
@@ -234,42 +195,59 @@ export default function ResetPasswordPage() {
                       onSendCode={sendCode}
                     />
                   </Form.Item>
-                  {captcha}
-                </Form>
-              )}
-
-              {current === 2 && (
-                <Form form={form3} layout="vertical">
                   <Form.Item label="新密码" name="newPassword" rules={[passwordRule]}>
-                    <Input.Password size="large" placeholder="请输入新密码" prefix={<LockOutlined />} />
+                    <Input.Password
+                      autoComplete="new-password"
+                      size="large"
+                      placeholder="请输入新密码"
+                      prefix={<LockOutlined />}
+                    />
                   </Form.Item>
                   <Form.Item
                     label="确认新密码"
                     name="newPasswordCopy"
                     dependencies={["newPassword"]}
-                    rules={[confirmPasswordRule(() => form3.getFieldValue("newPassword"))]}
+                    rules={[confirmPasswordRule(() => form2.getFieldValue("newPassword"))]}
                   >
-                    <Input.Password size="large" placeholder="请再次输入新密码" prefix={<LockOutlined />} />
+                    <Input.Password
+                      autoComplete="new-password"
+                      size="large"
+                      placeholder="请再次输入新密码"
+                      prefix={<LockOutlined />}
+                    />
                   </Form.Item>
+                  {captcha}
+                  <div className="form-actions">
+                    <Button size="large" disabled={loading} onClick={() => setAccount(undefined)}>
+                      上一步
+                    </Button>
+                    <Button type="primary" size="large" htmlType="submit" disabled={loading}>
+                      确定
+                    </Button>
+                  </div>
                 </Form>
-              )}
-            </div>
-
-            <div className="form-actions">
-              {current > 0 && (
-                <Button size="large" onClick={handlePrev}>
-                  上一步
-                </Button>
-              )}
-              {current < 2 && (
-                <Button type="primary" size="large" onClick={handleNext} disabled={loading}>
-                  下一步
-                </Button>
-              )}
-              {current === 2 && (
-                <Button type="primary" size="large" onClick={handleNext} disabled={loading}>
-                  确定
-                </Button>
+              ) : (
+                <Form
+                  key="lookup"
+                  form={form1}
+                  layout="vertical"
+                  onFinish={confirmAccount}
+                  onValuesChange={() => {
+                    cancelVerification();
+                    setLookupMissing(false);
+                  }}
+                >
+                  <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>
+                    <Input size="large" placeholder="请输入用户名" prefix={<UserOutlined />} allowClear />
+                  </Form.Item>
+                  {lookupMissing && <p role="alert">无法获取绑定手机号</p>}
+                  {captcha}
+                  <div className="form-actions">
+                    <Button type="primary" size="large" htmlType="submit" disabled={loading}>
+                      下一步
+                    </Button>
+                  </div>
+                </Form>
               )}
             </div>
           </div>
@@ -278,7 +256,7 @@ export default function ResetPasswordPage() {
 
       <Modal
         className="reset-done-modal"
-        open={done}
+        open={result !== undefined}
         title="密码重置完成"
         closable={false}
         mask={{ closable: false }}
@@ -289,7 +267,14 @@ export default function ResetPasswordPage() {
           </Button>
         }
       >
-        已完成密码重置，请使用新密码重新登录。
+        <p>已完成密码重置，请使用新密码重新登录。</p>
+        {result?.sessionRevocation === "complete" && <p>本次选定的会话均已下线。</p>}
+        {result?.sessionRevocation === "incomplete" && (
+          <p role="alert">部分会话尚未确认下线。请重新登录后核对活跃会话，或联系管理员。</p>
+        )}
+        {result && result.revocationAudit !== "recorded" && (
+          <p role="alert">会话撤销审计尚未确认，请联系管理员核对。</p>
+        )}
       </Modal>
     </div>
   );

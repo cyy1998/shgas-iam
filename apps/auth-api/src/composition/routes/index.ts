@@ -4,6 +4,7 @@ import * as authRoutes from "@auth-api/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@auth-api/routes/open/image-captcha.routes";
 import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
+import { createRecoverySourceResolver } from "@auth-api/routes/open/recovery-source";
 import { createPublicHandlers } from "@auth-api/routes/public/public.handlers";
 import * as accountRoutes from "@auth-api/routes/public/public.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
@@ -100,6 +101,8 @@ export function createAuthApiRoutes(options: {
   const callbacks = createRootSsoHandlers({ authentication, config });
   const open = createOpenHandlers({
     accountRecovery: useCases.accountRecovery,
+    recoveryRateLimit: services.recoveryRateLimit,
+    recoverySourceIp: createRecoverySourceResolver(runtime.config.env.trustedProxyCidrs),
     auditLogWriter,
     clientService: services.client,
     humanVerification: services.cap,

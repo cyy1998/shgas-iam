@@ -33,16 +33,30 @@ async function enterNewPassword() {
   await enterUsername();
   fireEvent.click(await screen.findByRole("button", { name: "获取验证码" }));
   await screen.findByRole("button", { name: /秒后重试/ });
-  fill(screen.getByPlaceholderText("请输入验证码"), "123456");
-  next();
+  fill(screen.getByPlaceholderText("请输入验证码"), "012345");
   fill(await screen.findByPlaceholderText("请输入新密码"), "Abc12345");
   fill(screen.getByPlaceholderText("请再次输入新密码"), "Abc12345");
   return screen.getByRole("button", { name: /确\s*定/ });
 }
 
-it("completes account lookup, SMS verification and password reset", async () => {
-  fireEvent.click(await enterNewPassword());
+it("submits the six-digit code and new password together on the second step", async () => {
+  const submissions: unknown[] = [];
+  server.use(
+    http.post(resetPath, async ({ request }) => {
+      submissions.push(await request.json());
+      return ok({ passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" });
+    }),
+  );
+  const submit = await enterNewPassword();
+  const code = screen.getByPlaceholderText("请输入验证码");
+  expect(code).toHaveAttribute("maxlength", "6");
+  expect(code).toHaveAttribute("inputmode", "numeric");
+  expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  fireEvent.click(submit);
   await waitFor(() => expect(screen.getByRole("dialog", { name: "密码重置完成" })).toBeVisible());
+  expect(submissions).toEqual([
+    { username: "zhangsan", phoneNumber: "138****0000", code: "012345", newPassword: "Abc12345" },
+  ]);
 });
 
 it("guides recovery after an unknown result and an invalid code, retaining the SMS countdown", async () => {
@@ -58,12 +72,11 @@ it("guides recovery after an unknown result and an invalid code, retaining the S
 
   const submit = await enterNewPassword();
   fireEvent.click(submit);
-  expect(await screen.findByText(/请先确认变更是否已生效.*返回上一步重新获取验证码/)).toBeVisible();
+  expect(await screen.findByText(/请先确认变更是否已生效.*在本页重新获取验证码/)).toBeVisible();
   expect(attempts).toBe(1);
 
   fireEvent.click(submit);
-  expect(await screen.findByText("验证码无效，请检查输入，或返回上一步重新获取验证码。")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+  expect(await screen.findByText("验证码无效，请检查输入，或在本页重新获取验证码。")).toBeVisible();
   expect(await screen.findByRole("button", { name: /秒后重试/ })).toBeDisabled();
   expect(screen.queryByRole("dialog", { name: "密码重置完成" })).not.toBeInTheDocument();
   expect(attempts).toBe(2);
@@ -95,6 +108,65 @@ it("uses inline image verification for both masked-mobile lookup and SMS sending
   expect(proofs).toEqual([null, "test-proof"]);
 });
 
+it("retries password reset once with image verification and shows incomplete session revocation", async () => {
+  const { handlers, capAttempts } = mockImageCaptchaFallback();
+  const submissions: { body: unknown; proof: string | null }[] = [];
+  server.use(
+    ...handlers,
+    http.post(resetPath, async ({ request }) => {
+      const proof = request.headers.get(IMAGE_CAPTCHA_PROOF_HEADER);
+      submissions.push({ body: await request.json(), proof });
+      return proof === "test-proof"
+        ? ok({ passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "failed_after_effect" })
+        : requireImageCaptcha();
+    }),
+  );
+  fireEvent.click(await enterNewPassword());
+  await verifyInlineCaptcha();
+  const done = within(await screen.findByRole("dialog", { name: "密码重置完成" }));
+  expect(done.getByText(/部分会话尚未确认下线.*核对活跃会话/)).toBeVisible();
+  expect(done.getByText(/会话撤销审计尚未确认/)).toBeVisible();
+  expect(capAttempts).toEqual([{ method: "POST", action: "passwordReset" }]);
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0]?.proof).toBeNull();
+  expect(submissions[1]).toEqual({ body: submissions[0]?.body, proof: "test-proof" });
+});
+
+it("keeps the code in the form when password validation prevents submission", async () => {
+  let requests = 0;
+  server.use(
+    http.post(resetPath, () => {
+      requests++;
+      return ok({ passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" });
+    }),
+  );
+  const submit = await enterNewPassword();
+  fill(screen.getByPlaceholderText("请输入新密码"), "lettersOnly");
+  fill(screen.getByPlaceholderText("请再次输入新密码"), "lettersOnly");
+  fireEvent.click(submit);
+  expect(await screen.findByText("密码必须同时包含字母和数字")).toBeVisible();
+  expect(screen.getByPlaceholderText("请输入验证码")).toHaveValue("012345");
+  expect(requests).toBe(0);
+  fill(screen.getByPlaceholderText("请输入新密码"), "Abc12345");
+  fill(screen.getByPlaceholderText("请再次输入新密码"), "Abc12345");
+  fireEvent.click(submit);
+  await screen.findByRole("dialog", { name: "密码重置完成" });
+  expect(requests).toBe(1);
+});
+
+it.each([
+  [ApiErrorCode.SmsHourlyLimit, "短信发送已达到小时上限，请稍后重试", 3600],
+  [ApiErrorCode.SmsDailyLimit, "短信发送已达到日上限，请稍后重试", 86400],
+] as const)("shows the waiting period returned by %s", async (code, message, seconds) => {
+  server.use(http.post(smsPath, () => serviceFailure(429, code, message, { "Retry-After": String(seconds) })));
+  renderSsoApp("/portal/reset-password");
+  await enterUsername();
+  fireEvent.click(await screen.findByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(await screen.findByRole("button", { name: new RegExp(`${seconds} 秒后重试`) })).toBeDisabled();
+  expect(screen.getByPlaceholderText("请输入新密码")).toBeVisible();
+});
+
 async function verifyInlineCaptcha() {
   const captcha = within(await screen.findByRole("group", { name: "图片验证码" }));
   await captcha.findByAltText("图片验证码");
@@ -106,7 +178,7 @@ it("blocks SMS send, verification and reset when the user has no bound phone", a
   const requests: string[] = [];
   server.use(
     http.get(lookupPath, () => ok({ mobile: null })),
-    ...[smsPath, "*/api/iam/auth/sms/verify", resetPath].map((path) =>
+    ...[smsPath, resetPath].map((path) =>
       http.post(path, ({ request }) => {
         requests.push(request.url);
         return ok(null);
@@ -116,9 +188,7 @@ it("blocks SMS send, verification and reset when the user has no bound phone", a
   renderSsoApp("/portal/reset-password");
   await enterUsername();
   expect(await screen.findByText("无法获取绑定手机号", { exact: true })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
-  fill(screen.getByPlaceholderText("请输入验证码"), "123456");
-  next();
+  expect(screen.queryByRole("button", { name: "获取验证码" })).not.toBeInTheDocument();
   expect(screen.queryByPlaceholderText("请输入新密码")).not.toBeInTheDocument();
   expect(requests).toEqual([]);
 });

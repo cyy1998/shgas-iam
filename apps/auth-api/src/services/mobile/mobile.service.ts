@@ -75,11 +75,6 @@ export function createMobileService(deps: MobileServiceDeps) {
 上海燃气有限公司`;
   }
 
-  async function checkVerificationCode(usage: string, phone: string, code: string): Promise<boolean> {
-    const savedCode = await deps.redis.get(mobileCodeKey(usage, phone.trim()));
-    return savedCode === code;
-  }
-
   async function consumeVerificationCode(usage: string, phone: string, code: string): Promise<boolean> {
     const result = await deps.redis.eval(consumeVerificationCodeScript, 1, mobileCodeKey(usage, phone.trim()), code);
     return result === 1;
@@ -90,7 +85,6 @@ export function createMobileService(deps: MobileServiceDeps) {
     sendMessage,
     checkValidPhoneNumber,
     getPurveyorWelcomeMessage,
-    checkVerificationCode,
     consumeVerificationCode,
   };
 }

@@ -48,7 +48,7 @@ export async function createAuthApiComposition(options: CreateAuthApiComposition
 
   try {
     const services = createAuthApiServices({ runtime, repositories, auditLogWriter, unitOfWork, db });
-    const useCases = createApiUseCases({ auditLogWriter, services, unitOfWork });
+    const useCases = createApiUseCases({ auditLogWriter, logger: runtime.logger, services, unitOfWork });
     return {
       env: compositionEnv,
       logger: runtime.logger,

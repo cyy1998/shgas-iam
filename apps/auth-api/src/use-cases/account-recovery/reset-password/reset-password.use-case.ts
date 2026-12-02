@@ -1,56 +1,114 @@
-import { VerificationCodeUsage } from "@auth-api/enums/verificationCode.usage";
+import type { BoundRecoveryAccount } from "@auth-api/services/account-recovery/account-recovery.type";
 import { withApiRequestContext } from "@auth-api/services/audit/audit.context";
 import {
   buildPasswordResetFailureAudit,
+  buildPasswordResetRevocationAudit,
   buildPasswordResetSuccessAudit,
 } from "@auth-api/services/audit/events/self-user.audit";
 import { InvalidVerificationCodeError } from "@auth-api/services/mobile/mobile.error";
-import { UserNotFoundError } from "@iam/domain/user";
+import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts";
+import { BadRequestError } from "@iam/runtime/errors";
+import { SystemLogEvent } from "@iam/runtime/logger";
+import { pickObservabilityContext } from "@iam/runtime/observability";
 import type { ResetPasswordUseCaseDeps } from "./reset-password.port";
 import type { ResetPasswordInput, ResetPasswordOptions } from "./reset-password.type";
 
 export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
-  async function execute(input: ResetPasswordInput, options: ResetPasswordOptions = {}): Promise<boolean> {
-    const phoneNumber = await deps.boundMobileResolver.resolveBoundMobile(input.username, input.phoneNumber);
-    const user = await deps.userLookup.getActiveUserByUsername(input.username);
-    if (user === null) {
-      throw new UserNotFoundError("用户不存在");
-    }
-    if (user.mobile !== phoneNumber) {
-      await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(
-          options.requestContext,
-          buildPasswordResetFailureAudit(user, phoneNumber, "mobile_mismatch"),
-        ),
+  async function verifyRecovery(input: ResetPasswordInput, options: ResetPasswordOptions) {
+    const releaseSlot = await deps.recoveryRateLimit.reserveSubmission(input.username);
+    let failed = false;
+    try {
+      if (!SMS_CODE_REGEX.test(input.code)) throw new InvalidVerificationCodeError();
+      deps.passwordHasher.assertStrongPassword(input.newPassword);
+
+      const user = await deps.boundMobileResolver.resolveBoundAccount(input.username, input.phoneNumber);
+      if (!user) {
+        failed = true;
+        throw new InvalidVerificationCodeError();
+      }
+      const result = await deps.smsChallenge.consume(
+        { purpose: "password_reset", userId: user.id, phone: user.mobile },
+        input.code,
       );
-      throw new UserNotFoundError("用户名与手机号不匹配");
-    }
-    const codeValid = await deps.verificationCodes.consumeVerificationCode(
-      VerificationCodeUsage.ResetPassword,
-      phoneNumber,
-      input.code,
-    );
-    if (!codeValid) {
+      if (result === "verified") return user;
+
+      failed = true;
       await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(
-          options.requestContext,
-          buildPasswordResetFailureAudit(user, phoneNumber, "invalid_verification_code"),
-        ),
+        withApiRequestContext(options.requestContext, buildPasswordResetFailureAudit(user, user.mobile)),
       );
-      throw new InvalidVerificationCodeError("验证码错误");
+      throw new InvalidVerificationCodeError();
+    } finally {
+      if (!failed) await releaseSlot();
+    }
+  }
+
+  async function revokeSessions(
+    user: BoundRecoveryAccount,
+    options: ResetPasswordOptions,
+  ): Promise<PasswordResetResult> {
+    const context = {
+      ...pickObservabilityContext(options.requestContext),
+      sourceApp: "auth-api",
+      targetUserId: user.id,
+    };
+    const batch = await deps.sessionRevocation.revokeForPasswordReset(user.subjectIdentifier).catch(() => null);
+    const details = {
+      revoked: batch ? batch.userSessionsTerminated + batch.clientSessionsTerminated : 0,
+      failed: batch?.results.filter(({ status }) => status === "failed").length ?? 0,
+      unknown: batch?.results.filter(({ status }) => status === "unknown").length ?? 0,
+      unfinished: batch?.unfinished.length ?? 0,
+      batchUnconfirmed: batch === null,
+    };
+    const incomplete = details.batchUnconfirmed || details.unfinished > 0;
+    if (incomplete) {
+      deps.logger.warn(
+        { ...context, ...details, event: SystemLogEvent.PasswordResetRevocationUnconfirmed },
+        "password reset session revocation unconfirmed",
+      );
     }
 
+    let revocationAudit: PasswordResetResult["revocationAudit"] = "recorded";
+    try {
+      await deps.auditLogWriter.recordAuditLog(
+        withApiRequestContext(options.requestContext, buildPasswordResetRevocationAudit(user, details)),
+      );
+    } catch {
+      const effectMayHaveOccurred = details.unknown > 0 || details.batchUnconfirmed;
+      const afterEffect = details.revoked > 0 || effectMayHaveOccurred;
+      revocationAudit = afterEffect ? "failed_after_effect" : "failed";
+      deps.logger.error(
+        {
+          ...context,
+          ...details,
+          changed: details.revoked > 0,
+          effectMayHaveOccurred,
+          event: afterEffect
+            ? SystemLogEvent.PasswordResetRevocationAuditFailedAfterEffect
+            : SystemLogEvent.PasswordResetRevocationAuditFailed,
+        },
+        "password reset session revocation audit failed",
+      );
+    }
+    return { passwordReset: true, sessionRevocation: incomplete ? "incomplete" : "complete", revocationAudit };
+  }
+
+  async function execute(input: ResetPasswordInput, options: ResetPasswordOptions = {}): Promise<PasswordResetResult> {
+    if (!input.username || [...input.username].length > 64) throw new BadRequestError("用户名无效");
+    const user = await verifyRecovery(input, options);
+    const phoneNumber = user.mobile;
     const newPasswordHash = await deps.passwordHasher.hashUserPassword(input.newPassword);
-    return deps.uow.transaction(
+    await deps.uow.transaction(
       async (tx) => {
-        await tx.userWriter.setPassword(user.id, newPasswordHash);
+        if (!(await tx.userWriter.resetPasswordForBoundMobile(user.id, phoneNumber, newPasswordHash))) {
+          throw new InvalidVerificationCodeError();
+        }
         await tx.auditLogWriter.recordAuditLog(
           withApiRequestContext(options.requestContext, buildPasswordResetSuccessAudit(user, phoneNumber)),
         );
-        return true;
       },
       { observability: options.requestContext },
     );
+    return await revokeSessions(user, options);
   }
 
   return { execute };

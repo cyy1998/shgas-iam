@@ -5,7 +5,7 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { PublicClientStatusDtoSchema } from "@iam/contracts";
+import { PasswordResetResultSchema, PublicClientStatusDtoSchema, SMS_CODE_PATTERN } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { MaskedMobileSchema } from "./open.schema";
 
@@ -80,31 +80,10 @@ export const codeSend = createRoute({
     ...commonErrorResponses,
     [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "短信发送结果"),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
-      ...jsonContent(StandardErrorResponseSchema, "同手机号短信冷却中"),
-      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "剩余冷却秒数" } },
+      ...jsonContent(StandardErrorResponseSchema, "短信请求触及来源限流、手机号冷却或发送配额"),
+      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "可重试前等待秒数" } },
     },
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "短信服务暂时不可用"),
-  },
-});
-
-export const codeVerify = createRoute({
-  method: "post",
-  path: `${routePrefix}/sms/verify`,
-  tags,
-  request: {
-    body: jsonContentRequired(
-      z.object({
-        phoneNumber: z.string().optional().openapi({ example: "138****1234" }),
-        username: z.string().optional().openapi({ example: "zhangsan" }),
-        usage: z.enum(Object.values(VerificationCodeUsage)).openapi({ example: "login" }),
-        code: z.string().openapi({ example: "1234" }),
-      }),
-      "验证短信验证码参数",
-    ),
-  },
-  responses: {
-    ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.object({ result: z.boolean() })), "短信验证结果"),
   },
 });
 
@@ -117,15 +96,23 @@ export const passwordReset = createRoute({
       z.object({
         username: z.string().openapi({ example: "138550" }),
         phoneNumber: z.string().optional().openapi({ example: "177****2865" }),
-        code: z.string().openapi({ example: "1234" }),
-        newPassword: z.string().openapi({ example: "abcd1234" }),
+        code: z.string().openapi({ example: "012345", pattern: `^${SMS_CODE_PATTERN}$` }),
+        newPassword: z.string().openapi({ example: "NewPassword123" }),
+        capToken: z.string().optional(),
       }),
       "重置密码参数",
     ),
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(z.boolean()), "密码重置结果"),
+    [HttpStatusCodes.OK]: jsonContent(
+      createSuccessResponseSchema(z.object(PasswordResetResultSchema.shape)),
+      "密码重置结果",
+    ),
+    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
+      ...jsonContent(StandardErrorResponseSchema, "找回密码尝试过于频繁"),
+      headers: { "Retry-After": { schema: { type: "integer", minimum: 1 }, description: "可重试前等待秒数" } },
+    },
   },
 });
 

@@ -23,6 +23,7 @@ export type MaskedMobile = {
 export type SmsUsage = "login" | "resetPassword";
 
 export type HumanVerificationAction =
+  | "passwordReset"
   | "sendSmsCode"
   | "passwordLogin"
   | "wechatBindingPassword"

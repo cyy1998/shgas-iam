@@ -17,7 +17,7 @@ export function passwordChange(body: { oldPassword: string; newPassword: string 
 }
 
 export function mobileSet(body: { phoneNumber: string; code: string }) {
-  return submitSmsCode("/auth/account/mobile", body, "重新获取验证码", rootSessionHeaders);
+  return submitSmsCode("/auth/account/mobile", body, "重新获取验证码", { headers: rootSessionHeaders });
 }
 
 export function sendMobileBindingCode(phoneNumber: string) {
