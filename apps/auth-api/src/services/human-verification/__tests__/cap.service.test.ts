@@ -2,6 +2,7 @@ import { describe, expect, mock, spyOn, test } from "bun:test";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import { createCapService } from "@auth-api/services/human-verification/cap.service";
 import { HumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
+import type { CapServiceDeps } from "@auth-api/services/human-verification/human-verification.port";
 import { createMemoryRedis } from "@auth-api/testing/fakes";
 import pino from "pino";
 
@@ -14,7 +15,7 @@ function createService(capEnabled = true) {
   const logger = pino({ enabled: false });
   const service = createCapService({
     capClient,
-    redis: createMemoryRedis() as any,
+    redis: createMemoryRedis() as unknown as CapServiceDeps["redis"],
     logger,
     riskService: { shouldRequireVerification: mock(async () => true) },
     config: {

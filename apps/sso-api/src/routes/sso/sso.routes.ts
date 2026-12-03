@@ -174,8 +174,11 @@ export const logout = createRoute({
   tags,
   request: {
     query: z.object({
-      redirectUrl: z.string().min(1).optional().openapi({ example: "/portal/login" }),
-      client: CustomSsoClientCodeSchema.optional(),
+      redirectUrl: z.string().optional().openapi({ example: "/portal/login" }),
+      client: z
+        .union([z.literal(""), CustomSsoClientCodeSchema])
+        .optional()
+        .openapi({ example: "tender" }),
       token: z.string().optional().openapi({ example: "abcd" }),
     }),
   },

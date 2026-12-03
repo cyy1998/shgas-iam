@@ -39,7 +39,6 @@ export function createTokenHandler(deps: {
         });
       }
 
-      // Parsing retains the bounded locator even when other parameters are invalid.
       const form = new URLSearchParams(await c.req.text());
       const code = form.get("code") ?? "";
       const invalidParameters =
@@ -66,15 +65,14 @@ export function createTokenHandler(deps: {
           ),
         )
         .catch(async (error: unknown) => {
-          let failure = error;
           if (error instanceof CustomSsoExchangeFailure) {
             c.header("X-IAM-Code-Consumption", error.consumption);
             c.header("X-IAM-Client-Session-Revocation", error.revocation.status);
             c.header("X-IAM-Token-Compensation", error.tokenCompensation);
-            failure = error.failure;
+            throw error.failure;
           }
-          if (failure instanceof InvalidSsoClientError) await clientAuthRateLimiter.recordFailure(clientCode, ip);
-          throw failure;
+          if (error instanceof InvalidSsoClientError) await clientAuthRateLimiter.recordFailure(clientCode, ip);
+          throw error;
         });
       if (!(response instanceof Response)) throw new Error("Custom SSO delivery did not produce a response");
       return response;

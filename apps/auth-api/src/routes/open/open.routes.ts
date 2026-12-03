@@ -149,6 +149,7 @@ export const passwordReset = createRoute({
 });
 
 export const capChallenge = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/captcha/cap/{siteKey}/challenge`,
   tags,
@@ -175,6 +176,7 @@ export const capChallenge = createRoute({
 });
 
 export const capRedeem = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/captcha/cap/{siteKey}/redeem`,
   tags,

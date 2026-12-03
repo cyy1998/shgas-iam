@@ -37,7 +37,7 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
         continue;
       }
 
-      const ownership = classifyRemoteOwnership(remoteResource, manifest.scope);
+      const ownership = classifyRemoteOwnership(definition.kind, remoteResource, manifest.scope);
       if (ownership !== "owned") {
         plan.conflicts.push({ kind: definition.kind, id, reason: ownership });
         continue;
@@ -55,7 +55,7 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
         continue;
       }
 
-      const ownership = classifyRemoteOwnership(remoteResource, manifest.scope);
+      const ownership = classifyRemoteOwnership(definition.kind, remoteResource, manifest.scope);
       if (ownership === "owned") {
         plan.deletes.push({ kind: definition.kind, id, remote: remoteResource });
       } else {

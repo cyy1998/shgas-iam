@@ -411,11 +411,11 @@ export function createOidcHttpRouter(options: {
         known.some((key) => parameters.getAll(key).length > 1) || parameters.has("client_secret");
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
-      const ip =
+      const clientAuthIp =
         authentication === "client_secret_basic" && options.clientAuthRateLimiter
           ? requireClientIp(c, options.trustProxy ?? true)
-          : "";
-      if (authentication === "client_secret_basic" && (await options.clientAuthRateLimiter?.isBlocked(clientId, ip))) {
+          : null;
+      if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {
         throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
       }
       try {
@@ -435,19 +435,15 @@ export function createOidcHttpRouter(options: {
             },
             async (value) => {
               const response = c.json(OidcTokenResponseSchema.parse(value));
-              if (authentication === "client_secret_basic") await options.clientAuthRateLimiter?.clear(clientId, ip);
+              if (clientAuthIp !== null) await options.clientAuthRateLimiter?.clear(clientId, clientAuthIp);
               return response;
             },
           ),
         );
         return response;
       } catch (error) {
-        if (
-          authentication === "client_secret_basic" &&
-          error instanceof OidcProtocolError &&
-          error.errorCode === "invalid_client"
-        ) {
-          await options.clientAuthRateLimiter?.recordFailure(clientId, ip);
+        if (clientAuthIp !== null && error instanceof OidcProtocolError && error.errorCode === "invalid_client") {
+          await options.clientAuthRateLimiter?.recordFailure(clientId, clientAuthIp);
         }
         throw error;
       }

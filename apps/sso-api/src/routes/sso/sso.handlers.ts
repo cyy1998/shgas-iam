@@ -109,21 +109,26 @@ async function acquireLogoutRedirectTargets(deps: LogoutHandlerOptions, client: 
   return [snapshot.value];
 }
 
+const ROOT_RELATIVE_PLACEHOLDER_ORIGIN = "http://placeholder.invalid";
+
 async function resolveLogoutRedirect(
   deps: LogoutHandlerOptions,
   { redirectUrl, client }: { redirectUrl?: string; client?: string },
 ) {
-  if (redirectUrl === undefined) return deps.config.loginEndpoint;
-  if (isRootRelativeNavigation(redirectUrl)) return redirectUrl;
+  if (redirectUrl === undefined || redirectUrl === "") return deps.config.loginEndpoint;
+  if (isRootRelativeNavigation(redirectUrl)) {
+    return new URL(redirectUrl, ROOT_RELATIVE_PLACEHOLDER_ORIGIN).href.slice(ROOT_RELATIVE_PLACEHOLDER_ORIGIN.length);
+  }
 
+  const normalizedClient = client === "" ? undefined : client;
   const url = parseAbsoluteLogoutRedirect(redirectUrl);
   if (deps.config.managedOrigins.includes(url.origin)) return url.href;
 
   let targets: readonly SsoRedirectTarget[];
   try {
-    targets = await acquireLogoutRedirectTargets(deps, client);
+    targets = await acquireLogoutRedirectTargets(deps, normalizedClient);
   } catch (error) {
-    throw mapRetryableUnavailableError(client === undefined ? new ClientSnapshotUnavailableError() : error, {
+    throw mapRetryableUnavailableError(normalizedClient === undefined ? new ClientSnapshotUnavailableError() : error, {
       retryAfterSeconds: deps.config.projectionRetryAfterSeconds,
     });
   }

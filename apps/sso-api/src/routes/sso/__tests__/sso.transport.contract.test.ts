@@ -367,7 +367,7 @@ test("a successful exchange clears prior client authentication failures for that
   }
 });
 
-test("wrapped invalid-client failures count toward the same limit", async () => {
+test("post-authentication wrapped invalid-client rejections do not count toward the auth failure limit", async () => {
   const f = fixture();
   for (let attempt = 0; attempt < 4; attempt++) {
     expect((await f.app.request("/token", f.tokenRequest({ secret: "wrong" }))).status).toBe(400);
@@ -394,7 +394,7 @@ test("wrapped invalid-client failures count toward the same limit", async () => 
   const failure = await f.app.request("/token", f.tokenRequest());
   expect(failure.status).toBe(400);
   expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
-  expect((await f.app.request("/token", f.tokenRequest())).status).toBe(429);
+  expect((await f.app.request("/token", f.tokenRequest())).status).toBe(200);
 });
 
 test.each([true, false])("uses the Bun peer without a trusted forwarded IP (trustProxy=%s)", async (trustProxy) => {

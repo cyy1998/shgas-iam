@@ -204,6 +204,43 @@ test("logout returns the retry delay and preserves the session when querying the
   expect(f.logout).not.toHaveBeenCalled();
 });
 
+test("logout treats blank redirectUrl and client query values as omitted for legacy callers", async () => {
+  const f = fixture();
+
+  const blankBoth = await f.request({ redirectUrl: "", client: "" }, { Cookie: "global_session=root-token" });
+  expect(blankBoth.status).toBe(302);
+  expect(blankBoth.headers.get("Location")).toBe("/portal/login");
+
+  const blankClient = await f.request(
+    { redirectUrl: "https://business.example/return/done", client: "" },
+    { Cookie: "global_session=root-token" },
+  );
+  expect(blankClient.status).toBe(302);
+  expect(blankClient.headers.get("Location")).toBe("https://business.example/return/done");
+  expect(f.acquire).not.toHaveBeenCalled();
+  expect(f.listEnabledSsoRedirectTargets).toHaveBeenCalledTimes(1);
+
+  const blankRedirectWithClient = await f.request(
+    { redirectUrl: "", client: "business" },
+    { Cookie: "global_session=root-token" },
+  );
+  expect(blankRedirectWithClient.status).toBe(302);
+  expect(blankRedirectWithClient.headers.get("Location")).toBe("/portal/login");
+});
+
+test("logout preserves percent-encoded query parameters and explicit empty query/fragment delimiters on root-relative paths", async () => {
+  const f = fixture();
+  for (const [input, expected] of [
+    ["/资料?label=a%2Bb", "/%E8%B5%84%E6%96%99?label=a%2Bb"],
+    ["/portal/home#", "/portal/home#"],
+    ["/portal/home?", "/portal/home?"],
+  ] as const) {
+    const response = await f.request({ redirectUrl: input }, { Cookie: "global_session=root-token" });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(expected);
+  }
+});
+
 async function expectInvalidRedirect(response: Response) {
   expect(response.status).toBe(400);
   const body = await response.json();

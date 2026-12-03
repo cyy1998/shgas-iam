@@ -369,7 +369,9 @@ test.each([
   "$name remain writable without requiring optional fields or interpreting opaque values",
   async ({ kind, value }) => {
     const f = fixture();
-    f.state[kind].push({ ...value, labels });
+    const isIam = kind === "plugin_metadata";
+    const app = isIam ? "iam" : "tender";
+    f.state[kind].push({ ...value, labels: { ...labels, app } });
     const before = structuredClone(f.state);
     let rejected = false;
     f.intercept(async (write, forward) => {
@@ -379,7 +381,11 @@ test.each([
       }
       return forward();
     });
-    const response = await f.request({ prune: true });
+    const response = await f.request({
+      scope: `test:${app}`,
+      ...(isIam ? { yaml: `${yaml}    plugins: { request-id: {} }\n` } : {}),
+      prune: true,
+    });
     expect(response.status).toBe(502);
     expect((await response.json()).code).toBe("GATEWAY_APPLY_ROLLED_BACK");
     expect(rejected).toBe(true);

@@ -318,14 +318,14 @@ test.each(["deadline", "SIGTERM"] as const)(
   "the User Document repair child closes stalled Redis connections on %s",
   async (reason) => {
     await runWithOwnedTestResources(async ({ registerCleanup }) => {
+      const expectedRedisConnectionCount = 2;
       const sockets = new Set<Socket>();
       const connected = Promise.withResolvers<void>();
       const server = createServer((socket) => {
         sockets.add(socket);
         socket.once("close", () => sockets.delete(socket));
         socket.resume();
-        // The repair child owns both a BullMQ producer and the offline maintenance client.
-        if (sockets.size === 2) connected.resolve();
+        if (sockets.size === expectedRedisConnectionCount) connected.resolve();
       });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);

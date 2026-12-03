@@ -152,6 +152,6 @@ return redirect(url.toString());
 
 ## 退出与接入方责任
 
-浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和 IAM 受管内外网 origin 下的地址。外部地址须匹配已启用且开启 SSO 的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供 `client` 时仅核对该应用，省略时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
+浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略或留空 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和 IAM 受管内外网 origin 下的地址。外部地址须匹配已启用且开启 SSO 的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供非空 `client` 时仅核对该应用，省略或留空时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
 
 `business` 模式应先清本地会话与 Cookie 再跳 IAM 退出，并在服务端妥善保管 `sid`。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。

@@ -70,4 +70,18 @@ describe("apisix sync planning", () => {
     expect(plan.deletes).toHaveLength(0);
     expect(plan.ignored.map((change) => [change.id, change.reason])).toEqual([["route-b", "out_of_scope"]]);
   });
+
+  it("never plans deletes for legacy plugin_metadata from a non-iam app scope", () => {
+    const manifest = createLoadedManifest({}, { env: "test", app: "business" });
+    const plan = planChanges(
+      manifest,
+      createResourceState({
+        plugin_metadata: [repoObject({ id: "opentelemetry", labels: { env: "test", app: "business" } })],
+      }),
+    );
+
+    expect(plan.deletes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.ignored).toMatchObject([{ kind: "plugin_metadata", id: "opentelemetry", reason: "out_of_scope" }]);
+  });
 });
