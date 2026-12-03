@@ -1,15 +1,10 @@
-import type {
-  AdminEmploymentAuthorizationFacts,
-  EmploymentAdminPaginationQueryDto,
-  EmploymentDetail,
-} from "./employment.type";
+import type { EmploymentAdminPaginationQueryDto, EmploymentDetail } from "./employment.type";
 
 export interface AdminEmploymentReadScope {
   organizationIds: readonly number[];
 }
 
 export interface AdminEmploymentReaderPort {
-  getEmploymentAuthorizationFactsByIdForAdmin: (id: number) => Promise<AdminEmploymentAuthorizationFacts | null>;
   getEmploymentByIdForAdmin: (id: number, scope?: AdminEmploymentReadScope) => Promise<EmploymentDetail | null>;
   searchEmploymentsFuzzyForAdminPaged: (
     query: EmploymentAdminPaginationQueryDto,

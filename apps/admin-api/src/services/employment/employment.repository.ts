@@ -10,7 +10,6 @@ import { and, asc, count, desc, eq, exists, inArray, or, sql } from "drizzle-orm
 import { alias } from "drizzle-orm/pg-core";
 import type { AdminEmploymentReadScope } from "./employment.port";
 import type {
-  AdminEmploymentAuthorizationFacts,
   AdminEmploymentRecordCreate,
   AdminEmploymentRecordUpdate,
   EmploymentAdminPaginationQueryDto,
@@ -145,22 +144,6 @@ export function createEmploymentRepository(db: DbClient) {
         },
       });
       return (await attachEmploymentRelations(row === undefined ? [] : [row], db))[0] ?? null;
-    },
-    async getEmploymentAuthorizationFactsByIdForAdmin(id: number): Promise<AdminEmploymentAuthorizationFacts | null> {
-      const row = firstRow(
-        await db
-          .select({
-            organizationId: employments.orgId,
-            status: employments.status,
-            userStatus: users.status,
-            isPrimary: employments.isPrimary,
-          })
-          .from(employments)
-          .innerJoin(users, eq(users.id, employments.userId))
-          .where(and(eq(employments.id, id), eq(employments.isDelete, false)))
-          .limit(1),
-      );
-      return row ?? null;
     },
     async searchEmploymentsFuzzyForAdminPaged(
       dto: EmploymentAdminPaginationQueryDto,

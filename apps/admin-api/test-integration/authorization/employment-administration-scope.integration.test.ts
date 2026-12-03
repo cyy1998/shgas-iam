@@ -57,10 +57,7 @@ afterAll(async () => {
 describe("HR Employment administration scope", () => {
   test("filters assigned Organization before pagination and supports explicit ended history", async () => {
     const { service } = createSubject();
-    const denyMutation = mock(() => {
-      throw new EmploymentNotFoundError();
-    });
-    const authorization = await scopedAuthorization(denyMutation);
+    const authorization = await scopedAuthorization();
 
     const [pending] = await harness.db
       .insert(employments)
@@ -94,28 +91,6 @@ describe("HR Employment administration scope", () => {
         failure = error;
       }
       expect(failure).toBeInstanceOf(EmploymentNotFoundError);
-    }
-
-    await service.guardEmploymentMutationForAdmin(seeded.inScopeEnabledId, "admin.employment.pause", authorization);
-    for (const id of [seeded.outOfScopeId, seeded.tombstoneId]) {
-      let failure: unknown;
-      try {
-        await service.guardEmploymentMutationForAdmin(id, "admin.employment.pause", authorization);
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure).toBeInstanceOf(EmploymentNotFoundError);
-    }
-    for (const [callIndex, resourceIdentifier] of [
-      [1, seeded.outOfScopeId],
-      [2, seeded.tombstoneId],
-    ] as const) {
-      expect(denyMutation).toHaveBeenNthCalledWith(callIndex, {
-        operationId: "admin.employment.pause",
-        resourceIdentifier,
-        reason: "RESOURCE_OUT_OF_SCOPE",
-        concealExistence: true,
-      });
     }
   });
 
@@ -212,8 +187,11 @@ describe("HR Employment administration scope", () => {
   });
 
   test("atomically executes scoped lifecycle commands and cascades responsibilities outside HR scope", async () => {
-    const { changeEmploymentAvailability, endEmployment, service } = createSubject();
-    const authorization = await scopedAuthorization();
+    const { changeEmploymentAvailability, endEmployment } = createSubject();
+    const denyMutation = mock(() => {
+      throw new EmploymentNotFoundError();
+    });
+    const authorization = await scopedAuthorization(denyMutation);
     await harness.db.insert(organizationResponsibilityAssignments).values([
       {
         employmentId: seeded.inScopeEnabledId,
@@ -238,34 +216,46 @@ describe("HR Employment administration scope", () => {
       },
     ]);
 
+    for (const [callIndex, employmentId] of [
+      [1, seeded.outOfScopeId],
+      [2, seeded.tombstoneId],
+    ] as const) {
+      let failure: unknown;
+      try {
+        await changeEmploymentAvailability.execute({ command: "pause", employmentId }, { authorization });
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBeInstanceOf(EmploymentNotFoundError);
+      expect(denyMutation).toHaveBeenNthCalledWith(callIndex, {
+        operationId: "admin.employment.pause",
+        resourceIdentifier: employmentId,
+        reason: "RESOURCE_OUT_OF_SCOPE",
+        concealExistence: true,
+      });
+    }
+
     let outOfScopeFailure: unknown;
     try {
-      await service.guardEmploymentMutationForAdmin(seeded.outOfScopeId, "admin.employment.end", authorization);
-      await endEmployment.execute({ employmentId: seeded.outOfScopeId });
+      await endEmployment.execute({ employmentId: seeded.outOfScopeId }, { authorization });
     } catch (error) {
       outOfScopeFailure = error;
     }
     expect(outOfScopeFailure).toBeInstanceOf(EmploymentNotFoundError);
 
-    await service.guardEmploymentMutationForAdmin(seeded.inScopeEnabledId, "admin.employment.pause", authorization);
-    const paused = await changeEmploymentAvailability.execute({
-      command: "pause",
-      employmentId: seeded.inScopeEnabledId,
-    });
+    const paused = await changeEmploymentAvailability.execute(
+      { command: "pause", employmentId: seeded.inScopeEnabledId },
+      { authorization },
+    );
     expect(paused).toEqual({ changed: true, result: null });
 
-    await service.guardEmploymentMutationForAdmin(seeded.inScopeEnabledId, "admin.employment.resume", authorization);
-    const resumed = await changeEmploymentAvailability.execute({
-      command: "resume",
-      employmentId: seeded.inScopeEnabledId,
-      expectedAncestorOrgCode: "IN",
-    });
+    const resumed = await changeEmploymentAvailability.execute(
+      { command: "resume", employmentId: seeded.inScopeEnabledId, expectedAncestorOrgCode: "IN" },
+      { authorization },
+    );
     expect(resumed).toEqual({ changed: true, result: null });
 
-    await service.guardEmploymentMutationForAdmin(seeded.inScopePausedId, "admin.employment.end", authorization);
-    const ended = await endEmployment.execute({
-      employmentId: seeded.inScopePausedId,
-    });
+    const ended = await endEmployment.execute({ employmentId: seeded.inScopePausedId }, { authorization });
     expect(ended).toEqual({ changed: true, result: null });
 
     const employmentRows = await harness.db

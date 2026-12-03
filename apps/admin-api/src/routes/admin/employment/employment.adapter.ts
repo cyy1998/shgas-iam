@@ -32,10 +32,7 @@ export interface CreateEmploymentAdapterDeps {
   changeEmploymentAvailability: Pick<ChangeEmploymentAvailabilityUseCase, "execute">;
   createEmployment: Pick<CreateEmploymentUseCase, "execute">;
   endEmployment: Pick<EndEmploymentUseCase, "execute">;
-  employmentService: Pick<
-    EmploymentService,
-    "getEmploymentDetailByIdForAdmin" | "guardEmploymentMutationForAdmin" | "searchEmploymentsFuzzyForAdmin"
-  >;
+  employmentService: Pick<EmploymentService, "getEmploymentDetailByIdForAdmin" | "searchEmploymentsFuzzyForAdmin">;
   managePrimaryEmployment: Pick<ManagePrimaryEmploymentUseCase, "execute">;
   resignUser: Pick<ResignUserUseCase, "execute">;
   transferEmployment: Pick<TransferEmploymentUseCase, "execute">;
