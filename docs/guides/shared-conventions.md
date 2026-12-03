@@ -1,0 +1,21 @@
+# 接入通用约定
+
+面向 IAM 管理员与第三方接入方。接口字段、枚举、分页与错误响应以目标版本的 OpenAPI 为准。Scalar 与 OpenAPI JSON 仅在开发或受控非生产环境启用，生产环境关闭。以下常用 OpenAPI JSON 路径均相对于对应服务。
+
+- Auth API：`/auth/doc`、`/sso/doc`
+- SSO API：`/sso/doc`、`/oidc/doc`
+- Integration API：`/doc`
+- Admin API：`/admin/doc`
+
+## 应用与凭据
+
+接入前向管理员确认目标环境、IAM 入口（内网或公网）与 `clientCode`。启用单点登录前登记回调地址与披露范围。密钥仅存于调用方服务端，日志对 Token、Code 与 Secret 脱敏。
+
+- **SSO Secret**：OIDC Confidential 与 Custom SSO 业务兑换使用（OIDC 两类客户端均须 PKCE S256；Public 仅传 `client_id`）。
+- **Internal API Secret（通用应用密钥）**：搜索、委托、网关配置发布与 OA 可信登录签名使用。搜索与委托经 APISIX 访问 `/api/iam/internal/*` 并在请求头传 `apikey`（目标 Client 须启用且未删除）；网关配置发往 Gateway 服务且 `scope` 应用名须匹配认证 Client，认证同样使用 `apikey` 请求头。
+
+## 单点登录的共同处理
+
+- Code 仅可兑换一次。失败或结果未知时弃用旧 Code，修正原因后从应用重新发起授权。若响应含 `Retry-After`，先等待指定时间。
+- 披露任职与组织责任时，组织结构含 `code`/`name`/`type`/`path`（路径含自身与祖先，`level` 从根 `1` 起算，`distanceToTarget` 从自身 `0` 起算），岗位含 `code`/`name`；无可见角色的有效任职返回 `roles: []`。
+- IAM 退出后，业务应用须自行清理本地会话、Cookie、离线 ID Token 与本地资料副本。

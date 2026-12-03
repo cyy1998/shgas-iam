@@ -3,20 +3,10 @@ import "./require-linux.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { isDocumentationPath } from "./docs-scope.ts";
 
 function git(...args: string[]) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-}
-
-const ROOT_DOCUMENTATION_FILES = new Set(["README.md", "AGENTS.md", "GLOSSARY.md"]);
-const WORKSPACE_README_PATTERN = /^(?:apps|packages)\/[^/]+\/README\.md$/;
-
-function isDocumentation(path: string) {
-  return (
-    (path.startsWith("docs/") && path.endsWith(".md")) ||
-    ROOT_DOCUMENTATION_FILES.has(path) ||
-    WORKSPACE_README_PATTERN.test(path)
-  );
 }
 
 function inspectDiff(
@@ -44,7 +34,10 @@ function inspectDiff(
     const path = fields[index + 1];
     if (!metadata || !path) throw new Error("Unexpected git diff record.");
     const [previousMode, mode] = metadata.slice(1).split(" ", 2);
-    if (!isDocumentation(path) || ![previousMode, mode].every((value) => value === "000000" || value === "100644")) {
+    if (
+      !isDocumentationPath(path) ||
+      ![previousMode, mode].every((value) => value === "000000" || value === "100644")
+    ) {
       return {
         ok: false,
         reason: `Change outside the documentation-only scope: ${JSON.stringify(path)}. Run pnpm check.`,

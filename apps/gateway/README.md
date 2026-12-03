@@ -11,7 +11,7 @@
 
 ## 故障边界与验证
 
-每实例同时仅允许一个 `/apply`（含 dry-run）；失败在原预算内同步补偿，结果未知或补偿失败将阻断该实例后续发布直到人工核验后重启；关闭时等待在途请求。设计取舍见 [ADR-0044](../../docs/adr/0044-publish-gateway-configurations-through-a-stateless-api.md)，首次配置与恢复见[网关运维手册](../../docs/releases/apisix-gateway-release.md)，最小调用见[网关接入](../../docs/guides/gateway.md#第一次校验)。
+每实例同时仅执行一个 `/apply`，包括 dry-run。失败在原预算内同步补偿。补偿失败或结果未知会触发进程内阻断，关闭时等待在途请求。设计取舍见 [ADR-0044](../../docs/adr/0044-publish-gateway-configurations-through-a-stateless-api.md)，首次配置与恢复见[网关运维手册](../../docs/releases/apisix-gateway-release.md)，最小调用见[网关接入](../../docs/guides/gateway.md#第一次校验)。
 
 ```bash
 pnpm --filter @iam/gateway-apisix test:unit && pnpm --filter @iam/gateway-apisix typecheck

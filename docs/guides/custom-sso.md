@@ -1,6 +1,6 @@
 # 第三方 Custom SSO 接入指南
 
-先按[应用与凭据](README.md#应用与凭据)准备 Client，再选择回调类型。标准协议接入见 [OIDC 接入指南](oidc.md)；完整请求/响应 Schema 与错误码见公开 OpenAPI（`/sso/doc`）。
+先按[接入通用约定](shared-conventions.md)准备 Client，再选择回调类型。标准协议接入见 [OIDC 接入指南](oidc.md)。完整请求、响应 Schema 与错误码见受控非生产环境的 SSO API OpenAPI。
 
 ## 选择接入方式
 
@@ -83,7 +83,7 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
-兑换失败、返回 `500`/`503` 或结果未知时，按[共同处理](README.md#单点登录的共同处理)弃用旧 Code 并重新授权。认证并定位原应用会话后的拒绝（含遇到 Maintenance）会尝试终止原 `ClientSession`（可能使同应用旧 Token 失效）；响应中可选的 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation`、`X-IAM-Token-Compensation` 诊断头仅供排障，出现 `unknown`/`failed` 时切勿假定撤销已成功。
+兑换失败、返回 `500`/`503` 或结果未知时，弃用旧 Code 并重新授权。认证并定位原应用会话后的拒绝（含遇到 Maintenance）会尝试终止原 `ClientSession`（可能使同应用旧 Token 失效）；响应中可选的 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation`、`X-IAM-Token-Compensation` 诊断头仅供排障，出现 `unknown`/`failed` 时切勿假定撤销已成功。
 
 ## managed：托管回调
 

@@ -1,6 +1,6 @@
 # OIDC 接入指南
 
-先按[应用与凭据](README.md#应用与凭据)完成 Client 配置，再基于同一 issuer 的 Discovery 完成授权、兑换与退出。完整接口 Schema 与错误定义见公开 OpenAPI（`/oidc/doc`）。
+先按[接入通用约定](shared-conventions.md)完成 Client 配置，再基于同一 issuer 的 Discovery 完成授权、兑换与退出。完整接口 Schema 与错误定义见受控非生产环境的 SSO API OpenAPI。
 
 ## 接入与端点
 
@@ -71,14 +71,14 @@ Authorization: Bearer {access_token}
 | `iam:employments`   | 仅 UserInfo：有效任职（`isPrimary`、`organization`、`position`）与责任。 |
 | `iam:authorization` | 仅 UserInfo：本 Client 已发布有效角色与有效全局角色（无角色为空数组）。  |
 
-- **目录自定义属性**：具备 UserInfo 调用资格的应用（含仅配 `openid`）可在 UserInfo 顶层读取 `iam:custom_attributes`，获准披露任职时直属 `organization` 与 `position` 各自提供 `customAttributes`（按属性编码索引，空值与空对象省略，随文档异步生效）。
+- **目录自定义属性**：具备 UserInfo 调用资格的应用（含仅配 `openid`）可在 UserInfo 顶层读取 `iam:custom_attributes`，获准披露任职时直属 `organization`、`position` 与责任目标 `targetOrganization` 各自提供 `customAttributes`（按属性编码索引，空值与空对象省略，随文档异步生效）。
 - **动态 UserInfo vs 固定 ID Token**：UserInfo 按 Client **当前 `allowedScopes`** 与已发布资料裁剪（旧有效 Token 同样获得新增字段，变更存在异步延迟）；ID Token 在签发时永久固定 `iss`/`aud`/`sub`/`iat`/`exp`/`auth_time` 及 `nonce`/`profile`/`phone` 对应声明。
 
 ## HTTP、CORS 与兑换失败
 
 - **端点约束**：Token 错误返回标准 OAuth JSON（`Cache-Control: no-store`，`401` 附 `WWW-Authenticate`，`503` 附 `Retry-After`）。UserInfo 支持 `GET`/`POST`，凭据走 `Authorization: Bearer` 或 `POST` form 的单个 `access_token`（禁混用或 query 传参）。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）并保留会话，Discovery/JWKS/退出不受阻断。
 - **CORS 行为**：授权端点不开放 CORS；Discovery/JWKS 仅回显 `Origin`（不返回 `*`、不含 credentials）；Token 仅向 Public Client 已登记的 redirect origin 开放（Confidential 不开放）；UserInfo 对两类 Client 均按 Token 所属应用当前登记的 redirect origin 放行。
-- **兑换失败与重认证**：Code 兑换失败或结果未知须按[共同处理](README.md#单点登录的共同处理)重新授权。认证并可靠定位原应用会话后，任何参数、Maintenance、PKCE、issuer 或期限校验失败都可能终止原 `ClientSession`（Public 撤销不以通过 PKCE 为前提，可能使同会话其他 Token 失效）。已有有效 IAM 登录但请求 `prompt=login` 或不满足 `max_age` 时返回 `login_required`，不会二次弹窗认证；重新授权不延长旧 Token 或根登录期限。
+- **兑换失败与重认证**：Code 兑换失败或结果未知时，弃用旧 Code 并重新授权。认证并可靠定位原应用会话后，任何参数、Maintenance、PKCE、issuer 或期限校验失败都可能终止原 `ClientSession`（Public 撤销不以通过 PKCE 为前提，可能使同会话其他 Token 失效）。已有有效 IAM 登录但请求 `prompt=login` 或不满足 `max_age` 时返回 `login_required`，不会二次弹窗认证；重新授权不延长旧 Token 或根登录期限。
 
 ## 退出确认与取消
 

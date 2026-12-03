@@ -4,9 +4,11 @@
 
 ## 维护方式
 
-- **单一出处**：术语归 `GLOSSARY.md`，决策与取舍归 `docs/adr/`（删除编号不复用、不重排），工程约束归 `docs/engineering/`，业务不变量归 `docs/features/`，管理员与第三方接入归 `docs/guides/`，运维步骤归 `docs/releases/`；字段清单、命令表与类型定义以代码和 OpenAPI 为准。
-- **机械校验**：增删或移动 `docs/**/*.md` 时同步下方清单；改动文档后运行 `pnpm check:docs` 与 `git diff --check`。
-- **历史追溯**：旧版功能/ADR 原文见[固定快照 `73315e4c`](https://github.com/cyy1998/shgas-iam/tree/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs)，归档 `openspec/` 与 `.scratch/` 见不可变标签 [`archive/openspec-and-scratch-2026-11`](https://github.com/cyy1998/shgas-iam/tree/archive/openspec-and-scratch-2026-11)（`44e25433`）；均不作为当前实现依据。
+- 通用开发入口归根 `README.md`，Agent 任务路由归 `AGENTS.md`，领域术语归 `GLOSSARY.md`。决策与取舍归 `docs/adr/`，退役编号不复用、不重排。
+- 跨应用工程约定归 `docs/engineering/`，业务不变量归 `docs/features/`，管理员与第三方操作归 `docs/guides/`，运维步骤归 `docs/releases/`。
+- 模块的导出、实现约束和代码入口归对应模块的 README。字段定义、可用命令和默认配置以代码、配置及 OpenAPI 为准。
+- 本页统一登记 `docs/` 下的主题文档、应用与包 README 及系统测试资产 README。增删或移动这些文件时同步清单，调整引用后运行 `pnpm check:docs` 与 `git diff --check`。
+- 历史版本可从 Git 按文件查阅。[固定快照 `73315e4c`](https://github.com/cyy1998/shgas-iam/tree/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs)保存早期功能和 ADR 原文，[归档标签 `archive/openspec-and-scratch-2026-11`](https://github.com/cyy1998/shgas-iam/tree/archive/openspec-and-scratch-2026-11)保存旧 `openspec/` 与 `.scratch/`。
 
 ## 文档清单
 
@@ -31,7 +33,6 @@
 - [ADR-0051](adr/0051-enforce-admission-before-issuing-application-login-grants.md) — 新应用授权前准入检查与协议拒绝行为
 - [ADR-0052](adr/0052-complete-wecom-qr-login-at-the-originating-browser.md) — 企微跨设备扫码登录、多身份绑定与旧接口兼容
 - [ADR-0057](adr/0057-split-public-api-by-trust-and-traffic-boundaries.md) — 按信任与流量边界拆分三大公共 API
-- [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排（已由 ADR-0061 取代）
 - [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
@@ -46,16 +47,15 @@
 
 ### 功能说明
 
-- [功能与业务规则入口](features/README.md) — 跨边界业务不变量主题索引
 - [用户、组织与任职](features/directory-management.md) — 任职状态计算、组织责任、自定义属性与目录搜索
 - [角色、管理授权与审计](features/roles-and-authorization.md) — 角色授予披露、Admin/HR 范围与三类审计时机
 - [登录与会话](features/login-and-session.md) — 验证码降级、短信冷却、企微扫码、改密与会话撤销
 - [应用接入](features/application-integration.md) — 应用配置与凭据、应用准入、单点登录、资料披露与网关发布
-- [应用委托](features/client-delegation.md) — 委托期间冲突、固定绑定、删除阻塞与 fail-closed 解析
+- [应用委托](features/client-delegation.md) — 固定绑定、按委托人锁写、期间冲突与失败关闭解析
 
 ### 使用与接入指南
 
-- [使用与接入指南入口](guides/README.md) — 管理员与第三方应用接入总览、凭据速查与 OpenAPI 入口
+- [接入通用约定](guides/shared-conventions.md) — 凭据与入口选择、非生产 OpenAPI、单点登录共同规则
 - [管理后台操作](guides/admin.md) — 凭据轮换、高影响操作边界、生效延迟与失败升级
 - [OIDC 接入指南](guides/oidc.md) — 端点、最小示例、Scope 披露、CORS 与退出
 - [Custom SSO 接入指南](guides/custom-sso.md) — 业务/托管接入、编码规则、OA/微信登录与错误表
@@ -64,9 +64,24 @@
 
 ### 发布与维护
 
-- [运维操作入口](releases/README.md) — 运维任务导航与通用约定
+- [运维通用约定](releases/ops-conventions.md) — 环境与秘密、停流排空、核验与恢复
 - [部署与发布](releases/deployment.md) — 首次部署与空库初始化、常规更新、前端回退与定向停止
-- [2026-11 临时升级笔记](releases/upgrading-2026-11.md) — 2026-11 批次协调升级与历史审计规范化（全环境上线后删除）
 - [数据维护](releases/data-maintenance.md) — Document 修复与全量重建、Subject Access 恢复与周期监控
 - [登录与会话](releases/authentication-and-session.md) — 密码凭证、企微扫码、OIDC 密钥、会话清理与 Snapshot 修复
 - [网关管理](releases/apisix-gateway-release.md) — APISIX 路由与代理配置、HTTP 发布、数据面检查与恢复
+
+### 模块实现契约
+
+- [Documents](../packages/documents/README.md) — 目录文档列布局、失效与发布、搜索和全列核验
+- [Subject Access](../packages/subject-access/README.md) — 单次操作许可、账号状态切换与恢复不变量
+- [Client Snapshot](../packages/client-snapshot/README.md) — 配置与凭据、读取一致性与缓存失效
+- [Session Kernel](../packages/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
+- [Assignment Resolution](../packages/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
+- [Worker](../apps/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
+- [Ops](../apps/ops/README.md) — 一次性命令入口与资源隔离
+- [Gateway](../apps/gateway/README.md) — APISIX 发布服务的代码入口、串行执行与补偿
+- [系统测试资产](../e2e/system/test-assets/README.md) — 容器 E2E 夹具与初始化资产
+
+### 已取代决策
+
+- [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排，已由 [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) 取代

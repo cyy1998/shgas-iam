@@ -19,4 +19,4 @@ pnpm --filter @iam/ops iam-ops <group> --help
 
 ## 审计规范化
 
-`iam-ops audit-action <inventory|apply|verify>` 显式使用 `IAM_OPS_DATABASE_URL`，`apply` 要求停写并传 `--writers-stopped`（详见[2026-11 临时升级笔记](../../docs/releases/upgrading-2026-11.md#历史审计-action-规范化)）。
+`iam-ops audit-action <inventory|apply|verify>` 使用 `IAM_OPS_DATABASE_URL`。先用只读的 `inventory` 盘点历史 action。确认审计写入已停止后，传 `--writers-stopped` 执行 `apply`，再用只读的 `verify` 核验。

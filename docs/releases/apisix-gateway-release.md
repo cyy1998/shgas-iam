@@ -1,6 +1,6 @@
 # 网关管理
 
-用于首次配置网关、维护 IAM 路由、通过 HTTP 发布配置、检查数据面与故障恢复。开始前确认目标环境、scope 与受控管理网访问权限。
+用于首次配置网关、维护 IAM 路由、通过 HTTP 发布配置、检查数据面与故障恢复。操作前阅读[运维通用约定](ops-conventions.md)，确认目标环境、scope 与受控管理网访问权限。
 
 ## 服务与首次配置
 
@@ -8,17 +8,15 @@
 2. **管理面隔离**：Gateway API 默认仅监听宿主 `127.0.0.1:30004`（首次发布直连此地址）；APISIX Admin API 仅限管理网开放，`APISIX_ADMIN_ALLOW_CIDR` 须含 Gateway 实际源地址且启用 `admin_api_version: v3`。
 3. **服务配置与凭据**：准备启用、未删除的 `iam` Client 及其 Internal API Secret 用于发布 `prod:iam`，并按下表配置 Gateway API；核验 `GET /health` 返回 200 后按[发布配置](#发布配置)先试运行：
 
-| 配置项                                                         | 运维要求                                                                                                                                              |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IAM_GATEWAY_DATABASE_URL`                                     | 专用只读账号，仅授库 `CONNECT`、schema `USAGE` 与 `public.client` 列级 `SELECT (client_code, client_secret, status, is_delete)`                       |
-| `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                                             |
-| 执行 / 单次请求 / 关闭超时                                     | 默认 60 / 10 / 70 秒（单次不超过执行预算，关闭须大于执行预算；Compose 310s 宽限覆盖上限），变量名见 [`.env.example`](../../apps/gateway/.env.example) |
-
-本地从开发环境模板准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载仓库内的 APISIX 配置，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。开发 APISIX Admin API 的宿主端口只绑定到 `127.0.0.1`，APISIX 与 Gateway API 共用 `IAM_GATEWAY_APISIX_ADMIN_KEY`。[开发环境模板](../../docker/.env.dev.example) · [开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)
+| 配置项                                                         | 运维要求                                                                                                                             |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `IAM_GATEWAY_DATABASE_URL`                                     | 专用只读账号，仅授库 `CONNECT`、schema `USAGE` 与 `public.client` 列级 `SELECT (client_code, client_secret, status, is_delete)`      |
+| `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                            |
+| 执行 / 单次请求 / 关闭超时                                     | 单次请求不超过执行预算，关闭超时须大于执行预算且受 Compose 停止宽限约束。变量及默认值见 [Gateway env](../../apps/gateway/src/env.ts) |
 
 ## IAM 路由与代理配置
 
-开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段。内外网 Host 须含实际端口，启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 填公网 HTTPS authority。生产发布变量随目标环境的 manifest 准备。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json)
+随目标环境的 manifest 准备发布变量。内外网 Host 须含实际端口，启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 填公网 HTTPS authority。
 
 - **入口头与安全脱敏**：APISIX 按已配置 Host 覆盖 `X-IAM-Entry-Network`（移动扫码回调仅走公网 HTTPS）。APISIX 访问日志须省略 query 与扫码句柄，脱敏规则同时覆盖原始与 rewrite 后路径。
 - **可选追踪**：若启用 OTel，在环境配置中指定外部统一监控平台提供的可达 OTLP 接收端，并对扫码与第三方回调关闭采样。更新已有网关时同步核对挂载配置与已发布的 manifest。
@@ -28,8 +26,6 @@
 ## 发布配置
 
 每次仅向一个环境发布一个 scope，发布窗口暂停其他并发写入并备好已知良好配置。在**同一 Linux Bash 终端**（`curl >= 7.76` + `jq`）注入 `IAM_GATEWAY_URL`、`IAM_GATEWAY_CLIENT_SECRET` 与私有 `variables.json`：
-
-开发发布时，将下例的 scope 改为 `dev:iam`，manifest 路径改为 `docker/gateway/iam.dev.example.yaml`，并使用上文准备的开发变量 JSON。
 
 **1. 试运行并确认计划**（以 `prod:iam` 为例；默认 `prune=false`，确需清理旧受管资源时显式改 `true`）：
 
@@ -108,5 +104,11 @@ Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓�
 - **结果未知、补偿失败或实例阻断**（超时/断连/进程退出/`GATEWAY_APPLY_UNKNOWN`/`GATEWAY_ROLLBACK_FAILED`/`GATEWAY_BLOCKED`）：**立即停止重发**，依次执行：
   1. 保持其他并发写入暂停，确认原发布或补偿已结束（断连不取消在途发布）；
   2. 经受控 Admin API 回读触及对象、引用与 Consumer 子凭据，比对已知良好 YAML 手工修复并核验；
-  3. 现场核验完毕后再**重启被阻断的 Gateway 实例**以解除内存阻断（重启本身不恢复 APISIX 配置）；
+  3. 完成现场核验后，若 Gateway 实例仍处于阻断状态，重启该实例解除内存阻断。APISIX 配置须在上一步确认恢复；
   4. 按需选定目标 YAML 从试运行重新发布，回读与数据面检查全过后再恢复流量。
+
+## 本地开发
+
+本地从开发环境模板准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载仓库内的 APISIX 配置，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。开发 APISIX Admin API 的宿主端口只绑定到 `127.0.0.1`，APISIX 与 Gateway API 共用 `IAM_GATEWAY_APISIX_ADMIN_KEY`。[开发环境模板](../../docker/.env.dev.example) · [开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)
+
+开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段，再按[发布配置](#发布配置)执行（scope 用 `dev:iam`）。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json)

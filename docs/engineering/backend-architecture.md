@@ -52,7 +52,7 @@ Admin PostgreSQL 写入在同一 UnitOfWork 内完成：锁定 → 重验 → �
 
 ### Admin 写入结果与失败恢复
 
-Admin mutation 统一返回 `{ changed, result }`（合法无变化 `changed: false`；空资料更新 400、缺失/重复删 404、非法转换/唯一冲突 409；授权与范围校验先于存在性与冲突信息）：
+Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `changed: false`。空资料更新返回 400，目标缺失或重复删除通常返回 404，非法转换或唯一冲突返回 409。先校验授权与范围，再处理存在性和冲突信息。重复删除已软删除的 Client 仍记录意图审计，提交后重新尝试终止应用会话，成功完成时返回 `{ changed: false, result: null }`。
 
 | 失败或不确定情况                              | 已知事实                                         | 调用方下一步                                             |
 | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------- |
@@ -66,16 +66,16 @@ Admin mutation 统一返回 `{ changed, result }`（合法无变化 `changed: fa
 
 ## 认证、会话与访问控制
 
-- **Client 配置与凭据**：一次快照固定 Client 状态、单协议配置与准入策略，凭据走独立窄接口；提交后统一失效，见 [Client Snapshot](../../packages/client-snapshot/README.md)。
+- **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../packages/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
 - **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../packages/subject-access/README.md) 许可；[Session Kernel](../../packages/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
 - **登录限制（`@iam/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/client-subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO `/wire` 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
-- **应用委托（`@iam/delegation`）**：持有生命周期、冲突与安全查询（API/Admin 注入 Client、本人或全局范围）。解析按同一观察时点与数据库快照执行，独立于 Document 与 Facts。写入按**委托人 User 行锁**协调（更新先预读不可变委托人 ID 再锁 User，锁内重读委托与范围、验冲突并提交事实与审计，无 Document Outbox）；User/Client/Org 删除门禁归各写入口；Internal 写接口使用独立详情或 boolean 响应。
+- **应用委托（`@iam/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。
 
 ### Custom SSO、OIDC 与企微扫码续接
 
-- 协议包各自持有授权、续接、Code、Token 与补偿，单向消费 Kernel、Snapshot、Subject Access 与投影；OIDC 与 Custom SSO 互不依赖。Code 只消费一次；业务兑换通过适用认证并定位原 `ClientSession` 后失败时有界尝试撤销该实例（托管回调保留共享实例）。
-- **企微扫码跨服务续接**：浏览器访问 `/api/iam/auth/wechat-qr*` 时按 `protocol` 保留续接参数与绑定 Cookie：`custom_sso` 携带 `ssoReturn`/`client`/`redirectUrl`/`state` + `custom_sso_continuation`；`oidc` 携带 `oidcReturn` + `oidc_interaction_binding`。桌面端走可信内网入口，移动端走公网 `/sso/wechat-qr/mobile/*`。`auth-api` 与协议服务须共用同一 Redis DB、Session Kernel namespace、OIDC namespace 与入口 origin。**`oidc_interaction_binding` 使用 `Path=/`**，保证桌面规范路径收到该 Cookie。扫码仅由绑定浏览器领取一次；OIDC 完成证明只绑本次扫码创建的根会话且不延长续接期限；交付 Cookie 前失败会撤销未交付根会话，已提交绑定保留。
+- OIDC 与 Custom SSO 各自持有授权、续接、Code、Token 与补偿，单向消费 Kernel、Snapshot、Subject Access 与投影。两个协议包互不依赖。
+- 企微扫码启用时，Auth API 与协议服务共用 Redis DB、Session Kernel namespace、OIDC namespace 与入口 origin。入口路由及绑定契约见[应用接入](../features/application-integration.md#oidccustom-sso-与企微扫码续接)。
 
 ### 管理授权
 

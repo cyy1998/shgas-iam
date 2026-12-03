@@ -13,13 +13,13 @@
 
 ## 验证选择
 
-| 要验证的事实                      | 选择依据                                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 类型兼容、包出口、依赖方向        | 消费方 typecheck 与 `pnpm check:architecture`（[架构守卫](#架构守卫)）                            |
-| 业务规则、DTO 裁剪、前端交互      | Unit（L1）：进程内、内存 Hono、jsdom 或无网络 MSW，Turbo 编排缓存                                 |
-| 事务、恢复、正式接线、POSIX 信号  | Integration（L2）：真实 PostgreSQL/Redis/APISIX/子进程，`pnpm test:integration` 调度              |
-| 跨服务旅程、真实代理 Cookie、镜像 | Full-system E2E（L3）：独占生产容器 Compose 栈（`pnpm test:e2e`）；Cookie 域隔离须经真实 hostname |
-| 目标环境恢复、放流                | 按[运维操作入口](../releases/README.md)核验现场配置、数据与入口                                   |
+| 要验证的事实                      | 选择依据                                                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 类型兼容、包出口、依赖方向        | 消费方 typecheck 与 `pnpm check:architecture`（[架构守卫](#架构守卫)）                                       |
+| 业务规则、DTO 裁剪、前端交互      | Unit（L1）：进程内、内存 Hono、jsdom 或无网络 MSW，Turbo 编排缓存                                            |
+| 事务、恢复、正式接线、POSIX 信号  | Integration（L2）：真实 PostgreSQL/Redis/APISIX/子进程，`pnpm test:integration` 调度                         |
+| 跨服务旅程、真实代理 Cookie、镜像 | Full-system E2E（L3）：独占生产容器 Compose 栈（`pnpm test:e2e`）；Cookie 域隔离须经真实 hostname            |
+| 目标环境恢复、放流                | 按[运维通用约定](../releases/ops-conventions.md)与[适用手册](../index.md#发布与维护)核验现场配置、数据与入口 |
 
 ## 路径与命名
 
@@ -36,7 +36,7 @@
 
 ## Bun 异步断言
 
-Bun 测试中对数据库、Redis、HTTP、子进程与 readiness 等真实 I/O Promise，**必须先用普通 `await` 完成（失败路径先 `try/catch` 捕获 rejection），再做同步断言**；禁用 `.resolves`、`.rejects` 与 async `toThrow`（规避 Bun 1.3.14 异步 matcher 重入事件循环悬挂，见[上游 #33261](https://github.com/oven-sh/bun/issues/33261)）：
+Bun 测试中对数据库、Redis、HTTP、子进程与 readiness 等真实 I/O Promise，**必须先用普通 `await` 完成（失败路径先 `try/catch` 捕获 rejection），再做同步断言**；禁用 `.resolves`、`.rejects` 与 async `toThrow`（规避自 Bun 1.3.14 起观察到的异步 matcher 重入事件循环悬挂，见[上游 #33261](https://github.com/oven-sh/bun/issues/33261)）：
 
 ```ts
 const report = await gate.verify(validInput);
@@ -92,7 +92,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
   ```bash
   pnpm --filter @iam/e2e-system runtime:cleanup -- --project iam-e2e-<resource-id>
   ```
-- **GitHub Actions `ci-gate`** 是 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。PR 与正常 `main` push 的纯文档变更由 [`scripts/verify-docs.ts`](../../scripts/verify-docs.ts) 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 且无模式或软链变更）。代码变更 Ready PR 跑 `fast`、`integration` 和 `e2e`。代码变更 Draft PR 跳过 `e2e`，由 `ci-gate` 拒绝。Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。
+- **GitHub Actions `ci-gate`** 是 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。PR 与正常 `main` push 的纯文档变更由 [`scripts/verify-docs.ts`](../../scripts/verify-docs.ts) 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 与 `e2e/system/test-assets/README.md`，且无模式或软链变更）。代码变更 Ready PR 跑 `fast`、`integration` 和 `e2e`。代码变更 Draft PR 跳过 `e2e`，由 `ci-gate` 拒绝。Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。
 - **合入后缓存预热与全量验证**。正常 `main` 代码 push 跑 `fast` 和 `e2e-cache-warm`，由 `main-cache-warm-gate` 汇总。预热用 `pnpm --filter @iam/e2e-system runtime:build-images` 单独构建 10 个 Compose 镜像并刷新 GHA 缓存，无需启动容器或安装 Chromium。启用前须核对 `main` Active Ruleset 已要求通过 PR 合入、只要求 GitHub Actions 的 `ci-gate`、开启 Require branches to be up to date，并阻止 force-push 和删除。异常 push 基线、每日北京时间 03:17 的 `schedule`、手动 `workflow_dispatch` 均走 `ci-gate` 全量路径。两种门禁均在运行摘要记录 `mode` 与上游 job 结果。
 - **CI E2E 分片与缓存**。两个分片各用一套独立的 Compose 栈和单个 Playwright worker。直接传入 `pnpm test:e2e --shard=<shard>/2`，镜像构建并发设为 4。缓存预热和 `main` 上非 PR 全量运行的第 1 片使用 `IAM_E2E_BUILDX_CACHE=gha` 读写缓存。其余分片用 `gha-ro` 只读。`off` 或 `none` 禁用 GHA 缓存。未设置时，仅在 `CI=true` 且提供 `ACTIONS_CACHE_URL` 或 `ACTIONS_RESULTS_URL` 时自动使用 `gha`。
 - **CI E2E 失败产物**：`e2e-diagnostics-shard-<shard>-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 Redis 快照留在 runner 上，PostgreSQL 快照随容器清理。
