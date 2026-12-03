@@ -163,7 +163,8 @@ export function createOidcHttpRouter(options: {
       options.reportAdmissionDenied?.(value.clientCode, requestContext(c));
       return respond(c, value.response, !("error_uri" in value.response.parameters));
     }
-    if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+    if (value.clearGlobalSessionCookie)
+      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.kind === "response") return respond(c, value.response);
     // Expire the old, more specific Cookie before issuing its replacement.
     deleteCookie(c, "oidc_interaction_binding", cookieOptions);
@@ -194,7 +195,8 @@ export function createOidcHttpRouter(options: {
         path: redactRetiredLoginPath(c.req.path) ?? c.req.path,
         statusCode: error.status,
       });
-      if (error.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+      if (error.clearGlobalSessionCookie)
+        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
       if (error.response) return respond(c, error.response);
       if (error.status === 503) c.header("Retry-After", "3");
       if (new URL(c.req.url).pathname.endsWith("/me")) {
@@ -261,7 +263,8 @@ export function createOidcHttpRouter(options: {
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, requestIssuer(c)).begin(parameters, logoutBrowser(c)),
       );
-      if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+      if (value.clearGlobalSessionCookie)
+        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
       c.header(
@@ -474,7 +477,8 @@ export function createOidcHttpRouter(options: {
         .forOperation(operation, requestIssuer(c))
         .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
     );
-    if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+    if (value.clearGlobalSessionCookie)
+      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.completion)
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
     const wechatQr =

@@ -25,14 +25,13 @@ export function createAuthorizationHandlers(deps: {
   const boundary = createSubjectAccessHttpAdapter();
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
     const { client, redirectUrl, state, token, ssoReturn } = c.req.valid("query");
-    c.header("Cache-Control", "no-store");
     const cookie = getCookie(c, "global_session");
     const binding = getCookie(c, "custom_sso_continuation");
     let data: Awaited<ReturnType<ReturnType<typeof deps.authorization.forOperation>["authorize"]>>;
     try {
       data = await boundary.run(
         c,
-        { clearCookiesOnInvalidSession: cookie ? ["global_session"] : [] },
+        { clearCookiesOnInvalidSession: cookie === undefined ? [] : ["global_session"] },
         async () =>
           await deps.operations.run(
             async (operation) =>
@@ -64,7 +63,7 @@ export function createAuthorizationHandlers(deps: {
       return c.redirect(buildApplicationAccessDeniedPath(data.clientCode));
     }
     if (data.kind === "login") {
-      if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
+      if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
       setCookie(c, "custom_sso_continuation", data.browserBinding, {
         httpOnly: true,
         sameSite: "Lax",
@@ -89,6 +88,7 @@ export function createAuthorizationHandlers(deps: {
   };
   const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
     const { client, redirectUrl, state, ssoReturn } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
     let data: Awaited<ReturnType<ReturnType<typeof deps.authorization.forOperation>["checkLoginContinuation"]>>;
     try {
       data = await deps.operations.run(
@@ -99,13 +99,13 @@ export function createAuthorizationHandlers(deps: {
             state,
             continuation: ssoReturn,
             browserBinding: getCookie(c, "custom_sso_continuation"),
-            globalSessionToken: getCookie(c, "global_session"),
+            globalSessionToken: cookie,
           }),
       );
     } catch (error) {
       throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
-    if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
+    if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
     const wechatQr =
       deps.wechatQrEnabled &&
       data.decision === "login" &&

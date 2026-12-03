@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
@@ -43,6 +44,7 @@ export const endpointsConfiguration = createRoute({
 });
 
 export const callback = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/callback`,
   description:
@@ -102,6 +104,7 @@ export const token = createRoute({
 });
 
 export const authorize = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/authorize`,
   tags,
@@ -129,6 +132,7 @@ export const authorize = createRoute({
 });
 
 export const loginGuard = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/login-guard`,
   tags,
@@ -154,6 +158,7 @@ export const loginGuard = createRoute({
 });
 
 export const logout = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/logout`,
   tags,
@@ -174,6 +179,7 @@ export const logout = createRoute({
 });
 
 export const authz = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/authz`,
   tags,

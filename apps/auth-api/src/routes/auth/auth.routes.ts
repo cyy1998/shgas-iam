@@ -3,6 +3,7 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import { SMS_CODE_REGEX } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 
@@ -10,6 +11,7 @@ const routePrefix = "";
 const tags = ["Auth"];
 
 export const loginPassword = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/login/password`,
   tags,
@@ -39,6 +41,7 @@ export const loginPassword = createRoute({
 });
 
 export const loginMobile = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/login/mobile`,
   tags,

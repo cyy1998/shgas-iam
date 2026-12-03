@@ -125,8 +125,16 @@ describe("admin authentication handler", () => {
     if (clearsCookie) {
       expect(cookies).toHaveLength(1);
       expect(cookies[0]?.split("; ")).toEqual(
-        expect.arrayContaining(["global_session=", "Max-Age=0", "Path=/", "Expires=Thu, 01 Jan 1970 00:00:00 GMT"]),
+        expect.arrayContaining([
+          "global_session=",
+          "Max-Age=0",
+          "Path=/",
+          "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+          "HttpOnly",
+          "SameSite=Lax",
+        ]),
       );
+      expect(cookies[0]).not.toContain("Secure");
     } else {
       expect(cookies).toEqual([]);
     }

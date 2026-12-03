@@ -13,6 +13,8 @@ function clearGlobalSessionCookies(c: Context) {
   setCookie(c, GLOBAL_SESSION_COOKIE, "", {
     expires: new Date(0),
     maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
     path: "/",
   });
 }

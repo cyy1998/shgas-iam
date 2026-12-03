@@ -59,6 +59,9 @@ describe("Subject Access HTTP Adapter", () => {
     for (const cookie of cookies) {
       expect(cookie).toContain("Path=/");
       expect(cookie).toContain("Max-Age=0");
+      expect(cookie).toContain("HttpOnly");
+      expect(cookie).toContain("SameSite=Lax");
+      expect(cookie).not.toContain("Secure");
       expect(cookie).toMatch(/Expires=Thu, 01 Jan 1970 00:00:00 GMT/iu);
     }
   });

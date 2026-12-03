@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createRootAuthHandlers } from "@auth-api/routes/auth/auth.handlers";
+import { loginPassword } from "@auth-api/routes/auth/auth.routes";
+import { createRouter } from "@iam/api-core/core/create-router";
 import * as resp from "@iam/api-core/http";
 
 const parseLoginPasswordCredential = mock(async () => ({
@@ -120,7 +122,13 @@ describe("authentication HTTP handlers", () => {
     const context = makeLoginContext();
     parseLoginPasswordCredential.mockRejectedValueOnce(new Error("登录凭证无效"));
 
-    await expect(handlers.loginPassword(context as never, undefined as never)).rejects.toThrow("登录凭证无效");
+    let failure: unknown;
+    try {
+      await handlers.loginPassword(context as never, undefined as never);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ message: "登录凭证无效" });
 
     expect(loginPasswordService).not.toHaveBeenCalled();
     expect(context.responseHeaders).toHaveLength(0);
@@ -154,4 +162,22 @@ describe("authentication HTTP handlers", () => {
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=mobile-session-id");
   });
+});
+
+test("password login keeps successful and invalid requests out of caches and referrers", async () => {
+  const app = createRouter().openapi(loginPassword, createHandlers().loginPassword);
+  for (const [body, status] of [
+    [{ credential: "iam-login-v1.payload", capToken: "cap-token" }, 200],
+    [{}, 422],
+  ] as const) {
+    const response = await app.request("/login/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  }
 });

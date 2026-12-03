@@ -54,6 +54,8 @@ export function createSubjectAccessHttpAdapter() {
           setCookie(context, cookieName, "", {
             expires: new Date(0),
             maxAge: 0,
+            httpOnly: true,
+            sameSite: "Lax",
             path: "/",
           });
         }

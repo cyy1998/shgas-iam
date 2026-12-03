@@ -99,7 +99,14 @@ test.each([
   );
   expect(response.status).toBe(302);
   expect(response.headers.get("Location")).toBe(location);
-  expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  const [cookie] = response.headers.getSetCookie();
+  expect(cookie).toContain("Max-Age=0");
+  expect(cookie).toContain("HttpOnly");
+  expect(cookie).toContain("SameSite=Lax");
+  expect(cookie).not.toContain("Secure");
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Pragma")).toBe("no-cache");
+  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(f.logout).toHaveBeenCalledWith("root-token", false);
   expect(f.acquire).not.toHaveBeenCalled();
   expect(f.listEnabledSsoRedirectTargets).not.toHaveBeenCalled();

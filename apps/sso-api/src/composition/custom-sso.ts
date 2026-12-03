@@ -1,4 +1,5 @@
 import { createRouter } from "@iam/api-core/core/create-router";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
@@ -125,7 +126,11 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   }
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
-  router.post(routes.token.path, createTokenHandler({ custom: customAccess, operations, retryAfterSeconds }));
+  router.post(
+    routes.token.path,
+    sensitiveNoStore,
+    createTokenHandler({ custom: customAccess, operations, retryAfterSeconds }),
+  );
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({
@@ -137,6 +142,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   const delivery = createCustomSsoSubjectDeliveryRequestScope();
   deliveryRouter.use(
     routes.userInfo.path,
+    sensitiveNoStore,
     createSsoPublicAuthenticationHandler({
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {
