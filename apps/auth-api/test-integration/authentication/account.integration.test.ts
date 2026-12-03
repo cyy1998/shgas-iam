@@ -292,8 +292,7 @@ async function fixture(
   };
 }
 
-function oaPath(loginId: string) {
-  const ts = String(Date.now());
+function oaPath(loginId: string, ts = String(Date.now())) {
   const token = Buffer.from(sm3(`${loginId}|${ts}|${internalSecret}${internalSecret}`), "hex").toBase64();
   const query = new URLSearchParams({
     client: "iam",
@@ -616,6 +615,15 @@ test("password and mobile failures count together while an existing session stay
   expect(await deniedPassword.json()).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
   const session = await f.resolveRoot(root);
   expect(session.status).toBe("resolved");
+});
+
+test("rejects an OA callback with a malformed timestamp as unprocessable", async () => {
+  const f = await fixture({ NODE_ENV: "production" });
+
+  const response = await f.auth.app.request(oaPath(username, "NaN"));
+
+  expect(response.status).toBe(422);
+  expect(response.headers.getSetCookie()).toEqual([]);
 });
 
 test("OA reuses the current root without renewing it and the legacy WeCom callback establishes a root", async () => {

@@ -9,6 +9,7 @@ const CustomSsoClientCodeSchema = ClientCodeSchema.meta({
   description: "Client Code",
   example: "tender",
 });
+const OaTimestampSchema = z.string().regex(/^\d+$/u).openapi({ example: "1700000000000" });
 
 export const loginOA = createRoute({
   method: "get",
@@ -24,7 +25,7 @@ export const loginOA = createRoute({
         .regex(/^[\w-]{43}$/u)
         .optional(),
       loginid: z.string().openapi({ example: "138550" }),
-      ts: z.string().openapi({ example: "1234" }),
+      ts: OaTimestampSchema,
       token: z.string().openapi({ example: "138550" }),
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
       client: CustomSsoClientCodeSchema,
