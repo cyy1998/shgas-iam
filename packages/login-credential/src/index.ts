@@ -280,8 +280,11 @@ export function createLoginCredential(input: CreateLoginCredentialInput): string
 export function decryptLoginCredential(credential: string, privateKeys: Record<string, string>): ParsedLoginCredential {
   try {
     const envelope = parseCredentialEnvelope(credential);
+    if (!Object.hasOwn(privateKeys, envelope.kid)) {
+      throw new LoginCredentialError();
+    }
     const privateKey = privateKeys[envelope.kid];
-    if (!privateKey) {
+    if (typeof privateKey !== "string" || privateKey === "") {
       throw new LoginCredentialError();
     }
 

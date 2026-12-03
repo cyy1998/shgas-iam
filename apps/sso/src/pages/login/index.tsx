@@ -113,7 +113,7 @@ export default function LoginPage() {
     try {
       const body = {
         username: values.username.trim(),
-        password: values.password.trim(),
+        password: values.password,
       };
       const data = await withHumanVerification("passwordLogin", (capToken, imageCaptchaProof) =>
         login({ ...body, capToken }, { suppressErrorMessage: true, imageCaptchaProof }),

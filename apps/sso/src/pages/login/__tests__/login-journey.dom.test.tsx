@@ -1,4 +1,6 @@
 import { ApiErrorCode, ClientStatus, IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts";
+import { decryptLoginCredential } from "@iam/login-credential";
+import { LOGIN_CREDENTIAL_KID } from "@sso/constants/config";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -29,6 +31,29 @@ function observeContinuation() {
 function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
+
+it("preserves leading and trailing spaces in the password login credential", async () => {
+  const replace = observeContinuation();
+  const password = "  secret 123  ";
+  const testPrivateKey = "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65";
+  const submittedPasswords: string[] = [];
+  server.use(
+    http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
+      const { credential } = await request.json();
+      const { payload } = decryptLoginCredential(credential, { [LOGIN_CREDENTIAL_KID]: testPrivateKey });
+      submittedPasswords.push(payload.password);
+      return ok({ isMobileSet: true });
+    }),
+  );
+
+  const { user } = renderSsoApp(loginPath);
+  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), password);
+  await user.click(screen.getByRole("button", { name: /安全登录/ }));
+
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  expect(submittedPasswords).toEqual([password]);
+});
 
 it("binds a phone with a six-digit code after password login", async () => {
   const replace = observeContinuation();
