@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
 import Redis from "ioredis";
 
@@ -134,11 +135,24 @@ export async function resetRedisTestDatabase(
     throw new AggregateError(failures, "Exclusive Redis executors failed to stop; database was not reset");
 
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const control = createRedisClient(resolveUrl());
-    registerCleanup(() => closeRedisTestClient(control));
-    await connectRedis(control);
+    const control = await openOwnedRedisClient({ registerCleanup }, resolveUrl());
     await control.flushdb();
   });
+}
+
+export async function openOwnedRedisClient(
+  lifecycle: OwnedTestResourceLifecycle,
+  url = requireDedicatedRedisTestUrl(),
+) {
+  const client = createRedisClient(url);
+  try {
+    lifecycle.registerCleanup(() => closeRedisTestClient(client));
+    await connectRedis(client);
+    return client;
+  } catch (error) {
+    client.disconnect();
+    throw error;
+  }
 }
 
 export function createExclusiveRedisTestHarness(input: Parameters<typeof requireDedicatedRedisTestUrl>[0] = {}) {
@@ -231,6 +245,36 @@ export async function seedRedisTestSentinels(writer: Redis, prefixes: readonly s
     keys.push(key);
   }
   return keys;
+}
+
+export async function seedVersionedRedisKeys(redis: Redis, prefix: string) {
+  const key = (suffix: string) => `${prefix}:${suffix}:${randomUUID()}`;
+  const legacy = key("v0:legacy");
+  const future = key("v2:future");
+  const unversioned = key("unversioned");
+  const queue = key("v9:queue");
+  const members = key("v3:members");
+  const events = key("v4:events");
+  await redis.set(legacy, "{malformed");
+  await redis.hset(future, "field", "arbitrary");
+  await redis.zadd(unversioned, 1, "non-uuid");
+  await redis.rpush(queue, "arbitrary");
+  await redis.sadd(members, "arbitrary");
+  await redis.xadd(events, "*", "field", "arbitrary");
+  return [legacy, future, unversioned, queue, members, events];
+}
+
+export async function waitForCondition(
+  predicate: () => boolean | PromiseLike<boolean>,
+  { timeoutMs = 1_000, intervalMs = 10, description = "condition" } = {},
+) {
+  const deadline = performance.now() + timeoutMs;
+  while (true) {
+    if (await predicate()) return;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error(`Timed out after ${timeoutMs}ms waiting for ${description}`);
+    await setTimeout(Math.min(intervalMs, remaining));
+  }
 }
 
 function createRedisClient(redisUrl: string) {
