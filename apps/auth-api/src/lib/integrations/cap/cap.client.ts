@@ -12,7 +12,7 @@ type ChallengeData = {
 };
 
 export interface CreateCapClientDeps {
-  redis: Pick<RedisPort, "get" | "set" | "del">;
+  redis: Pick<RedisPort, "getdel" | "set" | "del">;
   clock: Pick<ClockPort, "now">;
 }
 
@@ -52,7 +52,8 @@ export function createCapClient(deps: CreateCapClientDeps) {
           );
         },
         async read(token) {
-          return parseChallenge(await deps.redis.get(challengeKey(token)), deps.clock.now());
+          const raw = await deps.redis.getdel(challengeKey(token));
+          return parseChallenge(raw, deps.clock.now());
         },
         async delete(token) {
           await deps.redis.del(challengeKey(token));
@@ -66,7 +67,9 @@ export function createCapClient(deps: CreateCapClientDeps) {
           await deps.redis.set(tokenKey(key), String(expires), "EX", ttlSeconds(expires, deps.clock.now()));
         },
         async get(key) {
-          const expires = Number(await deps.redis.get(tokenKey(key)));
+          const raw = await deps.redis.getdel(tokenKey(key));
+          if (raw === null) return null;
+          const expires = Number(raw);
           return Number.isFinite(expires) && expires > deps.clock.now() ? expires : null;
         },
         async delete(key) {

@@ -48,7 +48,7 @@ export interface CapServiceDeps {
     issueTicket: (action: HumanVerificationAction, context: HumanVerificationContext) => string | undefined;
     verifyProof: (action: HumanVerificationAction, context: HumanVerificationContext) => Promise<boolean>;
   };
-  redis: Pick<RedisPort, "get" | "set" | "del">;
+  redis: Pick<RedisPort, "getdel" | "set">;
   logger: LoggerPort;
   riskService: Pick<HumanRiskServicePort, "shouldRequireVerification">;
   config: {

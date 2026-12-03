@@ -61,8 +61,11 @@ export function createMemoryRedis(now: () => number = Date.now) {
     },
 
     async getdel(key: string) {
-      const value = await redis.get(key);
-      await redis.del(key);
+      cleanupExpired(key);
+      const value = values.get(key) ?? null;
+      values.delete(key);
+      sets.delete(key);
+      expires.delete(key);
       return value;
     },
 

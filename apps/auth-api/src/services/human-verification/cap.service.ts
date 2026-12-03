@@ -93,9 +93,8 @@ export function createCapService(deps: CapServiceDeps) {
     }
 
     const actionKey = tokenActionKey(deps.config.secret, token);
-    const storedAction = await deps.redis.get(actionKey);
+    const storedAction = await deps.redis.getdel(actionKey);
     if (storedAction !== action) {
-      await deps.redis.del(actionKey);
       deps.logger.warn(
         {
           ...verificationLogFields(SystemLogEvent.HumanVerificationMismatch, action, context),
@@ -107,7 +106,6 @@ export function createCapService(deps: CapServiceDeps) {
     }
 
     const result = await deps.capClient.validateToken(token);
-    await deps.redis.del(actionKey);
     if (!result.success) {
       deps.logger.warn(
         verificationLogFields(SystemLogEvent.HumanVerificationFailed, action, context),
