@@ -4,6 +4,8 @@ import { createPostgresTestHarness, type PostgresTestHarnessOptions } from "@iam
 import { drizzle } from "drizzle-orm/postgres-js";
 import { relations } from "./relations";
 
+export * from "./testing/seed.ts";
+
 export async function createDrizzlePostgresTestHarness(options: PostgresTestHarnessOptions = {}) {
   const harness = await createPostgresTestHarness(options);
   const resources = createTestResourceCleanupStack();

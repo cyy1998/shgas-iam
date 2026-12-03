@@ -14,7 +14,8 @@
     "./query-utils": "./src/query-utils.ts",
     "./postgres-error": "./src/postgres-error.ts",
     "./maintenance": "./src/maintenance.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./testing/seed": "./src/testing/seed.ts"
   },
   "scripts": {
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
