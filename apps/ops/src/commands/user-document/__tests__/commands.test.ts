@@ -1,4 +1,8 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
+import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
+import { parseUserDocumentCommandEnv } from "@ops/env";
+import Redis from "ioredis";
 import { runUserDocumentBackfillCommand } from "../user-document-backfill";
 import { parseUserDocumentRepairArgs } from "../user-document-repair";
 
@@ -31,13 +35,12 @@ describe("user-document commands", () => {
     const backfillAllUsers = mock(async () => ({ registered: 3, enqueued: 3 }));
     const info = mock(() => {});
 
-    await expect(
-      runUserDocumentBackfillCommand({
-        maintenance: { backfillAllUsers },
-        logger: { info },
-        config: { batchSize: 25 },
-      }),
-    ).resolves.toEqual({ registered: 3, enqueued: 3 });
+    const result = await runUserDocumentBackfillCommand({
+      maintenance: { backfillAllUsers },
+      logger: { info },
+      config: { batchSize: 25 },
+    });
+    expect(result).toEqual({ registered: 3, enqueued: 3 });
 
     expect(backfillAllUsers).toHaveBeenCalledWith({ batchSize: 25 });
     expect(info).toHaveBeenCalledWith(
@@ -48,5 +51,28 @@ describe("user-document commands", () => {
       },
       "User Document backfill registered; wait for publication and run verification",
     );
+  });
+
+  test("aborting User Document repair disconnects its offline Redis client", async () => {
+    const controller = new AbortController();
+    const composition = createUserDocumentCommandComposition({
+      env: parseUserDocumentCommandEnv({
+        NODE_ENV: "test",
+        IAM_OPS_DATABASE_URL: "postgres://unused:unused@localhost/unused",
+        IAM_OPS_REDIS_URL: "redis://localhost:6379/0",
+      }),
+      logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
+      deadlineMs: 1_000,
+      subjectAccessOnly: true,
+      signal: controller.signal,
+    });
+    const disconnect = spyOn(Redis.prototype, "disconnect");
+    try {
+      controller.abort();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      disconnect.mockRestore();
+      await composition.shutdown("command-completed");
+    }
   });
 });

@@ -1,9 +1,12 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import {
   runUserDocumentPostgresGateCommand,
   runUserDocumentRedisGateCommand,
   userDocumentGateExitCode,
 } from "@ops/commands/user-document/user-document-readiness";
+import { createUserDocumentReadinessCommandComposition } from "@ops/composition/user-document-readiness-command";
+import Redis from "ioredis";
 
 describe("User Document readiness command", () => {
   test("runs fixed-version PostgreSQL and Redis gates without a caller version", async () => {
@@ -36,6 +39,26 @@ describe("User Document readiness command", () => {
     expect(info).toHaveBeenCalledWith(redisReport, "User Document Redis and Subject Access gate completed");
     expect(userDocumentGateExitCode(postgresReport)).toBe(1);
     expect(userDocumentGateExitCode(redisReport)).toBe(0);
+  });
+
+  test("aborting User Document readiness disconnects its offline Redis client", async () => {
+    const controller = new AbortController();
+    const composition = createUserDocumentReadinessCommandComposition({
+      databaseUrl: "postgres://unused:unused@localhost/unused",
+      buildBatchSize: 1,
+      logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
+      deadlineMs: 1_000,
+      redis: { host: "localhost", port: 6379, db: 0 },
+      signal: controller.signal,
+    });
+    const disconnect = spyOn(Redis.prototype, "disconnect");
+    try {
+      controller.abort();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      disconnect.mockRestore();
+      await composition.shutdown("command-completed");
+    }
   });
 });
 
