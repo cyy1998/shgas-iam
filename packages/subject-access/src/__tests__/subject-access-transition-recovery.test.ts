@@ -34,7 +34,7 @@ describe("Subject Access transition recovery", () => {
       leaseDurationMs: 100,
     });
 
-    await expect(recovery.recoverPending({ limit: 1 })).resolves.toEqual({
+    expect(await recovery.recoverPending({ limit: 1 })).toEqual({
       deferred: 0,
       failed: 0,
       prepared: 1,
@@ -69,7 +69,7 @@ describe("Subject Access transition recovery", () => {
       leaseDurationMs: 100,
     });
 
-    await expect(recovery.recoverPending({ limit: 1 })).resolves.toEqual({
+    expect(await recovery.recoverPending({ limit: 1 })).toEqual({
       deferred: 0,
       failed: 1,
       prepared: 0,

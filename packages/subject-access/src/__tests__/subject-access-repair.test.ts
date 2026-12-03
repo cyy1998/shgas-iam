@@ -70,7 +70,7 @@ describe("Subject Access repair", () => {
     const { barrier, repair, resolve, store } = createHarness();
     await barrier.beginBlocking(subjectIdentifier);
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "deferred",
     });
 
@@ -83,7 +83,7 @@ describe("Subject Access repair", () => {
     const transition = await barrier.beginBlocking(subjectIdentifier);
     await barrier.prepareRepair(transition, "enabled");
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "enabled",
     });
     expect(await state(store)).toBe("enabled");
@@ -98,11 +98,11 @@ describe("Subject Access repair", () => {
     const transition = await barrier.beginBlocking(subjectIdentifier);
     await barrier.prepareRepair(transition, "enabled");
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "deferred",
     });
     expect(await state(store)).toBe("blocking");
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "enabled",
     });
   });
@@ -116,7 +116,7 @@ describe("Subject Access repair", () => {
     const transition = await barrier.beginBlocking(subjectIdentifier);
     await barrier.prepareRepair(transition, "disabled");
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "disabled",
     });
     expect(await state(store)).toBe("disabled");
@@ -131,7 +131,7 @@ describe("Subject Access repair", () => {
     const transition = await barrier.beginBlocking(subjectIdentifier);
     await barrier.prepareRepair(transition, "enabled");
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "deferred",
     });
     expect(await state(store)).toBe("blocking");
@@ -156,7 +156,7 @@ describe("Subject Access repair", () => {
       random: { uuid: () => "lease-missing" },
     });
 
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "deferred",
     });
     expect(resolve).not.toHaveBeenCalled();
@@ -171,7 +171,7 @@ describe("Subject Access repair", () => {
     const transition = await barrier.beginBlocking(subjectIdentifier);
     await barrier.prepareRepair(transition, "enabled");
 
-    await expect(repair.repairPending({ limit: 10 })).resolves.toEqual({
+    expect(await repair.repairPending({ limit: 10 })).toEqual({
       disabled: 0,
       enabled: 0,
       deferred: 0,
@@ -179,7 +179,7 @@ describe("Subject Access repair", () => {
       stable: 0,
     });
     expect(await state(store)).toBe("blocking");
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "enabled",
     });
     expect(warn).toHaveBeenCalledWith(
@@ -250,11 +250,11 @@ describe("Subject Access repair", () => {
     const slowWorker = createRepair().repairPending({ limit: 2 });
     await firstStarted.promise;
 
-    await expect(createRepair().repairPending({ limit: 1 })).resolves.toMatchObject({
+    expect(await createRepair().repairPending({ limit: 1 })).toMatchObject({
       enabled: 1,
     });
     releaseFirst();
-    await expect(slowWorker).resolves.toMatchObject({
+    expect(await slowWorker).toMatchObject({
       enabled: 1,
     });
   });

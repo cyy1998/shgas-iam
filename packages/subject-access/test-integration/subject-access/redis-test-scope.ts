@@ -6,28 +6,25 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ia
 import type { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 
+type SubjectAccessBacklog = Pick<
+  ReturnType<typeof createRedisSubjectAccessStore>,
+  | "claimRepairSubject"
+  | "claimTransitionRecovery"
+  | "finalize"
+  | "finalizeRepairSubject"
+  | "inspectRepairBacklog"
+  | "prepareRepair"
+  | "reconcileTransitionRecovery"
+  | "rescheduleRepairSubject"
+  | "rescheduleTransitionRecovery"
+>;
+
 export interface SubjectAccessRedisTestScope {
   readonly bootstrap: SubjectAccessBootstrap;
   readonly writer: SubjectAccessBarrier;
   readonly observer: SubjectAccessBarrier;
-  readonly writerBacklog: Pick<
-    ReturnType<typeof createRedisSubjectAccessStore>,
-    | "claimRepairSubject"
-    | "finalize"
-    | "finalizeRepairSubject"
-    | "inspectRepairBacklog"
-    | "prepareRepair"
-    | "rescheduleRepairSubject"
-  >;
-  readonly observerBacklog: Pick<
-    ReturnType<typeof createRedisSubjectAccessStore>,
-    | "claimRepairSubject"
-    | "finalize"
-    | "finalizeRepairSubject"
-    | "inspectRepairBacklog"
-    | "prepareRepair"
-    | "rescheduleRepairSubject"
-  >;
+  readonly writerBacklog: SubjectAccessBacklog;
+  readonly observerBacklog: SubjectAccessBacklog;
   readonly seedRepairIndex: (subjectIdentifiers: readonly string[], score?: number) => Promise<void>;
   readonly seedRepairAgeIndex: (subjectIdentifiers: readonly string[], score?: number) => Promise<void>;
   readonly removeRepairAgeEntry: (subjectIdentifier: string) => Promise<void>;
@@ -36,7 +33,11 @@ export interface SubjectAccessRedisTestScope {
 
 export async function createSubjectAccessRedisTestScope(
   harness: ReturnType<typeof createExclusiveRedisTestHarness>,
-  input: { writerTransitionIds: readonly string[]; observerTransitionIds: readonly string[] },
+  input: {
+    writerTransitionIds: readonly string[];
+    observerTransitionIds: readonly string[];
+    transitionRecoveryDelayMs?: number;
+  },
 ): Promise<SubjectAccessRedisTestScope> {
   const {
     clients: { writerRedis, observerRedis },
@@ -47,11 +48,13 @@ export async function createSubjectAccessRedisTestScope(
     keyPrefix,
     redis: writerRedis,
     transitionIds: input.writerTransitionIds,
+    transitionRecoveryDelayMs: input.transitionRecoveryDelayMs,
   });
   const observerClient = createSubjectAccessClient({
     keyPrefix,
     redis: observerRedis,
     transitionIds: input.observerTransitionIds,
+    transitionRecoveryDelayMs: input.transitionRecoveryDelayMs,
   });
   return {
     bootstrap: createSubjectAccessBootstrap({
@@ -83,11 +86,17 @@ export async function createSubjectAccessRedisTestScope(
   };
 }
 
-function createSubjectAccessClient(input: { keyPrefix: string; redis: Redis; transitionIds: readonly string[] }) {
+function createSubjectAccessClient(input: {
+  keyPrefix: string;
+  redis: Redis;
+  transitionIds: readonly string[];
+  transitionRecoveryDelayMs: number | undefined;
+}) {
   let transitionIdIndex = 0;
   const backlog = createRedisSubjectAccessStore({
     keyPrefix: input.keyPrefix,
     redis: input.redis,
+    transitionRecoveryDelayMs: input.transitionRecoveryDelayMs,
   });
   const barrier = createSubjectAccessBarrier({
     clock: { nowDate: () => new Date() },

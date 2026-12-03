@@ -9,6 +9,7 @@ import {
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createSubjectAccessRepair } from "@iam/subject-access/recovery";
 import { createInMemorySubjectAccessStore } from "@iam/subject-access/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createImmediateUnitOfWork } from "@iam/unit-of-work/testing";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
@@ -112,13 +113,15 @@ describe("Subject Access account lifecycle", () => {
     barrier.beginBlocking = mock(barrier.beginBlocking);
     const mutate = mock(async () => undefined);
 
-    await expect(
-      lifecycle.run({
-        subjectIdentifier,
-        disposition: "disabled",
-        mutate,
-      }),
-    ).rejects.toBe(intentError);
+    expect(
+      await captureRejection(
+        lifecycle.run({
+          subjectIdentifier,
+          disposition: "disabled",
+          mutate,
+        }),
+      ),
+    ).toBe(intentError);
 
     expect(barrier.beginBlocking).not.toHaveBeenCalled();
     expect(mutate).not.toHaveBeenCalled();
@@ -164,13 +167,15 @@ describe("Subject Access account lifecycle", () => {
     barrier.abortBegin = mock(async () => undefined);
     const mutate = mock(async () => "must not run");
 
-    await expect(
-      lifecycle.run({
-        subjectIdentifier,
-        disposition: "disabled",
-        mutate,
-      }),
-    ).rejects.toBe(pending);
+    expect(
+      await captureRejection(
+        lifecycle.run({
+          subjectIdentifier,
+          disposition: "disabled",
+          mutate,
+        }),
+      ),
+    ).toBe(pending);
 
     expect(barrier.abortBegin).toHaveBeenCalledWith(receipt);
     expect(mutate).not.toHaveBeenCalled();
@@ -197,18 +202,20 @@ describe("Subject Access account lifecycle", () => {
     const uow = createImmediateUnitOfWork({});
     const revokeSessions = mock(async () => undefined);
 
-    await expect(
-      lifecycle.run({
-        subjectIdentifier,
-        disposition: "disabled",
-        mutate: () =>
-          uow.transaction(async () => {
-            expect((await readRecord(store))?.state).toBe("blocking");
-            throw mutationError;
-          }),
-        revokeSessions,
-      }),
-    ).rejects.toBe(mutationError);
+    expect(
+      await captureRejection(
+        lifecycle.run({
+          subjectIdentifier,
+          disposition: "disabled",
+          mutate: () =>
+            uow.transaction(async () => {
+              expect((await readRecord(store))?.state).toBe("blocking");
+              throw mutationError;
+            }),
+          revokeSessions,
+        }),
+      ),
+    ).toBe(mutationError);
 
     expect(await readRecord(store)).toEqual(initialRecord);
     expect(await repairBacklog(store)).toEqual([]);
@@ -230,18 +237,20 @@ describe("Subject Access account lifecycle", () => {
     const ownershipError = new Error("transition owner is no longer pending");
     const uow = createImmediateUnitOfWork({});
 
-    await expect(
-      lifecycle.run({
-        subjectIdentifier,
-        disposition: "disabled",
-        mutate: () =>
-          uow.transaction(async () => {
-            expect((await readRecord(store))?.state).toBe("blocking");
-            if (!intentReaped) return await domainMutation();
-            throw ownershipError;
-          }),
-      }),
-    ).rejects.toBe(ownershipError);
+    expect(
+      await captureRejection(
+        lifecycle.run({
+          subjectIdentifier,
+          disposition: "disabled",
+          mutate: () =>
+            uow.transaction(async () => {
+              expect((await readRecord(store))?.state).toBe("blocking");
+              if (!intentReaped) return await domainMutation();
+              throw ownershipError;
+            }),
+        }),
+      ),
+    ).toBe(ownershipError);
 
     expect(barrier.beginBlocking).toHaveBeenCalledWith(subjectIdentifier, { transitionId });
     expect(domainMutation).not.toHaveBeenCalled();
@@ -258,15 +267,17 @@ describe("Subject Access account lifecycle", () => {
     const { lifecycle, store, warn } = createHarness();
     const unknownOutcome = new Error("connection lost while committing");
 
-    await expect(
-      lifecycle.run({
-        subjectIdentifier,
-        disposition: "disabled",
-        mutate: async () => {
-          throw unknownOutcome;
-        },
-      }),
-    ).rejects.toBe(unknownOutcome);
+    expect(
+      await captureRejection(
+        lifecycle.run({
+          subjectIdentifier,
+          disposition: "disabled",
+          mutate: async () => {
+            throw unknownOutcome;
+          },
+        }),
+      ),
+    ).toBe(unknownOutcome);
 
     expect((await readRecord(store))?.state).toBe("blocking");
     expect(await repairBacklog(store)).toEqual([]);
@@ -319,8 +330,8 @@ describe("Subject Access account lifecycle", () => {
     const { lifecycle, store } = createHarness();
     const events: string[] = [];
 
-    await expect(
-      lifecycle.run({
+    expect(
+      await lifecycle.run({
         subjectIdentifier,
         disposition: "disabled",
         mutate: async () => {
@@ -332,7 +343,7 @@ describe("Subject Access account lifecycle", () => {
           events.push("sessions:revoked");
         },
       }),
-    ).resolves.toBe("committed");
+    ).toBe("committed");
 
     expect((await readRecord(store))?.state).toBe("disabled");
     expect(await repairBacklog(store)).toEqual([]);
@@ -384,15 +395,15 @@ describe("Subject Access account lifecycle", () => {
     });
     const revokeSessions = mock(async () => undefined);
 
-    await expect(
-      lifecycle.run({
+    expect(
+      await lifecycle.run({
         subjectIdentifier,
         disposition: "disabled",
         mutate: async () => "committed",
         revokeSessions,
         observability: { requestId: "req-1", traceId: "trace-1" },
       }),
-    ).resolves.toBe("committed");
+    ).toBe("committed");
 
     expect((await readRecord(store))?.state).toBe("blocking");
     expect(await repairBacklog(store)).toEqual([subjectIdentifier]);
@@ -469,12 +480,12 @@ describe("Subject Access account lifecycle", () => {
       logger: { warn: () => undefined },
       random: { uuid: () => "30000000-0000-4000-8000-000000000001" },
     });
-    await expect(repair.repairSubject(subjectIdentifier)).resolves.toEqual({
+    expect(await repair.repairSubject(subjectIdentifier)).toEqual({
       status: "enabled",
     });
 
     barrier.prepareRepair = prepareRepair;
-    await expect(lifecycle.confirmCommit(pending.receipt, pending.targetState)).resolves.toBeUndefined();
+    expect(await lifecycle.confirmCommit(pending.receipt, pending.targetState)).toBeUndefined();
   });
 
   test("keeps re-enabled accounts blocking until publication repair", async () => {
@@ -497,14 +508,14 @@ describe("Subject Access account lifecycle", () => {
     const { lifecycle, store } = createHarness();
     const revokeSessions = mock(async () => undefined);
 
-    await expect(
-      lifecycle.run({
+    expect(
+      await lifecycle.run({
         subjectIdentifier,
         disposition: (result) => (result.changed ? "disabled" : "restore_previous"),
         mutate: async () => ({ changed: false, value: "unchanged" }),
         revokeSessions,
       }),
-    ).resolves.toEqual({ changed: false, value: "unchanged" });
+    ).toEqual({ changed: false, value: "unchanged" });
 
     expect(await readRecord(store)).toEqual(initialRecord);
     expect(await repairBacklog(store)).toEqual([]);
