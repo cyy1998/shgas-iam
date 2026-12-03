@@ -81,7 +81,8 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
       cache: createSubjectFactsRedisCache(redis),
       observability: createSubjectFactsLoggerObservability(logger),
     });
-    const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(db) });
+    const clientRepository = createClientSnapshotRepository(db);
+    const snapshots = createClientSnapshots({ redis, source: clientRepository });
     const credentials = createClientSecretAuthenticator(snapshots.credential);
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
@@ -96,6 +97,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
     };
     const customSso = createCustomSsoComposition({
       ...transport,
+      listEnabledSsoRedirectTargets: clientRepository.listEnabledSsoRedirectTargets,
       authorization: {
         ...shared,
         namespace: env.sessionKernel.namespace,

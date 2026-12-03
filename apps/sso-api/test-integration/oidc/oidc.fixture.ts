@@ -208,6 +208,7 @@ export async function fixture({
         logger,
         loginEndpoint: "/portal/login",
         retryAfterSeconds: 3,
+        listEnabledSsoRedirectTargets: async () => [],
       });
     const composition = createOidcComposition({
       operations,

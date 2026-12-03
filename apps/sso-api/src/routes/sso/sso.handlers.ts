@@ -3,9 +3,20 @@ import * as resp from "@iam/api-core/http";
 import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { decodeCustomSsoClientCode, expireCustomSsoCookies } from "@iam/api-core/http/custom-sso-transport";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
-import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
+import {
+  type ClientSnapshotReader,
+  ClientSnapshotUnavailableError,
+  type ClientSnapshotValue,
+} from "@iam/client-snapshot";
+import {
+  ApiErrorCode,
+  ClientCodeSchema,
+  ClientSsoProtocol,
+  ClientStatus,
+  isRootRelativeNavigation,
+} from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
-import { InvalidSsoClientError } from "@iam/custom-sso";
+import { type createSsoRedirectUrlValidator, InvalidRedirectUriError, InvalidSsoClientError } from "@iam/custom-sso";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
@@ -60,16 +71,83 @@ export function createSsoEndpointsHandler(deps: SsoEndpointsOptions) {
   return endpointsConfiguration;
 }
 
+type SsoRedirectTarget = Pick<ClientSnapshotValue, "clientCode" | "ssoConfig">;
+
 interface LogoutHandlerOptions {
-  config: { projectionRetryAfterSeconds: number; loginEndpoint: string };
+  config: { projectionRetryAfterSeconds: number; loginEndpoint: string; managedOrigins: readonly string[] };
+  clients: ClientSnapshotReader;
+  listEnabledSsoRedirectTargets: () => Promise<readonly SsoRedirectTarget[]>;
+  redirectUrls: ReturnType<typeof createSsoRedirectUrlValidator>;
   logout: (token: string | undefined, allowApplicationToken: boolean) => Promise<boolean>;
+}
+
+function parseAbsoluteLogoutRedirect(value: string): URL {
+  if (
+    !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/iu.test(value) ||
+    /[\s\\]/u.test(value) ||
+    [...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+  ) {
+    throw new InvalidRedirectUriError();
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new InvalidRedirectUriError();
+  }
+  if (url.username !== "" || url.password !== "") throw new InvalidRedirectUriError();
+  return url;
+}
+
+async function acquireLogoutRedirectTargets(deps: LogoutHandlerOptions, client: string | undefined) {
+  if (client === undefined) return await deps.listEnabledSsoRedirectTargets();
+
+  const snapshot = await deps.clients.acquire(client);
+  if (snapshot.kind === "absent" || snapshot.value.status !== ClientStatus.Enable || !snapshot.value.ssoEnabled) {
+    return [];
+  }
+  return [snapshot.value];
+}
+
+async function resolveLogoutRedirect(
+  deps: LogoutHandlerOptions,
+  { redirectUrl, client }: { redirectUrl?: string; client?: string },
+) {
+  if (redirectUrl === undefined) return deps.config.loginEndpoint;
+  if (isRootRelativeNavigation(redirectUrl)) return redirectUrl;
+
+  const url = parseAbsoluteLogoutRedirect(redirectUrl);
+  if (deps.config.managedOrigins.includes(url.origin)) return url.href;
+
+  let targets: readonly SsoRedirectTarget[];
+  try {
+    targets = await acquireLogoutRedirectTargets(deps, client);
+  } catch (error) {
+    throw mapRetryableUnavailableError(client === undefined ? new ClientSnapshotUnavailableError() : error, {
+      retryAfterSeconds: deps.config.projectionRetryAfterSeconds,
+    });
+  }
+
+  for (const { clientCode, ssoConfig } of targets) {
+    if (ssoConfig?.protocol === ClientSsoProtocol.Oidc && ssoConfig.postLogoutRedirectUris.includes(redirectUrl)) {
+      return url.href;
+    }
+    if (
+      ssoConfig?.protocol === ClientSsoProtocol.CustomSso &&
+      deps.redirectUrls.normalizeAllowed(clientCode, redirectUrl, ssoConfig.validRedirectUrls) !== null
+    ) {
+      return url.href;
+    }
+  }
+  throw new InvalidRedirectUriError();
 }
 
 export function createLogoutHandler(deps: LogoutHandlerOptions) {
   const logout: SsoRouteHandler<"logout"> = async (c) => {
-    const { redirectUrl, token } = c.req.valid("query");
+    const query = c.req.valid("query");
+    const redirectUrl = await resolveLogoutRedirect(deps, query);
     const globalSessionCookie = getCookie(c, "global_session");
-    const sessionToken = globalSessionCookie ?? token;
+    const sessionToken = globalSessionCookie ?? query.token;
     await runCustomSsoHttpBoundary(
       c,
       {
@@ -79,7 +157,7 @@ export function createLogoutHandler(deps: LogoutHandlerOptions) {
       () => deps.logout(sessionToken, globalSessionCookie === undefined),
     );
     expireCustomSsoCookies(c, ["global_session"]);
-    return c.redirect(redirectUrl ?? deps.config.loginEndpoint);
+    return c.redirect(redirectUrl);
   };
 
   return logout;

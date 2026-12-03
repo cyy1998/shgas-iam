@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import type { ClientSnapshotValue } from "@iam/client-snapshot";
+import {
+  ClientSnapshotUnavailableError,
+  type ClientSnapshotValue,
+  ClientSnapshotValueSchema,
+} from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import {
@@ -22,6 +26,7 @@ import {
 } from "@iam/contracts";
 import { CustomSsoManagedFailure } from "@iam/custom-sso";
 import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
+import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import {
   clients,
   customAttributeDefinitions,
@@ -396,6 +401,128 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
   }
 });
 
+test("logout checks enabled Custom SSO and OIDC registrations before altering the browser session", async () => {
+  const { db } = getDatabase();
+  const custom = {
+    protocol: ClientSsoProtocol.CustomSso,
+    callbackType: ClientSsoCallbackType.Managed,
+    validRedirectUrls: ["https://business.example/return/*"],
+    subjectClaims: [SubjectClaim.SubjectIdentifier],
+  } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;
+  const oidc = {
+    protocol: ClientSsoProtocol.Oidc,
+    clientType: OidcClientType.Public,
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: ["https://rp.example/logout?complete=yes"],
+    allowedScopes: [OidcScope.OpenId],
+  } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;
+  const defaults = { clientSecret: "internal-secret", extAttributes: {}, ssoEnabled: true };
+  await db.insert(clients).values([
+    { ...defaults, clientCode: "business", clientName: "Business", ssoConfig: custom },
+    { ...defaults, clientCode: "oidc", clientName: "OIDC", ssoConfig: oidc },
+    {
+      ...defaults,
+      clientCode: "disabled",
+      clientName: "Disabled",
+      status: ClientStatus.Disable,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://disabled.example/logout"] },
+    },
+    {
+      ...defaults,
+      clientCode: "deleted",
+      clientName: "Deleted",
+      isDelete: true,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://deleted.example/logout"] },
+    },
+    {
+      ...defaults,
+      clientCode: "sso-off",
+      clientName: "SSO disabled",
+      ssoEnabled: false,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://sso-off.example/logout"] },
+    },
+  ]);
+  const repository = createClientSnapshotRepository(db);
+  let unavailable: "registry" | "snapshot" | undefined;
+  const f = await fixture({
+    async listEnabledSsoRedirectTargets() {
+      if (unavailable === "registry") throw new Error("Database unavailable");
+      return await repository.listEnabledSsoRedirectTargets();
+    },
+    clients: {
+      async acquire(code) {
+        if (unavailable === "snapshot") throw new ClientSnapshotUnavailableError();
+        const row = await repository.loadClient(code);
+        return row ? { kind: "present", value: ClientSnapshotValueSchema.parse(row) } : { kind: "absent" };
+      },
+    },
+  });
+  try {
+    const token = await f.login();
+    const headers = { Cookie: `global_session=${token}` };
+    const logout = (query: { client?: string; redirectUrl?: string }, init?: RequestInit) =>
+      f.app.request(`/sso/logout?${new URLSearchParams(query)}`, init);
+    for (const [redirectUrl, client] of [
+      ["/admin", undefined],
+      ["https://iam.internal/portal/login", undefined],
+      ["https://iam.example/portal/login", undefined],
+      ["https://business.example/return/done?keep=yes", "business"],
+      ["https://business.example/return/done?keep=yes", undefined],
+      ["https://rp.example/logout?complete=yes", "oidc"],
+      ["https://rp.example/logout?complete=yes", undefined],
+    ] as const) {
+      const response = await logout({ redirectUrl, ...(client ? { client } : {}) });
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe(redirectUrl);
+    }
+
+    for (const query of [
+      { redirectUrl: "https://unregistered.example/logout" },
+      { redirectUrl: "javascript:alert(1)" },
+      { redirectUrl: "//unregistered.example/" },
+      { redirectUrl: "https://user:pass@iam.example/" },
+      { redirectUrl: "https://rp.example:443/logout?complete=yes", client: "oidc" },
+      ...["disabled", "deleted", "sso-off"].flatMap((client) => {
+        const redirectUrl = `https://${client}.example/logout`;
+        return [{ client, redirectUrl }, { redirectUrl }];
+      }),
+    ]) {
+      const response = await logout(query, { headers });
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Location")).toBeNull();
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+    }
+    for (const source of ["registry", "snapshot"] as const) {
+      unavailable = source;
+      const response = await logout(
+        {
+          redirectUrl: "https://business.example/return/done",
+          ...(source === "snapshot" ? { client: "business" } : {}),
+        },
+        { headers },
+      );
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("3");
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+    }
+    const stillActive = await f.operations.run((operation) =>
+      f.kernel.forOperation(operation).resolveUserSession(token),
+    );
+    expect(stillActive.status).toBe("resolved");
+
+    const response = await logout({}, { headers });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/portal/login");
+    expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    const terminated = await f.operations.run((operation) =>
+      f.kernel.forOperation(operation).resolveUserSession(token),
+    );
+    expect(terminated.status).toBe("terminated");
+  } finally {
+    await f.close();
+  }
+});
+
 test("unified login guard preserves temporary Cookie state and logout terminates the observed root", async () => {
   const f = await fixture();
   try {
@@ -723,9 +850,7 @@ test.each(["managed", "business"])("%s Token can logout after callback classific
         ? new URL(response.headers.get("Location")!).searchParams.get("token")!
         : (await response.json()).data.sid;
     f.setClient({ ...f.getClient(), ssoConfig: purpose === "managed" ? businessConfig : f.config });
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     const used = await f.use(token);
     expect(used.status).toBe(401);
@@ -1963,10 +2088,9 @@ test("root Cookie takes precedence over query application Token during logout", 
     const issued = await f.exchange(await f.authorize());
     const body = await issued.json();
     const currentRoot = await f.login();
-    const response = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-      { headers: { Cookie: `global_session=${currentRoot}` } },
-    );
+    const response = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`, {
+      headers: { Cookie: `global_session=${currentRoot}` },
+    });
     expect(response.status).toBe(302);
     const original = await f.use(body.data.sid);
     expect(original.status).toBe(200);
@@ -1995,9 +2119,7 @@ test("application Token logout terminates its root after the callback delivery p
         subjectClaims: client.ssoConfig.subjectClaims,
       },
     });
-    const response = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const response = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
     expect(response.status).toBe(302);
     const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
     expect(root.status).toBe("terminated");
@@ -2016,9 +2138,7 @@ test("managed application Token logout remains available during Client Maintenan
     f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
     f.state.permission = "disabled";
     const permissionReads = f.state.permissionReads;
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     expect(f.state.permissionReads).toBe(permissionReads);
     const original = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
@@ -2040,9 +2160,7 @@ for (const gate of ["disabled", "sso-disabled"] as const) {
         ...f.getClient(),
         ...(gate === "disabled" ? { status: ClientStatus.Disable } : { ssoEnabled: false }),
       });
-      const logout = await f.request(
-        `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-      );
+      const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
       expect(logout.status).toBe(401);
       const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
       expect(root.status).toBe("resolved");
@@ -2064,9 +2182,7 @@ test("application Token logout uses immutable owner and identity despite a later
       return await sessions.openClientSession(root.value, { clientId: "app", protocol: "oidc" });
     });
     expect(opened.status).toBe("reused");
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
     expect(logout.status).toBe(302);
     const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
     expect(root.status).toBe("terminated");

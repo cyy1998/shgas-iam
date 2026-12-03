@@ -33,6 +33,7 @@ export interface CustomSsoFixtureOptions {
   credentials?: CustomSsoCompositionOptions["access"]["credentials"];
   admission?: CustomSsoAuthorizationOptions["admission"];
   wechatQrEnabled?: boolean;
+  listEnabledSsoRedirectTargets?: CustomSsoCompositionOptions["listEnabledSsoRedirectTargets"];
 }
 
 export async function fixture({
@@ -47,6 +48,7 @@ export async function fixture({
   credentials,
   admission,
   wechatQrEnabled = false,
+  listEnabledSsoRedirectTargets = async () => [],
 }: CustomSsoFixtureOptions = {}) {
   const url = apiRedis.url;
   const resources = createTestResourceCleanupStack();
@@ -112,6 +114,14 @@ export async function fixture({
       ...loggerOptions,
       wechatQrEnabled,
       operations,
+      endpoints: {
+        ssoInternalOrigin: "https://iam.internal",
+        ssoExternalOrigin: "https://iam.example",
+        authorizationEndpoint: "/sso/authorize",
+        logoutEndpoint: "/sso/logout",
+        thirdPartyOAEndpoint: "/sso/thirdparty/oa",
+      },
+      listEnabledSsoRedirectTargets,
       authorization: {
         kernel,
         clients: clients ?? {

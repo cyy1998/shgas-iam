@@ -159,7 +159,8 @@ export const logout = createRoute({
   tags,
   request: {
     query: z.object({
-      redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
+      redirectUrl: z.string().min(1).optional().openapi({ example: "/portal/login" }),
+      client: CustomSsoClientCodeSchema.optional(),
       token: z.string().optional().openapi({ example: "abcd" }),
     }),
   },
@@ -168,7 +169,7 @@ export const logout = createRoute({
     [HttpStatusCodes.MOVED_TEMPORARILY]: {
       description: "登出成功",
     },
-    [HttpStatusCodes.SERVICE_UNAVAILABLE]: customSsoUnavailableResponse,
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: createCustomSsoUnavailableResponse("应用跳转配置或会话暂时不可用"),
   },
 });
 

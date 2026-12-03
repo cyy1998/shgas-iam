@@ -43,6 +43,7 @@ export interface CustomSsoCompositionOptions {
   logger: SsoEndpointsOptions["logger"];
   loginEndpoint: string;
   retryAfterSeconds: number;
+  listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   wechatQrEnabled?: boolean;
   endpoints?: SsoEndpointsOptions["config"];
 }
@@ -55,10 +56,8 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     assertPermission: (operation, subjectIdentifier) =>
       requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
   });
-  const customSso = createCustomSsoAuthorization({
-    ...options.authorization,
-    redirectUrls: createSsoRedirectUrlValidator({ logger: options.logger }),
-  });
+  const redirectUrls = createSsoRedirectUrlValidator({ logger: options.logger });
+  const customSso = createCustomSsoAuthorization({ ...options.authorization, redirectUrls });
   const customAccess = createCustomSsoOperations({
     ...options.access,
     redis,
@@ -107,7 +106,16 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   router.openapi(
     routes.logout,
     createLogoutHandler({
-      config: { loginEndpoint: options.loginEndpoint, projectionRetryAfterSeconds: retryAfterSeconds },
+      config: {
+        loginEndpoint: options.loginEndpoint,
+        projectionRetryAfterSeconds: retryAfterSeconds,
+        managedOrigins: options.endpoints
+          ? [options.endpoints.ssoInternalOrigin, options.endpoints.ssoExternalOrigin]
+          : [],
+      },
+      clients,
+      redirectUrls,
+      listEnabledSsoRedirectTargets: options.listEnabledSsoRedirectTargets,
       logout: (token, allowApplicationToken) =>
         operations.run((operation) => roots.forOperation(operation).logout(token, allowApplicationToken)),
     }),
