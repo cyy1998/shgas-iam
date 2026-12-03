@@ -35,15 +35,18 @@
 
 ## 企业微信扫码登录配置
 
-1. **企微后台与服务配置**：企微自建应用配置公网 HTTPS 可信域名，确认 Auth API 可出网 HTTPS 访问 `qyapi.weixin.qq.com`。Auth API 全副本配齐 `IAM_AUTH_API_WECHAT_CORP_ID`/`CORP_SECRET`/`WECHAT_QR_AGENT_ID`/`WECHAT_QR_CALLBACK_URL`（使用 `IAM_AUTH_API_SSO_EXTERNAL_ORIGIN` 域名 + 固定路径 `/sso/wechat-qr/mobile/callback`），SSO API 设 `IAM_SSO_API_WECHAT_QR_ENABLED=true`；内外网须使用不同 hostname。
-2. **前置 NGINX 与 APISIX 隔离**：前置 NGINX 终止公网 TLS，仅向公网 HTTPS 开放 `/sso/wechat-qr/mobile/*`（公网 HTTP 拒绝转发，禁绕过直连）。APISIX 配置高优先级扫码路由：手机端仅匹配公网域名并覆盖 `X-IAM-Entry-Network: external`，桌面端 `/api/iam/auth/wechat-qr*` 仅走内网并覆盖 `internal`；SSE 保留流式与 `X-Accel-Buffering: no`（读超时长于心跳）。
+1. **企微后台与正交能力配置**：在企微自建应用配置公网 HTTPS 可信域名，确认承接手机回调的 Auth API 可出网 HTTPS 访问 `qyapi.weixin.qq.com`。Auth API 将桌面出码与手机回调拆分为两项正交能力按实例启用（SSO API 不再配置企微扫码开关，桌面登录页通过同源 `GET /api/iam/auth/capabilities` 发现能力）：
+   - **桌面出码能力**（挂载 `/api/iam/auth/wechat-qr*` 并在 `GET /api/iam/auth/capabilities` 返回 `wechatQrEnabled: true`）：在需要出码的入口 Auth API（纯内网或公网实例均可）配置 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 为规范的公网 `https:` origin（如 `https://iam.example.com`）。该实例须与同入口 SSO API 保持入口 origin（`IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_SSO_API_SSO_ORIGIN`）、OIDC namespace、Session Kernel namespace 与 Redis DB 一致。
+   - **手机回调能力**（挂载 `/sso/wechat-qr/mobile/*`）：在承接公网 HTTPS 回调的 Auth API 实例配齐 `IAM_AUTH_API_WECHAT_CORP_ID`、`IAM_AUTH_API_WECHAT_CORP_SECRET`、纯数字 `IAM_AUTH_API_WECHAT_QR_AGENT_ID` 与规范的 `https:` 回调地址 `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL`（路径固定为 `/sso/wechat-qr/mobile/callback`，hostname 须与该实例的 `IAM_AUTH_API_SSO_ORIGIN` 一致；后两项须成对配置，仅配一项时启动失败）。手机回调实例须与桌面出码实例共享 Redis DB 与 Session Kernel namespace。
+   - **典型组合**：内外网分入口部署时，内网 Auth API 仅配 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 指向公网 HTTPS origin，公网 Auth API 配置手机回调（也可同时配桌面出码）；单公网入口时，同一公网 Auth API 同时配置桌面出码（指向自身 `https:` origin）与手机回调。
+2. **前置 NGINX 与 APISIX 路由**：前置 NGINX 终止公网 TLS，仅向公网 HTTPS 开放 `/sso/wechat-qr/mobile/*`（公网 HTTP 拒绝转发，禁绕过直连）。APISIX 按 `http_host` 将各入口的 `/api/iam/auth/*`（含 `/api/iam/auth/capabilities` 与 `/api/iam/auth/wechat-qr*`）路由到该入口对应的 Auth API 上游，将公网 HTTPS Host 的 `/sso/wechat-qr/mobile/*` 路由到启用手机回调的 Auth API 上游；SSE 保留流式与 `X-Accel-Buffering: no`（读超时长于心跳）。
 3. **日志与追踪脱敏**：若启用 OTel，扫码路由的 sampler 设为 `always_off`。访问与错误日志须省略 query、Cookie、表单与 Referer，防止授权码、state 与续接句柄入日志。
-4. **部署与核验**：先应用 NGINX 规则，再按常规更新迁移并部署 Auth API、SSO API、Admin API、Admin、SSO 与网关路由（须确保处理用户删除的全部 Admin API 副本已同步更新，以同事务释放外部绑定；回退 Auth API 时保留新版 Admin API）。核验公网不出码、手机无 `global_session`、SSE 断连重连可读结果、公网 HTTP 与伪造入口头均被拦截后放流。关闭时将 SSO API 开关置 `false` 并清空 Auth API 扫码配置重建；Redis 备份恢复时关闭扫码入口等待在途请求过期后再开放。
+4. **部署与核验**：先应用 NGINX 与网关路由规则，再按常规更新迁移并部署 Auth API、SSO API、Admin API、Admin 与 SSO（须确保处理用户删除的全部 Admin API 副本已同步更新，以同事务释放外部绑定；回退 Auth API 时保留新版 Admin API）。核验各入口 `GET /api/iam/auth/capabilities` 的 `wechatQrEnabled` 符合预期（未启用桌面出码的入口不出码且 `/api/iam/auth/wechat-qr*` 不可用）、手机无 `global_session`、SSE 断连重连可读结果、公网 HTTP 被拦截后放流。关闭某入口桌面出码时清空该实例 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 并重建；关闭手机回调时同时清空 `IAM_AUTH_API_WECHAT_QR_AGENT_ID` 与 `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL` 并重建；Redis 备份恢复时关闭扫码入口等待在途请求过期后再开放。
 
-## OIDC 双入口配置
+## OIDC 入口配置
 
-- **服务配置**：设置 `IAM_SSO_API_SSO_INTERNAL_ORIGIN`、`IAM_SSO_API_SSO_EXTERNAL_ORIGIN`（纯 HTTP(S) origin，规范化加 `/oidc` 得 issuer；两项同值收敛为单 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`（生产 Compose 由 `IAM_SSO_{INTERNAL,EXTERNAL}_ORIGIN` 注入 Auth/SSO 两服务，企微扫码开启时两服务须共享同 origin 与 OIDC namespace）。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
-- **网关与核验**：APISIX 保留 `/oidc` 路径并按可信 host 覆盖 `X-IAM-Entry-Network`。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host/伪造头拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
+- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。多入口（如内网与公网）部署使用同一镜像按入口分别运行独立 Auth API 与 SSO API 实例，各自配置本入口 origin，并共享 PostgreSQL、Redis 与签名密钥。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
+- **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
 
 ## OIDC 签名密钥轮换
 
@@ -57,10 +60,10 @@
 ### 轮换步骤
 
 1. **停流排空**：备齐新 key B、预期公开 JWK 与回退配置，关闭 OIDC 入口与直连重试，停旧 SSO API signer 并排空，记录最后签名时刻上界。
-2. **切换启动**：将 A 移入 `PREVIOUS`、B 设为 `CURRENT`，启动全部 SSO API 副本（含扩容模板）。
-3. **逐副本与双入口核验**：在每个 APISIX 入口及每个 SSO API 副本核对 Discovery 和 JWKS。经 APISIX 请求时由网关注入可信入口头。直连只在受控管理网进行，并为每个适用的入口标签显式传入 `X-IAM-Entry-Network: internal` 或 `external`。缺少有效入口头时直连返回 `400`。
+2. **切换启动**：将 A 移入 `PREVIOUS`、B 设为 `CURRENT`，启动全部入口的所有 SSO API 副本（含扩容模板）。
+3. **逐入口与逐副本核验**：在每个 APISIX 入口及每个入口对应的全部 SSO API 副本核对 Discovery 和 JWKS（直连仅在受控管理网进行）。
 
-   将 `IAM_OIDC_CHECK_ORIGIN` 设为本次请求的 origin，将 `IAM_OIDC_EXPECTED_ISSUER` 设为该入口实际配置的 issuer（以 `/oidc` 结尾）。直连时设置 `IAM_OIDC_CHECK_ENTRY` 为对应标签，经 APISIX 时留空。将 `IAM_OIDC_EXPECTED_JWKS_FILE` 指向预先准备的公开 JWKS JSON，`keys` 包含 A、B 各自的 `kty/kid/alg/use/n/e`。脚本核对 Discovery 的 issuer 和 JWKS URI，以及两个预期公钥的完整字段和值。
+   将 `IAM_OIDC_CHECK_ORIGIN` 设为本次请求的 origin（经 APISIX 或直连副本管理地址），将 `IAM_OIDC_EXPECTED_ISSUER` 设为该入口实例实际配置的 issuer（`IAM_SSO_API_SSO_ORIGIN` 拼接 `/oidc`）。将 `IAM_OIDC_EXPECTED_JWKS_FILE` 指向预先准备的公开 JWKS JSON，`keys` 包含 A、B 各自的 `kty/kid/alg/use/n/e`。脚本核对 Discovery 的 issuer 和 JWKS URI，以及两个预期公钥的完整字段和值。
 
    ```bash
    (
@@ -69,18 +72,12 @@
      : "${IAM_OIDC_EXPECTED_ISSUER:?请设置 IAM_OIDC_EXPECTED_ISSUER}"
      : "${IAM_OIDC_EXPECTED_JWKS_FILE:?请设置 IAM_OIDC_EXPECTED_JWKS_FILE}"
      oidc_origin=${IAM_OIDC_CHECK_ORIGIN%/}
-     entry_header=()
-     case "${IAM_OIDC_CHECK_ENTRY:-}" in
-       internal|external) entry_header=(--header "X-IAM-Entry-Network: $IAM_OIDC_CHECK_ENTRY") ;;
-       '') ;;
-       *) printf '%s\n' 'IAM_OIDC_CHECK_ENTRY 必须是 internal 或 external' >&2; exit 1 ;;
-     esac
-     curl --disable --fail --silent --show-error --max-time 10 "${entry_header[@]}" \
+     curl --disable --fail --silent --show-error --max-time 10 \
        --url "$oidc_origin/oidc/.well-known/openid-configuration" |
        jq -es --arg issuer "$IAM_OIDC_EXPECTED_ISSUER" '
          length == 1 and (.[0] | .issuer == $issuer and .jwks_uri == ($issuer + "/jwks"))
        ' >/dev/null
-     curl --disable --fail --silent --show-error --max-time 10 "${entry_header[@]}" \
+     curl --disable --fail --silent --show-error --max-time 10 \
        --url "$oidc_origin/oidc/jwks" |
        jq -es --slurpfile expected "$IAM_OIDC_EXPECTED_JWKS_FILE" '
          length == 1 and ($expected | length) == 1 and
@@ -93,7 +90,7 @@
    )
    ```
 
-   在各副本实测 B 签发，确认 RP 刷新 JWKS 后可验证 B Token 和仍有效的 A Token，并验证须保留的 A 退出 hint。
+   在各入口与各副本实测 B 签发，确认 RP 刷新 JWKS 后可验证 B Token 和仍有效的 A Token，并验证须保留的 A 退出 hint。
 
 4. 全部通过后恢复流量。
 

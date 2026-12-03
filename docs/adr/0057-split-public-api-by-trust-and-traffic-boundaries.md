@@ -9,7 +9,7 @@ status: accepted
 ## 关键架构边界与取舍
 
 - **无服务间同步 HTTP RPC**：三服务经共享 `packages/*` 直连 PostgreSQL 与 Redis，避免在 `forward-auth` 等热路径增加网络跳数与级联超时；生产依赖闭包与跨服务导入由 `pnpm check:architecture` 强制隔离。
-- **企微扫码归 `auth-api` 与 Cookie `Path=/`**：扫码依赖企微/短信/SM2/bcrypt/写库，全部归 `auth-api`（仅经 `@iam/oidc/wechat-qr` 消费只读续接能力，不碰 OIDC 签名私钥）。为此将 `oidc_interaction_binding` Cookie 放宽至 `Path=/`（放弃在 APISIX 保留 `/oidc/wechat-qr/*` 反代到 `auth-api`，换取单一规范桌面扫码路径），并在 `sso-api` 增加非敏感开关 `IAM_SSO_API_WECHAT_QR_ENABLED` 供登录守卫感知。
+- **企微扫码归 `auth-api`、Cookie `Path=/` 与能力发现**：扫码依赖企微/短信/SM2/bcrypt/写库，全部归 `auth-api`（仅经 `@iam/oidc/wechat-qr` 消费只读续接能力，不碰 OIDC 签名私钥）。为此将 `oidc_interaction_binding` Cookie 放宽至 `Path=/`（放弃在 APISIX 保留 `/oidc/wechat-qr/*` 反代到 `auth-api`，换取单一规范桌面扫码路径）；登录能力发现归 `auth-api` 的 `GET /api/iam/auth/capabilities`（按是否启用桌面出码返回 `wechatQrEnabled`），`sso-api` 的 `login-guard` 仅裁决续接，不持有企微扫码开关。
 - **个人委托收紧为仅 `Client: iam` 根会话**：`/api/iam/delegations/*` 归 `integration-api` 并拒绝非 `iam` Client 与 Custom SSO Local Session，使 `integration-api` 彻底摆脱 `@iam/custom-sso` 依赖。3 个历史内部写接口（供应商组织/联系人）暂留 `integration-api`（目录查询持独立语句超时连接池，欢迎短信复用 `@iam/sms`），不另拆第 4 服务。
 - **暂维持统一 PostgreSQL 账号**：`sso-api` 在代码层限定只读业务表与追加审计日志，暂不拆分专用只读 PG 角色以控制首期运维改动面。
 - **APISIX 三端点双轨兼容**：`/oidc/*`、`/sso/*` 与 `/api/iam/internal/*` 稳定契约不变，IAM 自有前端切换至规范前缀；对 `/api/iam/public/user-info`、`/api/iam/auth/authz` 与 `/api/iam/auth/internal-authz` 在 APISIX 保留重写别名供第三方平滑迁移。服务入口与共享下沉明细见[系统架构视图](../engineering/system-architecture.md)与[后端架构](../engineering/backend-architecture.md)。

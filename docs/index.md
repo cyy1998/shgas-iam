@@ -24,7 +24,7 @@
 - [ADR-0029](adr/0029-check-subject-access-once-per-business-operation.md) — 单次业务操作 Subject Access 许可与在途边界
 - [ADR-0032](adr/0032-consume-published-subject-facts-for-authorization.md) — 共享主体投影、服务端 Catalog 与自定义属性统一披露
 - [ADR-0035](adr/0035-unify-user-and-client-session-lifecycles.md) — 两类会话模型、Redis 状态与时钟权威及一次消费
-- [ADR-0036](adr/0036-bind-oidc-to-internal-and-external-issuers.md) — OIDC 固定双 issuer 与域名 Cookie 隔离
+- [ADR-0036](adr/0036-bind-oidc-to-internal-and-external-issuers.md) — 单实例固定 origin/issuer、多入口独立容器隔离与域名 Cookie 隔离
 - [ADR-0038](adr/0038-derive-managed-sso-callback-from-redirect-origin.md) — Custom SSO 显式回调类型与托管 origin 推导
 - [ADR-0044](adr/0044-publish-gateway-configurations-through-a-stateless-api.md) — 无状态 Gateway API、单实例串行与有界补偿
 - [ADR-0046](adr/0046-unify-user-and-organization-read-documents.md) — 统一用户/组织文档模型、Internal Filter DSL 与恢复

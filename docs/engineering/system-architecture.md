@@ -5,7 +5,7 @@
 ## 逻辑拓扑
 
 - **入口与网关**：浏览器（`apps/admin`、`apps/sso` 静态资源）与第三方协议客户端经 **APISIX** 访问后端与业务 upstream；APISIX 通过 `forward-auth` 将用户会话鉴权转给 `sso-api`，将应用密钥鉴权转给 `integration-api`。配置调用方直连或经管理网访问 `apps/gateway`（`@iam/gateway-apisix`），后者只读认证 PostgreSQL Client 记录并调用 APISIX Admin API（底层存 etcd）。
-- **无同步 RPC 的运行时**：`apps/auth-api`（认证/风控/企微扫码/短信/账号自助）、`apps/sso-api`（Custom SSO/OIDC/网关用户鉴权）、`apps/integration-api`（M2M 鉴权/目录查询/委托/历史集成写）、`apps/admin-api`（Admin REST/tRPC）、`apps/worker`（队列消费/周期 repair/任职日度任务）与 `apps/ops`（一次性人工维护 CLI）均为 Bun 进程，各自经共享 `packages/*` 直连 PostgreSQL 与 Redis，**三个公共后端之间无同步 HTTP RPC**。
+- **无同步 RPC 的运行时**：`apps/auth-api`（认证/能力发现/风控/企微扫码/短信/账号自助）、`apps/sso-api`（Custom SSO/OIDC/网关用户鉴权）、`apps/integration-api`（M2M 鉴权/目录查询/委托/历史集成写）、`apps/admin-api`（Admin REST/tRPC）、`apps/worker`（队列消费/周期 repair/任职日度任务）与 `apps/ops`（一次性人工维护 CLI）均为 Bun 进程，各自经共享 `packages/*` 直连 PostgreSQL 与 Redis，**三个公共后端之间无同步 HTTP RPC**。每个 `auth-api` 与 `sso-api` 容器实例绑定单一入口 origin（`IAM_AUTH_API_SSO_ORIGIN`、`IAM_SSO_API_SSO_ORIGIN`），应用代码不含内外网分支；多入口（如内网与公网）部署使用同一镜像按入口分别运行独立容器实例，由 APISIX 按 `http_host` 分发。
 - **外部出口**：`auth-api` 连接短信网关与企业微信，`integration-api` 按需连接短信网关；外部发送均不可随数据库事务回滚。
 
 ### 请求入口与后台任务
@@ -25,7 +25,7 @@
 ## 信任边界
 
 - **浏览器与后端**：前端菜单、按钮与 `allowedActions` 只是呈现，每次请求均由后端按当前数据库事实授权（已获授权请求可能在并发撤权后完成）。
-- **代理与服务**：host/path、真实 IP 与 `X-IAM-Entry-Network` 依赖实际代理 CIDR 与网关覆盖，不能轻信未受控转发头。
+- **代理与服务**：每个 `auth-api` 与 `sso-api` 实例在启动配置中固定单一 origin，不从请求 `Host` 或网络入口头推导入口与 OIDC issuer；多入口由 APISIX 按 `http_host` 路由到对应上游。真实客户端 IP 依赖实际代理 CIDR 与网关覆盖（如 `X-Real-IP`、`X-Forwarded-For`），不能轻信未受控转发头。
 - **配置调用方与 Gateway**：每次请求凭当前 Client Internal Secret 只读认证 `scope` 对应 Client，调用方不可指定 APISIX 管理地址或 Admin Key；该校验不提供域名配额或完整多租户隔离。
 - **IAM 与第三方**：IAM 管理协议关系与在线状态，第三方自行负责本地会话退出与离线 ID Token 处理。
 

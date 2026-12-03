@@ -14,7 +14,7 @@ Issuer 为以 `/oidc` 结尾的完整 URL（如 `https://iam.example.com/oidc`�
 | Public       | `token_endpoint_auth_method=none`，form 传 `client_id`，强制 PKCE S256。         |
 | Confidential | `client_secret_basic`（SSO Secret）+ 强制 PKCE S256；拒绝 `client_secret_post`。 |
 
-Confidential 认证失败按 Client/IP 限流（60 秒窗口内失败 5 次暂时拒绝，成功兑换清零，限流不撤销 Code 或会话；可信代理配置见[OIDC 双入口配置](../releases/authentication-and-session.md#oidc-双入口配置)）。
+Confidential 认证失败按 Client/IP 限流（60 秒窗口内失败 5 次暂时拒绝，成功兑换清零，限流不撤销 Code 或会话；可信代理配置见[OIDC 入口配置](../releases/authentication-and-session.md#oidc-入口配置)）。
 
 ## 最小接入示例
 
