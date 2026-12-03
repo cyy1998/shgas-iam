@@ -6,12 +6,12 @@
 
 从 [生产环境模板](../../docker/.env.prod.example) 准备每台主机私有的 `docker/.env`（Compose 解析会校验所选文件全部必填项；用 `config --quiet` 校验而不泄露秘密）。
 
-| 编排                                                                | 服务与部署要求                                                                                                        |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [compose.prod.data.yaml](../../docker/compose.prod.data.yaml)       | PostgreSQL primary、两个 replica、Redis；replica 默认与 primary 同端口，分主机部署或改端口                            |
-| [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)       | Auth API、SSO API、Integration API、Admin API、SSO、Admin、两个独立 Worker 与 Gateway API；dashboard 用 `ops` profile |
-| [compose.prod.gateway.yaml](../../docker/compose.prod.gateway.yaml) | APISIX、etcd 与初始化服务                                                                                             |
-| [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)         | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                    |
+| 编排                                                                | 服务与部署要求                                                                                                                                  |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| [compose.prod.data.yaml](../../docker/compose.prod.data.yaml)       | PostgreSQL primary、两个 replica、Redis；replica 默认与 primary 同端口，分主机部署或改端口                                                      |
+| [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)       | Auth API（外网/内网）、SSO API（外网/内网）、Integration API、Admin API、SSO、Admin、两个独立 Worker 与 Gateway API；dashboard 用 `ops` profile |
+| [compose.prod.gateway.yaml](../../docker/compose.prod.gateway.yaml) | APISIX、etcd 与初始化服务                                                                                                                       |
+| [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)         | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                                              |
 
 - **连接与密钥核对**：Redis 客户端使用 `IAM_<APP>_REDIS_URL`（应用共享 `IAM_REDIS_URL`，Ops 独立 `IAM_OPS_REDIS_URL`），格式 `redis://[user:pass@]host[:port][/db]`（凭据特殊字符须百分号编码，且密码与服务端 `REDIS_PASSWORD` 匹配）。Auth API 与 SSO 前端的 SM2 公私钥及 `kid` 须配对；每个入口的 Auth API（`IAM_AUTH_API_SSO_ORIGIN`）与 SSO API（`IAM_SSO_API_SSO_ORIGIN`）仅配置单一 origin，须与 APISIX `http_host` 路由及 OIDC Client 一致（多入口部署为每个入口运行同镜像独立容器实例）；Gateway 须独立只读 PG 账号与 APISIX Admin 凭据（见[网关管理](apisix-gateway-release.md)）。
 - **生产 APISIX 配置文件**须先在网关宿主机准备好，并在 `docker/.env` 中显式填写 `APISIX_CONFIG_PATH`（建议使用绝对路径）。缺少此变量时 Compose 解析失败。挂载源须是已存在的文件，Compose 不会为错误路径创建目录。配置要求见[网关管理](apisix-gateway-release.md#服务与首次配置)。
@@ -64,7 +64,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```bash
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml config --quiet
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d \
-     auth-api sso-api integration-api admin-api worker-user-document worker-organization-document sso admin gateway-api
+     auth-api auth-api-internal sso-api sso-api-internal integration-api admin-api worker-user-document worker-organization-document sso admin gateway-api
    ```
 
 4. **空库首次初始化**：准备置于 Git 与镜像之外的私有 UTF-8 JSON（含 `admin`、`organization`、`position`、`adminRoleName` 及 `clients` [`iam`/`iam-admin`/`gds`]），并通过临时环境变量注入 `IAM_INITIAL_ADMIN_PASSWORD` 与三组 `IAM_INITIAL_{IAM,ADMIN,GDS}_{CLIENT,SSO}_SECRET`。保持公共流量关闭、允许匹配版本的两类 Worker 消费，按序执行：

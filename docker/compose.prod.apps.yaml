@@ -1,6 +1,6 @@
-# 生产自研应用：Auth API、SSO API、Integration API、Admin API、SSO、Admin、Worker 与 Gateway API。
+# 生产自研应用：Auth API（外网/内网）、SSO API（外网/内网）、Integration API、Admin API、SSO、Admin、Worker 与 Gateway API。
 # 各主机按服务部署，使用可达的数据库、Redis 和 APISIX 地址。
-# docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d auth-api sso-api integration-api admin-api
+# docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d auth-api auth-api-internal sso-api sso-api-internal integration-api admin-api
 # Gateway API 不编排 APISIX；发布前按 Gateway runbook 核验 APISIX 和只读数据库连接。
 # 与 data/gateway 共用项目；项目级清理必须加载本机完整文件集，日常维护指定服务 stop/rm。
 
@@ -22,7 +22,7 @@ x-worker-environment: &worker-environment
   IAM_WORKER_LOG_FORMAT: ${IAM_LOG_FORMAT:-json}
 
 services:
-  auth-api:
+  auth-api: &auth-api
     image: ${IAM_AUTH_API_IMAGE:-iam-auth-api:1.0.0}
     build:
       context: ..
@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30000}:30000"
-    environment:
+    environment: &auth-api-env
       IAM_AUTH_API_DATABASE_URL: ${IAM_AUTH_API_DATABASE_URL:-postgresql://${POSTGRES_USER:-iam}:${POSTGRES_PASSWORD}@${POSTGRES_PRIMARY_HOST}:${POSTGRES_PRIMARY_PORT:-5432}/${POSTGRES_DB:-iam_db}}
       IAM_AUTH_API_REDIS_URL: ${IAM_REDIS_URL:?set IAM_REDIS_URL}
       NODE_ENV: production
@@ -75,7 +75,18 @@ services:
       retries: 6
       start_period: 10s
 
-  sso-api:
+  auth-api-internal:
+    <<: *auth-api
+    ports:
+      - "${IAM_AUTH_API_INTERNAL_PUBLISHED_PORT:-30006}:30000"
+    environment:
+      <<: *auth-api-env
+      IAM_AUTH_API_SSO_ORIGIN: ${IAM_INTERNAL_SSO_ORIGIN:?set IAM_INTERNAL_SSO_ORIGIN}
+      IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: ${IAM_AUTH_API_INTERNAL_WECHAT_QR_MOBILE_ORIGIN:-${IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN:-}}
+      IAM_AUTH_API_WECHAT_QR_AGENT_ID: ""
+      IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: ""
+
+  sso-api: &sso-api
     image: ${IAM_SSO_API_IMAGE:-iam-sso-api:1.0.0}
     build:
       context: ..
@@ -84,7 +95,7 @@ services:
     restart: unless-stopped
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30002}:30002"
-    environment:
+    environment: &sso-api-env
       IAM_SSO_API_DATABASE_URL: ${IAM_SSO_API_DATABASE_URL:-postgresql://${POSTGRES_USER:-iam}:${POSTGRES_PASSWORD}@${POSTGRES_PRIMARY_HOST}:${POSTGRES_PRIMARY_PORT:-5432}/${POSTGRES_DB:-iam_db}}
       IAM_SSO_API_REDIS_URL: ${IAM_REDIS_URL:?set IAM_REDIS_URL}
       NODE_ENV: production
@@ -105,6 +116,15 @@ services:
       timeout: 5s
       retries: 6
       start_period: 10s
+
+  sso-api-internal:
+    <<: *sso-api
+    ports:
+      - "${IAM_SSO_API_INTERNAL_PUBLISHED_PORT:-30007}:30002"
+    environment:
+      <<: *sso-api-env
+      IAM_SSO_API_SSO_ORIGIN: ${IAM_INTERNAL_SSO_ORIGIN:?set IAM_INTERNAL_SSO_ORIGIN}
+      IAM_SSO_API_OIDC_COOKIE_SECURE: ${IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE:-${IAM_SSO_API_OIDC_COOKIE_SECURE:-true}}
 
   integration-api:
     image: ${IAM_INTEGRATION_API_IMAGE:-iam-integration-api:1.0.0}
