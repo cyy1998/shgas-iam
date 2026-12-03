@@ -29,23 +29,21 @@ describe("organization responsibility resolver", () => {
   test("returns no holder employments without querying for empty target input", async () => {
     const resolver = createOrganizationResponsibilityResolver(createInaccessibleDb());
 
-    await expect(
-      resolver.resolveHolderEmploymentIds({
-        targetOrganizationIds: [],
-        typeCodes: [OrganizationResponsibilityTypeCode.Head],
-        at: new Date("2026-08-20T00:00:00.000Z"),
-      }),
-    ).resolves.toEqual([]);
+    const holders = await resolver.resolveHolderEmploymentIds({
+      targetOrganizationIds: [],
+      typeCodes: [OrganizationResponsibilityTypeCode.Head],
+      at: new Date("2026-08-20T00:00:00.000Z"),
+    });
+    expect(holders).toEqual([]);
   });
 
   test("returns no catalog holders without querying for empty Type input", async () => {
     const resolver = createOrganizationResponsibilityResolver(createInaccessibleDb());
 
-    await expect(
-      resolver.resolveHolderEmploymentIdsByTypes({
-        typeCodes: [],
-        at: new Date("2026-08-20T00:00:00.000Z"),
-      }),
-    ).resolves.toEqual([]);
+    const holders = await resolver.resolveHolderEmploymentIdsByTypes({
+      typeCodes: [],
+      at: new Date("2026-08-20T00:00:00.000Z"),
+    });
+    expect(holders).toEqual([]);
   });
 });

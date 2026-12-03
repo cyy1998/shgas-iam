@@ -1,3 +1,4 @@
+import type { DbTransaction } from "@iam/db";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 
 export type PostgresTestHarness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
@@ -23,6 +24,17 @@ export async function createPostgresTestHarness() {
         return { queryCount, result };
       } finally {
         isMeasuringQueries = false;
+      }
+    },
+    async runInRollback(work: (db: DbTransaction) => Promise<void>) {
+      const rollback = new Error("Roll back integration test changes");
+      try {
+        await pg.db.transaction(async (db) => {
+          await work(db);
+          throw rollback;
+        });
+      } catch (error) {
+        if (error !== rollback) throw error;
       }
     },
   };
