@@ -1,10 +1,11 @@
-import { ApiErrorCode, ClientStatus, IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts";
+import { ApiErrorCode, ClientStatus, IMAGE_CAPTCHA_PROOF_HEADER, LoginPageGuardDecision } from "@iam/contracts";
 import { decryptLoginCredential } from "@iam/login-credential";
 import { LOGIN_CREDENTIAL_KID } from "@sso/constants/config";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
 import {
+  loginGuardResult,
   mockImageCaptchaFallback,
   mockLoginGuard,
   ok,
@@ -20,7 +21,9 @@ import { registerMswLifecycle } from "~sso/test/setup-msw";
 registerMswLifecycle();
 registerSsoAppLifecycle();
 
-const loginPath = "/portal/login?client=iam-admin&redirectUrl=http%3A%2F%2Fexample.test%2Fiam-admin";
+const ssoReturn = "a".repeat(43);
+const loginPath = `/portal/login?ssoReturn=${ssoReturn}`;
+const customResume = `/sso/resume?ssoReturn=${ssoReturn}`;
 const usernamePlaceholder = "请输入您的工号";
 const passwordPlaceholder = "请输入登录密码";
 
@@ -101,8 +104,7 @@ it("continues the original login when the user skips binding a phone", async () 
   await user.click(screen.getByRole("button", { name: /安全登录/ }));
   await user.click(await screen.findByRole("button", { name: "跳过" }));
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-  const target = new URL(replace.mock.calls[0][0], location.origin);
-  expect(target.searchParams.get("client")).toBe("iam-admin");
+  expect(replace).toHaveBeenCalledExactlyOnceWith(customResume);
 });
 
 it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
@@ -131,35 +133,36 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
   expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
 });
 
-it.each(["", "BMN"])(
-  "continues via the discovered endpoint preserving business parameters with loginType=%s",
-  async (loginType) => {
-    const replace = observeContinuation();
-    const guard = mockLoginGuard("continue");
-    server.use(
-      guard.handler,
-      http.get("*/sso/.well-known/authentication-configuration", () =>
-        ok({ authorizationEndpoint: `${location.origin}/sso/authorize`, logoutEndpoint: "/sso/logout" }),
-      ),
-    );
-    const continuation = {
-      client: "iam-admin",
-      redirectUrl: "https://business.example/callback%2Ftenant?keep=a%26b",
-      state: "opaque & state",
-      ssoReturn: "a".repeat(43),
-    };
-    renderSsoApp(`/portal/login?${new URLSearchParams({ ...continuation, loginType })}`);
+it("uses the Custom SSO guard application name and resumes the handle after password login", async () => {
+  const replace = observeContinuation();
+  const clientStatus = vi.fn(() => new HttpResponse(null, { status: 503 }));
+  server.use(
+    http.get("*/sso/login-guard", () =>
+      ok(loginGuardResult(LoginPageGuardDecision.Login, { clientCode: "expense", clientName: "费用报销" })),
+    ),
+    http.get("*/api/iam/auth/client/status", clientStatus),
+  );
+  const { user } = renderSsoApp(loginPath);
+  expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
+  fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
+  await user.click(screen.getByRole("button", { name: /安全登录/ }));
 
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    const target = new URL(replace.mock.calls[0][0], location.origin);
-    expect(target.origin).toBe(location.origin);
-    expect(target.pathname).toBe("/sso/authorize");
-    expect(Object.fromEntries(target.searchParams)).toEqual(continuation);
-    expect(guard.requests[0]?.searchParams.get("ssoReturn")).toBe(continuation.ssoReturn);
-    expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
-    expect(screen.queryByText("您的账号尚未绑定手机号")).not.toBeInTheDocument();
-  },
-);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(clientStatus).not.toHaveBeenCalled();
+});
+
+it.each(["", "BMN"])("continues a verified Custom SSO session with loginType=%s", async (loginType) => {
+  const replace = observeContinuation();
+  const guard = mockLoginGuard("continue");
+  server.use(guard.handler);
+  renderSsoApp(`${loginPath}&loginType=${loginType}`);
+
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(guard.requests.map(({ search }) => search)).toEqual([`?ssoReturn=${ssoReturn}`]);
+  expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
+  expect(screen.queryByText("您的账号尚未绑定手机号")).not.toBeInTheDocument();
+});
 
 it.each([
   ["expense", "费用报销"],
@@ -198,7 +201,7 @@ it("uses history replacement for OIDC continuation without mounting the login fo
   });
   observer.observe(document.body, { childList: true, subtree: true });
   server.use(
-    http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "continue" })),
+    http.get("*/oidc/login-guard", () => HttpResponse.json(loginGuardResult(LoginPageGuardDecision.Continue))),
     http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
   );
   try {
@@ -269,9 +272,6 @@ it("restores query and hash from the first-party callback after password login",
   const profile = "/portal/userInfo";
   server.use(http.get("*/api/iam/sso/user-info", () => serviceFailure(401, ApiErrorCode.Unauthorized, "未登录")));
   const view = renderSsoApp(profile + query + hash);
-  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
 
   const authorize = new URL(replace.mock.calls[0][0], location.origin);
@@ -281,10 +281,17 @@ it("restores query and hash from the first-party callback after password login",
   expect(callback.href).toBe(location.origin + profile);
   const state = authorize.searchParams.get("state");
   expect(state).toBe(`iam-first-party-navigation:v1:${query}${hash}`);
+  view.unmount();
+  replace.mockClear();
+  const loginView = renderSsoApp(loginPath);
+  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
+  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+
   callback.searchParams.set("token", "local-session");
   if (state) callback.searchParams.set("state", state);
-
-  view.unmount();
+  loginView.unmount();
   server.resetHandlers();
   renderSsoApp(callback.href, { restoreCallback: true });
   expect((await screen.findAllByText("张三"))[0]).toBeVisible();

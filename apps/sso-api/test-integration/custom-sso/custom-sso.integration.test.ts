@@ -82,7 +82,7 @@ test.each(["https://internal.example", "https://public.example"])(
       expect(login.origin).toBe(origin);
       const binding = /custom_sso_continuation=([^;]+)/u.exec(response.headers.get("set-cookie")!)![1];
       const token = await f.login();
-      const resumed = await f.app.request(`${origin}/sso/authorize?${login.searchParams}`, {
+      const resumed = await f.app.request(`${origin}/sso/resume?${login.searchParams}`, {
         headers: { Cookie: `global_session=${token}; custom_sso_continuation=${binding}` },
       });
       expect(resumed.status).toBe(302);
@@ -108,7 +108,7 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     expect(start.headers.get("location")).toStartWith("/portal/login?");
     const login = new URL(start.headers.get("location")!, "https://internal.example");
     const binding = /custom_sso_continuation=([^;]+)/u.exec(start.headers.get("set-cookie")!)![1];
-    expect(login.searchParams.has("token")).toBe(false);
+    expect([...login.searchParams.keys()]).toEqual(["ssoReturn"]);
     expect(login.searchParams.get("ssoReturn")).toHaveLength(43);
     f.setClient({
       ...f.getClient(),
@@ -125,20 +125,36 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     const guard = await f.app.request(`/sso/login-guard?${login.searchParams}`, { headers });
     expect(guard.status).toBe(200);
     const guardBody = await guard.json();
-    expect(guardBody.data.decision).toBe("continue");
-    const wrongBrowser = await f.app.request(`/sso/authorize?${login.searchParams}`, {
+    expect(guardBody.data).toEqual({ decision: "continue", clientCode: "iam", clientName: "IAM" });
+    const resume = `/sso/resume${login.search}`;
+    const wrongBrowser = await f.app.request(resume, {
       headers: { Cookie: `global_session=${token}` },
     });
-    expect(wrongBrowser.status).not.toBe(302);
-    const wrongStateQuery = new URLSearchParams(login.searchParams);
-    wrongStateQuery.set("state", "changed");
-    const wrongState = await f.app.request(`/sso/authorize?${wrongStateQuery}`, { headers });
-    expect(wrongState.status).toBe(400);
+    expect(wrongBrowser.status).toBe(400);
     const fresh = await f.app.request(`/sso/authorize?${query}`, { headers });
     expect(fresh.status).not.toBe(302);
+    const edited = f.getClient();
+    f.setClient({ ...edited, status: ClientStatus.Maintenance });
+    const paused = await f.app.request(resume, { headers });
+    expect(paused.status).toBe(503);
+    expect(paused.headers.get("retry-after")).toBe("3");
+    expect(paused.headers.getSetCookie()).toEqual([]);
+    f.setClient({
+      ...edited,
+      ssoConfig: {
+        protocol: ClientSsoProtocol.Oidc,
+        clientType: OidcClientType.Public,
+        redirectUris: ["https://app.example/callback"],
+        postLogoutRedirectUris: [],
+        allowedScopes: [OidcScope.OpenId],
+      },
+    });
+    const switched = await f.app.request(resume, { headers });
+    expect(switched.status).not.toBe(302);
+    f.setClient(edited);
     f.state.clientReads = 0;
     f.state.permissionReads = 0;
-    const resumed = await f.app.request(`/sso/authorize?${login.searchParams}`, { headers });
+    const resumed = await f.app.request(`${resume}&state=changed&redirectUrl=https://other.example/home`, { headers });
     expect(resumed.status).toBe(302);
     expect(f.state.clientReads).toBe(1);
     expect(f.state.permissionReads).toBe(1);
@@ -154,23 +170,8 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
     });
-    f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
-    const paused = await f.app.request(`/sso/authorize?${login.searchParams}`, { headers });
-    expect(paused.status).toBe(503);
-    expect(paused.headers.get("set-cookie")).toBeNull();
-    f.setClient({
-      ...f.getClient(),
-      status: ClientStatus.Enable,
-      ssoConfig: {
-        protocol: ClientSsoProtocol.Oidc,
-        clientType: OidcClientType.Public,
-        redirectUris: ["https://app.example/callback"],
-        postLogoutRedirectUris: [],
-        allowedScopes: [OidcScope.OpenId],
-      },
-    });
-    const switched = await f.app.request(`/sso/authorize?${login.searchParams}`, { headers });
-    expect(switched.status).not.toBe(302);
+    const replay = await f.app.request(resume, { headers });
+    expect(replay.status).toBe(400);
     await f.operations.run(async (operation) => {
       const relation = await f.kernel.forOperation(operation).resolveClientSessionForUse({
         clientId: "iam",
@@ -181,6 +182,64 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     });
   } finally {
     await f.scope.close();
+  }
+});
+
+test("Custom SSO preserves the continuation during admission failure and issues only one Code on concurrent resume", async () => {
+  const bothEvaluating = Promise.withResolvers<void>();
+  const finishAdmission = Promise.withResolvers<void>();
+  let admissionUnavailable = true;
+  let evaluating = 0;
+  const f = await fixture({
+    admission: {
+      async evaluate() {
+        if (admissionUnavailable) return "unavailable";
+        if (++evaluating === 2) bothEvaluating.resolve();
+        await finishAdmission.promise;
+        return "match";
+      },
+    },
+  });
+  try {
+    f.setClient({ ...f.getClient(), admissionEnabled: true, admissionFilter: {} });
+    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https://app.example/callback");
+    const location = start.headers.get("location");
+    const binding = start.headers.getSetCookie().find((cookie) => cookie.startsWith("custom_sso_continuation="));
+    if (!location || !binding) throw new Error("Missing Custom SSO login redirect");
+    const login = new URL(location, "https://iam.example");
+    const root = await f.login();
+    const resume = () =>
+      f.app.request(`/sso/resume${login.search}`, {
+        headers: { Cookie: `${binding.split(";")[0]}; global_session=${root}` },
+      });
+    const failed = await resume();
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("retry-after")).toBe("3");
+    expect(failed.headers.get("location")).toBeNull();
+    expect(await f.scope.countRecords()).toBe(1);
+
+    admissionUnavailable = false;
+    const requests = [resume(), resume()];
+    try {
+      await Promise.race([
+        bothEvaluating.promise,
+        Promise.race(requests).then(() => {
+          throw new Error("Both resumes did not reach admission");
+        }),
+      ]);
+    } finally {
+      finishAdmission.resolve();
+    }
+    const outcomes = await Promise.all(requests);
+    expect(outcomes.map((response) => response.status).sort()).toEqual([302, 400]);
+    const callback = outcomes.find((response) => response.status === 302)?.headers.get("location");
+    if (!callback) throw new Error("Missing Custom SSO callback");
+    const code = new URL(callback).searchParams.get("code");
+    if (!code) throw new Error("Missing Custom SSO Code");
+    expect(await f.codes.inspectCode("iam", code)).not.toBeNull();
+    expect((await f.codes.independentInventory()).matching).toBe(1);
+  } finally {
+    await f.close();
   }
 });
 
@@ -528,9 +587,16 @@ test("unified login guard preserves temporary Cookie state and logout terminates
   const f = await fixture();
   try {
     const token = await f.login();
-    const path = `/sso/login-guard?${new URLSearchParams({ client: "iam", redirectUrl: "https://app.example/callback" })}`;
-    const headers = { Cookie: `global_session=${token}` };
-    const absent = await f.app.request(path);
+    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https://app.example/callback");
+    const login = new URL(start.headers.get("location")!, "https://iam.example");
+    const browser = start.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("custom_sso_continuation="))
+      ?.split(";")[0];
+    if (!browser) throw new Error("Missing Custom SSO continuation Cookie");
+    const path = `/sso/login-guard${login.search}`;
+    const headers = { Cookie: `${browser}; global_session=${token}` };
+    const absent = await f.app.request(path, { headers: { Cookie: browser } });
     const absentBody = await absent.json();
     expect(absent.status).toBe(200);
     expect(absentBody).toMatchObject({ data: { decision: "login" } });
@@ -552,7 +618,7 @@ test("unified login guard preserves temporary Cookie state and logout terminates
     const invalid = await f.app.request("/sso/login-guard?client=iam&redirectUrl=https%3A%2F%2Fevil.example", {
       headers,
     });
-    expect(invalid.status).not.toBe(200);
+    expect(invalid.status).toBe(422);
     expect(f.state.permissionReads).toBe(before);
     const logout = await f.app.request("/sso/logout?redirectUrl=https%3A%2F%2Fiam.example", { headers });
     expect(logout.status).toBe(302);
@@ -922,6 +988,7 @@ async function warmCustomSsoFixture({ callbackType }: { callbackType: ClientSsoC
         if (clientCode !== businessClientCode) throw new Error("Unexpected warm-cache Client");
         return {
           clientCode,
+          clientName: "Warm application",
           status: ClientStatus.Enable,
           ssoEnabled: true,
           admissionEnabled: false,
@@ -2304,7 +2371,7 @@ test("application Token logout uses immutable owner and identity despite a later
   }
 });
 
-test("Custom SSO login guard returns only the continuation decision", async () => {
+test("Custom SSO login guard returns the decision and application identity", async () => {
   const f = await fixture();
   try {
     const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https%3A%2F%2Fapp.example%2Fcallback");
@@ -2317,7 +2384,7 @@ test("Custom SSO login guard returns only the continuation decision", async () =
     });
     expect(guard.status).toBe(200);
     const body = await guard.json();
-    expect(body.data).toEqual({ decision: "login" });
+    expect(body.data).toEqual({ decision: "login", clientCode: "iam", clientName: "IAM" });
   } finally {
     await f.close();
   }

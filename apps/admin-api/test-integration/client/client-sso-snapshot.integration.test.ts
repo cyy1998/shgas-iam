@@ -349,6 +349,7 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
       kind: "present",
       value: {
         clientCode: code,
+        clientName: "Snapshot candidate",
         status: ClientStatus.Enable,
         ssoConfig: null,
         ssoEnabled: false,
@@ -406,6 +407,7 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     });
     await candidate.management.service.save(code, {
       status: ClientStatus.Maintenance,
+      clientName: "Renamed application",
     });
     const maintenance = await candidate.snapshots.gate.acquire(code);
     expect(maintenance).toEqual({
@@ -414,8 +416,10 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     });
     expect(cold).toMatchObject({
       kind: "present",
-      value: { status: ClientStatus.Enable },
+      value: { status: ClientStatus.Enable, clientName: "Snapshot candidate" },
     });
+    const renamed = await probe.client.acquire(code);
+    expect(renamed).toMatchObject({ kind: "present", value: { clientName: "Renamed application" } });
     const detail = await candidate.management.service.detail(code);
     expect(JSON.stringify(detail)).not.toContain("SENTINEL");
   });

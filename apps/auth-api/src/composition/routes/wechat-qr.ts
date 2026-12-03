@@ -52,10 +52,6 @@ export function createWechatQrRoutes(options: {
   const start = createWechatQrDesktopStartUseCase({
     mobileOrigin: qr.desktop.mobileOrigin,
     state,
-    directory: {
-      lookupApplicationName: async (clientCode) =>
-        (await services.client.getClientByCode(clientCode))?.clientName ?? null,
-    },
   });
   const binding = createWechatQrBindingUseCase({
     state,

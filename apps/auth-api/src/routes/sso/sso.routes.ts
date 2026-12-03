@@ -22,10 +22,6 @@ export const loginOA = createRoute({
       clientCode: CustomSsoClientCodeSchema.openapi({ example: "oa" }),
     }),
     query: z.object({
-      ssoReturn: z
-        .string()
-        .regex(/^[\w-]{43}$/u)
-        .optional(),
       loginid: z.string().openapi({ example: "138550" }),
       ts: OaTimestampSchema,
       token: z.string().openapi({ example: "138550" }),
@@ -49,10 +45,6 @@ export const loginWX = createRoute({
   tags,
   request: {
     query: z.object({
-      ssoReturn: z
-        .string()
-        .regex(/^[\w-]{43}$/u)
-        .optional(),
       code: z.string().openapi({ example: "1234" }),
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
       client: CustomSsoClientCodeSchema,

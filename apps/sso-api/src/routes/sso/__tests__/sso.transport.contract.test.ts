@@ -27,6 +27,8 @@ type CustomSsoManagedResult = {
   state?: string;
 };
 
+const continuation = "r".repeat(43);
+
 function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
   const calls: unknown[] = [];
   const consumed = new Set<string>();
@@ -109,18 +111,20 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
       forOperation: () => ({
         authorize: async () => ({
           kind: "login",
-          clientCode: "client",
-          redirectUrl: "https://app.example/complete",
-          callbackEndpoint: "https://app.example/callback",
-          redeemer: "managed",
           browserBinding: "binding",
-          continuation: "return",
+          continuation,
           continuationTtlSeconds: 60,
           clearGlobalSessionCookie: true,
         }),
         checkLoginContinuation: async () => ({
           decision: LoginPageGuardDecision.Login,
+          clientCode: "client",
+          clientName: "Client name",
           clearGlobalSessionCookie: true,
+        }),
+        resume: async ({ globalSessionToken }) => ({
+          kind: "login_required",
+          clearGlobalSessionCookie: globalSessionToken !== undefined,
         }),
       }),
     },
@@ -132,6 +136,7 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
   const app = createRouter();
   app.openapi(routes.authorize, authorization.authorize);
   app.openapi(routes.loginGuard, authorization.loginGuard);
+  app.openapi(routes.resume, authorization.resume);
   app.onError(createErrorHandler(createLogger({ nodeEnv: "test", logLevel: "silent" })));
   app.openAPIRegistry.registerComponent("securitySchemes", "CustomSsoBasic", {
     type: "http",
@@ -288,23 +293,43 @@ function expectSensitiveHeaders(response: Response) {
 }
 
 test.each([
-  ["/authorize", 302],
-  ["/login-guard", 200],
+  ["/authorize?client=client&redirectUrl=https://app.example/complete&token=expired", 302],
+  [`/login-guard?ssoReturn=${continuation}`, 200],
 ])("%s clears global_session only when the request includes it", async (path, status) => {
   const f = fixture();
   for (const cookie of [undefined, "global_session=", "global_session=expired"]) {
-    const response = await f.app.request(
-      `${path}?client=client&redirectUrl=https://app.example/complete&token=expired`,
-      {
-        headers: cookie === undefined ? {} : { Cookie: cookie },
-      },
-    );
+    const response = await f.app.request(path, { headers: cookie === undefined ? {} : { Cookie: cookie } });
     expect(response.status).toBe(status);
     expectSensitiveHeaders(response);
     const expired = response.headers.getSetCookie().filter((value) => value.startsWith("global_session="));
     expect(expired).toHaveLength(cookie === undefined ? 0 : 1);
     if (cookie !== undefined) expectExpiredCookie(expired[0], "global_session");
   }
+});
+
+test("Custom SSO redirects to login with only the handle and sets an HTTP-compatible continuation cookie", async () => {
+  const f = fixture();
+  const response = await f.app.request(
+    "/authorize?client=client&redirectUrl=https://app.example/complete&state=opaque",
+  );
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe(`/login?ssoReturn=${continuation}`);
+  expect(response.headers.getSetCookie()).toEqual([
+    "custom_sso_continuation=binding; Max-Age=60; Path=/; HttpOnly; SameSite=Lax",
+  ]);
+});
+
+test.each([undefined, "", "expired"])("resume with session %j returns 400 without a redirect", async (token) => {
+  const f = fixture();
+  const response = await f.app.request(`/resume?ssoReturn=${continuation}`, {
+    headers: { Cookie: token === undefined ? "custom_sso_continuation=binding" : `global_session=${token}` },
+  });
+  expect(response.status).toBe(400);
+  expectSensitiveHeaders(response);
+  expect(response.headers.get("location")).toBeNull();
+  const cookies = response.headers.getSetCookie();
+  expect(cookies).toHaveLength(token === undefined ? 0 : 1);
+  if (token !== undefined) expectExpiredCookie(cookies[0], "global_session");
 });
 
 test.each([

@@ -93,6 +93,7 @@ export async function fixture({
     };
     let client: ClientSnapshotValue = {
       clientCode: clientId,
+      clientName: "OIDC application",
       status: ClientStatus.Enable,
       ssoEnabled: true,
       admissionEnabled: false,

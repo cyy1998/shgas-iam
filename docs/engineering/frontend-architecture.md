@@ -23,7 +23,8 @@
 
 ### SSO 登录守卫
 
-- Service 解析协议结果，hook 管理超时、取消与过期响应，页面呈现互斥状态（检查中 / 续接中 / 无效请求 / 暂态故障 / 登录表单）。
-- 先校验目标、续接与浏览器绑定，再探测根会话，**guard 明确允许后才显示表单**；检查失败视为暂态故障（保留 Cookie，仅手动重试），不得降级为无会话。
-- 迟到响应不得覆盖重试、目标变化或卸载后页面；有效根续接采用 history replacement 防止后退重入；找回密码不经过此守卫。
-- 登录能力发现独立于 `login-guard`：SSO 前端通过同源 `GET /api/iam/auth/capabilities` 查询 `wechatQrEnabled`，失败时 fail-closed 视为禁用，不在前端代码内区分内外网入口。
+- 登录页要求一个 43 字符的续接句柄。Custom SSO 使用 `ssoReturn`，OIDC 使用 `oidcReturn`。缺少句柄、同时传入两种参数或句柄格式错误时，页面拒绝进入登录流程。
+- 前端以句柄调用对应的 `/sso/login-guard` 或 `/oidc/login-guard`。服务端先校验目标、续接与浏览器绑定，再探测根会话。页面用响应中的 `clientName` 展示应用名称，名称为空白时用 `clientCode`。
+- 守卫允许登录时显示表单。守卫返回 `401` 时保留账号登录，应用名称区域显示「统一身份认证」，企微扫码禁用。暂态故障保留 Cookie，仅在用户手动重试时重新检查。迟到响应不得覆盖重试、目标变化或卸载后的页面。
+- 登录成功或守卫检测到有效根会话后，以浏览器地址替换方式访问 `/sso/resume?ssoReturn=…` 或 `/oidc/resume?oidcReturn=…`。Portal 请求遇到普通 `401` 时保留已有的单一续接参数。没有单一续接参数时，经 `/sso/authorize` 使用 Portal 的 Client 和当前页面地址发起授权。找回密码独立于守卫。
+- 前端通过同源 `GET /api/iam/auth/capabilities` 查询 `wechatQrEnabled`。守卫确认可登录且入口启用该能力时才显示企微扫码。

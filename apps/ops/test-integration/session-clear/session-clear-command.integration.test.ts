@@ -379,6 +379,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
       async loadClient(code) {
         return {
           clientCode: code,
+          clientName: "Test application",
           status: enabled ? ClientStatus.Enable : ClientStatus.Maintenance,
           ssoEnabled: false,
           ssoConfig: null,

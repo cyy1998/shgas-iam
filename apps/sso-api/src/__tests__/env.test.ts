@@ -29,6 +29,7 @@ test("SSO API uses numeric defaults when environment overrides are blank", () =>
     ...minimum,
     IAM_SSO_API_PORT: "",
     IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: "",
+    IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS: "",
     IAM_SSO_API_AUTH_CODE_TTL_SECONDS: "",
     IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "",
     IAM_SSO_API_USER_SESSION_TTL_SECONDS: "",
@@ -41,7 +42,12 @@ test("SSO API uses numeric defaults when environment overrides are blank", () =>
 
   expect(env).toMatchObject({
     port: 30002,
-    customSso: { tokenTtlSeconds: 86400, authCodeTtlSeconds: 300, projectionRetryAfterSeconds: 3 },
+    customSso: {
+      tokenTtlSeconds: 86400,
+      authCodeTtlSeconds: 300,
+      continuationTtlSeconds: 600,
+      projectionRetryAfterSeconds: 3,
+    },
     sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
     oidc: {
       authorizationCodeTtlSeconds: 300,
@@ -62,8 +68,18 @@ test.each([
   ["IAM_SSO_API_PORT", "3e4"],
   ["IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS", "1.0"],
   ["IAM_SSO_API_AUTH_CODE_TTL_SECONDS", "60s"],
+  ["IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS", "0"],
 ])("SSO API rejects %s=%s", (key, value) => {
   expect(() => parseSsoApiEnv({ ...minimum, [key]: value })).toThrow(key);
+});
+
+test("SSO API configures Custom SSO continuation and Code TTLs independently", () => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_AUTH_CODE_TTL_SECONDS: "30",
+    IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS: "90",
+  });
+  expect(env.customSso).toMatchObject({ authCodeTtlSeconds: 30, continuationTtlSeconds: 90 });
 });
 
 test.each([

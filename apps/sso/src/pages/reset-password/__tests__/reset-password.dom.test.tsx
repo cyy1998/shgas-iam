@@ -259,9 +259,7 @@ it("blocks SMS send, verification and reset when the user has no bound phone", a
 
 it("carries the username and continuation through the forgot-password round trip", async () => {
   const query = new URLSearchParams({
-    client: "iam-admin",
-    redirectUrl: "https://business.example/callback?keep=yes",
-    state: "opaque state",
+    ssoReturn: "a".repeat(43),
   });
   const { user } = renderSsoApp(`/portal/login?${query}`);
   fill(await screen.findByPlaceholderText("请输入您的工号"), "zhangsan");
@@ -269,7 +267,7 @@ it("carries the username and continuation through the forgot-password round trip
 
   expect(await screen.findByPlaceholderText("请输入用户名")).toHaveValue("zhangsan");
   expect(location.pathname).toBe("/portal/reset-password");
-  expect(new URLSearchParams(location.search).get("redirectUrl")).toBe(query.get("redirectUrl"));
+  expect(new URLSearchParams(location.search).get("ssoReturn")).toBe(query.get("ssoReturn"));
 
   await user.click(screen.getByRole("button", { name: /返回登录/ }));
   await waitFor(() => expect(location.pathname + location.search).toBe(`/portal/login?${query}`));

@@ -7,7 +7,7 @@ export function LoginGuardNotice({
   status,
   onRetry,
 }: {
-  status: Exclude<LoginPageGuardStatus, "login" | "unsafe">;
+  status: Exclude<LoginPageGuardStatus, "login">;
   onRetry: () => void;
 }) {
   const pending = status === "checking" || status === "continuing";

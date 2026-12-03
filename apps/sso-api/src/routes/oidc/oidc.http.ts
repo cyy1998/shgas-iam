@@ -456,7 +456,13 @@ export function createOidcHttpRouter(options: {
       deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.completion)
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
-    return c.json(OidcLoginGuardSchema.parse({ decision: value.decision }));
+    return c.json(
+      OidcLoginGuardSchema.parse({
+        decision: value.decision,
+        clientCode: value.clientCode,
+        clientName: value.clientName,
+      }),
+    );
   });
   router.get("/resume", async (c) => {
     const value = await options.operations.run((operation) =>

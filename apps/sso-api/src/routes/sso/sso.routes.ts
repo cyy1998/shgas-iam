@@ -9,7 +9,7 @@ import {
   CustomSsoDeliveryRequestHeadersSchema,
   GatewayAuthzRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
-import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
+import { ApiErrorCode, ClientCodeSchema, ContinuationHandleSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { createCustomSsoUnavailableResponse } from "./custom-sso-retryable.openapi";
 import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
@@ -112,10 +112,6 @@ export const authorize = createRoute({
   tags,
   request: {
     query: z.object({
-      ssoReturn: z
-        .string()
-        .regex(/^[\w-]{43}$/u)
-        .optional(),
       client: CustomSsoClientCodeSchema,
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
       state: z.string().optional().openapi({ example: "opaque-client-state" }),
@@ -139,15 +135,7 @@ export const loginGuard = createRoute({
   path: `${routePrefix}/login-guard`,
   tags,
   request: {
-    query: z.object({
-      ssoReturn: z
-        .string()
-        .regex(/^[\w-]{43}$/u)
-        .optional(),
-      client: CustomSsoClientCodeSchema,
-      redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
-      state: z.string().optional().openapi({ example: "opaque-client-state" }),
-    }),
+    query: z.object({ ssoReturn: ContinuationHandleSchema }),
   },
   responses: {
     ...commonErrorResponses,
@@ -155,6 +143,23 @@ export const loginGuard = createRoute({
       createSuccessResponseSchema(LoginPageGuardResultSchema),
       "统一登录页重入守卫决策",
     ),
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: customSsoUnavailableResponse,
+  },
+});
+
+export const resume = createRoute({
+  middleware: [sensitiveNoStore],
+  method: "get",
+  path: `${routePrefix}/resume`,
+  tags,
+  request: {
+    query: z.object({ ssoReturn: ContinuationHandleSchema }),
+  },
+  responses: {
+    ...commonErrorResponses,
+    [HttpStatusCodes.MOVED_TEMPORARILY]: {
+      description: "跳转已登记的回调或 IAM 无权限页",
+    },
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: customSsoUnavailableResponse,
   },
 });

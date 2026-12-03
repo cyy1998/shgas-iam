@@ -16,10 +16,11 @@ import { HumanVerificationCancelled } from "@sso/lib/human-verification";
 import { ServiceError } from "@sso/lib/request";
 import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
+import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { sendMessage } from "@sso/services/open";
 import { Button, Form, Modal, message, Tabs } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { LoginGuardNotice } from "./_components/LoginGuardNotice";
 import { PasswordLoginForm, type PasswordLoginValues } from "./_components/PasswordLoginForm";
 import { SmsLoginForm, type SmsLoginValues } from "./_components/SmsLoginForm";
@@ -35,8 +36,9 @@ type LoginMode = "PWD" | "SMS" | "BMN";
 export default function LoginPage() {
   const { verify: withHumanVerification, captcha, cancel: cancelVerification } = useHumanVerification();
   const navigate = useNavigate();
+  const { search } = useLocation();
   const [mode, setMode] = useState<LoginMode>(() => {
-    const loginType = new URLSearchParams(window.location.search).get("loginType");
+    const loginType = new URLSearchParams(search).get("loginType");
     return loginType === "SMS" || loginType === "PWD" ? loginType : "PWD";
   });
   const [showWechatQr, setShowWechatQr] = useState(false);
@@ -56,37 +58,12 @@ export default function LoginPage() {
   const [smsSending, setSmsSending] = useState(false);
   const [pwdForm] = Form.useForm<PasswordLoginValues>();
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
-  const loginRedirect = useLoginRedirect();
-  const {
-    client,
-    clientLabel,
-    isContinuationReady,
-    isUnsafeEntry,
-    oidcReturn,
-    redirectAfterLogin,
-    redirectUrl,
-    state,
-    ssoReturn,
-    authConfigStatus,
-    loadAuthConfig,
-  } = loginRedirect;
-  const loginGuard = useLoginPageGuard({
-    client: client ?? "",
-    isContinuationReady,
-    isUnsafeEntry,
-    oidcReturn,
-    redirectAfterLogin,
-    redirectUrl,
-    state,
-    ssoReturn,
-  });
-  const authCapabilities = useAuthCapabilities({ isUnsafeEntry });
-  const hasWechatContinuation = Boolean(oidcReturn || ssoReturn);
-  const canWechatQr =
-    loginGuard.status === "login" &&
-    loginGuard.hasVerifiedLoginDecision &&
-    hasWechatContinuation &&
-    authCapabilities.wechatQrEnabled;
+  const entry = useMemo(() => parseLoginContinuation(search), [search]);
+  const continuation = entry.kind === "ready" ? entry.continuation : null;
+  const redirectAfterLogin = useLoginRedirect(continuation);
+  const loginGuard = useLoginPageGuard(continuation, redirectAfterLogin);
+  const authCapabilities = useAuthCapabilities(continuation !== null);
+  const canWechatQr = loginGuard.status === "login" && loginGuard.verified && authCapabilities.wechatQrEnabled;
   const canSwitchLogin = canWechatQr && mode !== "BMN";
   const wechatQrActive = canSwitchLogin && showWechatQr;
 
@@ -94,11 +71,6 @@ export default function LoginPage() {
     submission.current = "continuing";
     redirectAfterLogin();
   }, [redirectAfterLogin]);
-
-  const wechatContinuation = useMemo(
-    () => (oidcReturn ? { oidcReturn } : { client: client ?? "", redirectUrl, state, ssoReturn: ssoReturn ?? "" }),
-    [client, oidcReturn, redirectUrl, state, ssoReturn],
-  );
 
   const showLoginFailureModal = (msg: string) => {
     Modal.error({
@@ -110,7 +82,7 @@ export default function LoginPage() {
   };
 
   const handleForgotPassword = () => {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(search);
     const username = pwdForm.getFieldValue("username");
     if (username) params.set("username", username);
     void navigate(`/reset-password?${params.toString()}`);
@@ -218,30 +190,14 @@ export default function LoginPage() {
     }
   };
 
-  if (isUnsafeEntry) {
-    return <UnsafeEntryNotice />;
-  }
-
-  if (!oidcReturn && loginGuard.status !== "invalid_request" && authConfigStatus !== "success") {
-    return (
-      <LoginGuardNotice
-        status={authConfigStatus === "error" ? "unavailable" : "checking"}
-        onRetry={() => {
-          void loadAuthConfig();
-          loginGuard.retry();
-        }}
-      />
-    );
-  }
-
+  if (entry.kind === "unsafe") return <UnsafeEntryNotice />;
+  if (entry.kind === "invalid") return <LoginGuardNotice status="invalid_request" onRetry={loginGuard.retry} />;
   if (loginGuard.status !== "login") {
-    return (
-      <LoginGuardNotice
-        status={loginGuard.status as Exclude<typeof loginGuard.status, "login" | "unsafe">}
-        onRetry={loginGuard.retry}
-      />
-    );
+    return <LoginGuardNotice status={loginGuard.status} onRetry={loginGuard.retry} />;
   }
+
+  const { application } = loginGuard;
+  const clientLabel = application ? application.clientName.trim() || application.clientCode : "统一身份认证";
 
   return (
     <div className="login-page">
@@ -328,9 +284,9 @@ export default function LoginPage() {
 
           {canWechatQr && (
             <WechatQrLogin
-              key={JSON.stringify([client, redirectUrl, state, ssoReturn, oidcReturn])}
+              key={`${entry.continuation.protocol}:${entry.continuation.handle}`}
               active={wechatQrActive}
-              continuation={wechatContinuation}
+              continuation={entry.continuation}
               onContinue={continueAfterLogin}
               submitting={submitting}
               beginSubmission={beginSubmission}

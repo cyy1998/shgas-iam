@@ -20,12 +20,9 @@ interface CustomSsoContinuationOptions {
   namespace: string;
 }
 
-export interface AuthorizationInput {
-  clientCode: string;
-  redirectUrl: string;
-  state?: string;
+export interface LoginContinuationInput {
+  continuation: string;
   globalSessionToken?: string;
-  continuation?: string;
   browserBinding?: string;
 }
 
@@ -57,16 +54,12 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
         }
         return { ...snapshot.value, ssoConfig: snapshot.value.ssoConfig };
       }
-      async function continuation(input: AuthorizationInput, snapshot: Awaited<ReturnType<typeof client>>) {
-        const continuation = await state.readContinuation(input.continuation ?? "", input.browserBinding ?? "");
-        if (!continuation) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-        const { expiresAt, ...accepted } = continuation;
-        if (
-          accepted.clientCode !== input.clientCode ||
-          accepted.redirectUrl !== input.redirectUrl ||
-          accepted.state !== input.state ||
-          accepted.redeemer !== snapshot.ssoConfig.callbackType
-        ) {
+      async function continuation(handle: string, browserBinding?: string) {
+        const saved = await state.readContinuation(handle, browserBinding ?? "");
+        if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
+        const { expiresAt, ...accepted } = saved;
+        const snapshot = await client(accepted.clientCode);
+        if (accepted.redeemer !== snapshot.ssoConfig.callbackType) {
           throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
         }
         return { accepted, client: snapshot, expiresAt };
@@ -101,11 +94,18 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
         client,
         continuation,
         root,
-        async inspectLoginContinuation(input: AuthorizationInput) {
-          if (input.continuation === undefined) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-          const snapshot = await client(input.clientCode);
-          const { accepted, expiresAt } = await continuation(input, snapshot);
-          return { clientCode: accepted.clientCode, expiresAt, root: await root(input.globalSessionToken, true) };
+        async inspectLoginContinuation(input: LoginContinuationInput) {
+          const {
+            accepted,
+            client: snapshot,
+            expiresAt,
+          } = await continuation(input.continuation, input.browserBinding);
+          return {
+            clientCode: accepted.clientCode,
+            clientName: snapshot.clientName,
+            expiresAt,
+            root: await root(input.globalSessionToken, true),
+          };
         },
       };
     },

@@ -6,15 +6,19 @@ import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-acces
 import { appendNavigationParameters, buildApplicationAccessDeniedPath } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@iam/custom-sso";
+import { BadRequestError } from "@iam/runtime/errors";
 import type { createSubjectAccessOperations } from "@iam/subject-access";
+import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
+type Authorization = ReturnType<CustomSsoAuthorization["forOperation"]>;
+type AuthorizationActions = Pick<Authorization, "authorize" | "checkLoginContinuation" | "resume">;
+type CompletedAuthorization = Exclude<Awaited<ReturnType<Authorization["authorize"]>>, { kind: "login" }>;
+
 export function createAuthorizationHandlers(deps: {
   authorization: {
-    forOperation: (
-      operation: Parameters<CustomSsoAuthorization["forOperation"]>[0],
-    ) => Pick<ReturnType<CustomSsoAuthorization["forOperation"]>, "authorize" | "checkLoginContinuation">;
+    forOperation: (operation: Parameters<CustomSsoAuthorization["forOperation"]>[0]) => AuthorizationActions;
   };
   operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: Pick<CustomSsoLoggerPort, "warn">;
@@ -22,31 +26,7 @@ export function createAuthorizationHandlers(deps: {
   retryAfterSeconds: number;
 }) {
   const boundary = createSubjectAccessHttpAdapter();
-  const authorize: SsoRouteHandler<"authorize"> = async (c) => {
-    const { client, redirectUrl, state, token, ssoReturn } = c.req.valid("query");
-    const cookie = getCookie(c, "global_session");
-    const binding = getCookie(c, "custom_sso_continuation");
-    let data: Awaited<ReturnType<ReturnType<typeof deps.authorization.forOperation>["authorize"]>>;
-    try {
-      data = await boundary.run(
-        c,
-        { clearCookiesOnInvalidSession: cookie === undefined ? [] : ["global_session"] },
-        async () =>
-          await deps.operations.run(
-            async (operation) =>
-              await deps.authorization.forOperation(operation).authorize({
-                clientCode: client,
-                redirectUrl,
-                state,
-                continuation: ssoReturn,
-                browserBinding: binding,
-                globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
-              }),
-          ),
-      );
-    } catch (error) {
-      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
-    }
+  function redirectAuthorization(c: Context, data: CompletedAuthorization) {
     if (data.kind === "denied") {
       deps.logger.warn(
         {
@@ -61,22 +41,6 @@ export function createAuthorizationHandlers(deps: {
       );
       return c.redirect(buildApplicationAccessDeniedPath(data.clientCode));
     }
-    if (data.kind === "login") {
-      if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
-      setCookie(c, "custom_sso_continuation", data.browserBinding, {
-        httpOnly: true,
-        sameSite: "Lax",
-        path: "/",
-        maxAge: data.continuationTtlSeconds,
-      });
-      const query = new URLSearchParams({
-        client: data.clientCode,
-        redirectUrl: data.redirectUrl,
-        ssoReturn: data.continuation,
-      });
-      if (data.state !== undefined) query.set("state", data.state);
-      return c.redirect(appendNavigationParameters(deps.loginEndpoint, query));
-    }
     const callback = new URL(data.callbackEndpoint);
     callback.searchParams.set("client", data.clientCode);
     callback.searchParams.set("redirectUrl", data.redirectUrl);
@@ -84,28 +48,78 @@ export function createAuthorizationHandlers(deps: {
     callback.searchParams.delete("state");
     if (data.redeemer === "business" && data.state !== undefined) callback.searchParams.set("state", data.state);
     return c.redirect(callback.href);
-  };
-  const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
-    const { client, redirectUrl, state, ssoReturn } = c.req.valid("query");
-    const cookie = getCookie(c, "global_session");
-    let data: Awaited<ReturnType<ReturnType<typeof deps.authorization.forOperation>["checkLoginContinuation"]>>;
+  }
+  async function run<T>(
+    c: Context,
+    cookie: string | undefined,
+    action: (authorization: AuthorizationActions) => Promise<T>,
+  ) {
     try {
-      data = await deps.operations.run(
-        async (operation) =>
-          await deps.authorization.forOperation(operation).checkLoginContinuation({
-            clientCode: client,
-            redirectUrl,
-            state,
-            continuation: ssoReturn,
-            browserBinding: getCookie(c, "custom_sso_continuation"),
-            globalSessionToken: cookie,
-          }),
+      return await boundary.run(
+        c,
+        {
+          clearCookiesOnInvalidSession: cookie === undefined ? [] : ["global_session"],
+          retryAfterSeconds: deps.retryAfterSeconds,
+        },
+        () => deps.operations.run((operation) => action(deps.authorization.forOperation(operation))),
       );
     } catch (error) {
       throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
+  }
+  const authorize: SsoRouteHandler<"authorize"> = async (c) => {
+    const { client, redirectUrl, state, token } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.authorize({
+        clientCode: client,
+        redirectUrl,
+        state,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
+      }),
+    );
+    if (data.kind !== "login") return redirectAuthorization(c, data);
     if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
-    return c.json(resp.ok({ decision: data.decision }), HttpStatusCodes.OK);
+    setCookie(c, "custom_sso_continuation", data.browserBinding, {
+      httpOnly: true,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: data.continuationTtlSeconds,
+    });
+    return c.redirect(
+      appendNavigationParameters(deps.loginEndpoint, new URLSearchParams({ ssoReturn: data.continuation })),
+    );
   };
-  return { authorize, loginGuard };
+  const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
+    const { ssoReturn } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.checkLoginContinuation({
+        continuation: ssoReturn,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie,
+      }),
+    );
+    const { decision, clientCode, clientName, clearGlobalSessionCookie } = data;
+    if (clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
+    return c.json(resp.ok({ decision, clientCode, clientName }), HttpStatusCodes.OK);
+  };
+  const resume: SsoRouteHandler<"resume"> = async (c) => {
+    const { ssoReturn } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.resume({
+        continuation: ssoReturn,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie,
+      }),
+    );
+    if (data.kind === "login_required") {
+      if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
+      throw new BadRequestError("登录状态已失效，请重新登录");
+    }
+    return redirectAuthorization(c, data);
+  };
+  return { authorize, loginGuard, resume };
 }

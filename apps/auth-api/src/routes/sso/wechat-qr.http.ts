@@ -83,6 +83,7 @@ export function createWechatQrDesktopRouter(options: {
     const request = await options.qr.startDesktop({
       browser: continuation.browser,
       clientCode: continuation.clientCode,
+      clientName: continuation.clientName,
       expiresAt: continuation.expiresAt,
       device: coarseDevice(c.req.header("User-Agent")),
     });

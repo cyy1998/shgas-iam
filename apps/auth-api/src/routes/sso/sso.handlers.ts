@@ -15,7 +15,7 @@ export interface CreateRootSsoHandlersDeps {
 export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
   const loginOA: SsoRouteHandler<"loginOA"> = async (c) => {
     const { clientCode } = c.req.valid("param");
-    const { loginid, ts, token, redirectUrl, client, state, ssoReturn } = c.req.valid("query");
+    const { loginid, ts, token, redirectUrl, client, state } = c.req.valid("query");
     const globalSessionCookie = getCookie(c, "global_session");
     const sessionId = globalSessionCookie ?? c.req.header("Authorization");
     const data = await subjectAccessHttp.run(
@@ -47,13 +47,12 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
         redirectUrl,
         state,
         token: data.token,
-        ssoReturn,
       }),
     );
   };
 
   const loginWX: SsoRouteHandler<"loginWX"> = async (c) => {
-    const { code, redirectUrl, client, state, ssoReturn } = c.req.valid("query");
+    const { code, redirectUrl, client, state } = c.req.valid("query");
     const data = await deps.authentication.loginWithWechat.execute(
       { code },
       { requestContext: getApiAuditRequestContext(c) },
@@ -70,7 +69,6 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
         redirectUrl,
         state,
         token: data.token,
-        ssoReturn,
       }),
     );
   };
@@ -78,19 +76,12 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
   return { loginOA, loginWX };
 }
 
-function buildAuthorizeResumeUrl(input: {
-  client: string;
-  redirectUrl: string;
-  state?: string;
-  token: string;
-  ssoReturn?: string;
-}) {
+function buildAuthorizeResumeUrl(input: { client: string; redirectUrl: string; state?: string; token: string }) {
   const searchParams = new URLSearchParams({
     client: input.client,
     redirectUrl: input.redirectUrl,
     token: input.token,
   });
   if (input.state !== undefined) searchParams.set("state", input.state);
-  if (input.ssoReturn !== undefined) searchParams.set("ssoReturn", input.ssoReturn);
   return `/sso/authorize?${searchParams.toString()}`;
 }

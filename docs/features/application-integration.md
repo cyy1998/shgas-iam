@@ -30,7 +30,8 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 - **入口与重认证边界**：多入口部署（如内网与公网）通过各自独立配置的 SSO API 实例对外提供对应 OIDC issuer，接入方须固定入口不可混用。已有有效 `UserSession` 时不支持再次弹出认证表单，要求新鲜认证的 OIDC 请求返回 `login_required`。OA/微信可信登录的源应用与目标应用可不同。
 - **一次消费与失败撤销**：Code 仅消费一次，失败或结果未知均不恢复、须返回应用重发授权；OIDC 与 Custom SSO 业务兑换在完成适用认证并定位原 `ClientSession` 后失败（含遇到 Maintenance），会有界尝试撤销该 `ClientSession`；Custom SSO 托管回调保留共享 `ClientSession`。具体协议参数见 [Custom SSO 指南](../guides/custom-sso.md) 与 [OIDC 指南](../guides/oidc.md)。
 - **Custom SSO 托管回调**：`managed` 模式取登记并校验过的 `redirectUrl` 的 origin（协议、主机和端口），拼接固定路径 `/sso/callback`。原 URL 的路径和查询参数不参与推导。
-- **企微扫码续接**：桌面浏览器经同源 `GET /api/iam/auth/capabilities` 确认当前入口已启用桌面扫码后，访问对应 Auth API 的 `/api/iam/auth/wechat-qr*`（支持纯内网桌面实例指向独立公网手机回调实例，也支持公网实例同域承接桌面与手机）；手机访问公网 HTTPS 手机回调实例的 `/sso/wechat-qr/mobile/*`。桌面端在 `custom_sso` 续接时保留 `ssoReturn`、`client`、`redirectUrl`、`state` 与 `custom_sso_continuation`，在 `oidc` 续接时保留 `oidcReturn` 与 `oidc_interaction_binding`。SSO API 将 `oidc_interaction_binding` 设为 `Path=/`，让浏览器也向 Auth API 的桌面扫码路径发送该 Cookie。
+- **登录续接**。需要登录时，Custom SSO 将原授权参数保存在服务端，并通过 `/portal/login?ssoReturn=…` 交付一个续接句柄。登录后浏览器访问 `GET /sso/resume?ssoReturn=…` 完成原授权。OIDC 使用 `oidcReturn` 和 `GET /oidc/resume`。
+- **企微扫码续接**。桌面浏览器经同源 `GET /api/iam/auth/capabilities` 确认扫码已启用，再访问 Auth API 的 `/api/iam/auth/wechat-qr*`。桌面请求的续接参数为 `protocol=custom_sso&ssoReturn=…` 或 `protocol=oidc&oidcReturn=…`。SSO API 将配套的 `custom_sso_continuation` 和 `oidc_interaction_binding` Cookie 设为 `Path=/`，浏览器可将 Cookie 发给同源 Auth API。手机访问公网 HTTPS 的 `/sso/wechat-qr/mobile/*`，该入口可与桌面入口共用实例或独立部署。
 - **扫码结果交付**：只有绑定浏览器可领取一次扫码结果。OIDC 完成证明只绑定本次扫码创建的根会话，续接期限保持原值。交付 Cookie 前失败会撤销未交付根会话，已提交的企微绑定仍保留。
 
 ## 用户信息共享

@@ -1,5 +1,6 @@
+import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../../../test/mocks/server";
 import { registerMswLifecycle } from "../../../test/setup-msw";
 import { restoreLoginRedirectState } from "../../utils/url";
@@ -38,7 +39,16 @@ describe("request auth redirect", () => {
     );
   });
 
-  async function requestUserInfo() {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function requestAuthorization() {
+    const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+    void request("/sso/user-info");
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    return new URL(replace.mock.calls[0][0], window.location.origin);
+  }
+
+  async function preserveContinuation() {
     const historyLength = window.history.length;
     void request("/sso/user-info");
     await vi.waitFor(() => {
@@ -48,19 +58,17 @@ describe("request auth redirect", () => {
   }
 
   it("starts the SSO flow when the user info page returns 401", async () => {
-    await requestUserInfo();
-
-    expect(window.location.pathname + window.location.search).toBe(
-      "/portal/login?client=iam&redirectUrl=http%3A%2F%2Flocalhost%3A3000%2Fportal%2FuserInfo",
+    const authorization = await requestAuthorization();
+    expect(authorization.pathname + authorization.search).toBe(
+      "/sso/authorize?client=iam&redirectUrl=http%3A%2F%2Flocalhost%3A3000%2Fportal%2FuserInfo",
     );
   });
 
   it("moves a first-party page query and hash into state", async () => {
     window.history.pushState({}, "", "/portal/userInfo?tab=启用#profile");
 
-    await requestUserInfo();
-
-    const loginUrl = new URL(window.location.href);
+    const loginUrl = await requestAuthorization();
+    expect(loginUrl.pathname).toBe("/sso/authorize");
     expect(loginUrl.searchParams.get("redirectUrl")).toBe("http://localhost:3000/portal/userInfo");
     expect(loginUrl.searchParams.get("state")).toBe("iam-first-party-navigation:v1:?tab=%E5%90%AF%E7%94%A8#profile");
     expect(loginUrl.searchParams.has("tab")).toBe(false);
@@ -89,25 +97,29 @@ describe("request auth redirect", () => {
     );
   });
 
-  it("preserves an existing SSO login context", async () => {
-    window.history.pushState(
-      {},
-      "",
-      "/portal/userInfo?client=iam-admin&redirectUrl=https%3A%2F%2Fadmin.example.test%2Fusers",
-    );
+  it.each([
+    "?client=iam-admin&redirectUrl=https%3A%2F%2Fadmin.example.test%2Fusers",
+    `?oidcReturn=${"a".repeat(43)}&ssoReturn=${"b".repeat(43)}`,
+    "?oidcReturn=",
+    "?ssoReturn=malformed",
+  ])("starts a new first-party authorization for an unusable context %s", async (query) => {
+    window.history.pushState({}, "", `/portal/userInfo${query}`);
 
-    await requestUserInfo();
-
-    expect(window.location.pathname + window.location.search).toBe(
-      "/portal/login?client=iam-admin&redirectUrl=https%3A%2F%2Fadmin.example.test%2Fusers",
-    );
+    const authorization = await requestAuthorization();
+    expect(authorization.pathname).toBe("/sso/authorize");
+    expect(Object.fromEntries(authorization.searchParams)).toEqual({
+      client: "iam",
+      redirectUrl: "http://localhost:3000/portal/userInfo",
+      state: `iam-first-party-navigation:v1:${query}`,
+    });
   });
 
-  it("preserves an existing OIDC resume context", async () => {
-    window.history.pushState({}, "", `/portal/userInfo?oidcReturn=${"a".repeat(43)}`);
+  it.each(["oidcReturn", "ssoReturn"])("preserves only the existing %s", async (parameter) => {
+    const query = `${parameter}=${"a".repeat(43)}`;
+    window.history.pushState({}, "", `/portal/userInfo?${query}&client=unrelated`);
 
-    await requestUserInfo();
+    await preserveContinuation();
 
-    expect(window.location.pathname + window.location.search).toBe(`/portal/login?oidcReturn=${"a".repeat(43)}`);
+    expect(window.location.pathname + window.location.search).toBe(`/portal/login?${query}`);
   });
 });

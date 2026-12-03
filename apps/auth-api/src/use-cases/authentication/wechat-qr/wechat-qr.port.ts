@@ -8,10 +8,6 @@ import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import type { UserSessionObservation } from "@iam/session-kernel";
 import type { AuthenticationLoginRestrictionStatus } from "../login-restriction.type";
 
-export interface WechatQrDesktopDirectoryPort {
-  lookupApplicationName: (clientCode: string) => Promise<string | null>;
-}
-
 export interface WechatQrMobileDirectoryPort {
   findRegisteredMember: (wxId: string) => Promise<{ userId: number; subjectIdentifier: string } | null>;
   findRegisteredExternalIdentity: (

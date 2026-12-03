@@ -1,11 +1,14 @@
+import { ClientCodeSchema, ContinuationHandleSchema } from "@iam/contracts";
 import { z } from "zod";
 
 export const OidcResponseModeSchema = z.enum(["query", "fragment", "form_post"]);
 export type OidcResponseMode = z.infer<typeof OidcResponseModeSchema>;
 export const OidcErrorSchema = z.object({ error: z.string(), error_description: z.string() }).strict();
 export type OidcErrorResponse = z.infer<typeof OidcErrorSchema>;
-export const OidcLoginGuardSchema = z.object({ decision: z.enum(["continue", "login"]) }).strict();
-export const OidcReturnHandleSchema = z.string().regex(/^[\w-]{43}$/u);
+export const OidcLoginGuardSchema = z
+  .object({ decision: z.enum(["continue", "login"]), clientCode: ClientCodeSchema, clientName: z.string() })
+  .strict();
+export const OidcReturnHandleSchema = ContinuationHandleSchema;
 export const OidcTokenResponseSchema = z
   .object({
     access_token: z.string(),

@@ -99,14 +99,16 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
       const binding = /custom_sso_continuation=([^;]+)/u.exec(start.headers.get("set-cookie")!)![1];
       const root = await f.login();
       const headers = { Cookie: `global_session=${root}; custom_sso_continuation=${binding}` };
-      const accepted = await f.app.request(`/sso/authorize?${continuation.searchParams}`, { headers });
+      const accepted = await f.app.request(`/sso/authorize?${new URLSearchParams({ client: "iam", redirectUrl })}`, {
+        headers,
+      });
       const callback = new URL(accepted.headers.get("location")!);
       configure(
         f,
         [redirectUrl],
         type === ClientSsoCallbackType.Managed ? ClientSsoCallbackType.Business : ClientSsoCallbackType.Managed,
       );
-      const resumed = await f.app.request(`/sso/authorize?${continuation.searchParams}`, { headers });
+      const resumed = await f.app.request(`/sso/resume${continuation.search}`, { headers });
       expect(resumed.status).toBe(400);
       const guard = await f.app.request(`/sso/login-guard?${continuation.searchParams}`, { headers });
       expect(guard.status).toBe(400);
@@ -134,8 +136,8 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
   },
 );
 
-test("managed continuation keeps its original callback after allowlist edits and expires without renewal", async () => {
-  const f = await fixture({ continuationTtlSeconds: 1 });
+test("managed continuation keeps its original callback after allowlist edits and a missing session", async () => {
+  const f = await fixture();
   try {
     const redirectUrl = "https://app.example/work/order?order=1";
     configure(f, ["https://app.example/work/*"]);
@@ -146,23 +148,52 @@ test("managed continuation keeps its original callback after allowlist edits and
     const binding = /custom_sso_continuation=([^;]+)/u.exec(start.headers.get("set-cookie")!)![1];
     const headers = { Cookie: `custom_sso_continuation=${binding}` };
     configure(f, ["https://other.example/only"]);
-    const pending = await f.app.request(`/sso/authorize?${continuation.searchParams}`, { headers });
-    expect(new URL(pending.headers.get("location")!, "https://iam.example").searchParams.get("ssoReturn")).toBe(
-      continuation.searchParams.get("ssoReturn"),
-    );
-    const root = await f.login();
-    const resumed = await f.app.request(`/sso/authorize?${continuation.searchParams}`, {
-      headers: { Cookie: `${headers.Cookie}; global_session=${root}` },
+    const pending = await f.app.request(`/sso/resume${continuation.search}`, { headers });
+    expect(pending.status).toBe(400);
+    expect(pending.headers.get("location")).toBeNull();
+    expect(pending.headers.getSetCookie()).toEqual([]);
+    const expiredSession = await f.app.request(`/sso/resume${continuation.search}`, {
+      headers: { Cookie: `${headers.Cookie}; global_session=stale` },
     });
+    expect(expiredSession.status).toBe(400);
+    expect(expiredSession.headers.getSetCookie()).toEqual([expect.stringMatching(/^global_session=;.*Max-Age=0/u)]);
+    const root = await f.login();
+    const resume = () =>
+      f.app.request(`/sso/resume${continuation.search}`, {
+        headers: { Cookie: `${headers.Cookie}; global_session=${root}` },
+      });
+    f.scope.failNext("open");
+    const unavailable = await resume();
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get("retry-after")).toBe("3");
+    const resumed = await resume();
+    expect(resumed.status).toBe(302);
     const callback = new URL(resumed.headers.get("location")!);
     expect(callback.origin + callback.pathname).toBe("https://app.example/sso/callback");
     const delivered = await f.app.request(`/sso/callback${callback.search}`);
     expect(delivered.status).toBe(302);
-    await Bun.sleep(1100);
-    const expired = await f.app.request(`/sso/authorize?${continuation.searchParams}`, { headers });
-    expect(expired.status).toBe(400);
   } finally {
     await f.scope.close();
+  }
+});
+
+test("an unused login continuation expires without renewal", async () => {
+  const f = await fixture({ continuationTtlSeconds: 1 });
+  try {
+    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https://app.example/callback");
+    const continuation = new URL(start.headers.get("location")!, "https://iam.example");
+    const binding = /custom_sso_continuation=([^;]+)/u.exec(start.headers.get("set-cookie")!)![1];
+    const root = await f.login();
+    const headers = { Cookie: `custom_sso_continuation=${binding}; global_session=${root}` };
+    const guard = await f.app.request(`/sso/login-guard${continuation.search}`, { headers });
+    expect(guard.status).toBe(200);
+    expect(guard.headers.getSetCookie()).toEqual([]);
+    await Bun.sleep(1100);
+    const expired = await f.app.request(`/sso/resume${continuation.search}`, { headers });
+    expect(expired.status).toBe(400);
+    expect(expired.headers.getSetCookie()).toEqual([]);
+  } finally {
+    await f.close();
   }
 });
 

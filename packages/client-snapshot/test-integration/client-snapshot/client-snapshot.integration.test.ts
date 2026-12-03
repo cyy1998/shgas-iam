@@ -33,6 +33,7 @@ function fixture() {
   const code = `snapshot-${randomUUID()}`;
   let ordinary: unknown = {
     clientCode: code,
+    clientName: "Application",
     status: ClientStatus.Enable,
     ssoEnabled: false,
     ssoConfig: null,
@@ -100,6 +101,7 @@ test("ordinary cold/warm serializer strips sensitive source fields, gate shares 
     kind: "present",
     value: {
       clientCode: f.code,
+      clientName: "Application",
       status: ClientStatus.Enable,
       ssoEnabled: false,
       ssoConfig: null,
@@ -146,6 +148,7 @@ test("credential authentication after unified invalidation accepts only the curr
   f.setSecret({ secret: "replacement", credentialId, updatedAt });
   f.setClient({
     clientCode: f.code,
+    clientName: "Application",
     status: ClientStatus.Maintenance,
     ssoEnabled: false,
     ssoConfig: null,
@@ -163,34 +166,40 @@ test("credential authentication after unified invalidation accepts only the curr
   expect(current).toMatchObject({ kind: "present", value: { status: ClientStatus.Maintenance } });
 });
 
-test("a valid legacy ordinary payload is replaced by the current admission policy without changing the credential cache", async () => {
-  const f = fixture();
-  const snapshots = createClientSnapshots({ redis, source: f.source });
-  await snapshots.client.acquire(f.code);
-  const credential = await snapshots.credential.acquire(f.code);
-  const keys = clientSnapshotKeys(f.code);
-  const oldPayload = await redis.get(keys.payloads[0]);
-  if (!oldPayload) throw new Error("Missing ordinary cache fixture");
-  const legacy = JSON.parse(oldPayload);
-  delete legacy.snapshot.value.admissionEnabled;
-  delete legacy.snapshot.value.admissionFilter;
-  await redis.set(keys.payloads[0], JSON.stringify(legacy));
-  const admissionFilter = { field: "userType", op: "eq", value: "正式员工" };
-  f.setClient({
-    clientCode: f.code,
-    status: ClientStatus.Enable,
-    ssoEnabled: false,
-    ssoConfig: null,
-    admissionEnabled: true,
-    admissionFilter,
-  });
+test.each([{ fields: ["clientName"] }, { fields: ["admissionEnabled", "admissionFilter"] }])(
+  "an ordinary payload missing %j reloads the current snapshot without changing the credential cache",
+  async ({ fields }) => {
+    const f = fixture();
+    const snapshots = createClientSnapshots({ redis, source: f.source });
+    await snapshots.client.acquire(f.code);
+    const credential = await snapshots.credential.acquire(f.code);
+    const keys = clientSnapshotKeys(f.code);
+    const oldPayload = await redis.get(keys.payloads[0]);
+    if (!oldPayload) throw new Error("Missing ordinary cache fixture");
+    const legacy = JSON.parse(oldPayload);
+    for (const field of fields) delete legacy.snapshot.value[field];
+    await redis.set(keys.payloads[0], JSON.stringify(legacy));
+    const admissionFilter = { field: "userType", op: "eq", value: "正式员工" };
+    f.setClient({
+      clientCode: f.code,
+      clientName: "",
+      status: ClientStatus.Enable,
+      ssoEnabled: false,
+      ssoConfig: null,
+      admissionEnabled: true,
+      admissionFilter,
+    });
 
-  const current = await snapshots.client.acquire(f.code);
-  expect(current).toMatchObject({ kind: "present", value: { admissionEnabled: true, admissionFilter } });
-  expect(await snapshots.client.acquire(f.code)).toEqual(current);
-  expect(await snapshots.credential.acquire(f.code)).toEqual(credential);
-  expect(f.counts()).toEqual({ clientLoads: 2, secretLoads: 1 });
-});
+    const current = await snapshots.client.acquire(f.code);
+    expect(current).toMatchObject({
+      kind: "present",
+      value: { clientName: "", admissionEnabled: true, admissionFilter },
+    });
+    expect(await snapshots.client.acquire(f.code)).toEqual(current);
+    expect(await snapshots.credential.acquire(f.code)).toEqual(credential);
+    expect(f.counts()).toEqual({ clientLoads: 2, secretLoads: 1 });
+  },
+);
 
 test("injected TTL expires and invalidation does not replace an already accepted observation", async () => {
   const f = fixture();
@@ -250,6 +259,7 @@ for (const kind of ["client", "gate", "credential"] as const) {
         await reached.promise;
         f.setClient({
           clientCode: f.code,
+          clientName: "Application",
           status: ClientStatus.Maintenance,
           ssoEnabled: false,
           ssoConfig: null,

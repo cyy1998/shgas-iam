@@ -1,24 +1,23 @@
 import { Buffer } from "node:buffer";
 import type { WechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
-import type { WechatQrDesktopDirectoryPort, WechatQrIdentityPort, WechatQrMobileDirectoryPort } from "./wechat-qr.port";
+import type { WechatQrIdentityPort, WechatQrMobileDirectoryPort } from "./wechat-qr.port";
 
 export function createWechatQrDesktopStartUseCase({
   mobileOrigin,
   state,
-  directory,
 }: {
   mobileOrigin: string;
   state: Pick<WechatQrState, "start">;
-  directory: WechatQrDesktopDirectoryPort;
 }) {
   return {
     async startDesktop(input: {
       browser: Parameters<WechatQrState["start"]>[0];
       expiresAt: number;
       clientCode: string;
+      clientName: string;
       device: string;
     }) {
-      const applicationName = (await directory.lookupApplicationName(input.clientCode)) ?? input.clientCode;
+      const applicationName = input.clientName.trim() ? input.clientName : input.clientCode;
       const request = await state.start(input.browser, input.expiresAt, { applicationName, device: input.device });
       if (!request) return null;
       return { ...request, mobileUrl: `${mobileOrigin}/sso/wechat-qr/mobile/${request.requestId}` };

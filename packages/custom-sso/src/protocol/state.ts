@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { ContinuationHandleSchema, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
 import { z } from "zod";
 
 export interface CustomSsoStateRedis {
@@ -20,7 +20,7 @@ export const codeRecordSchema = acceptedSchema
   .extend({
     version: z.literal(1),
     protocol: z.literal("custom_sso"),
-    codeId: z.string().regex(/^[\w-]{43}$/u),
+    codeId: ContinuationHandleSchema,
     userSessionId: z.uuid(),
     clientSessionId: z.uuid(),
     userSessionInstance: z.uuid(),
@@ -30,8 +30,9 @@ export const codeRecordSchema = acceptedSchema
   })
   .strict();
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
-export const continuationSchema = acceptedSchema.extend({ browserDigest: z.string(), expiresAt: z.number() }).strict();
-const handleSchema = z.string().regex(/^[\w-]{43}$/u);
+export const continuationSchema = acceptedSchema
+  .extend({ browserDigest: z.string().regex(/^[a-f0-9]{64}$/u), expiresAt: z.number().int().positive() })
+  .strict();
 export const randomHandle = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -47,7 +48,7 @@ export function parseBusinessCode(code: string) {
   const parts = code.split(".");
   if (
     parts.length !== 3 ||
-    !handleSchema.safeParse(parts[0]).success ||
+    !ContinuationHandleSchema.safeParse(parts[0]).success ||
     !z.uuid().safeParse(parts[1]).success ||
     !z.uuid().safeParse(parts[2]).success
   ) {
@@ -71,6 +72,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
   }
   const codeKey = (clientCode: string, userSessionId: string, clientSessionId: string, codeId: string) =>
     `${prefix}code:${digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]))}`;
+  const continuationKey = (handle: string) => `${prefix}continuation:${digest(handle)}`;
   return {
     async consumeCode(record: CustomSsoCodeRecord) {
       const key = codeKey(record.clientCode, record.userSessionId, record.clientSessionId, record.codeId);
@@ -99,7 +101,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       const parts = code.split(".");
       if (
         parts.length !== 3 ||
-        !handleSchema.safeParse(parts[0]).success ||
+        !ContinuationHandleSchema.safeParse(parts[0]).success ||
         !z.uuid().safeParse(parts[1]).success ||
         !z.uuid().safeParse(parts[2]).success
       ) {
@@ -129,8 +131,15 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
     async saveContinuation(accepted: AcceptedAuthorization, browserBinding: string, ttlSeconds: number) {
       const handle = randomHandle();
       const result = await execute(
-        `local t=redis.call('TIME'); local now=t[1]*1000+math.floor(t[2]/1000); local v=cjson.decode(ARGV[1]); v.expiresAt=now+tonumber(ARGV[2]); redis.call('SET',KEYS[1],cjson.encode(v),'PX',ARGV[2]); return 'OK'`,
-        `${prefix}continuation:${digest(handle)}`,
+        `
+local t = redis.call('TIME')
+local value = cjson.decode(ARGV[1])
+value.expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
+local saved = redis.call('SET', KEYS[1], cjson.encode(value), 'PX', ARGV[2], 'NX')
+if saved then return 'OK' end
+return nil
+`,
+        continuationKey(handle),
         JSON.stringify({ ...acceptedSchema.parse(accepted), browserDigest: digest(browserBinding) }),
         String(ttlSeconds * 1000),
       );
@@ -138,23 +147,42 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       return handle;
     },
     async readContinuation(handle: string, browserBinding: string) {
-      if (!handleSchema.safeParse(handle).success || !browserBinding) return null;
-      const raw = await execute("return redis.call('GET',KEYS[1])", `${prefix}continuation:${digest(handle)}`);
+      if (!ContinuationHandleSchema.safeParse(handle).success || !browserBinding) return null;
+      const raw = await execute(
+        "local v=redis.call('GET',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
+        continuationKey(handle),
+      );
       if (raw === null) return null;
       try {
-        const value = continuationSchema.parse(JSON.parse(String(raw)));
-        if (value.browserDigest !== digest(browserBinding)) return null;
-        return {
-          expiresAt: value.expiresAt,
-          clientCode: value.clientCode,
-          redirectUrl: value.redirectUrl,
-          callbackEndpoint: value.callbackEndpoint,
-          redeemer: value.redeemer,
-          ...(value.state === undefined ? {} : { state: value.state }),
-        };
+        const [text, now] = z.tuple([z.string(), z.number()]).parse(raw);
+        const { browserDigest, ...value } = continuationSchema.parse(JSON.parse(text));
+        if (value.expiresAt <= now || browserDigest !== digest(browserBinding)) return null;
+        return value;
       } catch {
-        throw new CustomSsoStateUnavailableError();
+        throw new CustomSsoStateUnavailableError("corrupt");
       }
+    },
+    async consumeContinuation(handle: string, browserBinding: string) {
+      if (!ContinuationHandleSchema.safeParse(handle).success || !browserBinding) return false;
+      const result = await execute(
+        `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, value = pcall(cjson.decode, raw)
+if not ok or type(value) ~= 'table' or type(value.expiresAt) ~= 'number' or type(value.browserDigest) ~= 'string' then
+  return -1
+end
+local t = redis.call('TIME')
+if value.browserDigest ~= ARGV[1] or value.expiresAt <= t[1]*1000 + math.floor(t[2]/1000) then
+  return 0
+end
+return redis.call('DEL', KEYS[1])
+`,
+        continuationKey(handle),
+        digest(browserBinding),
+      );
+      if (result !== 0 && result !== 1) throw new CustomSsoStateUnavailableError("corrupt");
+      return result === 1;
     },
   };
 }

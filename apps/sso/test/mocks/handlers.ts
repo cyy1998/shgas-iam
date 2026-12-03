@@ -1,10 +1,11 @@
-import { ClientStatus, LoginPageGuardDecision } from "@iam/contracts";
-import { http } from "msw";
-import { ok } from "./auth";
+import { ClientStatus } from "@iam/contracts";
+import { HttpResponse, http } from "msw";
+import { loginGuardResult, ok } from "./auth";
 import { authenticationConfig, currentUserInfo, resetPasswordMaskedMobile } from "./fixtures";
 
 export const handlers = [
-  http.get("*/sso/login-guard", () => ok({ decision: LoginPageGuardDecision.Login })),
+  http.get("*/sso/login-guard", () => ok(loginGuardResult())),
+  http.get("*/oidc/login-guard", () => HttpResponse.json(loginGuardResult())),
   http.get("*/sso/.well-known/authentication-configuration", () => ok(authenticationConfig)),
   http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: false })),
   http.get("*/api/iam/sso/user-info", () => ok(currentUserInfo)),

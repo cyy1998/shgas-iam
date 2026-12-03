@@ -33,8 +33,6 @@ async function openWechatSmsBinding() {
     ),
   );
   const params = new URLSearchParams({
-    client: "iam-admin",
-    redirectUrl: "https://business.example/callback",
     ssoReturn: "b".repeat(43),
   });
   const { user } = renderSsoApp(`/portal/login?${params}`);
@@ -63,12 +61,9 @@ it.each([
   {
     protocol: "custom_sso",
     query: {
-      client: "iam-admin",
-      redirectUrl: "https://business.example/callback%2Ftenant?keep=a%26b",
-      state: "opaque & state",
       ssoReturn: "b".repeat(43),
     },
-    resume: "/sso/authorize",
+    resume: "/sso/resume",
   },
   { protocol: "oidc", query: { oidcReturn: "c".repeat(43) }, resume: "/oidc/resume" },
 ])("completes WeCom QR and resumes the original $protocol request", async ({ protocol, query, resume }) => {
@@ -78,7 +73,6 @@ it.each([
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(
     http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
-    http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
     http.post(`*${basePath}`, ({ request }) => {
       requests.push(request);
       return HttpResponse.json({
@@ -137,11 +131,7 @@ it.each([
       return HttpResponse.json({ data: { wechatQrEnabled: true } }, { status: 503 });
     });
     const submit = vi.fn(() => ok({ isMobileSet: true }));
-    server.use(
-      http.get(capabilitiesPath, capabilities),
-      http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
-      http.post(`*/api/iam/auth/login/${loginEndpoint}`, submit),
-    );
+    server.use(http.get(capabilitiesPath, capabilities), http.post(`*/api/iam/auth/login/${loginEndpoint}`, submit));
     const oidcReturn = "c".repeat(43);
     const { user } = renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${loginType}`);
 
@@ -163,31 +153,19 @@ it.each([
   },
 );
 
-it("hides WeCom QR when capabilities enable it but there is no continuation handle", async () => {
-  const capabilities = vi.fn(() => ok({ wechatQrEnabled: true }));
-  server.use(http.get(capabilitiesPath, capabilities));
-
-  renderSsoApp("/portal/login?client=iam-admin&redirectUrl=https%3A%2F%2Fbusiness.example%2Fcallback");
-
-  expect(await screen.findByPlaceholderText("请输入您的工号")).toBeEnabled();
-  expect(capabilities).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
-});
-
 it("hides WeCom QR while keeping password login usable when login-guard falls back from 401", async () => {
   server.use(
     http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
     http.get("*/sso/login-guard", () => HttpResponse.json({ message: "unauthorized" }, { status: 401 })),
   );
   const params = new URLSearchParams({
-    client: "iam-admin",
-    redirectUrl: "https://business.example/callback",
     ssoReturn: "b".repeat(43),
   });
 
   renderSsoApp(`/portal/login?${params}`);
 
   expect(await screen.findByPlaceholderText("请输入您的工号")).toBeEnabled();
+  expect(screen.getByText("统一身份认证", { selector: ".client-name" })).toBeVisible();
   expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
 });
 

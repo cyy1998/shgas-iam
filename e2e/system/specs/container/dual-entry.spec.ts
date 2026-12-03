@@ -82,7 +82,8 @@ for (const entry of ["internal", "external"] as const) {
       const navigation = page.waitForResponse((response) => new URL(response.url()).pathname === "/oidc/auth");
       await page.goto(authorization.href);
       const first = await navigation;
-      expect(first.headers().location).toMatch(/^\/portal\/login\?/u);
+      expect(first.headers().location).toMatch(/^\/portal\/login\?oidcReturn=[\w-]{43}$/u);
+      await expect(page.locator(".client-badge")).toHaveText(`E2E Dual Entry RP ${runtime.references.runId}`);
       const interaction = (await page.context().cookies(entryOrigin)).find(
         (cookie) => cookie.name === "oidc_interaction_binding",
       );
@@ -179,7 +180,14 @@ for (const entry of ["internal", "external"] as const) {
     authorization.search = new URLSearchParams({ client: customClient, redirectUrl: destination, state }).toString();
     const firstResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/sso/authorize");
     await page.goto(authorization.href);
-    expect((await firstResponse).headers().location).toMatch(/^\/portal\/login\?/u);
+    const loginLocation = (await firstResponse).headers().location;
+    if (!loginLocation) throw new Error("Custom SSO authorization did not redirect to login");
+    expect(loginLocation).toMatch(/^\/portal\/login\?ssoReturn=[\w-]{43}$/u);
+    await expect(page.locator(".client-badge")).toHaveText(`E2E Managed Origins ${runtime.references.runId}`);
+    const resumed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.origin === entryOrigin && url.pathname === "/sso/resume";
+    });
     const managedCallback = page.waitForRequest((request) => new URL(request.url()).pathname === "/sso/callback");
     const landingResponse = page.waitForResponse(
       (response) =>
@@ -188,6 +196,10 @@ for (const entry of ["internal", "external"] as const) {
         new URL(response.url()).pathname === "/e2e/custom-sso/callback",
     );
     await login(page, entryOrigin, runtime);
+    const resumeResponse = await resumed;
+    expect(resumeResponse.request().method()).toBe("GET");
+    expect(new URL(resumeResponse.url()).search).toBe(new URL(loginLocation, entryOrigin).search);
+    expect(resumeResponse.status()).toBe(302);
     const actualCallback = new URL((await managedCallback).url());
     expect(actualCallback.origin).toBe(entryOrigin);
     expect(actualCallback.pathname).toBe("/sso/callback");

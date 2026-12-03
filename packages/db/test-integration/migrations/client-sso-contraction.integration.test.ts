@@ -111,6 +111,7 @@ test("contraction preserves migrated identity, Role, independent Internal creden
   const credential = await source.loadCredential("app.web");
   expect(ordinary).toEqual({
     clientCode: "app.web",
+    clientName: "Business",
     status: 1,
     ssoEnabled: true,
     ssoConfig: newOidc,

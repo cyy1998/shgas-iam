@@ -12,33 +12,20 @@ import { API_PREFIX } from "@sso/constants/config";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
 import { readRetryAfter, ServiceError } from "@sso/lib/request";
 import { imageCaptchaProofOptions } from "@sso/services/image-captcha";
+import { type LoginContinuation, loginContinuationQuery } from "./login-continuation";
 
-export type WechatQrContinuation =
-  | { oidcReturn: string }
-  | { client: string; redirectUrl: string; state?: string; ssoReturn: string };
-
-function endpoint(continuation: WechatQrContinuation, suffix = "") {
+function endpoint(continuation: LoginContinuation, suffix = "") {
   const path = `${API_PREFIX}/auth/wechat-qr${suffix}`;
-  if ("oidcReturn" in continuation) {
-    return `${path}?${new URLSearchParams({ protocol: "oidc", oidcReturn: continuation.oidcReturn })}`;
-  }
-  const query = new URLSearchParams({
-    protocol: "custom_sso",
-    client: continuation.client,
-    redirectUrl: continuation.redirectUrl,
-    ssoReturn: continuation.ssoReturn,
-  });
-  if (continuation.state !== undefined) query.set("state", continuation.state);
-  return `${path}?${query}`;
+  return `${path}?protocol=${continuation.protocol}&${loginContinuationQuery(continuation)}`;
 }
 
-export async function startWechatQr(continuation: WechatQrContinuation, signal: AbortSignal) {
+export async function startWechatQr(continuation: LoginContinuation, signal: AbortSignal) {
   const response = await fetch(endpoint(continuation), { method: "POST", credentials: "same-origin", signal });
   if (!response.ok) throw new Error("扫码请求暂时无法创建");
   return WechatQrStartResponseSchema.parse(await response.json()).data;
 }
 
-export async function completeWechatQr(continuation: WechatQrContinuation, requestId: string) {
+export async function completeWechatQr(continuation: LoginContinuation, requestId: string) {
   const response = await fetch(endpoint(continuation, `/${requestId}/complete`), {
     method: "POST",
     credentials: "same-origin",
@@ -56,7 +43,7 @@ export async function completeWechatQr(continuation: WechatQrContinuation, reque
 }
 
 export async function bindWechatQrPassword(
-  continuation: WechatQrContinuation,
+  continuation: LoginContinuation,
   requestId: string,
   input: { username: string; password: string; capToken?: string; imageCaptchaProof?: string },
 ) {
@@ -80,7 +67,7 @@ export async function bindWechatQrPassword(
 type BindingSmsInput = { phoneNumber: string; capToken?: string; imageCaptchaProof?: string };
 
 export async function sendWechatQrSms(
-  continuation: WechatQrContinuation,
+  continuation: LoginContinuation,
   requestId: string,
   { imageCaptchaProof, ...input }: BindingSmsInput,
 ) {
@@ -89,7 +76,7 @@ export async function sendWechatQrSms(
 }
 
 export async function bindWechatQrSms(
-  continuation: WechatQrContinuation,
+  continuation: LoginContinuation,
   requestId: string,
   { imageCaptchaProof, ...input }: BindingSmsInput & { code: string },
 ) {
@@ -98,7 +85,7 @@ export async function bindWechatQrSms(
 }
 
 async function postBinding(
-  continuation: WechatQrContinuation,
+  continuation: LoginContinuation,
   requestId: string,
   method: "password" | "sms/send" | "sms",
   input: Record<string, string | undefined>,
@@ -131,7 +118,7 @@ async function postBinding(
 }
 
 export function subscribeWechatQr(
-  continuation: WechatQrContinuation,
+  continuation: LoginContinuation,
   requestId: string,
   onStatus: (status: WechatQrStatus) => void,
 ) {
