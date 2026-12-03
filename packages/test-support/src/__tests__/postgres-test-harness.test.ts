@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   createPostgresTestHarness,
   requireDedicatedPostgresTestTemplate,
@@ -151,33 +152,28 @@ test("rejects a template name matching the decoded base database name", () => {
 });
 
 test("createPostgresTestHarness validates IAM_TEST_POSTGRES_URL before opening connections", async () => {
-  let failure: unknown;
-  try {
-    await createPostgresTestHarness({
+  const failure = await captureRejection(
+    createPostgresTestHarness({
       environment: {
         IAM_TEST_POSTGRES_URL: "postgres://iam_test:iam_test@127.0.0.1:1/iam_prod",
         IAM_TEST_POSTGRES_TEMPLATE: "iam_test_template",
       },
-    });
-  } catch (error) {
-    failure = error;
-  }
-  expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain("must name a database containing a test marker");
+    }),
+  );
+  expect(failure).toHaveProperty("message", expect.stringContaining("must name a database containing a test marker"));
 });
 
 test("createPostgresTestHarness requires a dedicated URL even with a runtime database configured", async () => {
-  let failure: unknown;
-  try {
-    await createPostgresTestHarness({
+  const failure = await captureRejection(
+    createPostgresTestHarness({
       environment: {
         DATABASE_URL: "postgres://runtime@127.0.0.1:1/iam_dev",
         IAM_TEST_POSTGRES_TEMPLATE: "iam_test_template",
       },
-    });
-  } catch (error) {
-    failure = error;
-  }
-  expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain(`${name} must be supplied with a dedicated PostgreSQL test URL`);
+    }),
+  );
+  expect(failure).toHaveProperty(
+    "message",
+    expect.stringContaining(`${name} must be supplied with a dedicated PostgreSQL test URL`),
+  );
 });

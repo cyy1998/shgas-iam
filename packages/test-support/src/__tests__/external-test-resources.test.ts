@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   createExclusiveRedisTestHarness,
   createTestResourceCleanupStack,
@@ -6,6 +7,7 @@ import {
   requireExternalTestUrl,
   resetRedisTestDatabase,
   runWithOwnedTestResources,
+  waitForCondition,
 } from "@iam/test-support/external-test-resources";
 
 test("closes dependencies in reverse registration order without repeating cleanup", async () => {
@@ -34,12 +36,7 @@ test("attempts all cleanups and reports failures in cleanup order", async () => 
     throw serverFailure;
   });
 
-  let failure: unknown;
-  try {
-    await resources.close();
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(resources.close());
 
   expect(failure).toBeInstanceOf(AggregateError);
   expect((failure as AggregateError).errors).toEqual([serverFailure, databaseFailure]);
@@ -56,12 +53,7 @@ test("cleans up partial initialization and reports the original failure as the c
     throw cleanupFailure;
   });
 
-  let failure: unknown;
-  try {
-    await resources.cleanupAfterFailure(initializationFailure);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(resources.cleanupAfterFailure(initializationFailure));
 
   expect(stopped).toEqual(["Redis", "database"]);
   expect(failure).toBeInstanceOf(AggregateError);
@@ -73,9 +65,8 @@ test("attempts every executor stop, preserves stop errors and refuses to reset a
   const firstFailure = new Error("connection did not stop");
   const secondFailure = new Error("consumer did not stop");
   const events: string[] = [];
-  let caught: unknown;
-  try {
-    await resetRedisTestDatabase(
+  const caught = await captureRejection(
+    resetRedisTestDatabase(
       [
         () => {
           events.push("connection stop");
@@ -93,10 +84,8 @@ test("attempts every executor stop, preserves stop errors and refuses to reset a
         events.push("resolve reset URL");
         throw new Error("Redis reset URL should not be resolved");
       },
-    );
-  } catch (error) {
-    caught = error;
-  }
+    ),
+  );
   expect(events).toEqual(["consumer stop", "other stop", "connection stop"]);
   expect(caught instanceof AggregateError ? caught.errors : []).toEqual([secondFailure, firstFailure]);
 });
@@ -106,10 +95,8 @@ test("preserves the body failure while attempting every owned resource cleanup",
   const firstCleanupFailure = new Error("first cleanup failed");
   const thirdCleanupFailure = new Error("third cleanup failed");
   const attempted: string[] = [];
-  let caught: unknown;
-
-  try {
-    await runWithOwnedTestResources(async ({ registerCleanup }) => {
+  const caught = await captureRejection(
+    runWithOwnedTestResources(async ({ registerCleanup }) => {
       registerCleanup(async () => {
         attempted.push("first");
         throw firstCleanupFailure;
@@ -122,10 +109,8 @@ test("preserves the body failure while attempting every owned resource cleanup",
         throw thirdCleanupFailure;
       });
       throw bodyFailure;
-    });
-  } catch (error) {
-    caught = error;
-  }
+    }),
+  );
 
   expect({
     attempted,
@@ -140,18 +125,12 @@ test("preserves the body failure while attempting every owned resource cleanup",
 
 test("rejects rediss when the production Redis configuration cannot carry TLS", () => {
   const name = "IAM_TEST_REDIS_URL";
-  let redissFailure: unknown;
-  try {
-    parseDedicatedRedisTestUrl({
-      name,
-      value: "rediss://localhost:6380/12",
-    });
-  } catch (error) {
-    redissFailure = error;
-  }
+  const redissMessage = captureErrorMessage(() =>
+    parseDedicatedRedisTestUrl({ name, value: "rediss://localhost:6380/12" }),
+  );
 
   expect({
-    redissMessage: redissFailure instanceof Error ? redissFailure.message : null,
+    redissMessage,
     redis: parseDedicatedRedisTestUrl({
       name,
       value: "redis://:password@redis.test:6380/12",
@@ -230,4 +209,13 @@ test("requires the dedicated Redis test URL even when runtime configuration is p
     }),
   );
   expect(failure).toContain(name);
+});
+
+test("rechecks an asynchronous condition and reports the configured timeout", async () => {
+  let attempts = 0;
+  await waitForCondition(async () => ++attempts === 3, { intervalMs: 1 });
+  expect(attempts).toBe(3);
+
+  const failure = await captureRejection(waitForCondition(() => false, { timeoutMs: 0, description: "fixture" }));
+  expect(failure).toEqual(new Error("Timed out after 0ms waiting for fixture"));
 });

@@ -1,9 +1,9 @@
 import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
-import { discoverIntegrationWorkspaces, integrationManifestViolation } from "./test-resources/integration-selection.ts";
+import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
   expandWorkspaceClosure,
@@ -51,7 +51,8 @@ const excludedDirs = new Set([
   "tests",
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
-const bunAsyncAssertionLockedUnitWorkspaces = new Set<string>();
+const bunAsyncAssertionLockedUnitWorkspaces = new Set(["@iam/test-support"]);
+const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
 const publicApiForbiddenPackages = new Map<string, readonly string[]>([
   ["@iam/auth-api", ["@iam/delegation"]],
@@ -172,10 +173,19 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   }
   checkProductionDependencies(graph, workspaces, publicApiApps, report);
   checkDockerBuildClosure(repoRoot, graph, report);
+  checkRunnerAgnosticTestSupport(repoRoot, graph.byName.get("@iam/test-support"), report);
   checkBunAsyncAssertions(repoRoot, workspaces, report);
   for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
-    const violation = integrationManifestViolation(workspace);
-    if (violation) report("integration-manifest-consistency", workspace.manifestPath, 1, violation);
+    try {
+      validateIntegrationManifest(workspace);
+    } catch (error) {
+      report(
+        "integration-manifest-consistency",
+        workspace.manifestPath,
+        1,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   return violations.sort(compareViolations);
@@ -249,13 +259,67 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
 
 type Report = (ruleId: string, file: string, line: number, message: string) => void;
 
+function checkRunnerAgnosticTestSupport(repoRoot: string, workspace: WorkspaceNode | undefined, report: Report) {
+  if (!workspace) return;
+  const ruleId = "test-support-runner-boundary";
+  const { exports }: { exports?: Record<string, unknown> } = JSON.parse(workspace.manifestText);
+  const packageRoot = join(repoRoot, workspace.directory);
+  const visited = new Set<string>();
+  const selfImportPrefix = "@iam/test-support/";
+  const exportTarget = (subpath: string) => {
+    const target = exports?.[subpath];
+    if (typeof target === "string") return resolve(packageRoot, target);
+  };
+
+  function visit(file: string) {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const source = readFileSync(file, "utf8");
+    for (const { fileName: specifier, pos } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (specifier === "bun:test") {
+        const line = source.slice(0, pos).split(/\r\n?|\n/u).length;
+        report(
+          ruleId,
+          relative(repoRoot, file).split(sep).join("/"),
+          line,
+          'Runner-agnostic test support must not import or re-export "bun:test".',
+        );
+        continue;
+      }
+      if (specifier.startsWith(selfImportPrefix)) {
+        const target = exportTarget(`./${specifier.slice(selfImportPrefix.length)}`);
+        if (target && ts.sys.fileExists(target)) visit(target);
+      } else if (isRelative(specifier)) {
+        const direct = resolve(dirname(file), specifier);
+        const target = ts.sys.fileExists(direct)
+          ? direct
+          : ts.resolveModuleName(specifier, file, { moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys)
+              .resolvedModule?.resolvedFileName;
+        if (target) visit(target);
+      }
+    }
+  }
+
+  for (const subpath of runnerAgnosticTestSupportEntries) {
+    const target = exportTarget(subpath);
+    if (target && ts.sys.fileExists(target)) visit(target);
+    else
+      report(
+        ruleId,
+        workspace.manifestPath,
+        dependencyLine(workspace.manifestText, subpath),
+        `Expected a source file export for "${subpath}".`,
+      );
+  }
+}
+
 function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly WorkspaceNode[], report: Report) {
   const patterns = ["e2e/system/src/**/*.ts"];
   for (const { name, directory, iamWorkspace } of workspaces) {
     if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
     patterns.push(`${directory}/test-integration/**/*.ts`);
     if (name && bunAsyncAssertionLockedUnitWorkspaces.has(name)) {
-      patterns.push(`${directory}/src/**/__tests__/**/*.test.ts`);
+      patterns.push(`${directory}/src/**/__tests__/**/*.ts`);
     }
   }
   for (const file of globSync(patterns, { cwd: repoRoot, exclude: ["**/node_modules"] })) {
@@ -283,7 +347,7 @@ function bannedBunAsyncMatcher(node: ts.Node) {
     : ts.isStringLiteralLike(node.argumentExpression)
       ? node.argumentExpression.text
       : undefined;
-  if (name !== "resolves" && name !== "rejects" && name !== "toThrow") return;
+  if (name !== "resolves" && name !== "rejects" && name !== "toThrow" && name !== "toThrowError") return;
 
   let assertion = node.expression;
   if (ts.isPropertyAccessExpression(assertion) && assertion.name.text === "not") assertion = assertion.expression;
@@ -293,7 +357,7 @@ function bannedBunAsyncMatcher(node: ts.Node) {
     assertion.expression.text !== "expect"
   )
     return;
-  if (name !== "toThrow") return `.${name}`;
+  if (name === "resolves" || name === "rejects") return `.${name}`;
 
   let [callback] = assertion.arguments;
   while (callback && ts.isParenthesizedExpression(callback)) callback = callback.expression;
@@ -302,7 +366,7 @@ function bannedBunAsyncMatcher(node: ts.Node) {
     (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
     ts.getModifiers(callback)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
   ) {
-    return "async toThrow";
+    return `async ${name}`;
   }
 }
 

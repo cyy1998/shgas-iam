@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   runCommand,
   spawnOwnedProcessTree,
@@ -29,16 +30,15 @@ test("reaps a detached descendant that inherited the exited leader's stdio", asy
       }),
   });
   const pid = /ready (\d+)/u.exec(output)?.[1];
-  expect(pid).toBeDefined();
+  if (!pid) throw new Error(`Expected a descendant PID in ${output}`);
   expect(output).toContain(`stopped ${pid}`);
-  expect(isProcessAlive(pid!)).toBe(false);
+  expect(isProcessAlive(pid)).toBe(false);
 });
 
 test("removes the owned directory after a failed command", async () => {
   let ownedDirectory: string | undefined;
-  let failure: unknown;
-  try {
-    await withOwnedTemporaryDirectory({
+  const failure = await captureRejection(
+    withOwnedTemporaryDirectory({
       prefix: "iam-process-test-",
       async run(directory) {
         ownedDirectory = directory;
@@ -53,12 +53,10 @@ test("removes the owned directory after a failed command", async () => {
             }),
         });
       },
-    });
-  } catch (error) {
-    failure = error;
-  }
+    }),
+  );
   expect(String(failure)).toContain("exited with 7");
   expect(String(failure)).toContain("command failed");
-  expect(ownedDirectory).toBeDefined();
-  expect(existsSync(ownedDirectory!)).toBe(false);
+  if (!ownedDirectory) throw new Error("Expected a temporary directory");
+  expect(existsSync(ownedDirectory)).toBe(false);
 });
