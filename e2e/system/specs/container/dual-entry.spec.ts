@@ -29,10 +29,7 @@ async function login(page: Page, origin: string, runtime: E2ERunContext) {
 }
 
 for (const entry of ["internal", "external"] as const) {
-  test(`${entry} APISIX replaces forged entry headers and preserves configured Discovery identity`, async ({
-    request,
-    runtime,
-  }) => {
+  test(`${entry} Discovery preserves configured identity with forged entry headers`, async ({ request, runtime }) => {
     const entryOrigin = entry === "internal" ? runtime.internalOrigin : runtime.origin;
     const response = await gatewayRequest(
       request,
@@ -361,18 +358,23 @@ test("APISIX routes the fixed OA and WeCom callbacks on both entry hosts", async
   }
 });
 
-test("APISIX uses the entry host to gate desktop WeCom QR creation", async ({ request, runtime }) => {
-  const path = "/api/iam/auth/wechat-qr";
-  const internal = await gatewayRequest(request, runtime.internalOrigin, path, {
-    method: "POST",
-    headers: { "X-IAM-Entry-Network": "external" },
-  });
-  expect(internal.status()).toBe(400);
-  const external = await gatewayRequest(request, runtime.origin, path, {
-    method: "POST",
-    headers: { "X-IAM-Entry-Network": "internal" },
-  });
-  expect(external.status()).toBe(404);
+test("both entries offer desktop WeCom QR and the internal entry denies mobile QR", async ({ request, runtime }) => {
+  for (const [origin, forgedEntry] of [
+    [runtime.internalOrigin, "external"],
+    [runtime.origin, "internal"],
+  ] as const) {
+    const headers = { "X-IAM-Entry-Network": forgedEntry };
+    const capabilities = await gatewayRequest(request, origin, "/api/iam/auth/capabilities", { headers });
+    expect(capabilities.status()).toBe(200);
+    expect(await capabilities.json()).toMatchObject({ data: { wechatQrEnabled: true } });
+
+    const creation = await gatewayRequest(request, origin, "/api/iam/auth/wechat-qr", { method: "POST", headers });
+    expect(creation.status()).toBe(400);
+    expect(await creation.json()).toMatchObject({ code: "COMMON.BAD_REQUEST" });
+  }
+
+  const internalMobile = await gatewayRequest(request, runtime.internalOrigin, "/sso/wechat-qr/mobile/test");
+  expect(internalMobile.status()).toBe(404);
 });
 
 test("APISIX separates SSO protocol URLs from the subject delivery prefix", async ({ request, runtime }) => {

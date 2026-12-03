@@ -99,16 +99,15 @@ services:
     healthcheck:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:8080/health")).status !== 200) process.exit(1)']
-  auth-api:
+  auth-api-internal: &auth-api
     image: "iam-e2e-auth-api:${E2E_IMAGE_TAG:-local}"
-    build: { context: ., dockerfile: apps/auth-api/Dockerfile }
     labels: *labels
     configs:
       - { source: e2e-stubs-ca, target: /etc/e2e-ca/ca.pem }
     healthcheck:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30000/ready")).status !== 200) process.exit(1)']
-    environment:
+    environment: &auth-api-env
       NODE_EXTRA_CA_CERTS: /etc/e2e-ca/ca.pem
       IAM_AUTH_API_DATABASE_URL: *database-url
       IAM_AUTH_API_REDIS_URL: *redis-url
@@ -118,29 +117,38 @@ services:
       IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: '{"2026-05-primary":"319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65"}'
       IAM_AUTH_API_WECHAT_CORP_ID: ww-e2e-local
       IAM_AUTH_API_WECHAT_CORP_SECRET: wecom-e2e-secret-only
-      IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000002"
-      IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "${E2E_WECOM_MOBILE_ORIGIN:-}/sso/wechat-qr/mobile/callback"
+      IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: "${E2E_WECOM_MOBILE_ORIGIN:-}"
       IAM_AUTH_API_SMS_URL: http://e2e-stubs:8080/test-sms
       IAM_AUTH_API_SMS_SIGNATURE_KEY: e2e-sms
       IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: '{"v1":"0eb44d336e246ca25aa53ea45c979e760b2f00925e54121801921eda8cb4a70d"}'
-      IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
-      IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "${E2E_ORIGIN:-}"
-  sso-api:
+      IAM_AUTH_API_SSO_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
+  auth-api:
+    <<: *auth-api
+    build: { context: ., dockerfile: apps/auth-api/Dockerfile }
+    environment:
+      <<: *auth-api-env
+      IAM_AUTH_API_SSO_ORIGIN: "${E2E_ORIGIN:-}"
+      IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000002"
+      IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "${E2E_WECOM_MOBILE_ORIGIN:-}/sso/wechat-qr/mobile/callback"
+  sso-api-internal: &sso-api
     image: "iam-e2e-sso-api:${E2E_IMAGE_TAG:-local}"
-    build: { context: ., dockerfile: apps/sso-api/Dockerfile }
     labels: *labels
     healthcheck:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30002/ready")).status !== 200) process.exit(1)']
-    environment:
+    environment: &sso-api-env
       IAM_SSO_API_DATABASE_URL: *database-url
       IAM_SSO_API_REDIS_URL: *redis-url
       IAM_SSO_API_LOG_FORMAT: json
       IAM_SSO_API_OIDC_CURRENT_JWK_JSON: "${E2E_OIDC_JWK_JSON:-}"
       IAM_SSO_API_OIDC_COOKIE_SECURE: "false"
-      IAM_SSO_API_WECHAT_QR_ENABLED: "true"
-      IAM_SSO_API_SSO_INTERNAL_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
-      IAM_SSO_API_SSO_EXTERNAL_ORIGIN: "${E2E_ORIGIN:-}"
+      IAM_SSO_API_SSO_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
+  sso-api:
+    <<: *sso-api
+    build: { context: ., dockerfile: apps/sso-api/Dockerfile }
+    environment:
+      <<: *sso-api-env
+      IAM_SSO_API_SSO_ORIGIN: "${E2E_ORIGIN:-}"
   integration-api:
     image: "iam-e2e-integration-api:${E2E_IMAGE_TAG:-local}"
     build: { context: ., dockerfile: apps/integration-api/Dockerfile }

@@ -107,7 +107,7 @@ describe("caller-owned manifest materialization", () => {
       vars: [["http_host", "==", "127.0.0.1:43123"]],
       plugins: {
         "proxy-rewrite": {
-          headers: { set: { "X-IAM-Entry-Network": "internal", "X-Forwarded-Host": "$http_host" } },
+          headers: { set: { "X-Example-Entry": "oidc", "X-Forwarded-Host": "$http_host" } },
         },
       },
     });

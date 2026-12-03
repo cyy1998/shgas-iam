@@ -46,8 +46,9 @@ const resourcePrefix = "test-results/e2e";
 const cacheComposeFile = "e2e/system/docker-compose.e2e.gha-cache.yml";
 const cacheExportComposeFile = "e2e/system/docker-compose.e2e.gha-cache-export.yml";
 const infrastructureServices = ["postgres", "redis", "apisix-etcd", "apisix", "e2e-stubs"];
-const applicationServices = ["auth-api", "sso-api", "integration-api", "admin-api", "gateway-api", "admin", "sso"];
-const buildServices = ["apisix", "e2e-stubs", "worker", ...applicationServices];
+const applicationImageServices = ["auth-api", "sso-api", "integration-api", "admin-api", "gateway-api", "admin", "sso"];
+const applicationServices = [...applicationImageServices, "auth-api-internal", "sso-api-internal"];
+const buildServices = ["apisix", "e2e-stubs", "worker", ...applicationImageServices];
 const e2eStubsHttpPort = 8080;
 const apisixAdminKey = "dev-local-admin-key-change-me";
 const adminPassword = "iam-e2e-admin-password-local-only";
@@ -414,10 +415,14 @@ async function publishContainerRoutes(options: {
     variables: {
       IAM_SSO_INTERNAL_HOST: new URL(options.internalOrigin).host,
       IAM_SSO_EXTERNAL_HOST: new URL(options.origin).host,
-      DEV_IAM_AUTH_API_UPSTREAM_HOST: "auth-api",
-      DEV_IAM_AUTH_API_UPSTREAM_PORT: "30000",
-      DEV_IAM_SSO_API_UPSTREAM_HOST: "sso-api",
-      DEV_IAM_SSO_API_UPSTREAM_PORT: "30002",
+      DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_HOST: "auth-api-internal",
+      DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_PORT: "30000",
+      DEV_IAM_AUTH_API_EXTERNAL_UPSTREAM_HOST: "auth-api",
+      DEV_IAM_AUTH_API_EXTERNAL_UPSTREAM_PORT: "30000",
+      DEV_IAM_SSO_API_INTERNAL_UPSTREAM_HOST: "sso-api-internal",
+      DEV_IAM_SSO_API_INTERNAL_UPSTREAM_PORT: "30002",
+      DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_HOST: "sso-api",
+      DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_PORT: "30002",
       DEV_IAM_INTEGRATION_API_UPSTREAM_HOST: "integration-api",
       DEV_IAM_INTEGRATION_API_UPSTREAM_PORT: "30005",
       DEV_IAM_ADMIN_API_UPSTREAM_HOST: "admin-api",
@@ -441,6 +446,7 @@ async function verifyRoutes(
     ["/portal/login", 200],
     ["/iam-admin/", 200],
     ["/api/iam/admin/users/search", 403],
+    ["/api/iam/auth/capabilities", 200],
     ["/e2e/oidc/callback", 200],
     ["/oidc/.well-known/openid-configuration", 200],
     ["/sso/.well-known/authentication-configuration", 200],

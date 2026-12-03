@@ -149,7 +149,12 @@ async function expectRedactedQrLogs(
   startTime: Date,
   secretValues: Record<string, string | null | undefined>,
 ) {
-  for (const service of ["auth-api", "apisix"] as const) {
+  const mobilePaths = [wecomMobileCallbackPath, "/sso/wechat-qr/mobile/confirm/:flowId"];
+  for (const [service, paths] of Object.entries({
+    "auth-api-internal": ["/auth/wechat-qr/:requestId/complete"],
+    "auth-api": mobilePaths,
+    apisix: ["/api/iam/auth/wechat-qr/:requestId/complete", ...mobilePaths],
+  })) {
     await expect
       .poll(
         async () => {
@@ -159,11 +164,7 @@ async function expectRedactedQrLogs(
             if (!value) throw new Error(`The WeCom browser journey omitted ${name}`);
             expect(logs.includes(value), `${service} logged the WeCom ${name}`).toBe(false);
           }
-          return [
-            "/api/iam/auth/wechat-qr/:requestId/complete",
-            "/sso/wechat-qr/mobile/callback",
-            "/sso/wechat-qr/mobile/confirm/:flowId",
-          ].every((pattern) => logs.includes(service === "auth-api" ? pattern.replace(/^\/api\/iam/u, "") : pattern));
+          return paths.every((path) => logs.includes(path));
         },
         { message: `${service} logs should contain the WeCom route patterns` },
       )

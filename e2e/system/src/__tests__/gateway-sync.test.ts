@@ -1,26 +1,49 @@
 import { expect, test } from "bun:test";
 import { iamGatewayManifest, publishGateway } from "../runtime/gateway-sync";
 
+const adminUrl = "http://apisix:9180/apisix/admin";
+const upstreamHosts: Record<string, string> = {
+  [`${adminUrl}/upstreams/iam.sso-api-internal.e2e`]: "sso-api-internal.e2e.internal",
+  [`${adminUrl}/upstreams/iam.sso-api-external.e2e`]: "sso-api-external.e2e.internal",
+};
+
+function readAppliedUpstream(url: string) {
+  const host = upstreamHosts[url];
+  return host
+    ? Response.json({ value: { pass_host: "rewrite", upstream_host: host } })
+    : new Response(null, { status: 404 });
+}
+
 test("publishes the E2E topology with RP terminals routed to e2e-stubs and verifies APISIX", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const result = await publishGateway(
     {
-      yaml: "upstreams:\n  - key: sso-api\nroutes:\n  - key: sso-frontend\n    plugins: {}\n",
+      yaml: "upstreams:\n  - key: sso-api-internal\n  - key: sso-api-external\nroutes:\n  - key: sso-frontend\n    plugins: {}\n",
       variables: { IAM_SSO_INTERNAL_HOST: "internal.test:1234", IAM_SSO_EXTERNAL_HOST: "external.test:1234" },
       clientSecret: "synthetic-client-key",
       gatewayOrigin: "http://gateway-api:30004",
-      adminUrl: "http://apisix:9180/apisix/admin",
+      adminUrl,
       adminKey: "synthetic-admin-key",
     },
     async (input, init) => {
-      requests.push({ url: String(input), init });
-      return requests.length === 1
+      requests.push({ url: input, init });
+      return init?.method === "POST"
         ? Response.json({ code: 200, data: { outcome: "applied", written: true } })
-        : Response.json({ value: { pass_host: "rewrite", upstream_host: "sso-api.e2e.internal" } });
+        : readAppliedUpstream(input);
     },
   );
-  expect(result.gatewayHostRewrite.verified).toBe(true);
-  expect(requests[0]?.url).toBe("http://gateway-api:30004/apply");
+  expect(result.gatewayHostRewrite).toEqual({
+    verified: true,
+    upstreams: [
+      { upstream: "iam.sso-api-internal.e2e", host: "sso-api-internal.e2e.internal" },
+      { upstream: "iam.sso-api-external.e2e", host: "sso-api-external.e2e.internal" },
+    ],
+  });
+  expect(requests.map(({ url }) => url)).toEqual([
+    "http://gateway-api:30004/apply",
+    `${adminUrl}/upstreams/iam.sso-api-internal.e2e`,
+    `${adminUrl}/upstreams/iam.sso-api-external.e2e`,
+  ]);
   expect(requests[0]?.init?.headers).toEqual({ "content-type": "application/json", apikey: "synthetic-client-key" });
   const body = JSON.parse(String(requests[0]?.init?.body));
   expect(body).toMatchObject({
@@ -34,7 +57,8 @@ test("publishes the E2E topology with RP terminals routed to e2e-stubs and verif
   });
   expect(Bun.YAML.parse(body.yaml)).toMatchObject({
     upstreams: [
-      { key: "sso-api", pass_host: "rewrite", upstream_host: "sso-api.e2e.internal" },
+      { key: "sso-api-internal", pass_host: "rewrite", upstream_host: "sso-api-internal.e2e.internal" },
+      { key: "sso-api-external", pass_host: "rewrite", upstream_host: "sso-api-external.e2e.internal" },
       {
         key: "e2e-stubs",
         type: "roundrobin",
@@ -59,22 +83,24 @@ test("publishes the E2E topology with RP terminals routed to e2e-stubs and verif
 
 test("publishes the development routes without OpenTelemetry and supplies mobile TLS through Gateway variables", async () => {
   let publication: { yaml: string; variables: Record<string, string> } | undefined;
+  const developmentVariables = await Bun.file(new URL("iam.dev.variables.example.json", iamGatewayManifest)).json();
   await publishGateway(
     {
       yaml: await Bun.file(iamGatewayManifest).text(),
       variables: {
+        ...developmentVariables,
         IAM_SSO_INTERNAL_HOST: "internal.iam.localhost:1234",
         IAM_SSO_EXTERNAL_HOST: "external.iam.localhost:1234",
       },
       wecomMobile: { authority: "external.iam.localhost:4321", cert: "fixture-cert", privateKey: "fixture-key" },
       clientSecret: "synthetic-client-key",
       gatewayOrigin: "http://gateway-api:30004",
-      adminUrl: "http://apisix:9180/apisix/admin",
+      adminUrl,
       adminKey: "synthetic-admin-key",
     },
-    async (_input, init) => {
+    async (input, init) => {
       if (init?.method !== "POST") {
-        return Response.json({ value: { pass_host: "rewrite", upstream_host: "sso-api.e2e.internal" } });
+        return readAppliedUpstream(input);
       }
       publication = JSON.parse(String(init.body));
       return Response.json({ code: 200, data: { outcome: "applied" } });
@@ -103,6 +129,7 @@ test("publishes the development routes without OpenTelemetry and supplies mobile
     routes: expect.arrayContaining([
       expect.objectContaining({
         key: "wecom-mobile",
+        upstream: "auth-api-external",
         vars: [
           ["http_host", "==", "${IAM_WECHAT_MOBILE_HOST}"],
           ["scheme", "==", "https"],

@@ -14,17 +14,20 @@ export async function publishGateway(
   request: (input: string, init?: RequestInit) => Promise<Response> = fetch,
 ) {
   // Publish the test-owned topology through the authenticated Gateway API. The
-  // API upstream Host differs from browser authorities to exercise trusted forwarding.
+  // SSO upstream Hosts differ from browser authorities to exercise trusted forwarding.
   const source = Bun.YAML.parse(input.yaml);
   if (typeof source !== "object" || source === null || !("upstreams" in source) || !Array.isArray(source.upstreams))
     throw new Error("E2E Gateway manifest has no upstreams");
-  const ssoApi = source.upstreams.find(
-    (upstream: unknown) =>
-      typeof upstream === "object" && upstream !== null && "key" in upstream && upstream.key === "sso-api",
-  );
-  if (!ssoApi) throw new Error("E2E Gateway manifest has no SSO API upstream");
-  ssoApi.pass_host = "rewrite";
-  ssoApi.upstream_host = "sso-api.e2e.internal";
+  const ssoApiKeys = ["sso-api-internal", "sso-api-external"];
+  for (const key of ssoApiKeys) {
+    const ssoApi = source.upstreams.find(
+      (upstream: unknown) =>
+        typeof upstream === "object" && upstream !== null && "key" in upstream && upstream.key === key,
+    );
+    if (!ssoApi) throw new Error(`E2E Gateway manifest has no ${key} upstream`);
+    ssoApi.pass_host = "rewrite";
+    ssoApi.upstream_host = `${key}.e2e.internal`;
+  }
   if (!("routes" in source) || !Array.isArray(source.routes)) throw new Error("E2E Gateway manifest has no routes");
   const frontend = source.routes.find(
     (route: unknown) => typeof route === "object" && route !== null && "key" in route && route.key === "sso-frontend",
@@ -100,15 +103,21 @@ export async function publishGateway(
   const result = await publication.json();
   if (result.code !== 200 || !["applied", "no_change"].includes(result.data?.outcome))
     throw new Error("E2E Gateway did not confirm publication; inspect Gateway state before retrying");
-  const response = await request(`${input.adminUrl}/upstreams/iam.sso-api.e2e`, {
-    headers: { "X-API-KEY": input.adminKey },
-    signal: requestSignal(10_000, input.signal),
-  });
-  if (!response.ok) throw new Error("E2E Gateway applied upstream cannot be read back");
-  const applied = await response.json();
-  if (applied.value?.pass_host !== "rewrite" || applied.value?.upstream_host !== "sso-api.e2e.internal")
-    throw new Error("E2E Gateway did not apply the Host rewrite topology");
-  return { gatewayHostRewrite: { verified: true, upstream: "iam.sso-api.e2e", host: applied.value.upstream_host } };
+  const upstreams = [];
+  for (const key of ssoApiKeys) {
+    const upstream = `iam.${key}.e2e`;
+    const host = `${key}.e2e.internal`;
+    const response = await request(`${input.adminUrl}/upstreams/${upstream}`, {
+      headers: { "X-API-KEY": input.adminKey },
+      signal: requestSignal(10_000, input.signal),
+    });
+    if (!response.ok) throw new Error(`E2E Gateway applied upstream ${upstream} cannot be read back`);
+    const applied = await response.json();
+    if (applied.value?.pass_host !== "rewrite" || applied.value?.upstream_host !== host)
+      throw new Error(`E2E Gateway did not apply the Host rewrite for ${upstream}`);
+    upstreams.push({ upstream, host });
+  }
+  return { gatewayHostRewrite: { verified: true, upstreams } };
 }
 
 function requestSignal(timeoutMs: number, signal?: AbortSignal) {
