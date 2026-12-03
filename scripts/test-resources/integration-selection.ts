@@ -87,15 +87,16 @@ export function discoverIntegrationWorkspaces(root: string, graph: WorkspaceGrap
   });
 }
 
-export function integrationManifestViolation({
+export function validateIntegrationManifest({
   name,
   declaration,
   candidates,
 }: ReturnType<typeof discoverIntegrationWorkspaces>[number]) {
-  if (candidates.length > 0 && declaration === undefined)
-    return `Integration tests have no iamTest.integration declaration in ${name}: ${candidates[0]}`;
-  if (candidates.length === 0 && declaration !== undefined)
-    return `No Integration tests for iamTest.integration in ${name}`;
+  const resources = integrationResources(name, declaration);
+  if (candidates.length > 0 && !resources)
+    throw new Error(`Integration tests have no iamTest.integration declaration in ${name}: ${candidates[0]}`);
+  if (candidates.length === 0 && resources) throw new Error(`No Integration tests for iamTest.integration in ${name}`);
+  return resources;
 }
 
 export function selectIntegrationTasks(root: string, options: IntegrationSelection): IntegrationTask[] {
@@ -132,9 +133,7 @@ export function selectIntegrationTasks(root: string, options: IntegrationSelecti
     }
     if (options.files.length > 0 && files.size === 0) continue;
 
-    const resources = integrationResources(owner.name, owner.declaration);
-    const violation = integrationManifestViolation(owner);
-    if (violation) throw new Error(violation);
+    const resources = validateIntegrationManifest(owner);
     if (!resources) continue;
 
     tasks.push({

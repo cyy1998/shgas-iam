@@ -73,7 +73,8 @@ expect(failure).toBeInstanceOf(ExpectedError);
 ### 共享测试夹具
 
 - `@iam/test-support` 提供原生 PostgreSQL 克隆与空库夹具、专用 URL 校验、独占 Redis 夹具与数据库重置，以及作用域清理和按登记逆序执行的清理栈。
-- 需要 Drizzle 的集成测试从 `@iam/db/testing` 获取夹具工厂或文件级生命周期钩子。需要发布 User Document 时使用 `@iam/documents/testing` 的发布辅助。两个测试入口都由各自的包维护，数据库和文档包位于测试支撑包的上层。
+- `@iam/test-support` 的 `/external-test-resources`、`/assertions` 与 `/fakes` 支持 Node 和 Bun。架构守卫禁止这些入口及其本地依赖导入 `bun:test`。Bun 的 Redis 生命周期钩子由 `/bun-redis` 提供。
+- 需要 Drizzle 的集成测试从 `@iam/db/testing` 获取夹具工厂或文件级生命周期钩子。测试数据可从 `@iam/db/testing/seed` 写入，组织 Seeder 同时生成路径和闭包。需要发布 User Document 时使用 `@iam/documents/testing` 的发布辅助。
 
 ## Full-system E2E
 
