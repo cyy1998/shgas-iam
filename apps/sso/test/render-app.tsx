@@ -1,14 +1,13 @@
 import { portalBase } from "@sso/constants/paths";
 import { SsoRoutes } from "@sso/SsoRoutes";
 import { restoreLoginRedirectState } from "@sso/utils/url";
-import { act, cleanup, configure, render } from "@testing-library/react";
+import { configure, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ConfigProvider, Modal, message } from "antd";
-import zhCN from "antd/locale/zh_CN";
+import { ConfigProvider } from "antd";
 import { BrowserRouter, MemoryRouter } from "react-router";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, vi } from "vitest";
 
-const theme = { token: { motion: false } };
+import { domConfig } from "./dom-config";
 
 export function renderSsoApp(initialEntry: string, { memory = false, restoreCallback = false } = {}) {
   window.history.replaceState(null, "", initialEntry);
@@ -17,9 +16,9 @@ export function renderSsoApp(initialEntry: string, { memory = false, restoreCall
   // Use BrowserRouter for navigations observed by services that read window.location.
   const Router = memory ? MemoryRouter : BrowserRouter;
   return {
-    user: userEvent.setup(),
+    user: userEvent.setup({ delay: null }),
     ...render(
-      <ConfigProvider locale={zhCN} theme={theme}>
+      <ConfigProvider {...domConfig}>
         <Router basename={portalBase} initialEntries={[pathname + search + hash]}>
           <SsoRoutes />
         </Router>
@@ -30,22 +29,7 @@ export function renderSsoApp(initialEntry: string, { memory = false, restoreCall
 
 export function registerSsoAppLifecycle() {
   configure({ asyncUtilTimeout: 3000 });
-  beforeEach(() => {
-    ConfigProvider.config({
-      holderRender: (children) => (
-        <ConfigProvider locale={zhCN} theme={theme}>
-          {children}
-        </ConfigProvider>
-      ),
-    });
-  });
-  afterEach(async () => {
-    cleanup();
-    await act(async () => {
-      Modal.destroyAll();
-      message.destroy();
-    });
-    ConfigProvider.config({ holderRender: undefined });
+  afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     sessionStorage.clear();

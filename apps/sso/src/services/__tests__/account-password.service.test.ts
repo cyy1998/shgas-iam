@@ -1,8 +1,13 @@
 import { passwordChange } from "@sso/services/account";
 import { HttpResponse, http } from "msw";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { server } from "~sso/test/mocks/server";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
+
+vi.mock("@sso/constants/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sso/constants/config")>()),
+  API_PREFIX: "http://localhost/api/iam",
+}));
 
 registerMswLifecycle();
 

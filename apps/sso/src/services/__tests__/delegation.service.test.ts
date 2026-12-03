@@ -10,6 +10,11 @@ vi.mock("@sso/constants/config", async (importOriginal) => ({
   SSO_CLIENT_CODE: "another-client",
 }));
 
+vi.mock("@sso/constants/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sso/constants/config")>()),
+  API_PREFIX: "http://localhost/api/iam",
+}));
+
 registerMswLifecycle();
 test("uses the IAM root session for personal delegation and parses the response dates", async () => {
   let submitted: unknown;

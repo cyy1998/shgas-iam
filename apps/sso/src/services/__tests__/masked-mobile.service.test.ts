@@ -1,8 +1,13 @@
 import { getMaskedMobile } from "@sso/services/open";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { server } from "~sso/test/mocks/server";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
+
+vi.mock("@sso/constants/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sso/constants/config")>()),
+  API_PREFIX: "http://localhost/api/iam",
+}));
 
 registerMswLifecycle();
 

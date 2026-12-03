@@ -83,6 +83,8 @@ it("binds a phone with a six-digit code after password login", async () => {
   fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
   fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
   await user.click(screen.getByRole("button", { name: /安全登录/ }));
+  expect(replace).not.toHaveBeenCalled();
+  expect(screen.queryByRole("tab", { name: "手机登录" })).not.toBeInTheDocument();
   fill(await screen.findByPlaceholderText("请输入手机号"), phoneNumber);
   await user.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: "42 s" })).toBeDisabled();
@@ -91,20 +93,29 @@ it("binds a phone with a six-digit code after password login", async () => {
   expect(input).toHaveAttribute("autocomplete", "one-time-code");
   fill(input, "004217");
   await user.click(screen.getByRole("button", { name: /绑定手机号/ }));
-  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
   expect(writes).toEqual([{ phoneNumber, code: "004217" }]);
 });
 
 it("continues the original login when the user skips binding a phone", async () => {
   const replace = observeContinuation();
-  server.use(http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })));
+  const bind = vi.fn(() => ok(true));
+  const send = vi.fn(() => ok({ retryAfterSeconds: 40 }));
+  server.use(
+    http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })),
+    http.post("*/api/iam/auth/account/mobile", bind),
+    http.post("*/api/iam/auth/account/mobile/send-code", send),
+  );
   const { user } = renderSsoApp(loginPath);
   fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
   fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
   await user.click(screen.getByRole("button", { name: /安全登录/ }));
-  await user.click(await screen.findByRole("button", { name: "跳过" }));
-  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-  expect(replace).toHaveBeenCalledExactlyOnceWith(customResume);
+  const skip = await screen.findByRole("button", { name: "跳过" });
+  expect(replace).not.toHaveBeenCalled();
+  await user.click(skip);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(send).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
 });
 
 it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
