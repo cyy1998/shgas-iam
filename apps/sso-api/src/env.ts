@@ -20,7 +20,6 @@ import { z } from "zod";
 
 const RawEnvSchema = z.object({
   NODE_ENV: nodeEnvSchema(),
-  IAM_SSO_API_WECHAT_QR_ENABLED: booleanString(false),
   IAM_SSO_API_DATABASE_URL: postgresUrlString(),
   IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: intString({ default: 86400, min: 1 }),
   IAM_SSO_API_AUTH_CODE_TTL_SECONDS: intString({ default: 300, min: 1 }),
@@ -28,8 +27,7 @@ const RawEnvSchema = z.object({
   IAM_SSO_API_HOSTNAME: optionalHostnameString(),
   IAM_SSO_API_REDIS_URL: redisUrlString(),
   IAM_SSO_API_LOGIN_ENDPOINT: rootRelativePathString("/portal/login"),
-  IAM_SSO_API_SSO_INTERNAL_ORIGIN: httpOriginString(),
-  IAM_SSO_API_SSO_EXTERNAL_ORIGIN: httpOriginString(),
+  IAM_SSO_API_SSO_ORIGIN: httpOriginString(),
   IAM_SSO_API_AUTHORIZATION_ENDPOINT: rootRelativePathString("/sso/authorize"),
   IAM_SSO_API_LOGOUT_ENDPOINT: rootRelativePathString("/sso/logout"),
   IAM_SSO_API_THIRDPARTY_OA_ENDPOINT: rootRelativePathString("/sso/thirdparty/oa"),
@@ -61,7 +59,6 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv) {
     nodeEnv: raw.NODE_ENV,
     redis: raw.IAM_SSO_API_REDIS_URL,
     log: { level: raw.IAM_SSO_API_LOG_LEVEL, format: raw.IAM_SSO_API_LOG_FORMAT },
-    wechatQrEnabled: raw.IAM_SSO_API_WECHAT_QR_ENABLED,
     customSso: {
       authCodeTtlSeconds: raw.IAM_SSO_API_AUTH_CODE_TTL_SECONDS,
       tokenTtlSeconds: raw.IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS,
@@ -85,8 +82,7 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv) {
     },
     sso: {
       loginEndpoint: raw.IAM_SSO_API_LOGIN_ENDPOINT,
-      internalOrigin: raw.IAM_SSO_API_SSO_INTERNAL_ORIGIN,
-      externalOrigin: raw.IAM_SSO_API_SSO_EXTERNAL_ORIGIN,
+      origin: raw.IAM_SSO_API_SSO_ORIGIN,
       authorizationEndpoint: raw.IAM_SSO_API_AUTHORIZATION_ENDPOINT,
       logoutEndpoint: raw.IAM_SSO_API_LOGOUT_ENDPOINT,
       thirdPartyOAEndpoint: raw.IAM_SSO_API_THIRDPARTY_OA_ENDPOINT,

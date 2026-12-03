@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseAuthApiEnv } from "../env";
 
 const pepper = "a3f88408bed63458e9610aa2a66ff9f3dd81e23545a3b7e9eb5a4c79e4d63f19";
+const callbackUrl = "https://iam.example.com:8443/sso/wechat-qr/mobile/callback";
 
 function validEnv(): NodeJS.ProcessEnv {
   return {
@@ -12,8 +13,7 @@ function validEnv(): NodeJS.ProcessEnv {
     IAM_AUTH_API_SMS_URL: "https://sms.example.com/send",
     IAM_AUTH_API_WECHAT_CORP_ID: "corp-id",
     IAM_AUTH_API_WECHAT_CORP_SECRET: "corp-secret",
-    IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "https://iam.internal.example.com",
-    IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "https://iam.example.com",
+    IAM_AUTH_API_SSO_ORIGIN: "https://iam.example.com",
     IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "2026-05-primary",
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({
       "2026-05-primary": "private-key",
@@ -28,7 +28,7 @@ describe("Auth API environment", () => {
     expect(env.databaseUrl).toBe("postgresql://iam:password@localhost/iam");
     expect(env.redis.host).toBe("localhost");
     expect(env.log.format).toBe("auto");
-    expect(env.sso.externalOrigin).toBe("https://iam.example.com");
+    expect(env.sso.origin).toBe("https://iam.example.com");
     expect(env.sso.projectionRetryAfterSeconds).toBe(3);
     expect(env.loginCredential.privateKeysByKid["2026-05-primary"]).toBe("private-key");
   });
@@ -307,60 +307,114 @@ describe("Auth API environment", () => {
     "https://iam.example.com/\\path",
     "not-an-origin",
     "",
-  ])("rejects invalid SSO origin %s at either entry", (origin) => {
-    for (const key of ["IAM_AUTH_API_SSO_INTERNAL_ORIGIN", "IAM_AUTH_API_SSO_EXTERNAL_ORIGIN"])
-      expect(() => parseAuthApiEnv({ ...validEnv(), [key]: origin })).toThrow(key);
+    undefined,
+  ])("rejects invalid or missing SSO origin %s", (origin) => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_SSO_ORIGIN: origin })).toThrow(
+      "IAM_AUTH_API_SSO_ORIGIN",
+    );
   });
 
-  test("normalizes both configured origins and allows a single canonical origin", () => {
-    const env = parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_SSO_INTERNAL_ORIGIN: "https://IAM.EXAMPLE.COM:443/" });
-    expect(env.sso.internalOrigin).toBe("https://iam.example.com");
-    expect(env.sso.internalOrigin).toBe(env.sso.externalOrigin);
+  test("normalizes the configured SSO origin", () => {
+    const env = parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_SSO_ORIGIN: "https://IAM.EXAMPLE.COM:443/" });
+    expect(env.sso.origin).toBe("https://iam.example.com");
   });
 
-  test("enables WeChat QR only with paired AgentId and the exact HTTPS callback on the public hostname", () => {
-    const disabled = parseAuthApiEnv({
+  test("disables both WeChat QR capabilities when their variables are blank", () => {
+    const env = parseAuthApiEnv({
       ...validEnv(),
+      IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: "",
       IAM_AUTH_API_WECHAT_QR_AGENT_ID: "",
       IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "",
     });
-    expect(disabled.integrations.wechat.qr).toBeUndefined();
+    expect(env.integrations.wechat.qr).toEqual({ desktop: null, mobile: null });
+  });
 
-    const callbackUrl = "https://iam.example.com:8443/sso/wechat-qr/mobile/callback";
-    const enabled = parseAuthApiEnv({
+  test("enables desktop WeChat QR with the configured mobile origin alone", () => {
+    const mobileOrigin = "https://mobile.example.com";
+    const env = parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: mobileOrigin });
+    expect(env.integrations.wechat.qr).toEqual({ desktop: { mobileOrigin }, mobile: null });
+  });
+
+  test("enables mobile WeChat QR with AgentId and an HTTPS callback on the SSO hostname", () => {
+    const env = parseAuthApiEnv({
       ...validEnv(),
+      IAM_AUTH_API_SSO_ORIGIN: "http://iam.example.com:8080",
       IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
       IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callbackUrl,
     });
-    expect(enabled.integrations.wechat.qr).toEqual({ agentId: "1000001", callbackUrl });
-
-    const invalid = [
-      undefined,
-      "http://iam.example.com/sso/wechat-qr/mobile/callback",
-      "https://another.example.com/sso/wechat-qr/mobile/callback",
-      "https://iam.example.com/sso/wechat-qr/mobile/callback?source=1",
-      "https://iam.example.com/other-path",
-    ];
-    for (const callback of invalid) {
-      expect(() =>
-        parseAuthApiEnv({
-          ...validEnv(),
-          IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
-          IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callback,
-        }),
-      ).toThrow("WeChat QR requires the canonical HTTPS public");
-    }
+    expect(env.integrations.wechat.qr).toEqual({ desktop: null, mobile: { agentId: "1000001", callbackUrl } });
   });
 
-  test("reports an invalid public IAM Entry origin when WeChat QR is configured", () => {
+  test("allows both WeChat QR capabilities on the same hostname", () => {
+    const mobileOrigin = "https://iam.example.com:8443";
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: mobileOrigin,
+      IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
+      IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callbackUrl,
+    });
+    expect(env.integrations.wechat.qr).toEqual({
+      desktop: { mobileOrigin },
+      mobile: { agentId: "1000001", callbackUrl },
+    });
+  });
+
+  test.each([
+    "http://mobile.example.com",
+    "https://mobile.example.com/",
+    "https://mobile.example.com/path",
+    "https://mobile.example.com?query=1",
+    "https://mobile.example.com#fragment",
+    "https://user:password@mobile.example.com",
+    "https://MOBILE.example.com:443",
+    " https://mobile.example.com",
+    "not-an-origin",
+  ])("rejects a noncanonical or non-HTTPS WeChat QR mobile origin %s", (origin) => {
+    expect(() => parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: origin })).toThrow(
+      "IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN",
+    );
+  });
+
+  test.each([
+    undefined,
+    "http://iam.example.com/sso/wechat-qr/mobile/callback",
+    "https://another.example.com/sso/wechat-qr/mobile/callback",
+    "https://iam.example.com/sso/wechat-qr/mobile/callback?source=1",
+    "https://iam.example.com/sso/wechat-qr/mobile/callback#fragment",
+    `${callbackUrl}?`,
+    `${callbackUrl}#`,
+    "https://user:password@iam.example.com/sso/wechat-qr/mobile/callback",
+    "https://iam.example.com:443/sso/wechat-qr/mobile/callback",
+    "https://iam.example.com/other-path",
+  ])("rejects a missing or invalid WeChat QR callback %s when AgentId is set", (callback) => {
     expect(() =>
       parseAuthApiEnv({
         ...validEnv(),
-        IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: "invalid-origin",
+        IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
+        IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callback,
+      }),
+    ).toThrow("IAM_AUTH_API_WECHAT_QR_CALLBACK_URL");
+  });
+
+  test.each([undefined, "agent-1"])("rejects a missing or invalid AgentId %s when the callback is set", (agentId) => {
+    expect(() =>
+      parseAuthApiEnv({
+        ...validEnv(),
+        IAM_AUTH_API_WECHAT_QR_AGENT_ID: agentId,
+        IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callbackUrl,
+      }),
+    ).toThrow("IAM_AUTH_API_WECHAT_QR_AGENT_ID");
+  });
+
+  test("reports an invalid SSO origin when the WeChat QR callback is configured", () => {
+    expect(() =>
+      parseAuthApiEnv({
+        ...validEnv(),
+        IAM_AUTH_API_SSO_ORIGIN: "invalid-origin",
         IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
         IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "https://iam.example.com/sso/wechat-qr/mobile/callback",
       }),
-    ).toThrow("IAM_AUTH_API_SSO_EXTERNAL_ORIGIN");
+    ).toThrow("IAM_AUTH_API_SSO_ORIGIN");
   });
 
   test("still requires a configured active login credential key in production", () => {

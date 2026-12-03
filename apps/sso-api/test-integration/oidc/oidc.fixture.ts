@@ -19,7 +19,7 @@ import {
 } from "@iam/subject-access";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { createCustomSsoComposition } from "@sso-api/composition/custom-sso";
-import { createOidcComposition } from "@sso-api/composition/oidc";
+import { createOidcComposition, type OidcCompositionOptions } from "@sso-api/composition/oidc";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { createCustomSsoClientAuthRateLimiter } from "@sso-api/services/sso/client-auth-rate-limit";
 import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
@@ -43,11 +43,8 @@ export interface OidcFixtureOptions {
   clientAuthWindowSeconds?: number;
   trustProxy?: boolean;
   joint?: boolean;
-  authorization?: {
-    issuers?: { internal: string; external: string };
-    admission?: OidcAuthorizationOptions["admission"];
-    wechatQr?: boolean;
-  };
+  issuer?: string;
+  authorization?: { admission?: OidcAuthorizationOptions["admission"] };
 }
 
 export async function fixture({
@@ -61,13 +58,10 @@ export async function fixture({
   clientAuthWindowSeconds,
   trustProxy = true,
   joint = false,
+  issuer = "https://iam.example/oidc",
   authorization = {},
 }: OidcFixtureOptions = {}) {
   const url = apiRedis.url;
-  const issuers = authorization.issuers ?? {
-    internal: "https://iam.internal/oidc",
-    external: "https://iam.example/oidc",
-  };
   const resources = createTestResourceCleanupStack();
   let stopped = false;
   const close = apiRedis.registerStopExecutor(async () => {
@@ -216,14 +210,12 @@ export async function fixture({
         retryAfterSeconds: 3,
         listEnabledSsoRedirectTargets: async () => [],
       });
-    const composition = createOidcComposition({
+    const oidcOptions: Omit<OidcCompositionOptions, "issuer"> = {
       operations,
       subjectFacts: facts,
       logger,
       loginEndpoint: "/portal/login",
       secureCookies,
-      issuers,
-      wechatQrEnabled: authorization.wechatQr,
       trustProxy,
       clientAuthRateLimiter:
         clientAuthWindowSeconds === undefined
@@ -272,31 +264,7 @@ export async function fixture({
             },
           }
         : {}),
-    });
-    // Observe the public delivery value before HTTP finalization; keep real owner persistence and failure handling.
-    const preparedAccessTokens: string[] = [];
-    if (composition.oidcTokens) {
-      const forOperation = composition.oidcTokens.forOperation.bind(composition.oidcTokens);
-      composition.oidcTokens.forOperation = (operation, issuer) => {
-        const scope = forOperation(operation, issuer);
-        return {
-          ...scope,
-          async exchange(input, deliver) {
-            return await scope.exchange(input, async (value) => {
-              preparedAccessTokens.push(value.access_token);
-              return await deliver(value);
-            });
-          },
-        };
-      };
-    }
-    const app = new Hono();
-    if (joint) app.onError(createErrorHandler(logger));
-    app.route("/oidc", composition.router);
-    if (custom) app.route("/sso", custom.router);
-    if (stopped) throw new Error("OIDC fixture stopped during initialization");
-    const server = withTokens ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch }) : undefined;
-    if (server) resources.registerCleanup(() => server.stop(true));
+    };
     const challenge = createHash("sha256").update("v".repeat(43)).digest("base64url");
     const parameters = (extra: Record<string, string> = {}) =>
       new URLSearchParams({
@@ -309,7 +277,6 @@ export async function fixture({
         code_challenge_method: "S256",
         ...extra,
       });
-    let entry: "internal" | "external" = "external";
     const cookies = new Map<string, string>();
     function storeCookies(response: Response) {
       for (const header of response.headers.getSetCookie()) {
@@ -317,46 +284,69 @@ export async function fixture({
         if (match) cookies.set(match[1]!, match[2]!);
       }
     }
-    async function request(path: string, options: RequestInit = {}) {
-      const input = {
-        ...(joint ? { signal: AbortSignal.timeout(5000) } : {}),
-        ...options,
-        redirect: "manual" as const,
-        headers: {
-          "X-IAM-Entry-Network": entry,
-          Cookie: [...cookies].map(([key, value]) => `${key}=${value}`).join("; "),
-          ...options.headers,
-        },
-      };
-      const response = server ? await fetch(`${server.url.origin}${path}`, input) : await app.request(path, input);
-      storeCookies(response);
-      return response;
-    }
     async function login() {
       if (state.loginFailure) throw new Error("OIDC fixture session setup failed");
       const token = await createTestUserSession(kernel, operations, subjectIdentifier);
       cookies.set("global_session", token);
       return token;
     }
-    async function authorize(extra: Record<string, string> = {}, method = "GET") {
-      const params = parameters(extra);
-      return method === "GET"
-        ? await request(`/oidc/auth?${params}`)
-        : await request("/oidc/auth", {
-            method,
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: params,
-          });
+    const preparedAccessTokens: string[] = [];
+    function startIssuer(issuer: string) {
+      const composition = createOidcComposition({ ...oidcOptions, issuer });
+      // Observe the public delivery value before HTTP finalization; keep real owner persistence and failure handling.
+      if (composition.oidcTokens) {
+        const forOperation = composition.oidcTokens.forOperation.bind(composition.oidcTokens);
+        composition.oidcTokens.forOperation = (operation, issuer) => {
+          const scope = forOperation(operation, issuer);
+          return {
+            ...scope,
+            async exchange(input, deliver) {
+              return await scope.exchange(input, async (value) => {
+                preparedAccessTokens.push(value.access_token);
+                return await deliver(value);
+              });
+            },
+          };
+        };
+      }
+      const app = new Hono();
+      if (joint) app.onError(createErrorHandler(logger));
+      app.route("/oidc", composition.router);
+      if (custom) app.route("/sso", custom.router);
+      const server = withTokens ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch }) : undefined;
+      if (server) resources.registerCleanup(() => server.stop(true));
+      async function request(path: string, options: RequestInit = {}) {
+        const input = {
+          ...(joint ? { signal: AbortSignal.timeout(5000) } : {}),
+          ...options,
+          redirect: "manual" as const,
+          headers: {
+            Cookie: [...cookies].map(([key, value]) => `${key}=${value}`).join("; "),
+            ...options.headers,
+          },
+        };
+        const response = server ? await fetch(`${server.url.origin}${path}`, input) : await app.request(path, input);
+        storeCookies(response);
+        return response;
+      }
+      async function authorize(extra: Record<string, string> = {}, method = "GET") {
+        const params = parameters(extra);
+        return method === "GET"
+          ? await request(`/oidc/auth?${params}`)
+          : await request("/oidc/auth", {
+              method,
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: params,
+            });
+      }
+      return { ...composition, issuer, app, request, authorize, httpOrigin: server?.url.origin };
     }
+    if (stopped) throw new Error("OIDC fixture stopped during initialization");
     return {
-      ...composition,
+      ...startIssuer(issuer),
       ...custom,
       operations,
-      issuers,
-      setEntry(value: "internal" | "external") {
-        entry = value;
-      },
-      app,
+      startIssuer,
       preparedAccessTokens,
       reports,
       protocolReports,
@@ -369,12 +359,9 @@ export async function fixture({
       subjectIdentifier,
       cookies,
       login,
-      authorize,
-      request,
       parameters,
       signing,
       close,
-      httpOrigin: server?.url.origin,
       addClient(code: string) {
         otherClients.set(code, { ...client, clientCode: code });
       },

@@ -25,6 +25,7 @@ import { PasswordLoginForm, type PasswordLoginValues } from "./_components/Passw
 import { SmsLoginForm, type SmsLoginValues } from "./_components/SmsLoginForm";
 import { UnsafeEntryNotice } from "./_components/UnsafeEntryNotice";
 import { WechatQrLogin } from "./_components/WechatQrLogin";
+import { useAuthCapabilities } from "./_hooks/useAuthCapabilities";
 import { useLoginPageGuard } from "./_hooks/useLoginPageGuard";
 import { useLoginRedirect } from "./_hooks/useLoginRedirect";
 import "./index.less";
@@ -79,7 +80,14 @@ export default function LoginPage() {
     state,
     ssoReturn,
   });
-  const canSwitchLogin = loginGuard.wechatQr && mode !== "BMN";
+  const authCapabilities = useAuthCapabilities({ isUnsafeEntry });
+  const hasWechatContinuation = Boolean(oidcReturn || ssoReturn);
+  const canWechatQr =
+    loginGuard.status === "login" &&
+    loginGuard.hasVerifiedLoginDecision &&
+    hasWechatContinuation &&
+    authCapabilities.wechatQrEnabled;
+  const canSwitchLogin = canWechatQr && mode !== "BMN";
   const wechatQrActive = canSwitchLogin && showWechatQr;
 
   const continueAfterLogin = useCallback(() => {
@@ -318,7 +326,7 @@ export default function LoginPage() {
             />
           )}
 
-          {loginGuard.wechatQr && (
+          {canWechatQr && (
             <WechatQrLogin
               key={JSON.stringify([client, redirectUrl, state, ssoReturn, oidcReturn])}
               active={wechatQrActive}

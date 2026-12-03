@@ -35,7 +35,7 @@ export function createManifestSource(options: { includePluginMetadata?: boolean 
         plugin_config: "api",
         plugins: {
           "proxy-rewrite": {
-            headers: { set: { "X-IAM-Entry-Network": "internal", "X-Forwarded-Host": "$http_host" } },
+            headers: { set: { "X-Example-Entry": "oidc", "X-Forwarded-Host": "$http_host" } },
           },
         },
       },

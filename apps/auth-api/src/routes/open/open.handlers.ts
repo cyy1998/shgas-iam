@@ -24,6 +24,7 @@ import type { OpenRouteHandler } from "./open.type";
 import { requirePhoneNumber, requireRecoveryUsername } from "./open.validation";
 
 export interface CreateOpenHandlersDeps {
+  wechatQrEnabled: boolean;
   accountRecovery: {
     requestPasswordResetCode: RequestPasswordResetCodeUseCase;
     resetPassword: ResetPasswordUseCase;
@@ -45,6 +46,9 @@ export interface CreateOpenHandlersDeps {
 }
 
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
+  const capabilities: OpenRouteHandler<"capabilities"> = (c) =>
+    c.json(resp.ok({ wechatQrEnabled: deps.wechatQrEnabled }), OK);
+
   const clientStatus: OpenRouteHandler<"clientStatus"> = async (c) => {
     const { clientCode } = c.req.valid("query");
     const client = await deps.clientService.getClientByCode(clientCode);
@@ -166,6 +170,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   };
 
   return {
+    capabilities,
     capChallenge,
     capRedeem,
     clientStatus,

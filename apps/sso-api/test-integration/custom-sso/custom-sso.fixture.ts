@@ -33,7 +33,6 @@ export interface CustomSsoFixtureOptions {
   clients?: CustomSsoCompositionOptions["authorization"]["clients"];
   credentials?: CustomSsoCompositionOptions["access"]["credentials"];
   admission?: CustomSsoAuthorizationOptions["admission"];
-  wechatQrEnabled?: boolean;
   trustProxy?: boolean;
   listEnabledSsoRedirectTargets?: CustomSsoCompositionOptions["listEnabledSsoRedirectTargets"];
 }
@@ -49,7 +48,6 @@ export async function fixture({
   clients,
   credentials,
   admission,
-  wechatQrEnabled = false,
   trustProxy = true,
   listEnabledSsoRedirectTargets = async () => [],
 }: CustomSsoFixtureOptions = {}) {
@@ -121,11 +119,9 @@ export async function fixture({
         namespace: codes.namespace,
       }),
       trustProxy,
-      wechatQrEnabled,
       operations,
       endpoints: {
-        ssoInternalOrigin: "https://iam.internal",
-        ssoExternalOrigin: "https://iam.example",
+        ssoOrigin: "https://iam.example",
         authorizationEndpoint: "/sso/authorize",
         logoutEndpoint: "/sso/logout",
         thirdPartyOAEndpoint: "/sso/thirdparty/oa",

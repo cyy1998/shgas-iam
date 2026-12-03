@@ -23,10 +23,9 @@ export interface OidcCompositionOptions {
   operations: ReturnType<typeof createSubjectAccessOperations>;
   clientAuthRateLimiter?: OidcClientAuthRateLimiter;
   trustProxy: boolean;
-  issuers: { internal: string; external: string };
+  issuer: string;
   secureCookies: boolean;
   loginEndpoint: string;
-  wechatQrEnabled?: boolean;
   logger: {
     warn: (context: object, message: string) => void;
     error: (context: object, message: string) => void;
@@ -49,10 +48,9 @@ export function createOidcComposition(options: OidcCompositionOptions) {
       operations: options.operations,
       trustProxy: options.trustProxy,
       clientAuthRateLimiter: options.clientAuthRateLimiter,
-      issuers: options.issuers,
+      issuer: options.issuer,
       secureCookies: options.secureCookies,
       loginEndpoint: options.loginEndpoint,
-      wechatQrEnabled: options.wechatQrEnabled,
       reportProtocolFailure: (failure) =>
         logger[failure.outcome === "unavailable" ? "error" : "warn"](
           { event: failure.outcome === "unavailable" ? "oidc_server_error" : "oidc_protocol_error", ...failure },

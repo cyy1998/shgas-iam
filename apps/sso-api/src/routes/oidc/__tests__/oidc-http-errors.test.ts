@@ -3,9 +3,16 @@ import { createSubjectAccessOperations } from "@iam/subject-access";
 import { createOidcHttpRouter } from "@sso-api/routes/oidc/oidc.http";
 import { Hono } from "hono";
 
-test("OIDC HTTP reports safe protocol and dependency failure classifications without request secrets", async () => {
-  const failures: unknown[] = [];
-  const operations = createSubjectAccessOperations({
+const options = {
+  authorization: {
+    discovery() {
+      throw new Error("unexpected");
+    },
+    forOperation() {
+      throw new Error("redis://secret@internal/private");
+    },
+  },
+  operations: createSubjectAccessOperations({
     barrier: {
       readCommittedTransitionId: async () => {
         throw new Error("unexpected");
@@ -19,22 +26,53 @@ test("OIDC HTTP reports safe protocol and dependency failure classifications wit
         throw new Error("unexpected");
       },
     },
-  });
+  }),
+  issuer: "https://iam.example/oidc",
+  loginEndpoint: "/login",
+  secureCookies: true,
+} satisfies Parameters<typeof createOidcHttpRouter>[0];
+
+test.each([
+  "/oidc",
+  "https://iam.example/oidc/",
+  "https://iam.example/oidc?",
+  "https://iam.example/oidc#",
+  "https://user@iam.example/oidc",
+  "https://:password@iam.example/oidc",
+  "ftp://iam.example/oidc",
+])("OIDC HTTP rejects invalid issuer %s during router creation", (issuer) => {
+  expect(() => createOidcHttpRouter({ ...options, issuer })).toThrow("OIDC issuer must be an HTTP(S) URL");
+});
+
+test("OIDC HTTP uses the normalized configured issuer as the UserInfo realm", async () => {
   const router = createOidcHttpRouter({
-    authorization: {
+    ...options,
+    issuer: "HTTPS://IAM.EXAMPLE:443/oidc",
+    userInfo: {
       forOperation() {
-        throw new Error("redis://secret@internal/private");
+        throw new Error("unexpected");
       },
-    } as never,
-    operations,
-    issuers: { internal: "https://iam.internal/oidc", external: "https://iam.example/oidc" },
-    loginEndpoint: "/login",
-    secureCookies: true,
+    },
+  });
+  const headers = { Host: "another.example" };
+  const missing = await router.request("/me", { headers });
+  expect(missing.status).toBe(401);
+  expect(missing.headers.get("WWW-Authenticate")).toBe('Bearer realm="https://iam.example/oidc"');
+  const invalid = await router.request("/me?access_token=unused", { headers });
+  expect(invalid.status).toBe(400);
+  expect(invalid.headers.get("WWW-Authenticate")).toBe(
+    'Bearer realm="https://iam.example/oidc", error="invalid_request"',
+  );
+});
+
+test("OIDC HTTP reports safe protocol and dependency failure classifications without request secrets", async () => {
+  const failures: unknown[] = [];
+  const router = createOidcHttpRouter({
+    ...options,
     reportProtocolFailure: (failure) => failures.push(failure),
   });
   const traceId = "1234567890abcdef1234567890abcdef";
   const headers = {
-    "X-IAM-Entry-Network": "external",
     "X-Request-Id": "oidc-error-request",
     traceparent: `00-${traceId}-1234567890abcdef-01`,
   };
@@ -49,11 +87,11 @@ test("OIDC HTTP reports safe protocol and dependency failure classifications wit
   expect(unavailable.status).toBe(503);
   expect(unavailable.headers.get("Retry-After")).toBe("3");
   const app = new Hono().route("/oidc", router);
-  const qrBeforeTrustedEntry = await app.request(
+  const retiredQr = await app.request(
     "/oidc/wechat-qr/secret-qr-request-handle/complete?oidcReturn=secret-oidc-return",
     { method: "POST", headers: { "X-Request-Id": "oidc-qr-error-request" } },
   );
-  expect(qrBeforeTrustedEntry.status).toBe(400);
+  expect(retiredQr.status).toBe(404);
   expect(failures).toEqual([
     {
       requestId: "oidc-error-request",
@@ -70,14 +108,6 @@ test("OIDC HTTP reports safe protocol and dependency failure classifications wit
       outcome: "unavailable",
       path: "/auth",
       statusCode: 503,
-    },
-    {
-      requestId: "oidc-qr-error-request",
-      traceId: null,
-      errorCode: "invalid_request",
-      outcome: "protocol",
-      path: "/oidc/wechat-qr/*",
-      statusCode: 400,
     },
   ]);
   expect(JSON.stringify(failures)).not.toContain("secret");

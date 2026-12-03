@@ -21,13 +21,7 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
   );
   const { app, close } = await createSsoApiApp({ env });
   try {
-    const request = (path: string, method = "GET") =>
-      app.fetch(
-        new Request(origin + path, {
-          method,
-          headers: { "X-IAM-Entry-Network": "internal" },
-        }),
-      );
+    const request = (path: string, method = "GET") => app.request(`http://request.example${path}`, { method });
     for (const [path, method] of [
       ["/auth/login/password", "POST"],
       ["/sso/thirdparty/oa", "GET"],
@@ -44,7 +38,17 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
       expect(await health.json()).toEqual({ status: "ok" });
     }
     const discovery = await request("/oidc/.well-known/openid-configuration");
+    expect(discovery.status).toBe(200);
     expect(await discovery.json()).toMatchObject({ issuer: `${origin}/oidc` });
+    const configuration = await request("/sso/.well-known/authentication-configuration");
+    expect(configuration.status).toBe(200);
+    expect(await configuration.json()).toMatchObject({
+      data: {
+        authorizationEndpoint: `${origin}/sso/authorize`,
+        logoutEndpoint: `${origin}/sso/logout`,
+        thirdPartyOAEndpoint: `${origin}/sso/thirdparty/oa`,
+      },
+    });
     const sso = await request("/sso/doc");
     const oidc = await request("/oidc/doc");
     if (nodeEnv === "production") {

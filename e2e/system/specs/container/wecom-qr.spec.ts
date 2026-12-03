@@ -3,7 +3,56 @@ import { devices, expect } from "@playwright/test";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { standInForWecomAuthorization } from "../../src/journeys/wecom-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
-import { wecomUnboundMember, wecomUnlinkMember } from "../../src/stubs/wecom-provider.ts";
+import { wecomBoundMember, wecomUnboundMember, wecomUnlinkMember } from "../../src/stubs/wecom-provider.ts";
+
+test("public Custom SSO completes with WeCom QR on the same hostname", async ({ runtime, browser, page }) => {
+  const desktopOrigin = runtime.origin;
+  const mobileOrigin = runtime.wecomMobileOrigin;
+  const client = `${runtime.references.customSsoClientCode}-dual`;
+  const destination = `${desktopOrigin}/e2e/custom-sso/callback`;
+  const state = randomUUID();
+  const authorization = new URL("/sso/authorize", desktopOrigin);
+  authorization.search = new URLSearchParams({ client, redirectUrl: destination, state }).toString();
+
+  const phone = await browser.newContext({ ...devices["Pixel 7"] });
+  try {
+    const mobilePage = await phone.newPage();
+    await standInForWecomAuthorization(mobilePage, {
+      mobileOrigin,
+      member: wecomBoundMember,
+      runId: runtime.references.runId,
+    });
+
+    await page.goto(authorization.href);
+    await expect(page).toHaveURL((url) => url.origin === desktopOrigin && url.pathname === "/portal/login");
+    await page.getByRole("button", { name: "企业微信扫码登录" }).click();
+    const mobileLink = await page.getByRole("link", { name: "企业微信扫码链接" }).getAttribute("href");
+    if (!mobileLink) throw new Error("WeCom QR did not expose its mobile destination");
+    const qrUrl = new URL(mobileLink);
+    expect(qrUrl.origin).toBe(mobileOrigin);
+    expect(qrUrl.protocol).toBe("https:");
+    expect(qrUrl.hostname).toBe(new URL(desktopOrigin).hostname);
+
+    const confirmation = await mobilePage.goto(qrUrl.href);
+    expect(confirmation?.status()).toBe(200);
+    await mobilePage.getByRole("button", { name: "确认登录" }).click();
+
+    await expect(page).toHaveURL((url) => `${url.origin}${url.pathname}` === destination);
+    const callback = new URL(page.url());
+    expect(callback.searchParams.get("state")).toBe(state);
+    expect(callback.searchParams.get("token")).toBeTruthy();
+    const cookies = await page.context().cookies(desktopOrigin);
+    expect(cookies.find(({ name }) => name === "global_session")).toMatchObject({
+      domain: new URL(desktopOrigin).hostname,
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    });
+    expect((await phone.cookies()).some(({ name }) => name === "global_session")).toBe(false);
+  } finally {
+    await phone.close();
+  }
+});
 
 test("WeCom confirmation on the public phone updates the originating internal browser", async ({
   runtime,

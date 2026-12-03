@@ -6,20 +6,30 @@ import type { OidcTokenResponse } from "@iam/oidc/wire";
 import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { fixture } from "./oidc.fixture";
 
-type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Entry = "internal" | "external";
 const entries: Entry[] = ["internal", "external"];
 const other = (entry: Entry): Entry => (entry === "internal" ? "external" : "internal");
+async function multiIssuerFixture({ peerIssuer = "https://iam.internal/oidc" } = {}) {
+  const f = await fixture({ withTokens: true });
+  try {
+    const peer = f.startIssuer(peerIssuer);
+    return { ...f, instances: { internal: peer, external: f } };
+  } catch (error) {
+    await f.close();
+    throw error;
+  }
+}
+
+type Fixture = Awaited<ReturnType<typeof multiIssuerFixture>>;
+
 function basic(client: string, secret = "current secret:+") {
   return `Basic ${Buffer.from(`${encodeURIComponent(client)}:${encodeURIComponent(secret)}`).toString("base64")}`;
 }
 async function authorize(f: Fixture, entry: Entry, extra: Record<string, string> = {}) {
-  const response = await f.request(`/oidc/auth?${f.parameters(extra)}`, {
-    headers: { "X-IAM-Entry-Network": entry },
-  });
+  const response = await f.instances[entry].authorize(extra);
   expect(response.status).toBe(303);
   const parameters = new URL(response.headers.get("Location")!).searchParams;
-  expect(parameters.get("iss")).toBe(f.issuers[entry]);
+  expect(parameters.get("iss")).toBe(f.instances[entry].issuer);
   const code = parameters.get("code")!;
   const record = await f.oidcState.readCode(extra.client_id ?? f.clientId, code);
   if (!record) throw new Error("Expected Code");
@@ -43,9 +53,9 @@ async function exchange(
   extra: Record<string, string> = {},
   headers: Record<string, string> = {},
 ) {
-  return await f.request("/oidc/token", {
+  return await f.instances[entry].request("/oidc/token", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", "X-IAM-Entry-Network": entry, ...headers },
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
     body: new URLSearchParams({
       client_id: f.clientId,
       grant_type: "authorization_code",
@@ -64,7 +74,7 @@ async function token(f: Fixture, entry: Entry, clientId = f.clientId) {
   return { ...issued, value };
 }
 async function use(f: Fixture, entry: Entry, bearer: string) {
-  return await f.request("/oidc/me", { headers: { "X-IAM-Entry-Network": entry, Authorization: `Bearer ${bearer}` } });
+  return await f.instances[entry].request("/oidc/me", { headers: { Authorization: `Bearer ${bearer}` } });
 }
 async function root(f: Fixture) {
   return await f.operations.run((operation) =>
@@ -72,16 +82,15 @@ async function root(f: Fixture) {
   );
 }
 async function beginLogout(f: Fixture, entry: Entry, hint?: string) {
-  const response = await f.request(`/oidc/session/end?${new URLSearchParams(hint ? { id_token_hint: hint } : {})}`, {
-    headers: { "X-IAM-Entry-Network": entry },
-  });
+  const parameters = new URLSearchParams(hint ? { id_token_hint: hint } : {});
+  const response = await f.instances[entry].request(`/oidc/session/end?${parameters}`);
   const html = await response.text();
   return { response, xsrf: /name="xsrf" value="([^"]+)"/u.exec(html)?.[1] ?? "" };
 }
 async function confirm(f: Fixture, entry: Entry, xsrf: string, yes: boolean) {
-  return await f.request("/oidc/session/end/confirm", {
+  return await f.instances[entry].request("/oidc/session/end/confirm", {
     method: "POST",
-    headers: { "X-IAM-Entry-Network": entry, "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ xsrf, ...(yes ? { logout: "yes" } : {}) }),
   });
 }
@@ -89,7 +98,7 @@ async function confirm(f: Fixture, entry: Entry, xsrf: string, yes: boolean) {
 for (const entry of entries) {
   for (const confidential of [false, true]) {
     test(`${entry} issuer completes Discovery, shared-key Code/Token and UserInfo for ${confidential ? "Confidential" : "Public"}`, async () => {
-      const f = await fixture({ withTokens: true });
+      const f = await multiIssuerFixture();
       try {
         if (confidential) {
           await f.setClient((value) => ({
@@ -101,31 +110,30 @@ for (const entry of entries) {
           }));
         }
         await f.login();
-        const metadataResponse = await f.request("/oidc/.well-known/openid-configuration", {
+        const metadataResponse = await f.instances[entry].request("/oidc/.well-known/openid-configuration", {
           headers: {
-            "X-IAM-Entry-Network": entry,
             Host: "attacker.example",
             Forwarded: "host=attacker.example;proto=https",
           },
         });
         const metadata = await metadataResponse.json();
         expect(metadata).toMatchObject({
-          issuer: f.issuers[entry],
-          authorization_endpoint: `${f.issuers[entry]}/auth`,
-          token_endpoint: `${f.issuers[entry]}/token`,
-          userinfo_endpoint: `${f.issuers[entry]}/me`,
-          end_session_endpoint: `${f.issuers[entry]}/session/end`,
-          jwks_uri: `${f.issuers[entry]}/jwks`,
+          issuer: f.instances[entry].issuer,
+          authorization_endpoint: `${f.instances[entry].issuer}/auth`,
+          token_endpoint: `${f.instances[entry].issuer}/token`,
+          userinfo_endpoint: `${f.instances[entry].issuer}/me`,
+          end_session_endpoint: `${f.instances[entry].issuer}/session/end`,
+          jwks_uri: `${f.instances[entry].issuer}/jwks`,
           authorization_response_iss_parameter_supported: true,
         });
         expect(metadataResponse.headers.get("Cache-Control")).toBe("no-store");
-        const jwks = await f.request("/oidc/jwks", { headers: { "X-IAM-Entry-Network": entry } });
-        const otherJwks = await f.request("/oidc/jwks", { headers: { "X-IAM-Entry-Network": other(entry) } });
+        const jwks = await f.instances[entry].request("/oidc/jwks");
+        const otherJwks = await f.instances[other(entry)].request("/oidc/jwks");
         const keys = await jwks.json();
         const sharedKeys = await otherJwks.json();
         expect(keys).toEqual(sharedKeys);
         expect(keys.keys.map((key: { kid: string }) => key.kid).sort()).toEqual(["current", "previous"]);
-        const issued = await authorize(f, entry, { nonce: "original-nonce", issuer: f.issuers[other(entry)] });
+        const issued = await authorize(f, entry, { nonce: "original-nonce", issuer: f.instances[other(entry)].issuer });
         const exchanged = await exchange(
           f,
           entry,
@@ -137,13 +145,13 @@ for (const entry of entries) {
         const value: OidcTokenResponse = await exchanged.json();
         const claims = JSON.parse(Buffer.from(value.id_token.split(".")[1]!, "base64url").toString());
         expect(claims).toMatchObject({
-          iss: f.issuers[entry],
+          iss: f.instances[entry].issuer,
           sub: f.subjectIdentifier,
           aud: f.clientId,
           nonce: "original-nonce",
         });
         const stored = await f.oidcState.readToken(value.access_token);
-        expect(stored?.issuer).toBe(f.issuers[entry]);
+        expect(stored?.issuer).toBe(f.instances[entry].issuer);
         const userInfo = await use(f, entry, value.access_token);
         expect(userInfo.status).toBe(200);
         const body = await userInfo.json();
@@ -156,24 +164,19 @@ for (const entry of entries) {
 
   for (const mode of ["query", "fragment", "form_post"]) {
     test(`${entry} ${mode} safe authorization errors identify the accepted issuer`, async () => {
-      const f = await fixture({ withTokens: true });
+      const f = await multiIssuerFixture();
       try {
-        const response = await f.request(
-          `/oidc/auth?${f.parameters({ response_mode: mode, response_type: "token" })}`,
-          {
-            headers: { "X-IAM-Entry-Network": entry },
-          },
-        );
+        const response = await f.instances[entry].authorize({ response_mode: mode, response_type: "token" });
         if (mode === "form_post") {
           expect(response.status).toBe(200);
           const html = await response.text();
-          expect(html).toContain(`name="iss" value="${f.issuers[entry]}"`);
+          expect(html).toContain(`name="iss" value="${f.instances[entry].issuer}"`);
           expect(html).toContain('name="error" value="unsupported_response_type"');
         } else {
           expect(response.status).toBe(303);
           const location = new URL(response.headers.get("Location")!);
           const params = mode === "query" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
-          expect(params.get("iss")).toBe(f.issuers[entry]);
+          expect(params.get("iss")).toBe(f.instances[entry].issuer);
           expect(params.get("error")).toBe("unsupported_response_type");
         }
         expect(response.headers.getSetCookie()).toEqual([]);
@@ -188,11 +191,9 @@ for (const entry of entries) {
   }
 
   test(`${entry} an unregistered authorization redirect is rejected locally without state or Cookie effects`, async () => {
-    const f = await fixture({ withTokens: true });
+    const f = await multiIssuerFixture();
     try {
-      const response = await f.request(`/oidc/auth?${f.parameters({ redirect_uri: "https://attacker.example/cb" })}`, {
-        headers: { "X-IAM-Entry-Network": entry },
-      });
+      const response = await f.instances[entry].authorize({ redirect_uri: "https://attacker.example/cb" });
       expect(response.status).toBe(400);
       const body = await response.json();
       expect(body.error).toBe("invalid_request");
@@ -208,22 +209,19 @@ for (const entry of entries) {
   });
 
   test(`${entry} continuation rejects the other issuer before permission, completion, consumption or Cookie effects`, async () => {
-    const f = await fixture({ withTokens: true });
+    const f = await multiIssuerFixture();
     try {
-      f.setEntry(entry);
-      const start = await f.authorize({ prompt: "login" });
+      const start = await f.instances[entry].authorize({ prompt: "login" });
       const handle = new URL(start.headers.get("Location")!, "https://browser.example").searchParams.get("oidcReturn")!;
       const binding = f.cookies.get("oidc_interaction_binding")!;
       const saved = await f.oidcState.readContinuation(handle, binding);
-      expect(saved?.authorization.issuer).toBe(f.issuers[entry]);
+      expect(saved?.authorization.issuer).toBe(f.instances[entry].issuer);
       for (const loggedIn of [false, true]) {
         if (loggedIn) await f.login();
         for (const path of ["login-guard", "resume"]) {
           const before = await f.oidcState.snapshot();
           const reads = { reads: f.state.reads, acquisitions: f.state.acquisitions };
-          const denied = await f.request(`/oidc/${path}?oidcReturn=${handle}`, {
-            headers: { "X-IAM-Entry-Network": other(entry) },
-          });
+          const denied = await f.instances[other(entry)].request(`/oidc/${path}?oidcReturn=${handle}`);
           expect(denied.status).toBe(400);
           expect(denied.headers.getSetCookie()).toEqual([]);
           const after = await f.oidcState.snapshot();
@@ -231,20 +229,20 @@ for (const entry of entries) {
           expect({ reads: f.state.reads, acquisitions: f.state.acquisitions }).toEqual(reads);
         }
         if (!loggedIn) {
-          const guard = await f.request(`/oidc/login-guard?oidcReturn=${handle}`);
+          const guard = await f.instances[entry].request(`/oidc/login-guard?oidcReturn=${handle}`);
           expect(guard.status).toBe(200);
         }
       }
-      const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
+      const resumed = await f.instances[entry].request(`/oidc/resume?oidcReturn=${handle}`);
       expect(resumed.status).toBe(303);
-      expect(new URL(resumed.headers.get("Location")!).searchParams.get("iss")).toBe(f.issuers[entry]);
+      expect(new URL(resumed.headers.get("Location")!).searchParams.get("iss")).toBe(f.instances[entry].issuer);
     } finally {
       await f.close();
     }
   });
 
   test(`${entry} wrong-issuer Code is consumed, revokes only the shared original relationship and cannot be retried`, async () => {
-    const f = await fixture({ withTokens: true });
+    const f = await multiIssuerFixture();
     try {
       await f.login();
       const first = await token(f, entry);
@@ -288,7 +286,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} UserInfo mismatch does not acquire session facts or change online state`, async () => {
-    const f = await fixture({ withTokens: true });
+    const f = await multiIssuerFixture();
     try {
       await f.login();
       const issued = await token(f, entry);
@@ -309,7 +307,7 @@ for (const entry of entries) {
   });
 
   test(`${entry} logout hint mismatch does not acquire session facts or change online state`, async () => {
-    const f = await fixture({ withTokens: true });
+    const f = await multiIssuerFixture();
     try {
       await f.login();
       const issued = await token(f, entry);
@@ -333,7 +331,7 @@ for (const entry of entries) {
 
   for (const yes of [false, true]) {
     test(`${entry} logout choice confirm=${yes} cannot consume or act through another issuer`, async () => {
-      const f = await fixture({ withTokens: true });
+      const f = await multiIssuerFixture();
       try {
         await f.login();
         const issued = await token(f, entry);
@@ -362,69 +360,17 @@ for (const entry of entries) {
   }
 }
 
-for (const entry of [undefined, "", "external, internal", "INTERNAL", "unknown"]) {
-  test(`missing or illegal trusted entry ${String(entry)} fails before all OIDC state effects`, async () => {
-    const f = await fixture({ withTokens: true });
-    try {
-      await f.login();
-      const issued = await authorize(f, "external");
-      const before = await f.oidcState.snapshot();
-      const observations = { reads: f.state.reads, clients: f.state.acquisitions, signatures: f.state.signatures };
-      for (const path of [
-        ".well-known/openid-configuration",
-        "jwks",
-        "auth",
-        "login-guard",
-        "resume",
-        "me",
-        "session/end",
-        "session/end/confirm",
-        "token",
-      ]) {
-        const headers: Record<string, string> = {
-          Cookie: `global_session=${f.cookies.get("global_session")}`,
-          Host: "iam.example",
-          "X-Forwarded-Host": "iam.example",
-        };
-        if (entry !== undefined) headers["X-IAM-Entry-Network"] = entry;
-        const response = await fetch(`${f.httpOrigin}/oidc/${path}`, {
-          method: ["token", "session/end/confirm"].includes(path) ? "POST" : "GET",
-          headers,
-        });
-        expect(response.status).toBe(400);
-        expect(response.headers.getSetCookie()).toEqual([]);
-        expect(response.headers.get("Location")).toBeNull();
-      }
-      const after = await f.oidcState.snapshot();
-      expect(after).toEqual(before);
-      expect({
-        reads: f.state.reads,
-        clients: f.state.acquisitions,
-        signatures: f.state.signatures,
-      }).toEqual(observations);
-      expect(f.reports).toEqual([]);
-      const valid = await exchange(f, "external", issued.code);
-      expect(valid.status).toBe(200);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
-test("equal configured origins allow opposite entry labels throughout continuation, Token, UserInfo and logout", async () => {
-  const issuer = "https://iam.example/oidc";
-  const f = await fixture({ withTokens: true, authorization: { issuers: { internal: issuer, external: issuer } } });
+test("instances with the same issuer share continuation, Token, UserInfo and logout", async () => {
+  const f = await multiIssuerFixture({ peerIssuer: "https://iam.example/oidc" });
   try {
-    f.setEntry("internal");
-    const started = await f.authorize();
+    const started = await f.instances.internal.authorize();
     const handle = new URL(started.headers.get("Location")!, "https://iam.example").searchParams.get("oidcReturn")!;
-    f.setEntry("external");
-    const guard = await f.request(`/oidc/login-guard?oidcReturn=${handle}`);
+    const guard = await f.instances.external.request(`/oidc/login-guard?oidcReturn=${handle}`);
     expect(guard.status).toBe(200);
     await f.login();
-    const resume = await f.request(`/oidc/resume?oidcReturn=${handle}`);
+    const resume = await f.instances.external.request(`/oidc/resume?oidcReturn=${handle}`);
     const params = new URL(resume.headers.get("Location")!).searchParams;
-    expect(params.get("iss")).toBe(issuer);
+    expect(params.get("iss")).toBe(f.issuer);
     const response = await exchange(f, "internal", params.get("code")!);
     expect(response.status).toBe(200);
     const value: OidcTokenResponse = await response.json();
@@ -458,7 +404,7 @@ for (const entry of entries) {
     "revoke-after",
   ] as const) {
     test(`${entry} cross-issuer ${failure} preserves the authentication/location gates and distinct consumption/revocation reports`, async () => {
-      const f = await fixture({ withTokens: true });
+      const f = await multiIssuerFixture();
       try {
         const confidential = failure === "secret" || failure === "issuer";
         if (confidential) {
@@ -538,7 +484,7 @@ for (const entry of entries) {
 
   for (const winnerEntry of [entry, other(entry)]) {
     test(`${entry} Code concurrent requests with ${winnerEntry} consuming first never deliver an online Token to the wrong issuer`, async () => {
-      const f = await fixture({ withTokens: true });
+      const f = await multiIssuerFixture();
       let release = () => {};
       let pending: Promise<Response> | undefined;
       try {
@@ -586,7 +532,7 @@ for (const entry of entries) {
 }
 
 test("issuer mismatch revocation deadline remains bounded and its late exact effect cannot select a new instance", async () => {
-  const f = await fixture({ withTokens: true });
+  const f = await multiIssuerFixture();
   let release = () => {};
   try {
     await f.login();

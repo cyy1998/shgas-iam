@@ -465,7 +465,6 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
       f.app.request(`/sso/logout?${new URLSearchParams(query)}`, init);
     for (const [redirectUrl, client] of [
       ["/admin", undefined],
-      ["https://iam.internal/portal/login", undefined],
       ["https://iam.example/portal/login", undefined],
       ["https://business.example/return/done?keep=yes", "business"],
       ["https://business.example/return/done?keep=yes", undefined],
@@ -478,6 +477,7 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
     }
 
     for (const query of [
+      { redirectUrl: "https://iam.internal/portal/login" },
       { redirectUrl: "https://unregistered.example/logout" },
       { redirectUrl: "javascript:alert(1)" },
       { redirectUrl: "//unregistered.example/" },
@@ -2304,27 +2304,20 @@ test("application Token logout uses immutable owner and identity despite a later
   }
 });
 
-test.each([
-  [true, "internal", { decision: "login", wechatQr: true }],
-  [true, "external", { decision: "login" }],
-  [false, "internal", { decision: "login" }],
-] as const)("Custom SSO QR flag %s at %s entry follows the protocol setting", async (enableQr, entry, decision) => {
-  const f = await fixture({ wechatQrEnabled: enableQr });
+test("Custom SSO login guard returns only the continuation decision", async () => {
+  const f = await fixture();
   try {
-    const headers = { "X-IAM-Entry-Network": entry };
-    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https%3A%2F%2Fapp.example%2Fcallback", {
-      headers,
-    });
+    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https%3A%2F%2Fapp.example%2Fcallback");
     expect(start.status).toBe(302);
     const loginUrl = new URL(start.headers.get("Location")!, "https://iam.example");
     const cookie = start.headers.getSetCookie().find((value) => value.startsWith("custom_sso_continuation="));
     if (!cookie) throw new Error("Missing Custom SSO continuation Cookie");
     const guard = await f.app.request(`/sso/login-guard${loginUrl.search}`, {
-      headers: { ...headers, Cookie: cookie.split(";")[0]! },
+      headers: { Cookie: cookie.split(";")[0]! },
     });
+    expect(guard.status).toBe(200);
     const body = await guard.json();
-    expect(body).toMatchObject({ data: decision });
-    expect(body.data.wechatQr).toBe("wechatQr" in decision ? true : undefined);
+    expect(body.data).toEqual({ decision: "login" });
   } finally {
     await f.close();
   }

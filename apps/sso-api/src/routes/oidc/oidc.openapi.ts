@@ -1,20 +1,17 @@
-import { createRoute, type RouteConfig, z } from "@hono/zod-openapi";
+import { createRoute, type RouteConfig } from "@hono/zod-openapi";
 import type { createRouter } from "@iam/api-core/core/create-router";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import { BAD_REQUEST, MOVED_TEMPORARILY, OK, SEE_OTHER, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts/http";
 import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@iam/oidc/wire";
 
 export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasTokens: boolean) {
-  const trustedEntry = z.object({
-    "X-IAM-Entry-Network": z.enum(["internal", "external"]).describe("可信网关注入的入口标签"),
-  });
   const protocolError = jsonContent(OidcErrorSchema, "OIDC 协议拒绝");
   const unavailable = jsonContent(OidcErrorSchema, "协议依赖暂不可用");
   const routes: Array<Pick<RouteConfig, "method" | "path" | "responses">> = [
     {
       method: "get",
       path: "/.well-known/openid-configuration",
-      responses: { [OK]: { description: "所选 issuer 的发现文档" } },
+      responses: { [OK]: { description: "当前 issuer 的发现文档" } },
     },
     ...(["get", "post"] as const).map((method) => ({
       method,
@@ -60,7 +57,6 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
         method,
         path,
         tags: ["OIDC"],
-        request: { headers: trustedEntry },
         responses: { ...responses, [BAD_REQUEST]: protocolError, [SERVICE_UNAVAILABLE]: unavailable },
       }),
     );

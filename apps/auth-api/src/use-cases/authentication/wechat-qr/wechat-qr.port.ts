@@ -1,21 +1,3 @@
-export interface WechatQrDirectoryPort {
-  lookupApplicationName: (clientCode: string) => Promise<string | null>;
-  findRegisteredMember: (wxId: string) => Promise<{ userId: number; subjectIdentifier: string } | null>;
-  findRegisteredExternalIdentity: (
-    identity: WechatExternalIdentity,
-  ) => Promise<{ userId: number; subjectIdentifier: string } | null>;
-}
-
-export interface WechatQrIdentityPort {
-  getQrIdentity: (code: string) => Promise<WechatQrIdentity>;
-}
-
-export interface WechatQrConfig {
-  corpId: string;
-  agentId: string;
-  callbackUrl: string;
-}
-
 import type {
   WechatExternalIdentity,
   WechatQrIdentity,
@@ -25,6 +7,21 @@ import type { AuditLogInput } from "@iam/contracts/audit";
 import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import type { UserSessionObservation } from "@iam/session-kernel";
 import type { AuthenticationLoginRestrictionStatus } from "../login-restriction.type";
+
+export interface WechatQrDesktopDirectoryPort {
+  lookupApplicationName: (clientCode: string) => Promise<string | null>;
+}
+
+export interface WechatQrMobileDirectoryPort {
+  findRegisteredMember: (wxId: string) => Promise<{ userId: number; subjectIdentifier: string } | null>;
+  findRegisteredExternalIdentity: (
+    identity: WechatExternalIdentity,
+  ) => Promise<{ userId: number; subjectIdentifier: string } | null>;
+}
+
+export interface WechatQrIdentityPort {
+  getQrIdentity: (code: string) => Promise<WechatQrIdentity>;
+}
 
 export interface WechatQrCompletionPorts {
   principalSessions: {

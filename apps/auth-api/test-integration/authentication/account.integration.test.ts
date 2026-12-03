@@ -46,7 +46,7 @@ import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
-import { authTestEnv, internalOrigin } from "../support/auth-env.fixture";
+import { authTestEnv, ssoOrigin } from "../support/auth-env.fixture";
 import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 const getDatabase = useDrizzlePostgresTestHarness();
@@ -185,7 +185,7 @@ async function fixture(
 
   function post(path: string, body: object, headers: Record<string, string> = {}, peerIp?: string) {
     return auth.app.request(
-      `${internalOrigin}${path}`,
+      `${ssoOrigin}${path}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
@@ -302,7 +302,7 @@ function oaPath(loginId: string, ts = String(Date.now())) {
     ts,
     token,
   });
-  return `${internalOrigin}/sso/thirdparty/iam?${query}`;
+  return `${ssoOrigin}/sso/thirdparty/iam?${query}`;
 }
 
 async function loginToken(response: Response) {
@@ -640,9 +640,9 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   expect(after.value.userSession).toEqual(before.value.userSession);
 
   oauth.set("code", "wechat-code");
-  const wx = await f.auth.app.request(`${internalOrigin}/sso/third-party/wx?${oauth}`);
+  const wx = await f.auth.app.request(`${ssoOrigin}/sso/third-party/wx?${oauth}`);
   expect(wx.status).toBe(302);
-  const issued = new URL(wx.headers.get("Location")!, internalOrigin).searchParams.get("token");
+  const issued = new URL(wx.headers.get("Location")!, ssoOrigin).searchParams.get("token");
   expect(issued).toBeTruthy();
   expect(wx.headers.getSetCookie()[0]).toContain(`global_session=${issued};`);
   const rootFromWechat = await f.resolveRoot(issued!);

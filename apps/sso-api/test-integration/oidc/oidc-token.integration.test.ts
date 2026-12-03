@@ -74,7 +74,7 @@ async function setup({
     }
     async function resolve(bearer: string) {
       return await f.operations.run((operation) =>
-        f.oidcTokens!.forOperation(operation, f.issuers.external).resolveAccessToken(bearer),
+        f.oidcTokens!.forOperation(operation, f.issuer).resolveAccessToken(bearer),
       );
     }
     return { ...f, authorizeCode: authorize, exchange, resolve, basic };
@@ -446,7 +446,7 @@ test("OIDC delivery failure reports saved residual Token and original exact revo
     let failure: unknown;
     try {
       await f.operations.run((operation) =>
-        f.oidcTokens!.forOperation(operation, f.issuers.external).exchange(
+        f.oidcTokens!.forOperation(operation, f.issuer).exchange(
           {
             clientId: f.clientId,
             authentication: "none",

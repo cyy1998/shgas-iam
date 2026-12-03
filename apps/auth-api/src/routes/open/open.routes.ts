@@ -6,6 +6,7 @@ import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/crea
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import { sensitiveNoStore } from "@iam/api-core/http";
 import {
+  AuthCapabilitiesSchema,
   IMAGE_CAPTCHA_PROOF_HEADER,
   IMAGE_CAPTCHA_TICKET_HEADER,
   PasswordResetResultSchema,
@@ -37,6 +38,19 @@ const humanVerificationBadRequest = {
     },
   },
 };
+
+export const capabilities = createRoute({
+  method: "get",
+  path: `${routePrefix}/capabilities`,
+  middleware: [sensitiveNoStore],
+  tags,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent(
+      createSuccessResponseSchema(z.object(AuthCapabilitiesSchema.shape).openapi("AuthCapabilities")),
+      "登录能力",
+    ),
+  },
+});
 
 export const clientStatus = createRoute({
   method: "get",

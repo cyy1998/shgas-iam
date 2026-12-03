@@ -2,7 +2,7 @@ import { ApiErrorCode } from "@iam/contracts";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
-import { mockLoginGuard } from "~sso/test/mocks/auth";
+import { ok } from "~sso/test/mocks/auth";
 import { stubEventSource } from "~sso/test/mocks/event-source";
 import { server } from "~sso/test/mocks/server";
 import { act, fireEvent, screen, waitFor } from "~sso/test/render";
@@ -14,11 +14,13 @@ registerSsoAppLifecycle();
 
 const requestId = "a".repeat(48);
 const basePath = "/api/iam/auth/wechat-qr";
+const capabilitiesPath = "*/api/iam/auth/capabilities";
+const qrSwitch = { name: "企业微信扫码登录" };
 
 async function openWechatSmsBinding() {
   const sources = stubEventSource();
   server.use(
-    mockLoginGuard("login", true).handler,
+    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
     http.post(`*${basePath}`, () =>
       HttpResponse.json({
         data: {
@@ -36,7 +38,7 @@ async function openWechatSmsBinding() {
     ssoReturn: "b".repeat(43),
   });
   const { user } = renderSsoApp(`/portal/login?${params}`);
-  await user.click(await screen.findByRole("button", { name: "企业微信扫码登录" }));
+  await user.click(await screen.findByRole("button", qrSwitch));
   await waitFor(() => expect(sources).toHaveLength(1));
   const [source] = sources;
   if (!source) throw new Error("Expected a WeCom event stream");
@@ -75,8 +77,8 @@ it.each([
   const sources = stubEventSource();
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(
-    mockLoginGuard("login", true).handler,
-    http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login", wechatQr: true })),
+    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
+    http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
     http.post(`*${basePath}`, ({ request }) => {
       requests.push(request);
       return HttpResponse.json({
@@ -95,7 +97,7 @@ it.each([
   );
 
   const { user, unmount } = renderSsoApp(`/portal/login?${params}`);
-  await user.click(await screen.findByRole("button", { name: "企业微信扫码登录" }));
+  await user.click(await screen.findByRole("button", qrSwitch));
   await waitFor(() => expect(sources).toHaveLength(1));
 
   const [source] = sources;
@@ -120,6 +122,73 @@ it.each([
   }
   unmount();
   expect(source.readyState).toBe(2);
+});
+
+it.each([
+  { loginType: "PWD", loginEndpoint: "password", fields: { 请输入您的工号: "zhangsan", 请输入登录密码: "secret123" } },
+  { loginType: "SMS", loginEndpoint: "mobile", fields: { 请输入手机号: "17721462865", 验证码: "001234" } },
+])(
+  "keeps $loginType login available while capability discovery is pending and after it fails",
+  async ({ loginType, loginEndpoint, fields }) => {
+    const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+    const { promise: pending, resolve: release } = Promise.withResolvers<void>();
+    const capabilities = vi.fn(async () => {
+      await pending;
+      return HttpResponse.json({ data: { wechatQrEnabled: true } }, { status: 503 });
+    });
+    const submit = vi.fn(() => ok({ isMobileSet: true }));
+    server.use(
+      http.get(capabilitiesPath, capabilities),
+      http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
+      http.post(`*/api/iam/auth/login/${loginEndpoint}`, submit),
+    );
+    const oidcReturn = "c".repeat(43);
+    const { user } = renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${loginType}`);
+
+    try {
+      await waitFor(() => expect(capabilities).toHaveBeenCalledTimes(1));
+      for (const [placeholder, value] of Object.entries(fields)) {
+        fireEvent.change(await screen.findByPlaceholderText(placeholder), { target: { value } });
+      }
+      expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
+    } finally {
+      await act(async () => release());
+    }
+
+    await user.click(screen.getByRole("button", { name: /安全登录/ }));
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
+
+it("hides WeCom QR when capabilities enable it but there is no continuation handle", async () => {
+  const capabilities = vi.fn(() => ok({ wechatQrEnabled: true }));
+  server.use(http.get(capabilitiesPath, capabilities));
+
+  renderSsoApp("/portal/login?client=iam-admin&redirectUrl=https%3A%2F%2Fbusiness.example%2Fcallback");
+
+  expect(await screen.findByPlaceholderText("请输入您的工号")).toBeEnabled();
+  expect(capabilities).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
+});
+
+it("hides WeCom QR while keeping password login usable when login-guard falls back from 401", async () => {
+  server.use(
+    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
+    http.get("*/sso/login-guard", () => HttpResponse.json({ message: "unauthorized" }, { status: 401 })),
+  );
+  const params = new URLSearchParams({
+    client: "iam-admin",
+    redirectUrl: "https://business.example/callback",
+    ssoReturn: "b".repeat(43),
+  });
+
+  renderSsoApp(`/portal/login?${params}`);
+
+  expect(await screen.findByPlaceholderText("请输入您的工号")).toBeEnabled();
+  expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
 });
 
 it("rejects malformed WeCom codes and submits a six-digit string with leading zeros", async () => {

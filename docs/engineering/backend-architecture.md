@@ -75,7 +75,9 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 ### Custom SSO、OIDC 与企微扫码续接
 
 - OIDC 与 Custom SSO 各自持有授权、续接、Code、Token 与补偿，单向消费 Kernel、Snapshot、Subject Access 与投影。两个协议包互不依赖。
-- 企微扫码启用时，Auth API 与协议服务共用 Redis DB、Session Kernel namespace、OIDC namespace 与入口 origin。入口路由及绑定契约见[应用接入](../features/application-integration.md#oidccustom-sso-与企微扫码续接)。
+- 每个 `sso-api` 与 `auth-api` 实例仅绑定单一配置 origin（`IAM_SSO_API_SSO_ORIGIN`、`IAM_AUTH_API_SSO_ORIGIN`），应用代码不含内外网网络分支；多入口部署运行同镜像独立实例并由 APISIX 按 `http_host` 路由。
+- 登录能力发现归 `auth-api` 的 `GET /api/iam/auth/capabilities`（返回 `wechatQrEnabled`），`sso-api` 的 `login-guard` 仅裁决续接。`auth-api` 将桌面出码（`IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN`，挂载 `/api/iam/auth/wechat-qr*`）与手机回调（`IAM_AUTH_API_WECHAT_QR_AGENT_ID` + `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL`，挂载 `/sso/wechat-qr/mobile/*`）拆为两项正交能力按实例启用。
+- 同入口的 `auth-api` 与 `sso-api` 共用 Redis DB、Session Kernel namespace、OIDC namespace 与入口 origin；桌面出码实例与独立手机回调实例之间共用 Redis DB 与 Session Kernel namespace。入口路由及绑定契约见[应用接入](../features/application-integration.md#oidccustom-sso-与企微扫码续接)。
 
 ### 管理授权
 

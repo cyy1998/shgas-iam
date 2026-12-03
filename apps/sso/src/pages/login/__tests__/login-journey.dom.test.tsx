@@ -197,12 +197,16 @@ it("uses history replacement for OIDC continuation without mounting the login fo
     }
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  server.use(http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "continue" })));
+  server.use(
+    http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "continue" })),
+    http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
+  );
   try {
     renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}`);
     await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
     expect(mountedForm).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "企业微信扫码登录" })).not.toBeInTheDocument();
   } finally {
     observer.disconnect();
   }

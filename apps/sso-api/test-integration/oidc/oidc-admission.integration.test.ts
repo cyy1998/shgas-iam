@@ -27,9 +27,11 @@ function redirect(response: Response, base?: string) {
 
 async function admissionFixture({
   admissionEnabled = true,
+  issuer,
   beforeEvaluation,
 }: {
   admissionEnabled?: boolean;
+  issuer?: string;
   beforeEvaluation?: () => Promise<void>;
 } = {}) {
   const resources = createTestResourceCleanupStack();
@@ -43,7 +45,7 @@ async function admissionFixture({
         return evaluator.evaluate(input);
       },
     };
-    const f = await fixture({ withTokens: true, authorization: { admission } });
+    const f = await fixture({ issuer, withTokens: true, authorization: { admission } });
     resources.registerCleanup(f.close);
     await db.insert(users).values({
       id: 1,
@@ -60,14 +62,13 @@ async function admissionFixture({
 }
 
 test.each([
-  ["query", "external"],
-  ["fragment", "internal"],
-  ["form_post", "external"],
-] as const)("OIDC %s denial returns the registered callback and the trusted %s IAM page", async (mode, entry) => {
-  const f = await admissionFixture();
+  ["query", "https://iam.example/oidc"],
+  ["fragment", "https://iam.internal/oidc"],
+  ["form_post", "https://iam.example/oidc"],
+] as const)("OIDC %s denial returns the registered callback and the IAM page for %s", async (mode, issuer) => {
+  const f = await admissionFixture({ issuer });
   try {
     await publishUserDocument(f.db, 1);
-    f.setEntry(entry);
     const root = await f.login();
     const before = f.state.acquisitions;
     const traceId = "1234567890abcdef1234567890abcdef";
@@ -78,7 +79,6 @@ test.each([
         traceparent: `00-${traceId}-1234567890abcdef-01`,
       },
     });
-    const issuer = f.issuers[entry];
     const page = `${new URL(issuer).origin}/portal/application-access-denied?client=${f.clientId}`;
     expect(f.state.acquisitions - before).toBe(1);
     if (mode === "form_post") {
@@ -144,7 +144,7 @@ test("OIDC prompt=none delivers denial to the RP without a page and keeps Subjec
     await f.login();
     const denied = await f.authorize({ prompt: "none" });
     expect(Object.fromEntries(redirect(denied).searchParams)).toEqual({
-      iss: f.issuers.external,
+      iss: f.issuer,
       state: "rp-state",
       error: "access_denied",
       error_description: "Application access denied",
@@ -227,7 +227,7 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
     const transientCallback = redirect(transient);
     expect(`${transientCallback.origin}${transientCallback.pathname}`).toBe("https://rp.example/callback");
     expect(Object.fromEntries(new URLSearchParams(transientCallback.hash.slice(1)))).toEqual({
-      iss: f.issuers.external,
+      iss: f.issuer,
       state: "rp-state",
       error: "temporarily_unavailable",
       error_description: "Application admission unavailable",
@@ -262,7 +262,7 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
     const deniedCallback = redirect(denied);
     expect(deniedCallback.pathname).toBe("/callback");
     expect(Object.fromEntries(new URLSearchParams(deniedCallback.hash.slice(1)))).toEqual({
-      iss: f.issuers.external,
+      iss: f.issuer,
       state: "rp-state",
       error: "access_denied",
       error_description: "Application access denied",

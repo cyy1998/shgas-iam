@@ -133,9 +133,7 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   });
   expect(maintenanceAuthorize.headers()["set-cookie"] ?? "").not.toContain("Max-Age=0");
 
-  const configuration = await context.request.get(`${origin}/sso/.well-known/authentication-configuration`, {
-    headers: { "X-IAM-Entry-Network": "external" },
-  });
+  const configuration = await context.request.get(`${origin}/sso/.well-known/authentication-configuration`);
   expect(configuration.status()).toBe(200);
 
   await updateClientStatus(page, customSsoClientCode, "正常");

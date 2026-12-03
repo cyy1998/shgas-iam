@@ -38,12 +38,11 @@ test.each(["https://internal.example", "https://public.example"])(
 
 for (const method of ["GET", "POST"]) {
   for (const mode of ["query", "fragment", "form_post"]) {
-    test.each(["internal", "external"] as const)(
+    test.each(["https://iam.internal/oidc", "https://iam.example/oidc"])(
       `OIDC %s ${method} ${mode} uses a real authenticated root, one permission/Snapshot and isolated Code`,
-      async (entry) => {
-        const f = await fixture();
+      async (issuer) => {
+        const f = await fixture({ issuer });
         try {
-          f.setEntry(entry);
           await f.login();
           const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
           const response = await f.authorize(
@@ -63,7 +62,7 @@ for (const method of ["GET", "POST"]) {
           expect(code?.split(".")).toHaveLength(3);
           const record = await f.oidcState.readCode(f.clientId, code!);
           expect(record).toMatchObject({
-            issuer: f.issuers[entry],
+            issuer,
             nonce: "nonce-1",
             state: 'state<&"',
             responseMode: mode,
@@ -76,13 +75,13 @@ for (const method of ["GET", "POST"]) {
           const other = await f.oidcState.readCode("other-client", code!);
           expect(other).toBeNull();
           if (mode === "form_post") {
-            expect(body).toContain(`name="iss" value="${f.issuers[entry]}"`);
+            expect(body).toContain(`name="iss" value="${issuer}"`);
             expect(body).toContain('method="post" action="https://rp.example/callback"');
             expect(body).toContain("state&lt;&amp;&quot;");
           } else {
             const location = new URL(response.headers.get("Location")!);
             const params = mode === "query" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
-            expect(params.get("iss")).toBe(f.issuers[entry]);
+            expect(params.get("iss")).toBe(issuer);
           }
         } finally {
           await f.close();
@@ -300,7 +299,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
         },
       }));
       const metadata = await f.operations.run((operation) =>
-        f.oidc!.forOperation(operation, f.issuers.external).clientMetadata(f.clientId),
+        f.oidc!.forOperation(operation, f.issuer).clientMetadata(f.clientId),
       );
       expect(metadata.token_endpoint_auth_method).toBe(
         clientType === OidcClientType.Public
@@ -444,7 +443,7 @@ test("OIDC candidate responds on real loopback HTTP using the formal factory and
   try {
     const bearer = await f.login();
     const response = await fetch(`http://127.0.0.1:${server.port}/oidc/auth?${f.parameters()}`, {
-      headers: { "X-IAM-Entry-Network": "external", Cookie: `global_session=${bearer}` },
+      headers: { Cookie: `global_session=${bearer}` },
       redirect: "manual",
     });
     await response.arrayBuffer();
@@ -452,7 +451,7 @@ test("OIDC candidate responds on real loopback HTTP using the formal factory and
     const code = await f.oidcState.readCode(f.clientId, responseCode(response)!);
     expect(code).toMatchObject({ clientId: f.clientId, state: "rp-state" });
     const discovery = await fetch(`http://127.0.0.1:${server.port}/oidc/.well-known/openid-configuration`, {
-      headers: { "X-IAM-Entry-Network": "external", Origin: "https://rp.example" },
+      headers: { Origin: "https://rp.example" },
     });
     const metadata = await discovery.json();
     expect(metadata).toMatchObject({ issuer: "https://iam.example/oidc" });
@@ -554,20 +553,15 @@ for (const corruption of ["record", "index"] as const) {
 
 afterEach(resetApiRedisTestDatabase);
 
-test.each([
-  [true, "internal", { decision: "login", wechatQr: true }],
-  [true, "external", { decision: "login" }],
-  [false, "internal", { decision: "login" }],
-] as const)("OIDC QR flag %s at %s entry follows the protocol setting", async (enableQr, entry, decision) => {
-  const f = await fixture({ authorization: { wechatQr: enableQr } });
+test("OIDC login guard returns only the continuation decision and sets the completion cookie", async () => {
+  const f = await fixture();
   try {
-    f.setEntry(entry);
     const first = await f.authorize();
     expect(first.status).toBe(302);
-    const loginUrl = new URL(first.headers.get("Location")!, f.issuers[entry]);
+    const loginUrl = new URL(first.headers.get("Location")!, f.issuer);
     const guard = await f.request(`/oidc/login-guard${loginUrl.search}`);
-    const body = await guard.json();
-    expect(body).toEqual(decision);
+    expect(guard.status).toBe(200);
+    expect(await guard.json()).toEqual({ decision: "login" });
     const completion = guard.headers.getSetCookie().find((cookie) => cookie.startsWith("oidc_login_completion="));
     expect(completion).toMatch(/; Path=\/oidc; HttpOnly; Secure; SameSite=Lax$/u);
   } finally {

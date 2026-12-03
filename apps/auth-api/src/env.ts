@@ -23,8 +23,10 @@ const privateKeysJsonRule = "must be a JSON object of non-empty strings";
 const activeLoginCredentialKeyRule = "must exist in IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON";
 const loginCredentialNonceTtlRule =
   "in milliseconds must be strictly greater than 2 * IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS";
+const wechatQrMobileOriginRule = "WeChat QR requires a canonical HTTPS mobile origin";
 const wechatQrAgentIdRule = "WeChat QR requires a numeric AgentId";
-const wechatQrCallbackRule = "WeChat QR requires the canonical HTTPS public /sso/wechat-qr/mobile/callback URL";
+const wechatQrCallbackRule =
+  "WeChat QR requires the canonical HTTPS /sso/wechat-qr/mobile/callback URL on the SSO hostname";
 
 const smsPepperFormatRule = "must be a non-empty JSON object of key versions mapped to 32-byte hex peppers";
 const smsActiveKeyRule = "must exist in IAM_AUTH_API_SMS_OTP_PEPPERS_JSON";
@@ -94,12 +96,20 @@ const RawEnvSchema = z
       .pipe(z.array(trustedProxyCidr)),
     IAM_AUTH_API_WECHAT_CORP_ID: nonEmptyString(),
     IAM_AUTH_API_WECHAT_CORP_SECRET: nonEmptyString(),
+    IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: z
+      .string()
+      .optional()
+      .refine((rawValue) => {
+        if (!rawValue?.trim()) return true;
+        const url = URL.parse(rawValue);
+        return url?.protocol === "https:" && url.origin === rawValue;
+      }, wechatQrMobileOriginRule)
+      .pipe(optionalNonEmptyString()),
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: optionalNonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: optionalNonEmptyString(),
     NODE_ENV: nodeEnvSchema(),
     IAM_AUTH_API_REDIS_URL: redisUrlString(),
-    IAM_AUTH_API_SSO_INTERNAL_ORIGIN: httpOriginString(),
-    IAM_AUTH_API_SSO_EXTERNAL_ORIGIN: httpOriginString(),
+    IAM_AUTH_API_SSO_ORIGIN: httpOriginString(),
     IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
     IAM_AUTH_API_LOG_LEVEL: logLevelSchema(),
     IAM_AUTH_API_LOG_FORMAT: logFormatSchema(),
@@ -173,17 +183,11 @@ const RawEnvSchema = z
         });
       }
       const url = callback ? URL.parse(callback) : null;
-      const externalOrigin = URL.parse(raw.IAM_AUTH_API_SSO_EXTERNAL_ORIGIN);
-      const internalOrigin = URL.parse(raw.IAM_AUTH_API_SSO_INTERNAL_ORIGIN);
+      const selfOrigin = URL.parse(raw.IAM_AUTH_API_SSO_ORIGIN);
       if (
         url?.protocol !== "https:" ||
-        (externalOrigin && url.hostname !== externalOrigin.hostname) ||
-        url.hostname === internalOrigin?.hostname ||
-        url.pathname !== "/sso/wechat-qr/mobile/callback" ||
-        url.search ||
-        url.hash ||
-        url.username ||
-        url.password ||
+        (selfOrigin && url.hostname !== selfOrigin.hostname) ||
+        url.href !== `${url.origin}/sso/wechat-qr/mobile/callback` ||
         url.href !== callback
       ) {
         ctx.addIssue({
@@ -254,18 +258,24 @@ export interface Env extends Record<string, unknown> {
     wechat: {
       corpId: string;
       corpSecret: string;
-      qr?: { agentId: string; callbackUrl: string };
+      qr: {
+        desktop: { mobileOrigin: string } | null;
+        mobile: { agentId: string; callbackUrl: string } | null;
+      };
     };
   };
   sso: {
-    internalOrigin: string;
-    externalOrigin: string;
-
+    origin: string;
     projectionRetryAfterSeconds: number;
   };
 }
 
 function toApiEnv(raw: RawEnv): Env {
+  const {
+    IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: mobileOrigin,
+    IAM_AUTH_API_WECHAT_QR_AGENT_ID: agentId,
+    IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: callbackUrl,
+  } = raw;
   return {
     databaseUrl: raw.IAM_AUTH_API_DATABASE_URL,
     passwordHashRounds: raw.IAM_AUTH_API_PASSWORD_HASH_ROUNDS,
@@ -323,16 +333,14 @@ function toApiEnv(raw: RawEnv): Env {
       wechat: {
         corpId: raw.IAM_AUTH_API_WECHAT_CORP_ID,
         corpSecret: raw.IAM_AUTH_API_WECHAT_CORP_SECRET,
-        qr:
-          raw.IAM_AUTH_API_WECHAT_QR_AGENT_ID && raw.IAM_AUTH_API_WECHAT_QR_CALLBACK_URL
-            ? { agentId: raw.IAM_AUTH_API_WECHAT_QR_AGENT_ID, callbackUrl: raw.IAM_AUTH_API_WECHAT_QR_CALLBACK_URL }
-            : undefined,
+        qr: {
+          desktop: mobileOrigin ? { mobileOrigin } : null,
+          mobile: agentId && callbackUrl ? { agentId, callbackUrl } : null,
+        },
       },
     },
     sso: {
-      internalOrigin: raw.IAM_AUTH_API_SSO_INTERNAL_ORIGIN,
-      externalOrigin: raw.IAM_AUTH_API_SSO_EXTERNAL_ORIGIN,
-
+      origin: raw.IAM_AUTH_API_SSO_ORIGIN,
       projectionRetryAfterSeconds: raw.IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS,
     },
   };
@@ -350,6 +358,7 @@ export function parseAuthApiEnv(source: NodeJS.ProcessEnv): Env {
         smsQuotaRule,
         activeLoginCredentialKeyRule,
         loginCredentialNonceTtlRule,
+        wechatQrMobileOriginRule,
         wechatQrAgentIdRule,
         wechatQrCallbackRule,
       ],

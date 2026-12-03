@@ -4,28 +4,24 @@ import { parseSsoApiEnv } from "../env";
 const minimum = {
   IAM_SSO_API_DATABASE_URL: "postgres://fixture@localhost/iam",
   IAM_SSO_API_REDIS_URL: "redis://localhost:6379/1",
-  IAM_SSO_API_SSO_INTERNAL_ORIGIN: "https://iam.internal/",
-  IAM_SSO_API_SSO_EXTERNAL_ORIGIN: "https://iam.example",
+  IAM_SSO_API_SSO_ORIGIN: "https://iam.example/",
   IAM_SSO_API_OIDC_CURRENT_JWK_JSON: "validated by the signing-key owner at startup",
 };
 
-test("SSO API defaults to its own port, protocol namespaces and disabled QR", () => {
-  const env = parseSsoApiEnv({ ...minimum, NODE_ENV: "production", IAM_AUTH_API_WECHAT_QR_ENABLED: "true" });
+test("SSO API normalizes its public origin and defaults to its own port and protocol namespaces", () => {
+  const env = parseSsoApiEnv({ ...minimum, NODE_ENV: "production" });
   expect(env).toMatchObject({
     port: 30002,
-    wechatQrEnabled: false,
     oidc: { cookieSecure: true, namespace: "iam:oidc" },
     sessionKernel: { namespace: "iam:session" },
     sso: {
-      internalOrigin: "https://iam.internal",
-      externalOrigin: "https://iam.example",
+      origin: "https://iam.example",
       loginEndpoint: "/portal/login",
       authorizationEndpoint: "/sso/authorize",
       logoutEndpoint: "/sso/logout",
       thirdPartyOAEndpoint: "/sso/thirdparty/oa",
     },
   });
-  expect(parseSsoApiEnv({ ...minimum, IAM_SSO_API_WECHAT_QR_ENABLED: "true" }).wechatQrEnabled).toBe(true);
 });
 
 test("SSO API uses numeric defaults when environment overrides are blank", () => {
@@ -81,10 +77,8 @@ test.each([
   expect(env.oidc.cookieSecure).toBe(cookieSecure);
 });
 
-test("SSO API rejects an IAM Entry origin with a path", () => {
-  expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_SSO_INTERNAL_ORIGIN: "https://iam.internal/oidc" })).toThrow(
-    "IAM_SSO_API_SSO_INTERNAL_ORIGIN",
-  );
+test.each([undefined, "", "https://iam.example/oidc"])("SSO API requires an HTTP origin (%j)", (value) => {
+  expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_SSO_ORIGIN: value })).toThrow("IAM_SSO_API_SSO_ORIGIN");
 });
 
 test.each([undefined, "", " \t "])("SSO API requires a nonblank current JWK value (%j)", (value) => {

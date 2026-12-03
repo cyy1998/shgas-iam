@@ -68,14 +68,21 @@ test.each(["normal teardown", "second listener fails to bind"])(
         return;
       }
       const { origins } = await createOidcRpFixture("https://rp.example/callback");
-      const ready = await fetch(`${origins.internal}/ready`);
-      expect(ready.status).toBe(200);
-      await ready.text();
+      for (const origin of Object.values(origins)) {
+        const ready = await fetch(`${origin}/ready`);
+        expect(ready.status).toBe(200);
+        await ready.text();
+      }
       resetting = true;
       await resetApiRedisTestDatabase();
       expect(closed.slice(0, 2).sort()).toEqual([origins.external, origins.internal].sort());
-      expect(closed.slice(2, 4).sort()).toEqual(["runtime PostgreSQL", "runtime Redis"]);
-      expect(closed.slice(4)).toEqual(["fixture Redis", "fixture PostgreSQL"]);
+      expect(closed.slice(2, 6)).toEqual([
+        "runtime Redis",
+        "runtime PostgreSQL",
+        "runtime Redis",
+        "runtime PostgreSQL",
+      ]);
+      expect(closed.slice(6)).toEqual(["fixture Redis", "fixture PostgreSQL"]);
     } finally {
       http.mockRestore();
       redisConnect.mockRestore();
