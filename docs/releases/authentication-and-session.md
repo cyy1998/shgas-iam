@@ -45,7 +45,7 @@
 
 ## OIDC 入口配置
 
-- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。多入口（如内网与公网）部署使用同一镜像按入口分别运行独立 Auth API 与 SSO API 实例，各自配置本入口 origin，并共享 PostgreSQL、Redis 与签名密钥。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
+- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套同镜像容器，共享 PostgreSQL、Redis 与签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
 - **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
 
 ## OIDC 签名密钥轮换
