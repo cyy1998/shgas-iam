@@ -19,6 +19,9 @@ import { createEntryEnvironment } from "../support/api-env.fixture";
 import { apiRedis } from "../support/fixture-lifecycle";
 import { createTestUserSession } from "../support/test-user-session.fixture";
 
+const entries = ["internal", "external"] as const;
+type Entry = (typeof entries)[number];
+
 export async function createOidcRpFixture(redirectUri: string) {
   const redisUrl = apiRedis.url;
   const resources = createTestResourceCleanupStack();
@@ -78,10 +81,10 @@ export async function createOidcRpFixture(redirectUri: string) {
       return { subjectIdentifier, username, clientId, publicClientId, secret, mobile, fixtureLoginKey };
     }
 
-    let runtime: Awaited<ReturnType<typeof createSsoApiApp>> | undefined;
-    // Register the runtime before the listeners even though startup needs their origins.
-    resources.registerCleanup(() => runtime?.close());
-    function listen(network: "internal" | "external") {
+    const runtimes: Partial<Record<Entry, Awaited<ReturnType<typeof createSsoApiApp>>>> = {};
+    // Close the listeners before the runtimes, whose startup needs the bound origins.
+    for (const entry of entries) resources.registerCleanup(() => runtimes[entry]?.close());
+    function listen(entry: Entry) {
       const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -95,35 +98,34 @@ export async function createOidcRpFixture(redirectUri: string) {
             });
           }
           const forwarded = new Request(request);
-          forwarded.headers.set("X-IAM-Entry-Network", network);
           const peer = server.requestIP(request);
           if (peer) forwarded.headers.set("X-Forwarded-For", peer.address);
-          return runtime?.app.fetch(forwarded) ?? new Response(null, { status: 503 });
+          return runtimes[entry]?.app.fetch(forwarded) ?? new Response(null, { status: 503 });
         },
       });
+      resources.registerCleanup(() => server.stop(true));
       return server;
     }
-    const internal = listen("internal");
-    resources.registerCleanup(() => internal.stop(true));
-    const external = listen("external");
-    resources.registerCleanup(() => external.stop(true));
-    const origins = { internal: internal.url.origin, external: external.url.origin };
-    const env = parseSsoApiEnv(
-      createEntryEnvironment(
-        { hostname: "127.0.0.1", port: internal.port!, temporaryDirectory: "/tmp" },
-        {
-          IAM_SSO_API_DATABASE_URL: pg.databaseUrl,
-          IAM_SSO_API_REDIS_URL: redisUrl,
-          IAM_SSO_API_SESSION_KERNEL_NAMESPACE: namespace,
-          IAM_SSO_API_OIDC_NAMESPACE: `${namespace}:oidc`,
-          IAM_SSO_API_LOG_LEVEL: "silent",
-          IAM_SSO_API_LOGIN_ENDPOINT: "/login",
-          IAM_SSO_API_SSO_INTERNAL_ORIGIN: origins.internal,
-          IAM_SSO_API_SSO_EXTERNAL_ORIGIN: origins.external,
-        },
-      ),
-    );
-    runtime = await createSsoApiApp({ env });
+    const servers = { internal: listen("internal"), external: listen("external") };
+    const origins = { internal: servers.internal.url.origin, external: servers.external.url.origin };
+    for (const entry of entries) {
+      const { port } = servers[entry];
+      if (port === undefined) throw new Error("OIDC fixture requires a TCP listener");
+      const env = parseSsoApiEnv(
+        createEntryEnvironment(
+          { hostname: "127.0.0.1", port, temporaryDirectory: "/tmp" },
+          {
+            IAM_SSO_API_DATABASE_URL: pg.databaseUrl,
+            IAM_SSO_API_REDIS_URL: redisUrl,
+            IAM_SSO_API_SESSION_KERNEL_NAMESPACE: namespace,
+            IAM_SSO_API_OIDC_NAMESPACE: `${namespace}:oidc`,
+            IAM_SSO_API_LOG_LEVEL: "silent",
+            IAM_SSO_API_LOGIN_ENDPOINT: "/login",
+          },
+        ),
+      );
+      runtimes[entry] = await createSsoApiApp({ env });
+    }
     apiRedis.registerStopExecutor(resources.close);
     return {
       origins,

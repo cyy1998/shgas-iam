@@ -125,6 +125,12 @@ test.each(scenarios)(
     expect(claims?.auth_time).toBeNumber();
     expect(claims).not.toHaveProperty("iam:employments");
     expect(claims).not.toHaveProperty("iam:authorization");
+    const peer = candidate.origins[entry === "internal" ? "external" : "internal"];
+    const wrongIssuer = await fetch(`${peer}/oidc/me`, {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    expect(wrongIssuer.status).toBe(401);
+    expect(await wrongIssuer.json()).toMatchObject({ error: "invalid_token" });
     const userInfo = await rp.fetchUserInfo(config, tokens.access_token, identity.subjectIdentifier);
     expect(userInfo).toMatchObject({
       sub: identity.subjectIdentifier,

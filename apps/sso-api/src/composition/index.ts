@@ -94,7 +94,6 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
       subjectFacts,
       logger,
       loginEndpoint: env.sso.loginEndpoint,
-      wechatQrEnabled: env.wechatQrEnabled,
     };
     const customSso = createCustomSsoComposition({
       ...transport,
@@ -115,8 +114,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
         authorizationEndpoint: env.sso.authorizationEndpoint,
         logoutEndpoint: env.sso.logoutEndpoint,
         thirdPartyOAEndpoint: env.sso.thirdPartyOAEndpoint,
-        ssoInternalOrigin: env.sso.internalOrigin,
-        ssoExternalOrigin: env.sso.externalOrigin,
+        ssoOrigin: env.sso.origin,
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace: env.sessionKernel.namespace }),
@@ -130,7 +128,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
         codeTtlSeconds: env.oidc.authorizationCodeTtlSeconds,
         continuationTtlSeconds: env.oidc.continuationTtlSeconds,
       },
-      issuers: { internal: `${env.sso.internalOrigin}/oidc`, external: `${env.sso.externalOrigin}/oidc` },
+      issuer: `${env.sso.origin}/oidc`,
       secureCookies: env.oidc.cookieSecure,
       trustProxy: env.oidc.trustProxy,
       clientAuthRateLimiter: createOidcClientAuthRateLimiter({ redis, namespace: env.oidc.namespace }),

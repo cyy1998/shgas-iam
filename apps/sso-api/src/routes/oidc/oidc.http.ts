@@ -44,7 +44,6 @@ function escapeHtml(value: string) {
 /** Formal candidate transport. It consumes protocol results and owns all HTTP/Cookie rendering. */
 export function createOidcHttpRouter(options: {
   authorization: OidcAuthorization;
-  wechatQrEnabled?: boolean;
   tokens?: OidcTokens;
   userInfo?: OidcUserInfo;
   logout?: OidcLogout;
@@ -62,35 +61,19 @@ export function createOidcHttpRouter(options: {
   reportExchangeFailure?: (failure: OidcExchangeFailure, request: OidcRequestContext) => void;
   reportAdmissionDenied?: (clientCode: string, request: OidcRequestContext) => void;
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  issuers: { internal: string; external: string };
+  issuer: string;
   loginEndpoint: string;
   secureCookies: boolean;
 }) {
-  const issuers = Object.fromEntries(
-    (["internal", "external"] as const).map((entry) => {
-      const value = options.issuers[entry];
-      const issuer = new URL(value);
-      if (
-        !["http:", "https:"].includes(issuer.protocol) ||
-        issuer.pathname !== "/oidc" ||
-        issuer.search ||
-        issuer.hash ||
-        issuer.username ||
-        issuer.password
-      ) {
-        throw new Error("OIDC issuer must end in /oidc");
-      }
-      return [entry, issuer.href];
-    }),
-  );
-  function configuredIssuer(entry: string | undefined) {
-    return entry === "internal" || entry === "external" ? issuers[entry] : undefined;
+  const issuerUrl = URL.parse(options.issuer);
+  if (
+    issuerUrl === null ||
+    (issuerUrl.protocol !== "http:" && issuerUrl.protocol !== "https:") ||
+    issuerUrl.href !== `${issuerUrl.origin}/oidc`
+  ) {
+    throw new Error("OIDC issuer must be an HTTP(S) URL with path /oidc and no credentials, query, or fragment");
   }
-  function requestIssuer(c: Context) {
-    const issuer = configuredIssuer(c.req.header("X-IAM-Entry-Network"));
-    if (!issuer) throw new OidcProtocolError("invalid_request", "A trusted IAM entry is required");
-    return issuer;
-  }
+  const issuer = issuerUrl.href;
   const router = new Hono();
   const requestContexts = new WeakMap<Request, OidcRequestContext>();
   function requestContext(c: Context): OidcRequestContext {
@@ -169,7 +152,6 @@ export function createOidcHttpRouter(options: {
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
     c.header("Referrer-Policy", "no-referrer");
-    requestIssuer(c);
     await next();
   });
   router.onError((error, c) => {
@@ -194,8 +176,7 @@ export function createOidcHttpRouter(options: {
       if (error.response) return respond(c, error.response);
       if (error.status === 503) c.header("Retry-After", "3");
       if (new URL(c.req.url).pathname.endsWith("/me")) {
-        const realm = configuredIssuer(c.req.header("X-IAM-Entry-Network")) ?? "oidc";
-        c.header("WWW-Authenticate", `Bearer realm="${realm}", error="${error.errorCode}"`);
+        c.header("WWW-Authenticate", `Bearer realm="${issuer}", error="${error.errorCode}"`);
       } else if (error.status === 401) {
         c.header("WWW-Authenticate", 'Basic realm="oidc"');
       }
@@ -231,10 +212,10 @@ export function createOidcHttpRouter(options: {
       return c.body(null, HttpStatusCodes.NO_CONTENT);
     }
     return c.json({
-      ...options.authorization.discovery(requestIssuer(c)),
-      ...options.tokens?.discovery(requestIssuer(c)),
-      ...options.logout?.discovery(requestIssuer(c)),
-      ...(options.userInfo ? { userinfo_endpoint: `${requestIssuer(c)}/me` } : {}),
+      ...options.authorization.discovery(issuer),
+      ...options.tokens?.discovery(issuer),
+      ...options.logout?.discovery(issuer),
+      ...(options.userInfo ? { userinfo_endpoint: `${issuer}/me` } : {}),
     });
   });
   if (options.logout) {
@@ -255,15 +236,16 @@ export function createOidcHttpRouter(options: {
     router.on(["GET", "POST"], "/session/end", async (c) => {
       const parameters = await logoutParameters(c);
       const value = await options.operations.run((operation) =>
-        logout.forOperation(operation, requestIssuer(c)).begin(parameters, logoutBrowser(c)),
+        logout.forOperation(operation, issuer).begin(parameters, logoutBrowser(c)),
       );
       if (value.clearGlobalSessionCookie)
         deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
+      const formActionOrigin = value.redirectUri === null ? issuerUrl.origin : new URL(value.redirectUri).origin;
       c.header(
         "Content-Security-Policy",
-        `default-src 'none'; script-src 'unsafe-inline'; form-action 'self' ${new URL(value.redirectUri ?? requestIssuer(c)).origin}; base-uri 'none'; frame-ancestors 'none'`,
+        `default-src 'none'; script-src 'unsafe-inline'; form-action 'self' ${formActionOrigin}; base-uri 'none'; frame-ancestors 'none'`,
       );
       const buttons = value.autoSubmit
         ? '<input type="hidden" name="logout" value="yes"><noscript><button type="submit">Continue</button></noscript>'
@@ -275,7 +257,7 @@ export function createOidcHttpRouter(options: {
     router.post("/session/end/confirm", async (c) => {
       const parameters = await logoutParameters(c);
       const value = await options.operations.run((operation) =>
-        logout.forOperation(operation, requestIssuer(c)).confirm(parameters, logoutBrowser(c)),
+        logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c)),
       );
       options.reportLogoutEffect?.(value.effect, requestContext(c));
       if (value.clearGlobalSessionCookie) {
@@ -336,7 +318,7 @@ export function createOidcHttpRouter(options: {
         if (!bearer) throw new OidcProtocolError("invalid_request", "Invalid Bearer authorization header");
       }
       if (!bearer) {
-        c.header("WWW-Authenticate", `Bearer realm="${requestIssuer(c)}"`);
+        c.header("WWW-Authenticate", `Bearer realm="${issuer}"`);
         return c.json(
           OidcErrorSchema.parse({ error: "invalid_token", error_description: "Access Token is required" }),
           HttpStatusCodes.UNAUTHORIZED,
@@ -346,7 +328,7 @@ export function createOidcHttpRouter(options: {
       return await options.operations.run(async (operation) =>
         c.json(
           await userInfo
-            .forOperation(operation, requestIssuer(c))
+            .forOperation(operation, issuer)
             .read(bearer, origin, () => c.header("Access-Control-Allow-Origin", origin)),
         ),
       );
@@ -420,7 +402,7 @@ export function createOidcHttpRouter(options: {
       }
       try {
         const response = await options.operations.run((operation) =>
-          tokens.forOperation(operation, requestIssuer(c)).exchange(
+          tokens.forOperation(operation, issuer).exchange(
             {
               clientId,
               clientSecret,
@@ -460,29 +442,25 @@ export function createOidcHttpRouter(options: {
     return result(
       c,
       await options.operations.run((operation) =>
-        options.authorization.forOperation(operation, requestIssuer(c)).authorize(parameters, browser(c)),
+        options.authorization.forOperation(operation, issuer).authorize(parameters, browser(c)),
       ),
     );
   });
   router.get("/login-guard", async (c) => {
     const value = await options.operations.run((operation) =>
       options.authorization
-        .forOperation(operation, requestIssuer(c))
+        .forOperation(operation, issuer)
         .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
     );
     if (value.clearGlobalSessionCookie)
       deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.completion)
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
-    const wechatQr =
-      options.wechatQrEnabled && value.decision === "login" && c.req.header("X-IAM-Entry-Network") === "internal";
-    return c.json(OidcLoginGuardSchema.parse({ decision: value.decision, ...(wechatQr ? { wechatQr: true } : {}) }));
+    return c.json(OidcLoginGuardSchema.parse({ decision: value.decision }));
   });
   router.get("/resume", async (c) => {
     const value = await options.operations.run((operation) =>
-      options.authorization
-        .forOperation(operation, requestIssuer(c))
-        .resume(c.req.query("oidcReturn") ?? "", browser(c)),
+      options.authorization.forOperation(operation, issuer).resume(c.req.query("oidcReturn") ?? "", browser(c)),
     );
     if (value.kind === "denied" || (value.kind === "response" && "code" in value.response.parameters))
       deleteCookie(c, "oidc_login_completion", cookieOptions);

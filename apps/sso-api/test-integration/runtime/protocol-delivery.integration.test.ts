@@ -28,8 +28,7 @@ test("standalone managed login appends an audit and serves the two canonical del
     NODE_ENV: "production",
     IAM_SSO_API_DATABASE_URL: databaseUrl,
     IAM_SSO_API_REDIS_URL: apiRedis.url,
-    IAM_SSO_API_SSO_INTERNAL_ORIGIN: "https://iam.internal",
-    IAM_SSO_API_SSO_EXTERNAL_ORIGIN: "https://iam.example",
+    IAM_SSO_API_SSO_ORIGIN: "https://iam.example",
     IAM_SSO_API_OIDC_CURRENT_JWK_JSON: signingKeys(),
     IAM_SSO_API_LOG_LEVEL: "silent",
   });

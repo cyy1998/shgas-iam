@@ -8,30 +8,21 @@ import {
   ClientSnapshotUnavailableError,
   type ClientSnapshotValue,
 } from "@iam/client-snapshot";
-import {
-  ApiErrorCode,
-  ClientCodeSchema,
-  ClientSsoProtocol,
-  ClientStatus,
-  isRootRelativeNavigation,
-} from "@iam/contracts";
+import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, isRootRelativeNavigation } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { type createSsoRedirectUrlValidator, InvalidRedirectUriError, InvalidSsoClientError } from "@iam/custom-sso";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
-type SsoEntryNetwork = "internal" | "external";
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
 
 export interface SsoEndpointsOptions {
-  logger: { warn: (context: object, message: string) => void };
   config: {
     authorizationEndpoint: string;
     logoutEndpoint: string;
     thirdPartyOAEndpoint: string;
-    ssoExternalOrigin: string;
-    ssoInternalOrigin: string;
+    ssoOrigin: string;
   };
 }
 
@@ -39,30 +30,13 @@ function joinOriginPath(origin: string, path: string) {
   return `${origin.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }
 
-function resolveSsoOrigin(deps: SsoEndpointsOptions, entryNetwork: string | undefined) {
-  if (entryNetwork === "internal") {
-    return deps.config.ssoInternalOrigin;
-  }
-  if (entryNetwork === "external") {
-    return deps.config.ssoExternalOrigin;
-  }
-  return null;
-}
-
-export function createSsoEndpointsHandler(deps: SsoEndpointsOptions) {
+export function createSsoEndpointsHandler({ config }: SsoEndpointsOptions) {
   const endpointsConfiguration: SsoRouteHandler<"endpointsConfiguration"> = async (c) => {
-    const entryNetwork = c.req.header("X-IAM-Entry-Network") as SsoEntryNetwork | undefined;
-    const origin = resolveSsoOrigin(deps, entryNetwork);
-    if (origin === null) {
-      deps.logger.warn({ entryNetwork }, "invalid sso entry network header");
-      return c.json(resp.fail(ApiErrorCode.BadRequest, "非法 SSO 入口"), HttpStatusCodes.BAD_REQUEST);
-    }
-
     return c.json(
       resp.ok({
-        authorizationEndpoint: joinOriginPath(origin, deps.config.authorizationEndpoint),
-        logoutEndpoint: joinOriginPath(origin, deps.config.logoutEndpoint),
-        thirdPartyOAEndpoint: joinOriginPath(origin, deps.config.thirdPartyOAEndpoint),
+        authorizationEndpoint: joinOriginPath(config.ssoOrigin, config.authorizationEndpoint),
+        logoutEndpoint: joinOriginPath(config.ssoOrigin, config.logoutEndpoint),
+        thirdPartyOAEndpoint: joinOriginPath(config.ssoOrigin, config.thirdPartyOAEndpoint),
       }),
       HttpStatusCodes.OK,
     );

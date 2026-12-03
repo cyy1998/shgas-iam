@@ -5,7 +5,6 @@ import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
 export const LoginPageGuardResultSchema = z
   .object({
     decision: z.enum([LoginPageGuardDecision.Continue, LoginPageGuardDecision.Login]),
-    wechatQr: z.literal(true).optional(),
   })
   .strict()
   .openapi("LoginPageGuardResult");
@@ -13,17 +12,16 @@ export const LoginPageGuardResultSchema = z
 export const SSOMetaInfoSchema = z
   .object({
     authorizationEndpoint: z.url().openapi({
-      description:
-        "Authorize endpoint composed from the selected SSO public origin and IAM_SSO_API_AUTHORIZATION_ENDPOINT.",
+      description: "Authorize endpoint composed from IAM_SSO_API_SSO_ORIGIN and IAM_SSO_API_AUTHORIZATION_ENDPOINT.",
       example: "https://iam.example.com/sso/authorize",
     }),
     logoutEndpoint: z.url().openapi({
-      description: "Logout endpoint composed from the selected SSO public origin and IAM_SSO_API_LOGOUT_ENDPOINT.",
+      description: "Logout endpoint composed from IAM_SSO_API_SSO_ORIGIN and IAM_SSO_API_LOGOUT_ENDPOINT.",
       example: "https://iam.example.com/sso/logout",
     }),
     thirdPartyOAEndpoint: z.url().openapi({
       description:
-        "Third-party OA endpoint composed from the selected SSO public origin and IAM_SSO_API_THIRDPARTY_OA_ENDPOINT.",
+        "Third-party OA endpoint composed from IAM_SSO_API_SSO_ORIGIN and IAM_SSO_API_THIRDPARTY_OA_ENDPOINT.",
       example: "https://iam.example.com/sso/thirdparty/oa",
     }),
   })

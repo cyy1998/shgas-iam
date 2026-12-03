@@ -11,6 +11,7 @@ import {
 } from "@iam/client-subject-projection";
 import {
   type CustomSsoAuthorizationOptions,
+  type CustomSsoLoggerPort,
   type CustomSsoOperationsOptions,
   createCustomSsoAuthorization,
   createCustomSsoOperations,
@@ -42,13 +43,12 @@ export interface CustomSsoCompositionOptions {
   >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  logger: SsoEndpointsOptions["logger"];
+  logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
   retryAfterSeconds: number;
   clientAuthRateLimiter: ClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
-  wechatQrEnabled?: boolean;
   endpoints?: SsoEndpointsOptions["config"];
 }
 
@@ -89,13 +89,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     description: "Basic username is the UTF-8 percent-encoded Client Code; password is the Custom SSO Client Secret.",
   });
   if (options.endpoints) {
-    router.openapi(
-      routes.endpointsConfiguration,
-      createSsoEndpointsHandler({
-        logger: options.logger,
-        config: options.endpoints,
-      }),
-    );
+    router.openapi(routes.endpointsConfiguration, createSsoEndpointsHandler({ config: options.endpoints }));
   }
   const handlers = createAuthorizationHandlers({
     authorization: customSso,
@@ -103,7 +97,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     logger: options.logger,
     loginEndpoint: options.loginEndpoint,
     retryAfterSeconds,
-    wechatQrEnabled: options.wechatQrEnabled,
   });
   router.openapi(routes.authorize, handlers.authorize);
   router.openapi(routes.loginGuard, handlers.loginGuard);
@@ -113,9 +106,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
       config: {
         loginEndpoint: options.loginEndpoint,
         projectionRetryAfterSeconds: retryAfterSeconds,
-        managedOrigins: options.endpoints
-          ? [options.endpoints.ssoInternalOrigin, options.endpoints.ssoExternalOrigin]
-          : [],
+        managedOrigins: options.endpoints ? [options.endpoints.ssoOrigin] : [],
       },
       clients,
       redirectUrls,

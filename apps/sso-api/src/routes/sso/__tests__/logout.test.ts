@@ -68,7 +68,7 @@ function fixture(
   const deps = {
     config: {
       loginEndpoint: "/portal/login",
-      managedOrigins: ["https://iam.internal", "https://iam.example"],
+      managedOrigins: ["https://iam.example"],
       projectionRetryAfterSeconds: 7,
     },
     logout,
@@ -89,7 +89,6 @@ function fixture(
 test.each([
   [undefined, "/portal/login"],
   ["/admin", "/admin"],
-  ["https://iam.internal/portal/login", "https://iam.internal/portal/login"],
   ["https://iam.example/portal/login", "https://iam.example/portal/login"],
 ])("logout accepts %s without a redirect configuration lookup", async (redirectUrl, location) => {
   const f = fixture();
@@ -150,6 +149,7 @@ test.each([
 
 test.each([
   { redirectUrl: "https://external.example/" },
+  { redirectUrl: "https://iam.internal/portal/login" },
   { client: "missing", redirectUrl: "https://business.example/return/done" },
   { client: "business", redirectUrl: "https://rp.example/logout?after=yes" },
   { client: "oidc", redirectUrl: "https://rp.example:443/logout?after=yes" },

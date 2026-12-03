@@ -20,7 +20,6 @@ export function createAuthorizationHandlers(deps: {
   logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
   retryAfterSeconds: number;
-  wechatQrEnabled?: boolean;
 }) {
   const boundary = createSubjectAccessHttpAdapter();
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
@@ -106,15 +105,7 @@ export function createAuthorizationHandlers(deps: {
       throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
     if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
-    const wechatQr =
-      deps.wechatQrEnabled &&
-      data.decision === "login" &&
-      ssoReturn &&
-      c.req.header("X-IAM-Entry-Network") === "internal";
-    return c.json(
-      resp.ok({ decision: data.decision, ...(wechatQr ? { wechatQr: true as const } : {}) }),
-      HttpStatusCodes.OK,
-    );
+    return c.json(resp.ok({ decision: data.decision }), HttpStatusCodes.OK);
   };
   return { authorize, loginGuard };
 }
