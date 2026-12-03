@@ -16,6 +16,6 @@
 
 ## 单点登录的共同处理
 
-- **一次性 Code 兑换**：Code 仅可兑换一次。失败或结果未知时弃用旧 Code，修正原因后从应用重新发起授权。若响应含 `Retry-After`，先等待指定时间。
-- **共用组织与角色结构**：披露任职与组织责任时，组织结构含 `code`/`name`/`type`/`path`（路径含自身与祖先，`level` 从根 `1` 起算，`distanceToTarget` 从自身 `0` 起算），岗位含 `code`/`name`；无可见角色的有效任职返回 `roles: []`。
-- **退出责任**：IAM 退出后，业务应用须自行清理本地会话、Cookie、离线 ID Token 与本地资料副本。
+- Code 仅可兑换一次。失败或结果未知时弃用旧 Code，修正原因后从应用重新发起授权。若响应含 `Retry-After`，先等待指定时间。
+- 披露任职与组织责任时，组织结构含 `code`/`name`/`type`/`path`（路径含自身与祖先，`level` 从根 `1` 起算，`distanceToTarget` 从自身 `0` 起算），岗位含 `code`/`name`；无可见角色的有效任职返回 `roles: []`。
+- IAM 退出后，业务应用须自行清理本地会话、Cookie、离线 ID Token 与本地资料副本。

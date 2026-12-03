@@ -58,7 +58,7 @@
 
 1. **停流排空**：备齐新 key B、预期公开 JWK 与回退配置，关闭 OIDC 入口与直连重试，停旧 SSO API signer 并排空，记录最后签名时刻上界。
 2. **切换启动**：将 A 移入 `PREVIOUS`、B 设为 `CURRENT`，启动全部 SSO API 副本（含扩容模板）。
-3. **逐副本与双入口核验**。在每个 APISIX 入口及每个 SSO API 副本核对 Discovery 和 JWKS。经 APISIX 请求时由网关注入可信入口头。直连只在受控管理网进行，并为每个适用的入口标签显式传入 `X-IAM-Entry-Network: internal` 或 `external`。缺少有效入口头时直连返回 `400`。
+3. **逐副本与双入口核验**：在每个 APISIX 入口及每个 SSO API 副本核对 Discovery 和 JWKS。经 APISIX 请求时由网关注入可信入口头。直连只在受控管理网进行，并为每个适用的入口标签显式传入 `X-IAM-Entry-Network: internal` 或 `external`。缺少有效入口头时直连返回 `400`。
 
    将 `IAM_OIDC_CHECK_ORIGIN` 设为本次请求的 origin，将 `IAM_OIDC_EXPECTED_ISSUER` 设为该入口实际配置的 issuer（以 `/oidc` 结尾）。直连时设置 `IAM_OIDC_CHECK_ENTRY` 为对应标签，经 APISIX 时留空。将 `IAM_OIDC_EXPECTED_JWKS_FILE` 指向预先准备的公开 JWKS JSON，`keys` 包含 A、B 各自的 `kty/kid/alg/use/n/e`。脚本核对 Discovery 的 issuer 和 JWKS URI，以及两个预期公钥的完整字段和值。
 

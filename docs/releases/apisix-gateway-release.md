@@ -111,4 +111,4 @@ Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓�
 
 本地从开发环境模板准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载仓库内的 APISIX 配置，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。开发 APISIX Admin API 的宿主端口只绑定到 `127.0.0.1`，APISIX 与 Gateway API 共用 `IAM_GATEWAY_APISIX_ADMIN_KEY`。[开发环境模板](../../docker/.env.dev.example) · [开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)
 
-开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段。内外网 Host 须含实际端口，启用企微扫码时 `IAM_WECHAT_MOBILE_HOST` 填公网 HTTPS authority。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json) 按[发布配置](#发布配置)执行，使用 `dev:iam`、仓库内的开发 manifest 和准备好的变量 JSON。
+开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段，再按[发布配置](#发布配置)执行（scope 用 `dev:iam`）。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json)

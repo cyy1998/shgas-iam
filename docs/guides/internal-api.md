@@ -2,7 +2,7 @@
 
 先按[应用与凭据](shared-conventions.md#应用与凭据)准备本应用的 Internal API Secret，在请求头传 `apikey` 经 APISIX 访问 `/api/iam/internal/*`（目标 Client 须启用且未删除）。
 
-完整请求/响应字段、分页参数、`select`/`sort` 枚举、查询预算与错误码以 受控非生产环境的 Integration API OpenAPI为准；本页聚焦调用语义、Filter DSL 避坑与委托 fail-closed 处理。
+完整请求/响应字段、分页参数、`select`/`sort` 枚举、查询预算与错误码以受控非生产环境的 Integration API OpenAPI 为准；本页聚焦调用语义、Filter DSL 避坑与委托 fail-closed 处理。
 
 ## 目录搜索与精确详情
 
