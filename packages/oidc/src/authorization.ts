@@ -302,10 +302,12 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         },
         inspectLoginContinuation,
         async checkLoginContinuation(handle: string, browser: OidcBrowserInput) {
-          await continuation(handle, browser);
+          const { saved, observedClient } = await continuation(handle, browser);
+          const { clientId: clientCode } = saved.authorization;
+          const { clientName } = observedClient;
           const parent = await root(browser.globalSessionToken);
           if (parent) {
-            return { decision: "continue" as const, clearGlobalSessionCookie: false };
+            return { decision: "continue" as const, clientCode, clientName, clearGlobalSessionCookie: false };
           }
           const completion = randomHandle();
           if (
@@ -317,6 +319,8 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             invalid("Login request is invalid or expired");
           return {
             decision: "login" as const,
+            clientCode,
+            clientName,
             clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
             completion,
             ttl: continuationTtl,

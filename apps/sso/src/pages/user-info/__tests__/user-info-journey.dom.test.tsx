@@ -124,11 +124,15 @@ it("logs out through the discovered endpoint preserving the business destination
   expect(Object.fromEntries(target.searchParams)).toEqual({ client, redirectUrl });
 });
 
-it("redirects an anonymous profile request to login with the first-party destination", async () => {
+it("starts first-party authorization for an anonymous profile request", async () => {
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(http.get(userInfoPath, () => serviceFailure(401, ApiErrorCode.Unauthorized, "未登录")));
   renderSsoApp("/portal/userInfo");
-  await waitFor(() => expect(location.pathname).toBe("/portal/login"));
-  expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  const target = new URL(replace.mock.calls[0][0], location.origin);
+  expect(target.pathname).toBe("/sso/authorize");
+  expect(Object.fromEntries(target.searchParams)).toEqual({
     client: "iam",
     redirectUrl: `${location.origin}/portal/userInfo`,
   });

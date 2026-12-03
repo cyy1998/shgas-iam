@@ -22,6 +22,7 @@ const RawEnvSchema = z.object({
   NODE_ENV: nodeEnvSchema(),
   IAM_SSO_API_DATABASE_URL: postgresUrlString(),
   IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+  IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS: intString({ default: 600, min: 1 }),
   IAM_SSO_API_AUTH_CODE_TTL_SECONDS: intString({ default: 300, min: 1 }),
   IAM_SSO_API_PORT: portString(30002),
   IAM_SSO_API_HOSTNAME: optionalHostnameString(),
@@ -60,6 +61,7 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv) {
     redis: raw.IAM_SSO_API_REDIS_URL,
     log: { level: raw.IAM_SSO_API_LOG_LEVEL, format: raw.IAM_SSO_API_LOG_FORMAT },
     customSso: {
+      continuationTtlSeconds: raw.IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS,
       authCodeTtlSeconds: raw.IAM_SSO_API_AUTH_CODE_TTL_SECONDS,
       tokenTtlSeconds: raw.IAM_SSO_API_CUSTOM_SSO_TOKEN_TTL_SECONDS,
       projectionRetryAfterSeconds: raw.IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS,

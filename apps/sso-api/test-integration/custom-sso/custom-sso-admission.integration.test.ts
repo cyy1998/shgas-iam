@@ -93,8 +93,20 @@ test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
     const f = await admissionFixture({ callbackType });
     try {
       await publishUserDocument(f.db, 1);
+      const start = await f.authorize();
+      const login = new URL(start.headers.get("location")!, "https://internal.example");
+      const binding = start.headers.getSetCookie().find((cookie) => cookie.startsWith("custom_sso_continuation="));
+      if (!binding) throw new Error("Missing Custom SSO continuation Cookie");
       const root = await f.login();
-      const response = await f.authorize(root);
+      const resume = () =>
+        f.app.request(`/sso/resume${login.search}`, {
+          headers: {
+            Cookie: `${binding.split(";")[0]}; global_session=${root}`,
+            "X-Request-Id": "req-custom-admission",
+            "X-Trace-Id": "trace-custom-admission",
+          },
+        });
+      const response = await resume();
       expect(response.status).toBe(302);
       expect(response.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
       expect(response.headers.getSetCookie()).toEqual([]);
@@ -109,6 +121,8 @@ test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
         requestId: "req-custom-admission",
         traceId: "trace-custom-admission",
       });
+      const replay = await resume();
+      expect(replay.status).toBe(400);
       await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
       const unpublished = await f.authorize(root);
       expect(unpublished.headers.get("location")).toBe("/portal/application-access-denied?client=expense");

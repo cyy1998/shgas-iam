@@ -264,19 +264,10 @@ async function setup(
     if (initial.kind !== "login") throw new Error("Expected a Custom SSO continuation");
     return {
       browserCookie: `custom_sso_continuation=${initial.browserBinding}`,
-      query: new URLSearchParams({
-        protocol,
-        client: clientCode,
-        redirectUrl: redirectUri,
-        state,
-        ssoReturn: initial.continuation,
-      }),
+      query: new URLSearchParams({ protocol, ssoReturn: initial.continuation }),
       resume: (token: string) =>
         operations.run((operation) =>
-          custom.forOperation(operation).authorize({
-            clientCode,
-            redirectUrl: redirectUri,
-            state,
+          custom.forOperation(operation).resume({
             continuation: initial.continuation,
             browserBinding: initial.browserBinding,
             globalSessionToken: token,
@@ -885,7 +876,7 @@ test("development OpenAPI includes canonical authentication and both WeCom route
         properties: expect.objectContaining({ ssoReturn: expect.objectContaining({ not: {} }) }),
       }),
       expect.objectContaining({
-        required: expect.arrayContaining(["protocol", "ssoReturn", "client", "redirectUrl"]),
+        required: ["protocol", "ssoReturn"],
         properties: expect.objectContaining({ oidcReturn: expect.objectContaining({ not: {} }) }),
       }),
     ]),

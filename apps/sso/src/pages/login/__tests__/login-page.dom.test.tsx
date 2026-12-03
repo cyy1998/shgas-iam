@@ -1,10 +1,11 @@
-import { ApiErrorCode, LoginPageGuardDecision } from "@iam/contracts";
+import { ApiErrorCode } from "@iam/contracts";
 import { ServiceError } from "@sso/lib/request";
 import LoginPage from "@sso/pages/login";
+import { replacePortalLocation } from "@sso/utils/navigation";
 import { Modal } from "antd";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ok } from "~sso/test/mocks/auth";
+import { loginGuardResult, ok } from "~sso/test/mocks/auth";
 import { server } from "~sso/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor } from "~sso/test/render";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
@@ -22,28 +23,40 @@ vi.mock("@sso/lib/human-verification", async (importOriginal) => ({
 
 registerMswLifecycle();
 
+const ssoReturn = "a".repeat(43);
+
 describe("LoginPage", () => {
   beforeEach(() => {
-    window.history.pushState(
-      {},
-      "",
-      "/portal/login?client=iam-admin&redirectUrl=http%3A%2F%2Fexample.test%2Fiam-admin",
-    );
+    window.history.pushState({}, "", `/portal/login?ssoReturn=${ssoReturn}`);
     withHumanVerification.mockReset();
   });
 
-  it.each(["", `?ssoReturn=${"a".repeat(43)}`])("rejects a login entry without protocol context: %s", async (query) => {
+  it.each([
+    "",
+    "?client=iam-admin&redirectUrl=https%3A%2F%2Fexample.test",
+    `?oidcReturn=${ssoReturn}&ssoReturn=${ssoReturn}`,
+  ])("rejects a login entry without an unambiguous continuation: %s", async (query) => {
     const fetch = vi.spyOn(globalThis, "fetch");
     window.history.replaceState({}, "", `/portal/login${query}`);
     try {
-      render(<LoginPage />, { withSso: true });
+      render(<LoginPage />);
       expect(await screen.findByText("登录地址校验未通过")).toBeInTheDocument();
       expect(screen.queryByPlaceholderText("请输入您的工号")).not.toBeInTheDocument();
       expect(withHumanVerification).not.toHaveBeenCalled();
-      expect(fetch).not.toHaveBeenCalledWith("/api/iam/auth/capabilities", expect.anything());
+      expect(fetch).not.toHaveBeenCalled();
     } finally {
       fetch.mockRestore();
     }
+  });
+
+  it.each([
+    { clientCode: "expense", clientName: "费用报销", label: "费用报销" },
+    { clientCode: "expense", clientName: "  ", label: "expense" },
+  ])("shows the OIDC application label $label returned by the guard", async ({ clientCode, clientName, label }) => {
+    window.history.replaceState({}, "", `/portal/login?oidcReturn=${ssoReturn}`);
+    server.use(http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login", clientCode, clientName })));
+    render(<LoginPage />);
+    expect(await screen.findByText(label, { selector: ".client-name" })).toBeVisible();
   });
 
   it("shows a strong failure prompt when password login is rejected", async () => {
@@ -57,7 +70,7 @@ describe("LoginPage", () => {
     fireEvent.change(screen.getByPlaceholderText("请输入登录密码"), {
       target: { value: "secret" },
     });
-    fireEvent.click(screen.getByText("安全登录").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
 
     await waitFor(() => {
       expect(modalError).toHaveBeenCalledWith(
@@ -85,7 +98,6 @@ describe("LoginPage", () => {
         return pending;
       });
       server.use(
-        http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
         http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
         http.post("*/api/iam/auth/wechat-qr", ({ request }) => {
           qrStarted(Object.fromEntries(new URL(request.url).searchParams));
@@ -139,11 +151,7 @@ describe("LoginPage", () => {
       http.get("*/sso/login-guard", async () => {
         started();
         await pending;
-        return HttpResponse.json({
-          code: 200,
-          data: { decision: LoginPageGuardDecision.Login },
-          message: "OK",
-        });
+        return ok(loginGuardResult());
       }),
     );
 
@@ -184,11 +192,7 @@ describe("LoginPage", () => {
         if (attempts === 1) {
           return HttpResponse.json({ error: "temporarily_unavailable" }, { status: 503 });
         }
-        return HttpResponse.json({
-          code: 200,
-          data: { decision: LoginPageGuardDecision.Login },
-          message: "OK",
-        });
+        return ok(loginGuardResult());
       }),
     );
 
@@ -244,27 +248,18 @@ describe("LoginPage", () => {
   it("returns to checking immediately when the continuation changes", async () => {
     server.use(
       http.get("*/sso/login-guard", ({ request }) => {
-        const client = new URL(request.url).searchParams.get("client");
-        if (client === "iam-admin") {
-          return HttpResponse.json({
-            code: 200,
-            data: { decision: LoginPageGuardDecision.Login },
-            message: "OK",
-          });
+        const handle = new URL(request.url).searchParams.get("ssoReturn");
+        if (handle === ssoReturn) {
+          return ok(loginGuardResult());
         }
         return new Promise<never>(() => {});
       }),
     );
 
-    const view = render(<LoginPage />, { withSso: true });
+    render(<LoginPage />);
     await screen.findByPlaceholderText("请输入您的工号");
 
-    window.history.pushState(
-      {},
-      "",
-      "/portal/login?client=another-client&redirectUrl=http%3A%2F%2Fexample.test%2Fcallback",
-    );
-    view.rerender(<LoginPage />);
+    await act(async () => replacePortalLocation(`/login?ssoReturn=${"b".repeat(43)}`));
 
     expect(screen.getByText("正在检查登录状态…")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("请输入您的工号")).not.toBeInTheDocument();

@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 
 const disabledCapabilities: AuthCapabilities = { wechatQrEnabled: false };
 
-export function useAuthCapabilities({ isUnsafeEntry }: { isUnsafeEntry: boolean }): AuthCapabilities {
+export function useAuthCapabilities(hasContinuation: boolean): AuthCapabilities {
   const [capabilities, setCapabilities] = useState(disabledCapabilities);
 
   useEffect(() => {
-    if (isUnsafeEntry) {
+    if (!hasContinuation) {
       setCapabilities(disabledCapabilities);
       return;
     }
@@ -17,7 +17,7 @@ export function useAuthCapabilities({ isUnsafeEntry }: { isUnsafeEntry: boolean 
       if (!abortController.signal.aborted) setCapabilities(result);
     });
     return () => abortController.abort();
-  }, [isUnsafeEntry]);
+  }, [hasContinuation]);
 
   return capabilities;
 }

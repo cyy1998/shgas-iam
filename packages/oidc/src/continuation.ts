@@ -50,8 +50,8 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         ) {
           throw new OidcProtocolError("unauthorized_client", "Client is not enabled for OIDC");
         }
-        const { ssoConfig, admissionEnabled, admissionFilter } = snapshot.value;
-        return { ssoConfig, admissionEnabled, admissionFilter };
+        const { ssoConfig, clientName, admissionEnabled, admissionFilter } = snapshot.value;
+        return { ssoConfig, clientName, admissionEnabled, admissionFilter };
       }
       async function root(token?: string, failOnIdentityMismatch = false) {
         if (!token) return null;
@@ -90,9 +90,10 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         root,
         continuation,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
-          const { saved } = await continuation(handle, browser);
+          const { saved, observedClient } = await continuation(handle, browser);
           return {
             clientCode: saved.authorization.clientId,
+            clientName: observedClient.clientName,
             expiresAt: saved.expiresAt,
             root: await root(browser.globalSessionToken, true),
           };

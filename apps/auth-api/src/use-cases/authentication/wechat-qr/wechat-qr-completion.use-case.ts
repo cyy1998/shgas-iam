@@ -12,6 +12,7 @@ import type { WechatQrCompletionPorts } from "./wechat-qr.port";
 export interface WechatQrDesktopContinuation {
   browser: WechatQrBrowser;
   clientCode: string;
+  clientName: string;
   expiresAt: number;
   root: UserSessionObservation | null;
 }

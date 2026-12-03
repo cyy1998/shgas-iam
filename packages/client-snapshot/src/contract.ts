@@ -4,6 +4,7 @@ import { z } from "zod";
 export const ClientSnapshotValueSchema = z
   .object({
     clientCode: ClientCodeSchema,
+    clientName: z.string(),
     status: z.enum(ClientStatus),
     ssoEnabled: z.boolean(),
     ssoConfig: ClientSsoConfigSchema.nullable(),

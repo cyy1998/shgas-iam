@@ -1,8 +1,13 @@
-import { ApiErrorCode, IMAGE_CAPTCHA_TICKET_HEADER, splitFirstPartySsoNavigation } from "@iam/contracts";
+import {
+  ApiErrorCode,
+  CONTINUATION_HANDLE_REGEX,
+  IMAGE_CAPTCHA_TICKET_HEADER,
+  splitFirstPartySsoNavigation,
+} from "@iam/contracts";
 import { UNAUTHORIZED } from "@iam/contracts/http";
 import { API_PREFIX, SSO_CLIENT_CODE } from "@sso/constants/config";
 import type { ApiEnvelope } from "@sso/types/api";
-import { replacePortalLocation } from "@sso/utils/navigation";
+import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
 import { currentSearchParams } from "@sso/utils/url";
 import { message } from "antd";
 
@@ -32,31 +37,26 @@ function preserveQuery(): string {
   return s ? `?${s}` : "";
 }
 
-function loginQuery(): string {
-  const usp = currentSearchParams();
-  if (usp.get("oidcReturn")) {
-    return `?${usp.toString()}`;
+function gotoLogin() {
+  const search = currentSearchParams();
+  const oidcReturn = search.get("oidcReturn");
+  const ssoReturn = search.get("ssoReturn");
+  if (oidcReturn !== null && ssoReturn === null && CONTINUATION_HANDLE_REGEX.test(oidcReturn)) {
+    replacePortalLocation(`/login?oidcReturn=${encodeURIComponent(oidcReturn)}`);
+    return;
   }
-
-  const client = usp.get("client") || SSO_CLIENT_CODE;
-  if (usp.get("redirectUrl")) {
-    if (!usp.get("client")) usp.set("client", client);
-    return `?${usp.toString()}`;
+  if (ssoReturn !== null && oidcReturn === null && CONTINUATION_HANDLE_REGEX.test(ssoReturn)) {
+    replacePortalLocation(`/login?ssoReturn=${encodeURIComponent(ssoReturn)}`);
+    return;
   }
 
   const navigation = splitFirstPartySsoNavigation(window.location.href);
-  const loginParams = new URLSearchParams({
-    client,
+  const query = new URLSearchParams({
+    client: SSO_CLIENT_CODE,
     redirectUrl: navigation.redirectUrl,
   });
-  if (navigation.state !== undefined) {
-    loginParams.set("state", navigation.state);
-  }
-  return `?${loginParams.toString()}`;
-}
-
-function gotoLogin() {
-  replacePortalLocation(`/login${loginQuery()}`);
+  if (navigation.state !== undefined) query.set("state", navigation.state);
+  replaceBrowserLocation(`/sso/authorize?${query}`);
 }
 
 function gotoMaintenance() {

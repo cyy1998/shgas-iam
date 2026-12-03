@@ -1,4 +1,9 @@
-import { ApiErrorCode, IMAGE_CAPTCHA_TICKET_HEADER, LoginPageGuardDecision } from "@iam/contracts";
+import {
+  ApiErrorCode,
+  IMAGE_CAPTCHA_TICKET_HEADER,
+  LoginPageGuardDecision,
+  type LoginPageGuardResult,
+} from "@iam/contracts";
 import { HttpResponse, http } from "msw";
 
 export function ok<T>(data: T) {
@@ -39,6 +44,13 @@ export function mockImageCaptchaFallback() {
   return { capAttempts, handlers };
 }
 
+export function loginGuardResult(
+  decision = LoginPageGuardDecision.Login,
+  application = { clientCode: "iam-admin", clientName: "IAM 管理后台" },
+): LoginPageGuardResult {
+  return { decision, ...application };
+}
+
 export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-login") {
   const requests: URL[] = [];
   const handler = http.get("*/sso/login-guard", ({ request }) => {
@@ -46,9 +58,7 @@ export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-lo
     if (mode === "unavailable-then-login" && requests.length === 1) {
       return HttpResponse.json({ error: "temporarily_unavailable" }, { status: 503 });
     }
-    return ok({
-      decision: mode === "continue" ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
-    });
+    return ok(loginGuardResult(mode === "continue" ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login));
   });
   return { requests, handler };
 }

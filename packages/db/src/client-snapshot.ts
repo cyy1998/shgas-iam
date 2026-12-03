@@ -42,6 +42,7 @@ export function createClientSnapshotRepository(db: DbClient) {
       const rows = await db
         .select({
           clientCode: clients.clientCode,
+          clientName: clients.clientName,
           status: clients.status,
           ssoEnabled: clients.ssoEnabled,
           ssoConfig: clients.ssoConfig,

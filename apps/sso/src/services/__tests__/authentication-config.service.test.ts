@@ -1,5 +1,5 @@
 import { fetchAuthenticationConfig } from "@sso/services/authentication-config";
-import { buildAuthorizeUrl, buildLogoutUrl } from "@sso/utils/sso";
+import { buildLogoutUrl } from "@sso/utils/sso";
 import { HttpResponse, http } from "msw";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { server } from "~sso/test/mocks/server";
@@ -30,12 +30,9 @@ describe("authentication configuration service", () => {
         ),
       );
       const config = await fetchAuthenticationConfig(origin);
-      expect(config).not.toBeNull();
-      const target = buildAuthorizeUrl(config!, "https://business.example/home", "client");
-      expect(target).toMatch(/^\/sso\/authorize\?/);
-      expect(new URL(target, origin).origin).toBe(origin);
-      expect(new URL(target, origin).searchParams.get("redirectUrl")).toBe("https://business.example/home");
-      expect(buildLogoutUrl(config!, "https://business.example/home", "client")).toMatch(/^\/sso\/logout\?/);
+      if (!config) throw new Error("Expected authentication configuration for this entry");
+      expect(config).toEqual({ authorizationEndpoint: "/sso/authorize", logoutEndpoint: "/sso/logout" });
+      expect(buildLogoutUrl(config, "https://business.example/home", "client")).toMatch(/^\/sso\/logout\?/);
     },
   );
 

@@ -33,7 +33,7 @@ function smsPath(page: Page) {
 
 async function openPage(page: Page) {
   if (page === "login" || page === "bmn") {
-    window.history.pushState({}, "", "/portal/login?client=iam&redirectUrl=http%3A%2F%2Fexample.test");
+    window.history.pushState({}, "", `/portal/login?ssoReturn=${"a".repeat(43)}`);
     const view = render(<LoginPage />, { withSso: true });
     if (page === "bmn") {
       server.use(http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })));

@@ -1,21 +1,21 @@
-import { SsoProvider } from "@sso/models/sso";
 import { useLoginRedirect } from "@sso/pages/login/_hooks/useLoginRedirect";
-import { describe, expect, it } from "vitest";
-import { renderHook } from "~sso/test/render";
-import { registerMswLifecycle } from "~sso/test/setup-msw";
-
-registerMswLifecycle();
+import * as navigation from "@sso/utils/navigation";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "~sso/test/render";
 
 describe("useLoginRedirect", () => {
-  it("preserves percent-encoded pathname bytes across the login relay", () => {
-    window.history.pushState(
-      {},
-      "",
-      "/portal/login?client=independent&redirectUrl=https%3A%2F%2Fclient.example.com%2Fcallback%252Ftenant",
-    );
+  afterEach(() => vi.restoreAllMocks());
 
-    const result = renderHook(() => useLoginRedirect(), { wrapper: SsoProvider });
+  it.each([
+    ["oidc", "/oidc/resume", "oidcReturn"],
+    ["custom_sso", "/sso/resume", "ssoReturn"],
+  ] as const)("resumes %s by replacing the browser location", (protocol, pathname, parameter) => {
+    const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+    const handle = "a".repeat(43);
+    const { result } = renderHook(() => useLoginRedirect({ protocol, handle }));
 
-    expect(result.result.current.redirectUrl).toBe("https://client.example.com/callback%2Ftenant");
+    act(() => result.current());
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`${pathname}?${parameter}=${handle}`);
   });
 });

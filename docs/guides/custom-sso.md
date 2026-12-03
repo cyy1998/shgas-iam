@@ -49,6 +49,8 @@
 
 `client`、`redirectUrl` 必填，`state` 可选。已有有效 `global_session` 时直接授权，否则先经统一登录页认证后继续。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页（不发 Code），暂态无法判断时返回 `503` 与 `Retry-After`（保留既有会话）。
 
+需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
+
 Code 仅消费一次，不重放。`UserSession` 期限固定；Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限最小值，不提供 refresh 或滑动续期。新接入不要在 query 中传递 IAM 登录 Token。
 
 ## business：业务后端兑换

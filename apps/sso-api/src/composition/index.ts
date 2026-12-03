@@ -102,7 +102,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
         ...shared,
         namespace: env.sessionKernel.namespace,
         codeTtlSeconds: env.customSso.authCodeTtlSeconds,
-        continuationTtlSeconds: env.customSso.authCodeTtlSeconds,
+        continuationTtlSeconds: env.customSso.continuationTtlSeconds,
       },
       access: {
         credentials,

@@ -57,12 +57,7 @@ test("an internal OIDC request completes with WeCom confirmation on a separate p
     const completePath = `/api/iam/auth/wechat-qr/${qrUrl.pathname.split("/").at(-1)}/complete`;
     const completed = page.waitForResponse((response) => {
       const url = new URL(response.url());
-      return (
-        url.origin === desktopOrigin &&
-        url.pathname === completePath &&
-        url.searchParams.get("protocol") === "oidc" &&
-        url.searchParams.get("oidcReturn") === login.searchParams.get("oidcReturn")
-      );
+      return url.origin === desktopOrigin && url.pathname === completePath;
     });
     const resumed = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -89,6 +84,10 @@ test("an internal OIDC request completes with WeCom confirmation on a separate p
     const delivery = await completed;
     expect(delivery.request().method()).toBe("POST");
     expect(delivery.status()).toBe(200);
+    expect(Object.fromEntries(new URL(delivery.url()).searchParams)).toEqual({
+      protocol: "oidc",
+      oidcReturn: login.searchParams.get("oidcReturn"),
+    });
     expect((await resumed).status()).toBe(303);
     await expect(page).toHaveURL((url) => {
       const callback = new URL(redirectUri);

@@ -66,6 +66,7 @@ async function fixture() {
             kind: "present",
             value: {
               clientCode,
+              clientName: "OIDC application",
               status: ClientStatus.Enable,
               ssoEnabled: true,
               admissionEnabled: false,

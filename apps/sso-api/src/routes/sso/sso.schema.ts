@@ -1,10 +1,12 @@
 import { z } from "@hono/zod-openapi";
-import { LoginPageGuardDecision } from "@iam/contracts";
+import { ClientCodeSchema, LoginPageGuardDecision } from "@iam/contracts";
 import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
 
 export const LoginPageGuardResultSchema = z
   .object({
     decision: z.enum([LoginPageGuardDecision.Continue, LoginPageGuardDecision.Login]),
+    clientCode: ClientCodeSchema,
+    clientName: z.string(),
   })
   .strict()
   .openapi("LoginPageGuardResult");

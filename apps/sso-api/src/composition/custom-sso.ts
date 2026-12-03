@@ -100,6 +100,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   });
   router.openapi(routes.authorize, handlers.authorize);
   router.openapi(routes.loginGuard, handlers.loginGuard);
+  router.openapi(routes.resume, handlers.resume);
   router.openapi(
     routes.logout,
     createLogoutHandler({

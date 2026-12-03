@@ -25,7 +25,18 @@ test("public Custom SSO completes with WeCom QR on the same hostname", async ({ 
 
     await page.goto(authorization.href);
     await expect(page).toHaveURL((url) => url.origin === desktopOrigin && url.pathname === "/portal/login");
+    const login = new URL(page.url());
+    const started = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.origin === desktopOrigin && url.pathname === "/api/iam/auth/wechat-qr";
+    });
     await page.getByRole("button", { name: "企业微信扫码登录" }).click();
+    const startResponse = await started;
+    expect(startResponse.status()).toBe(200);
+    expect(Object.fromEntries(new URL(startResponse.url()).searchParams)).toEqual({
+      protocol: "custom_sso",
+      ssoReturn: login.searchParams.get("ssoReturn"),
+    });
     const mobileLink = await page.getByRole("link", { name: "企业微信扫码链接" }).getAttribute("href");
     if (!mobileLink) throw new Error("WeCom QR did not expose its mobile destination");
     const qrUrl = new URL(mobileLink);
@@ -35,8 +46,15 @@ test("public Custom SSO completes with WeCom QR on the same hostname", async ({ 
 
     const confirmation = await mobilePage.goto(qrUrl.href);
     expect(confirmation?.status()).toBe(200);
+    const resumed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.origin === desktopOrigin && url.pathname === "/sso/resume";
+    });
     await mobilePage.getByRole("button", { name: "确认登录" }).click();
 
+    const resumeResponse = await resumed;
+    expect(resumeResponse.status()).toBe(302);
+    expect(new URL(resumeResponse.url()).search).toBe(login.search);
     await expect(page).toHaveURL((url) => `${url.origin}${url.pathname}` === destination);
     const callback = new URL(page.url());
     expect(callback.searchParams.get("state")).toBe(state);

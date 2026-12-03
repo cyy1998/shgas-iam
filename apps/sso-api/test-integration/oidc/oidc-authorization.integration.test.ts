@@ -29,7 +29,7 @@ test.each(["https://internal.example", "https://public.example"])(
       expect(target.origin).toBe(origin);
       const guard = await f.request(`/oidc/login-guard?${target.searchParams}`);
       const decision = await guard.json();
-      expect(decision).toEqual({ decision: "login" });
+      expect(decision).toEqual({ decision: "login", clientCode: f.clientId, clientName: "OIDC application" });
     } finally {
       await f.close();
     }
@@ -107,7 +107,7 @@ test("OIDC continuation keeps accepted redirect/scope/nonce through configuratio
     const handle = new URL(first.headers.get("Location")!, "https://internal.example").searchParams.get("oidcReturn")!;
     const guard = await f.request(`/oidc/login-guard?oidcReturn=${handle}`);
     const decision = await guard.json();
-    expect(decision).toEqual({ decision: "login" });
+    expect(decision).toEqual({ decision: "login", clientCode: f.clientId, clientName: "OIDC application" });
     await f.login();
     await f.setClient((value) => ({
       ...value,
@@ -152,7 +152,11 @@ for (const parameters of freshParameters) {
       f.cookies.set("oidc_login_completion", "invalid-proof");
       const existingGuard = await f.request(`/oidc/login-guard?oidcReturn=${handle}`);
       const existingDecision = await existingGuard.json();
-      expect(existingDecision).toEqual({ decision: "continue" });
+      expect(existingDecision).toEqual({
+        decision: "continue",
+        clientCode: f.clientId,
+        clientName: "OIDC application",
+      });
       const denied = await f.request(`/oidc/resume?oidcReturn=${handle}`);
       expect(new URL(denied.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
       f.cookies.set("oidc_login_completion", proof);
@@ -553,7 +557,7 @@ for (const corruption of ["record", "index"] as const) {
 
 afterEach(resetApiRedisTestDatabase);
 
-test("OIDC login guard returns only the continuation decision and sets the completion cookie", async () => {
+test("OIDC login guard returns application identity and sets the completion cookie", async () => {
   const f = await fixture();
   try {
     const first = await f.authorize();
@@ -561,7 +565,7 @@ test("OIDC login guard returns only the continuation decision and sets the compl
     const loginUrl = new URL(first.headers.get("Location")!, f.issuer);
     const guard = await f.request(`/oidc/login-guard${loginUrl.search}`);
     expect(guard.status).toBe(200);
-    expect(await guard.json()).toEqual({ decision: "login" });
+    expect(await guard.json()).toEqual({ decision: "login", clientCode: f.clientId, clientName: "OIDC application" });
     const completion = guard.headers.getSetCookie().find((cookie) => cookie.startsWith("oidc_login_completion="));
     expect(completion).toMatch(/; Path=\/oidc; HttpOnly; Secure; SameSite=Lax$/u);
   } finally {

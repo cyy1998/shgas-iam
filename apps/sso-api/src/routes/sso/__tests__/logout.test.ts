@@ -22,6 +22,7 @@ import { logout as logoutRoute } from "../sso.routes";
 
 const customClient: ClientSnapshotValue = {
   clientCode: "business",
+  clientName: "Business",
   status: ClientStatus.Enable,
   ssoEnabled: true,
   ssoConfig: {
@@ -36,6 +37,7 @@ const customClient: ClientSnapshotValue = {
 const oidcClient: ClientSnapshotValue = {
   ...customClient,
   clientCode: "oidc",
+  clientName: "OIDC",
   ssoConfig: {
     protocol: ClientSsoProtocol.Oidc,
     clientType: OidcClientType.Public,

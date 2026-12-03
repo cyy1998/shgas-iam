@@ -88,6 +88,7 @@ export async function fixture({
     let duringFacts: (() => Promise<void>) | undefined;
     let client: ClientSnapshotValue = {
       clientCode: "iam",
+      clientName: "IAM",
       status: ClientStatus.Enable,
       admissionEnabled: false,
       admissionFilter: null,

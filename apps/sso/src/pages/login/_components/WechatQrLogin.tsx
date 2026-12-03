@@ -3,6 +3,7 @@ import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { HumanVerificationCancelled } from "@sso/lib/human-verification";
 import { ServiceError } from "@sso/lib/request";
+import type { LoginContinuation } from "@sso/services/login-continuation";
 import {
   bindWechatQrPassword,
   bindWechatQrSms,
@@ -10,7 +11,6 @@ import {
   sendWechatQrSms,
   startWechatQr,
   subscribeWechatQr,
-  type WechatQrContinuation,
 } from "@sso/services/wechat-qr";
 import { Button, QRCode } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -37,7 +37,7 @@ export function WechatQrLogin({
   endSubmission,
 }: {
   active: boolean;
-  continuation: WechatQrContinuation;
+  continuation: LoginContinuation;
   onContinue: () => void;
   submitting: boolean;
   beginSubmission: () => boolean;

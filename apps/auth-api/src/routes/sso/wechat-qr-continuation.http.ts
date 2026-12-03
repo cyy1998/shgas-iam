@@ -2,7 +2,7 @@ import type { PrepareWechatQrContinuation } from "@auth-api/use-cases/authentica
 import { z } from "@hono/zod-openapi";
 import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
-import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
+import { ApiErrorCode, ContinuationHandleSchema } from "@iam/contracts";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
 import type { createCustomSsoWechatQrContinuation } from "@iam/custom-sso/wechat-qr";
 import { type createOidcWechatQrContinuation, OidcProtocolError, OidcStateUnavailableError } from "@iam/oidc/wechat-qr";
@@ -12,27 +12,15 @@ import type { createSubjectAccessOperations } from "@iam/subject-access";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 
-const handle = z.string().regex(/^[\w-]{43}$/u);
 const forbiddenHandle = z.never().openapi({ type: "string", not: {} }).optional();
 export const WechatQrContinuationQuery = z.discriminatedUnion("protocol", [
-  z.object({ protocol: z.literal("oidc"), oidcReturn: handle, ssoReturn: forbiddenHandle }),
-  z.object({
-    protocol: z.literal("custom_sso"),
-    ssoReturn: handle,
-    oidcReturn: forbiddenHandle,
-    client: ClientCodeSchema,
-    redirectUrl: z.url(),
-    state: z.string().optional(),
-  }),
+  z.object({ protocol: z.literal("oidc"), oidcReturn: ContinuationHandleSchema, ssoReturn: forbiddenHandle }),
+  z.object({ protocol: z.literal("custom_sso"), ssoReturn: ContinuationHandleSchema, oidcReturn: forbiddenHandle }),
 ]);
 
 function readContinuation(c: Context) {
   const query = c.req.queries();
-  if (
-    ["protocol", "oidcReturn", "ssoReturn", "client", "redirectUrl", "state"].some(
-      (key) => (query[key]?.length ?? 0) > 1,
-    )
-  ) {
+  if (["protocol", "oidcReturn", "ssoReturn"].some((key) => (query[key]?.length ?? 0) > 1)) {
     throw new BadRequestError("登录请求无效");
   }
   const result = WechatQrContinuationQuery.safeParse(c.req.query());
@@ -92,9 +80,6 @@ export function createWechatQrContinuationHttp(deps: {
         const browserBinding = requireBinding(c, "custom_sso_continuation");
         const continuation = await deps.operations.run((operation) =>
           deps.customSso.forOperation(operation).inspectLoginContinuation({
-            clientCode: query.client,
-            redirectUrl: query.redirectUrl,
-            state: query.state,
             continuation: query.ssoReturn,
             browserBinding,
             globalSessionToken,

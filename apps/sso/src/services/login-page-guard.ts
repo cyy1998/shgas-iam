@@ -1,62 +1,50 @@
-import type { LoginPageGuardResult } from "@iam/contracts";
+import { LoginPageGuardDecision, type LoginPageGuardResult } from "@iam/contracts";
 import { UNAUTHORIZED } from "@iam/contracts/http";
+import { type LoginContinuation, loginContinuationQuery } from "./login-continuation";
 
-export type LoginPageGuardOutcome = "continue" | "login" | "login_unverified" | "invalid_request" | "unavailable";
+export type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientCode" | "clientName">>;
 
-function isDecision(value: unknown): value is LoginPageGuardResult["decision"] {
-  return value === "continue" || value === "login";
-}
-
-async function getJson(url: string, signal?: AbortSignal): Promise<{ body: unknown; status: number }> {
-  const response = await fetch(url, { credentials: "include", signal });
-  return {
-    body: await response.json().catch(() => null),
-    status: response.status,
-  };
-}
+export type LoginPageGuardOutcome =
+  | { readonly status: "continue" }
+  | { readonly status: "login"; readonly verified: boolean; readonly application: LoginGuardApplication | null }
+  | { readonly status: "invalid_request" }
+  | { readonly status: "unavailable" };
 
 function getProperty(value: unknown, property: string): unknown {
   if (typeof value !== "object" || value === null) return undefined;
   return Reflect.get(value, property);
 }
 
-function parseDecision(value: unknown): LoginPageGuardOutcome {
+function parseGuardResult(value: unknown): LoginPageGuardOutcome {
   const decision = getProperty(value, "decision");
-  return isDecision(decision) ? decision : "unavailable";
+  const clientCode = getProperty(value, "clientCode");
+  const clientName = getProperty(value, "clientName");
+  if (typeof clientCode !== "string" || typeof clientName !== "string") return { status: "unavailable" };
+  if (decision === LoginPageGuardDecision.Continue) return { status: "continue" };
+  if (decision === LoginPageGuardDecision.Login) {
+    return { status: "login", verified: true, application: { clientCode, clientName } };
+  }
+  return { status: "unavailable" };
 }
 
-function classifyErrorStatus(status: number): LoginPageGuardOutcome {
-  if (status === UNAUTHORIZED) return "login_unverified";
-  if (status >= 400 && status < 500) return "invalid_request";
-  return "unavailable";
-}
-
-export async function checkCustomSsoLoginPageGuard(
-  input: {
-    client: string;
-    redirectUrl: string;
-    state?: string;
-    ssoReturn?: string;
-  },
+export async function checkLoginPageGuard(
+  continuation: LoginContinuation,
   signal?: AbortSignal,
 ): Promise<LoginPageGuardOutcome> {
-  const query = new URLSearchParams({
-    client: input.client,
-    redirectUrl: input.redirectUrl,
-  });
-  if (input.state !== undefined) query.set("state", input.state);
-  if (input.ssoReturn !== undefined) query.set("ssoReturn", input.ssoReturn);
-  const response = await getJson(`/sso/login-guard?${query}`, signal);
-  if (response.status < 200 || response.status >= 300) return classifyErrorStatus(response.status);
-  return parseDecision(getProperty(response.body, "data"));
-}
-
-export async function checkOidcLoginPageGuard(
-  oidcReturn: string,
-  signal?: AbortSignal,
-): Promise<LoginPageGuardOutcome> {
-  const query = new URLSearchParams({ oidcReturn });
-  const response = await getJson(`/oidc/login-guard?${query}`, signal);
-  if (response.status < 200 || response.status >= 300) return classifyErrorStatus(response.status);
-  return parseDecision(response.body);
+  const isOidc = continuation.protocol === "oidc";
+  const path = isOidc ? "/oidc/login-guard" : "/sso/login-guard";
+  try {
+    const response = await fetch(`${path}?${loginContinuationQuery(continuation)}`, {
+      credentials: "include",
+      signal,
+    });
+    if (response.status === UNAUTHORIZED) return { status: "login", verified: false, application: null };
+    if (!response.ok) {
+      return { status: response.status >= 400 && response.status < 500 ? "invalid_request" : "unavailable" };
+    }
+    const body: unknown = await response.json();
+    return parseGuardResult(isOidc ? body : getProperty(body, "data"));
+  } catch {
+    return { status: "unavailable" };
+  }
 }
