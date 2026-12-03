@@ -1,7 +1,62 @@
 import { expect, spyOn, test } from "bun:test";
-import { createJobWakeUpProducer } from "../index";
+import Redis from "ioredis";
+import { createJobProducerResources, createJobWakeUpProducer } from "../index";
 
 const options = { label: "Document", timeoutErrorName: "DocumentWakeUpTimeoutError" };
+
+const backendError = new Error("backend close failed");
+const queueError = new Error("queue close failed");
+test.each([
+  { scenario: "successful shutdown" },
+  { scenario: "failed backend shutdown", backendError },
+  { scenario: "failed queue shutdown", queueError },
+  { scenario: "failed backend and queue shutdown", backendError, queueError },
+])("closes the backend and queue only once after $scenario", async ({ backendError, queueError }) => {
+  const connect = spyOn(Redis.prototype, "connect").mockResolvedValue(undefined);
+  const resources = createJobProducerResources({
+    name: "test-producer",
+    redis: { host: "127.0.0.1", port: 6379, db: 0 },
+    onError: () => {},
+  });
+  const backend = resources.queue.getBackend();
+  const closeBackend = spyOn(backend, "close").mockImplementation(async () => {
+    if (backendError) throw backendError;
+  });
+  const closeQueue = spyOn(resources.queue, "close").mockImplementation(async () => {
+    if (queueError) throw queueError;
+  });
+  async function close() {
+    try {
+      await resources.close();
+    } catch (error) {
+      return error;
+    }
+  }
+  try {
+    const results = await Promise.all([close(), close()]);
+    const failures = [backendError, queueError].filter(Boolean);
+    for (const result of results) {
+      if (failures.length > 0) {
+        expect(result).toBeInstanceOf(AggregateError);
+        expect(result).toHaveProperty("errors", failures);
+      } else {
+        expect(result).toBeUndefined();
+      }
+    }
+    expect(closeBackend).toHaveBeenCalledTimes(1);
+    expect(closeBackend).toHaveBeenCalledWith(true);
+    expect(closeQueue).toHaveBeenCalledTimes(1);
+  } finally {
+    closeBackend.mockRestore();
+    closeQueue.mockRestore();
+    try {
+      await backend.close(true);
+      await resources.queue.close();
+    } finally {
+      connect.mockRestore();
+    }
+  }
+});
 
 test("repeated durable work receives distinct random queue identities", async () => {
   const producer = createJobWakeUpProducer<number, "rebuild">({ addBulk: async (jobs) => jobs }, options);

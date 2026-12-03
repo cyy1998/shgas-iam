@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { USER_DOCUMENT_QUEUE_NAME } from "@iam/documents/user/worker";
 import { ZodError } from "zod";
 import {
+  type CreateUserDocumentWorkerModuleInput,
   createUserDocumentJobProcessor,
   createUserDocumentWorkerModule,
   USER_DOCUMENT_WORKER_MODULE_KEY,
@@ -261,18 +262,23 @@ describe("createUserDocumentJobProcessor", () => {
 });
 
 describe("createUserDocumentWorkerModule", () => {
-  test("registers queue metadata and starts/closes the BullMQ worker lifecycle", async () => {
+  function fixture(options: { workerError?: Error; queueError?: Error } = {}) {
     const queue = {
       name: USER_DOCUMENT_QUEUE_NAME,
       add: mock(async (_name: string, _payload: unknown, options: { jobId: string }) => ({ id: options.jobId })),
-      close: mock(async () => {}),
+      close: mock(async () => {
+        if (options.queueError) throw options.queueError;
+      }),
     };
     const worker = {
-      close: mock(async () => {}),
-      on: mock(() => undefined),
+      close: mock(async () => {
+        if (options.workerError) throw options.workerError;
+      }),
+      on: mock((_event: string, _listener: (job: unknown) => void) => undefined),
     };
     const createQueue = mock(() => queue);
-    const createWorker = mock(() => worker);
+    type CreateWorker = NonNullable<NonNullable<CreateUserDocumentWorkerModuleInput["factories"]>["createWorker"]>;
+    const createWorker = mock((_input: Parameters<CreateWorker>[0]) => worker);
     const info = mock(() => {});
     const module = createUserDocumentWorkerModule({
       db: {} as never,
@@ -299,6 +305,11 @@ describe("createUserDocumentWorkerModule", () => {
         createWorker: createWorker as never,
       },
     });
+    return { module, queue, worker, createWorker, info };
+  }
+
+  test("registers queue metadata and starts/closes the BullMQ worker lifecycle", async () => {
+    const { module, queue, worker, createWorker, info } = fixture();
 
     expect(module.key).toBe(USER_DOCUMENT_WORKER_MODULE_KEY);
     expect(module.queueRegistrations).toEqual([
@@ -313,8 +324,7 @@ describe("createUserDocumentWorkerModule", () => {
     await module.startConsumers();
 
     expect(createWorker).toHaveBeenCalledTimes(1);
-    const workerCalls = createWorker.mock.calls as any[];
-    const workerInput = workerCalls[0]?.[0] as any;
+    const workerInput = createWorker.mock.calls[0]?.[0];
     expect(workerInput).toMatchObject({
       name: USER_DOCUMENT_QUEUE_NAME,
       concurrency: 4,
@@ -322,9 +332,7 @@ describe("createUserDocumentWorkerModule", () => {
     expect(worker.on).toHaveBeenCalledWith("completed", expect.any(Function));
     expect(worker.on).toHaveBeenCalledWith("failed", expect.any(Function));
 
-    const completedListener = (worker.on.mock.calls as unknown as Array<[string, (job: unknown) => void]>).find(
-      ([event]) => event === "completed",
-    )?.[1];
+    const completedListener = worker.on.mock.calls.find(([event]) => event === "completed")?.[1];
     completedListener?.({
       id: "rebuild-user-document|123|42",
       name: "rebuild-user-document",
@@ -352,8 +360,44 @@ describe("createUserDocumentWorkerModule", () => {
     );
 
     await module.close();
+    await module.close();
+    let failure: unknown;
+    try {
+      await module.startConsumers();
+    } catch (error) {
+      failure = error;
+    }
 
-    expect(worker.close).toHaveBeenCalled();
-    expect(queue.close).toHaveBeenCalled();
+    expect(failure).toBeInstanceOf(Error);
+    expect(createWorker).toHaveBeenCalledTimes(1);
+    expect(worker.close).toHaveBeenCalledTimes(1);
+    expect(queue.close).toHaveBeenCalledTimes(1);
+  });
+
+  const workerError = new Error("worker close failed");
+  const queueError = new Error("queue close failed");
+  test.each([
+    { resource: "worker", workerError },
+    { resource: "queue", queueError },
+    { resource: "worker and queue", workerError, queueError },
+  ])("closes both resources once when $resource shutdown fails", async ({ workerError, queueError }) => {
+    const { module, queue, worker } = fixture({ workerError, queueError });
+    await module.startConsumers();
+
+    async function close() {
+      try {
+        await module.close();
+      } catch (error) {
+        return error;
+      }
+    }
+    const results = await Promise.all([close(), close()]);
+
+    for (const result of results) {
+      expect(result).toBeInstanceOf(AggregateError);
+      expect(result).toHaveProperty("errors", [workerError, queueError].filter(Boolean));
+    }
+    expect(worker.close).toHaveBeenCalledTimes(1);
+    expect(queue.close).toHaveBeenCalledTimes(1);
   });
 });
