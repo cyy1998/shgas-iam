@@ -42,7 +42,7 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
     const sessionCookie = getCookie(c, GLOBAL_SESSION_COOKIE);
     const token = sessionCookie ?? c.req.header("Authorization") ?? null;
     if (!token) {
-      clearGlobalSessionCookies(c);
+      if (sessionCookie !== undefined) clearGlobalSessionCookies(c);
       throw new AuthzUnauthorizedError("未登录");
     }
 
@@ -67,7 +67,7 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
             .getUserDetailForPermittedAdmin(operation, principal.subjectIdentifier)
             .catch((error: unknown) => {
               if (error instanceof UserNotFoundError) {
-                clearGlobalSessionCookies(c);
+                if (sessionCookie !== undefined) clearGlobalSessionCookies(c);
                 throw new AuthzUnauthorizedError("未登录");
               }
               throw error;

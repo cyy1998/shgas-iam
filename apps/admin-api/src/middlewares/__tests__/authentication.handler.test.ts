@@ -77,34 +77,58 @@ function createProtectedApp(options: {
 }
 
 describe("admin authentication handler", () => {
-  test("rejects missing Kernel PrincipalSession tokens without legacy fallback", async () => {
-    const resolvePrincipalSession = mock(async () => ({
-      status: "resolved",
-      value: principalSession(),
-    }));
-    const getUserDetailBySubjectIdentifierForAdmin = mock(async () => adminUser());
-    const app = createProtectedApp({
-      resolvePrincipalSession,
-      getUserDetailBySubjectIdentifierForAdmin,
+  test.each<{ name: string; headers: Record<string, string>; resolvedToken?: string; clearsCookie: boolean }>([
+    { name: "no credentials", headers: {}, resolvedToken: undefined, clearsCookie: false },
+    {
+      name: "Authorization only with a missing user",
+      headers: { Authorization: "iam_ps_valid" },
+      resolvedToken: "iam_ps_valid",
+      clearsCookie: false,
+    },
+    { name: "empty cookie", headers: { Cookie: "global_session=" }, resolvedToken: undefined, clearsCookie: true },
+    {
+      name: "empty cookie with Authorization",
+      headers: { Cookie: "global_session=", Authorization: "iam_ps_valid" },
+      resolvedToken: undefined,
+      clearsCookie: true,
+    },
+    {
+      name: "invalid cookie alongside an unrelated cookie",
+      headers: { Cookie: "global_session=legacy-session-id; third_party_session=external-token" },
+      resolvedToken: "legacy-session-id",
+      clearsCookie: true,
+    },
+    {
+      name: "invalid cookie with Authorization",
+      headers: { Cookie: "global_session=legacy-session-id", Authorization: "iam_ps_valid" },
+      resolvedToken: "legacy-session-id",
+      clearsCookie: true,
+    },
+  ])("rejects $name and clears only a supplied global_session", async ({ headers, resolvedToken, clearsCookie }) => {
+    const resolvePrincipalSession = mock(async (token: string) =>
+      token === "iam_ps_valid" ? { status: "resolved", value: principalSession() } : { status: "missing_or_expired" },
+    );
+    const getUserDetailBySubjectIdentifierForAdmin = mock(async () => {
+      throw new UserNotFoundError();
     });
+    const app = createProtectedApp({ resolvePrincipalSession, getUserDetailBySubjectIdentifierForAdmin });
 
     const res = asTestResponse(
-      await app.request("http://localhost/rpc/admin.user.search", {
-        headers: {
-          Client: "iam",
-        },
-      }),
+      await app.request("http://localhost/rpc/admin.user.search", { headers: { Client: "iam", ...headers } }),
     );
 
     expect(res.status).toBe(401);
     expect(await res.text()).toBe("未登录");
-    expect(resolvePrincipalSession).toHaveBeenCalledTimes(0);
-    expect(getUserDetailBySubjectIdentifierForAdmin).toHaveBeenCalledTimes(0);
-    expect(res.headers.getSetCookie()).toHaveLength(1);
-    for (const cookie of res.headers.getSetCookie()) {
-      expect(cookie).toContain("Path=/");
-      expect(cookie).toContain("Max-Age=0");
-      expect(cookie).toContain("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+    expect(resolvePrincipalSession.mock.calls).toEqual(resolvedToken === undefined ? [] : [[resolvedToken]]);
+    expect(getUserDetailBySubjectIdentifierForAdmin).toHaveBeenCalledTimes(resolvedToken === "iam_ps_valid" ? 1 : 0);
+    const cookies = res.headers.getSetCookie();
+    if (clearsCookie) {
+      expect(cookies).toHaveLength(1);
+      expect(cookies[0]?.split("; ")).toEqual(
+        expect.arrayContaining(["global_session=", "Max-Age=0", "Path=/", "Expires=Thu, 01 Jan 1970 00:00:00 GMT"]),
+      );
+    } else {
+      expect(cookies).toEqual([]);
     }
   });
 
@@ -132,35 +156,6 @@ describe("admin authentication handler", () => {
     expect(await res.json()).toEqual({ ok: true });
     expect(resolvePrincipalSession).toHaveBeenCalledWith("iam_ps_valid");
     expect(getUserDetailBySubjectIdentifierForAdmin).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000001");
-  });
-
-  test("clears invalid Kernel PrincipalSession cookies instead of falling back to legacy session ids", async () => {
-    const resolvePrincipalSession = mock(async () => ({ status: "missing_or_expired" }));
-    const getUserDetailBySubjectIdentifierForAdmin = mock(async () => adminUser());
-    const app = createProtectedApp({
-      resolvePrincipalSession,
-      getUserDetailBySubjectIdentifierForAdmin,
-    });
-
-    const res = asTestResponse(
-      await app.request("http://localhost/rpc/admin.user.search", {
-        headers: {
-          Client: "iam",
-          Cookie: "global_session=legacy-session-id; third_party_session=external-token",
-        },
-      }),
-    );
-
-    expect(res.status).toBe(401);
-    expect(await res.text()).toBe("未登录");
-    expect(resolvePrincipalSession).toHaveBeenCalledWith("legacy-session-id");
-    expect(getUserDetailBySubjectIdentifierForAdmin).toHaveBeenCalledTimes(0);
-    expect(res.headers.getSetCookie()).toHaveLength(1);
-    for (const cookie of res.headers.getSetCookie()) {
-      expect(cookie).toContain("Path=/");
-      expect(cookie).toContain("Max-Age=0");
-      expect(cookie).toContain("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
-    }
   });
 
   for (const reason of ["user_disabled", "user_deleted", "session_generation_stale"] as const) {
