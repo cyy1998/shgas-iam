@@ -174,6 +174,23 @@ it("hides WeCom QR when capabilities enable it but there is no continuation hand
   expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
 });
 
+it("hides WeCom QR while keeping password login usable when login-guard falls back from 401", async () => {
+  server.use(
+    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
+    http.get("*/sso/login-guard", () => HttpResponse.json({ message: "unauthorized" }, { status: 401 })),
+  );
+  const params = new URLSearchParams({
+    client: "iam-admin",
+    redirectUrl: "https://business.example/callback",
+    ssoReturn: "b".repeat(43),
+  });
+
+  renderSsoApp(`/portal/login?${params}`);
+
+  expect(await screen.findByPlaceholderText("请输入您的工号")).toBeEnabled();
+  expect(screen.queryByRole("button", qrSwitch)).not.toBeInTheDocument();
+});
+
 it("rejects malformed WeCom codes and submits a six-digit string with leading zeros", async () => {
   const attempts: unknown[] = [];
   server.use(

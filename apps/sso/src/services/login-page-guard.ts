@@ -1,7 +1,7 @@
 import type { LoginPageGuardResult } from "@iam/contracts";
 import { UNAUTHORIZED } from "@iam/contracts/http";
 
-export type LoginPageGuardOutcome = "continue" | "login" | "invalid_request" | "unavailable";
+export type LoginPageGuardOutcome = "continue" | "login" | "login_unverified" | "invalid_request" | "unavailable";
 
 function isDecision(value: unknown): value is LoginPageGuardResult["decision"] {
   return value === "continue" || value === "login";
@@ -26,7 +26,7 @@ function parseDecision(value: unknown): LoginPageGuardOutcome {
 }
 
 function classifyErrorStatus(status: number): LoginPageGuardOutcome {
-  if (status === UNAUTHORIZED) return "login";
+  if (status === UNAUTHORIZED) return "login_unverified";
   if (status >= 400 && status < 500) return "invalid_request";
   return "unavailable";
 }

@@ -47,7 +47,7 @@ cp apps/sso/.env.example apps/sso/.env.local
 
 开发 Compose 默认将 PostgreSQL 和 Redis 发布到宿主机的 `5432` 和 `6390`。把 Auth API、SSO API、Integration API、Admin API 和 Worker 示例中的 Redis URL
 统一改成 `redis://localhost:6390/0`。如果调整了 Compose 端口或数据库配置，同步修改应用 URL 和迁移工具的 `DATABASE_URL`。
-Auth API 的 SM2 私钥与 SSO 前端的公钥需要配对。SSO API 的 OIDC 内外网 origin 须匹配访问入口，见[登录与会话手册](docs/releases/authentication-and-session.md)。
+Auth API 的 SM2 私钥与 SSO 前端的公钥需要配对。Auth API 与 SSO API 的 `SSO_ORIGIN` 须匹配各自承载的访问入口，见[登录与会话手册](docs/releases/authentication-and-session.md)。
 
 ### 3. 执行数据库迁移
 

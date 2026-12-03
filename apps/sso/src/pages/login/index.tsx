@@ -82,7 +82,11 @@ export default function LoginPage() {
   });
   const authCapabilities = useAuthCapabilities({ isUnsafeEntry });
   const hasWechatContinuation = Boolean(oidcReturn || ssoReturn);
-  const canWechatQr = loginGuard.status === "login" && hasWechatContinuation && authCapabilities.wechatQrEnabled;
+  const canWechatQr =
+    loginGuard.status === "login" &&
+    loginGuard.hasVerifiedLoginDecision &&
+    hasWechatContinuation &&
+    authCapabilities.wechatQrEnabled;
   const canSwitchLogin = canWechatQr && mode !== "BMN";
   const wechatQrActive = canSwitchLogin && showWechatQr;
 
