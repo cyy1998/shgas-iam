@@ -4,7 +4,10 @@ import type { createPublicSourceResolver } from "@auth-api/routes/open/public-so
 import type { ApiRequestContext } from "@auth-api/services/audit/audit.context";
 import { getApiAuditRequestContext } from "@auth-api/services/audit/audit.context";
 import type { AuthorizedWechatQrBinding, WechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
-import type { WechatQrUseCase } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr.use-case";
+import type {
+  WechatQrDesktopStartUseCase,
+  WechatQrMobileUseCase,
+} from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr.use-case";
 import type { WechatQrBindingUseCase } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr-binding.use-case";
 import type {
   PrepareWechatQrContinuation,
@@ -49,9 +52,9 @@ function coarseDevice(userAgent = "") {
 
 export function createWechatQrDesktopRouter(options: {
   inspect: InspectWechatQrContinuation;
-  qr: WechatQrUseCase;
+  qr: WechatQrDesktopStartUseCase;
   state: Pick<WechatQrState, "readDesktop">;
-  internalOrigin?: string;
+  ssoOrigin: string;
   complete?: WechatQrCompletionUseCase;
   binding?: WechatQrBindingUseCase;
   publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
@@ -60,16 +63,12 @@ export function createWechatQrDesktopRouter(options: {
   const router = createRouter<OpenBindings>();
   registerWechatQrDesktopPaths(router);
   const subjectAccess = createSubjectAccessHttpAdapter();
-  const secure = options.internalOrigin?.startsWith("https:") ?? false;
+  const secure = options.ssoOrigin.startsWith("https:");
   router.use("*", async (c, next) => {
     privateHeaders(c);
-    if (c.req.header("X-IAM-Entry-Network") !== "internal") return c.notFound();
     if (c.req.method === "POST") {
       const origin = c.req.header("Origin");
-      if (
-        c.req.header("Sec-Fetch-Site") === "cross-site" ||
-        (origin && options.internalOrigin && origin !== options.internalOrigin)
-      ) {
+      if (c.req.header("Sec-Fetch-Site") === "cross-site" || (origin && origin !== options.ssoOrigin)) {
         return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
       }
     }
@@ -245,12 +244,11 @@ button[value=confirm]{background:#244c79;color:white}
 </style></head><body><main><h1>${title}</h1>${content}</main></body></html>`;
 }
 
-export function createWechatQrMobileRouter(qr: WechatQrUseCase) {
+export function createWechatQrMobileRouter(qr: WechatQrMobileUseCase) {
   const router = createRouter();
   registerWechatQrMobilePaths(router);
   router.use("*", async (c, next) => {
     privateHeaders(c);
-    if (c.req.header("X-IAM-Entry-Network") !== "external") return c.notFound();
     c.header(
       "Content-Security-Policy",
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",

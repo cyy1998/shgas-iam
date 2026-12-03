@@ -46,12 +46,14 @@ import Redis from "ioredis";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
-import { authTestEnv, externalOrigin, internalOrigin, qrCallback } from "../support/auth-env.fixture";
+import { authTestEnv, ssoOrigin } from "../support/auth-env.fixture";
 import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
 
 const getDatabase = useDrizzlePostgresTestHarness();
 const logger = pino({ enabled: false });
 const redirectUri = "https://rp.example.test/callback";
+const qrMobileOrigin = "https://sso.example:8443";
+const qrCallback = `${qrMobileOrigin}/sso/wechat-qr/mobile/callback`;
 const password = "WeCom-fixture-2026!";
 const mobile = "17721462865";
 afterEach(resetAuthApiRedisTestDatabase);
@@ -112,16 +114,17 @@ async function setup(
   protocol: "custom_sso" | "oidc",
   bindAccount: boolean,
   fixture: {
-    origin?: string;
+    continuationOrigin?: string;
     suspendWake?: () => Promise<void>;
     continuationTtlSeconds?: number;
     environment?: NodeJS.ProcessEnv;
   } = {},
 ) {
-  const { origin = internalOrigin, suspendWake, continuationTtlSeconds = 90, environment } = fixture;
+  const { continuationOrigin = ssoOrigin, suspendWake, continuationTtlSeconds = 90, environment } = fixture;
   const pg = getDatabase();
   const keys = sm2.generateKeyPairHex();
   const env = authTestEnv(pg.databaseUrl, {
+    IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: qrMobileOrigin,
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
     IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: qrCallback,
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ fixture: keys.privateKey }),
@@ -215,7 +218,7 @@ async function setup(
     continuationTtlSeconds,
     admission: { evaluate: async () => "match" as const },
   };
-  const issuer = `${origin}/oidc`;
+  const issuer = `${continuationOrigin}/oidc`;
   const state = "client-state";
   if (protocol === "oidc") {
     const oidc = createOidcAuthorization({ ...protocolOptions, namespace: env.oidc.namespace });
@@ -296,14 +299,14 @@ async function setup(
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
 function desktop(f: Fixture, suffix: string, init: RequestInit = {}, peerIp?: string) {
-  const headers = new Headers({ Cookie: f.browserCookie, "X-IAM-Entry-Network": "internal" });
+  const headers = new Headers({ Cookie: f.browserCookie });
+  if (init.method === "POST") headers.set("Origin", ssoOrigin);
   for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-  return f.auth.app.request(`${internalOrigin}/auth/wechat-qr${suffix}?${f.query}`, { ...init, headers }, { peerIp });
+  return f.auth.app.request(`${ssoOrigin}/auth/wechat-qr${suffix}?${f.query}`, { ...init, headers }, { peerIp });
 }
 
 async function confirmOnPhone(f: Fixture, mobileUrl: string, code = "fixture-oauth-code") {
-  const headers = { "X-IAM-Entry-Network": "external" };
-  const mobile = await f.auth.app.request(mobileUrl, { headers });
+  const mobile = await f.auth.app.request(mobileUrl);
   expect(mobile.status).toBe(302);
   const provider = new URL(required(mobile.headers.get("Location")));
   const state = required(provider.searchParams.get("state"));
@@ -311,19 +314,19 @@ async function confirmOnPhone(f: Fixture, mobileUrl: string, code = "fixture-oau
   expect(callback.href).toBe(qrCallback);
   callback.search = new URLSearchParams({ state, code }).toString();
   const authorized = await f.auth.app.request(callback, {
-    headers: { ...headers, Cookie: cookie(mobile, `__Host-wecom_oauth_${state}`) },
+    headers: { Cookie: cookie(mobile, `__Host-wecom_oauth_${state}`) },
   });
   expect(authorized.status).toBe(303);
-  const confirm = new URL(required(authorized.headers.get("Location")), externalOrigin);
+  const confirm = new URL(required(authorized.headers.get("Location")), qrMobileOrigin);
   const flow = confirm.pathname.split("/").at(-1);
   if (!flow) throw new Error("Expected mobile confirmation flow");
   const proof = cookie(authorized, `__Host-wecom_confirm_${flow}`);
-  const page = await f.auth.app.request(confirm, { headers: { ...headers, Cookie: proof } });
+  const page = await f.auth.app.request(confirm, { headers: { Cookie: proof } });
   expect(page.status).toBe(200);
   expect(await page.text()).toContain("QR Application");
-  const confirmed = await f.auth.app.request(`${externalOrigin}/sso/wechat-qr/mobile/decision`, {
+  const confirmed = await f.auth.app.request(`${qrMobileOrigin}/sso/wechat-qr/mobile/decision`, {
     method: "POST",
-    headers: { ...headers, Cookie: proof, "Content-Type": "application/x-www-form-urlencoded", Origin: externalOrigin },
+    headers: { Cookie: proof, "Content-Type": "application/x-www-form-urlencoded", Origin: qrMobileOrigin },
     body: new URLSearchParams({ flow, action: "confirm" }),
   });
   expect(confirmed.status).toBe(200);
@@ -630,6 +633,47 @@ test.each([
   expect(f.messages).toHaveLength(1);
 });
 
+test("desktop-only WeCom issues a QR for the configured mobile origin and leaves local mobile routes unmounted", async () => {
+  const mobileOrigin = "https://mobile.example.test";
+  const f = await setup("custom_sso", false, {
+    environment: {
+      IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: mobileOrigin,
+      IAM_AUTH_API_WECHAT_QR_AGENT_ID: undefined,
+      IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: undefined,
+    },
+  });
+  const capabilities = await f.auth.app.request("/auth/capabilities");
+  expect(capabilities.status).toBe(200);
+  expect(await capabilities.json()).toMatchObject({ data: { wechatQrEnabled: true } });
+
+  const qr = await startQr(f);
+  expect(qr.mobileUrl).toBe(`${mobileOrigin}/sso/wechat-qr/mobile/${qr.requestId}`);
+  const mobile = await f.auth.app.request(`/sso/wechat-qr/mobile/${qr.requestId}`);
+  expect(mobile.status).toBe(404);
+});
+
+test("mobile-only WeCom serves the callback and leaves desktop routes unmounted", async () => {
+  const f = await setup("custom_sso", false, {
+    environment: { IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: undefined },
+  });
+  const capabilities = await f.auth.app.request("/auth/capabilities");
+  expect(capabilities.status).toBe(200);
+  expect(await capabilities.json()).toMatchObject({ data: { wechatQrEnabled: false } });
+
+  const start = await desktop(f, "", { method: "POST" });
+  expect(start.status).toBe(404);
+  const callback = await f.auth.app.request(qrCallback);
+  expect(callback.status).toBe(400);
+  expect(await callback.text()).toContain("扫码请求已失效");
+});
+
+test("WeCom desktop start rejects a POST from another origin on the same hostname", async () => {
+  const f = await setup("custom_sso", false);
+  const result = await desktop(f, "", { method: "POST", headers: { Origin: qrMobileOrigin } });
+  expect(result.status).toBe(400);
+  expect(await result.json()).toMatchObject({ code: ApiErrorCode.BadRequest, message: "登录请求无效" });
+});
+
 for (const protocol of ["custom_sso", "oidc"] as const) {
   for (const method of ["linked", "password", "sms"] as const) {
     test(`${protocol} resumes the original browser after WeCom confirmation (${method})`, async () => {
@@ -637,8 +681,6 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       const f = await setup(protocol, bindAccount);
       const missingBinding = await desktop(f, "", { method: "POST", headers: { Cookie: "" } });
       expect(missingBinding.status).toBe(400);
-      const external = await desktop(f, "", { method: "POST", headers: { "X-IAM-Entry-Network": "external" } });
-      expect(external.status).toBe(404);
       const qr = await startQr(f);
       const events = await desktop(f, `/${qr.requestId}/events`);
       expect(events.headers.get("Content-Type")).toStartWith("text/event-stream");
@@ -811,8 +853,8 @@ test("replacing a QR after commit preserves the binding, audit and User Document
   }
 });
 
-test("OIDC desktop start rejects a continuation from the external issuer with its original Cookie", async () => {
-  const f = await setup("oidc", false, { origin: externalOrigin });
+test("OIDC desktop start rejects a continuation from a different issuer with its original Cookie", async () => {
+  const f = await setup("oidc", false, { continuationOrigin: qrMobileOrigin });
   const result = await desktop(f, "", { method: "POST" });
   expect(result.status).toBe(400);
   expect(result.headers.getSetCookie()).toEqual([]);
@@ -824,6 +866,9 @@ test("development OpenAPI includes canonical authentication and both WeCom route
   expect(auth.status).toBe(200);
   const authDocument = await auth.json();
   expect(authDocument.openapi).toBe("3.1.0");
+  expect(
+    authDocument.paths["/auth/capabilities"].get.responses["200"].content["application/json"].schema.properties.data,
+  ).toEqual({ $ref: "#/components/schemas/AuthCapabilities" });
   expect(authDocument.paths["/auth/wechat-qr"].post.parameters).toContainEqual(
     expect.objectContaining({
       in: "query",

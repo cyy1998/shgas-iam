@@ -102,6 +102,7 @@ export function createAuthApiRoutes(options: {
   const callbacks = createRootSsoHandlers({ authentication, config });
   const publicSourceIp = createPublicSourceResolver(runtime.config.env.trustedProxyCidrs);
   const open = createOpenHandlers({
+    wechatQrEnabled: runtime.config.env.integrations.wechat.qr.desktop !== null,
     accountRecovery: useCases.accountRecovery,
     recoveryRateLimit: services.recoveryRateLimit,
     publicSourceIp,
@@ -190,10 +191,8 @@ export function createAuthApiRoutes(options: {
     .openapi(ssoRoutes.loginOA, callbacks.loginOA)
     .openapi(ssoRoutes.loginWX, callbacks.loginWX);
   const qr = createWechatQrRoutes({ ...options, principalSessions, publicSourceIp });
-  if (qr) {
-    auth.route("/wechat-qr", qr.desktop);
-    sso.route("/wechat-qr/mobile", qr.mobile);
-  }
+  if (qr?.desktop) auth.route("/wechat-qr", qr.desktop);
+  if (qr?.mobile) sso.route("/wechat-qr/mobile", qr.mobile);
   return {
     "./src/routes/health/health.index.ts": { default: health },
     "./src/routes/auth/auth.index.ts": { default: auth },

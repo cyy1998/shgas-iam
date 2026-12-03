@@ -3,7 +3,10 @@ import { createWechatQrDesktopRouter, createWechatQrMobileRouter } from "@auth-a
 import { createWechatQrContinuationHttp } from "@auth-api/routes/sso/wechat-qr-continuation.http";
 import type { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
 import { createWechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
-import { createWechatQrUseCase } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr.use-case";
+import {
+  createWechatQrDesktopStartUseCase,
+  createWechatQrMobileUseCase,
+} from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr.use-case";
 import { createWechatQrBindingUseCase } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr-binding.use-case";
 import { createWechatQrCompletionUseCase } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import { createCustomSsoWechatQrContinuation } from "@iam/custom-sso/wechat-qr";
@@ -27,19 +30,31 @@ export function createWechatQrRoutes(options: {
   const { runtime, services, repositories, auditLogWriter, unitOfWork, principalSessions } = options;
   const { env, sessionKernel } = runtime.config;
   const { qr, corpId } = env.integrations.wechat;
-  if (!qr) return;
+  if (!qr.desktop && !qr.mobile) return;
 
   const state = createWechatQrState(runtime.redis, sessionKernel.namespace);
+  const mobile = qr.mobile
+    ? createWechatQrMobileRouter(
+        createWechatQrMobileUseCase({
+          config: { ...qr.mobile, corpId },
+          state,
+          wechat: runtime.integrations.wechat,
+          directory: {
+            findRegisteredMember: repositories.user.findRegisteredWechatMember,
+            findRegisteredExternalIdentity: repositories.user.findRegisteredWechatExternalIdentity,
+          },
+        }),
+      )
+    : undefined;
+  if (!qr.desktop) return { mobile };
+
   const { subjectAccessOperations: operations, loginRestriction } = services;
-  const workflow = createWechatQrUseCase({
-    config: { ...qr, corpId },
+  const start = createWechatQrDesktopStartUseCase({
+    mobileOrigin: qr.desktop.mobileOrigin,
     state,
-    wechat: runtime.integrations.wechat,
     directory: {
       lookupApplicationName: async (clientCode) =>
         (await services.client.getClientByCode(clientCode))?.clientName ?? null,
-      findRegisteredMember: repositories.user.findRegisteredWechatMember,
-      findRegisteredExternalIdentity: repositories.user.findRegisteredWechatExternalIdentity,
     },
   });
   const binding = createWechatQrBindingUseCase({
@@ -79,19 +94,19 @@ export function createWechatQrRoutes(options: {
     customSso: createCustomSsoWechatQrContinuation({ ...continuation, namespace: sessionKernel.namespace }),
     oidc: createOidcWechatQrContinuation({ ...continuation, namespace: env.oidc.namespace }),
     operations,
-    internalIssuer: `${env.sso.internalOrigin}/oidc`,
+    oidcIssuer: `${env.sso.origin}/oidc`,
     retryAfterSeconds: env.sso.projectionRetryAfterSeconds,
   });
   return {
     desktop: createWechatQrDesktopRouter({
       ...httpContinuation,
-      qr: workflow,
+      qr: start,
       state,
       complete,
       binding,
       publicSourceIp: options.publicSourceIp,
-      internalOrigin: env.sso.internalOrigin,
+      ssoOrigin: env.sso.origin,
     }),
-    mobile: createWechatQrMobileRouter(workflow),
+    mobile,
   };
 }

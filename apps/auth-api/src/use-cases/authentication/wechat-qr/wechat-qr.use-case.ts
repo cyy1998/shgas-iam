@@ -1,18 +1,17 @@
 import { Buffer } from "node:buffer";
 import type { WechatQrState } from "@auth-api/services/authentication/wechat-qr.state";
-import type { WechatQrConfig, WechatQrDirectoryPort, WechatQrIdentityPort } from "./wechat-qr.port";
+import type { WechatQrDesktopDirectoryPort, WechatQrIdentityPort, WechatQrMobileDirectoryPort } from "./wechat-qr.port";
 
-export function createWechatQrUseCase(options: {
-  config: WechatQrConfig;
-  state: WechatQrState;
-  directory: WechatQrDirectoryPort;
-  wechat: WechatQrIdentityPort;
+export function createWechatQrDesktopStartUseCase({
+  mobileOrigin,
+  state,
+  directory,
+}: {
+  mobileOrigin: string;
+  state: Pick<WechatQrState, "start">;
+  directory: WechatQrDesktopDirectoryPort;
 }) {
-  const { config, state, directory, wechat } = options;
-  const publicOrigin = new URL(config.callbackUrl).origin;
-
   return {
-    publicOrigin,
     async startDesktop(input: {
       browser: Parameters<WechatQrState["start"]>[0];
       expiresAt: number;
@@ -22,8 +21,29 @@ export function createWechatQrUseCase(options: {
       const applicationName = (await directory.lookupApplicationName(input.clientCode)) ?? input.clientCode;
       const request = await state.start(input.browser, input.expiresAt, { applicationName, device: input.device });
       if (!request) return null;
-      return { ...request, mobileUrl: `${publicOrigin}/sso/wechat-qr/mobile/${request.requestId}` };
+      return { ...request, mobileUrl: `${mobileOrigin}/sso/wechat-qr/mobile/${request.requestId}` };
     },
+  };
+}
+
+export type WechatQrDesktopStartUseCase = ReturnType<typeof createWechatQrDesktopStartUseCase>;
+
+export function createWechatQrMobileUseCase({
+  config,
+  state,
+  directory,
+  wechat,
+}: {
+  config: { corpId: string; agentId: string; callbackUrl: string };
+  state: Pick<
+    WechatQrState,
+    "startAuthorization" | "consumeAuthorization" | "prepareConfirmation" | "readConfirmation" | "decide"
+  >;
+  directory: WechatQrMobileDirectoryPort;
+  wechat: WechatQrIdentityPort;
+}) {
+  return {
+    publicOrigin: new URL(config.callbackUrl).origin,
     async startMobile(requestId: string) {
       const authorization = await state.startAuthorization(requestId);
       if (!authorization) return null;
@@ -71,4 +91,4 @@ export function createWechatQrUseCase(options: {
   };
 }
 
-export type WechatQrUseCase = ReturnType<typeof createWechatQrUseCase>;
+export type WechatQrMobileUseCase = ReturnType<typeof createWechatQrMobileUseCase>;

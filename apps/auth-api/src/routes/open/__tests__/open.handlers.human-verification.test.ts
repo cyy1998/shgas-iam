@@ -26,6 +26,7 @@ const resetAccountPassword = mock(
 
 function createHandlers() {
   return createOpenHandlers({
+    wechatQrEnabled: false,
     accountRecovery: {
       requestPasswordResetCode: { execute: requestPasswordResetCode },
       resetPassword: { execute: resetAccountPassword },

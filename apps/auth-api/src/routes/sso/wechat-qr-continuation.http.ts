@@ -50,7 +50,7 @@ export function createWechatQrContinuationHttp(deps: {
   customSso: ReturnType<typeof createCustomSsoWechatQrContinuation>;
   oidc: ReturnType<typeof createOidcWechatQrContinuation>;
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  internalIssuer: string;
+  oidcIssuer: string;
   retryAfterSeconds: number;
 }) {
   function mapError(c: Context, error: unknown) {
@@ -79,7 +79,7 @@ export function createWechatQrContinuationHttp(deps: {
         if (query.protocol === "oidc") {
           const browserBinding = requireBinding(c, "oidc_interaction_binding");
           const continuation = await deps.operations.run((operation) =>
-            deps.oidc.forOperation(operation, deps.internalIssuer).inspectLoginContinuation(query.oidcReturn, {
+            deps.oidc.forOperation(operation, deps.oidcIssuer).inspectLoginContinuation(query.oidcReturn, {
               browserBinding,
               globalSessionToken,
             }),
@@ -115,7 +115,7 @@ export function createWechatQrContinuationHttp(deps: {
         const browserBinding = requireBinding(c, "oidc_interaction_binding");
         await deps.operations.run((operation) =>
           deps.oidc
-            .forOperation(operation, deps.internalIssuer)
+            .forOperation(operation, deps.oidcIssuer)
             .prepareWechatQrCompletion(query.oidcReturn, browserBinding, root),
         );
       } catch (error) {

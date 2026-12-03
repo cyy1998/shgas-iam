@@ -11,7 +11,7 @@ function unexpectedCall(): never {
   throw new Error("This request must not use unrelated dependencies");
 }
 
-function fixture(clientCode = "portal") {
+function fixture({ clientCode = "portal", wechatQrEnabled = false } = {}) {
   const source = {
     id: 1,
     clientCode,
@@ -37,6 +37,7 @@ function fixture(clientCode = "portal") {
     },
   };
   const handlers = createOpenHandlers({
+    wechatQrEnabled,
     clientService,
     accountRecovery: {
       requestPasswordResetCode: { execute: unexpectedCall },
@@ -113,11 +114,32 @@ test.each([
   ["..", ".."],
   ["%252E", "%2E"],
 ])("anonymous Client status resolves query value %s as Client Code %s", async (queryValue, clientCode) => {
-  const { app } = fixture(clientCode);
+  const { app } = fixture({ clientCode });
   const response = await app.request(`/auth/client/status?clientCode=${queryValue}`);
   const body = await response.json();
   expect(response.status).toBe(200);
   expect(body.data).toMatchObject({ clientCode, clientName: "Portal" });
+});
+
+test.each([false, true])(
+  "anonymous capability discovery reports wechatQrEnabled=%s without caching",
+  async (enabled) => {
+    const { app } = fixture({ wechatQrEnabled: enabled });
+    const response = await app.request("/auth/capabilities");
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(body).toEqual({ code: 200, message: "success", data: { wechatQrEnabled: enabled } });
+  },
+);
+
+test("capability discovery documents its response in OpenAPI", async () => {
+  const { app } = fixture();
+  const response = await app.request("/auth/doc");
+  const document = await response.json();
+  expect(response.status).toBe(200);
+  const responseSchema = document.paths["/auth/capabilities"].get.responses["200"].content["application/json"].schema;
+  expect(responseSchema.properties.data).toEqual({ $ref: "#/components/schemas/AuthCapabilities" });
 });
 
 test("the public OpenAPI response advertises only the explicit public Client fields", async () => {
