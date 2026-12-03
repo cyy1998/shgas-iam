@@ -7,6 +7,7 @@ import {
   SubjectAccessUnavailableError,
   SubjectAccessWriteUnavailableError,
 } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { SubjectAccessAtomicStore } from "../storage/store";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
@@ -50,14 +51,16 @@ describe("Subject Access Barrier", () => {
       clock: { nowDate: () => new Date("2026-07-31T08:00:00.000Z") },
       random: { uuid: () => "10000000-0000-4000-8000-000000000001" },
     });
-    await expect(enabled.assertAccessible(subjectIdentifier)).resolves.toBeUndefined();
+    expect(await enabled.assertAccessible(subjectIdentifier)).toBeUndefined();
 
     const disabled = createSubjectAccessBarrier({
       store: createStore(record("disabled")),
       clock: { nowDate: () => new Date("2026-07-31T08:00:00.000Z") },
       random: { uuid: () => "10000000-0000-4000-8000-000000000001" },
     });
-    await expect(disabled.assertAccessible(subjectIdentifier)).rejects.toBeInstanceOf(SubjectAccessDisabledError);
+    expect(await captureRejection(disabled.assertAccessible(subjectIdentifier))).toBeInstanceOf(
+      SubjectAccessDisabledError,
+    );
 
     for (const serialized of [
       record("blocking"),
@@ -75,7 +78,7 @@ describe("Subject Access Barrier", () => {
         clock: { nowDate: () => new Date("2026-07-31T08:00:00.000Z") },
         random: { uuid: () => "10000000-0000-4000-8000-000000000001" },
       });
-      await expect(unavailable.assertAccessible(subjectIdentifier)).rejects.toBeInstanceOf(
+      expect(await captureRejection(unavailable.assertAccessible(subjectIdentifier))).toBeInstanceOf(
         SubjectAccessUnavailableError,
       );
     }
@@ -89,7 +92,9 @@ describe("Subject Access Barrier", () => {
       clock: { nowDate: () => new Date("2026-07-31T08:00:00.000Z") },
       random: { uuid: () => "10000000-0000-4000-8000-000000000001" },
     });
-    await expect(unavailable.assertAccessible(subjectIdentifier)).rejects.toBeInstanceOf(SubjectAccessUnavailableError);
+    expect(await captureRejection(unavailable.assertAccessible(subjectIdentifier))).toBeInstanceOf(
+      SubjectAccessUnavailableError,
+    );
   });
 
   test("fails closed for a stable record without a committed transition ID", async () => {
@@ -106,8 +111,10 @@ describe("Subject Access Barrier", () => {
       random: { uuid: () => "10000000-0000-4000-8000-000000000001" },
     });
 
-    await expect(barrier.assertAccessible(subjectIdentifier)).rejects.toBeInstanceOf(SubjectAccessUnavailableError);
-    await expect(barrier.readCommittedTransitionId(subjectIdentifier)).rejects.toBeInstanceOf(
+    expect(await captureRejection(barrier.assertAccessible(subjectIdentifier))).toBeInstanceOf(
+      SubjectAccessUnavailableError,
+    );
+    expect(await captureRejection(barrier.readCommittedTransitionId(subjectIdentifier))).toBeInstanceOf(
       SubjectAccessUnavailableError,
     );
   });
@@ -151,7 +158,7 @@ describe("Subject Access Barrier", () => {
       clock: { nowDate: () => new Date("2026-07-31T08:00:00.000Z") },
       random: { uuid: () => transition.transitionId },
     });
-    await expect(rejectedBarrier.beginBlocking(subjectIdentifier)).rejects.toBeInstanceOf(
+    expect(await captureRejection(rejectedBarrier.beginBlocking(subjectIdentifier))).toBeInstanceOf(
       SubjectAccessTransitionRejectedError,
     );
   });

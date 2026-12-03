@@ -40,13 +40,13 @@ async function begin(
   subjectIdentifier: string,
   transitionId: string,
 ) {
-  await expect(
-    store.beginBlocking({
+  expect(
+    await store.beginBlocking({
       blockingRecord: blockingRecord(subjectIdentifier, transitionId),
       subjectIdentifier,
       transitionId,
     }),
-  ).resolves.toEqual({
+  ).toEqual({
     status: "transitioned",
     previousCommittedTransitionId: enabledRecord(subjectIdentifier).transitionId,
   });
@@ -58,13 +58,13 @@ async function prepare(
   transitionId: string,
   targetState: "enabled" | "disabled" = "enabled",
 ) {
-  await expect(
-    store.prepareRepair({
+  expect(
+    await store.prepareRepair({
       subjectIdentifier,
       targetState,
       transitionId,
     }),
-  ).resolves.toBe("prepared");
+  ).toBe("prepared");
 }
 
 describe("Subject Access repair backlog", () => {
@@ -72,7 +72,7 @@ describe("Subject Access repair backlog", () => {
     let redisNow = 100;
     const store = createInMemorySubjectAccessStore([enabledRecord(subjects[0]!)], { clock: { now: () => redisNow } });
 
-    await expect(store.inspectRepairBacklog()).resolves.toEqual({
+    expect(await store.inspectRepairBacklog()).toEqual({
       count: 0,
       oldestAgeMs: null,
     });
@@ -81,7 +81,7 @@ describe("Subject Access repair backlog", () => {
     await prepare(store, subjects[0]!, transitions[0]!);
     redisNow = 175;
 
-    await expect(store.inspectRepairBacklog()).resolves.toEqual({
+    expect(await store.inspectRepairBacklog()).toEqual({
       count: 1,
       oldestAgeMs: 75,
     });
@@ -100,13 +100,13 @@ describe("Subject Access repair backlog", () => {
     });
     if (lease === null) throw new Error("expected repair lease");
     await store.rescheduleRepairSubject({ lease, retryDelayMs: 5_000 });
-    await expect(store.inspectRepairBacklog()).resolves.toEqual({
+    expect(await store.inspectRepairBacklog()).toEqual({
       count: 1,
       oldestAgeMs: 50,
     });
 
     redisNow = 150;
-    await expect(store.inspectRepairBacklog()).resolves.toEqual({
+    expect(await store.inspectRepairBacklog()).toEqual({
       count: 1,
       oldestAgeMs: 0,
     });
@@ -127,12 +127,12 @@ describe("Subject Access repair backlog", () => {
       },
     });
 
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "worker-a",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       subjectIdentifier: subjects[0],
       transitionId: transitions[0],
     });
@@ -149,7 +149,7 @@ describe("Subject Access repair backlog", () => {
       },
     });
 
-    await expect(store.inspectRepairBacklog()).resolves.toEqual({
+    expect(await store.inspectRepairBacklog()).toEqual({
       count: 2,
       oldestAgeMs: 75,
     });
@@ -166,20 +166,20 @@ describe("Subject Access repair backlog", () => {
     const store = createInMemorySubjectAccessStore([enabledRecord(subjects[0]!)], { clock: { now: () => redisNow } });
     await begin(store, subjects[0]!, transitions[0]!);
 
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "worker-a",
       }),
-    ).resolves.toBeNull();
+    ).toBeNull();
 
     await prepare(store, subjects[0]!, transitions[0]!);
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "worker-a",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       subjectIdentifier: subjects[0],
       targetState: "enabled",
       transitionId: transitions[0],
@@ -199,19 +199,19 @@ describe("Subject Access repair backlog", () => {
     });
     expect(first).toMatchObject({ leaseUntil: 200, fence: 1 });
     redisNow = 199;
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "worker-b",
       }),
-    ).resolves.toBeNull();
+    ).toBeNull();
     redisNow = 200;
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "worker-b",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       leaseToken: "worker-b",
       leaseUntil: 300,
       fence: 2,
@@ -229,25 +229,25 @@ describe("Subject Access repair backlog", () => {
       subjectIdentifier: subjects[0],
     });
     if (activeLease === null) throw new Error("expected active lease");
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "publisher-too-early",
         subjectIdentifier: subjects[0],
       }),
-    ).resolves.toBeNull();
+    ).toBeNull();
 
     await store.rescheduleRepairSubject({
       lease: activeLease,
       retryDelayMs: 5_000,
     });
-    await expect(
-      store.claimRepairSubject({
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "publisher-current-facts",
         subjectIdentifier: subjects[0],
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       leaseToken: "publisher-current-facts",
       subjectIdentifier: subjects[0],
     });
@@ -291,14 +291,14 @@ describe("Subject Access repair backlog", () => {
     });
     if (currentLease === null) throw new Error("expected current lease");
 
-    await expect(
-      store.rescheduleRepairSubject({
+    expect(
+      await store.rescheduleRepairSubject({
         lease: oldLease,
         retryDelayMs: 50,
       }),
-    ).resolves.toBe("stale_lease");
-    await expect(
-      store.finalizeRepairSubject({
+    ).toBe("stale_lease");
+    expect(
+      await store.finalizeRepairSubject({
         lease: oldLease,
         targetRecord: JSON.stringify({
           version: 1,
@@ -308,13 +308,13 @@ describe("Subject Access repair backlog", () => {
           updatedAt: "2026-07-31T08:06:00.000Z",
         }),
       }),
-    ).resolves.toBe("stale_lease");
-    await expect(
-      store.rescheduleRepairSubject({
+    ).toBe("stale_lease");
+    expect(
+      await store.rescheduleRepairSubject({
         lease: currentLease,
         retryDelayMs: 50,
       }),
-    ).resolves.toBe("rescheduled");
+    ).toBe("rescheduled");
   });
 
   test("rejects stable targets whose committed transition ID does not match the owner", async () => {
@@ -323,8 +323,8 @@ describe("Subject Access repair backlog", () => {
     });
     await begin(store, subjects[0]!, transitions[0]!);
     await prepare(store, subjects[0]!, transitions[0]!);
-    await expect(
-      store.finalize({
+    expect(
+      await store.finalize({
         subjectIdentifier: subjects[0]!,
         targetRecord: JSON.stringify({
           version: 1,
@@ -336,7 +336,7 @@ describe("Subject Access repair backlog", () => {
         targetState: "enabled",
         transitionId: transitions[0]!,
       }),
-    ).resolves.toBe("invalid");
+    ).toBe("invalid");
 
     await begin(store, subjects[1]!, transitions[1]!);
     await prepare(store, subjects[1]!, transitions[1]!);
@@ -346,8 +346,8 @@ describe("Subject Access repair backlog", () => {
       subjectIdentifier: subjects[1],
     });
     if (lease === null) throw new Error("expected repair lease");
-    await expect(
-      store.finalizeRepairSubject({
+    expect(
+      await store.finalizeRepairSubject({
         lease,
         targetRecord: JSON.stringify({
           version: 1,
@@ -357,6 +357,6 @@ describe("Subject Access repair backlog", () => {
           updatedAt: "2026-07-31T08:06:00.000Z",
         }),
       }),
-    ).resolves.toBe("invalid");
+    ).toBe("invalid");
   });
 });

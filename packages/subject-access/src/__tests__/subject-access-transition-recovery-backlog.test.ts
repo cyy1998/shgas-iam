@@ -16,12 +16,12 @@ describe("Subject Access transition recovery backlog", () => {
       transitionRecoveryDelayMs: 50,
     });
 
-    await expect(
-      store.claimTransitionRecovery({
+    expect(
+      await store.claimTransitionRecovery({
         leaseDurationMs: 100,
         leaseToken: "worker-a",
       }),
-    ).resolves.toEqual({
+    ).toEqual({
       subjectIdentifier,
       transitionId,
       leaseToken: "worker-a",
@@ -60,12 +60,12 @@ describe("Subject Access transition recovery backlog", () => {
     });
 
     redisNow = 149;
-    await expect(
-      store.claimTransitionRecovery({
+    expect(
+      await store.claimTransitionRecovery({
         leaseDurationMs: 100,
         leaseToken: "worker-a",
       }),
-    ).resolves.toBeNull();
+    ).toBeNull();
 
     redisNow = 150;
     const crashedLease = await store.claimTransitionRecovery({
@@ -81,12 +81,12 @@ describe("Subject Access transition recovery backlog", () => {
     });
 
     redisNow = 250;
-    await expect(
-      store.claimTransitionRecovery({
+    expect(
+      await store.claimTransitionRecovery({
         leaseDurationMs: 100,
         leaseToken: "worker-b",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       fence: 2,
       leaseUntil: 350,
       leaseToken: "worker-b",
@@ -133,24 +133,24 @@ describe("Subject Access transition recovery backlog", () => {
     });
     if (currentLease === null) throw new Error("expected current recovery lease");
 
-    await expect(
-      store.reconcileTransitionRecovery({
+    expect(
+      await store.reconcileTransitionRecovery({
         lease: oldLease,
         resolution: { status: "committed", targetState: "disabled" },
       }),
-    ).resolves.toBe("stale_lease");
-    await expect(
-      store.reconcileTransitionRecovery({
+    ).toBe("stale_lease");
+    expect(
+      await store.reconcileTransitionRecovery({
         lease: currentLease,
         resolution: { status: "committed", targetState: "disabled" },
       }),
-    ).resolves.toBe("prepared");
-    await expect(
-      store.claimRepairSubject({
+    ).toBe("prepared");
+    expect(
+      await store.claimRepairSubject({
         leaseDurationMs: 100,
         leaseToken: "authority-worker",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       subjectIdentifier,
       targetState: "disabled",
       transitionId,
@@ -191,18 +191,18 @@ describe("Subject Access transition recovery backlog", () => {
     });
     if (lease === null) throw new Error("expected recovery lease");
 
-    await expect(
-      store.reconcileTransitionRecovery({
+    expect(
+      await store.reconcileTransitionRecovery({
         lease,
         resolution: { status: "rolled_back" },
       }),
-    ).resolves.toBe("rolled_back");
-    await expect(store.read(subjectIdentifier)).resolves.toContain(previousTransitionId);
-    await expect(
-      store.claimTransitionRecovery({
+    ).toBe("rolled_back");
+    expect(await store.read(subjectIdentifier)).toContain(previousTransitionId);
+    expect(
+      await store.claimTransitionRecovery({
         leaseDurationMs: 100,
         leaseToken: "worker-b",
       }),
-    ).resolves.toBeNull();
+    ).toBeNull();
   });
 });

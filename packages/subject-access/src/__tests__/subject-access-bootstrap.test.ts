@@ -30,8 +30,8 @@ describe("Subject Access bootstrap", () => {
     });
     const seededAt = new Date("2026-08-01T02:00:00.000Z");
 
-    await expect(
-      bootstrap.seedMany(
+    expect(
+      await bootstrap.seedMany(
         [
           {
             subjectIdentifier: subjects[0]!,
@@ -44,11 +44,11 @@ describe("Subject Access bootstrap", () => {
         ],
         seededAt,
       ),
-    ).resolves.toEqual({ seeded: 2, retainedExisting: 0 });
+    ).toEqual({ seeded: 2, retainedExisting: 0 });
     const first = await bootstrap.inspectMany(subjects);
 
-    await expect(
-      bootstrap.seedMany(
+    expect(
+      await bootstrap.seedMany(
         [
           {
             subjectIdentifier: subjects[0]!,
@@ -61,7 +61,7 @@ describe("Subject Access bootstrap", () => {
         ],
         new Date("2026-08-01T03:00:00.000Z"),
       ),
-    ).resolves.toEqual({
+    ).toEqual({
       seeded: 0,
       retainedExisting: 2,
     });

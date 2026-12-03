@@ -1,24 +1,11 @@
-import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { requireDedicatedPostgresTestUrl, TEST_POSTGRES_URL_ENV } from "@iam/test-support/postgres-test-harness";
 import postgres from "postgres";
 
 export interface PostgresTestHarness {
-  readonly schemaName: string;
   readonly commandDatabaseUrl: string;
   readonly sql: ReturnType<typeof postgres>;
   readonly close: () => Promise<void>;
-}
-
-export async function expectPostgresErrorCode(operation: PromiseLike<unknown>, expectedCode: string): Promise<void> {
-  try {
-    await operation;
-  } catch (error) {
-    expect(error).toMatchObject({ code: expectedCode });
-    return;
-  }
-
-  throw new Error(`Expected PostgreSQL operation to reject with SQLSTATE ${expectedCode}`);
 }
 
 export async function createPostgresTestHarness(): Promise<PostgresTestHarness> {
@@ -31,19 +18,19 @@ export async function createPostgresTestHarness(): Promise<PostgresTestHarness> 
   try {
     await adminSql.unsafe(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`);
     schemaCreated = true;
-    scopedSql = postgres(databaseUrl, {
+    const sql = postgres(databaseUrl, {
       connection: { search_path: schemaName },
       max: 1,
     });
 
+    scopedSql = sql;
     const commandDatabaseUrl = new URL(databaseUrl);
     commandDatabaseUrl.searchParams.set("options", `-c search_path=${schemaName}`);
     return {
-      schemaName,
       commandDatabaseUrl: commandDatabaseUrl.toString(),
-      sql: scopedSql,
+      sql,
       async close() {
-        await scopedSql!.end();
+        await sql.end();
         await adminSql.unsafe(`DROP SCHEMA ${quoteIdentifier(schemaName)} CASCADE`);
         await adminSql.end();
       },

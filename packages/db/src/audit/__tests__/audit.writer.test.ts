@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAuditLogWriter } from "@iam/db/audit";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const insertedValues: unknown[] = [];
 const createAuditLog = mock(async (value: unknown) => {
@@ -48,7 +49,7 @@ describe("audit writer", () => {
   });
 
   test("rejects invalid client actors before writing", async () => {
-    await expect(
+    const failure = await captureRejection(
       auditWriter.recordAuditLog({
         action: "internal.delegation.create",
         outcome: "success",
@@ -56,7 +57,10 @@ describe("audit writer", () => {
         targetType: "delegation",
         targetId: 1,
       }),
-    ).rejects.toThrow("client actor requires actorClientCode");
+    );
+    expect(failure).toMatchObject({
+      issues: [{ path: ["actorClientCode"], message: "client actor requires actorClientCode" }],
+    });
 
     expect(createAuditLog).not.toHaveBeenCalled();
   });
