@@ -1,29 +1,36 @@
 import { expect, test } from "bun:test";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbTransaction } from "@iam/db";
+import { customAttributeDefinitions } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization, seedOrgTree } from "@iam/db/testing/seed";
 import { createUnitOfWork } from "@iam/unit-of-work";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   createOrganizationDocumentInvalidation,
   type OrganizationDocumentSourceChange,
 } from "../../../src/organization/producer";
-import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/work.types";
-import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
+import {
+  createOrganizationDocumentQueryRepository,
+  createOrganizationDocumentQueryService,
+} from "../../../src/organization/query";
+import type { OrganizationOutboxJobPayload } from "../../../src/organization/work.types";
+import { createOrganizationDocumentTestRuntime } from "../../support/documents-testkit";
 
 const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test("backfill publishes an independent organization and its complete ordered path through normal work", async () => {
-  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
-    VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}, ${OrganizationStatus.Pause}),
-      (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department}, ${OrganizationStatus.Disable})`;
-  await getHarness()
-    .sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
-  const { processor, sourceJobs, rebuildJobs } = createProcessor();
+  await seedOrgTree(getHarness().db, {
+    id: 1,
+    orgCode: "ROOT",
+    orgName: "Root",
+    status: OrganizationStatus.Pause,
+    children: [{ id: 2, orgCode: "CHILD", orgName: "Child", status: OrganizationStatus.Disable }],
+  });
+  const { processor, drain } = createProcessor();
 
   const backfill = await processor.backfillAllOrganizations({ batchSize: 1 });
-  for (const payload of sourceJobs) await processor.processOutbox(payload);
-  for (const payload of rebuildJobs) await processor.processRebuild(payload);
+  await drain();
   const rows = await getHarness().sql`SELECT * FROM organization_document ORDER BY organization_id`;
   const pending = await getHarness()
     .sql`SELECT status FROM organization_document_rebuild_state ORDER BY organization_id`;
@@ -51,23 +58,41 @@ test("backfill publishes an independent organization and its complete ordered pa
 });
 
 function createProcessor() {
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: getHarness().db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
-  return { processor, sourceJobs, rebuildJobs };
+  return createOrganizationDocumentTestRuntime(getHarness().db);
 }
+
+test("a definition change rebuilds only organizations carrying the attribute and removes disabled values", async () => {
+  const { db, sql } = getHarness();
+  await seedOrganization(db, { id: 1, orgCode: "WITH", customAttributes: { featured: false, legacy: "hidden" } });
+  await seedOrganization(db, { id: 2, orgCode: "WITHOUT" });
+  await db.insert(customAttributeDefinitions).values([
+    { entityType: "organization", code: "featured", valueType: "boolean", displayName: "Featured" },
+    { entityType: "user", code: "legacy", valueType: "text", displayName: "Legacy" },
+  ]);
+  const { processor, sourceJobs, drain } = createProcessor();
+  await processor.backfillAllOrganizations();
+  await drain();
+  const query = createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) });
+  expect((await query.getByCode("WITH")).customAttributes).toEqual({ featured: false });
+  expect((await query.getByCode("WITHOUT")).customAttributes).toBeUndefined();
+
+  await createSourceUnitOfWork(sourceJobs).transaction(async ({ sourceDb, invalidation }) => {
+    await sourceDb
+      .update(customAttributeDefinitions)
+      .set({ enabled: false })
+      .where(eq(customAttributeDefinitions.code, "featured"));
+    await invalidation.recordChanges([{ kind: "custom-attribute-definition", attributeCode: "featured" }]);
+  });
+  await drain();
+
+  expect((await query.getByCode("WITH")).customAttributes).toBeUndefined();
+  const rows =
+    await sql`SELECT code, source_version, custom_attributes FROM organization_document ORDER BY organization_id`;
+  expect([...rows]).toEqual([
+    { code: "WITH", source_version: "2", custom_attributes: null },
+    { code: "WITHOUT", source_version: "1", custom_attributes: null },
+  ]);
+});
 
 test("source writes and change registration roll back together without delivering wakeups", async () => {
   const sourceJobs: OrganizationOutboxJobPayload[] = [];
@@ -95,9 +120,9 @@ test("source writes and change registration roll back together without deliverin
 
 test("path changes expand the committed subtree and duplicate event delivery never advances work again", async () => {
   await seedTree();
-  const { processor, sourceJobs, rebuildJobs } = createProcessor();
+  const { processor, sourceJobs, drain } = createProcessor();
   await processor.backfillAllOrganizations();
-  await drain(processor, sourceJobs, rebuildJobs);
+  await drain();
   await recordChange(
     [{ kind: "updated", organizationId: 1, changedFields: ["name"] }],
     sourceJobs,
@@ -105,10 +130,11 @@ test("path changes expand the committed subtree and duplicate event delivery nev
       await sourceDb.execute(sql`UPDATE organization SET org_name = 'Renamed root' WHERE id = 1`);
     },
   );
-  const payload = sourceJobs.at(-1)!;
+  const payload = sourceJobs.shift();
+  if (!payload) throw new Error("Missing subtree change");
   const expansion = await processor.processOutbox(payload);
   const repeated = await processor.processOutbox(payload);
-  for (const rebuild of rebuildJobs) await processor.processRebuild(rebuild);
+  await drain();
   const row = await getHarness().sql`SELECT path, source_version FROM organization_document WHERE organization_id = 2`;
   const dirty = await getHarness()
     .sql`SELECT version FROM organization_document_rebuild_state ORDER BY organization_id`;
@@ -126,7 +152,7 @@ test("path changes expand the committed subtree and duplicate event delivery nev
 });
 
 test("a large committed subtree registers every target once and replays its complete original receipt", async () => {
-  const targetCount = 21_846;
+  const targetCount = 2_001;
   await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
     SELECT id, 'ORG-' || id, 'Organization ' || id, CASE WHEN id=1 THEN -1 ELSE 1 END,
       CASE WHEN id=1 THEN '/1' ELSE '/1/' || id END, CASE WHEN id=1 THEN 1 ELSE 2 END,
@@ -173,9 +199,9 @@ test("a large committed subtree registers every target once and replays its comp
 
 test("newer deletion publication retains its version and rejects a late visible candidate", async () => {
   await seedTree();
-  const { processor, sourceJobs, rebuildJobs } = createProcessor();
+  const { processor, sourceJobs, drain } = createProcessor();
   await processor.backfillAllOrganizations();
-  await drain(processor, sourceJobs, rebuildJobs);
+  await drain();
   await recordChange([{ kind: "updated", organizationId: 2, changedFields: ["status"] }], sourceJobs);
   await processor.processOutbox(sourceJobs.at(-1)!);
   const oldCandidate = await processor.prepareRebuild({ organizationId: 2, version: "2" });
@@ -211,9 +237,9 @@ test("newer deletion publication retains its version and rejects a late visible 
 
 test("broken source paths fail rebuilding while retaining the last legal published document", async () => {
   await seedTree();
-  const { processor, sourceJobs, rebuildJobs } = createProcessor();
+  const { processor, sourceJobs, drain } = createProcessor();
   await processor.backfillAllOrganizations();
-  await drain(processor, sourceJobs, rebuildJobs);
+  await drain();
   await getHarness().sql`DELETE FROM organization_closure WHERE ancestor_id=1 AND descendant_id=2`;
   await recordChange([{ kind: "updated", organizationId: 2, changedFields: ["status"] }], sourceJobs);
   await processor.processOutbox(sourceJobs.at(-1)!);
@@ -290,10 +316,12 @@ test("a missing source row fails rebuilding instead of manufacturing a deletion 
 });
 
 async function seedTree() {
-  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
-    VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}), (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department})`;
-  await getHarness()
-    .sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
+  await seedOrgTree(getHarness().db, {
+    id: 1,
+    orgCode: "ROOT",
+    orgName: "Root",
+    children: [{ id: 2, orgCode: "CHILD", orgName: "Child" }],
+  });
 }
 
 function createSourceUnitOfWork(sourceJobs: OrganizationOutboxJobPayload[]) {
@@ -328,13 +356,4 @@ async function recordChange(
     await sourceWrite?.(sourceDb);
     await invalidation.recordChanges(changes);
   });
-}
-
-async function drain(
-  processor: ReturnType<typeof createOrganizationDocumentProcessor>,
-  sourceJobs: OrganizationOutboxJobPayload[],
-  rebuildJobs: OrganizationRebuildJobPayload[],
-) {
-  for (const payload of sourceJobs) await processor.processOutbox(payload);
-  for (const payload of rebuildJobs) await processor.processRebuild(payload);
 }

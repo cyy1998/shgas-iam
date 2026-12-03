@@ -448,7 +448,8 @@ describe("User Document User scalar tracer", () => {
         sourceVersion: "1",
       })),
     );
-    for (const candidate of candidates.reverse()) await candidatePersistence.upsert(candidate);
+    const persisted = await candidatePersistence.upsertMany(candidates);
+    expect(persisted).toHaveLength(501);
 
     const { items: exactLimit } = await query.searchDocuments(
       {

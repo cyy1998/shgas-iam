@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { UserStatus } from "@iam/contracts";
-import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
+import {
+  UserDocumentRebuildReason,
+  UserDocumentWorkStatus,
+  userDocumentOutboxEntries,
+  userDocuments,
+} from "@iam/db/schema";
+import { seedUser } from "@iam/db/testing/seed";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { publication } from "../../../src/user/__tests__/document-fixture";
-import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/worker";
+import { seedPublishedUser } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const SUBJECT_IDENTIFIER = "e84250ac-69ec-4a6e-aa10-84cb1dc43ebb";
@@ -26,7 +33,7 @@ describe("Subject Access PostgreSQL authority", () => {
   });
 
   test("reports enabled/current only after publishing the matching processed Facts version", async () => {
-    await seedUser(harness, {
+    await seedAuthorityUser(harness, {
       status: UserStatus.Enable,
       isDelete: false,
     });
@@ -45,7 +52,7 @@ describe("Subject Access PostgreSQL authority", () => {
   });
 
   test("keeps an enabled account not-current while its Dirty version is pending", async () => {
-    await seedUser(harness, {
+    await seedAuthorityUser(harness, {
       status: UserStatus.Enable,
       isDelete: false,
     });
@@ -63,11 +70,36 @@ describe("Subject Access PostgreSQL authority", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
+  test("only unexpanded direct source changes block an otherwise current account", async () => {
+    const { db } = harness;
+    const { id, subjectIdentifier } = await seedPublishedUser(db, {}, REBUILT_AT);
+    const publish = mock(async () => ({ status: "published" as const }));
+    const authority = createSubjectAccessAuthorityRepository({ db, subjectFactsPublisher: { publish } });
+    await db.insert(userDocumentOutboxEntries).values({
+      id: randomUUID(),
+      source: { change: { kind: "user", userId: id + 1 } },
+    });
+    expect(await authority.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "current" });
+    publish.mockClear();
+
+    await db.insert(userDocumentOutboxEntries).values({
+      id: randomUUID(),
+      source: { change: { kind: "employment", userId: id } },
+      status: "failed",
+    });
+    expect(await authority.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "not_current" });
+    expect(publish).not.toHaveBeenCalled();
+
+    await db.update(userDocumentOutboxEntries).set({ status: "processed", processedAt: REBUILT_AT });
+    expect(await authority.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "current" });
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
   test.each([
     ["disabled", UserStatus.Disable, false],
     ["deleted", UserStatus.Enable, true],
   ])("uses the user table as authority for a %s account", async (_, status, isDelete) => {
-    await seedUser(harness, { status, isDelete });
+    await seedAuthorityUser(harness, { status, isDelete });
     const publish = mock(async () => ({ status: "published" as const }));
     const authority = createSubjectAccessAuthorityRepository({
       db: harness.db,
@@ -82,28 +114,17 @@ describe("Subject Access PostgreSQL authority", () => {
   });
 });
 
-async function seedUser(
+async function seedAuthorityUser(
   harness: Awaited<ReturnType<typeof createPostgresTestHarness>>,
   input: { status: UserStatus; isDelete: boolean },
 ) {
-  await harness.sql`
-    INSERT INTO "user" (
-      id,
-      subject_identifier,
-      username,
-      name,
-      status,
-      is_delete
-    )
-    VALUES (
-      1,
-      ${SUBJECT_IDENTIFIER},
-      'alice',
-      'Alice',
-      ${input.status},
-      ${input.isDelete}
-    )
-  `;
+  await seedUser(harness.db, {
+    id: 1,
+    subjectIdentifier: SUBJECT_IDENTIFIER,
+    username: "alice",
+    name: "Alice",
+    ...input,
+  });
 }
 
 async function seedProfileAndDirty(

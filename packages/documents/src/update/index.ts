@@ -12,6 +12,8 @@ export type {
 } from "./batch-rebuild";
 export { createDocumentOutboxWakeUp } from "./outbox-wake-up";
 
+export const DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS = 5_000;
+
 // The largest statement binds three parameters per target. Keep every statement
 // well below the driver limit without splitting the transaction or its receipt.
 const SQL_TARGET_BATCH_SIZE = 1_000;
@@ -124,8 +126,12 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   afterPublish?: (prepared: PreparedDocumentPublication<Document>) => Promise<void>;
   jobProducer: DocumentUpdateJobs;
   clock?: DocumentUpdateClock;
+  lockTimeoutMs?: number;
 }) {
   const clock = input.clock ?? { nowDate: () => new Date() };
+  const lockTimeoutMs = input.lockTimeoutMs ?? DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS;
+  if (!Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 1 || lockTimeoutMs > 2_147_483_647)
+    throw new RangeError("Document publication lock timeout must be a positive PostgreSQL timeout in milliseconds");
   const { outbox, rebuildState, targetId, requestedAt, publication } = input.tables;
   const targetName = sql.identifier(targetId.name);
   const requestedAtName = sql.identifier(requestedAt.name);
@@ -444,8 +450,8 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
                 ${Math.min(remaining, 15_000)}
               )::bigint::text || 'ms',true),
               set_config('lock_timeout', least(
-                coalesce(nullif(extract(epoch FROM current_setting('lock_timeout')::interval)*1000,0),5000),
-                ${Math.min(remaining, 5_000)}
+                coalesce(nullif(extract(epoch FROM current_setting('lock_timeout')::interval)*1000,0),${lockTimeoutMs}),
+                ${Math.min(remaining, lockTimeoutMs)}
               )::bigint::text || 'ms',true)`);
             phase = "lock";
             const locked = await tx.execute<{
