@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
+import { discoverIntegrationWorkspaces, integrationManifestViolation } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
   expandWorkspaceClosure,
@@ -50,6 +51,7 @@ const excludedDirs = new Set([
   "tests",
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
+const bunAsyncAssertionLockedUnitWorkspaces = new Set<string>();
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
 const publicApiForbiddenPackages = new Map<string, readonly string[]>([
   ["@iam/auth-api", ["@iam/delegation"]],
@@ -170,6 +172,11 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   }
   checkProductionDependencies(graph, workspaces, publicApiApps, report);
   checkDockerBuildClosure(repoRoot, graph, report);
+  checkBunAsyncAssertions(repoRoot, workspaces, report);
+  for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
+    const violation = integrationManifestViolation(workspace);
+    if (violation) report("integration-manifest-consistency", workspace.manifestPath, 1, violation);
+  }
 
   return violations.sort(compareViolations);
 }
@@ -241,6 +248,63 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
 }
 
 type Report = (ruleId: string, file: string, line: number, message: string) => void;
+
+function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly WorkspaceNode[], report: Report) {
+  const patterns = ["e2e/system/src/**/*.ts"];
+  for (const { name, directory, iamWorkspace } of workspaces) {
+    if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
+    patterns.push(`${directory}/test-integration/**/*.ts`);
+    if (name && bunAsyncAssertionLockedUnitWorkspaces.has(name)) {
+      patterns.push(`${directory}/src/**/__tests__/**/*.test.ts`);
+    }
+  }
+  for (const file of globSync(patterns, { cwd: repoRoot, exclude: ["**/node_modules"] })) {
+    const sourceFile = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest);
+    const visit = (node: ts.Node) => {
+      const matcher = bannedBunAsyncMatcher(node);
+      if (matcher) {
+        report(
+          "bun-async-assertion",
+          file,
+          lineOf(sourceFile, node),
+          `Bun tests must await the result or catch the rejection before asserting instead of using ${matcher}.`,
+        );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+}
+
+function bannedBunAsyncMatcher(node: ts.Node) {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const name = ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isStringLiteralLike(node.argumentExpression)
+      ? node.argumentExpression.text
+      : undefined;
+  if (name !== "resolves" && name !== "rejects" && name !== "toThrow") return;
+
+  let assertion = node.expression;
+  if (ts.isPropertyAccessExpression(assertion) && assertion.name.text === "not") assertion = assertion.expression;
+  if (
+    !ts.isCallExpression(assertion) ||
+    !ts.isIdentifier(assertion.expression) ||
+    assertion.expression.text !== "expect"
+  )
+    return;
+  if (name !== "toThrow") return `.${name}`;
+
+  let [callback] = assertion.arguments;
+  while (callback && ts.isParenthesizedExpression(callback)) callback = callback.expression;
+  if (
+    callback &&
+    (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+    ts.getModifiers(callback)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+  ) {
+    return "async toThrow";
+  }
+}
 
 function checkUnusedWorkspaceDependencies(sources: readonly IndexedFile[], workspace: WorkspaceNode, report: Report) {
   const usedPackages = new Set<string>();

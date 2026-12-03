@@ -1,12 +1,12 @@
-import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import { globSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { collectWorkspaceGraph, type WorkspaceGraph } from "../workspace-graph.ts";
 
 export const testPostgresUrlEnv = "IAM_TEST_POSTGRES_URL";
 export const testRedisUrlEnv = "IAM_TEST_REDIS_URL";
 
 type IntegrationResources = { postgres?: true; redis?: true; apisix?: true };
-type IntegrationManifest = { name: string; iamTest?: { integration?: unknown } };
 type IntegrationSelection = { workspaces: string[]; files: string[] };
 type IntegrationOptions = IntegrationSelection & {
   concurrency?: number;
@@ -30,16 +30,15 @@ export function parsePositiveInt(value: string, option: string) {
   return parsed;
 }
 
-function integrationResources(manifest: IntegrationManifest): IntegrationResources | undefined {
-  const declaration = manifest.iamTest?.integration;
+function integrationResources(name: string, declaration: unknown): IntegrationResources | undefined {
   if (declaration === undefined) return undefined;
   if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) {
-    throw new Error(`Invalid Integration declaration for ${manifest.name}`);
+    throw new Error(`Invalid Integration declaration for ${name}`);
   }
   const resources: IntegrationResources = {};
   for (const [service, enabled] of Object.entries(declaration)) {
     if (!resourceKeys.has(service) || enabled !== true) {
-      throw new Error(`Invalid ${service} resource declaration for ${manifest.name}`);
+      throw new Error(`Invalid ${service} resource declaration for ${name}`);
     }
     resources[service as keyof IntegrationResources] = true;
   }
@@ -75,19 +74,36 @@ export function parseIntegrationArguments(args: string[]): IntegrationOptions {
   };
 }
 
+export function discoverIntegrationWorkspaces(root: string, graph: WorkspaceGraph) {
+  return [...graph.byManifestPath.values()].map(({ name, directory, manifestPath, manifestText }) => {
+    const manifest: { iamTest?: { integration?: unknown } } = JSON.parse(manifestText);
+    return {
+      name: name ?? directory,
+      directory,
+      manifestPath,
+      declaration: manifest.iamTest?.integration,
+      candidates: globSync("test-integration/**/*.integration.test.ts", { cwd: join(root, directory) }).sort(),
+    };
+  });
+}
+
+export function integrationManifestViolation({
+  name,
+  declaration,
+  candidates,
+}: ReturnType<typeof discoverIntegrationWorkspaces>[number]) {
+  if (candidates.length > 0 && declaration === undefined)
+    return `Integration tests have no iamTest.integration declaration in ${name}: ${candidates[0]}`;
+  if (candidates.length === 0 && declaration !== undefined)
+    return `No Integration tests for iamTest.integration in ${name}`;
+}
+
 export function selectIntegrationTasks(root: string, options: IntegrationSelection): IntegrationTask[] {
-  const manifestPaths: string[] = [];
-  for (const directory of ["apps", "packages"]) {
-    if (!existsSync(join(root, directory))) continue;
-    for (const entry of readdirSync(join(root, directory), { withFileTypes: true }))
-      if (entry.isDirectory()) manifestPaths.push(`${directory}/${entry.name}/package.json`);
+  const graph = collectWorkspaceGraph(root);
+  if (graph.invalidManifests.size > 0) {
+    throw new Error(`Invalid workspace manifests: ${[...graph.invalidManifests].join(", ")}`);
   }
-  const owners = manifestPaths
-    .filter((path) => existsSync(join(root, path)))
-    .map((path) => {
-      const manifest: IntegrationManifest = JSON.parse(readFileSync(join(root, path), "utf8"));
-      return { name: manifest.name, directory: path.slice(0, -"/package.json".length), manifest };
-    });
+  const owners = discoverIntegrationWorkspaces(root, graph);
   const matchesWorkspace = (owner: { name: string; directory: string }, workspace: string) =>
     owner.name === workspace || owner.directory === workspace;
   for (const workspace of options.workspaces)
@@ -102,7 +118,7 @@ export function selectIntegrationTasks(root: string, options: IntegrationSelecti
       continue;
     }
     const ownerRoot = join(root, owner.directory);
-    const candidates = globSync("test-integration/**/*.integration.test.ts", { cwd: ownerRoot }).sort();
+    const { candidates } = owner;
     const files = new Set<string>();
     for (const file of options.files) {
       const paths = isAbsolute(file) ? [file] : [resolve(root, file), resolve(ownerRoot, file)];
@@ -116,13 +132,10 @@ export function selectIntegrationTasks(root: string, options: IntegrationSelecti
     }
     if (options.files.length > 0 && files.size === 0) continue;
 
-    const resources = integrationResources(owner.manifest);
-    if (candidates.length === 0) {
-      if (resources) throw new Error(`No Integration tests for declared resources in ${owner.name}`);
-      continue;
-    }
-    if (!resources)
-      throw new Error(`Integration tests have no resource declaration in ${owner.name}: ${candidates[0]}`);
+    const resources = integrationResources(owner.name, owner.declaration);
+    const violation = integrationManifestViolation(owner);
+    if (violation) throw new Error(violation);
+    if (!resources) continue;
 
     tasks.push({
       name: owner.name,

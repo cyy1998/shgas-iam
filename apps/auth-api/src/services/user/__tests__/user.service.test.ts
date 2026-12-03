@@ -136,30 +136,29 @@ describe("createUserService", () => {
     });
     const service = createUserService(deps);
 
-    await expect(service.checkPassword("zhangsan", "Existing123!")).resolves.toBe(true);
-    await expect(service.checkPassword("zhangsan", "Wrong123!")).resolves.toBe(false);
-    await expect(service.setPassword("zhangsan", "Existing123!", "NewSecret123!")).resolves.toBe(true);
-    await expect(service.checkPassword("zhangsan", "NewSecret123!")).resolves.toBe(true);
-    await expect(service.checkPassword("zhangsan", "Existing123!")).resolves.toBe(false);
+    expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(true);
+    expect(await service.checkPassword("zhangsan", "Wrong123!")).toBe(false);
+    expect(await service.setPassword("zhangsan", "Existing123!", "NewSecret123!")).toBe(true);
+    expect(await service.checkPassword("zhangsan", "NewSecret123!")).toBe(true);
+    expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(false);
   });
 
   test("changes password inside a unit of work", async () => {
     const deps = createDeps();
     const service = createUserService(deps);
 
-    await expect(
-      service.setPassword("zhangsan", "oldPass123", "newPass123", {
-        requestContext: {
-          sourceApp: "iam",
-          requestId: "req-public",
-          traceId: "11111111111111111111111111111111",
-          ip: "203.0.113.10",
-          userAgent: "user-service-test",
-          route: "/public/password/change",
-          method: "POST",
-        },
-      }),
-    ).resolves.toBe(true);
+    const changed = await service.setPassword("zhangsan", "oldPass123", "newPass123", {
+      requestContext: {
+        sourceApp: "iam",
+        requestId: "req-public",
+        traceId: "11111111111111111111111111111111",
+        ip: "203.0.113.10",
+        userAgent: "user-service-test",
+        route: "/public/password/change",
+        method: "POST",
+      },
+    });
+    expect(changed).toBe(true);
     expect(deps.passwordHelper.hashUserPassword).toHaveBeenCalledWith("newPass123");
     expect(deps.tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -176,9 +175,13 @@ describe("createUserService", () => {
     const deps = createDeps();
     const service = createUserService(deps);
 
-    await expect(service.setPassword("zhangsan", "oldPass123", "oldPass123")).rejects.toBeInstanceOf(
-      UserPasswordUnchangedError,
-    );
+    let failure: unknown;
+    try {
+      await service.setPassword("zhangsan", "oldPass123", "oldPass123");
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(UserPasswordUnchangedError);
     expect(deps.tx.userRepository.setPassword).not.toHaveBeenCalled();
   });
 
@@ -186,7 +189,7 @@ describe("createUserService", () => {
     const deps = createDeps();
     const service = createUserService(deps);
 
-    await expect(service.setMobile(1, "13900000000", "1234")).resolves.toBe(true);
+    expect(await service.setMobile(1, "13900000000", "1234")).toBe(true);
 
     expect(deps.documentQuery.getLoginProfileByUserId).not.toHaveBeenCalled();
     expect(deps.mobileBinding.consumeBindingCode).toHaveBeenCalledWith(1, "13900000000", "1234", {});
@@ -196,9 +199,16 @@ describe("createUserService", () => {
   test("propagates a failed mobile write without recording document work", async () => {
     const deps = createDeps();
     const service = createUserService(deps);
-    deps.tx.userRepository.setMobile.mockRejectedValue(new Error("db failed"));
+    const writeError = new Error("db failed");
+    deps.tx.userRepository.setMobile.mockRejectedValue(writeError);
 
-    await expect(service.setMobile(1, "13900000000", "1234")).rejects.toThrow("db failed");
+    let failure: unknown;
+    try {
+      await service.setMobile(1, "13900000000", "1234");
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBe(writeError);
 
     expect(deps.tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
   });
@@ -207,7 +217,7 @@ describe("createUserService", () => {
     const deps = createDeps();
     const service = createUserService(deps);
 
-    await expect(service.pauseEnabledUser(1)).resolves.toMatchObject({ id: 1 });
+    expect(await service.pauseEnabledUser(1)).toMatchObject({ id: 1 });
 
     expect(deps.tx.userRepository.updateEnabledUserStatus).toHaveBeenCalledWith(1, UserStatus.Pause);
     expect(deps.tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
@@ -235,7 +245,13 @@ describe("createUserService", () => {
     });
     const service = createUserService(deps);
 
-    await expect(service.pauseEnabledUser(1)).rejects.toBe(barrierError);
+    let failure: unknown;
+    try {
+      await service.pauseEnabledUser(1);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBe(barrierError);
 
     expect(deps.tx.userRepository.updateEnabledUserStatus).not.toHaveBeenCalled();
     expect(deps.tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();

@@ -70,6 +70,10 @@ async function prepareTaskEnvironments(
   signal: AbortSignal,
 ): Promise<Map<IntegrationTask, NodeJS.ProcessEnv>> {
   const endpoints = { ...localEndpoints };
+  for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
+    delete process.env[name];
+    delete process.env[name.toLowerCase()];
+  }
   const environment = { ...process.env };
   for (const name of Object.keys(localEndpoints) as (keyof typeof localEndpoints)[]) {
     endpoints[name] = environment[name]?.trim() ?? localEndpoints[name];
