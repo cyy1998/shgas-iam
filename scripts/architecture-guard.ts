@@ -51,7 +51,14 @@ const excludedDirs = new Set([
   "tests",
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
-const bunAsyncAssertionLockedUnitWorkspaces = new Set(["@iam/test-support", "@iam/db", "@iam/subject-access"]);
+const bunAsyncAssertionLockedUnitWorkspaces = new Set([
+  "@iam/test-support",
+  "@iam/db",
+  "@iam/subject-access",
+  "@iam/documents",
+  "@iam/assignment-resolution",
+  "@iam/jobs",
+]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
 const publicApiForbiddenPackages = new Map<string, readonly string[]>([
