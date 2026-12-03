@@ -28,6 +28,7 @@
 ## 工作流与 Issue 路由
 
 - 通用工作流优先读 `../shgas-afk/docs/workflow/`。选型、分支与 PR 见 [README.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/README.md)，Issue 与 AFK 见 [issues-and-afk.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md)，工程原则见 [principles.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/principles.md)。
+- 提交 PR 优先使用 `pstack` 自带的 PR 技能与流程（如 `poteto-mode` 的 `Opening a PR`、`make-pr-easy-to-review`），标题与正文沿用中文默认约定；仅在无 `pstack` 环境或用户显式点名 `pr` 时回退到 `.agents/skills/pr/SKILL.md`。
 - Tracker 为 GitHub `cyy1998/shgas-iam`，默认分支 `main`，PR 不接收需求。所有 `gh` 命令显式传 `--repo cyy1998/shgas-iam`。AFK 按 [.sandcastle/repo.yaml](.sandcastle/repo.yaml) 接入，保持控制面 `draftPr: false`。
 - 发布多票 Spec 时先建完整原生任务图并推送分支，再给全部子 Ticket 打 `ready-for-agent`，最后给父 Spec 打同一标签。
 - 用户点名仓库 skill 时读取 `.agents/skills/<name>/SKILL.md`。

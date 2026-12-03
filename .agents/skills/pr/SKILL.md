@@ -1,6 +1,7 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: "Fallback PR body template when pstack is unavailable or explicitly requested."
+disable-model-invocation: true
 metadata:
   credits:
     skill: show-me
@@ -9,7 +10,7 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use this template for writing the PR body:
+Fallback template for writing a PR body when `pstack`'s PR skills/workflow are unavailable or when explicitly requested:
 
 ```markdown
 ## Summary
