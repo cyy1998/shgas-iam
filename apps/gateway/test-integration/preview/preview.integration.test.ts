@@ -39,7 +39,10 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
         type: "roundrobin",
         nodes: { "127.0.0.1:30000": 1 },
       });
-      await client.upsert("plugin_metadata", "opentelemetry", { collector: { address: "127.0.0.1:4318" } });
+      await client.upsert("plugin_metadata", "opentelemetry", {
+        id: "opentelemetry",
+        collector: { address: "127.0.0.1:4318" },
+      });
       await client.upsert("plugin_configs", "fixture-plugins", { plugins: { "proxy-rewrite": { uri: "/fixture" } } });
       await client.upsert("services", "tender.test", {
         id: "tender.test",
@@ -87,6 +90,100 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
       const after = await loadRemoteState(client);
       expect(after).toEqual(before);
     });
+  });
+}, 180_000);
+
+test("ownership conflicts preserve existing APISIX resources intact", async () => {
+  await withApisixFixture(async (fixture) => {
+    const admin = new ApisixAdminClient(fixture);
+    const labels = { managed_by: "shgas-iam", source: "repo-manifest", env: "test", app: "iam" };
+    await admin.upsert("plugin_metadata", "opentelemetry", {
+      id: "opentelemetry",
+      collector: { address: "127.0.0.1:4318" },
+    });
+    await admin.upsert("services", "iam.test", { name: "other-service", labels: { ...labels, app: "other" } });
+    await admin.upsert("routes", "iam.api.test", {
+      uri: "/dynamic/*",
+      plugins: { "request-id": {} },
+      upstream: { type: "roundrobin", nodes: { "127.0.0.1:30000": 1 } },
+      labels: { ...labels, source: "dynamic-registry" },
+    });
+    await admin.upsert("upstreams", "iam.stale.test", { type: "roundrobin", nodes: { "127.0.0.1:30000": 1 }, labels });
+
+    const conflicts = [
+      { kind: "plugin_metadata", id: "opentelemetry", reason: "unmanaged" },
+      { kind: "services", id: "iam.test", reason: "out_of_scope" },
+      { kind: "routes", id: "iam.api.test", reason: "dynamic" },
+    ];
+    const readConflictingResources = () =>
+      Promise.all(
+        conflicts.map(async ({ kind, id }) => {
+          const response = await fetch(`${fixture.adminUrl}/${kind}/${id}`, {
+            headers: { "X-API-KEY": fixture.adminKey },
+            signal: fixture.signal,
+          });
+          expect(response.status).toBe(200);
+          return await response.json();
+        }),
+      );
+    const before = await readConflictingResources();
+    const writes: string[] = [];
+    const remote = new ApisixAdminClient({
+      ...fixture,
+      fetch(input, init) {
+        if (init?.method === "PUT" || init?.method === "DELETE") writes.push(init.method);
+        return fetch(input, init);
+      },
+    });
+    const app = createGatewayApp({
+      service: createGatewayService({
+        credentials: {
+          async readByClientCode() {
+            return { clientSecret: "test-key", status: ClientStatus.Enable, isDelete: false };
+          },
+        },
+        remote,
+        writer: remote,
+      }),
+    });
+    const yaml = `service: {}
+plugin_metadata:
+  - key: opentelemetry
+    collector: { address: "127.0.0.1:4319" }
+upstreams:
+  - key: api
+    nodes: { "127.0.0.1:30000": 1 }
+routes:
+  - key: api
+    uri: /declared/*
+    upstream: api
+    plugins: { request-id: {} }
+`;
+    const request = (endpoint: string, options = {}) =>
+      app.request(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", apikey: "test-key" },
+        body: JSON.stringify({ scope: "test:iam", yaml, ...options }),
+      });
+
+    const diff = await request("/diff");
+    const preview = await diff.json();
+    expect(diff.status).toBe(200);
+    expect(preview.data.plan).toEqual({
+      creates: [{ kind: "upstreams", id: "iam.api.test" }],
+      updates: [],
+      deletes: [{ kind: "upstreams", id: "iam.stale.test" }],
+      ignored: [],
+      conflicts,
+    });
+    const response = await request("/apply", { prune: true });
+    const body = await response.json();
+    expect(response.status).toBe(409);
+    expect(body.code).toBe("GATEWAY_OWNERSHIP_CONFLICT");
+    expect(body.data).toEqual({ conflicts, writeAttempted: false });
+    expect(writes).toEqual([]);
+    const after = await readConflictingResources();
+    expect(after).toEqual(before);
   });
 }, 180_000);
 

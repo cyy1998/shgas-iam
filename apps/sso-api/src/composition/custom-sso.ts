@@ -1,4 +1,5 @@
 import { createRouter } from "@iam/api-core/core/create-router";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
@@ -30,6 +31,7 @@ import {
 import * as routes from "@sso-api/routes/sso/sso.routes";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@sso-api/routes/sso/sso.security";
 import { createTokenHandler } from "@sso-api/routes/sso/token.handler";
+import type { ClientAuthRateLimiter } from "@sso-api/routes/sso/token.port";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@sso-api/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
 
 export interface CustomSsoCompositionOptions {
@@ -43,6 +45,9 @@ export interface CustomSsoCompositionOptions {
   logger: SsoEndpointsOptions["logger"];
   loginEndpoint: string;
   retryAfterSeconds: number;
+  clientAuthRateLimiter: ClientAuthRateLimiter;
+  trustProxy: boolean;
+  listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   wechatQrEnabled?: boolean;
   endpoints?: SsoEndpointsOptions["config"];
 }
@@ -55,10 +60,8 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     assertPermission: (operation, subjectIdentifier) =>
       requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
   });
-  const customSso = createCustomSsoAuthorization({
-    ...options.authorization,
-    redirectUrls: createSsoRedirectUrlValidator({ logger: options.logger }),
-  });
+  const redirectUrls = createSsoRedirectUrlValidator({ logger: options.logger });
+  const customSso = createCustomSsoAuthorization({ ...options.authorization, redirectUrls });
   const customAccess = createCustomSsoOperations({
     ...options.access,
     redis,
@@ -107,7 +110,16 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   router.openapi(
     routes.logout,
     createLogoutHandler({
-      config: { loginEndpoint: options.loginEndpoint, projectionRetryAfterSeconds: retryAfterSeconds },
+      config: {
+        loginEndpoint: options.loginEndpoint,
+        projectionRetryAfterSeconds: retryAfterSeconds,
+        managedOrigins: options.endpoints
+          ? [options.endpoints.ssoInternalOrigin, options.endpoints.ssoExternalOrigin]
+          : [],
+      },
+      clients,
+      redirectUrls,
+      listEnabledSsoRedirectTargets: options.listEnabledSsoRedirectTargets,
       logout: (token, allowApplicationToken) =>
         operations.run((operation) => roots.forOperation(operation).logout(token, allowApplicationToken)),
     }),
@@ -117,7 +129,17 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   }
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
-  router.post(routes.token.path, createTokenHandler({ custom: customAccess, operations, retryAfterSeconds }));
+  router.post(
+    routes.token.path,
+    sensitiveNoStore,
+    createTokenHandler({
+      custom: customAccess,
+      operations,
+      retryAfterSeconds,
+      clientAuthRateLimiter: options.clientAuthRateLimiter,
+      trustProxy: options.trustProxy,
+    }),
+  );
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({
@@ -129,6 +151,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   const delivery = createCustomSsoSubjectDeliveryRequestScope();
   deliveryRouter.use(
     routes.userInfo.path,
+    sensitiveNoStore,
     createSsoPublicAuthenticationHandler({
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {

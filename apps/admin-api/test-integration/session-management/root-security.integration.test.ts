@@ -25,6 +25,9 @@ import {
 } from "@admin-api/services/session-management/session-management.error";
 import { AdminSessionRevokeResultSchema } from "@admin-api/services/session-management/session-management.schema";
 import { createFakePasswordHasher, createFakeRandom } from "@admin-api/test/fakes";
+import createApp from "@iam/api-core/core/create-app";
+import { createRouter } from "@iam/api-core/core/create-router";
+import type { TierMiddleware } from "@iam/api-core/core/define-config";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createTRPCContext } from "@iam/api-core/trpc";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
@@ -62,7 +65,8 @@ import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
-import type { CapturedSession } from "@iam/session-kernel";
+import { SystemLogEvent } from "@iam/runtime/logger";
+import { type CapturedSession, SessionStorageError, type UserSession } from "@iam/session-kernel";
 import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
@@ -77,7 +81,9 @@ import { createUnitOfWork, mapUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import pino from "pino";
 import { z } from "zod";
+import appConfig from "../../app.config";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
 import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
@@ -107,7 +113,7 @@ afterAll(async () => {
   });
 });
 
-async function fixture() {
+async function fixture(options: { capturedExecutionError?: SessionStorageError } = {}) {
   const { url, registerStopExecutor } = barrierHarness;
   const scope = await createSessionRedisTestScope(url, {}, registerStopExecutor);
   const closeKernel = () => scope.close();
@@ -122,6 +128,21 @@ async function fixture() {
   }
   try {
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
+    const capturedExecutionError = options.capturedExecutionError;
+    const compositionKernel =
+      capturedExecutionError === undefined
+        ? kernel
+        : {
+            ...kernel,
+            forOperation(operation: SubjectAccessOperation) {
+              return {
+                ...kernel.forOperation(operation),
+                async executeCapturedSessions() {
+                  throw capturedExecutionError;
+                },
+              };
+            },
+          };
     const [user] = await pg.db
       .insert(users)
       .values({
@@ -181,7 +202,7 @@ async function fixture() {
       store: createRedisLoginRestrictionStore({ redis: barrierScope.redis }),
     });
     const candidate = createRootSecurityComposition({
-      kernel,
+      kernel: compositionKernel,
       barrier: {
         async readCommittedTransitionId(subjectIdentifier) {
           if (unavailable) throw new SubjectAccessUnavailableError();
@@ -278,6 +299,51 @@ async function fixture() {
       throw error;
     });
   }
+}
+
+function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, omitPrincipalSession = false) {
+  const authorizedRoutes = new Hono();
+  addTestAdminAuthorizationMiddleware(authorizedRoutes);
+  authorizedRoutes.route("/", createSessionManagementRoute(f.sessionManagementAdapter));
+
+  const middlewares: TierMiddleware[] = [f.authentication.adminAuthenticationHandler];
+  if (omitPrincipalSession) {
+    middlewares.push(async (c, next) => {
+      c.set("principalSessionId", undefined);
+      await next();
+    });
+  }
+
+  return createApp(appConfig, {
+    env: { nodeEnv: "production" },
+    logger: pino({ enabled: false }),
+    routes: { "/routes/admin/session-management/index.ts": { default: createRouter().route("/", authorizedRoutes) } },
+    middlewares: { "/routes/admin/_middleware.ts": { default: middlewares } },
+  });
+}
+
+const revokeSessionsPath = "/admin/session-management/sessions/revoke";
+
+function capturedRoot(root: UserSession): CapturedSession {
+  return {
+    kind: "userSession",
+    id: root.userSessionId,
+    instance: root.instance,
+    userSessionId: root.userSessionId,
+    subjectIdentifier: root.subjectIdentifier,
+  };
+}
+
+async function requestCapturedRevoke(
+  app: ReturnType<typeof createSessionManagementTestApp>,
+  bearer: string,
+  target: CapturedSession,
+) {
+  return await app.request(revokeSessionsPath, {
+    method: "POST",
+    headers: { Client: "iam-admin", Cookie: `global_session=${bearer}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ target: { type: "captured", targets: [target] } }),
+  });
 }
 
 test("Admin restriction release audits the effective change and repeated intent while leaving the root active", async () => {
@@ -496,6 +562,23 @@ test("formal Admin authentication accepts candidate roots and preserves Cookie o
     const unknown = await app.request("/protected", { headers });
     expect(unknown.status).toBe(503);
     expect(unknown.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+test("formal Admin authentication does not clear global_session when only Authorization was sent", async () => {
+  const f = await fixture();
+  await runWithOwnedTestResources(async (lifecycle) => {
+    lifecycle.registerCleanup(() => f.scope.close());
+    const rootWithoutProfile = await f.create(randomUUID());
+    const app = createSessionManagementTestApp(f);
+
+    const response = await app.request(revokeSessionsPath, {
+      method: "POST",
+      headers: { Client: "iam-admin", Authorization: rootWithoutProfile.bearer },
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.getSetCookie()).toEqual([]);
   });
 });
 
@@ -1341,6 +1424,103 @@ test("candidate REST and tRPC keep HR outside session management without changin
     expect(rows).toEqual([]);
   });
 });
+
+test("captured revocation without a current principal session returns 409 and persists failure audit", async () => {
+  const f = await fixture();
+  await runWithOwnedTestResources(async (lifecycle) => {
+    lifecycle.registerCleanup(() => f.scope.close());
+    const current = await f.create();
+    const original = await f.create();
+    const app = createSessionManagementTestApp(f, true);
+
+    const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
+    const body = await response.json();
+    const rows = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    const targetStatus = await f.status(original.bearer);
+
+    expect(response.status).toBe(409);
+    expect(body).toMatchObject({ code: ApiErrorCode.AdminSessionCurrentProtected });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actorUserId: f.account.id,
+      outcome: "failure",
+      targetType: "session_batch",
+      targetCode: null,
+      details: {
+        scope: "session",
+        changed: false,
+        currentPrincipalSessionProtected: true,
+        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, failed: 0, unknown: 0 },
+      },
+    });
+    expect(targetStatus).toBe("resolved");
+  });
+});
+
+test("captured revocation returns 503 when batch execution throws before reaching any target", async () => {
+  const f = await fixture({ capturedExecutionError: new SessionStorageError("failed") });
+  await runWithOwnedTestResources(async (lifecycle) => {
+    lifecycle.registerCleanup(() => f.scope.close());
+    const current = await f.create();
+    const original = await f.create();
+    const app = createSessionManagementTestApp(f);
+
+    const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
+    const body = await response.json();
+    const rows = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    const targetStatus = await f.status(original.bearer);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({ code: ApiErrorCode.AdminLoginStateUnavailable });
+    expect(rows).toEqual([]);
+    expect(targetStatus).toBe("resolved");
+  });
+});
+
+test.each([
+  { status: "unknown", code: ApiErrorCode.AdminLoginStateAuditFailedAfterEffect, targetStatus: "terminated" },
+  { status: "failed", code: ApiErrorCode.InternalError, targetStatus: "resolved" },
+] as const)(
+  "captured revocation classifies audit failure after a $status result",
+  async ({ status, code, targetStatus }) => {
+    const f = await fixture();
+    await runWithOwnedTestResources(async (lifecycle) => {
+      lifecycle.registerCleanup(() => f.scope.close());
+      const current = await f.create();
+      const original = await f.create();
+      const app = createSessionManagementTestApp(f);
+      const target = capturedRoot(original.root);
+      const restore = status === "failed" ? await f.scope.corruptRecord(target) : undefined;
+      if (status === "unknown") f.scope.failNext("revoke", true);
+      f.setFailAudit();
+
+      let response: Response;
+      try {
+        response = await requestCapturedRevoke(app, current.bearer, target);
+      } finally {
+        if (restore) await restore();
+      }
+      const body = await response.json();
+      const actualTargetStatus = await f.status(original.bearer);
+      const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFailedAfterEffect);
+
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ code });
+      expect(actualTargetStatus).toBe(targetStatus);
+      if (status === "unknown") {
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatchObject({
+          targetScope: "captured",
+          changed: false,
+          effectMayHaveOccurred: true,
+          sessions: { failed: 0, unknown: 1 },
+        });
+      } else {
+        expect(logs).toEqual([]);
+      }
+    });
+  },
+);
 
 test("captured batches distinguish missing, replaced, failed, terminated and current-root exclusion", async () => {
   const f = await fixture();

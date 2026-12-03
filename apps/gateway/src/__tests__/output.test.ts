@@ -3,12 +3,13 @@ import { serializePlan } from "../output";
 import { repoObject } from "./test-helpers";
 
 describe("apisix sync JSON output", () => {
-  it("serializes unified ignored entries with reasons", () => {
+  it("serializes ignored entries and conflicts with reasons while omitting resource contents", () => {
     const output = serializePlan({
       creates: [],
       updates: [],
       deletes: [],
       ignored: [{ kind: "routes", id: "route-a", reason: "dynamic", remote: repoObject({ id: "route-a" }) }],
+      conflicts: [{ kind: "services", id: "service-a", reason: "unmanaged", remote: { id: "service-a" } }],
     });
 
     expect(output).toEqual({
@@ -16,6 +17,7 @@ describe("apisix sync JSON output", () => {
       updates: [],
       deletes: [],
       ignored: [{ kind: "routes", id: "route-a", reason: "dynamic" }],
+      conflicts: [{ kind: "services", id: "service-a", reason: "unmanaged" }],
     });
   });
 });

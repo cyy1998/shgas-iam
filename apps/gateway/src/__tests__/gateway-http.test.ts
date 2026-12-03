@@ -244,12 +244,12 @@ test("all seven resource kinds accept external secret variables and return only 
     }),
   });
   const source =
-    "service:\n  plugin_configs:\n    - key: shared\n      plugins: {}\nupstreams:\n  - key: api\n    nodes: { 'api:30000': 1 }\nplugin_metadata:\n  - key: opentelemetry\n    batch_span_processor: {}\nroutes:\n  - key: api\n    uri: /api/*\n    upstream: api\n    plugin_config: shared\nconsumers:\n  - key: internal\n    plugins:\n      key-auth: { key: '${API_KEY}' }\nssls:\n  - key: tls\n    cert: '${CERT}'\n    private_key: '${PRIVATE_KEY}'\n";
+    "service:\n  plugin_configs:\n    - key: shared\n      plugins: { request-id: {} }\nupstreams:\n  - key: api\n    nodes: { 'api:30000': 1 }\nplugin_metadata:\n  - key: opentelemetry\n    batch_span_processor: {}\nroutes:\n  - key: api\n    uri: /api/*\n    upstream: api\n    plugin_config: shared\nconsumers:\n  - key: internal\n    plugins:\n      key-auth: { key: '${API_KEY}' }\nssls:\n  - key: tls\n    cert: '${CERT}'\n    private_key: '${PRIVATE_KEY}'\n";
   const response = await app.request("/validate", {
     method: "POST",
     headers: { "content-type": "application/json", apikey: "key" },
     body: JSON.stringify({
-      scope: "test:tender",
+      scope: "test:iam",
       yaml: source,
       variables: { API_KEY: "synthetic-api-key", CERT: "synthetic-cert", PRIVATE_KEY: "synthetic-private-key" },
     }),
@@ -279,6 +279,24 @@ function createValidationApp() {
     }),
   });
 }
+
+test.each(["/validate", "/diff", "/apply"])(
+  "%s rejects plugin metadata outside the IAM app scope",
+  async (endpoint) => {
+    const response = await createValidationApp().request(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: "key" },
+      body: JSON.stringify({ scope: "test:tender", yaml: "service: {}\nplugin_metadata:\n  - key: opentelemetry" }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toMatchObject({
+      code: "GATEWAY_VALIDATION_FAILED",
+      data: { valid: false, issues: [{ code: "PLUGIN_METADATA_SCOPE_FORBIDDEN", path: "plugin_metadata" }] },
+    });
+  },
+);
 
 test("ordinary metadata key values validate consistently with literal and request variable input", async () => {
   const app = createValidationApp();
@@ -408,7 +426,7 @@ test("caller-supplied YAML validates across application scopes without deploymen
   });
   for (const stage of ["test", "preview"])
     for (const client of ["iam", "catalog", "files"]) {
-      const source = stringify(createManifestSource());
+      const source = stringify(createManifestSource({ includePluginMetadata: client === "iam" }));
       const variables = createManifestVariables();
       const response = await app.request("/validate", {
         method: "POST",
@@ -426,14 +444,13 @@ test("caller-supplied YAML validates across application scopes without deploymen
         upstreams: 2,
         routes: 5,
         plugin_configs: 2,
-        plugin_metadata: 1,
+        plugin_metadata: client === "iam" ? 1 : 0,
         consumers: 0,
         ssls: 0,
       });
     }
 
-  const invalid = createManifestSource();
-  invalid.upstreams = [];
+  const invalid = { ...createManifestSource(), upstreams: [] };
   const response = await app.request("/validate", {
     method: "POST",
     headers: { "content-type": "application/json", apikey: "key" },

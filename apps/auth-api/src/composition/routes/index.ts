@@ -12,6 +12,7 @@ import * as ssoRoutes from "@auth-api/routes/sso/sso.routes";
 import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
 import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
@@ -156,6 +157,7 @@ export function createAuthApiRoutes(options: {
     }
     await next();
   };
+  account.use("*", sensitiveNoStore);
   account.use(accountRoutes.mobileSet.path, requireIamRootClient);
   account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(

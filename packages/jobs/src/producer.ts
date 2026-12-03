@@ -98,13 +98,30 @@ export function createJobProducerResources<Data = unknown, Name extends string =
     },
   });
   queue.on("error", options.onError);
+  let closing: Promise<void> | undefined;
+
+  async function closeResources() {
+    const failures: unknown[] = [];
+    try {
+      // Producers have no consumer work to drain; a silent peer must not hold QUIT.
+      await queue.getBackend().close(true);
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await queue.close();
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length > 0) throw new AggregateError(failures, "Job producer shutdown failed");
+  }
+
   return {
     queue,
     wakeUpTimeoutMs,
-    async close() {
-      // Producers have no consumer work to drain; a silent peer must not hold QUIT.
-      await queue.getBackend().close(true);
-      await queue.close();
+    close() {
+      closing ??= closeResources();
+      return closing;
     },
   };
 }

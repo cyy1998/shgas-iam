@@ -59,6 +59,36 @@ test("persists a normalized, redacted audit event from a transaction", async () 
   });
 });
 
+test("persists redacted credential fields and strips prototype keys from audit details", async () => {
+  const requestId = "audit-credential-redaction-test";
+  const metadata: unknown = JSON.parse('{"__proto__":{"polluted":true},"nested":{"constructor":{"x":1}}}');
+  const writer = createAuditLogWriter({ auditRepository: createAuditRepository(postgres.db), sourceApp: "auth-api" });
+  await writer.recordAuditLog({
+    action: "self.password.change",
+    outcome: "success",
+    actorType: "user",
+    actorUserId: 17,
+    targetType: "user",
+    targetId: 17,
+    requestId,
+    details: { ssoSecret: "sso-secret", newPassword: "new-password", passwordChanged: true, metadata },
+  });
+
+  const rows = await postgres.db
+    .select({ details: auditLogs.details })
+    .from(auditLogs)
+    .where(eq(auditLogs.requestId, requestId));
+  expect(rows).toHaveLength(1);
+  const details = rows[0]?.details;
+  expect(details).toEqual({
+    ssoSecret: "[REDACTED]",
+    newPassword: "[REDACTED]",
+    passwordChanged: true,
+    metadata: { nested: {} },
+  });
+  expect(JSON.stringify(details)).not.toMatch(/"(?:__proto__|constructor|prototype)":/);
+});
+
 test("rolls back the audit event when the owning transaction fails", async () => {
   const requestId = "audit-rollback-test";
   const failure = new Error("abort caller transaction");

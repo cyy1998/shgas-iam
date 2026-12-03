@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createServer, type Socket } from "node:net";
+import { fileURLToPath } from "node:url";
 import { UserStatus } from "@iam/contracts";
 import { closeMaintenancePostgresInvocation, createMaintenancePostgresResources } from "@iam/db/maintenance";
 import { users } from "@iam/db/schema";
@@ -11,8 +13,10 @@ import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { createSubjectAccessBarrier } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { startDocumentRepairSchedule } from "@worker/composition/document-repair-schedule";
+import type { DocumentRepairInvocation } from "@worker/env";
 import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 import { observeWorker, parseFixtureWorkerEnv, startWorker } from "../support/worker-composition.fixture";
 
@@ -309,6 +313,77 @@ test("Worker shutdown reports a failure when it cannot cancel the repair databas
 }, 25000);
 
 const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
+
+test.each(["deadline", "SIGTERM"] as const)(
+  "the User Document repair child closes stalled Redis connections on %s",
+  async (reason) => {
+    await runWithOwnedTestResources(async ({ registerCleanup }) => {
+      const expectedRedisConnectionCount = 2;
+      const sockets = new Set<Socket>();
+      const connected = Promise.withResolvers<void>();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.once("close", () => sockets.delete(socket));
+        socket.resume();
+        if (sockets.size === expectedRedisConnectionCount) connected.resolve();
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      registerCleanup(async () => {
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a loopback TCP address");
+
+      const input: DocumentRepairInvocation = {
+        document: "user",
+        postgresInvocationId: randomUUID(),
+        limit: 10,
+        deadlineMs: reason === "deadline" ? 300 : 30_000,
+        env: {
+          nodeEnv: "test",
+          databaseUrl: getPostgres().databaseUrl,
+          redis: { host: "127.0.0.1", port: address.port, db: 15, password: "test-password" },
+          log: { level: "info", format: "json" },
+          userDocument: { rebuildBatchSize: 25, repairStaleSeconds: 300 },
+          organizationDocument: { repairStaleSeconds: 300 },
+        },
+      };
+      const command = startProcess(
+        spawnOwnedProcessTree({
+          executable: process.execPath,
+          args: ["--no-env-file", "run", "src/index.ts", "--internal-document-repair"],
+          cwd: fileURLToPath(new URL("../../", import.meta.url)),
+          env: { ...process.env, IAM_WORKER_DOCUMENT_REPAIR_INPUT: JSON.stringify(input) },
+        }),
+        { timeoutMs: 7_000 },
+      );
+      registerCleanup(command.stop);
+      await Promise.race([
+        connected.promise,
+        command.completed.then(() => {
+          throw new Error(`Repair child finished before opening its Redis connections\n${command.output()}`);
+        }),
+      ]);
+      const started = performance.now();
+      if (reason === "SIGTERM") expect(command.child.kill("SIGTERM")).toBe(true);
+      const result = await command.completed;
+
+      expect(performance.now() - started).toBeLessThan(1_500);
+      expect(result.outcome).toEqual({ exitCode: reason === "deadline" ? 1 : 143, signal: null });
+      expect(result.executionFailure).toBeUndefined();
+      expect(result.cleanupFailure).toBeUndefined();
+      expect(command.output()).toContain(`"reason":"${reason}"`);
+      expect(command.output()).toContain("User Document command shutting down");
+      expect(command.output()).toContain('"cleanupFailed":false');
+      expect(sockets.size).toBe(0);
+    });
+  },
+  10_000,
+);
 
 async function withFixture(
   work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>,

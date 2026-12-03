@@ -118,7 +118,7 @@ test("clears the invalid source cookie without falling back to a valid header", 
   });
   expect(response.status).toBe(401);
   expect(response.headers.getSetCookie()).toEqual([
-    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax",
   ]);
 });
 

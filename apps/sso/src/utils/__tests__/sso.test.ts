@@ -28,4 +28,17 @@ describe("sso navigation helpers", () => {
     );
     expect(buildAuthorizeUrl(cfg, "https://client.example.com/callback", "independent")).not.toContain("state=");
   });
+
+  it("omits empty redirectUrl and client parameters when building logout urls", () => {
+    const cfg = {
+      authorizationEndpoint: "/sso/authorize",
+      logoutEndpoint: "/sso/logout",
+    };
+
+    expect(buildLogoutUrl(cfg, "", "")).toBe("/sso/logout");
+    expect(buildLogoutUrl(cfg, "https://iam.example/portal/home", "")).toBe(
+      "/sso/logout?redirectUrl=https%3A%2F%2Fiam.example%2Fportal%2Fhome",
+    );
+    expect(buildLogoutUrl(cfg, "", "business")).toBe("/sso/logout?client=business");
+  });
 });

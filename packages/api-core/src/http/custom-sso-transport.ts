@@ -26,6 +26,8 @@ export function expireCustomSsoCookies(context: Parameters<typeof setCookie>[0],
     setCookie(context, cookieName, "", {
       expires: new Date(0),
       maxAge: 0,
+      httpOnly: true,
+      sameSite: "Lax",
       path: "/",
     });
   }

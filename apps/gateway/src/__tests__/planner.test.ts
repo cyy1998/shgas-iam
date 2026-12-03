@@ -24,10 +24,28 @@ describe("apisix sync planning", () => {
     expect(plan.creates).toHaveLength(0);
     expect(plan.updates.map((change) => change.id)).toEqual(["route-a"]);
     expect(plan.deletes.map((change) => change.id)).toEqual(["route-b"]);
+    expect(plan.conflicts).toEqual([]);
     expect(plan.ignored.map((change) => [change.id, change.reason])).toEqual([
       ["route-c", "dynamic"],
       ["route-d", "unmanaged"],
     ]);
+  });
+
+  it.each([
+    { reason: "dynamic", remote: dynamicObject({ id: "route-a", uri: "/a/*" }) },
+    { reason: "out_of_scope", remote: repoObject({ id: "route-a", uri: "/a/*", labels: { app: "other" } }) },
+    { reason: "out_of_scope", remote: repoObject({ id: "route-a", uri: "/a/*", labels: { env: "prod" } }) },
+    { reason: "unmanaged", remote: { id: "route-a", uri: "/a/*" } },
+  ])("reports a $reason conflict even when the desired resource matches", ({ reason, remote }) => {
+    for (const desired of [remote, { ...remote, uri: "/changed/*" }]) {
+      const plan = planChanges(createLoadedManifest({ routes: [desired] }), createResourceState({ routes: [remote] }));
+
+      expect(plan.conflicts).toMatchObject([{ kind: "routes", id: "route-a", reason }]);
+      expect(plan.creates).toEqual([]);
+      expect(plan.updates).toEqual([]);
+      expect(plan.deletes).toEqual([]);
+      expect(plan.ignored).toEqual([]);
+    }
   });
 
   it("does not plan deletes for repo-managed objects outside the selected app scope", () => {
@@ -51,5 +69,19 @@ describe("apisix sync planning", () => {
 
     expect(plan.deletes).toHaveLength(0);
     expect(plan.ignored.map((change) => [change.id, change.reason])).toEqual([["route-b", "out_of_scope"]]);
+  });
+
+  it("never plans deletes for legacy plugin_metadata from a non-iam app scope", () => {
+    const manifest = createLoadedManifest({}, { env: "test", app: "business" });
+    const plan = planChanges(
+      manifest,
+      createResourceState({
+        plugin_metadata: [repoObject({ id: "opentelemetry", labels: { env: "test", app: "business" } })],
+      }),
+    );
+
+    expect(plan.deletes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.ignored).toMatchObject([{ kind: "plugin_metadata", id: "opentelemetry", reason: "out_of_scope" }]);
   });
 });

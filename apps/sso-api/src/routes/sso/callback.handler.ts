@@ -6,6 +6,7 @@ import { HttpStatusCodes } from "@iam/contracts/http";
 import type { CustomSsoOperations } from "@iam/custom-sso";
 import { CustomSsoManagedFailure } from "@iam/custom-sso";
 import type { createSubjectAccessOperations } from "@iam/subject-access";
+import { getCookie } from "hono/cookie";
 import { serialize } from "hono/utils/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
@@ -25,7 +26,9 @@ export function createCallbackHandler(deps: {
     const cookieName = customSsoLocalSessionCookieName(client);
     return await subjectAccessHttp.run(
       c,
-      { clearCookiesOnInvalidSession: ["global_session", cookieName] },
+      {
+        clearCookiesOnInvalidSession: ["global_session", cookieName].filter((name) => getCookie(c, name) !== undefined),
+      },
       async () => {
         try {
           const response = await deps.operations.run((operation) =>

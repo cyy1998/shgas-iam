@@ -137,35 +137,12 @@ describe("admin employment adapter", () => {
       rootOrganizationIds: [10],
       organizationIds: [10, 11],
     }));
-    const guardEmploymentMutationForAdmin = mock(
-      async (
-        id: number,
-        operationId:
-          | "admin.employment.pause"
-          | "admin.employment.resume"
-          | "admin.employment.end"
-          | "admin.employment.transfer"
-          | "admin.employment.setPrimary"
-          | "admin.employment.clearPrimary",
-        authorization: AdminEmploymentAuthorization,
-      ) => {
-        if (id === 404) {
-          authorization.denyMutation({
-            operationId,
-            resourceIdentifier: id,
-            reason: "RESOURCE_OUT_OF_SCOPE",
-            concealExistence: true,
-          });
-        }
-      },
-    );
     const adapter = createEmploymentAdapter({
       changeEmploymentAvailability: { execute: changeEmploymentAvailability },
       createEmployment: { execute: createEmployment },
       endEmployment: { execute: endEmployment },
       employmentService: {
         getEmploymentDetailByIdForAdmin,
-        guardEmploymentMutationForAdmin,
         searchEmploymentsFuzzyForAdmin,
       },
       updateEmployment: { execute: updateEmployment },
@@ -282,7 +259,6 @@ describe("admin employment adapter", () => {
       },
       expect.anything(),
     );
-    expect(guardEmploymentMutationForAdmin).not.toHaveBeenCalled();
     expect(resolveForActor).toHaveBeenCalledTimes(10);
     expect(authorizationLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({

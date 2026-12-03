@@ -76,6 +76,14 @@ describe("login credential protocol", () => {
     expect(() => decryptLoginCredential(credential, {})).toThrow(LoginCredentialError);
   });
 
+  test("rejects a key id inherited from the private key record's prototype", () => {
+    const { kid } = FIXED_INPUT;
+    const inheritedKeys = Object.create({ [kid]: KEY_PAIR.privateKey }) as Record<string, string>;
+    const credential = createLoginCredential(FIXED_INPUT);
+
+    expect(() => decryptLoginCredential(credential, inheritedKeys)).toThrow(LoginCredentialError);
+  });
+
   test("rejects tampered envelope tags before returning plaintext", () => {
     const credential = createLoginCredential(FIXED_INPUT);
     const [prefix, encodedEnvelope] = credential.split(".");

@@ -90,21 +90,26 @@ async function main(args: string[], context: CommandContext) {
   const { createUserDocumentReadinessCommandComposition } = await import(
     "@ops/composition/user-document-readiness-command"
   );
-  const composition = createUserDocumentReadinessCommandComposition({
-    databaseUrl: env.databaseUrl,
-    buildBatchSize: env.userDocument.rebuildBatchSize,
-    logger,
-    deadlineMs: options.deadlineMs,
-    redis,
-  });
+  let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs: options.deadlineMs,
-    shutdown: composition.shutdown,
-    run: (signal) =>
-      options.operation === "verify-postgres"
-        ? runUserDocumentPostgresGateCommand({ verifier: composition, logger }, { batchSize, signal })
-        : runUserDocumentRedisGateCommand({ verifier: composition, logger }, { batchSize, signal }),
+    async shutdown(reason) {
+      await composition?.shutdown(reason);
+    },
+    async run(signal) {
+      composition = createUserDocumentReadinessCommandComposition({
+        databaseUrl: env.databaseUrl,
+        buildBatchSize: env.userDocument.rebuildBatchSize,
+        logger,
+        deadlineMs: options.deadlineMs,
+        redis,
+        signal,
+      });
+      const runGate =
+        options.operation === "verify-postgres" ? runUserDocumentPostgresGateCommand : runUserDocumentRedisGateCommand;
+      return await runGate({ verifier: composition, logger }, { batchSize, signal });
+    },
   });
   context.exitCode = userDocumentGateExitCode(report);
 }

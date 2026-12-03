@@ -1,9 +1,16 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { UserStatus } from "@iam/contracts";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
-import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
+import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
+import { requireDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
+import { createUserDocumentReadinessCommandComposition } from "@ops/composition/user-document-readiness-command";
+import { createHangingRedisServer } from "../support/hanging-redis-server";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
+
+const opsRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
 beforeAll(async () => {
@@ -87,6 +94,82 @@ for (const operation of ["verify-postgres", "backfill", "repair"] as const) {
     expect(after).toEqual(before);
   }, 20_000);
 }
+
+for (const args of [["verify-redis"], ["repair", "--subject-access-only"]]) {
+  test.each(["deadline", "SIGTERM"] as const)(
+    `${args.join(" ")} closes a stalled Redis handshake on %s`,
+    async (reason) => {
+      await runWithOwnedTestResources(async ({ registerCleanup }) => {
+        const redis = await createHangingRedisServer();
+        registerCleanup(redis.close);
+        const command = startProcess(
+          spawnOwnedProcessTree({
+            executable: process.execPath,
+            args: [
+              "--no-env-file",
+              "run",
+              "src/index.ts",
+              "user-document",
+              ...args,
+              "--deadline-ms",
+              reason === "deadline" ? "300" : "30000",
+            ],
+            cwd: opsRoot,
+            env: {
+              ...process.env,
+              NODE_ENV: "test",
+              IAM_OPS_DATABASE_URL: harness.databaseUrl,
+              IAM_OPS_REDIS_URL: `redis://:test-password@127.0.0.1:${redis.port}/15`,
+              IAM_OPS_LOG_LEVEL: "info",
+              IAM_OPS_LOG_FORMAT: "json",
+            },
+          }),
+          { timeoutMs: 7_000 },
+        );
+        registerCleanup(command.stop);
+        await redis.waitForConnection(AbortSignal.timeout(5_000));
+        const started = performance.now();
+        if (reason === "SIGTERM") expect(command.child.kill("SIGTERM")).toBe(true);
+        const result = await command.completed;
+
+        expect(performance.now() - started).toBeLessThan(1_500);
+        expect(result.outcome).toEqual({ exitCode: reason === "deadline" ? 1 : 143, signal: null });
+        expect(result.executionFailure).toBeUndefined();
+        expect(result.cleanupFailure).toBeUndefined();
+        expect(command.output()).toContain(`"reason":"${reason}"`);
+        expect(command.output()).toContain("shutting down");
+        expect(command.output()).not.toMatch(/gate completed|backlog processed|publication":"not-verified/u);
+        expect(redis.connectionCount).toBe(0);
+      });
+    },
+    10_000,
+  );
+}
+
+test("an already aborted User Document readiness signal prevents a Redis connection", async () => {
+  await runWithOwnedTestResources(async ({ registerCleanup }) => {
+    const redis = await createHangingRedisServer();
+    registerCleanup(redis.close);
+    const reason = new Error("already aborted");
+    const composition = createUserDocumentReadinessCommandComposition({
+      databaseUrl: harness.databaseUrl,
+      buildBatchSize: 1,
+      logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
+      deadlineMs: 300,
+      redis: { host: "127.0.0.1", port: redis.port, db: 15 },
+      signal: AbortSignal.abort(reason),
+    });
+    registerCleanup(() => composition.shutdown("command-completed"));
+    let failure: unknown;
+    try {
+      await composition.verify({ batchSize: 1 });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBe(reason);
+    expect(redis.connectionCount).toBe(0);
+  });
+}, 10_000);
 
 async function inventory() {
   const [row] = await harness.sql`SELECT

@@ -1,5 +1,7 @@
+import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
 import { AuthzForbiddenError } from "@iam/runtime/errors";
 import type { Context, Next } from "hono";
+import { matchedRoutes } from "hono/route";
 import type {
   AdminAuthorizationActor,
   AdminAuthorizationPolicy,
@@ -85,9 +87,25 @@ export async function resolveAdminOrganizationResponsibilityAuthorizationForCont
 export function createAdminRestAuthorizationHandler(surface: AdminRestOperationSurface) {
   return async function adminRestAuthorizationHandler(c: Context, next: Next) {
     const tierBasePath = c.get("tierBasePath" as never) as unknown;
-    const relativePath = typeof tierBasePath === "string" ? c.req.path.slice(tierBasePath.length) || "/" : c.req.path;
-    const operation = surface.match(c.req.method, relativePath);
-    if (!operation) return await next();
+    const { method, path } = c.req;
+    if (
+      typeof tierBasePath !== "string" ||
+      tierBasePath === "" ||
+      (path !== tierBasePath && !path.startsWith(tierBasePath === "/" ? "/" : `${tierBasePath}/`))
+    ) {
+      throw new AuthzForbiddenError("无管理端操作权限");
+    }
+
+    const relativePath = tierBasePath === "/" ? path : path.slice(tierBasePath.length) || "/";
+    const operation = surface.match(method, relativePath);
+    if (!operation) {
+      const hasEndpoint = matchedRoutes(c).some(
+        (route) =>
+          getAdminOperationId(route.handler) !== null || (route.method !== "ALL" && !route.path.endsWith("/*")),
+      );
+      if (hasEndpoint) throw new AuthzForbiddenError("无管理端操作权限");
+      return await next();
+    }
 
     const requestInput = await readRequestInput(c);
     await authorizeAdminOperationForContext(c, {

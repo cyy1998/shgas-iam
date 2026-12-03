@@ -6,11 +6,19 @@ type Validator = (manifest: LoadedManifest) => ValidationIssue[];
 
 const validators: Validator[] = [
   validateSourceSchema,
+  validatePluginMetadataOwnership,
   validateTlsMaterial,
   validateSensitiveValues,
   validateTrustedProxy,
   validateIamLoggingPolicy,
 ];
+
+function validatePluginMetadataOwnership(manifest: LoadedManifest): ValidationIssue[] {
+  if (manifest.scope.app !== "iam" && manifest.resources.plugin_metadata.length > 0) {
+    return [{ code: "PLUGIN_METADATA_SCOPE_FORBIDDEN", file: manifest.manifest, path: "plugin_metadata" }];
+  }
+  return [];
+}
 
 function validateTlsMaterial(manifest: LoadedManifest): ValidationIssue[] {
   return manifest.resources.ssls.flatMap((resource, index) =>

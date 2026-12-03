@@ -1,6 +1,6 @@
-import { BAD_GATEWAY, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { BAD_GATEWAY, CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
 import { ApisixWriteError } from "../../apisix.error";
-import { serializePlan } from "../../output";
+import { serializeOwnershipEntries, serializePlan } from "../../output";
 import { sortChanges } from "../../planner";
 import { deleteOrder, writeOrder } from "../../resources";
 import type { ChangePlan, ManifestObject, PlannedChange } from "../../types";
@@ -18,6 +18,15 @@ export async function publishGatewayPlan(input: {
   block(): void;
 }) {
   const { writer, plan, signal } = input;
+  if (plan.conflicts.length > 0) {
+    throw new GatewayError(
+      "GATEWAY_OWNERSHIP_CONFLICT",
+      "Manifest resources conflict with existing APISIX resource ownership",
+      CONFLICT,
+      { writeAttempted: false, conflicts: serializeOwnershipEntries(plan.conflicts) },
+    );
+  }
+
   const targets: Target[] = [
     ...sortChanges([...plan.creates, ...plan.updates], writeOrder),
     ...(input.prune ? sortChanges(plan.deletes, deleteOrder) : []),

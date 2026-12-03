@@ -1,3 +1,4 @@
+import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts";
 import { and, eq } from "drizzle-orm";
 import type { DbClient } from "./index";
 import { clients } from "./schema/core/clients";
@@ -51,6 +52,16 @@ export function createClientSnapshotRepository(db: DbClient) {
         .where(where(code))
         .limit(1);
       return rows[0] ?? null;
+    },
+    async listEnabledSsoRedirectTargets() {
+      const rows = await db
+        .select({ clientCode: clients.clientCode, ssoConfig: clients.ssoConfig })
+        .from(clients)
+        .where(and(eq(clients.isDelete, false), eq(clients.status, ClientStatus.Enable), eq(clients.ssoEnabled, true)));
+      return rows.flatMap(({ clientCode, ssoConfig }) => {
+        const config = ClientSsoConfigSchema.safeParse(ssoConfig);
+        return config.success ? [{ clientCode, ssoConfig: config.data }] : [];
+      });
     },
     async loadCredential(code: string) {
       const rows = await db

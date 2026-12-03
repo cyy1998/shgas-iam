@@ -26,7 +26,7 @@ test("expires only the named session cookies at the root path", async () => {
     headers: { Cookie: "global_session=root; local_gateway_session=local" },
   });
   expect(response.headers.getSetCookie()).toEqual([
-    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax",
   ]);
 });
 

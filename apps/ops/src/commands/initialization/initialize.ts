@@ -50,7 +50,7 @@ async function main(args: string[]) {
       if (operation === "source") {
         const userEnv = parseUserDocumentCommandEnv(process.env);
         const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(process.env);
-        const user = createUserDocumentCommandComposition({ env: userEnv, logger, deadlineMs });
+        const user = createUserDocumentCommandComposition({ env: userEnv, logger, deadlineMs, signal });
         shutdowns.push(user.shutdown);
         const organization = createOrganizationDocumentBackfillCommandComposition({
           env: organizationEnv,

@@ -270,6 +270,53 @@ describe("resolveEffectiveRoles", () => {
 
     expect(batch.queryCount).toBe(single.queryCount);
   });
+
+  test("resolves 25,000 employment IDs in one database query", async () => {
+    if (!harness) throw new Error("PostgreSQL test harness did not initialize");
+    const { db, measureQueries } = harness;
+    const lastEmploymentId = 25_000;
+    await seedActiveEmploymentGraph(db);
+    await db.insert(employments).values({ id: lastEmploymentId, userId: 901, posId: 20, orgId: 12 });
+    await db
+      .insert(roles)
+      .values([
+        activeRole({ id: 200, roleCode: "employment-role", clientId: 1 }),
+        activeRole({ id: 201, roleCode: "position-role", clientId: 1 }),
+        activeRole({ id: 202, roleCode: "organization-role", clientId: 1 }),
+      ]);
+    await db
+      .insert(roleAssignments)
+      .values([
+        assignment(200, RoleAssignmentTargetType.Employment, 100),
+        assignment(201, RoleAssignmentTargetType.Position, 20),
+        assignment(202, RoleAssignmentTargetType.Organization, 10, true),
+      ]);
+
+    const employmentIds = Array.from({ length: lastEmploymentId }, (_, index) => index + 1);
+    const single = await measureQueries(() => resolver.resolveEffectiveRoles({ employmentIds: [100] }));
+    const batch = await measureQueries(() => resolver.resolveEffectiveRoles({ employmentIds }));
+
+    expect(single.queryCount).toBe(1);
+    expect(batch.queryCount).toBe(single.queryCount);
+    expect(batch.result.size).toBe(employmentIds.length);
+    expect([...batch.result].filter(([, roles]) => roles.length > 0)).toEqual([
+      [
+        100,
+        [
+          { id: 200, roleCode: "employment-role" },
+          { id: 202, roleCode: "organization-role" },
+          { id: 201, roleCode: "position-role" },
+        ],
+      ],
+      [
+        lastEmploymentId,
+        [
+          { id: 202, roleCode: "organization-role" },
+          { id: 201, roleCode: "position-role" },
+        ],
+      ],
+    ]);
+  });
 });
 
 describe("resolveAffectedUserIds", () => {

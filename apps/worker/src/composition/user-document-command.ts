@@ -27,6 +27,7 @@ export function createUserDocumentCommandComposition(options: {
   env: UserDocumentRepairEnv;
   logger: WorkerLogger;
   deadlineMs: number;
+  signal: AbortSignal;
   limit: number;
   postgresInvocationId: string;
   subjectAccessOnly?: boolean;
@@ -37,7 +38,7 @@ export function createUserDocumentCommandComposition(options: {
     scope: "user",
     invocationId: options.postgresInvocationId,
   });
-  const redis = createOfflineMaintenanceRedis(options.env.redis, new AbortController().signal);
+  const redis = createOfflineMaintenanceRedis(options.env.redis, options.signal);
   const clock = { nowDate: () => new Date(), now: Date.now };
   const subjectAccess = createWorkerSubjectAccess({ redis: redis.redis, clock });
   const repair = createSubjectAccessRepair({

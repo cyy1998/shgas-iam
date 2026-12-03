@@ -435,33 +435,42 @@ async function createMaintenanceFixture() {
     const deadlineMs = 15_000;
     let exitCode = 0;
     if (operation === "verify-postgres" || operation === "verify-redis") {
-      const composition = createUserDocumentReadinessCommandComposition({
-        databaseUrl: env.databaseUrl,
-        buildBatchSize: env.userDocument.rebuildBatchSize,
-        logger: commandLogger,
-        deadlineMs,
-        ...(operation === "verify-redis" ? { redis: env.redis } : {}),
-      });
-      stopExecutors.push(() => composition.shutdown("test-cleanup"));
+      let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
       const report = await runMaintenanceCommandWithLifecycle({
         deadlineMs,
-        shutdown: composition.shutdown,
-        run: (signal) =>
-          (operation === "verify-postgres" ? runUserDocumentPostgresGateCommand : runUserDocumentRedisGateCommand)(
-            { verifier: composition, logger: commandLogger },
-            { batchSize: 1, signal },
-          ),
+        async shutdown(reason) {
+          await composition?.shutdown(reason);
+        },
+        async run(signal) {
+          composition = createUserDocumentReadinessCommandComposition({
+            databaseUrl: env.databaseUrl,
+            buildBatchSize: env.userDocument.rebuildBatchSize,
+            logger: commandLogger,
+            deadlineMs,
+            signal,
+            ...(operation === "verify-redis" ? { redis: env.redis } : {}),
+          });
+          const { shutdown } = composition;
+          stopExecutors.push(() => shutdown("test-cleanup"));
+          const runGate =
+            operation === "verify-postgres" ? runUserDocumentPostgresGateCommand : runUserDocumentRedisGateCommand;
+          return await runGate({ verifier: composition, logger: commandLogger }, { batchSize: 1, signal });
+        },
       });
       exitCode = userDocumentGateExitCode(report);
     } else {
       const options = operation === "repair" ? parseUserDocumentRepairArgs(args) : {};
-      const composition = createUserDocumentCommandComposition({ env, logger: commandLogger, deadlineMs });
-      stopExecutors.push(() => composition.shutdown("test-cleanup"));
+      let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
       try {
         await runMaintenanceCommandWithLifecycle({
           deadlineMs,
-          shutdown: composition.shutdown,
+          async shutdown(reason) {
+            await composition?.shutdown(reason);
+          },
           async run(signal) {
+            composition = createUserDocumentCommandComposition({ env, logger: commandLogger, deadlineMs, signal });
+            const { shutdown } = composition;
+            stopExecutors.push(() => shutdown("test-cleanup"));
             if (operation === "backfill") {
               if (!composition.maintenance) throw new Error("User Document maintenance is required");
               return await runUserDocumentBackfillCommand(

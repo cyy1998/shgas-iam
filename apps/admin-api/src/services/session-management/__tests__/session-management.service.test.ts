@@ -1,8 +1,15 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
+import {
+  AdminLoginStateAuditFailedAfterEffectError,
+  AdminLoginStateAuditFailedError,
+  AdminLoginStateUnavailableError,
+  AdminSessionCurrentProtectedError,
+} from "@admin-api/services/session-management/session-management.error";
 import type {
   AdminLoginRestrictionPort,
   AdminLoginRestrictionState,
+  AdminSessionControlPort,
   AdminSessionManagementServiceDeps,
   AdminSessionUserControlPort,
   AdminSessionUserSummary,
@@ -14,6 +21,8 @@ import type {
   AdminSessionRevokeInput,
 } from "@admin-api/services/session-management/session-management.type";
 import { UserStatus } from "@iam/contracts";
+import { SystemLogEvent } from "@iam/runtime/logger";
+import type { CapturedSession } from "@iam/session-kernel";
 
 function subjectIdentifierFor(userId: number) {
   return `00000000-0000-4000-8000-${String(userId).padStart(12, "0")}`;
@@ -187,6 +196,7 @@ interface CreateRevokeHarnessOptions {
   actor?: AdminSessionActorContext;
   audit?: AdminAuditContext;
   auditError?: unknown;
+  executeCapturedSessions?: AdminSessionControlPort["executeCapturedSessions"];
   userControlError?: unknown;
   userSummary?: RevokeSummaryFixture;
 }
@@ -241,6 +251,7 @@ function createRevokeHarness(options: CreateRevokeHarnessOptions = {}) {
       getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => []),
     },
     control: {
+      executeCapturedSessions: options.executeCapturedSessions,
       revokePrincipalSession: async (...args) => {
         controlCalls.push(args);
         return revokeSummary({
@@ -296,6 +307,175 @@ function createRevokeHarness(options: CreateRevokeHarnessOptions = {}) {
     userControlCalls,
   };
 }
+
+describe("captured session revocation", () => {
+  const target = {
+    kind: "clientSession",
+    id: "00000000-0000-4000-8000-000000000042",
+    instance: "10000000-0000-4000-8000-000000000042",
+    userSessionId: "20000000-0000-4000-8000-000000000042",
+    subjectIdentifier: subjectIdentifierFor(42),
+    clientId: "client",
+  } satisfies CapturedSession;
+  const input: AdminSessionRevokeInput = { target: { type: "captured", targets: [target] } };
+  const noSessionActor = { actorUserId: 7, principalSessionId: null };
+  const emptyCounts = { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 0, failed: 0, unknown: 0 };
+  const protectedAudit = {
+    action: "admin.session.revoke",
+    actorType: "admin",
+    actorUserId: 7,
+    outcome: "failure",
+    targetType: "session_batch",
+    details: {
+      scope: "session",
+      changed: false,
+      currentPrincipalSessionProtected: true,
+      sessions: emptyCounts,
+    },
+  };
+
+  test("audits the protected rejection when the current session is missing", async () => {
+    const executeCapturedSessions = mock(async () => revokeSummary());
+    const { revoke, auditWrites } = createRevokeHarness({ input, actor: noSessionActor, executeCapturedSessions });
+
+    const failure = await revoke().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AdminSessionCurrentProtectedError);
+    expect(failure).toMatchObject({ httpStatus: 409 });
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]).toMatchObject(protectedAudit);
+    expect(executeCapturedSessions).not.toHaveBeenCalled();
+  });
+
+  test("reports protected audit failure before invoking session control", async () => {
+    const executeCapturedSessions = mock(async () => revokeSummary());
+    const auditError = new Error("Audit unavailable");
+    const { revoke, auditWrites, errorLogs } = createRevokeHarness({
+      input,
+      actor: noSessionActor,
+      executeCapturedSessions,
+      auditError,
+    });
+
+    const failure = await revoke().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AdminLoginStateAuditFailedError);
+    expect(failure).toMatchObject({ httpStatus: 500, cause: auditError });
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]).toMatchObject(protectedAudit);
+    expect(executeCapturedSessions).not.toHaveBeenCalled();
+    expect(errorLogs).toEqual([]);
+  });
+
+  test("reports unavailable when captured session control is absent", async () => {
+    const { revoke, auditWrites } = createRevokeHarness({ input });
+
+    const failure = await revoke().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AdminLoginStateUnavailableError);
+    expect(failure).toMatchObject({ httpStatus: 503 });
+    expect(auditWrites).toEqual([]);
+  });
+
+  test("maps a captured control rejection to unavailable without writing audit", async () => {
+    const controlError = new Error("Session storage unavailable");
+    const { revoke, auditWrites } = createRevokeHarness({
+      input,
+      executeCapturedSessions: async () => {
+        throw controlError;
+      },
+    });
+
+    const failure = await revoke().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AdminLoginStateUnavailableError);
+    expect(failure).toMatchObject({ httpStatus: 503, cause: controlError });
+    expect(auditWrites).toEqual([]);
+  });
+
+  test.each(["success", "failure"] as const)("returns the batch result and audits %s", async (outcome) => {
+    const failedTarget = {
+      ...target,
+      id: "00000000-0000-4000-8000-000000000043",
+      instance: "10000000-0000-4000-8000-000000000043",
+    };
+    const unfinished = outcome === "failure" ? [failedTarget] : [];
+    const results = [
+      { target, status: "terminated" as const },
+      ...unfinished.map((target) => ({ target, status: "failed" as const })),
+    ];
+    const executeCapturedSessions = mock(async () =>
+      revokeSummary({
+        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, results, unfinished },
+      }),
+    );
+    const targets = [target, ...unfinished];
+    const { revoke, auditWrites } = createRevokeHarness({
+      input: { target: { type: "captured", targets } },
+      executeCapturedSessions,
+    });
+
+    const result = await revoke();
+
+    const counts = { ...emptyCounts, clientSessionsTerminated: 1, failed: unfinished.length };
+    expect(executeCapturedSessions).toHaveBeenCalledWith(targets, "ps-current");
+    expect(result).toMatchObject({
+      changed: true,
+      result: { scope: "session", sessions: counts, batch: { results, unfinished } },
+    });
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]).toMatchObject({
+      action: "admin.session.revoke",
+      targetType: "session_batch",
+      outcome,
+      details: { changed: true, sessions: counts },
+    });
+  });
+
+  test.each([
+    { status: "unknown", expectedError: AdminLoginStateAuditFailedAfterEffectError },
+    { status: "failed", expectedError: AdminLoginStateAuditFailedError },
+  ] as const)("classifies audit failure for a batch with status $status", async ({ status, expectedError }) => {
+    const auditError = new Error("Audit unavailable");
+    const { revoke, auditWrites, errorLogs } = createRevokeHarness({
+      input,
+      auditError,
+      executeCapturedSessions: async () =>
+        revokeSummary({
+          sessions: {
+            userSessionsTerminated: 0,
+            clientSessionsTerminated: 0,
+            results: [{ status, target }],
+            unfinished: [target],
+          },
+        }),
+    });
+
+    const failure = await revoke().catch((error: unknown) => error);
+
+    const sessions = { ...emptyCounts, [status]: 1 };
+    expect(failure).toBeInstanceOf(expectedError);
+    expect(failure).toMatchObject({ httpStatus: 500, cause: auditError });
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]).toMatchObject({ outcome: "failure", details: { changed: false, sessions } });
+    if (status === "unknown") {
+      expect(errorLogs).toEqual([
+        [
+          expect.objectContaining({
+            event: SystemLogEvent.AdminLoginStateAuditFailedAfterEffect,
+            targetScope: "captured",
+            changed: false,
+            effectMayHaveOccurred: true,
+            sessions,
+          }),
+          "admin login state audit failed after effect",
+        ],
+      ]);
+    } else {
+      expect(errorLogs).toEqual([]);
+    }
+  });
+});
 
 describe("createSessionManagementService", () => {
   test("protects the current Principal Session without invoking Session Kernel control", async () => {

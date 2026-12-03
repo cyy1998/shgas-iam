@@ -1,5 +1,5 @@
 import type { z } from "@hono/zod-openapi";
-import type { EmploymentStatus, UserStatus } from "@iam/contracts";
+import type { EmploymentStatus } from "@iam/contracts";
 import type {
   EmploymentAdminCreateDtoSchema,
   EmploymentAdminPaginationQueryDtoSchema,
@@ -20,13 +20,6 @@ export interface AdminEmploymentRecordCreate {
   endTime: string | null;
   description: string | null;
   status: EmploymentStatus;
-}
-
-export interface AdminEmploymentAuthorizationFacts {
-  userStatus: UserStatus;
-  organizationId: number;
-  status: EmploymentStatus;
-  isPrimary: boolean;
 }
 
 export type AdminEmploymentRecordUpdate = {

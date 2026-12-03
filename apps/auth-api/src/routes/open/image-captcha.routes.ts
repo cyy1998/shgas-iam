@@ -8,6 +8,7 @@ import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import * as resp from "@iam/api-core/http";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import { ImageCaptchaAnswerSchema, ImageCaptchaChallengeSchema } from "@iam/contracts";
 import { OK, TOO_MANY_REQUESTS } from "@iam/contracts/http";
 
@@ -21,6 +22,7 @@ const errors = {
 };
 
 const imageChallenge = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: "/captcha/image/challenge",
   tags: ["Open"],
@@ -32,6 +34,7 @@ const imageChallenge = createRoute({
 });
 
 const imageAnswer = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: "/captcha/image/answer",
   tags: ["Open"],
@@ -55,13 +58,11 @@ export function createImageCaptchaRoutes(service: Pick<ImageCaptchaService, "cre
     .openapi(imageChallenge, async (c) => {
       const { ticket } = c.req.valid("json");
       const { ip } = getApiAuditRequestContext(c);
-      c.header("Cache-Control", "no-store");
       return c.json(resp.ok(await service.createChallenge(ticket, ip ?? undefined)), OK);
     })
     .openapi(imageAnswer, async (c) => {
       const { ticket, challengeId, answer } = c.req.valid("json");
       const { ip } = getApiAuditRequestContext(c);
-      c.header("Cache-Control", "no-store");
       return c.json(resp.ok(await service.verifyAnswer(ticket, challengeId, answer, ip ?? undefined)), OK);
     });
 }

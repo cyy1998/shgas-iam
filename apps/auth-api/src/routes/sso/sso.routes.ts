@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import { ClientCodeSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 
@@ -9,8 +10,10 @@ const CustomSsoClientCodeSchema = ClientCodeSchema.meta({
   description: "Client Code",
   example: "tender",
 });
+const OaTimestampSchema = z.string().regex(/^\d+$/u).openapi({ example: "1700000000000" });
 
 export const loginOA = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/thirdparty/{clientCode}`,
   tags,
@@ -24,7 +27,7 @@ export const loginOA = createRoute({
         .regex(/^[\w-]{43}$/u)
         .optional(),
       loginid: z.string().openapi({ example: "138550" }),
-      ts: z.string().openapi({ example: "1234" }),
+      ts: OaTimestampSchema,
       token: z.string().openapi({ example: "138550" }),
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
       client: CustomSsoClientCodeSchema,
@@ -40,6 +43,7 @@ export const loginOA = createRoute({
 });
 
 export const loginWX = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/third-party/wx`,
   tags,

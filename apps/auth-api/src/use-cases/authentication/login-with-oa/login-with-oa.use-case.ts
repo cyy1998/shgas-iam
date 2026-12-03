@@ -8,16 +8,22 @@ import { LoginFailedError } from "../login.error";
 import type { LoginWithOaDeps } from "./login-with-oa.port";
 import type { LoginWithOaInput, LoginWithOaOptions, LoginWithOaResult } from "./login-with-oa.type";
 
+function parseOaTimestamp(raw: string): number | null {
+  if (!/^\d+$/u.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 export function createLoginWithOaUseCase(deps: LoginWithOaDeps) {
   async function execute(input: LoginWithOaInput, options: LoginWithOaOptions = {}): Promise<LoginWithOaResult> {
     const client = await deps.clients.getClientByCode(input.clientCode);
     if (client === null) {
       throw new InvalidSsoClientError("非法client代码");
     }
-    const currentTimestamp = deps.clock.now();
+    const timestamp = parseOaTimestamp(input.timestamp);
     if (
-      deps.config.nodeEnv === "production" &&
-      Math.abs(currentTimestamp - Number.parseInt(input.timestamp)) >= 1000 * 300
+      timestamp === null ||
+      (deps.config.nodeEnv === "production" && Math.abs(deps.clock.now() - timestamp) >= 300_000)
     ) {
       throw new AuthzUnauthorizedError("token过期");
     }

@@ -17,7 +17,7 @@ function source(version: string) {
   return {
     service: {
       desc: version,
-      plugin_configs: [{ key: "shared", plugins: { "proxy-rewrite": { uri: `/${version}` } } }],
+      plugin_configs: [{ key: "shared", plugins: { "request-id": {}, "proxy-rewrite": { uri: `/${version}` } } }],
     },
     upstreams: [{ key: "api", type: "roundrobin", nodes: { "127.0.0.1:30000": 1 }, desc: version }],
     plugin_metadata: [
@@ -50,8 +50,8 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
   await withApisixFixture(async (fixture) => {
     const database = getDatabase();
     await database.db.insert(clients).values({
-      clientCode: "tender",
-      clientName: "Tender",
+      clientCode: "iam",
+      clientName: "IAM",
       clientSecret: "client-secret",
       extAttributes: {},
       status: ClientStatus.Enable,
@@ -69,7 +69,7 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
           rejectDelete &&
           init?.method === "DELETE" &&
           kind === "upstreams" &&
-          url.pathname.endsWith("tender.api.test")
+          url.pathname.endsWith("iam.api.test")
         ) {
           rejectDelete = false;
           journal.push({ method: "DELETE", kind, status: 400 });
@@ -100,7 +100,7 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
       app.request("/apply", {
         method: "POST",
         headers: { "content-type": "application/json", apikey: "client-secret" },
-        body: JSON.stringify({ scope: "test:tender", yaml, variables, prune }),
+        body: JSON.stringify({ scope: "test:iam", yaml, variables, prune }),
       });
     const initial = source("first");
     const published = await request(stringify(initial));
@@ -109,7 +109,7 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
     await remote.upsert("consumers", "prior_consumer", {
       username: "prior_consumer",
       plugins: { "key-auth": { key: "previous-consumer-key" } },
-      labels: { managed_by: "shgas-iam", source: "repo-manifest", app: "tender", env: "test" },
+      labels: { managed_by: "shgas-iam", source: "repo-manifest", app: "iam", env: "test" },
     });
     await remote.upsert("upstreams", "unmanaged", { nodes: { "127.0.0.1:30001": 1 }, type: "roundrobin" });
     const before = await remote.read();
@@ -162,7 +162,7 @@ test("real APISIX removes newly created targets after a rejected route write", a
       method: "POST",
       headers: { "content-type": "application/json", apikey: "client-secret" },
       body: JSON.stringify({
-        scope: "test:tender",
+        scope: "test:iam",
         yaml: stringify(desired),
         variables: { TLS_CERT: certificate, TLS_PRIVATE_KEY: privateKey, CONSUMER_KEY: "consumer-test-key" },
       }),

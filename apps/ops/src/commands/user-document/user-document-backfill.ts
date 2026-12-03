@@ -48,14 +48,19 @@ async function main(args: string[], context: CommandContext) {
     sourceApp: LoggerSourceApp.Ops,
   });
   const { createUserDocumentCommandComposition } = await import("@ops/composition/user-document-command");
-  const composition = createUserDocumentCommandComposition({ env, logger, deadlineMs });
-  const maintenance = composition.maintenance;
-  if (!maintenance) throw new Error("User Document maintenance is required");
+  let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
   await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs,
-    shutdown: composition.shutdown,
-    run: (signal) => runUserDocumentBackfillCommand({ maintenance, logger, config: { batchSize } }, signal),
+    async shutdown(reason) {
+      await composition?.shutdown(reason);
+    },
+    async run(signal) {
+      composition = createUserDocumentCommandComposition({ env, logger, deadlineMs, signal });
+      const maintenance = composition.maintenance;
+      if (!maintenance) throw new Error("User Document maintenance is required");
+      return await runUserDocumentBackfillCommand({ maintenance, logger, config: { batchSize } }, signal);
+    },
   });
 }
 export async function run(args: string[], context: CommandContext = process) {

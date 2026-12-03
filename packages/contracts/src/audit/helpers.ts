@@ -27,18 +27,31 @@ const SENSITIVE_KEYS = new Set([
   "verification_code",
 ]);
 
+const SENSITIVE_SUFFIXES = [
+  "token",
+  "secret",
+  "password",
+  "pwd",
+  "passwordhash",
+  "password_hash",
+  "password-hash",
+  "privatekey",
+  "private_key",
+  "private-key",
+  "apikey",
+  "api_key",
+  "api-key",
+];
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function normalizeKey(key: string) {
   return key.replace(/[^\w-]/g, "").toLowerCase();
 }
 
 function shouldRedactKey(key: string) {
   const normalized = normalizeKey(key);
-  return (
-    SENSITIVE_KEYS.has(normalized) ||
-    normalized.endsWith("token") ||
-    normalized.endsWith("_token") ||
-    normalized.endsWith("-token")
-  );
+  return SENSITIVE_KEYS.has(normalized) || SENSITIVE_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 }
 
 function redactValue(value: unknown): unknown {
@@ -50,7 +63,9 @@ function redactValue(value: unknown): unknown {
   }
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, shouldRedactKey(key) ? REDACTED : redactValue(item)]),
+      Object.entries(value)
+        .filter(([key]) => !FORBIDDEN_KEYS.has(key))
+        .map(([key, item]) => [key, shouldRedactKey(key) ? REDACTED : redactValue(item)]),
     );
   }
   return value;

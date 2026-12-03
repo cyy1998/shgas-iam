@@ -495,6 +495,7 @@ test("OIDC and Custom SSO admit and disclose distinct roles from the same publis
     const exchange = await custom.app.request("/sso/token", {
       method: "POST",
       headers: {
+        "X-Forwarded-For": "192.0.2.10",
         Authorization: `Basic ${Buffer.from(`${clientCode}:business-secret`).toString("base64")}`,
         "Content-Type": "application/x-www-form-urlencoded",
       },

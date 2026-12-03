@@ -14,7 +14,8 @@ import { useSso } from "@sso/models/sso-context";
 import { mobileSet, passwordChange, sendMobileBindingCode } from "@sso/services/account";
 import type { Employment } from "@sso/types/api";
 import { confirmPasswordRule, passwordRule, phoneRule, smsCodeRule } from "@sso/utils/form-check";
-import { getQuery } from "@sso/utils/url";
+import { assignBrowserLocation } from "@sso/utils/navigation";
+import { getQuery, resolveSafeSameOriginRedirect } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -101,9 +102,9 @@ export default function UserInfoPage() {
   };
 
   const back = () => {
-    const redirectUrl = getQuery("redirectUrl");
-    if (redirectUrl) {
-      window.location.href = redirectUrl;
+    const target = resolveSafeSameOriginRedirect(getQuery("redirectUrl"), window.location.origin);
+    if (target !== null) {
+      assignBrowserLocation(target);
     } else {
       void navigate(-1);
     }

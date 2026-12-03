@@ -118,14 +118,18 @@ function activeEmploymentWhere() {
 // Read the assignments and the graph in one statement snapshot. UNION deduplicates by
 // employment and role at each recursive step, including where different assignment sources meet.
 async function loadEffectiveRoles(db: DbClient, employmentIds: number[], clientId?: number) {
+  const targetEmploymentIds = sql`(select employment_id from target_employments)`;
   return await db.execute<EmploymentRoleRow>(sql`
-    with recursive effective(employment_id, role_id) as (
+    with recursive target_employments(employment_id) as (
+      select unnest(${sql.param(employmentIds)}::integer[])
+    ),
+    effective(employment_id, role_id) as (
       (
-        ${selectEmploymentAssignmentRoles(db, employmentIds)}
+        ${selectEmploymentAssignmentRoles(db, targetEmploymentIds)}
         union
-        ${selectPositionAssignmentRoles(db, employmentIds)}
+        ${selectPositionAssignmentRoles(db, targetEmploymentIds)}
         union
-        ${selectOrganizationAssignmentRoles(db, employmentIds)}
+        ${selectOrganizationAssignmentRoles(db, targetEmploymentIds)}
       )
       union
       select effective.employment_id, ${roleInclusions.memberRoleId}
@@ -140,7 +144,7 @@ async function loadEffectiveRoles(db: DbClient, employmentIds: number[], clientI
   `);
 }
 
-function selectEmploymentAssignmentRoles(db: DbClient, employmentIds: number[]) {
+function selectEmploymentAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
   return db
     .select(rootRoleSelection())
     .from(employments)
@@ -154,10 +158,10 @@ function selectEmploymentAssignmentRoles(db: DbClient, employmentIds: number[]) 
     .innerJoin(positions, eq(positions.id, employments.posId))
     .innerJoin(organizations, eq(organizations.id, employments.orgId))
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(and(inArray(employments.id, employmentIds), activeEmploymentWhere(), activeRoleWhere()));
+    .where(and(inArray(employments.id, targetEmploymentIds), activeEmploymentWhere(), activeRoleWhere()));
 }
 
-function selectPositionAssignmentRoles(db: DbClient, employmentIds: number[]) {
+function selectPositionAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
   return db
     .select(rootRoleSelection())
     .from(employments)
@@ -173,7 +177,7 @@ function selectPositionAssignmentRoles(db: DbClient, employmentIds: number[]) {
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
     .where(
       and(
-        inArray(employments.id, employmentIds),
+        inArray(employments.id, targetEmploymentIds),
         activeEmploymentWhere(),
         activePositionAssignmentTargetWhere(),
         activeRoleWhere(),
@@ -181,7 +185,7 @@ function selectPositionAssignmentRoles(db: DbClient, employmentIds: number[]) {
     );
 }
 
-function selectOrganizationAssignmentRoles(db: DbClient, employmentIds: number[]) {
+function selectOrganizationAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
   return db
     .select(rootRoleSelection())
     .from(employments)
@@ -199,7 +203,7 @@ function selectOrganizationAssignmentRoles(db: DbClient, employmentIds: number[]
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
     .where(
       and(
-        inArray(employments.id, employmentIds),
+        inArray(employments.id, targetEmploymentIds),
         activeEmploymentWhere(),
         eq(assignmentOrganization.status, OrganizationStatus.Enable),
         eq(assignmentOrganization.isDelete, false),

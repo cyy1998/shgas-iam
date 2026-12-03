@@ -68,17 +68,21 @@ async function main(args: string[], context: CommandContext) {
     sourceApp: LoggerSourceApp.Ops,
   });
   const { createUserDocumentCommandComposition } = await import("@ops/composition/user-document-command");
-  const composition = createUserDocumentCommandComposition({
-    env,
-    logger,
-    deadlineMs: options.deadlineMs,
-    subjectAccessOnly: options.subjectAccessOnly,
-  });
+  let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs: options.deadlineMs,
-    shutdown: composition.shutdown,
-    run: async (signal) => {
+    async shutdown(reason) {
+      await composition?.shutdown(reason);
+    },
+    async run(signal) {
+      composition = createUserDocumentCommandComposition({
+        env,
+        logger,
+        deadlineMs: options.deadlineMs,
+        subjectAccessOnly: options.subjectAccessOnly,
+        signal,
+      });
       await composition.connect();
       if (options.subjectAccessOnly) return await composition.repairSubjectAccess({ ...options, signal });
       return await composition.repair({ ...options, signal });

@@ -1,9 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import type { ClientSnapshotValue } from "@iam/client-snapshot";
+import {
+  ClientSnapshotUnavailableError,
+  type ClientSnapshotValue,
+  ClientSnapshotValueSchema,
+} from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import {
+  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
@@ -22,6 +27,7 @@ import {
 } from "@iam/contracts";
 import { CustomSsoManagedFailure } from "@iam/custom-sso";
 import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
+import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import {
   clients,
   customAttributeDefinitions,
@@ -396,6 +402,128 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
   }
 });
 
+test("logout checks enabled Custom SSO and OIDC registrations before altering the browser session", async () => {
+  const { db } = getDatabase();
+  const custom = {
+    protocol: ClientSsoProtocol.CustomSso,
+    callbackType: ClientSsoCallbackType.Managed,
+    validRedirectUrls: ["https://business.example/return/*"],
+    subjectClaims: [SubjectClaim.SubjectIdentifier],
+  } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;
+  const oidc = {
+    protocol: ClientSsoProtocol.Oidc,
+    clientType: OidcClientType.Public,
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: ["https://rp.example/logout?complete=yes"],
+    allowedScopes: [OidcScope.OpenId],
+  } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;
+  const defaults = { clientSecret: "internal-secret", extAttributes: {}, ssoEnabled: true };
+  await db.insert(clients).values([
+    { ...defaults, clientCode: "business", clientName: "Business", ssoConfig: custom },
+    { ...defaults, clientCode: "oidc", clientName: "OIDC", ssoConfig: oidc },
+    {
+      ...defaults,
+      clientCode: "disabled",
+      clientName: "Disabled",
+      status: ClientStatus.Disable,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://disabled.example/logout"] },
+    },
+    {
+      ...defaults,
+      clientCode: "deleted",
+      clientName: "Deleted",
+      isDelete: true,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://deleted.example/logout"] },
+    },
+    {
+      ...defaults,
+      clientCode: "sso-off",
+      clientName: "SSO disabled",
+      ssoEnabled: false,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://sso-off.example/logout"] },
+    },
+  ]);
+  const repository = createClientSnapshotRepository(db);
+  let unavailable: "registry" | "snapshot" | undefined;
+  const f = await fixture({
+    async listEnabledSsoRedirectTargets() {
+      if (unavailable === "registry") throw new Error("Database unavailable");
+      return await repository.listEnabledSsoRedirectTargets();
+    },
+    clients: {
+      async acquire(code) {
+        if (unavailable === "snapshot") throw new ClientSnapshotUnavailableError();
+        const row = await repository.loadClient(code);
+        return row ? { kind: "present", value: ClientSnapshotValueSchema.parse(row) } : { kind: "absent" };
+      },
+    },
+  });
+  try {
+    const token = await f.login();
+    const headers = { Cookie: `global_session=${token}` };
+    const logout = (query: { client?: string; redirectUrl?: string }, init?: RequestInit) =>
+      f.app.request(`/sso/logout?${new URLSearchParams(query)}`, init);
+    for (const [redirectUrl, client] of [
+      ["/admin", undefined],
+      ["https://iam.internal/portal/login", undefined],
+      ["https://iam.example/portal/login", undefined],
+      ["https://business.example/return/done?keep=yes", "business"],
+      ["https://business.example/return/done?keep=yes", undefined],
+      ["https://rp.example/logout?complete=yes", "oidc"],
+      ["https://rp.example/logout?complete=yes", undefined],
+    ] as const) {
+      const response = await logout({ redirectUrl, ...(client ? { client } : {}) });
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe(redirectUrl);
+    }
+
+    for (const query of [
+      { redirectUrl: "https://unregistered.example/logout" },
+      { redirectUrl: "javascript:alert(1)" },
+      { redirectUrl: "//unregistered.example/" },
+      { redirectUrl: "https://user:pass@iam.example/" },
+      { redirectUrl: "https://rp.example:443/logout?complete=yes", client: "oidc" },
+      ...["disabled", "deleted", "sso-off"].flatMap((client) => {
+        const redirectUrl = `https://${client}.example/logout`;
+        return [{ client, redirectUrl }, { redirectUrl }];
+      }),
+    ]) {
+      const response = await logout(query, { headers });
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Location")).toBeNull();
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+    }
+    for (const source of ["registry", "snapshot"] as const) {
+      unavailable = source;
+      const response = await logout(
+        {
+          redirectUrl: "https://business.example/return/done",
+          ...(source === "snapshot" ? { client: "business" } : {}),
+        },
+        { headers },
+      );
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("3");
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+    }
+    const stillActive = await f.operations.run((operation) =>
+      f.kernel.forOperation(operation).resolveUserSession(token),
+    );
+    expect(stillActive.status).toBe("resolved");
+
+    const response = await logout({}, { headers });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/portal/login");
+    expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    const terminated = await f.operations.run((operation) =>
+      f.kernel.forOperation(operation).resolveUserSession(token),
+    );
+    expect(terminated.status).toBe("terminated");
+  } finally {
+    await f.close();
+  }
+});
+
 test("unified login guard preserves temporary Cookie state and logout terminates the observed root", async () => {
   const f = await fixture();
   try {
@@ -534,11 +662,13 @@ async function businessFixture(options: CustomSsoFixtureOptions = {}) {
       suffix = "",
       redirect = "https://app.example/callback",
       client = f.businessClientCode,
+      forwardedFor?: string,
     ) =>
       request(`/sso/token${suffix}`, {
         method: "POST",
         headers: {
           Authorization: `Basic ${Buffer.from(`${client}:${secret}`).toString("base64")}`,
+          ...(forwardedFor === undefined ? {} : { "X-Forwarded-For": forwardedFor }),
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({ code, redirect_uri: redirect }),
@@ -723,9 +853,7 @@ test.each(["managed", "business"])("%s Token can logout after callback classific
         ? new URL(response.headers.get("Location")!).searchParams.get("token")!
         : (await response.json()).data.sid;
     f.setClient({ ...f.getClient(), ssoConfig: purpose === "managed" ? businessConfig : f.config });
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     const used = await f.use(token);
     expect(used.status).toBe(401);
@@ -1462,6 +1590,116 @@ test("a wrong Client cannot use a business Token or invalidate its rightful use"
   }
 });
 
+test("five client authentication failures block by Client Code and IP before Code consumption", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    const original = await f.codes.inspectCode("app", code);
+    const before = await f.scope.inspect(target);
+    expect(original).not.toBeNull();
+    const ip = "192.0.2.10";
+    const exchange = (forwardedFor: string, secret?: string) =>
+      f.exchange(code, secret, undefined, undefined, undefined, forwardedFor);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const failed = await exchange(ip, "wrong");
+      expect(failed.status).toBe(400);
+      expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient });
+    }
+
+    const blocked = await exchange(`${ip}, 198.51.100.4`);
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SsoClientAuthRateLimited });
+    const retryAfter = Number(blocked.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(blocked.headers.get("X-IAM-Code-Consumption")).toBeNull();
+    expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
+    expect(await f.codes.inspectCode("app", code)).toEqual(original);
+    expect(await f.scope.inspect(target)).toEqual(before);
+
+    const other = await f.authorize("other");
+    expect((await f.exchange(other, undefined, undefined, undefined, "other", ip)).status).toBe(200);
+    expect((await exchange("192.0.2.11")).status).toBe(200);
+    expect((await exchange(ip)).status).toBe(429);
+  } finally {
+    await f.close();
+  }
+});
+
+test("untrusted forwarded IPs cannot bypass the real peer's client authentication limit", async () => {
+  const f = await businessFixture({ trustProxy: false });
+  try {
+    const code = await f.authorize();
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const failed = await f.exchange(code, "wrong", undefined, undefined, undefined, `192.0.2.${attempt}`);
+      expect(failed.status).toBe(400);
+    }
+    const blocked = await f.exchange(code, undefined, undefined, undefined, undefined, "192.0.2.10");
+    expect(blocked.status).toBe(429);
+    expect(await f.codes.inspectCode("app", code)).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test("successful HTTP exchange clears prior client authentication failures in Redis", async () => {
+  const f = await businessFixture();
+  try {
+    for (let round = 0; round < 2; round++) {
+      const code = await f.authorize();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        expect((await f.exchange(code, "wrong")).status).toBe(400);
+      }
+      expect((await f.exchange(code)).status).toBe(200);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("unavailable limiter Redis returns retryable 503 before touching Code or ClientSession", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    const original = await f.codes.inspectCode("app", code);
+    const before = await f.scope.inspect(target);
+    await f.clientAuthRedis.close();
+
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Retry-After")).toBe("3");
+    expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InternalError, data: null });
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBeNull();
+    expect(await f.codes.inspectCode("app", code)).toEqual(original);
+    expect(await f.scope.inspect(target)).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
+test("limiter Redis failure during successful delivery compensates the prepared Token", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    f.duringFacts(() => f.clientAuthRedis.close());
+
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Retry-After")).toBe("3");
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+    expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
+    expect(await f.codes.inspectCode("app", code)).toBeNull();
+    expect(await f.codes.tokenInventory()).toEqual([]);
+    expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
+  } finally {
+    await f.close();
+  }
+});
+
 test("business authentication and location rejection leave Code and exact relationship untouched", async () => {
   const f = await businessFixture();
   try {
@@ -1963,10 +2201,9 @@ test("root Cookie takes precedence over query application Token during logout", 
     const issued = await f.exchange(await f.authorize());
     const body = await issued.json();
     const currentRoot = await f.login();
-    const response = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-      { headers: { Cookie: `global_session=${currentRoot}` } },
-    );
+    const response = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`, {
+      headers: { Cookie: `global_session=${currentRoot}` },
+    });
     expect(response.status).toBe(302);
     const original = await f.use(body.data.sid);
     expect(original.status).toBe(200);
@@ -1995,9 +2232,7 @@ test("application Token logout terminates its root after the callback delivery p
         subjectClaims: client.ssoConfig.subjectClaims,
       },
     });
-    const response = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const response = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
     expect(response.status).toBe(302);
     const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
     expect(root.status).toBe("terminated");
@@ -2016,9 +2251,7 @@ test("managed application Token logout remains available during Client Maintenan
     f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
     f.state.permission = "disabled";
     const permissionReads = f.state.permissionReads;
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     expect(f.state.permissionReads).toBe(permissionReads);
     const original = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
@@ -2040,9 +2273,7 @@ for (const gate of ["disabled", "sso-disabled"] as const) {
         ...f.getClient(),
         ...(gate === "disabled" ? { status: ClientStatus.Disable } : { ssoEnabled: false }),
       });
-      const logout = await f.request(
-        `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-      );
+      const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
       expect(logout.status).toBe(401);
       const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
       expect(root.status).toBe("resolved");
@@ -2064,9 +2295,7 @@ test("application Token logout uses immutable owner and identity despite a later
       return await sessions.openClientSession(root.value, { clientId: "app", protocol: "oidc" });
     });
     expect(opened.status).toBe("reused");
-    const logout = await f.request(
-      `/sso/logout?${new URLSearchParams({ token: body.data.sid, redirectUrl: "https://app.example/logout" })}`,
-    );
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
     expect(logout.status).toBe(302);
     const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
     expect(root.status).toBe("terminated");

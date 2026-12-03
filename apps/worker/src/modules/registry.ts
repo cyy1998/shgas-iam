@@ -46,7 +46,13 @@ export async function startWorkerModules(modules: readonly WorkerModule[]) {
 }
 
 export async function closeWorkerModules(modules: readonly WorkerModule[]) {
+  const failures: unknown[] = [];
   for (const module of modules.toReversed()) {
-    await module.close();
+    try {
+      await module.close();
+    } catch (error) {
+      failures.push(error);
+    }
   }
+  if (failures.length > 0) throw new AggregateError(failures, "Worker modules failed to close");
 }

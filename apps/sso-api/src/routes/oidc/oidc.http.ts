@@ -23,8 +23,8 @@ import {
 import type { createSubjectAccessOperations } from "@iam/subject-access";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { getConnInfo } from "hono/bun";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { ClientIpUnavailableError, requireClientIp } from "../client-ip";
 import { redactRetiredLoginPath } from "../retired-login-path";
 
 export interface OidcRequestContext {
@@ -104,15 +104,6 @@ export function createOidcHttpRouter(options: {
     }
     return value;
   }
-  function clientIp(c: Context) {
-    if (options.trustProxy ?? true) {
-      const forwarded = c.req.header("X-Forwarded-For")?.split(",")[0]?.trim();
-      if (forwarded) return forwarded;
-    }
-    const peer = getConnInfo(c).remote.address;
-    if (!peer) throw new OidcProtocolError("temporarily_unavailable", "Client address unavailable", 503);
-    return peer;
-  }
   const cookieOptions = {
     path: "/oidc",
     httpOnly: true,
@@ -163,7 +154,8 @@ export function createOidcHttpRouter(options: {
       options.reportAdmissionDenied?.(value.clientCode, requestContext(c));
       return respond(c, value.response, !("error_uri" in value.response.parameters));
     }
-    if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+    if (value.clearGlobalSessionCookie)
+      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.kind === "response") return respond(c, value.response);
     // Expire the old, more specific Cookie before issuing its replacement.
     deleteCookie(c, "oidc_interaction_binding", cookieOptions);
@@ -186,6 +178,9 @@ export function createOidcHttpRouter(options: {
       options.reportExchangeFailure?.(error, requestContext(c));
       if (error.failure instanceof Error) error = error.failure;
     }
+    if (error instanceof ClientIpUnavailableError) {
+      error = new OidcProtocolError("temporarily_unavailable", error.message, 503);
+    }
     if (error instanceof OidcProtocolError) {
       options.reportProtocolFailure?.({
         ...requestContext(c),
@@ -194,7 +189,8 @@ export function createOidcHttpRouter(options: {
         path: redactRetiredLoginPath(c.req.path) ?? c.req.path,
         statusCode: error.status,
       });
-      if (error.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+      if (error.clearGlobalSessionCookie)
+        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
       if (error.response) return respond(c, error.response);
       if (error.status === 503) c.header("Retry-After", "3");
       if (new URL(c.req.url).pathname.endsWith("/me")) {
@@ -261,7 +257,8 @@ export function createOidcHttpRouter(options: {
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, requestIssuer(c)).begin(parameters, logoutBrowser(c)),
       );
-      if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+      if (value.clearGlobalSessionCookie)
+        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
       c.header(
@@ -414,8 +411,11 @@ export function createOidcHttpRouter(options: {
         known.some((key) => parameters.getAll(key).length > 1) || parameters.has("client_secret");
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
-      const ip = authentication === "client_secret_basic" && options.clientAuthRateLimiter ? clientIp(c) : "";
-      if (authentication === "client_secret_basic" && (await options.clientAuthRateLimiter?.isBlocked(clientId, ip))) {
+      const clientAuthIp =
+        authentication === "client_secret_basic" && options.clientAuthRateLimiter
+          ? requireClientIp(c, options.trustProxy ?? true)
+          : null;
+      if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {
         throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
       }
       try {
@@ -435,19 +435,15 @@ export function createOidcHttpRouter(options: {
             },
             async (value) => {
               const response = c.json(OidcTokenResponseSchema.parse(value));
-              if (authentication === "client_secret_basic") await options.clientAuthRateLimiter?.clear(clientId, ip);
+              if (clientAuthIp !== null) await options.clientAuthRateLimiter?.clear(clientId, clientAuthIp);
               return response;
             },
           ),
         );
         return response;
       } catch (error) {
-        if (
-          authentication === "client_secret_basic" &&
-          error instanceof OidcProtocolError &&
-          error.errorCode === "invalid_client"
-        ) {
-          await options.clientAuthRateLimiter?.recordFailure(clientId, ip);
+        if (clientAuthIp !== null && error instanceof OidcProtocolError && error.errorCode === "invalid_client") {
+          await options.clientAuthRateLimiter?.recordFailure(clientId, clientAuthIp);
         }
         throw error;
       }
@@ -474,7 +470,8 @@ export function createOidcHttpRouter(options: {
         .forOperation(operation, requestIssuer(c))
         .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
     );
-    if (value.clearGlobalSessionCookie) deleteCookie(c, "global_session", { path: "/" });
+    if (value.clearGlobalSessionCookie)
+      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
     if (value.completion)
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
     const wechatQr =

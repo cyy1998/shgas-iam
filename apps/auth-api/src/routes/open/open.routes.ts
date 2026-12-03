@@ -4,6 +4,7 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
+import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   IMAGE_CAPTCHA_PROOF_HEADER,
   IMAGE_CAPTCHA_TICKET_HEADER,
@@ -56,6 +57,7 @@ export const clientStatus = createRoute({
 });
 
 export const maskedMobile = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/recovery/users/{username}/masked-mobile`,
   tags,
@@ -87,6 +89,7 @@ export const maskedMobile = createRoute({
 });
 
 export const codeSend = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/sms/send`,
   tags,
@@ -112,6 +115,7 @@ export const codeSend = createRoute({
 });
 
 export const passwordReset = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/recovery/password-reset`,
   tags,
@@ -145,6 +149,7 @@ export const passwordReset = createRoute({
 });
 
 export const capChallenge = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/captcha/cap/{siteKey}/challenge`,
   tags,
@@ -171,6 +176,7 @@ export const capChallenge = createRoute({
 });
 
 export const capRedeem = createRoute({
+  middleware: [sensitiveNoStore],
   method: "post",
   path: `${routePrefix}/captcha/cap/{siteKey}/redeem`,
   tags,

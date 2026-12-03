@@ -63,6 +63,7 @@ export interface ChangePlan {
   updates: PlannedChange[];
   deletes: PlannedChange[];
   ignored: IgnoredChange[];
+  conflicts: IgnoredChange[];
 }
 
 export type FetchLike = (

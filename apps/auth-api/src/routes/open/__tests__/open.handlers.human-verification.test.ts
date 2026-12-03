@@ -100,6 +100,8 @@ describe("createOpenHandlers human verification", () => {
     expect(error).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
     expect(required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER)).toBe("image-ticket");
     expect(required.headers.get("Cache-Control")).toBe("no-store");
+    expect(required.headers.get("Pragma")).toBe("no-cache");
+    expect(required.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(getUserMobileByUsername).not.toHaveBeenCalled();
 
     const verified = await app.request(path, { headers: { [IMAGE_CAPTCHA_PROOF_HEADER]: "image-proof" } });

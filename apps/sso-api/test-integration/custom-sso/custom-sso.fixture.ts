@@ -17,6 +17,7 @@ import {
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { type CustomSsoCompositionOptions, createCustomSsoComposition } from "@sso-api/composition/custom-sso";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
+import { createCustomSsoClientAuthRateLimiter } from "@sso-api/services/sso/client-auth-rate-limit";
 import { Hono } from "hono";
 import { apiRedis } from "../support/fixture-lifecycle";
 import { createTestUserSession } from "../support/test-user-session.fixture";
@@ -33,6 +34,8 @@ export interface CustomSsoFixtureOptions {
   credentials?: CustomSsoCompositionOptions["access"]["credentials"];
   admission?: CustomSsoAuthorizationOptions["admission"];
   wechatQrEnabled?: boolean;
+  trustProxy?: boolean;
+  listEnabledSsoRedirectTargets?: CustomSsoCompositionOptions["listEnabledSsoRedirectTargets"];
 }
 
 export async function fixture({
@@ -47,6 +50,8 @@ export async function fixture({
   credentials,
   admission,
   wechatQrEnabled = false,
+  trustProxy = true,
+  listEnabledSsoRedirectTargets = async () => [],
 }: CustomSsoFixtureOptions = {}) {
   const url = apiRedis.url;
   const resources = createTestResourceCleanupStack();
@@ -60,6 +65,7 @@ export async function fixture({
     const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, trackStop);
     scope.close = close;
     const codes = await createCustomSsoRedisTestScope(url, trackStop);
+    const clientAuthRedis = await createCustomSsoRedisTestScope(url, trackStop);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const state = {
       generation: randomUUID(),
@@ -110,8 +116,21 @@ export async function fixture({
     );
     const composition = createCustomSsoComposition({
       ...loggerOptions,
+      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
+        redis: clientAuthRedis.redis,
+        namespace: codes.namespace,
+      }),
+      trustProxy,
       wechatQrEnabled,
       operations,
+      endpoints: {
+        ssoInternalOrigin: "https://iam.internal",
+        ssoExternalOrigin: "https://iam.example",
+        authorizationEndpoint: "/sso/authorize",
+        logoutEndpoint: "/sso/logout",
+        thirdPartyOAEndpoint: "/sso/thirdparty/oa",
+      },
+      listEnabledSsoRedirectTargets,
       authorization: {
         kernel,
         clients: clients ?? {
@@ -181,6 +200,7 @@ export async function fixture({
       scope,
       close,
       codes,
+      clientAuthRedis,
       kernel,
       state,
       businessClientCode,

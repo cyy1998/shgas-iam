@@ -232,8 +232,10 @@ function createUserDocumentWorkerModuleWithProjection<
     },
   };
   let worker: UserDocumentWorkerHandle | undefined;
+  let closing: Promise<void> | undefined;
 
   async function startConsumers() {
+    if (closing) throw new Error("User document worker module is closed");
     if (worker !== undefined) return;
 
     worker = (input.factories?.createWorker ?? createJobWorker<UserDocumentJobPayload, unknown, UserDocumentJobName>)({
@@ -271,12 +273,22 @@ function createUserDocumentWorkerModuleWithProjection<
     });
   }
 
-  async function close() {
+  async function closeResources() {
+    const failures: unknown[] = [];
     if (worker !== undefined) {
-      await worker.close();
+      try {
+        await worker.close();
+      } catch (error) {
+        failures.push(error);
+      }
       worker = undefined;
     }
-    await queue.close();
+    try {
+      await queue.close();
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length > 0) throw new AggregateError(failures, "User document worker shutdown failed");
   }
 
   return {
@@ -291,7 +303,10 @@ function createUserDocumentWorkerModuleWithProjection<
       },
     ],
     startConsumers,
-    close,
+    close() {
+      closing ??= closeResources();
+      return closing;
+    },
   };
 }
 

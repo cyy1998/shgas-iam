@@ -1,7 +1,11 @@
 import type { CustomSsoOperations } from "./protocol/operations";
 
 export type CustomSso = ReturnType<CustomSsoOperations["forOperation"]>;
-export { CustomSsoAdmissionUnavailableError, InvalidSsoClientError } from "./authorization.error";
+export {
+  CustomSsoAdmissionUnavailableError,
+  InvalidRedirectUriError,
+  InvalidSsoClientError,
+} from "./authorization.error";
 export { CustomSsoClientDeliveryUnauthorizedError } from "./client-delivery.error";
 export type { CustomSsoAuditPort, CustomSsoLoggerPort } from "./custom-sso.port";
 export { createSsoRedirectUrlValidator } from "./internal/redirect-url.validator";

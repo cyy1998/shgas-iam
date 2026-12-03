@@ -47,4 +47,32 @@ describe("worker module registry", () => {
 
     expect(closeOrder).toEqual(["second", "first"]);
   });
+
+  test("attempts every module in reverse order and reports each failure", async () => {
+    const closeOrder: string[] = [];
+    const first = module("first", closeOrder);
+    const middle = module("middle", closeOrder);
+    const last = module("last", closeOrder);
+    const firstError = new Error("first close failed");
+    const lastError = new Error("last close failed");
+    first.close = async () => {
+      closeOrder.push("first");
+      throw firstError;
+    };
+    last.close = () => {
+      closeOrder.push("last");
+      throw lastError;
+    };
+
+    let failure: unknown;
+    try {
+      await closeWorkerModules([first, middle, last]);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(closeOrder).toEqual(["last", "middle", "first"]);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure).toMatchObject({ errors: [lastError, firstError] });
+  });
 });

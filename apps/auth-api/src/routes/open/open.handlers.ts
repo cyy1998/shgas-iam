@@ -58,10 +58,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     const requestContext = getApiAuditRequestContext(c);
     const context = createHumanVerificationContext(requestContext, username);
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
-    if (proof) {
-      context.imageCaptchaProof = proof;
-      c.header("Cache-Control", "no-store");
-    }
+    if (proof) context.imageCaptchaProof = proof;
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.OpenUserInfoLookup, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
@@ -88,7 +85,6 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    c.header("Cache-Control", "no-store");
     if (isRecovery) {
       const targetUsername = requireRecoveryUsername(username);
       await deps.recoveryRateLimit.enforceSendSource(source);
@@ -129,7 +125,6 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
     const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
-    c.header("Cache-Control", "no-store");
     const requestContext = getApiAuditRequestContext(c);
     requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
     const context = createHumanVerificationContext(requestContext, username);

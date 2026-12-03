@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { loginPassword } from "@auth-api/routes/auth/auth.routes";
-import { capChallenge } from "@auth-api/routes/open/open.routes";
-import { loginWX } from "@auth-api/routes/sso/sso.routes";
+import { createImageCaptchaRoutes } from "@auth-api/routes/open/image-captcha.routes";
+import { capChallenge, capRedeem } from "@auth-api/routes/open/open.routes";
+import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
+import { loginOA, loginWX } from "@auth-api/routes/sso/sso.routes";
+import { createRouter } from "@iam/api-core/core/create-router";
 import { ApiErrorCode } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 
@@ -128,4 +131,62 @@ describe("auth routes", () => {
     ).toBe(false);
     expectCommonErrorResponses(capChallenge);
   });
+});
+
+test("OA and WeChat login redirects apply all sensitive response headers", async () => {
+  const handlers = createRootSsoHandlers({
+    authentication: {
+      loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
+      loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
+    },
+    config: { userSessionTtlSeconds: 3600 },
+  });
+  const app = createRouter().openapi(loginOA, handlers.loginOA).openapi(loginWX, handlers.loginWX);
+  const target = "client=app&redirectUrl=https%3A%2F%2Fapp.example";
+  for (const [path, token] of [
+    ["/thirdparty/oa?loginid=user&ts=123&token=proof", "oa-session"],
+    ["/third-party/wx?code=123", "wx-session"],
+  ]) {
+    const response = await app.request(`${path}&${target}`);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&token=${token}`);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  }
+});
+
+test("CAP and image captcha issuance routes apply all sensitive response headers on success and validation errors", async () => {
+  const app = createRouter()
+    .openapi(capChallenge, (c) => c.json({ challenge: { c: 1, s: 1, d: 1 }, token: "ch", expires: 60 }, 200))
+    .openapi(capRedeem, (c) => c.json({ success: true, token: "tk", expires: 60 }, 200))
+    .route(
+      "/",
+      createImageCaptchaRoutes({
+        createChallenge: async () => ({
+          challengeId: "a".repeat(43),
+          imageBase64: "data:image/svg+xml;base64,abc",
+        }),
+        verifyAnswer: async () => ({ result: "verified" as const, proof: "proof-token" }),
+      }),
+    );
+
+  for (const [path, body, expectedStatus] of [
+    ["/captcha/cap/site-1/challenge", undefined, 200],
+    ["/captcha/cap/site-1/redeem", { token: "ch", solutions: [1] }, 200],
+    ["/captcha/cap/site-1/redeem", { solutions: "invalid" }, 422],
+    ["/captcha/image/challenge", { ticket: "ticket-1" }, 200],
+    ["/captcha/image/challenge", {}, 422],
+    ["/captcha/image/answer", { ticket: "ticket-1", challengeId: "a".repeat(43), answer: "1234" }, 200],
+    ["/captcha/image/answer", {}, 422],
+  ] as const) {
+    const response = await app.request(path, {
+      method: "POST",
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    expect(response.status).toBe(expectedStatus);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  }
 });

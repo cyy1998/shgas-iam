@@ -14,18 +14,22 @@ export async function executeDocumentRepairInvocation(input: DocumentRepairInvoc
   });
   try {
     if (input.document === "user") {
-      const composition = createUserDocumentCommandComposition({
-        env: input.env,
-        logger,
-        deadlineMs: input.deadlineMs,
-        limit: input.limit,
-        postgresInvocationId: input.postgresInvocationId,
-      });
+      let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
       const report = await runMaintenanceCommandWithLifecycle({
         signals: process,
         deadlineMs: input.deadlineMs,
-        shutdown: composition.shutdown,
-        run: async (signal) => {
+        async shutdown(reason) {
+          await composition?.shutdown(reason);
+        },
+        async run(signal) {
+          composition = createUserDocumentCommandComposition({
+            env: input.env,
+            logger,
+            deadlineMs: input.deadlineMs,
+            limit: input.limit,
+            postgresInvocationId: input.postgresInvocationId,
+            signal,
+          });
           await composition.connect();
           return await composition.repair({ limit: input.limit, signal });
         },

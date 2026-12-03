@@ -2,7 +2,8 @@ import { ReloadOutlined, ToolOutlined } from "@ant-design/icons";
 import { ClientStatus } from "@iam/contracts";
 import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
 import { clientStatus } from "@sso/services/open";
-import { getQuery } from "@sso/utils/url";
+import { assignBrowserLocation } from "@sso/utils/navigation";
+import { getQuery, resolveSafeMaintenanceRetryTarget } from "@sso/utils/url";
 import { Button, message, Spin } from "antd";
 import { useState } from "react";
 import "./index.less";
@@ -11,9 +12,14 @@ export default function SystemMaintenancePage() {
   const [loading, setLoading] = useState(false);
 
   const handleRetry = async () => {
-    const clientCode = getQuery("client")?.trim();
-    if (!clientCode) {
-      message.warning("缺少应用上下文，请从业务系统重新发起登录。");
+    const clientCode = getQuery("client");
+    const target = resolveSafeMaintenanceRetryTarget(getQuery("redirectUrl"), clientCode, window.location.origin);
+    if (target === null) {
+      message.warning("无法安全重试，请从业务系统重新发起登录。");
+      return;
+    }
+    if (!clientCode?.trim()) {
+      assignBrowserLocation(target);
       return;
     }
 
@@ -21,10 +27,7 @@ export default function SystemMaintenancePage() {
     try {
       const data = await clientStatus({ clientCode });
       if (!data || data.status !== ClientStatus.Maintenance) {
-        const redirectUrl = getQuery("redirectUrl");
-        if (redirectUrl) {
-          window.location.href = redirectUrl;
-        }
+        assignBrowserLocation(target);
       }
     } finally {
       setLoading(false);

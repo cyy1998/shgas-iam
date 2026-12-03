@@ -25,7 +25,6 @@ describe("caller-owned manifest materialization", () => {
       expect(manifest.resources.routes[0]).not.toHaveProperty("key");
       expect(manifest.resources.routes[0]).not.toHaveProperty("upstream");
       expect(manifest.resources.routes[0]).not.toHaveProperty("plugin_config");
-      expect(manifest.resources.plugin_metadata).toMatchObject([{ id: "opentelemetry" }]);
     },
   );
 
@@ -55,7 +54,7 @@ describe("caller-owned manifest materialization", () => {
     expect(plugin_configs).toMatchObject([
       { id: "iam.api-plugin.test", name: "iam.api-plugin.test", labels: { ...reservedLabels, template: "api" } },
     ]);
-    expect(plugin_metadata).toMatchObject([{ labels: reservedLabels }]);
+    expect(plugin_metadata).toMatchObject([{ id: "opentelemetry", labels: reservedLabels }]);
     expect(routes).toMatchObject([{ labels: reservedLabels }]);
     expect(consumers).toMatchObject([{ labels: reservedLabels }]);
     expect(ssls).toMatchObject([{ labels: reservedLabels }]);
@@ -144,6 +143,17 @@ describe("caller-owned manifest materialization", () => {
 });
 
 describe("caller-owned manifest validation", () => {
+  it("rejects cluster-wide plugin metadata from a non-IAM app", () => {
+    const manifest = materializeManifest(
+      { service: {}, plugin_metadata: [sourceOpenTelemetryPluginMetadata()] },
+      "test:catalog",
+    );
+
+    expect(validateManifest(manifest)).toEqual([
+      { code: "PLUGIN_METADATA_SCOPE_FORBIDDEN", file: "request", path: "plugin_metadata" },
+    ]);
+  });
+
   it("rejects a route referencing an unknown upstream key when another upstream exists", () => {
     const manifest = materializeManifest(
       {
