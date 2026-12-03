@@ -90,6 +90,7 @@ export enum ApiErrorCode {
   RoleAssignmentTargetNotFound = "ROLE.ASSIGNMENT_TARGET_NOT_FOUND",
 
   InvalidSsoClient = "SSO.INVALID_CLIENT",
+  SsoClientAuthRateLimited = "SSO.CLIENT_AUTH_RATE_LIMITED",
   InvalidRedirectUri = "SSO.INVALID_REDIRECT_URI",
   InvalidAuthCode = "SSO.INVALID_AUTH_CODE",
   SubjectProjectionNotReady = "SUBJECT_PROJECTION_NOT_READY",

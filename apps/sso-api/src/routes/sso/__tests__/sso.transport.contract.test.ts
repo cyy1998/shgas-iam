@@ -5,8 +5,8 @@ import { sensitiveNoStore } from "@iam/api-core/http";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@iam/api-core/http/custom-sso-transport";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { SubjectProjectionNotReadyError } from "@iam/client-subject-projection";
-import { LoginPageGuardDecision } from "@iam/contracts";
-import type { CustomSsoExchangeResult } from "@iam/custom-sso";
+import { ApiErrorCode, LoginPageGuardDecision, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { CustomSsoExchangeFailure, type CustomSsoExchangeResult, InvalidSsoClientError } from "@iam/custom-sso";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createLogger } from "@iam/runtime/logger";
 import {
@@ -18,6 +18,7 @@ import { createAuthorizationHandlers } from "@sso-api/routes/sso/authorization.h
 import { createCallbackHandler } from "@sso-api/routes/sso/callback.handler";
 import * as routes from "@sso-api/routes/sso/sso.routes";
 import { createTokenHandler } from "@sso-api/routes/sso/token.handler";
+import type { ClientAuthRateLimiter } from "@sso-api/routes/sso/token.port";
 
 type CustomSsoManagedResult = {
   token: string;
@@ -26,8 +27,24 @@ type CustomSsoManagedResult = {
   state?: string;
 };
 
-function fixture() {
+function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
   const calls: unknown[] = [];
+  const consumed = new Set<string>();
+  const failures = new Map<string, number>();
+  const clientAuthRateLimiter = {
+    isBlocked: mock<ClientAuthRateLimiter["isBlocked"]>(async (clientCode, ip) =>
+      (failures.get(JSON.stringify([clientCode, ip])) ?? 0) >= 5
+        ? { blocked: true, retryAfterSeconds: 37 }
+        : { blocked: false },
+    ),
+    recordFailure: mock<ClientAuthRateLimiter["recordFailure"]>(async (clientCode, ip) => {
+      const key = JSON.stringify([clientCode, ip]);
+      failures.set(key, (failures.get(key) ?? 0) + 1);
+    }),
+    clear: mock<ClientAuthRateLimiter["clear"]>(async (clientCode, ip) => {
+      failures.delete(JSON.stringify([clientCode, ip]));
+    }),
+  };
   const exchange = mock(
     async (): Promise<CustomSsoExchangeResult> => ({
       sid: "token",
@@ -67,12 +84,15 @@ function fixture() {
   const custom = {
     forOperation: () => ({
       async exchange<T = CustomSsoExchangeResult>(
-        input: { clientCode: string; invalidParameters?: boolean },
+        input: { clientCode: string; clientSecret: string; code: string; invalidParameters?: boolean },
         deliver?: (value: CustomSsoExchangeResult) => T | Promise<T>,
       ) {
         calls.push(input);
-        if (input.invalidParameters) throw new BadRequestError();
+        if (input.clientSecret !== "secret") throw new InvalidSsoClientError();
+        const key = JSON.stringify([input.clientCode, input.code]);
+        if (input.invalidParameters || consumed.has(key)) throw new BadRequestError();
         const value = await exchange();
+        consumed.add(key);
         return deliver ? await deliver(value) : value;
       },
       async completeCallback<T = CustomSsoManagedResult>(
@@ -118,22 +138,49 @@ function fixture() {
     scheme: "basic",
   });
   app.openAPIRegistry.registerPath(routes.token);
-  app.post("/token", sensitiveNoStore, createTokenHandler({ custom, operations, retryAfterSeconds: 7 }));
+  app.post(
+    "/token",
+    sensitiveNoStore,
+    createTokenHandler({
+      custom,
+      operations,
+      retryAfterSeconds: 7,
+      clientAuthRateLimiter,
+      trustProxy,
+    }),
+  );
   app.openapi(routes.callback, createCallbackHandler({ custom, operations, retryAfterSeconds: 7 }));
   app.doc31("/doc", { openapi: "3.1.0", info: { title: "SSO", version: "1" } });
   const request = (
     client = "client",
     body: BodyInit = new URLSearchParams({ code: "code", redirect_uri: "https://app.example/complete" }),
     contentType = "application/x-www-form-urlencoded",
+    { secret = "secret", forwardedFor = "192.0.2.10" } = {},
   ) => ({
     method: "POST",
     headers: {
-      Authorization: `Basic ${Buffer.from(`${encodeCustomSsoClientCode(client)}:secret`).toString("base64")}`,
+      Authorization: `Basic ${Buffer.from(`${encodeCustomSsoClientCode(client)}:${secret}`).toString("base64")}`,
+      "X-Forwarded-For": forwardedFor,
       "Content-Type": contentType,
     },
     body,
   });
-  return { app, calls, exchange, callback, request };
+  const tokenRequest = ({
+    client = "client",
+    code = "code",
+    secret,
+    forwardedFor,
+  }: {
+    client?: string;
+    code?: string;
+    secret?: string;
+    forwardedFor?: string;
+  } = {}) =>
+    request(client, new URLSearchParams({ code, redirect_uri: "https://app.example/complete" }), undefined, {
+      secret,
+      forwardedFor,
+    });
+  return { app, calls, exchange, callback, request, tokenRequest, clientAuthRateLimiter };
 }
 
 test.each(["client", "legacy:client/中文", "legacy%3Aclient", "😀".repeat(33)])(
@@ -228,6 +275,9 @@ test("OpenAPI retains POST Basic and form token contract", async () => {
   expect(document.components.schemas.SsoTokenResult).toMatchObject({
     properties: { subject: { $ref: "#/components/schemas/CustomSsoSubjectProjectionV5" } },
   });
+  expect(document.paths["/token"].post.responses["429"].headers["Retry-After"]).toMatchObject({
+    schema: { type: "integer", minimum: 1 },
+  });
   expect(document.paths["/token"]).not.toHaveProperty("get");
 });
 
@@ -281,3 +331,112 @@ function expectExpiredCookie(cookie: string | undefined, name: string) {
   );
   expect(cookie).not.toContain("Secure");
 }
+
+test("five failed client authentications block the first forwarded IP without consuming its code", async () => {
+  const f = fixture();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const failure = await f.app.request("/token", f.tokenRequest({ secret: "wrong" }));
+    expect(failure.status).toBe(400);
+    expect(await failure.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient });
+  }
+
+  const blocked = await f.app.request("/token", f.tokenRequest({ forwardedFor: "192.0.2.10, 203.0.113.5" }));
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("Retry-After")).toBe("37");
+  expectSensitiveHeaders(blocked);
+  expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SsoClientAuthRateLimited });
+  expect(f.calls).toHaveLength(5);
+  expect(blocked.headers.get("X-IAM-Code-Consumption")).toBeNull();
+  expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
+
+  const otherClient = await f.app.request("/token", f.tokenRequest({ client: "other" }));
+  expect(otherClient.status).toBe(200);
+  const otherIp = await f.app.request("/token", f.tokenRequest({ forwardedFor: "192.0.2.11" }));
+  expect(otherIp.status).toBe(200);
+});
+
+test("a successful exchange clears prior client authentication failures for that Client and IP", async () => {
+  const f = fixture();
+  for (const code of ["first", "second"]) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const failure = await f.app.request("/token", f.tokenRequest({ code, secret: "wrong" }));
+      expect(failure.status).toBe(400);
+    }
+    const accepted = await f.app.request("/token", f.tokenRequest({ code }));
+    expect(accepted.status).toBe(200);
+  }
+});
+
+test("wrapped invalid-client failures count toward the same limit", async () => {
+  const f = fixture();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    expect((await f.app.request("/token", f.tokenRequest({ secret: "wrong" }))).status).toBe(400);
+  }
+
+  f.exchange.mockRejectedValueOnce(
+    new CustomSsoExchangeFailure(
+      new InvalidSsoClientError(),
+      "not_attempted",
+      {
+        status: "terminated",
+        target: {
+          kind: "clientSession",
+          id: randomUUID(),
+          instance: randomUUID(),
+          userSessionId: randomUUID(),
+          subjectIdentifier: randomUUID(),
+          clientId: "client",
+        },
+      },
+      "not_attempted",
+    ),
+  );
+  const failure = await f.app.request("/token", f.tokenRequest());
+  expect(failure.status).toBe(400);
+  expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+  expect((await f.app.request("/token", f.tokenRequest())).status).toBe(429);
+});
+
+test.each([true, false])("uses the Bun peer without a trusted forwarded IP (trustProxy=%s)", async (trustProxy) => {
+  const f = fixture({ trustProxy });
+  const env = { server: { requestIP: () => ({ address: "127.0.0.1", family: "IPv4", port: 32100 }) } };
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const forwardedFor = trustProxy ? "" : `192.0.2.${attempt}`;
+    const failure = await f.app.request("/token", f.tokenRequest({ secret: "wrong", forwardedFor }), env);
+    expect(failure.status).toBe(400);
+  }
+  const blocked = await f.app.request("/token", f.tokenRequest({ forwardedFor: trustProxy ? "" : "192.0.2.10" }), env);
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("Retry-After")).toBe("37");
+});
+
+test("missing peer address with an untrusted forwarded IP fails before exchange", async () => {
+  const f = fixture({ trustProxy: false });
+  const response = await f.app.request("/token", f.tokenRequest());
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("7");
+  expect(f.calls).toEqual([]);
+});
+
+test.each(["isBlocked", "recordFailure", "clear"] as const)(
+  "a limiter %s outage returns a retryable 503 without leaking Redis details",
+  async (action) => {
+    const f = fixture();
+    f.clientAuthRateLimiter[action].mockRejectedValueOnce(
+      Object.assign(new Error("redis://private"), {
+        retryability: RETRYABLE_SERVICE_UNAVAILABLE,
+      }),
+    );
+    const response = await f.app.request(
+      "/token",
+      f.tokenRequest({
+        secret: action === "recordFailure" ? "wrong" : "secret",
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("7");
+    expectSensitiveHeaders(response);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InternalError, data: null });
+    if (action === "isBlocked") expect(f.calls).toEqual([]);
+  },
+);

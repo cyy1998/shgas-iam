@@ -121,6 +121,7 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
       const exchanged = await f.app.request("/sso/token", {
         method: "POST",
         headers: {
+          "X-Forwarded-For": "192.0.2.10",
           Authorization: `Basic ${Buffer.from("iam:business-secret").toString("base64")}`,
           "Content-Type": "application/x-www-form-urlencoded",
         },

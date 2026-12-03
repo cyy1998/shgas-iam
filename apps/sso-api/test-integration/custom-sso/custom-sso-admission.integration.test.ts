@@ -171,6 +171,7 @@ test("closed admission skips document lookup; missing and corrupt documents retu
     const exchanged = await f.app.request("/sso/token", {
       method: "POST",
       headers: {
+        "X-Forwarded-For": "192.0.2.10",
         Authorization: `Basic ${Buffer.from(`${client}:business-secret`).toString("base64")}`,
         "Content-Type": "application/x-www-form-urlencoded",
       },

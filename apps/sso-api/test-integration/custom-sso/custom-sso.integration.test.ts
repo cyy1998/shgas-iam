@@ -8,6 +8,7 @@ import {
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import {
+  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
@@ -661,11 +662,13 @@ async function businessFixture(options: CustomSsoFixtureOptions = {}) {
       suffix = "",
       redirect = "https://app.example/callback",
       client = f.businessClientCode,
+      forwardedFor?: string,
     ) =>
       request(`/sso/token${suffix}`, {
         method: "POST",
         headers: {
           Authorization: `Basic ${Buffer.from(`${client}:${secret}`).toString("base64")}`,
+          ...(forwardedFor === undefined ? {} : { "X-Forwarded-For": forwardedFor }),
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({ code, redirect_uri: redirect }),
@@ -1582,6 +1585,116 @@ test("a wrong Client cannot use a business Token or invalidate its rightful use"
     const wrong = await f.use(data.sid, "other");
     expect(wrong.status).not.toBe(200);
     expect((await f.use(data.sid)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("five client authentication failures block by Client Code and IP before Code consumption", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    const original = await f.codes.inspectCode("app", code);
+    const before = await f.scope.inspect(target);
+    expect(original).not.toBeNull();
+    const ip = "192.0.2.10";
+    const exchange = (forwardedFor: string, secret?: string) =>
+      f.exchange(code, secret, undefined, undefined, undefined, forwardedFor);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const failed = await exchange(ip, "wrong");
+      expect(failed.status).toBe(400);
+      expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient });
+    }
+
+    const blocked = await exchange(`${ip}, 198.51.100.4`);
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SsoClientAuthRateLimited });
+    const retryAfter = Number(blocked.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(blocked.headers.get("X-IAM-Code-Consumption")).toBeNull();
+    expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
+    expect(await f.codes.inspectCode("app", code)).toEqual(original);
+    expect(await f.scope.inspect(target)).toEqual(before);
+
+    const other = await f.authorize("other");
+    expect((await f.exchange(other, undefined, undefined, undefined, "other", ip)).status).toBe(200);
+    expect((await exchange("192.0.2.11")).status).toBe(200);
+    expect((await exchange(ip)).status).toBe(429);
+  } finally {
+    await f.close();
+  }
+});
+
+test("untrusted forwarded IPs cannot bypass the real peer's client authentication limit", async () => {
+  const f = await businessFixture({ trustProxy: false });
+  try {
+    const code = await f.authorize();
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const failed = await f.exchange(code, "wrong", undefined, undefined, undefined, `192.0.2.${attempt}`);
+      expect(failed.status).toBe(400);
+    }
+    const blocked = await f.exchange(code, undefined, undefined, undefined, undefined, "192.0.2.10");
+    expect(blocked.status).toBe(429);
+    expect(await f.codes.inspectCode("app", code)).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test("successful HTTP exchange clears prior client authentication failures in Redis", async () => {
+  const f = await businessFixture();
+  try {
+    for (let round = 0; round < 2; round++) {
+      const code = await f.authorize();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        expect((await f.exchange(code, "wrong")).status).toBe(400);
+      }
+      expect((await f.exchange(code)).status).toBe(200);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("unavailable limiter Redis returns retryable 503 before touching Code or ClientSession", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    const original = await f.codes.inspectCode("app", code);
+    const before = await f.scope.inspect(target);
+    await f.clientAuthRedis.close();
+
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Retry-After")).toBe("3");
+    expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InternalError, data: null });
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBeNull();
+    expect(await f.codes.inspectCode("app", code)).toEqual(original);
+    expect(await f.scope.inspect(target)).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
+test("limiter Redis failure during successful delivery compensates the prepared Token", async () => {
+  const f = await businessFixture();
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    f.duringFacts(() => f.clientAuthRedis.close());
+
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Retry-After")).toBe("3");
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+    expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
+    expect(await f.codes.inspectCode("app", code)).toBeNull();
+    expect(await f.codes.tokenInventory()).toEqual([]);
+    expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
   } finally {
     await f.close();
   }

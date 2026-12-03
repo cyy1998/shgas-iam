@@ -83,7 +83,9 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
-兑换失败、返回 `500`/`503` 或结果未知时，弃用旧 Code 并重新授权。认证并定位原应用会话后的拒绝（含遇到 Maintenance）会尝试终止原 `ClientSession`（可能使同应用旧 Token 失效）；响应中可选的 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation`、`X-IAM-Token-Compensation` 诊断头仅供排障，出现 `unknown`/`failed` 时切勿假定撤销已成功。
+首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换会清除该 Client Code 和来源 IP 的失败记录。
+
+其他兑换失败、返回 `500`/`503` 或结果未知时，弃用旧 Code 并重新授权。认证并定位原应用会话后的拒绝（含遇到 Maintenance）会尝试终止原 `ClientSession`（可能使同应用旧 Token 失效）；响应中可选的 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation`、`X-IAM-Token-Compensation` 诊断头仅供排障，出现 `unknown`/`failed` 时切勿假定撤销已成功。
 
 ## managed：托管回调
 
@@ -150,4 +152,6 @@ return redirect(url.toString());
 
 ## 退出与接入方责任
 
-浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。`business` 模式应先清本地会话与 Cookie 再跳 IAM 退出，并在服务端妥善保管 `sid`。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。
+浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和 IAM 受管内外网 origin 下的地址。外部地址须匹配已启用且开启 SSO 的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供 `client` 时仅核对该应用，省略时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
+
+`business` 模式应先清本地会话与 Cookie 再跳 IAM 退出，并在服务端妥善保管 `sid`。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。

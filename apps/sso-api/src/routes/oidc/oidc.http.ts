@@ -23,8 +23,8 @@ import {
 import type { createSubjectAccessOperations } from "@iam/subject-access";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { getConnInfo } from "hono/bun";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { ClientIpUnavailableError, requireClientIp } from "../client-ip";
 import { redactRetiredLoginPath } from "../retired-login-path";
 
 export interface OidcRequestContext {
@@ -104,15 +104,6 @@ export function createOidcHttpRouter(options: {
     }
     return value;
   }
-  function clientIp(c: Context) {
-    if (options.trustProxy ?? true) {
-      const forwarded = c.req.header("X-Forwarded-For")?.split(",")[0]?.trim();
-      if (forwarded) return forwarded;
-    }
-    const peer = getConnInfo(c).remote.address;
-    if (!peer) throw new OidcProtocolError("temporarily_unavailable", "Client address unavailable", 503);
-    return peer;
-  }
   const cookieOptions = {
     path: "/oidc",
     httpOnly: true,
@@ -186,6 +177,9 @@ export function createOidcHttpRouter(options: {
     if (error instanceof OidcExchangeFailure) {
       options.reportExchangeFailure?.(error, requestContext(c));
       if (error.failure instanceof Error) error = error.failure;
+    }
+    if (error instanceof ClientIpUnavailableError) {
+      error = new OidcProtocolError("temporarily_unavailable", error.message, 503);
     }
     if (error instanceof OidcProtocolError) {
       options.reportProtocolFailure?.({
@@ -417,7 +411,10 @@ export function createOidcHttpRouter(options: {
         known.some((key) => parameters.getAll(key).length > 1) || parameters.has("client_secret");
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
-      const ip = authentication === "client_secret_basic" && options.clientAuthRateLimiter ? clientIp(c) : "";
+      const ip =
+        authentication === "client_secret_basic" && options.clientAuthRateLimiter
+          ? requireClientIp(c, options.trustProxy ?? true)
+          : "";
       if (authentication === "client_secret_basic" && (await options.clientAuthRateLimiter?.isBlocked(clientId, ip))) {
         throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
       }

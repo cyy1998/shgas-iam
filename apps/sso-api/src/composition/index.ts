@@ -28,6 +28,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type { Context } from "hono";
 import postgres from "postgres";
 import { type Env, parseSsoApiEnv } from "../env";
+import { createCustomSsoClientAuthRateLimiter } from "../services/sso/client-auth-rate-limit";
 import { createCustomSsoComposition } from "./custom-sso";
 import { createOidcComposition } from "./oidc";
 import { createProtocolOperations } from "./sessions";
@@ -118,6 +119,8 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
         ssoExternalOrigin: env.sso.externalOrigin,
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
+      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace: env.sessionKernel.namespace }),
+      trustProxy: env.oidc.trustProxy,
     });
     const oidc = createOidcComposition({
       ...transport,

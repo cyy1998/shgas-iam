@@ -21,6 +21,7 @@ import { createTestResourceCleanupStack } from "@iam/test-support/external-test-
 import { createCustomSsoComposition } from "@sso-api/composition/custom-sso";
 import { createOidcComposition } from "@sso-api/composition/oidc";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
+import { createCustomSsoClientAuthRateLimiter } from "@sso-api/services/sso/client-auth-rate-limit";
 import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
 import { Hono } from "hono";
 import { createTestUserSession } from "../support/test-user-session.fixture";
@@ -189,6 +190,11 @@ export async function fixture({
     const custom =
       customState &&
       createCustomSsoComposition({
+        clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
+          redis: customState.redis,
+          namespace: customState.namespace,
+        }),
+        trustProxy,
         authorization: {
           kernel,
           clients,

@@ -31,6 +31,7 @@ import {
 import * as routes from "@sso-api/routes/sso/sso.routes";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@sso-api/routes/sso/sso.security";
 import { createTokenHandler } from "@sso-api/routes/sso/token.handler";
+import type { ClientAuthRateLimiter } from "@sso-api/routes/sso/token.port";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@sso-api/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
 
 export interface CustomSsoCompositionOptions {
@@ -44,6 +45,8 @@ export interface CustomSsoCompositionOptions {
   logger: SsoEndpointsOptions["logger"];
   loginEndpoint: string;
   retryAfterSeconds: number;
+  clientAuthRateLimiter: ClientAuthRateLimiter;
+  trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   wechatQrEnabled?: boolean;
   endpoints?: SsoEndpointsOptions["config"];
@@ -129,7 +132,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   router.post(
     routes.token.path,
     sensitiveNoStore,
-    createTokenHandler({ custom: customAccess, operations, retryAfterSeconds }),
+    createTokenHandler({
+      custom: customAccess,
+      operations,
+      retryAfterSeconds,
+      clientAuthRateLimiter: options.clientAuthRateLimiter,
+      trustProxy: options.trustProxy,
+    }),
   );
   deliveryRouter.openapi(
     routes.authz,

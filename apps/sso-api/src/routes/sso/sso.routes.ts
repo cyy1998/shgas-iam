@@ -2,13 +2,14 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
+import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
 import { sensitiveNoStore } from "@iam/api-core/http";
 import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
   GatewayAuthzRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
-import { ClientCodeSchema } from "@iam/contracts";
+import { ApiErrorCode, ClientCodeSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { createCustomSsoUnavailableResponse } from "./custom-sso-retryable.openapi";
 import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
@@ -96,8 +97,17 @@ export const token = createRoute({
       createSuccessResponseSchema(SsoTokenResultSchema),
       "Independent credential 与受控主体投影",
     ),
+    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
+      ...jsonContent(
+        StandardErrorResponseSchema.extend({ code: z.literal(ApiErrorCode.SsoClientAuthRateLimited) }),
+        "该 Client Code 与来源 IP 的客户端认证失败次数达到上限。授权码尚未进入兑换。",
+      ),
+      headers: {
+        "Retry-After": { description: "可重试前等待的秒数", schema: { type: "integer", minimum: 1 } },
+      },
+    },
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: createCustomSsoUnavailableResponse(
-      "兑换暂时不可用；放弃旧 Code，等待后重新授权，不重放 token 请求",
+      "限流或兑换服务暂时不可用；放弃旧 Code，等待后重新授权，不重放 token 请求",
       "开始新授权前等待的秒数，不表示重试旧 Code",
     ),
   },
