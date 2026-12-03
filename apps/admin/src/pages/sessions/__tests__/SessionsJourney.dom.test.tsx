@@ -1,9 +1,10 @@
+import SessionsPage from "@admin/pages/sessions";
 import type {
   LoginRestrictionListItem,
   SessionListItem,
   SessionRevokeResult,
 } from "@admin/services/session-management";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   auditFailedAfterEffect,
   loginStateUnavailable,
@@ -12,7 +13,7 @@ import {
   type RpcResolvers,
 } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { act, fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
@@ -143,7 +144,7 @@ function list<T>(result: T[], { total = result.length, pageNum = 1, revoke = tru
   return { result, total, pageNum, pageSize: 20, pages: Math.ceil(total / 20), allowedActions: { revoke } };
 }
 
-function open(overrides: RpcResolvers = {}) {
+function open(overrides: RpcResolvers = {}, { inShell = true } = {}) {
   const rpc = mockAdminRpc({
     "admin.sessionManagement.listSessions": () => list(firstPageSessions),
     "admin.sessionManagement.listLoginRestrictions": () => list(firstPageLoginRestrictions),
@@ -151,7 +152,7 @@ function open(overrides: RpcResolvers = {}) {
     ...overrides,
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  const app = renderAdminApp("/iam-admin/sessions");
+  const app = inShell ? renderAdminApp("/iam-admin/sessions") : render(<SessionsPage />);
   return {
     ...app,
     inputs(name: string) {
@@ -376,6 +377,13 @@ it.each([
 ])(
   "confirms $name revocation and reports unified effects",
   async ({ row, action, target, users, clients, excluded, unknown }) => {
+    const cleanup = {
+      attempted: 2,
+      succeeded: 1,
+      failed: 1,
+      reference: "private-cleanup-id",
+      error: "private-cleanup-error",
+    };
     const result: SessionRevokeResult = {
       changed: true,
       result: {
@@ -383,7 +391,7 @@ it.each([
         generation: "unified",
         currentPrincipalSessionExcluded: Boolean(excluded),
         sessions: { userSessionsTerminated: users, clientSessionsTerminated: clients, excluded, failed: 0, unknown },
-        ...(unknown ? {} : { artifactCleanup: { attempted: 1, succeeded: 1, failed: 0 } }),
+        ...(unknown ? {} : { artifactCleanup: cleanup }),
       },
     };
     const app = open({ "admin.sessionManagement.revokeSessions": () => result });
@@ -412,10 +420,11 @@ it.each([
     const counts = `已终止 ${users} 个根会话、${clients} 个应用会话；保留 ${excluded} 个当前根`;
     const detail = unknown
       ? "失败 0 项，结果未知 1 项，请刷新后明确发起新操作"
-      : "产物回收尝试 1 项、成功 1 项、失败 0 项";
+      : "产物回收尝试 2 项、成功 1 项、失败 1 项";
     expect(await screen.findByText(`${counts}；${detail}`)).toBeVisible();
     await waitFor(() => expect(app.inputs("listSessions")).toHaveLength(reads + 1));
     expect(app.inputs("revokeSessions")).toEqual([{ target }]);
+    expect(screen.queryByText(/private-cleanup-/)).not.toBeInTheDocument();
   },
 );
 
@@ -444,6 +453,7 @@ it("paginates session records, applies an exact user filter, and refreshes expli
 });
 
 it("filters restrictions by exact user and decrements the countdown locally without polling", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const app = open({
     "admin.sessionManagement.listLoginRestrictions": ({ conditions }) =>
       list(conditions?.userId === 42 ? [firstPageLoginRestrictions[0]] : firstPageLoginRestrictions),
@@ -455,7 +465,14 @@ it("filters restrictions by exact user and decrements the countdown locally with
   expect(row.getByText("密码", { exact: true })).toBeVisible();
   const initial = countdown.textContent;
   const reads = app.inputs("listLoginRestrictions").length;
-  await waitFor(() => expect(countdown.textContent).not.toBe(initial), { timeout: 2500 });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5000);
+  try {
+    act(() => vi.advanceTimersByTime(1000));
+    expect(countdown.textContent).not.toBe(initial);
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
   expect(app.inputs("listLoginRestrictions")).toHaveLength(reads);
   fireEvent.change(screen.getByRole("combobox", { name: "筛选限制用户" }), { target: { value: "张" } });
   await app.user.click(await screen.findByText("张三（zhangsan）", { exact: true }));
@@ -498,5 +515,120 @@ it.each([false, true])(
     expect(screen.getByText(warning)).toBeVisible();
     expect(screen.getByText(/列表刷新成功不代表审计记录已补齐/)).toBeVisible();
     expect(app.inputs(mutation)).toEqual([restriction ? { userId: 43 } : { target: { type: "user", userId: 43 } }]);
+  },
+);
+
+it.each(["changed", "expired", "unavailable"] as const)(
+  "confirms a login lock release and handles a %s result",
+  async (outcome) => {
+    let released = false;
+    const app = open(
+      {
+        "admin.sessionManagement.listLoginRestrictions": () => list(released ? [] : [firstPageLoginRestrictions[1]]),
+        "admin.sessionManagement.releaseLoginRestriction": () => {
+          if (outcome === "unavailable") return loginStateUnavailable;
+          released = outcome === "changed";
+          return { changed: released, result: { failureStateCleared: true } };
+        },
+      },
+      { inShell: false },
+    );
+    await app.tab("临时登录限制");
+    await app.click("解除限制");
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("同时清除临时登录限制和当前失败历史");
+    expect(dialog).toHaveTextContent("新失败会立即重新计数");
+    expect(dialog).toHaveTextContent("不会撤销、创建、续期或恢复任何已有 Principal Session");
+    expect(app.inputs("releaseLoginRestriction")).toEqual([]);
+    await app.click("确认解除");
+    const feedback = {
+      changed: "临时登录限制已解除，当前失败历史已清理",
+      expired: "限制已自然过期或已被处理",
+      unavailable: "登录状态服务暂时不可用",
+    };
+    expect(await screen.findByText(feedback[outcome])).toBeVisible();
+    if (outcome === "changed") {
+      await waitFor(() => expect(screen.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument());
+    } else {
+      expect(screen.getByRole("row", { name: /已删除用户/ })).toBeVisible();
+    }
+    await waitFor(() => expect(app.inputs("listLoginRestrictions")).toHaveLength(outcome === "unavailable" ? 1 : 2));
+    expect(app.inputs("releaseLoginRestriction")).toEqual([{ userId: 43 }]);
+  },
+);
+
+it.each([false, true])("distinguishes an empty inventory from unavailable login state (%s)", async (unavailable) => {
+  const app = open(
+    { "admin.sessionManagement.listSessions": () => (unavailable ? loginStateUnavailable : list([])) },
+    { inShell: false },
+  );
+  if (unavailable) {
+    expect(await screen.findByText("登录状态服务暂时不可用")).toBeVisible();
+    expect(screen.queryByText("暂无数据")).not.toBeInTheDocument();
+  } else {
+    expect(
+      await within(await screen.findByRole("tabpanel", { name: "会话记录" })).findByText("暂无数据", {
+        selector: ".ant-empty-description",
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText("加载失败")).not.toBeInTheDocument();
+  }
+  expect(app.inputs("revokeSessions")).toEqual([]);
+});
+
+it("protects the current root and locks other revoke actions while a confirmed request is pending", async () => {
+  const gate = Promise.withResolvers<SessionRevokeResult>();
+  const app = open(
+    {
+      "admin.sessionManagement.revokeSessions": () => gate.promise,
+    },
+    { inShell: false },
+  );
+  const own = within(await screen.findByRole("row", { name: /张三/ }));
+  const other = within(screen.getByRole("row", { name: /已删除用户/ }));
+  expect(own.getByRole("button", { name: "强制下线本次" })).toBeDisabled();
+  await app.user.click(own.getByRole("button", { name: "强制下线本次" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await app.user.click(other.getByRole("button", { name: "强制下线本次" }));
+  try {
+    await app.click("确认下线");
+    await waitFor(() => expect(app.inputs("revokeSessions")).toHaveLength(1));
+    expect(own.getByRole("button", { name: "下线该用户全部" })).toBeDisabled();
+    expect(other.getByRole("button", { name: "下线该用户全部" })).toBeDisabled();
+  } finally {
+    gate.resolve({
+      changed: false,
+      result: {
+        scope: "session",
+        generation: "unified",
+        currentPrincipalSessionExcluded: false,
+        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 0, failed: 0, unknown: 0 },
+      },
+    });
+  }
+  await waitFor(() => expect(other.getByRole("button", { name: "下线该用户全部" })).toBeEnabled());
+  expect(app.inputs("revokeSessions")).toEqual([{ target: { type: "session", principalSessionId: "ps-deleted" } }]);
+});
+
+it.each(["会话记录", "临时登录限制"] as const)(
+  "clears stale rows and actions when %s cannot be refreshed",
+  async (tab) => {
+    let offline = false;
+    const app = open({
+      "admin.sessionManagement.listSessions": () => (offline ? loginStateUnavailable : list(firstPageSessions)),
+      "admin.sessionManagement.listLoginRestrictions": () =>
+        offline ? loginStateUnavailable : list(firstPageLoginRestrictions),
+    });
+    const restrictions = tab === "临时登录限制";
+    if (restrictions) await app.tab(tab);
+    const row = within(await screen.findByRole("row", { name: /已删除用户/ }));
+    const action = restrictions ? "解除限制" : "下线该用户全部";
+    expect(row.getByRole("button", { name: action })).toBeEnabled();
+    offline = true;
+    await app.click("手动刷新");
+    expect(await screen.findByText("登录状态服务暂时不可用")).toBeVisible();
+    expect(screen.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
+    expect(app.inputs(restrictions ? "listLoginRestrictions" : "listSessions")).toHaveLength(2);
   },
 );

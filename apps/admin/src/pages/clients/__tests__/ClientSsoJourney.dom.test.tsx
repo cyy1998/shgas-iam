@@ -263,3 +263,33 @@ it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
     expect(rpc.collectMutationRequests()).toEqual([]);
   },
 );
+
+it("refreshes permissions after an unknown Secret rotation and never reads a forbidden Secret", async () => {
+  const current = { ...initial, allowedActions: { ...initial.allowedActions, readSecret: false } };
+  let rotations = 0;
+  const rpc = mockAdminRpc({ "admin.clientSso.detail": () => current });
+  server.use(
+    mockCurrentAdminUser(),
+    http.post("*/rpc/admin.clientSso.rotateSecret", () => {
+      rotations++;
+      current.allowedActions.rotateSecret = false;
+      return HttpResponse.error();
+    }),
+    rpc.handler,
+  );
+  const { user } = renderAdminApp(path);
+  const rotate = await screen.findByRole("button", { name: "轮换 SSO Secret" });
+  const read = screen.getByRole("button", { name: "读取当前 Secret" });
+  expect(read).toBeDisabled();
+  await user.click(rotate);
+  expect(await screen.findByText(/操作未确认成功，可能已经生效/)).toBeVisible();
+  await waitFor(() => expect(rotate).toBeDisabled());
+  await user.click(screen.getByRole("button", { name: "刷新详情" }));
+  await waitFor(() =>
+    expect(rpc.requests.filter(({ procedure }) => procedure === "admin.clientSso.detail")).toHaveLength(3),
+  );
+  expect(read).toBeDisabled();
+  expect(rotate).toBeDisabled();
+  expect(rotations).toBe(1);
+  expect(rpc.collectMutationRequests()).toEqual([]);
+});

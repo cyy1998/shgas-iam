@@ -1,9 +1,14 @@
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { currentAdminUser } from "~admin/test/mocks/fixtures";
 import { server } from "~admin/test/mocks/server";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 import { loadCurrentAdminUser } from "../current-user";
+
+vi.mock("@admin/constants/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@admin/constants/config")>()),
+  API_PREFIX: "http://localhost/api/iam",
+}));
 
 registerMswLifecycle();
 

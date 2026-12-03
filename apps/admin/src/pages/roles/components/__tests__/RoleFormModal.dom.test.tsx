@@ -14,13 +14,6 @@ vi.mock("@admin/pages/roles/role-selectors", () => ({
     { label: "长编码应用", value: "x".repeat(64) },
   ],
 }));
-vi.mock("@ant-design/pro-components", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@ant-design/pro-components")>();
-  const ModalForm = (props: ComponentProps<typeof actual.ModalForm>) => (
-    <actual.ModalForm {...props} modalProps={{ ...props.modalProps, transitionName: "", maskTransitionName: "" }} />
-  );
-  return { ...actual, ModalForm, default: { ...actual, ModalForm } };
-});
 afterEach(cleanup);
 beforeEach(() => {
   createRole.mockReset().mockResolvedValue({ changed: true, result: { roleCode: "tender:admin" } });

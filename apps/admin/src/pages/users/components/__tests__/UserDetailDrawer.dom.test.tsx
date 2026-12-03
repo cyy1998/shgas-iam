@@ -181,17 +181,6 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
     },
   );
 
-  it("displays the role name in the user summary", async () => {
-    lifecycle.getUser.mockResolvedValue({
-      ...detail(EmploymentStatus.Enable),
-      roles: ["iam:hr-admin"],
-      roleNames: { "iam:hr-admin": "人事管理员" },
-    });
-    render(<UserDetailDrawer open username="zhangsan" onClose={vi.fn()} onChanged={vi.fn()} />);
-    expect(await screen.findByText("人事管理员")).toBeInTheDocument();
-    expect(screen.queryByText("iam:hr-admin")).not.toBeInTheDocument();
-  });
-
   it("replaces the roles when the selected user detail changes", async () => {
     lifecycle.getUser
       .mockResolvedValueOnce({
@@ -214,6 +203,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
     const view = render(<UserDetailDrawer {...props} username="first" />);
 
     expect(await screen.findByText("编辑角色")).toBeInTheDocument();
+    expect(screen.queryByText("first:editor")).not.toBeInTheDocument();
 
     view.rerender(<UserDetailDrawer {...props} username="second" />);
     expect(await screen.findByText("其他读取角色")).toBeInTheDocument();

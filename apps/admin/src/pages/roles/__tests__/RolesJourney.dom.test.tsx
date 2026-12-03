@@ -1,11 +1,25 @@
+import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo, RoleSearchParams } from "@admin/services/role";
-import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
-import { expect, it } from "vitest";
+import { ClientStatus, RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+import { confirmModal, findModal } from "~admin/test/mocks/factories";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
+import {
+  assignment,
+  assignments,
+  editRole,
+  mutation,
+  page,
+  profile,
+  reads,
+  registerRoleMutationFixture,
+  role,
+} from "./role-journey";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
@@ -153,8 +167,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
       queries.push(query);
       const { exactConditions, fuzzyConditions } = query.conditions;
       const text = fuzzyConditions.text ?? "";
-      const roles =
-        exactConditions.clientCode || text ? [container, ...earlier, member] : [container, member, ...earlier];
+      const roles = exactConditions.clientCode || text ? [container, ...earlier, member] : [container, member];
       const matches = roles.filter(
         (role) =>
           (!exactConditions.clientCode || role.client?.clientCode === exactConditions.clientCode) &&
@@ -180,7 +193,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  let app = renderAdminApp(path);
+  const app = render(<RolesPage />);
   const { user } = app;
   const editContainer = async () =>
     app.user.click(
@@ -194,7 +207,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     (await screen.findAllByText("门户应用（portal）", { exact: true })).at(-1) ??
       screen.getByRole("option", { name: /门户应用/ }),
   );
-  await user.type(direct.getByRole("combobox", { name: "添加直接成员" }), "工单审核");
+  fill(direct.getByRole("combobox", { name: "添加直接成员" }), "工单审核");
   const next = await direct.findByRole("button", { name: "成员结果下一页" });
   await waitFor(() => expect(next).toBeEnabled());
   await user.click(next);
@@ -216,14 +229,14 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
   const persisted = within(await drawer.findByRole("region", { name: "直接成员" }));
   expect(await persisted.findByText("工单审核", { exact: true })).toBeVisible();
 
-  app.unmount();
-  app = renderAdminApp(path);
+  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const memberRow = within(await screen.findByRole("row", { name: /portal:reviewer.*详情/ }));
   await app.user.click(memberRow.getByRole("button", { name: "详情" }));
   expect(within(await screen.findByRole("region", { name: "直接包含方" })).getByText(container.roleName)).toBeVisible();
 
-  app.unmount();
-  app = renderAdminApp(path);
+  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await editContainer();
   const reopened = within(await screen.findByRole("region", { name: "直接成员" }));
   await app.user.click(reopened.getByRole("button", { name: /移除.*工单审核/ }));
@@ -234,4 +247,189 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     { data: { inclusions: { addRoleIds: [member.id], removeRoleIds: [] } } },
     { data: { inclusions: { addRoleIds: [], removeRoleIds: [member.id] } } },
   ]);
+});
+
+describe("Role mutations", () => {
+  registerRoleMutationFixture();
+  it("lists Global Roles with no Client and filters by Role type", async () => {
+    const globalRole: RoleDetailVo = {
+      ...role,
+      id: 2,
+      roleCode: "global:reviewer",
+      roleName: "全局审核员",
+      roleType: RoleType.Global,
+      clientId: null,
+      client: null,
+    };
+    reads.search.mockImplementation((query: RoleSearchParams) =>
+      query.conditions.exactConditions.roleType === RoleType.Global ? [globalRole] : [role, globalRole],
+    );
+    reads.detail.mockImplementation(({ roleCode }: { roleCode: string }) =>
+      roleCode === globalRole.roleCode ? globalRole : role,
+    );
+    const { user } = await page();
+    const globalRow = await screen.findByRole("row", { name: /全局审核员/ });
+    expect(within(globalRow).getByRole("cell", { name: "全局角色" })).toBeVisible();
+    expect(within(globalRow).getByRole("cell", { name: "无" })).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "角色归属" }));
+    await user.click(await screen.findByText("全局角色", { selector: ".ant-select-item-option-content" }));
+    await waitFor(() => expect(screen.queryByText(role.roleName)).not.toBeInTheDocument());
+    expect(reads.search).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conditions: { fuzzyConditions: {}, exactConditions: { roleType: RoleType.Global } },
+      }),
+    );
+
+    await user.click(within(screen.getByRole("row", { name: /全局审核员/ })).getByRole("button", { name: "详情" }));
+    const currentProfile = within(await screen.findByRole("region", { name: "基本信息" }));
+    expect(currentProfile.getByText("全局角色")).toBeVisible();
+    expect(currentProfile.getByText("无")).toBeVisible();
+  });
+
+  describe("RolesPage mutation results through the role service", () => {
+    it.each([
+      { targetType: RoleAssignmentTargetType.Employment, status: 1, name: "张三 / 运营部 / 职员" },
+      { targetType: RoleAssignmentTargetType.Organization, status: null, name: "已删除对象" },
+    ])("omits internal target ids for $targetType with status $status", async ({ targetType, status, name }) => {
+      server.use(
+        http.get("*/rpc/admin.role.assignments.search", () =>
+          HttpResponse.json([
+            {
+              result: {
+                data: {
+                  result: [{ ...assignment, targetType, target: { id: 42, code: "42", name, status } }],
+                  total: 1,
+                },
+              },
+            },
+          ]),
+        ),
+      );
+      const { user } = await page();
+      await user.click(screen.getByRole("button", { name: "详情" }));
+      const panel = within(await screen.findByRole("region", { name: "分配对象" }));
+      expect(await panel.findByText(name)).toBeVisible();
+      expect(panel.queryByText("42")).not.toBeInTheDocument();
+    });
+
+    it("closes a committed assignment creation and retains the repair warning", async () => {
+      const requests = mutation("assignments.create", false, 500, true);
+      const { user } = await assignments();
+      await user.click(screen.getByRole("button", { name: "新增分配" }));
+      const form = await findModal("新增角色分配");
+      await user.click(form.getByRole("combobox", { name: "" }));
+      await user.click(await screen.findByText("授权根 A (ROOT-A)", { exact: true }));
+      const dialogs = await screen.findAllByRole("dialog");
+      await user.click(
+        within(dialogs[dialogs.length - 1]).getByRole("button", {
+          name: "确 定",
+        }),
+      );
+      await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+      expect(await screen.findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByText("新增角色分配", { selector: ".ant-modal-title" })).not.toBeInTheDocument(),
+      );
+      expect(requests).toHaveLength(1);
+    });
+
+    it("creates an assignment and refreshes the committed detail", async () => {
+      const requests = mutation("assignments.create");
+      const { user } = await assignments();
+      await user.click(screen.getByRole("button", { name: "新增分配" }));
+      const form = await findModal("新增角色分配");
+      await user.click(form.getByRole("combobox", { name: "" }));
+      await user.click(await screen.findByText("授权根 A (ROOT-A)", { exact: true }));
+      const dialogs = await screen.findAllByRole("dialog");
+      await user.click(
+        within(dialogs[dialogs.length - 1]).getByRole("button", {
+          name: "确 定",
+        }),
+      );
+      expect(await screen.findByText("分配已创建")).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+      await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    it("completes an edit without stale status and refreshes the list", async () => {
+      const requests = mutation("update");
+      const { user } = await editRole();
+      const name = profile().getByRole("textbox", { name: "角色名称" });
+      fill(name, "更新角色");
+      const searchesBeforeSubmit = reads.search.mock.calls.length;
+      await user.click(profile().getByRole("button", { name: /保\s*存/ }));
+      expect(await screen.findByText("角色已更新")).toBeInTheDocument();
+      expect(requests).toEqual([{ "0": { roleCode: "reader", data: { roleName: "更新角色" } } }]);
+      await waitFor(() => expect(profile().queryByRole("textbox", { name: "角色名称" })).not.toBeInTheDocument());
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(screen.getByRole("region", { name: "分配对象" })).toBeVisible();
+      await waitFor(() => expect(reads.search.mock.calls.length).toBeGreaterThan(searchesBeforeSubmit));
+    });
+
+    it.each([true, false])("reports status changed=%s", async (changed) => {
+      const requests = mutation("updateStatus", changed);
+      const { user } = await page();
+      await user.hover(screen.getByRole("button", { name: "状态" }));
+      await user.click(await screen.findByText("切为「暂停」"));
+      expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+    });
+    it.each([false, true])("confirms role deletion and handles rejection=%s", async (rejected) => {
+      const requests = mutation("delete", true, rejected ? 409 : undefined);
+      const { user } = await page();
+      await user.click(screen.getByRole("button", { name: "删除" }));
+      expect(requests).toEqual([]);
+      await confirmModal("删除角色 阅读角色？");
+      expect(await screen.findByText(rejected ? "角色写入失败" : "角色已删除")).toBeVisible();
+      expect(requests).toEqual([{ "0": { roleCode: role.roleCode } }]);
+      if (rejected) expect(screen.getByText(role.roleName)).toBeVisible();
+    });
+    it("rereads committed role details without replay and retains the warning", async () => {
+      reads.detail.mockReturnValueOnce(role).mockReturnValue({ ...role, roleName: "阅读角色修订" });
+      const requests = mutation("update", false, 500, true);
+      const { user } = await editRole();
+      fill(profile().getByRole("textbox", { name: "角色名称" }), "阅读角色修订");
+      await user.click(profile().getByRole("button", { name: /保\s*存/ }));
+      await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+      expect(
+        await within(screen.getByRole("dialog")).findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复"),
+      ).toBeVisible();
+      expect(await profile().findByText("阅读角色修订")).toBeVisible();
+      expect(profile().queryByRole("textbox", { name: "角色名称" })).not.toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+    });
+    it.each([true, false])("reports assignment scope changed=%s", async (changed) => {
+      const requests = mutation("assignments.updateScope", changed);
+      const { user } = await assignments();
+      await user.click(screen.getByRole("button", { name: "含下级" }));
+      expect(await screen.findByText(changed ? "作用范围已更新" : "无需修改")).toBeInTheDocument();
+      expect(requests).toEqual([
+        {
+          "0": {
+            roleCode: "reader",
+            assignmentId: 10,
+            includeDescendants: true,
+          },
+        },
+      ]);
+    });
+    it("refreshes an assignment committed failure without replay or losing its warning", async () => {
+      const requests = mutation("assignments.updateScope", false, 500, true);
+      const { user } = await assignments();
+      await user.click(screen.getByRole("button", { name: "含下级" }));
+      await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+      await waitFor(() => expect(reads.assignments.mock.calls.length).toBeGreaterThan(1));
+      expect(await screen.findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复")).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+    });
+    it("deletes an assignment and refreshes its list", async () => {
+      const requests = mutation("assignments.delete");
+      const { user } = await assignments();
+      await user.click(within(screen.getByRole("region", { name: "分配对象" })).getByText("删除"));
+      await confirmModal("删除 组织 分配？");
+      expect(await screen.findByText("分配已删除")).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+    });
+  });
 });

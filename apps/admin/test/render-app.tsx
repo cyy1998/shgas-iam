@@ -1,13 +1,13 @@
 import { adminRoutes } from "@admin/routes";
 import { restoreLoginRedirectState } from "@admin/utils/auth";
-import { act, cleanup, configure, render } from "@testing-library/react";
+import { cleanup, configure, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ConfigProvider, Modal, message } from "antd";
-import zhCN from "antd/locale/zh_CN";
+import { ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach } from "vitest";
+import { afterEach } from "vitest";
 
-const theme = { token: { motion: false } };
+import { domConfig } from "./dom-config";
+
 const routers = new Set<ReturnType<typeof createMemoryRouter>>();
 
 export function renderAdminApp(initialEntry: string, { restoreCallback = false } = {}) {
@@ -20,7 +20,7 @@ export function renderAdminApp(initialEntry: string, { restoreCallback = false }
   });
   routers.add(router);
   const view = render(
-    <ConfigProvider locale={zhCN} theme={theme}>
+    <ConfigProvider {...domConfig}>
       <RouterProvider router={router} />
     </ConfigProvider>,
   );
@@ -38,24 +38,10 @@ export function renderAdminApp(initialEntry: string, { restoreCallback = false }
 
 export function registerAdminAppLifecycle() {
   configure({ asyncUtilTimeout: 3000 });
-  beforeEach(() => {
-    ConfigProvider.config({
-      holderRender: (children) => (
-        <ConfigProvider locale={zhCN} theme={theme}>
-          {children}
-        </ConfigProvider>
-      ),
-    });
-  });
-  afterEach(async () => {
+  afterEach(() => {
     cleanup();
     for (const router of routers) router.dispose();
     routers.clear();
-    await act(async () => {
-      Modal.destroyAll();
-      message.destroy();
-    });
-    ConfigProvider.config({ holderRender: undefined });
     sessionStorage.clear();
     window.history.replaceState(null, "", "/");
   });

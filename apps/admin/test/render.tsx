@@ -3,9 +3,9 @@ import { AdminAccessContext } from "@admin/admin-access";
 import { type RenderOptions, render as testingLibraryRender } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfigProvider } from "antd";
-import zhCN from "antd/locale/zh_CN";
 import { createContext, type ReactElement, type ReactNode, useContext } from "react";
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
+import { domConfig } from "./dom-config";
 import { adminCapabilitySummary } from "./mocks/fixtures";
 
 type AdminAccess = ReturnType<typeof access>;
@@ -33,11 +33,9 @@ type AdminRenderOptions = RenderOptions & {
   path?: string;
 };
 
-const testTheme = { token: { motion: false } };
-
 function Providers({ children, router }: { children: ReactNode; router: ReturnType<typeof createMemoryRouter> }) {
   return (
-    <ConfigProvider locale={zhCN} theme={testTheme}>
+    <ConfigProvider {...domConfig}>
       <AdminAccessContext.Provider value={testAccess}>
         <RenderContentContext.Provider value={children}>
           <RouterProvider router={router} />
