@@ -22,7 +22,7 @@
 
 ## 交互与测试
 
-- 面向用户默认用中文。代码标识符、命令、路径、API 名称与引用保留原文。
+- 面向用户与 PR（标题与正文）默认用中文。代码标识符、命令、路径、API 名称与引用保留原文。
 - Bun 测试中的真实 I/O Promise 先普通 `await`，失败先捕获 rejection，再同步断言。禁用 `.resolves`、`.rejects` 与 async `toThrow`，规避事件循环重入悬挂。见[Bun 异步断言](docs/engineering/testing.md#bun-异步断言)。
 
 ## 工作流与 Issue 路由

@@ -34,7 +34,7 @@ Use this template for writing the PR body:
 
 ## Sections
 
-Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
+Skip all preambles and keep prose brief. Write the PR title and body in Chinese, keeping code identifiers, commands, file paths, API names, and domain terms from `GLOSSARY.md` verbatim.
 
 ### Summary
 
