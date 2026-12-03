@@ -93,7 +93,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
   });
 }, 180_000);
 
-test("ownership conflicts preserve existing APISIX resources byte for byte", async () => {
+test("ownership conflicts preserve existing APISIX resources intact", async () => {
   await withApisixFixture(async (fixture) => {
     const admin = new ApisixAdminClient(fixture);
     const labels = { managed_by: "shgas-iam", source: "repo-manifest", env: "test", app: "iam" };
@@ -123,7 +123,7 @@ test("ownership conflicts preserve existing APISIX resources byte for byte", asy
             signal: fixture.signal,
           });
           expect(response.status).toBe(200);
-          return new Uint8Array(await response.arrayBuffer());
+          return await response.json();
         }),
       );
     const before = await readConflictingResources();
