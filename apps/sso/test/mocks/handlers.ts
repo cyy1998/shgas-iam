@@ -6,6 +6,7 @@ import { authenticationConfig, currentUserInfo, resetPasswordMaskedMobile } from
 export const handlers = [
   http.get("*/sso/login-guard", () => ok({ decision: LoginPageGuardDecision.Login })),
   http.get("*/sso/.well-known/authentication-configuration", () => ok(authenticationConfig)),
+  http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: false })),
   http.get("*/api/iam/sso/user-info", () => ok(currentUserInfo)),
   http.post("*/api/iam/delegations/search", () => ok([])),
   http.post("*/api/iam/auth/sms/send", () => ok({ retryAfterSeconds: 37 })),

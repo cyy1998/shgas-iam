@@ -1,7 +1,7 @@
 import type { LoginPageGuardResult } from "@iam/contracts";
 import { UNAUTHORIZED } from "@iam/contracts/http";
 
-export type LoginPageGuardOutcome = "continue" | "login" | "wechat_qr" | "invalid_request" | "unavailable";
+export type LoginPageGuardOutcome = "continue" | "login" | "invalid_request" | "unavailable";
 
 function isDecision(value: unknown): value is LoginPageGuardResult["decision"] {
   return value === "continue" || value === "login";
@@ -22,7 +22,6 @@ function getProperty(value: unknown, property: string): unknown {
 
 function parseDecision(value: unknown): LoginPageGuardOutcome {
   const decision = getProperty(value, "decision");
-  if (decision === "login" && getProperty(value, "wechatQr") === true) return "wechat_qr";
   return isDecision(decision) ? decision : "unavailable";
 }
 

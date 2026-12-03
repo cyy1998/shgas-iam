@@ -15,7 +15,7 @@ describe("login page guard service", () => {
       new Response(
         JSON.stringify({
           code: 200,
-          data: { decision: LoginPageGuardDecision.Login },
+          data: { decision: LoginPageGuardDecision.Login, wechatQr: true },
           message: "success",
         }),
         {
@@ -26,14 +26,24 @@ describe("login page guard service", () => {
     );
     const { checkCustomSsoLoginPageGuard } = await import("@sso/services/login-page-guard");
 
-    await expect(
-      checkCustomSsoLoginPageGuard({
-        client: "iam-admin",
-        redirectUrl: "http://localhost:30080/iam-admin/",
-      }),
-    ).resolves.toBe("login");
+    const outcome = await checkCustomSsoLoginPageGuard({
+      client: "iam-admin",
+      redirectUrl: "http://localhost:30080/iam-admin/",
+    });
 
+    expect(outcome).toBe("login");
     const requestUrl = fetchMock.mock.calls[0]?.[0];
     expect(new URL(String(requestUrl), "http://localhost").pathname).toBe("/sso/login-guard");
+  });
+
+  it("returns only the OIDC guard decision when a legacy WeCom QR field is present", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ decision: LoginPageGuardDecision.Login, wechatQr: true }),
+    );
+    const { checkOidcLoginPageGuard } = await import("@sso/services/login-page-guard");
+
+    const outcome = await checkOidcLoginPageGuard("a".repeat(43));
+
+    expect(outcome).toBe("login");
   });
 });

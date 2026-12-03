@@ -39,7 +39,7 @@ export function mockImageCaptchaFallback() {
   return { capAttempts, handlers };
 }
 
-export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-login", wechatQr = false) {
+export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-login") {
   const requests: URL[] = [];
   const handler = http.get("*/sso/login-guard", ({ request }) => {
     requests.push(new URL(request.url));
@@ -48,7 +48,6 @@ export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-lo
     }
     return ok({
       decision: mode === "continue" ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
-      wechatQr,
     });
   });
   return { requests, handler };

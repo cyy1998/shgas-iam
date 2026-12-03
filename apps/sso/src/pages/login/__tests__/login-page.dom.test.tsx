@@ -4,6 +4,7 @@ import LoginPage from "@sso/pages/login";
 import { Modal } from "antd";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ok } from "~sso/test/mocks/auth";
 import { server } from "~sso/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor } from "~sso/test/render";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
@@ -32,11 +33,17 @@ describe("LoginPage", () => {
   });
 
   it.each(["", `?ssoReturn=${"a".repeat(43)}`])("rejects a login entry without protocol context: %s", async (query) => {
+    const fetch = vi.spyOn(globalThis, "fetch");
     window.history.replaceState({}, "", `/portal/login${query}`);
-    render(<LoginPage />, { withSso: true });
-    expect(await screen.findByText("登录地址校验未通过")).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("请输入您的工号")).not.toBeInTheDocument();
-    expect(withHumanVerification).not.toHaveBeenCalled();
+    try {
+      render(<LoginPage />, { withSso: true });
+      expect(await screen.findByText("登录地址校验未通过")).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText("请输入您的工号")).not.toBeInTheDocument();
+      expect(withHumanVerification).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalledWith("/api/iam/auth/capabilities", expect.anything());
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it("shows a strong failure prompt when password login is rejected", async () => {
@@ -78,7 +85,8 @@ describe("LoginPage", () => {
         return pending;
       });
       server.use(
-        http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login", wechatQr: true })),
+        http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login" })),
+        http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
         http.post("*/api/iam/auth/wechat-qr", ({ request }) => {
           qrStarted(Object.fromEntries(new URL(request.url).searchParams));
           return new HttpResponse(null, { status: 503 });
