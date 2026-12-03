@@ -94,9 +94,26 @@ export function createSessionManagementService(deps: AdminSessionManagementServi
     const currentPrincipalSessionId = actor.principalSessionId?.trim() || null;
 
     if (input.target.type === "captured") {
-      if (!currentPrincipalSessionId || !deps.control.executeCapturedSessions)
-        throw new AdminSessionCurrentProtectedError();
-      const summary = await deps.control.executeCapturedSessions(input.target.targets, currentPrincipalSessionId);
+      if (!currentPrincipalSessionId) {
+        return await rejectProtectedRevoke(
+          buildAdminSessionBatchRevokeAudit(
+            {
+              outcome: "failure",
+              result: emptySessionRevokeResult("session"),
+              currentPrincipalSessionProtected: true,
+            },
+            auditContext,
+          ),
+        );
+      }
+      if (!deps.control.executeCapturedSessions) throw new AdminLoginStateUnavailableError();
+
+      let summary: AdminSessionControlSummary;
+      try {
+        summary = await deps.control.executeCapturedSessions(input.target.targets, currentPrincipalSessionId);
+      } catch (cause) {
+        throw new AdminLoginStateUnavailableError(cause);
+      }
       const result = toSessionRevokeResult(summary, "session");
       await recordMutationAudit({
         audit: buildAdminSessionBatchRevokeAudit(
