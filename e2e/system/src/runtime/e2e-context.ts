@@ -40,11 +40,8 @@ export async function readE2ERunContext(path = process.env.IAM_E2E_CONTEXT_PATH)
 
 export async function resetE2EState(context: E2ERunContext) {
   const run = await readE2EResourceRun(context);
+  await stopWorker(run);
   const entries: E2ERedisSnapshotEntry[] = JSON.parse(await readFile(context.redisSnapshotPath, "utf8"));
-  const running = await runComposeCommand(run, ["ps", "--status", "running", "-q", "worker"], { timeoutMs: 10_000 });
-  if (running.exitCode !== 0) throw new Error(`E2E could not check Worker status:\n${running.output}`);
-  // The managed runner also captures Compose warnings from stderr.
-  if (!/^[a-f0-9]{12}(?:[a-f0-9]{52})?$/mu.test(running.output)) await startWorker(run);
   await restorePostgresSnapshot(run);
 
   const redis = new Redis(context.redisUrl, {
@@ -70,15 +67,20 @@ export async function resetE2EState(context: E2ERunContext) {
   }
 
   await resetE2EStubs(context.stubsOrigin, context.stubsToken, context.references.runId);
+  await startWorker(run);
 }
 
 export async function stopE2EWorker(context: E2ERunContext) {
-  const result = await runComposeCommand(await readE2EResourceRun(context), ["stop", "worker"], { timeoutMs: 30_000 });
-  if (result.exitCode !== 0) throw new Error(`E2E could not stop Worker:\n${result.output}`);
+  await stopWorker(await readE2EResourceRun(context));
 }
 
 export async function startE2EWorker(context: E2ERunContext) {
   await startWorker(await readE2EResourceRun(context));
+}
+
+async function stopWorker(run: E2EComposeRun) {
+  const result = await runComposeCommand(run, ["stop", "worker"], { timeoutMs: 30_000 });
+  if (result.exitCode !== 0) throw new Error(`E2E could not stop Worker:\n${result.output}`);
 }
 
 async function startWorker(run: E2EComposeRun) {
