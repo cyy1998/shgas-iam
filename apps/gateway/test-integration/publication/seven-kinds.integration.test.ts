@@ -5,11 +5,9 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { stringify } from "yaml";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
 import { createGatewayApp } from "../../src/http/app";
-import { normalizeForCompare } from "../../src/normalize";
 import { createClientCredentialReader } from "../../src/repositories/client-credential.repository";
-import { getResourceId, resourceDefinitions } from "../../src/resources";
+import { resourceDefinitions } from "../../src/resources";
 import { createGatewayService } from "../../src/services/gateway/gateway.service";
-import type { ManifestObject, ResourceKind } from "../../src/types";
 import { withApisixFixture } from "../support/apisix.fixture";
 import { certificate, privateKey } from "../support/tls.fixture";
 
@@ -17,7 +15,7 @@ function source(version: string) {
   return {
     service: {
       desc: version,
-      plugin_configs: [{ key: "shared", plugins: { "proxy-rewrite": { uri: `/${version}` } } }],
+      plugin_configs: [{ key: "shared", plugins: { "request-id": {}, "proxy-rewrite": { uri: `/${version}` } } }],
     },
     upstreams: [{ key: "api", type: "roundrobin", nodes: { "127.0.0.1:30000": 1 }, desc: version }],
     plugin_metadata: [
@@ -37,8 +35,8 @@ test("formal authenticated publication writes all seven resource kinds to real A
   await withApisixFixture(async (fixture) => {
     const database = getDatabase();
     await database.db.insert(clients).values({
-      clientCode: "tender",
-      clientName: "Tender",
+      clientCode: "iam",
+      clientName: "IAM",
       clientSecret: "client-secret",
       extAttributes: {},
       status: ClientStatus.Enable,
@@ -68,7 +66,7 @@ test("formal authenticated publication writes all seven resource kinds to real A
     });
     const app = createGatewayApp({ service });
     const input = {
-      scope: "test:tender",
+      scope: "test:iam",
       yaml: stringify(source("first")),
       variables: { TLS_CERT: certificate, TLS_PRIVATE_KEY: privateKey, CONSUMER_KEY: "consumer-test-key" },
     };
@@ -84,7 +82,7 @@ test("formal authenticated publication writes all seven resource kinds to real A
     for (const definition of resourceDefinitions) expect(actual[definition.kind]).toHaveLength(1);
     expect(actual.ssls[0]?.key).toBeDefined();
     expect(JSON.stringify(body)).not.toMatch(/BEGIN|consumer-test-key|client-secret|collector/);
-    const credentialUrl = `${fixture.adminUrl}/consumers/tender_reader_test/credentials/child`;
+    const credentialUrl = `${fixture.adminUrl}/consumers/iam_reader_test/credentials/child`;
     const childWrite = await fetch(credentialUrl, {
       method: "PUT",
       headers: { "X-API-KEY": fixture.adminKey, "content-type": "application/json" },

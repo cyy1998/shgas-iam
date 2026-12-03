@@ -1,5 +1,5 @@
 // Synthetic caller input for Gateway behavior tests; not a deployment baseline.
-export function createManifestSource() {
+export function createManifestSource(options: { includePluginMetadata?: boolean } = {}) {
   const telemetry = {
     "request-id": { header_name: "X-Request-Id", include_in_response: true },
     opentelemetry: { sampler: { name: "always_on" } },
@@ -12,9 +12,9 @@ export function createManifestSource() {
         { key: "browser", plugins: { ...telemetry, cors: { allow_origins: "${BROWSER_ORIGIN}" } } },
       ],
     },
-    plugin_metadata: [
-      { key: "opentelemetry", set_ngx_var: true, collector: { address: "${COLLECTOR}", request_timeout: 3 } },
-    ],
+    plugin_metadata: options.includePluginMetadata
+      ? [{ key: "opentelemetry", set_ngx_var: true, collector: { address: "${COLLECTOR}", request_timeout: 3 } }]
+      : [],
     upstreams: [
       { key: "api", nodes: { "${API_HOST}:${API_PORT}": 1 } },
       { key: "frontend", nodes: { "frontend.example.test:8080": 1 } },

@@ -80,10 +80,30 @@ test("authenticated diff previews all resource kinds without writing or exposing
       updates: [{ kind: "routes", id: "tender.api.test" }],
       deletes: [{ kind: "routes", id: "tender.removed.test" }],
       ignored: [{ kind: "routes", id: "manual", reason: "unmanaged" }],
+      conflicts: [],
     },
   });
   expect(paths).toEqual(["upstreams", "plugin_metadata", "plugin_configs", "services", "consumers", "ssls", "routes"]);
   expect(new Set(methods)).toEqual(new Set(["GET"]));
+});
+
+test.each([
+  { endpoint: "/diff", options: {} },
+  { endpoint: "/apply", options: { dryRun: true } },
+])("$endpoint previews ownership conflicts without exposing resource contents", async ({ endpoint, options }) => {
+  const app = createApp(async (url) => {
+    if (!new URL(String(url)).pathname.endsWith("/routes")) return Response.json({ list: [], total: 0 });
+    return Response.json({
+      list: [{ key: "/apisix/routes/tender.api.test", value: { uri: "/private-remote-path" } }],
+      total: 1,
+    });
+  });
+
+  const response = await request(app, endpoint, options);
+  const body = await response.json();
+  expect(response.status).toBe(200);
+  expect(body.data).toMatchObject({ outcome: "preview", plan: { updates: [], ignored: [] } });
+  expect(body.data.plan.conflicts).toEqual([{ kind: "routes", id: "tender.api.test", reason: "unmanaged" }]);
 });
 
 test.each(["/diff", "/apply"])("%s authenticates and validates before any remote access", async (endpoint) => {
@@ -288,6 +308,7 @@ test("diff observes changes to nested plugin keys while ignoring only resource-r
     updates: [{ kind: "consumers", id: "tender_backend_test" }],
     deletes: [],
     ignored: [],
+    conflicts: [],
   });
   expect(JSON.stringify(body)).not.toMatch(/previous-secret|new-secret|admin-secret|internal-test-secret/);
 });

@@ -1,5 +1,5 @@
 import { normalizeForCompare, stableStringify } from "./normalize";
-import { isDynamicRegistryManaged, isInManifestScope, isRepoManaged } from "./ownership-policy";
+import { classifyRemoteOwnership } from "./ownership-policy";
 import { getResourceId, resourceDefinitions } from "./resources";
 import type { ChangePlan, LoadedManifest, ManifestObject, PlannedChange, ResourceKind } from "./types";
 
@@ -9,6 +9,7 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
     updates: [],
     deletes: [],
     ignored: [],
+    conflicts: [],
   };
 
   for (const definition of resourceDefinitions) {
@@ -36,6 +37,12 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
         continue;
       }
 
+      const ownership = classifyRemoteOwnership(remoteResource, manifest.scope);
+      if (ownership !== "owned") {
+        plan.conflicts.push({ kind: definition.kind, id, reason: ownership });
+        continue;
+      }
+
       const desiredNormalized = stableStringify(normalizeForCompare(definition.kind, desiredResource));
       const remoteNormalized = stableStringify(normalizeForCompare(definition.kind, remoteResource));
       if (desiredNormalized !== remoteNormalized) {
@@ -48,16 +55,11 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
         continue;
       }
 
-      if (isDynamicRegistryManaged(remoteResource)) {
-        plan.ignored.push({ kind: definition.kind, id, remote: remoteResource, reason: "dynamic" });
-      } else if (isRepoManaged(remoteResource)) {
-        if (isInManifestScope(remoteResource, manifest.scope)) {
-          plan.deletes.push({ kind: definition.kind, id, remote: remoteResource });
-        } else {
-          plan.ignored.push({ kind: definition.kind, id, remote: remoteResource, reason: "out_of_scope" });
-        }
+      const ownership = classifyRemoteOwnership(remoteResource, manifest.scope);
+      if (ownership === "owned") {
+        plan.deletes.push({ kind: definition.kind, id, remote: remoteResource });
       } else {
-        plan.ignored.push({ kind: definition.kind, id, remote: remoteResource, reason: "unmanaged" });
+        plan.ignored.push({ kind: definition.kind, id, remote: remoteResource, reason: ownership });
       }
     }
   }

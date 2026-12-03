@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
 import { ApisixAdminClient } from "../apisix-admin-client";
 import { createGatewayApp } from "../http/app";
@@ -109,6 +109,31 @@ test("formal HTTP apply publishes once, replans and reports no change without pr
   expect(nextBody.data).toMatchObject({ outcome: "no_change", written: false });
   expect(f.writes).toHaveLength(3);
   expect(f.state.routes.some((route) => route.id === "tender.old.test")).toBe(true);
+});
+
+test.each([
+  { reason: "dynamic", remoteLabels: { ...labels, source: "dynamic-registry" } },
+  { reason: "out_of_scope", remoteLabels: { ...labels, app: "another-app" } },
+  { reason: "unmanaged", remoteLabels: {} },
+])("a $reason ownership conflict rejects the whole apply before any write", async ({ reason, remoteLabels }) => {
+  const f = fixture();
+  f.state.routes.push({ id: "tender.api.test", uri: "/old", labels: remoteLabels });
+  f.state.routes.push({ id: "tender.stale.test", uri: "/stale", labels });
+  const before = structuredClone(f.state);
+  const upsert = spyOn(f.client, "upsert");
+  const remove = spyOn(f.client, "delete");
+
+  const response = await f.request({ prune: true });
+  const body = await response.json();
+  expect(response.status).toBe(409);
+  expect(body.code).toBe("GATEWAY_OWNERSHIP_CONFLICT");
+  expect(body.data).toEqual({
+    writeAttempted: false,
+    conflicts: [{ kind: "routes", id: "tender.api.test", reason }],
+  });
+  expect(upsert).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(f.state).toEqual(before);
 });
 
 test("a rejected create restores every attempted target, preserves non-targets and allows the next apply", async () => {

@@ -25,7 +25,9 @@
 
 ## 发布配置
 
-每次仅向一个环境发布一个 scope，发布窗口暂停其他并发写入并备好已知良好配置。在**同一 Linux Bash 终端**（`curl >= 7.76` + `jq`）注入 `IAM_GATEWAY_URL`、`IAM_GATEWAY_CLIENT_SECRET` 与私有 `variables.json`：
+集群共享的 `plugin_metadata` 只允许在 `<env>:iam` 的 manifest 中声明。其他 scope 声明后，校验返回 `400 GATEWAY_VALIDATION_FAILED`，问题代码为 `PLUGIN_METADATA_SCOPE_FORBIDDEN`。
+
+每次仅向一个环境发布一个 scope，发布窗口暂停其他并发写入并备好已知良好配置。在**同一 Linux Bash 终端**（`curl >= 7.76` + `jq`）注入 `IAM_GATEWAY_URL`、`IAM_GATEWAY_CLIENT_SECRET` 与私有 `variables.json`。
 
 **1. 试运行并确认计划**（以 `prod:iam` 为例；默认 `prune=false`，确需清理旧受管资源时显式改 `true`）：
 
@@ -68,7 +70,7 @@ preview_gateway() {
 preview_gateway
 ```
 
-人工核对 `creates`、`updates`、`deletes`、`ignored` 无非预期对象后再执行正式发布：
+确认 `conflicts` 为空，并核对 `creates`、`updates`、`deletes`、`ignored` 后再执行正式发布。
 
 **2. 正式发布**（沿用已核对请求仅改 `dryRun=false`，随后回读 Admin API 并完成数据面检查）：
 
@@ -100,6 +102,7 @@ Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓�
 ## 失败与恢复
 
 - **写入前拒绝**（400/401/409 `GATEWAY_BUSY`、`GATEWAY_SNAPSHOT_INVALID`、Consumer 存在子凭据）：修正原因或等待在途结束后从试运行重启。
+- **所有权冲突**（`409 GATEWAY_OWNERSHIP_CONFLICT`）：`data.writeAttempted=false`。按 `data.conflicts` 检查占用相同标识的动态注册、其他 scope 或未受管资源。协调资源归属或调整 manifest 后重新试运行。
 - **已确认补偿**（`502 GATEWAY_APPLY_ROLLED_BACK`）：触及配置已恢复（补偿期间已处理业务请求不受影响），查明原因后重新预览。
 - **结果未知、补偿失败或实例阻断**（超时/断连/进程退出/`GATEWAY_APPLY_UNKNOWN`/`GATEWAY_ROLLBACK_FAILED`/`GATEWAY_BLOCKED`）：**立即停止重发**，依次执行：
   1. 保持其他并发写入暂停，确认原发布或补偿已结束（断连不取消在途发布）；

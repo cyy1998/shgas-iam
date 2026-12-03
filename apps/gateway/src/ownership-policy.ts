@@ -1,4 +1,4 @@
-import type { ManifestObject, ManifestScope } from "./types";
+import type { IgnoredReason, ManifestObject, ManifestScope } from "./types";
 
 export const ownershipPolicy = {
   managedBy: "shgas-iam",
@@ -12,35 +12,13 @@ export const ownershipPolicy = {
   },
 } as const;
 
-export function getLabel(resource: ManifestObject, name: string): string | undefined {
-  const labels = resource.labels;
-  if (!isRecord(labels)) {
-    return undefined;
-  }
-
-  const value = labels[name];
-  return typeof value === "string" ? value : undefined;
-}
-
-export function isRepoManaged(resource: ManifestObject): boolean {
-  return (
-    getLabel(resource, ownershipPolicy.labelKeys.managedBy) === ownershipPolicy.managedBy &&
-    getLabel(resource, ownershipPolicy.labelKeys.source) === ownershipPolicy.repoSource
-  );
-}
-
-export function isDynamicRegistryManaged(resource: ManifestObject): boolean {
-  return (
-    getLabel(resource, ownershipPolicy.labelKeys.managedBy) === ownershipPolicy.managedBy &&
-    getLabel(resource, ownershipPolicy.labelKeys.source) === ownershipPolicy.dynamicSource
-  );
-}
-
-export function isInManifestScope(resource: ManifestObject, scope: ManifestScope): boolean {
-  return (
-    getLabel(resource, ownershipPolicy.labelKeys.env) === scope.env &&
-    getLabel(resource, ownershipPolicy.labelKeys.app) === scope.app
-  );
+export function classifyRemoteOwnership(resource: ManifestObject, scope: ManifestScope): IgnoredReason | "owned" {
+  const { labels } = resource;
+  const { managedBy, dynamicSource, repoSource, labelKeys } = ownershipPolicy;
+  if (!isRecord(labels) || labels[labelKeys.managedBy] !== managedBy) return "unmanaged";
+  if (labels[labelKeys.source] === dynamicSource) return "dynamic";
+  if (labels[labelKeys.source] !== repoSource) return "unmanaged";
+  return labels[labelKeys.env] === scope.env && labels[labelKeys.app] === scope.app ? "owned" : "out_of_scope";
 }
 
 function isRecord(value: unknown): value is ManifestObject {

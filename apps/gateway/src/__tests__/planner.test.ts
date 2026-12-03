@@ -24,10 +24,28 @@ describe("apisix sync planning", () => {
     expect(plan.creates).toHaveLength(0);
     expect(plan.updates.map((change) => change.id)).toEqual(["route-a"]);
     expect(plan.deletes.map((change) => change.id)).toEqual(["route-b"]);
+    expect(plan.conflicts).toEqual([]);
     expect(plan.ignored.map((change) => [change.id, change.reason])).toEqual([
       ["route-c", "dynamic"],
       ["route-d", "unmanaged"],
     ]);
+  });
+
+  it.each([
+    { reason: "dynamic", remote: dynamicObject({ id: "route-a", uri: "/a/*" }) },
+    { reason: "out_of_scope", remote: repoObject({ id: "route-a", uri: "/a/*", labels: { app: "other" } }) },
+    { reason: "out_of_scope", remote: repoObject({ id: "route-a", uri: "/a/*", labels: { env: "prod" } }) },
+    { reason: "unmanaged", remote: { id: "route-a", uri: "/a/*" } },
+  ])("reports a $reason conflict even when the desired resource matches", ({ reason, remote }) => {
+    for (const desired of [remote, { ...remote, uri: "/changed/*" }]) {
+      const plan = planChanges(createLoadedManifest({ routes: [desired] }), createResourceState({ routes: [remote] }));
+
+      expect(plan.conflicts).toMatchObject([{ kind: "routes", id: "route-a", reason }]);
+      expect(plan.creates).toEqual([]);
+      expect(plan.updates).toEqual([]);
+      expect(plan.deletes).toEqual([]);
+      expect(plan.ignored).toEqual([]);
+    }
   });
 
   it("does not plan deletes for repo-managed objects outside the selected app scope", () => {
