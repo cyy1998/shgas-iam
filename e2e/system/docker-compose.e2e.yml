@@ -11,6 +11,8 @@ x-app-health: &app-health
 x-database-url: &database-url postgresql://iam_e2e:iam_e2e_local_password@postgres:5432/iam_e2e
 x-redis-url: &redis-url redis://redis:6379/0
 
+x-backend-image: &backend-image "iam-e2e-backend:${E2E_IMAGE_TAG:-local}"
+
 services:
   postgres:
     image: "${IAM_E2E_POSTGRES_IMAGE:-docker.xuanyuan.run/postgres:18.4}"
@@ -100,7 +102,8 @@ services:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:8080/health")).status !== 200) process.exit(1)']
   auth-api-internal: &auth-api
-    image: "iam-e2e-auth-api:${E2E_IMAGE_TAG:-local}"
+    image: *backend-image
+    command: ["dist/auth/index.js"]
     labels: *labels
     configs:
       - { source: e2e-stubs-ca, target: /etc/e2e-ca/ca.pem }
@@ -124,14 +127,15 @@ services:
       IAM_AUTH_API_SSO_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
   auth-api:
     <<: *auth-api
-    build: { context: ., dockerfile: apps/auth-api/Dockerfile }
+    build: { context: ., dockerfile: apps/iam-backend/Dockerfile }
     environment:
       <<: *auth-api-env
       IAM_AUTH_API_SSO_ORIGIN: "${E2E_ORIGIN:-}"
       IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000002"
       IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: "${E2E_WECOM_MOBILE_ORIGIN:-}/sso/wechat-qr/mobile/callback"
   sso-api-internal: &sso-api
-    image: "iam-e2e-sso-api:${E2E_IMAGE_TAG:-local}"
+    image: *backend-image
+    command: ["dist/sso/index.js"]
     labels: *labels
     healthcheck:
       <<: *app-health
@@ -145,13 +149,12 @@ services:
       IAM_SSO_API_SSO_ORIGIN: "${E2E_INTERNAL_ORIGIN:-}"
   sso-api:
     <<: *sso-api
-    build: { context: ., dockerfile: apps/sso-api/Dockerfile }
     environment:
       <<: *sso-api-env
       IAM_SSO_API_SSO_ORIGIN: "${E2E_ORIGIN:-}"
   integration-api:
-    image: "iam-e2e-integration-api:${E2E_IMAGE_TAG:-local}"
-    build: { context: ., dockerfile: apps/integration-api/Dockerfile }
+    image: *backend-image
+    command: ["dist/integration/index.js"]
     labels: *labels
     healthcheck:
       <<: *app-health
@@ -163,8 +166,8 @@ services:
       IAM_INTEGRATION_API_SMS_URL: http://sms.example.invalid/test-sms
       IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: e2e-sms
   admin-api:
-    image: "iam-e2e-admin-api:${E2E_IMAGE_TAG:-local}"
-    build: { context: ., dockerfile: apps/admin-api/Dockerfile }
+    image: *backend-image
+    command: ["dist/admin/index.js"]
     labels: *labels
     healthcheck:
       <<: *app-health
@@ -177,8 +180,8 @@ services:
       IAM_ADMIN_API_ADMIN_CLIENT_CODES: "${E2E_ADMIN_CLIENT_CODE:-iam-admin}"
       IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: "iam:session"
   worker:
-    image: "iam-e2e-worker:${E2E_IMAGE_TAG:-local}"
-    build: { context: ., dockerfile: apps/worker/Dockerfile }
+    image: *backend-image
+    command: ["dist/worker/index.js"]
     labels: *labels
     healthcheck:
       <<: *app-health

@@ -1,4 +1,4 @@
-# @iam/session-kernel
+# Session Kernel
 
 Session Kernel 只拥有 UserSession 和 ClientSession，Redis 决定时间、关系、观察与撤销。Kernel 不依赖 Subject Access、协议、API Core 或 app。
 协议拥有 Code、Token 与续接。认证用例校验凭据和登录限制，记录认证方式和审计，再创建根。Custom SSO 经注入的应用接口访问会话，Admin 经撤销接口操作。

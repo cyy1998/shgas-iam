@@ -46,9 +46,27 @@ const resourcePrefix = "test-results/e2e";
 const cacheComposeFile = "e2e/system/docker-compose.e2e.gha-cache.yml";
 const cacheExportComposeFile = "e2e/system/docker-compose.e2e.gha-cache-export.yml";
 const infrastructureServices = ["postgres", "redis", "apisix-etcd", "apisix", "e2e-stubs"];
-const applicationImageServices = ["auth-api", "sso-api", "integration-api", "admin-api", "gateway-api", "admin", "sso"];
-const applicationServices = [...applicationImageServices, "auth-api-internal", "sso-api-internal"];
-const buildServices = ["apisix", "e2e-stubs", "worker", ...applicationImageServices];
+const applicationServices = [
+  "auth-api",
+  "sso-api",
+  "integration-api",
+  "admin-api",
+  "gateway-api",
+  "admin",
+  "sso",
+  "auth-api-internal",
+  "sso-api-internal",
+];
+const imageBuildServices = {
+  apisix: "apisix",
+  "e2e-stubs": "e2e-stubs",
+  backend: "auth-api",
+  "gateway-api": "gateway-api",
+  admin: "admin",
+  sso: "sso",
+};
+const buildServices = Object.values(imageBuildServices);
+const imageNames = Object.keys(imageBuildServices).map((name) => `iam-e2e-${name}`);
 const e2eStubsHttpPort = 8080;
 const apisixAdminKey = "dev-local-admin-key-change-me";
 const adminPassword = "iam-e2e-admin-password-local-only";
@@ -98,7 +116,7 @@ export async function buildE2EImages({
   if (process.platform !== "linux") throw new Error(`Container E2E requires Linux (current: ${process.platform})`);
   const runId = randomUUID();
   const project = `iam-e2e-build-${runId.replaceAll("-", "")}`;
-  const environment = createComposeBuildEnvironment(project, runId, project);
+  const environment = createComposeBuildEnvironment(project, runId, "local");
   const { signal, dispose } = captureE2EInterruptions(externalSignal);
   try {
     signal.throwIfAborted();
@@ -291,27 +309,27 @@ async function buildComposeImages(
 async function prepareImages(run: E2EComposeRun, skipBuild: boolean | undefined, signal: AbortSignal) {
   const docker = (args: string[]) =>
     runOwnedCommand({ executable: "docker", args, cwd: run.root, signal, timeoutMs: 10_000 });
-  const localImages = buildServices.map((service) => `iam-e2e-${service}:local`);
   if (skipBuild) {
     const missing: string[] = [];
-    for (const image of localImages) {
+    for (const name of imageNames) {
+      const image = `${name}:local`;
       const result = await docker(["image", "inspect", "--format", "{{.Id}}", image]);
       if (result.exitCode !== 0) missing.push(image);
     }
     if (missing.length > 0) {
       throw new Error(
-        `--skip-build requires local E2E images; missing: ${missing.join(", ")}. Run pnpm test:e2e without --skip-build first.`,
+        `--skip-build requires local E2E images; missing: ${missing.join(", ")}. Run pnpm --filter @iam/e2e-system runtime:build-images first.`,
       );
     }
-    console.log(`[e2e] --skip-build verified ${localImages.length} local images`);
+    console.log(`[e2e] --skip-build verified ${imageNames.length} local images`);
     return;
   }
 
   const logPath = join(run.root, run.record.artifactDirectory, "build.log");
   await buildComposeImages(await readE2EComposeCommandContext(run), signal, logPath);
-  for (const service of buildServices) {
-    const local = `iam-e2e-${service}:local`;
-    const tag = await docker(["tag", `iam-e2e-${service}:${run.record.project}`, local]);
+  for (const name of imageNames) {
+    const local = `${name}:local`;
+    const tag = await docker(["tag", `${name}:${run.record.project}`, local]);
     if (tag.exitCode !== 0) throw new Error(`E2E could not tag ${local}:\n${tag.output}`);
   }
 }

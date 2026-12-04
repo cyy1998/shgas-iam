@@ -86,7 +86,7 @@ export const userRoles = pgTable("user_roles", {
 ## 标准表定义
 
 ```typescript
-// packages/db/src/schema/<domain>/<feature>.ts
+// apps/iam-backend/src/platform/db/schema/<domain>/<feature>.ts
 import { index, snakeCase, text, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-orm/zod";
 import { baseColumns } from "../_shared/base-columns";
@@ -221,7 +221,7 @@ export type MyStatusType = (typeof MyStatus)[keyof typeof MyStatus];
 ### Step 2: 创建 DB 枚举
 
 ```typescript
-// packages/db/src/schema/_shared/enums.ts
+// apps/iam-backend/src/platform/db/schema/_shared/enums.ts
 import { pgEnum } from "drizzle-orm/pg-core";
 import { MyStatus } from "@/lib/enums";
 
@@ -243,9 +243,9 @@ status: myStatusEnum().default(MyStatus.ACTIVE).notNull()
 ### 一对多关系
 
 ```typescript
-// src/db/relations/{tier}/{feature}.ts
+// apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts
 import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@/db/schema";
+import type * as schema from "@backend/platform/db/schema";
 
 type Schema = ExtractTablesFromSchema<typeof schema>;
 
@@ -317,11 +317,11 @@ items: jsonb().$type<DictItem[]>().default([]).notNull(),
 
 ```bash
 # 开发环境
-pnpm push          # 直接推送 schema 变更到数据库
+pnpm --filter @iam/backend db:push          # 直接推送 schema 变更到数据库
 
 # 生产环境
-pnpm generate      # 生成迁移文件
-pnpm migrate       # 执行迁移
+pnpm --filter @iam/backend db:generate      # 生成迁移文件
+pnpm --filter @iam/backend db:migrate       # 执行迁移
 ```
 
 **重要规则**：
@@ -338,6 +338,6 @@ pnpm migrate       # 执行迁移
 ## 导出到 schema/index.ts
 
 ```typescript
-// src/db/schema/index.ts
+// apps/iam-backend/src/platform/db/schema/index.ts
 export * from "./{tier}/{category}/{feature}";
 ```

@@ -1,6 +1,6 @@
 # Ops
 
-一次性人工维护 CLI（`iam-ops`），不启动 consumer、HTTP 或 Bull Board（常驻消费与周期 repair 归 [@iam/worker](../worker/README.md)）。完整分组、子命令与参数选项直接查看 `--help`（不连接外部资源）：
+一次性人工维护 CLI（`iam-ops`），不启动 consumer、HTTP 或 Bull Board（常驻消费与周期 repair 归 [Worker](../worker/README.md)）。完整分组、子命令与参数选项直接查看 `--help`（不连接外部资源）：
 
 ```bash
 pnpm --filter @iam/backend iam-ops --help
@@ -10,7 +10,7 @@ pnpm --filter @iam/backend iam-ops <group> --help
 ## 环境与隔离约定
 
 - 按 [.env.example](../../../env/ops/.env.example) 准备私有 `apps/iam-backend/env/ops/.env`；CLI 统一使用 `IAM_OPS_*` 前缀（已有进程变量优先），**不读取 Worker 的 `.env`**，私有配置不得提交到 Git 或进入镜像。
-- 仅按目标命令最小化装配资源：仅访问 PostgreSQL 的命令不要求 Redis，仅访问 Redis 的命令只需 `IAM_OPS_REDIS_URL`。独立 Ops 镜像须与目标应用版本一致，维护编排见[一次性 Ops 维护环境](../../../../../docs/releases/deployment.md#一次性-ops-维护环境)。
+- 仅按目标命令最小化装配资源：仅访问 PostgreSQL 的命令不要求 Redis，仅访问 Redis 的命令只需 `IAM_OPS_REDIS_URL`。生产 Compose 使用与目标应用相同的 `IAM_BACKEND_IMAGE`，以 `dist/ops/index.js` 启动维护进程。参见[一次性 Ops 维护环境](../../../../../docs/releases/deployment.md#一次性-ops-维护环境)。
 - 运维步骤与停流门禁见[数据维护](../../../../../docs/releases/data-maintenance.md)、[登录与会话](../../../../../docs/releases/authentication-and-session.md)与[首次部署初始化](../../../../../docs/releases/deployment.md#首次部署)；数据库迁移仍走 `@iam/backend db:migrate`，网关发布仍走 HTTP API。
 
 ## 任职只读诊断

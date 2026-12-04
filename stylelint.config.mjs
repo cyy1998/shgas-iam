@@ -2,7 +2,7 @@ export default {
   ignoreFiles: [
     ".agents/skills/**",
     "apps/sso/public/cap/**",
-    "packages/db/src/migrations/**",
+    "apps/iam-backend/src/platform/db/migrations/**",
     "**/{.cache,.turbo,coverage,dist,generated,node_modules,out,playwright-report,test-results}/**",
   ],
   extends: ["stylelint-config-standard"],

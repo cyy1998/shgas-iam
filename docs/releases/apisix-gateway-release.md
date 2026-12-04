@@ -4,6 +4,8 @@
 
 ## 服务与首次配置
 
+Gateway API 使用 `IAM_GATEWAY_IMAGE`，由 `apps/gateway/Dockerfile` 构建。目标 IAM 后端服务使用 `IAM_BACKEND_IMAGE` 中各自的角色入口。
+
 1. **环境配置**：生产网关 Compose 要求 `APISIX_CONFIG_PATH` 指向宿主机上已存在的 APISIX 配置文件。建议填绝对路径。发布方另行保管环境 manifest 与请求变量，可放在未入库的 `tmp/gateway-config/apisix/`。
 2. **管理面隔离**：Gateway API 默认仅监听宿主 `127.0.0.1:30004`（首次发布直连此地址）；APISIX Admin API 仅限管理网开放，`APISIX_ADMIN_ALLOW_CIDR` 须含 Gateway 实际源地址且启用 `admin_api_version: v3`。
 3. **服务配置与凭据**：准备启用、未删除的 `iam` Client 及其 Internal API Secret 用于发布 `prod:iam`，并按下表配置 Gateway API；核验 `GET /health` 返回 200 后按[发布配置](#发布配置)先试运行：
@@ -21,7 +23,8 @@
 - **按 Host 路由与安全脱敏**：APISIX 按已配置 `http_host` 将请求路由到该入口对应的 Auth API、SSO API 上游，不注入网络入口头；手机扫码回调路由（`/sso/wechat-qr/mobile/*`）仅匹配公网 HTTPS Host。APISIX 访问日志须省略 query 与扫码句柄，脱敏规则同时覆盖原始与 rewrite 后路径。
 - **可选追踪**：若启用 OTel，在环境配置中指定外部统一监控平台提供的可达 OTLP 接收端，并对扫码与第三方回调关闭采样。更新已有网关时同步核对挂载配置与已发布的 manifest。
 - **共享插件继承**：更新已有 scope 时保留环境现有 `real-ip`（仅信任实际前置代理最小 CIDR）、限流与 CORS，通过 `plugin_config: api` 让高优先级拆分路由继承同一套策略。
-- **规范路径与兼容量**：规范入口为 `/api/iam/sso/user-info`、`/api/iam/sso/authz` 与 `/api/iam/internal/authz`（APISIX 仍为旧路径 `/api/iam/public/user-info`、`/api/iam/auth/authz`、`/api/iam/auth/internal-authz` 提供重写兼容）。
+- **管理入口**。只将 `/api/iam/rpc/*` 转发到 Admin API，并去掉 `/api/iam` 前缀。Admin API 的 `/ready` 由容器本地探测。
+- **规范路径与兼容**：规范入口为 `/api/iam/sso/user-info`、`/api/iam/sso/authz` 与 `/api/iam/internal/authz`（APISIX 仍为旧路径 `/api/iam/public/user-info`、`/api/iam/auth/authz`、`/api/iam/auth/internal-authz` 提供重写兼容）。
 
 ## 发布配置
 

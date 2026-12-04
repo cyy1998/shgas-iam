@@ -8,7 +8,7 @@ argument-hint: 关系定义/查询写法/迁移指导
 
 ## 版本信息
 
-- **当前版本**: `drizzle-orm@1.0.0-rc.1`（2026-04-30 发布）
+- **当前版本**: `drizzle-orm@1.0.0-rc.2`
 - **官方文档**: v1 RC 以 Relations v2 / RQB v2 为主线
 - **关键变化**: Relations 定义方式、对象式查询 API、多对多 `through()`、schema 层 casing、opt-in JIT mappers
 
@@ -73,9 +73,9 @@ export const users = adminSchema.table("users", {
 使用 `defineRelations` 在一处定义所有关系：
 
 ```typescript
-// src/db/relations/index.ts
+// apps/iam-backend/src/platform/db/relations/index.ts
 import { defineRelations } from "drizzle-orm";
-import * as schema from "@/db/schema";
+import * as schema from "@backend/platform/db/schema";
 
 export const relations = defineRelations(schema, (r) => ({
   users: {
@@ -95,9 +95,9 @@ export const relations = defineRelations(schema, (r) => ({
 本项目使用 `defineRelations` + 按文件拆分函数 + spread 注册：
 
 ```typescript
-// src/db/relations/index.ts
+// apps/iam-backend/src/platform/db/relations/index.ts
 import { defineRelations } from "drizzle-orm";
-import * as schema from "@/db/schema";
+import * as schema from "@backend/platform/db/schema";
 import { userRolesRelations } from "./admin/user-roles";
 
 export const relations = defineRelations(schema, (r) => ({
@@ -106,10 +106,10 @@ export const relations = defineRelations(schema, (r) => ({
 ```
 
 ```typescript
-// src/db/relations/admin/user-roles.ts
+// apps/iam-backend/src/platform/db/relations/admin/user-roles.ts
 import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@/db/schema";
-import { Status } from "@/db/schema";
+import type * as schema from "@backend/platform/db/schema";
+import { Status } from "@backend/platform/db/schema";
 
 type Schema = ExtractTablesFromSchema<typeof schema>;
 
@@ -134,7 +134,7 @@ export const userRolesRelations = (r: RelationsBuilder<Schema>) => ({
 **关键模式**：
 - 类型使用 `ExtractTablesFromSchema<typeof schema>` + `RelationsBuilder<Schema>`
 - 返回对象直接 spread 到 `defineRelations` 中
-- 按 `src/db/relations/{tier}/{feature}.ts` 组织文件
+- 按 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts` 组织文件
 - 同一表的关系分散在多个 part 时，spread 会覆盖同名 key；必要时在 `index.ts` 手动合并同一表对象
 
 ### 一对一 / 一对多
@@ -341,7 +341,7 @@ db.query.posts.findMany({
 
 ```typescript
 import { eq } from "drizzle-orm";
-import { posts } from "@/db/schema";
+import { posts } from "@backend/platform/db/schema";
 
 db.query.users.findMany({
   with: { posts: true },
@@ -408,14 +408,14 @@ const response = await db.query.users.findMany({
 
 ## 新增 Relations 文件步骤
 
-1. 创建 `src/db/relations/{tier}/{feature}.ts`
+1. 创建 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts`
 2. 定义类型化函数，返回关系对象
-3. 在 `src/db/relations/index.ts` 中 spread 注册
+3. 在 `apps/iam-backend/src/platform/db/relations/index.ts` 中 spread 注册
 
 ```typescript
-// src/db/relations/{tier}/{feature}.ts
+// apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts
 import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@/db/schema";
+import type * as schema from "@backend/platform/db/schema";
 
 type Schema = ExtractTablesFromSchema<typeof schema>;
 
@@ -455,7 +455,7 @@ export const featureRelations = (r: RelationsBuilder<Schema>) => ({
 Postgres 项目升级到 rc.1 时，不要依赖 `db._query` 渐进迁移。建议按模块切换：
 
 1. 先迁移 schema 层 casing：所有新表用 `snakeCase.table` / `snakeCase.schema`。
-2. 将旧 `relations()` 改为 `defineRelations()`，并把关系文件集中到 `src/db/relations/`。
+2. 将旧 `relations()` 改为 `defineRelations()`，并把关系文件集中到 `apps/iam-backend/src/platform/db/relations/`。
 3. 将旧回调式 `where` / `orderBy` 改为对象语法。
 4. 对多对多关系用 `through()` 消除连接表手动映射。
 5. 运行 typecheck 和关键查询烟测后，再考虑开启 `jit: true`。
@@ -463,14 +463,14 @@ Postgres 项目升级到 rc.1 时，不要依赖 `db._query` 渐进迁移。建�
 ## drizzle-kit pull 自动迁移
 
 ```bash
-pnpm drizzle-kit pull
+pnpm --filter @iam/backend exec drizzle-kit pull
 ```
 
-会在 `drizzle/relations.ts` 生成新语法的关系定义，可复制到 `src/db/relations/` 后再整理导入路径和分片结构。
+会在 `drizzle/relations.ts` 生成新语法的关系定义，可复制到 `apps/iam-backend/src/platform/db/relations/` 后再整理导入路径和分片结构。
 
 ## 升级步骤（从旧版到 v1 RC）
 
-1. 运行 `pnpm drizzle-kit up`：更新 migrations 文件夹结构（移除旧 `journal.json`，按文件夹分组）。
+1. 运行 `pnpm --filter @iam/backend exec drizzle-kit up`：更新 migrations 文件夹结构（移除旧 `journal.json`，按文件夹分组）。
 2. 更新 validator 包导入：
    - `drizzle-zod` -> `drizzle-orm/zod`
    - `drizzle-valibot` -> `drizzle-orm/valibot`

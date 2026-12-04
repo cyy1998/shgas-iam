@@ -9,7 +9,6 @@ test-results/
 .agents/skills/
 apps/iam-backend/src/platform/db/migrations/
 apps/sso/public/cap/
-apps/admin-api/static/
 **/generated/
 pnpm-lock.yaml
 package-lock.json

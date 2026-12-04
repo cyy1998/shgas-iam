@@ -20,9 +20,9 @@
 ### 开发环境
 
 ```bash
-# 1. 修改 schema 文件 (src/db/schema/*.ts)
+# 1. 修改 schema 文件 （apps/iam-backend/src/platform/db/schema/）
 # 2. 直接推送到开发数据库
-pnpm push
+pnpm --filter @iam/backend db:push
 
 # push 会自动同步 schema 变更，无需生成迁移文件
 # 适用于快速迭代开发
@@ -32,11 +32,11 @@ pnpm push
 
 ```bash
 # 1. 生成迁移文件
-pnpm generate
+pnpm --filter @iam/backend db:generate
 
-# 2. 审查生成的 SQL（在 drizzle/ 目录下）
+# 2. 审查生成的 SQL（在 apps/iam-backend/src/platform/db/migrations/ 中）
 # 3. 执行迁移
-pnpm migrate
+pnpm --filter @iam/backend db:migrate
 
 # 4. 验证应用正常运行
 ```
@@ -49,7 +49,7 @@ jobs:
   deploy:
     steps:
       - name: Run migrations
-        run: pnpm migrate
+        run: pnpm --filter @iam/backend db:migrate
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 ```
@@ -162,7 +162,7 @@ Drizzle 不像 Prisma 那样自动生成 down migration，需要手动处理：
 pg_restore -d your_database backup.dump
 
 # 方式2：手动编写回滚 SQL
-# 在 drizzle/ 目录下创建回滚脚本
+# 按部署手册准备并验证回滚 SQL
 ```
 
 ### 建议
@@ -177,9 +177,9 @@ pg_restore -d your_database backup.dump
 
 | 命令 | 用途 | 场景 |
 |------|------|------|
-| `pnpm push` | 直接同步 schema 到数据库 | 开发环境快速迭代 |
-| `pnpm generate` | 生成迁移 SQL 文件 | 准备生产部署 |
-| `pnpm migrate` | 执行迁移文件 | 生产环境部署 |
+| `pnpm --filter @iam/backend db:push` | 直接同步 schema 到数据库 | 开发环境快速迭代 |
+| `pnpm --filter @iam/backend db:generate` | 生成迁移 SQL 文件 | 准备生产部署 |
+| `pnpm --filter @iam/backend db:migrate` | 执行迁移文件 | 生产环境部署 |
 
 ### Q: 迁移失败怎么办？
 

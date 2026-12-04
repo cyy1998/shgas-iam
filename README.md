@@ -7,10 +7,10 @@ IAM 提供统一登录、应用接入、组织与任职管理、角色授权和�
 - `apps/iam-backend` 包含 Auth、SSO、Integration、Admin、Worker 和 Ops 六个独立运行入口。
 - `apps/gateway` 提供 APISIX 配置校验与发布 API。
 - `apps/admin` 和 `apps/sso` 分别是管理后台与 SSO 门户。
-- `packages/` 存放共享能力。
-- `e2e/system/` 存放整套系统的端到端测试。
+- `packages/contracts-core`、`packages/contracts-auth`、`packages/contracts-directory` 提供浏览器可用的共享契约。
+- `packages/test-support` 提供测试夹具，`e2e/system` 运行整套系统的端到端测试。
 
-运行时拓扑、请求入口与恢复边界见[系统架构](docs/engineering/system-architecture.md)。
+七个生产工作区由四份应用 Dockerfile 交付。运行时拓扑、请求入口与恢复边界见[系统架构](docs/engineering/system-architecture.md)。
 
 ## 快速开始
 
@@ -72,7 +72,7 @@ pnpm --filter @iam/sso dev
 - 管理后台：<http://localhost:8001/iam-admin/>
 - SSO 门户：<http://localhost:8000/portal/>
 
-源码开发默认启用 Scalar 和 OpenAPI JSON，路径见[接入通用约定](docs/guides/shared-conventions.md)。
+Auth、SSO API 与 Integration API 在源码开发中默认启用 Scalar 和 OpenAPI JSON。Admin API 使用 tRPC。路径见[接入通用约定](docs/guides/shared-conventions.md)。
 开发 Compose 默认以生产模式运行这些服务。本地调试时可在 `docker/.env` 中把对应的
 `IAM_AUTH_API_NODE_ENV`、`IAM_SSO_API_NODE_ENV`、`IAM_INTEGRATION_API_NODE_ENV` 或 `IAM_ADMIN_API_NODE_ENV` 设为 `development`。
 

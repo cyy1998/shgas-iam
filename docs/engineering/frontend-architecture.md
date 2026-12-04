@@ -5,8 +5,14 @@
 ## 页面、路由与请求
 
 - 两个应用均从 `src/main.tsx` 装配 React Router、主题与会话状态；页面私有组件/hook 就近放置，跨页面复用放公共目录。
-- `vite.config.ts` 声明子路径、代理与公开构建变量（Admin 为 `IAM_ADMIN_WEB_*`，SSO 为 `IAM_SSO_WEB_*`），浏览器代码统一在 `src/constants/config.ts` 读取默认值；Custom SSO 预览与类型消费 `/wire` 浏览器出口。
+- `vite.config.ts` 声明子路径、代理与公开构建变量（Admin 为 `IAM_ADMIN_WEB_*`，SSO 为 `IAM_SSO_WEB_*`），浏览器代码统一在 `src/constants/config.ts` 读取默认值；Custom SSO 预览与类型消费 `@iam/contracts-core/custom-sso-wire`。
 - **请求分层**：页面只消费 app-local `src/services/` 公开的方法与类型，不直接解析传输协议；Admin 在 service 层推断 tRPC 输入输出，SSO 在 service 层处理 REST envelope 与认证跳转（简单调用直接透传，不建无意义包装层）。`src/lib/` 存放客户端实例与核心运行时设施（如 tRPC client、HTTP 封装），`src/utils/` 存放纯辅助函数与浏览器工具；特殊协议 service 可直调 fetch。
+
+## 浏览器契约
+
+Admin 只依赖 `@iam/contracts-core` 与 `@iam/contracts-directory` 的生产工作区出口。Admin API 生成 `contracts-directory` 的 `./admin-router` 类型契约，前端用它推断 `/api/iam/rpc/*` 的输入与输出。浏览器和前端镜像构建均无需后端工作区。
+
+SSO 只依赖 `@iam/contracts-core` 与 `@iam/contracts-auth` 的生产工作区出口，分别消费协议 wire、HTTP 约定与登录契约。
 
 ## 权限与失败恢复
 

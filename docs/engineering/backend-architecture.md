@@ -4,13 +4,26 @@
 
 ## 运行时、分层与装配
 
-- **分层职责**：`route`（薄协议解析、认证上下文与响应映射）→ `use-case`（跨领域编排、多 repository 事务或提交后副作用，`use-cases/<scope>/<verb-noun>/<verb-noun>.use-case.ts`，导出 `create<VerbNoun>UseCase` / `execute(input, options)`）或 `service`（单领域 facade，`services/<domain>/<domain>.service.ts`）→ `domain` 纯规则（`*Policy` / `*Rules` / `*Specification`）→ `repository` / 外部 adapter。所有分层边界、公共三后端隔离与消费方窄 port 规则由 `pnpm check:architecture` 守卫。
-- **Composition 与消费方窄 Port**：各后端、Worker 与 Ops 在启动时经 `src/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。跨域依赖在消费方同目录声明窄 `*.port.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；同域单实现依赖可直接从具体 repository/service 派生类型，避免空转镜像 port 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
-- **资源与脚本约定**：全局 DB、Redis、logger 经 composition 与 `@iam/runtime` 显式子路径创建和关闭。`apps/integration-api` 为用户查询、组织搜索与委托解析装配独立连接池与语句超时（独立于 HTTP 超时）。App-local 非生产维护 scripts 从生产 tsconfig 排除，并纳入格式与 lint。
+`apps/iam-backend/src` 内的六个模块按职责组织。
+
+| 模块        | 职责                                                            |
+| ----------- | --------------------------------------------------------------- |
+| `directory` | 目录规则、共享仓储、任职解析、委托                              |
+| `documents` | User Document、Organization Document、Filter DSL、队列          |
+| `identity`  | Session Kernel、Subject Access、Client Snapshot、登录限制、短信 |
+| `protocols` | 各自独立的 OIDC 与 Custom SSO                                   |
+| `platform`  | PostgreSQL、事务、HTTP 与运行时资源                             |
+| `surfaces`  | 各角色的协议适配、用例与装配                                    |
+
+`src/entry/` 提供 Auth、SSO、Integration、Admin、Worker、Ops 六个入口。每个入口独立构建为 `dist/<role>/index.js`。`scripts/entrypoint-audit.ts` 用 `bun build --metafile` 检查各入口可达的源码和外部依赖。用户、组织、岗位与任职的通用持久化操作归 `directory/repositories`，各角色在 composition 绑定连接与事务。
+
+- **分层职责**：`route`（薄协议解析、认证上下文与响应映射）→ `use-case`（跨领域编排、多 repository 事务或提交后副作用，`use-cases/<scope>/<verb-noun>/<verb-noun>.use-case.ts`，导出 `create<VerbNoun>UseCase` / `execute(input, options)`）或 `service`（单领域 facade，`services/<domain>/<domain>.service.ts`）→ `domain` 纯规则（`*Policy` / `*Rules` / `*Specification`）→ `repository` / 外部 adapter。所有分层边界、运行入口隔离与消费方窄 port 规则由 `pnpm check:architecture` 守卫。
+- **Composition 与消费方窄 Port**：各角色在自己的 `surfaces/<role>/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。跨域依赖在消费方同目录声明窄 `*.port.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；同域单实现依赖可直接从具体 repository/service 派生类型，避免空转镜像 port 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
+- **资源与脚本约定**：各进程经 composition 创建并关闭 DB、Redis 与 logger。`platform/runtime` 提供共有的资源管理能力。Integration API 为用户查询、组织搜索与委托解析装配独立连接池与语句超时（独立于 HTTP 超时）。App-local 非生产维护 scripts 从生产 tsconfig 排除，并纳入格式与 lint。
 
 ### 启动环境变量校验
 
-- IAM 后端 API、Worker 与 Ops 的启动环境变量 schema 复用 `@iam/runtime/env-schema` 的校验原语，并通过 `parseEnvSchema` 解析。运行时在自己的 schema 中声明必填条件与跨字段规则。Gateway 的启动校验实现位于应用内部。
+- IAM 后端 API、Worker 与 Ops 的启动环境变量 schema 复用 `platform/runtime/env-schema` 的校验原语，并通过 `parseEnvSchema` 解析。运行时在自己的 schema 中声明必填条件与跨字段规则。Gateway 的启动校验实现位于应用内部。
 - 允许配置 IP 地址、`localhost` 或内网主机名的 HTTP(S) 端点使用 `httpUrlString()` 或 `optionalHttpUrlString()`，禁止直接使用 `z.httpUrl()`。
 - 启动校验错误只报告失败的变量名与预先定义的规则说明，可按运行时约定只列变量名。异常、标准错误与日志均禁止回显原始配置值。
 
@@ -18,11 +31,11 @@
 
 ### Route、Middleware 与上下文
 
-- REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`；Admin tRPC router 直接从 `*.adapter.ts` 装配至 `src/composition/routes/index.ts`（禁止保留纯转发 `*.trpc.ts` 壳文件，由 `pnpm check:architecture` 守卫）；Gateway `src/http/` 保持薄协议入口。公共会话与 Internal Client HTTP 认证由 `@iam/api-core` 子路径提供。
+- 公共 REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`。Admin 只提供管理 tRPC 和 `/ready`。Router 从 `*.adapter.ts` 直接装配至 `surfaces/admin/composition/routes/index.ts`。Gateway 的薄协议入口位于 `src/http/`。公共会话与 Internal Client HTTP 认证适配位于后端的 `platform/http`。
 
 ### 请求、审计与可观测上下文
 
-- Hono Context 留在协议层；actor、审计上下文（`@iam/api-core/http/audit-request-context`）、`requestId`、`traceId` 显式向下传递，下层不重读请求头。公共 API 通过 `@iam/db/audit` 装配审计写入。
+- Hono Context 留在协议层；actor、审计上下文（`platform/http/audit-request-context`）、`requestId`、`traceId` 显式向下传递，下层不重读请求头。公共 API 通过 `platform/db/audit` 装配审计写入。
 - Trace ID 依次取 `traceparent` 的 trace-id、`x-b3-traceid`、`x-trace-id`，缺失时保持缺失不补造。
 
 ### HTTP 响应与 OpenAPI
@@ -33,7 +46,7 @@
 
 ### Transactions 与 afterCommit
 
-- 同生共死的数据库写入使用同一个 `@iam/unit-of-work` 事务，**禁止嵌套 UnitOfWork**（防止内层 `afterCommit` 提前执行）；映射 UnitOfWork 时须保留同一 `afterCommit` 注册口。
+- 同生共死的数据库写入使用同一个 `platform/unit-of-work` 事务，**禁止嵌套 UnitOfWork**（防止内层 `afterCommit` 提前执行）；映射 UnitOfWork 时须保留同一 `afterCommit` 注册口。
 - 事务内只做可回滚写入；网络、Redis、会话撤销、通知与缓存失效放在事务外或 `afterCommit`。提交后按注册顺序尝试全部任务：`required` 失败记错并在全部尝试后报错，`bestEffort` 记告警并保留业务成功。
 - 事务适配器原样抛回 callback 错误时，UnitOfWork 按错误对象身份记录一次回滚确认，供 Subject Access 决定是否恢复前一屏障；COMMIT 结果未知时交由各 owner 对照持久事实恢复。
 
@@ -68,13 +81,13 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 
 - **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
 - **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可；[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
-- **登录限制（`@iam/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
+- **登录限制（`identity/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
-- **应用委托（`@iam/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。
+- **应用委托（`directory/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。
 
 ### Custom SSO、OIDC 与企微扫码续接
 
-- OIDC 与 Custom SSO 各自持有授权、续接、Code、Token 与补偿，单向消费 Kernel、Snapshot、Subject Access 与投影。两个协议包互不依赖。
+- OIDC 与 Custom SSO 各自持有授权、续接、Code、Token 与补偿，单向消费 Kernel、Snapshot、Subject Access 与投影。两个协议模块位于 `src/protocols/`，互不依赖。
 - 每个 `sso-api` 与 `auth-api` 实例仅绑定单一配置 origin（`IAM_SSO_API_SSO_ORIGIN`、`IAM_AUTH_API_SSO_ORIGIN`），应用代码不含内外网网络分支；多入口部署运行同镜像独立实例并由 APISIX 按 `http_host` 路由。
 - 登录能力发现归 `auth-api` 的 `GET /api/iam/auth/capabilities`（返回 `wechatQrEnabled`），`sso-api` 的 `login-guard` 仅裁决续接。`auth-api` 将桌面出码（`IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN`，挂载 `/api/iam/auth/wechat-qr*`）与手机回调（`IAM_AUTH_API_WECHAT_QR_AGENT_ID` + `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL`，挂载 `/sso/wechat-qr/mobile/*`）拆为两项正交能力按实例启用。
 - 同入口的 `auth-api` 与 `sso-api` 共用 Redis DB、Session Kernel namespace、OIDC namespace 与入口 origin；桌面出码实例与独立手机回调实例之间共用 Redis DB 与 Session Kernel namespace。入口路由及绑定契约见[应用接入](../features/application-integration.md#oidccustom-sso-与企微扫码续接)。

@@ -1,8 +1,8 @@
-# @iam/documents
+# Documents
 
 ## 共享发布与恢复
 
-`@iam/documents/user` 与 `@iam/documents/organization` 共享更新编排，各自维护数据、事务、构建与发布适配器。
+`@backend/documents/core/user` 与 `@backend/documents/core/organization` 共享更新编排，各自维护数据、事务、构建与发布适配器。
 API/Admin API composition 注入 producer，查询 composition 注入 repository，Worker composition 接入 consumer。
 
 1. **源写入与版本登记**：与文档相关的源写入会在同一事务中提交业务事实、审计记录及实际发生变化的 Outbox。提交后基于同一快照展开受影响目标，原子登记目标重建版本和 Outbox 完成凭据；重复投递已完成消息时，仅按原版本触发唤醒。
@@ -10,7 +10,7 @@ API/Admin API composition 注入 producer，查询 composition 注入 repository
 3. **快照构建与原子发布**：领取重建版本与处理 token 后，构建器在同一只读源快照中生成文档并校验覆盖完整性。发布按条目数和文档字节数分组，锁定并重新校验版本与当前 owner，原子提交文档（或墓碑）、`processed` 标记以及待执行的缓存与访问屏障任务。
 4. **并发隔离与故障重试**：repair 会跳过活跃事务，重新领取时更换处理 token，旧 owner 即使持有同版本也不能完成提交。确认已回滚的局部错误可在预算内重试或拆分批次；遇到连接异常、配置错误或提交结果未知时，立即停止拆分重试。已确认提交的对象仍会进入后处理。
 
-`@iam/jobs/documents/user` 和 `@iam/jobs/documents/organization` 装配对应的 BullMQ producer 和 Worker。分批、预算、身份、确认和连接关闭由 `@iam/jobs` 管理。HTTP producer 与维护命令使用专用快速失败连接，常驻 Worker 保留长期重连。
+`@backend/documents/jobs/documents/user` 和 `@backend/documents/jobs/documents/organization` 装配对应的 BullMQ producer 和 Worker。分批、预算、身份、确认和连接关闭由 `@backend/documents/jobs` 管理。HTTP producer 与维护命令使用专用快速失败连接，常驻 Worker 保留长期重连。
 [共享重建编排](update/batch-rebuild.ts) · [周期修复与监控](../../../../../docs/releases/data-maintenance.md#周期任务与监控)
 
 ## User Document 失效
@@ -62,7 +62,7 @@ v2 发布行包含根标量列、独立的 `path` 和可选 `custom_attributes` 
 
 搜索信任发布校验、数据库 `CHECK` 与全列 verifier，查询故障、墓碑泄漏、所读顶层列或角色槽结构异常、裁剪遇到异常容器均返回 `503`。两类精确详情读取并严格校验完整发布行。应用准入与 Subject Facts 消费同样严格校验权威发布行。
 
-`@iam/filter-engine` 从公开 schema 派生 Filter 校验，先检查语言预算再解析，随后编译参数化 SQL。目录仓储按路径下推：
+`@backend/documents/filter-engine` 从公开 schema 派生 Filter 校验，先检查语言预算再解析，随后编译参数化 SQL。目录仓储按路径下推：
 
 1. 根标量直接使用独立列，`in` 使用无长度修饰的数组参数。详情使用带 `WHERE search_visible` 的用户 `(username, user_id)` 与组织单列 `(code)` 局部索引定位，最多读取两行以检出歧义。
 2. 高频组织子树及角色按 `text[]` GIN 候选下推，随后按同一作用域精确复核。每个候选用户在任职循环外提取一次 Global Role 与当前 Client 槽，仅含角色条件的任职 `exists` 可跳过读取 `public_employments`。

@@ -15,7 +15,7 @@ argument-hint: "[tier/category/feature-name]"
 ## 文件结构
 
 ```
-packages/db/src/schema/
+apps/iam-backend/src/platform/db/schema/
 ├── _shared/
 │   └── base-columns.ts  # 基础列（id/createTime/updateTime/isDelete）
 ├── core/                # 业务表
@@ -28,8 +28,8 @@ packages/db/src/schema/
 ### 导入方式
 
 ```typescript
-import db from "@/db"; // 数据库实例（default export）
-import { systemUsers } from "@/db/schema"; // Schema 定义
+import type { DbClient } from "@backend/platform/db"; // 由调用方注入连接或事务
+import { users } from "@backend/platform/db/schema"; // Schema 定义
 import { createInsertSchema, createSelectSchema } from "drizzle-orm/zod";
 ```
 
@@ -72,16 +72,16 @@ export const users = adminSchema.table("users", {
 
 ### 表定义边界
 
-- 表定义放在 `packages/db/src/schema/<domain>/`
-- 共享列、枚举、JSON 类型放在 `packages/db/src/schema/_shared/`。领域表通过 `../_shared/base-columns` 导入 `baseColumns`
+- 表定义放在 `apps/iam-backend/src/platform/db/schema/<domain>/`
+- 共享列、枚举、JSON 类型放在 `apps/iam-backend/src/platform/db/schema/_shared/`。领域表通过 `../_shared/base-columns` 导入 `baseColumns`
 - 每个 schema 文件只定义当前业务聚合需要的表、索引、约束和 Zod schema
-- 不要把 Relations v2 写在表定义文件中；关系放到 `src/db/relations/`，具体写法参考 `drizzle-v1` skill
+- 不要把 Relations v2 写在表定义文件中；关系放到 `apps/iam-backend/src/platform/db/relations/`，具体写法参考 `drizzle-v1` skill
 
 ### Zod Schema
 
 ```typescript
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
-import { systemUsers } from "@/db/schema";
+import { systemUsers } from "@backend/platform/db/schema";
 
 export const selectSystemUserSchema = createSelectSchema(systemUsers);
 export const insertSystemUserSchema = createInsertSchema(systemUsers).omit({
@@ -166,23 +166,23 @@ for (const item of items) {
 
 ### 创建新表
 
-1. 在 `packages/db/src/schema/<domain>/` 下创建文件
+1. 在 `apps/iam-backend/src/platform/db/schema/<domain>/` 下创建文件
 2. 使用 `snakeCase.table` 定义表结构（继承 baseColumns）
 3. 创建 selectSchema、insertSchema、updateSchema
-4. 同步维护领域导出与 `packages/db/src/schema/index.ts` 的顶层导出
-5. 如有关系，新增 `src/db/relations/{tier}/{feature}.ts` 并在 relations index 注册
-6. 运行 `pnpm push`（开发环境）
+4. 同步维护领域导出与 `apps/iam-backend/src/platform/db/schema/index.ts` 的顶层导出
+5. 如有关系，新增 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts` 并在 relations index 注册
+6. 运行 `pnpm --filter @iam/backend db:push`（开发环境）
 
 ### 修改现有表
 
 1. 修改 schema 文件中的表定义
 2. 同步更新 Zod schema、Relations、查询代码
-3. 运行 `pnpm push`（开发环境）
+3. 运行 `pnpm --filter @iam/backend db:push`（开发环境）
 4. 如果需要迁移数据，编写迁移脚本
 
 ### 升级到 Drizzle v1 RC
 
-1. 运行 `pnpm drizzle-kit up` 更新 migrations 目录结构
+1. 运行 `pnpm --filter @iam/backend exec drizzle-kit up` 更新 migrations 目录结构
 2. 把 `drizzle-zod` 等独立 validator 导入迁到 `drizzle-orm/zod` 等内置入口
 3. 把 db 初始化中的 `casing` 迁到 `snakeCase.table` / `snakeCase.schema`
 4. Postgres 项目不要继续使用旧 `db._query`，直接迁到 RQB v2
@@ -191,8 +191,8 @@ for (const item of items) {
 ### 生产部署
 
 ```bash
-pnpm generate # 生成迁移文件
-pnpm migrate  # 执行迁移
+pnpm --filter @iam/backend db:generate # 生成迁移文件
+pnpm --filter @iam/backend db:migrate  # 执行迁移
 ```
 
 生产环境不要用 `push` 直接改库；先生成迁移、审查 SQL，再执行迁移。

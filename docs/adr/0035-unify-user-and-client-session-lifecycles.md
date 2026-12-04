@@ -4,12 +4,12 @@ status: accepted
 
 # 统一两类会话生命周期、Redis 实时权威与协议边界
 
-UserSession 表示固定期限的根登录，ClientSession 表示根登录与单个 Client 的应用关系（可跨协议复用且受根期限约束）。`session-kernel` 持有协议中性关系与精确撤销，`custom-sso` / `oidc` 各自持有完整协议能力，`auth-api` / `sso-api` / `admin-api` 负责根认证与 HTTP 适配。实现契约见 [Session Kernel README](../../apps/iam-backend/src/identity/session-kernel/README.md)。
+UserSession 表示固定期限的根登录，ClientSession 表示根登录与单个 Client 的应用关系（可跨协议复用且受根期限约束）。`session-kernel` 持有协议中性关系与精确撤销，`apps/iam-backend/src/protocols/` 中的 `custom-sso` 和 `oidc` 各自持有完整协议能力，`auth-api` / `sso-api` / `admin-api` 负责根认证与 HTTP 适配。实现契约见 [Session Kernel README](../../apps/iam-backend/src/identity/session-kernel/README.md)。
 
 ## Redis 实时权威与模块所有权
 
 - **非缓存权威与统一服务端时钟**：UserSession、ClientSession 与 Temporary Login Restriction 以 Redis 为实时权威，不视为可从 PostgreSQL 或审计重建的缓存（接受 Redis 丢失即会话与限制丢失的代价）。在线生命周期时间统一取自 Redis 服务端时钟而非各应用本地时钟，接受后不在响应前重裁；关联索引不得早于仍有效对象过期，运维仍须保证主从时钟同步与 failover 验证。
-- **内聚协议与无跨存储大事务**：不将 Cookie、HTTP 错误塞进 Kernel，也不只抽 Redis 零件让 app 拼协议；Kernel 不解释 Subject Access 或主体投影。代价是无跨 PG/Redis/外部服务的原子大事务，每层须明示失败后已生效作用与恢复 owner；离线全量清理按显式 namespace 前缀扫描 UNLINK，不解析 payload，接受范围内全员重登。
+- **内聚协议与无跨存储大事务**：不将 Cookie、HTTP 错误塞进 Kernel，也不只抽 Redis 零件让 app 拼协议；Kernel 不解释 Subject Access 或主体投影。代价是无跨 PG/Redis/外部服务的原子大事务，每层须明示失败后已生效作用与恢复 owner。离线全量清理由 Ops 直接调用 `identity/session-kernel/maintenance`，在显式 namespace 前缀下扫描并执行 `UNLINK`。清理只处理键名，范围内用户须重新登录。
 
 ## 关系终止、配置维护与凭据
 

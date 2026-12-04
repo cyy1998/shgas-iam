@@ -53,22 +53,24 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 ## 收集与编排
 
+七个生产工作区是 IAM Backend、Gateway、Admin、SSO 和三个浏览器契约包。测试工作区为 `@iam/test-support` 和 `@iam/e2e-system`。
+
 - 每个测试归属一个 workspace 的一个 collection（Vitest 不跨 workspace 共享配置）。Turbo 缓存 `build`、`typecheck`、`test:unit`。L2 由根 [`scripts/run-test-integration.ts`](../../scripts/run-test-integration.ts) 收集调度。含 L2 测试的 workspace 在 `package.json` 的 `iamTest.integration` 对象直接声明所需资源（如 `{ "postgres": true, "redis": true }`、`{ "postgres": true, "apisix": true }`），无需外部资源时用 `{}`。Bun 关闭自动加载 `.env`，仅读进程环境，单用例默认超时本地 10s / CI 15s，本地默认并发上限与 CI 并发上限均为 3，首错取消在途进程树。
-- **工作区分片**：IAM Backend 在 `iamTest.integrationShards` 声明 8 个分片。运行器优先启动耗时较长的任务，并按文件大小向分片分配完整测试文件，每个分片拥有独立的 Redis 槽位和日志。分片共享顶层并发上限。使用独占 APISIX 的工作区保持单任务运行。
+- **工作区分片**：`@iam/backend` 在 `iamTest.integrationShards` 声明 8 个分片。运行器优先启动耗时较长的任务，并按文件大小向分片分配完整测试文件，每个分片拥有独立的 Redis 槽位和日志。分片共享顶层并发上限。使用独占 APISIX 的工作区保持单任务运行。
 - **Root 工具链一次性验证**：runner、资源管理、Git hook 与静态守卫统一采用一次性行为验证（正常/失败/退出码/独立临时资源清理），不维护常驻根单测；无特权沙箱经独立 `shgas-afk` 的 `shgas-afk smoke --repo shgas-iam` 实测。
 
 ### 架构守卫
 
 静态规则由 [`scripts/architecture-guard.ts`](../../scripts/architecture-guard.ts) 实施，运行 `pnpm check:architecture`。永久规则须对应文档约束，且现有类型或行为检查无法更直接覆盖。用临时允许与违规 fixture 调用 `analyzeRepositoryArchitecture(repoRoot)`，验证后清理临时目录。
 
-入口可达性守卫用 Bun 分别打包 Auth、SSO、Integration、Admin、Worker、Ops 与 Gateway 的生产入口，检查构建输入以及保留在元数据和 JavaScript 中的外部导入。角色的隔离规则集中声明在 [`scripts/entrypoint-audit.ts`](../../scripts/entrypoint-audit.ts)。用 `bun scripts/entrypoint-audit.ts --build-dir <dir>` 可保留各角色的 bundle、元数据和 SHA-256 清单。
+`entrypoint-reachability` 守卫用 `bun build --metafile` 分别打包 Auth、SSO、Integration、Admin、Worker、Ops 与 Gateway 的生产入口，检查构建输入以及保留在元数据和 JavaScript 中的外部导入。角色的隔离规则集中声明在 [`scripts/entrypoint-audit.ts`](../../scripts/entrypoint-audit.ts)。用 `bun scripts/entrypoint-audit.ts --build-dir <dir>` 可保留各角色的 bundle、元数据和 SHA-256 清单。
 
 - Bun 异步断言规则覆盖所有非前端 workspace 的 `src/**/__tests__/**/*.ts`、`test-integration/**/*.ts` 及全部 `e2e/system/src/**/*.ts`。使用 Vitest 的 Admin 和 SSO 不受此规则约束。
 - `e2e/system/src/__tests__/` 仅允许 `managed-iam-input.test.ts` 和 `e2e-stubs-server.test.ts`。运行时接线由 Full-system E2E 验证。
 - Admin 测试使用真实 Ant Design 组件，禁止 `vi.mock("antd")`。
 - `apps/iam-backend/test-integration/{admin,integration}/` 中，核心目录表（`users`、`organizations`、`positions`、`employments`、`roles`、`clients`）统一通过 `@backend/platform/db/testing/seed` 写入。数据库约束失败的测试可用 `captureRejection` / `expectRejection` 直接断言 `.insert(...)` 的结果。
 
-应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再逐个复制目标应用和工作区依赖。前端镜像复制构建闭包，后端镜像复制生产闭包。两者均使用 `--filter <target>...` 离线安装。架构守卫沿 `FROM` 与 `COPY --from` 校验参与最终镜像构建的阶段。后端最终阶段接收六个角色的 bundle 和 `pnpm deploy --prod` 生成的生产依赖。Gateway 接收完整的生产部署目录。前端最终阶段接收静态资源与 Nginx 配置。实际镜像由 L3 E2E 和 Ops 镜像冒烟测试验证。
+应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再逐个复制目标应用和工作区依赖。前端镜像复制构建闭包，后端镜像复制生产闭包。两者均使用 `--filter <target>...` 离线安装。架构守卫沿 `FROM` 与 `COPY --from` 校验参与最终镜像构建的阶段。后端最终阶段接收六个角色的 bundle 和 `pnpm deploy --prod` 生成的生产依赖。Gateway 接收完整的生产部署目录。前端最终阶段接收静态资源与 Nginx 配置。实际镜像由 L3 E2E 和后端镜像的 Ops 入口冒烟测试验证。
 
 ### 专用资源与隔离
 
@@ -82,11 +84,11 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 - `@iam/test-support` 提供原生 PostgreSQL 克隆与空库夹具、专用 URL 校验、独占 Redis 夹具与数据库重置，以及作用域清理和按登记逆序执行的清理栈。
 - `@iam/test-support` 的 `/external-test-resources` 与 `/assertions` 支持 Node 和 Bun。架构守卫禁止这些入口及其本地依赖导入或重新导出 `bun` 及 `bun:*`。Bun 的 Redis 生命周期钩子由 `/bun-redis` 提供。
-- 需要 Drizzle 的集成测试从 `@iam/db/testing` 获取夹具工厂或文件级生命周期钩子。测试数据优先通过 `@iam/db/testing/seed` 写入，组织 Seeder 同时生成路径和闭包；`apps/admin-api` 与 `apps/integration-api` 集成测试对核心目录表的写入由架构守卫强制走 Seeder（数据库约束失败断言除外）。需要发布 User Document 时使用 `@iam/documents/testing` 的发布辅助。
+- 需要 Drizzle 的集成测试从 `@backend/platform/db/testing` 获取夹具工厂或文件级生命周期钩子。测试数据优先通过 `@backend/platform/db/testing/seed` 写入，组织 Seeder 同时生成路径和闭包；`apps/iam-backend/test-integration/{admin,integration}/`对核心目录表的写入由架构守卫强制走 Seeder（数据库约束失败断言除外）。需要发布 User Document 时使用 `@backend/documents/core/testing` 的发布辅助。
 
 ## Full-system E2E
 
-`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，8 个生产镜像 + APISIX + 四合一 `e2e-stubs` 承接企微 HTTPS/SMS/RP 回调页），用 Node 启动单 Playwright worker 运行跨服务旅程。短信登录、两步找回密码、IAM 根会话绑手机和企微扫码绑定均经 APISIX `/api/iam/auth/*` 与真实浏览器 Cookie 验证，按手机号和用途从短信桩读回六位数字码。容器测试也覆盖 OIDC 和 Custom SSO、真实 `forward-auth` 对同一上游的拒绝与身份转发、Admin 停用账号后 SSO 拒绝现有会话、Worker 发布组织文档后的 Internal 搜索，以及 Admin 写委托后 Internal 经 APISIX 的解析。播种后，包含全表截断语句和纯数据导出的 SQL 快照直接生成在 PostgreSQL 容器的临时目录中。每个 spec 边界由容器内的 `psql` 在单事务中原地恢复该快照。Compose 删除容器时一并回收快照文件。Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
+`pnpm test:e2e` 启动独占生产容器栈（`iam-e2e-<uuid>`，构建 `backend`、`gateway-api`、`admin`、`sso`、`apisix`、`e2e-stubs` 六个镜像，另拉取 PostgreSQL、Redis 与 etcd。所有后端角色复用 `backend` 镜像，`e2e-stubs` 承接企微 HTTPS、短信与 RP 回调），用 Node 启动单 Playwright worker 运行跨服务旅程。短信登录、两步找回密码、IAM 根会话绑手机和企微扫码绑定均经 APISIX `/api/iam/auth/*` 与真实浏览器 Cookie 验证，按手机号和用途从短信桩读回六位数字码。容器测试也覆盖 OIDC 和 Custom SSO、真实 `forward-auth` 对同一上游的拒绝与身份转发、Admin 停用账号后 SSO 拒绝现有会话、Worker 发布组织文档后的 Internal 搜索，以及 Admin 写委托后 Internal 经 APISIX 的解析。播种后，包含全表截断语句和纯数据导出的 SQL 快照直接生成在 PostgreSQL 容器的临时目录中。每个 spec 边界由容器内的 `psql` 在单事务中原地恢复该快照。Compose 删除容器时一并回收快照文件。Redis 从 runner 上的种子快照单独事务恢复，随后重置桩状态。测试证书与 CA 生成说明见 [`e2e/system/test-assets/README.md`](../../e2e/system/test-assets/README.md)，诊断留证位于 `test-results/e2e/<project>/`。
 
 ### 托管环境验收
 
@@ -97,12 +99,12 @@ expect(failure).toBeInstanceOf(ExpectedError);
 完整脚本清单以根 [`package.json`](../../package.json) 为准；6 个核心根命令为 `pnpm check`（7 步只读静态与契约检查）、`pnpm fix`、`pnpm test:unit`、`pnpm test:integration`、`pnpm test:e2e`、`pnpm verify`（本地 `check → test:unit → test:integration → build`，运行前先 `pnpm test:infra:up`）。工具分工：Biome 负责 JS/TS/JSON/CSS，Prettier 负责 Less/YAML/Markdown（YAML 仅排版不引通用 linter，语义由消费工具校验），Stylelint 检查 Less（保留现有样式语言不做迁移）。
 
 - **`--workspace` 与 `--file` 作用域**：`pnpm test:integration` 的 `--workspace` 与 `--file` 均可重复，但 **`--file` 对整条命令全局生效**——不可在同一条命令里混跑“某 workspace 全量 + 另一 workspace 单文件”，应拆成两条命令。
-- **E2E 参数顺序与清理**：`--skip-build`（校验复用本地 `iam-e2e-*:local` 镜像）与 `--keep`（保留现场并打印清理命令）**必须放在 `--` 之前**，遇到 `--` 后余下参数直传 Playwright。保留现场或异常中断后用准确 project 名清理：
+- **E2E 参数顺序与清理**：`--skip-build`（复用 `pnpm --filter @iam/e2e-system runtime:build-images` 构建的六个 `iam-e2e-*:local` 镜像）与 `--keep`（保留现场并打印清理命令）**必须放在 `--` 之前**，遇到 `--` 后余下参数直传 Playwright。保留现场或异常中断后用准确 project 名清理：
   ```bash
   pnpm --filter @iam/e2e-system runtime:cleanup -- --project iam-e2e-<resource-id>
   ```
-- **GitHub Actions `ci-gate`** 是 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。PR 与正常 `main` push 的纯文档变更由 [`scripts/verify-docs.ts`](../../scripts/verify-docs.ts) 识别并仅跑 `doc-check`（限定 `docs/**/*.md`、根 `README.md`/`AGENTS.md`/`GLOSSARY.md`、`apps/*/README.md`、`packages/*/README.md` 与 `e2e/system/test-assets/README.md`，且无模式或软链变更）。代码变更 Ready PR 跑 `fast`、`integration` 和 `e2e`。`fast` 构建 Ops 镜像并运行 `--help`，另用 `docker compose config --quiet` 校验生产应用 Compose 和示例环境配置。代码变更 Draft PR 跳过 `e2e`，由 `ci-gate` 拒绝。Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。
-- **合入后缓存预热与全量验证**。正常 `main` 代码 push 跑 `fast` 和 `e2e-cache-warm`，由 `main-cache-warm-gate` 汇总。预热用 `pnpm --filter @iam/e2e-system runtime:build-images` 单独构建 10 个 Compose 镜像并刷新 GHA 缓存，无需启动容器或安装 Chromium。启用前须核对 `main` Active Ruleset 已要求通过 PR 合入、只要求 GitHub Actions 的 `ci-gate`、开启 Require branches to be up to date，并阻止 force-push 和删除。异常 push 基线、每日北京时间 03:17 的 `schedule`、手动 `workflow_dispatch` 均走 `ci-gate` 全量路径。两种门禁均在运行摘要记录 `mode` 与上游 job 结果。
+- **GitHub Actions `ci-gate`** 是 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的唯一 Required Check。PR 与正常 `main` push 的纯文档变更由 [`scripts/verify-docs.ts`](../../scripts/verify-docs.ts) 识别并仅跑 `doc-check`（范围见 [docs-scope.ts](../../scripts/docs-scope.ts)，包含后端模块 README。文件模式须保持为普通文件）。代码变更 Ready PR 跑 `fast`、`integration` 和 `e2e`。`fast` 构建 `apps/iam-backend/Dockerfile`，分别用 `dist/ops/index.js --help` 和镜像默认命令验证 Ops 入口，另用 `docker compose config --quiet` 校验生产应用 Compose 和示例环境配置。代码变更 Draft PR 跳过 `e2e`，由 `ci-gate` 拒绝。Ready PR 转回 Draft（`converted_to_draft`）时重新运行 CI。
+- **合入后缓存预热与全量验证**。正常 `main` 代码 push 跑 `fast` 和 `e2e-cache-warm`，由 `main-cache-warm-gate` 汇总。预热用 `pnpm --filter @iam/e2e-system runtime:build-images` 单独构建六个 Compose 镜像、打 `:local` 标签并刷新 GHA 缓存，无需启动容器或安装 Chromium。启用前须核对 `main` Active Ruleset 已要求通过 PR 合入、只要求 GitHub Actions 的 `ci-gate`、开启 Require branches to be up to date，并阻止 force-push 和删除。异常 push 基线、每日北京时间 03:17 的 `schedule`、手动 `workflow_dispatch` 均走 `ci-gate` 全量路径。两种门禁均在运行摘要记录 `mode` 与上游 job 结果。
 - **CI E2E 分片与缓存**。两个分片各用一套独立的 Compose 栈和单个 Playwright worker。直接传入 `pnpm test:e2e --shard=<shard>/2`，镜像构建并发设为 4。Chromium 按 runner 系统、架构和 `pnpm-lock.yaml` 缓存，每片仍安装系统依赖。缓存预热和 `main` 上非 PR 全量运行的第 1 片使用 `IAM_E2E_BUILDX_CACHE=gha` 读写缓存。其余分片用 `gha-ro` 只读。`off` 或 `none` 禁用 GHA 缓存。未设置时，仅在 `CI=true` 且提供 `ACTIONS_CACHE_URL` 或 `ACTIONS_RESULTS_URL` 时自动使用 `gha`。
 - **CI E2E 失败产物**：`e2e-diagnostics-shard-<shard>-<run_attempt>` 仅上传 `test-results/e2e/` 中的 `.log` 和 `playwright/` 目录内的产物，保留 7 天。运行上下文、Compose 环境和 Redis 快照留在 runner 上，PostgreSQL 快照随容器清理。
 - **Pre-commit `lint-staged` 冲突恢复**：普通提交自动对暂存文件做安全修复、排版与 `git diff --cached --check`。若部分暂存文件的未暂存改动在自动还原时冲突导致提交中止，**保留其输出的备份 stash 并按提示核对恢复，严禁用全仓 `git add` 或清空 stash 掩盖冲突**。

@@ -1,6 +1,6 @@
-# @iam/client-snapshot
+# Client Snapshot
 
-`@iam/client-snapshot` 拥有普通配置与凭据缓存。
+Client Snapshot 拥有普通配置与凭据缓存。
 
 - **普通配置读取**。一次普通读取固定 Client 状态、单协议配置和应用准入策略。普通 DTO 不含 Secret。
 - **敏感凭据认证**。凭据由 `/credentials` 窄接口读取和认证，认证只交付身份。
