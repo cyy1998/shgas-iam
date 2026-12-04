@@ -50,6 +50,7 @@ interface InternalRoutesOptions {
   unitOfWork: ReturnType<typeof createIntegrationUnitOfWork>;
   barrier: SubjectAccessBarrier;
   smsFetch?: SmsTransportOptions["fetch"];
+  handlerBudgetMs?: number;
 }
 
 function getPurveyorWelcomeMessage(name: string) {
@@ -93,6 +94,7 @@ export function createInternalRoutes(options: InternalRoutesOptions) {
   });
 
   const organizations = createOrganizationHandlers({
+    handlerBudgetMs: options.handlerBudgetMs,
     auditLogWriter,
     organizationService: createOrganizationService({
       organizationRepository: repositories.organization,
@@ -117,6 +119,7 @@ export function createInternalRoutes(options: InternalRoutesOptions) {
     }),
   });
   const users = createUserHandlers({
+    handlerBudgetMs: options.handlerBudgetMs,
     registerPurveyorContact,
     internalUserDocumentQuery: createInternalUserDocumentQueryService({
       documentRepository: {

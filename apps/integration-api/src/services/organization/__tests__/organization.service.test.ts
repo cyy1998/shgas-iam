@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createOrganizationService } from "@integration-api/services/organization/organization.service";
 
 const now = new Date("2026-01-01T00:00:00.000Z");
@@ -46,14 +47,16 @@ describe("createOrganizationService", () => {
   test("returns null when finding a missing organization by code", async () => {
     const { deps, service } = createService(null);
 
-    await expect(service.findOrganizationByCode("MISSING")).resolves.toBeNull();
+    expect(await service.findOrganizationByCode("MISSING")).toBeNull();
     expect(deps.organizationRepository.getOrganizationByCode).toHaveBeenCalledWith("MISSING");
   });
 
   test("keeps getOrganizationByCode not found behavior", async () => {
     const { service } = createService(null);
 
-    await expect(service.getOrganizationByCode("MISSING")).rejects.toThrow("组织不存在");
+    expect(await captureRejection(service.getOrganizationByCode("MISSING"))).toMatchObject({
+      message: expect.stringContaining("组织不存在"),
+    });
   });
 
   test("records an organization change when updating an organization", async () => {
@@ -82,7 +85,7 @@ describe("createOrganizationService", () => {
       },
     } as never);
 
-    await expect(service.updateOrganization("ORG", { orgName: "New Organization" })).resolves.toBe(true);
+    expect(await service.updateOrganization("ORG", { orgName: "New Organization" })).toBe(true);
 
     expect(userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "organization", organizationId: 1 }]);
   });

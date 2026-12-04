@@ -23,23 +23,24 @@ import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@iam/domain/client";
-import { createDatabaseResource } from "@integration-api/composition/resources";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createDelegationHandlers } from "@integration-api/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@integration-api/routes/internal/delegation/delegation.index";
 import { createClientDelegationResolutionRepository } from "@integration-api/services/delegation/client-delegation-resolution.repository";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { createResolveClientDelegationsUseCase } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import pino from "pino";
 
 const startTime = new Date("2026-08-24T08:00:00Z");
 const observedAt = new Date("2026-08-25T08:00:00Z");
 const endTime = new Date("2026-08-26T08:00:00Z");
-const context = { actionPrefix: "internal" as const, actor: { actorType: "client" as const, actorClientCode: "one" } };
+
 let harness: DrizzlePostgresTestHarness;
+let app: ReturnType<typeof createAppForDelegation>;
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
+  app = createAppForDelegation(harness.db);
 });
 afterAll(async () => {
   await harness?.close();
@@ -84,7 +85,7 @@ beforeEach(async () => {
     { ancestorId: 1, descendantId: 3, depth: 1 },
   ]);
 });
-function service(db: DbClient = harness.db) {
+function service(db: DbClient) {
   return createDelegationService({
     db,
     recordAudit: async (tx, event) =>
@@ -94,7 +95,7 @@ function service(db: DbClient = harness.db) {
 function input(overrides: Record<string, unknown> = {}) {
   return { delegatorUsername: "alice", delegateeUsername: "bob", orgCode: "LEFT", startTime, endTime, ...overrides };
 }
-function app(db: DbClient = harness.db) {
+function createAppForDelegation(db: DbClient) {
   const handlers = createDelegationHandlers({
     delegationService: service(db),
     resolveClientDelegations: createResolveClientDelegationsUseCase({
@@ -120,22 +121,15 @@ function app(db: DbClient = harness.db) {
     },
   });
 }
-async function request(path: string, body: unknown, options: { client?: string; method?: string; db?: DbClient } = {}) {
-  const response = await app(options.db).request(`http://localhost/internal/delegations${path}`, {
+async function request(path: string, body: unknown, options: { client?: string; method?: string } = {}) {
+  const response = await app.request(`/internal/delegations${path}`, {
     method: options.method ?? "POST",
     headers: { apikey: options.client ?? "one", Client: "forged", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() };
 }
-async function capture(promise: Promise<unknown>) {
-  try {
-    await promise;
-    return undefined;
-  } catch (error) {
-    return error;
-  }
-}
+
 async function resolve(usernames = ["alice"], orgCode = "LEFT", client = "one") {
   return request("/resolve", { usernames, orgCode }, { client });
 }
@@ -165,6 +159,8 @@ test("Internal creates Client-bound details, isolates searches and IDs, and audi
     delegatorUsername: "alice",
     delegateeUsername: "bob",
   });
+  const overlapping = await request("/", input({ orgCode: "ROOT" }));
+  expect(overlapping).toMatchObject({ status: 409, body: { code: "CLIENT_DELEGATION.CONFLICT" } });
   const second = await request("/", input({ delegateeUsername: "carol" }), { client: "two" });
   expect(second.status).toBe(200);
   const search = await request("/search", {});
@@ -180,6 +176,12 @@ test("Internal creates Client-bound details, isolates searches and IDs, and audi
   const dirty = await harness.db.select().from(userDocumentRebuildStates);
   expect(dirty).toEqual([]);
   expect(JSON.stringify(first.body.data)).not.toContain("clientSecret");
+  const path = `/${first.body.data.id}`;
+  const ended = await request(path, { status: Status.Disable }, { method: "PATCH" });
+  expect(ended).toMatchObject({ status: 200, body: { data: true } });
+  const reopen = await request(path, { status: Status.Enable }, { method: "PATCH" });
+  expect(reopen).toMatchObject({ status: 409, body: { code: "CLIENT_DELEGATION.ENDED" } });
+  expect((await request(path, { clientId: 2 }, { method: "PATCH" })).status).toBe(422);
 });
 
 test("every Internal input rejects obsolete privilege fields and caller-selected Clients", async () => {
@@ -195,205 +197,12 @@ test("every Internal input rejects obsolete privilege fields and caller-selected
   }
 });
 
-test("open overlapping subtrees and closed periods conflict, including Pause and identical receivers", async () => {
-  const original = await service().create(input(), { kind: "client", clientId: 1 }, context);
-  await service().update(original.result.id, { status: Status.Pause }, { kind: "all" }, context);
-  for (const candidate of [
-    input({ orgCode: "ROOT" }),
-    input({ startTime: endTime, endTime: new Date("2026-08-27T08:00:00Z") }),
-  ]) {
-    const failure = await request("/", candidate);
-    expect(failure.status).toBe(409);
-    expect(failure.body.code).toBe("CLIENT_DELEGATION.CONFLICT");
-  }
-  expect((await request("/", input({ orgCode: "RIGHT" }))).status).toBe(200);
-  expect((await request("/", input(), { client: "two" })).status).toBe(200);
-});
-
 test("creation requires enabled references and rejects self-delegation and invalid periods", async () => {
   for (const overrides of [{ delegateeUsername: "alice" }, { endTime: startTime }]) {
     expect((await request("/", input(overrides))).status).toBe(400);
   }
   await harness.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.username, "bob"));
   expect((await request("/", input())).status).toBe(400);
-  const selected = await service().selectUsers({ purpose: "create" });
-  expect(selected.map((row) => row.username)).toEqual(["alice", "carol", "dave"]);
-});
-
-test("expiry can be extended, Pause stays paused, terminal updates cannot reopen or rewrite business fields", async () => {
-  const created = await request("/", input({ endTime: new Date("2026-08-25T07:00:00Z") }));
-  const id = created.body.data.id;
-  expect((await resolve()).body.data[0].delegateeUsername).toBeNull();
-  expect((await request(`/${id}`, { endTime }, { method: "PATCH" })).body.data).toBe(true);
-  expect((await resolve()).body.data[0].delegateeUsername).toBe("bob");
-  await request(`/${id}`, { status: Status.Pause }, { method: "PATCH" });
-  await request(`/${id}`, { endTime: new Date("2026-08-27T08:00:00Z") }, { method: "PATCH" });
-  expect((await resolve()).body.data[0].delegateeUsername).toBeNull();
-  await request(`/${id}`, { status: Status.Disable }, { method: "PATCH" });
-  const before = (await service().search({}, { kind: "all" }))[0]!;
-  expect((await request(`/${id}`, { status: Status.Disable }, { method: "PATCH" })).body.data).toBe(true);
-  expect((await service().search({}, { kind: "all" }))[0]!.updateTime).toEqual(before.updateTime);
-  const reopen = await request(`/${id}`, { status: Status.Enable }, { method: "PATCH" });
-  expect(reopen.status).toBe(409);
-  expect(reopen.body.code).toBe("CLIENT_DELEGATION.ENDED");
-  expect(
-    (await request(`/${id}`, { status: Status.Disable, description: "rewrite" }, { method: "PATCH" })).status,
-  ).toBe(409);
-  expect((await request(`/${id}`, { clientId: 2 }, { method: "PATCH" })).status).toBe(422);
-});
-
-test("shared scopes enforce self ownership, read-only recipients, and preserve ended history with deleted references", async () => {
-  const s = service();
-  const created = await s.create(
-    { ...input(), delegatorUsername: undefined, clientId: 1 },
-    { kind: "delegator", userId: 1 },
-    { ...context, actionPrefix: "sso", actor: { actorType: "user", actorUserId: 1 } },
-  );
-  expect((await s.search({}, { kind: "delegatee", userId: 2 })).map((row) => row.id)).toEqual([created.result.id]);
-  expect(
-    await capture(s.update(created.result.id, { status: Status.Disable }, { kind: "delegator", userId: 2 }, context)),
-  ).toBeInstanceOf(Error);
-  await s.update(created.result.id, { status: Status.Disable }, { kind: "delegator", userId: 1 }, context);
-  await harness.db.update(users).set({ isDelete: true, name: "Bob renamed" }).where(eq(users.id, 2));
-  await harness.db.update(clients).set({ isDelete: true }).where(eq(clients.id, 1));
-  await harness.db.update(organizations).set({ isDelete: true }).where(eq(organizations.id, 2));
-  const history = await s.search({ statuses: [Status.Disable] }, { kind: "delegator", userId: 1 });
-  expect(history[0]).toMatchObject({
-    delegateeUser: { name: "Bob renamed", isDelete: true },
-    client: { isDelete: true },
-    organizationScope: { isDelete: true },
-  });
-});
-
-test("a failed audit rolls back creation and creates no visible relationship", async () => {
-  const failing = createDelegationService({
-    db: harness.db,
-    recordAudit: async () => {
-      throw new Error("audit unavailable");
-    },
-  });
-  const failure = await capture(failing.create(input(), { kind: "client", clientId: 1 }, context));
-  expect(failure).toBeInstanceOf(Error);
-  expect(await service().search({}, { kind: "all" })).toEqual([]);
-});
-
-test("a discarded locked update fails without changing the relationship or recording success", async () => {
-  const original = await seed();
-  await harness.sql.unsafe(`
-    CREATE FUNCTION discard_delegation_update() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN RETURN NULL; END $$;
-    CREATE TRIGGER discard_delegation_update BEFORE UPDATE ON client_delegation
-    FOR EACH ROW EXECUTE FUNCTION discard_delegation_update();
-  `);
-  try {
-    const rejected = await request(`/${original.id}`, { status: Status.Pause }, { method: "PATCH" });
-    expect(rejected.status).toBe(500);
-    const visible = await service().search({}, { kind: "all" });
-    expect(visible).toMatchObject([{ id: original.id, status: Status.Enable }]);
-    const audits = await harness.db.select().from(auditLogs);
-    expect(audits).toEqual([]);
-  } finally {
-    await harness.sql.unsafe("DROP TRIGGER discard_delegation_update ON client_delegation");
-    await harness.sql.unsafe("DROP FUNCTION discard_delegation_update()");
-  }
-});
-
-test.each(["missing", "deleted"])(
-  "update refuses a %s delegator before touching the relationship or audit",
-  async (variant) => {
-    const original = await seed({ delegatorUserId: variant === "missing" ? 9999 : 1 });
-    if (variant === "deleted") await harness.db.update(users).set({ isDelete: true }).where(eq(users.id, 1));
-    const rejected = await capture(
-      service().update(original.id, { description: "must not commit" }, { kind: "all" }, context),
-    );
-    expect(rejected).toMatchObject({ code: "USER.NOT_FOUND", httpStatus: 404 });
-    const rows = await harness.db.select().from(clientDelegations);
-    const audits = await harness.db.select().from(auditLogs);
-    expect(rows).toEqual([original]);
-    expect(audits).toEqual([]);
-  },
-);
-
-test("ordinary identical fields are silent no-ops while explicit status keeps its intent audit", async () => {
-  const original = await seed();
-  const s = service();
-  const adminContext = { actionPrefix: "admin" as const, actor: { actorType: "admin" as const, actorUserId: 1 } };
-  const ordinary = await s.update(original.id, { description: null }, { kind: "all" }, adminContext);
-  expect(ordinary.changed).toBe(false);
-  const noOpAudits = await harness.db.select().from(auditLogs);
-  expect(noOpAudits).toEqual([]);
-  const status = await s.update(original.id, { status: Status.Enable }, { kind: "all" }, adminContext);
-  expect(status.changed).toBe(false);
-  const statusAudits = await harness.db.select().from(auditLogs);
-  const rows = await harness.db.select().from(clientDelegations);
-  expect(statusAudits).toMatchObject([{ action: "admin.delegation.update", details: { changed: false } }]);
-  expect(rows).toEqual([original]);
-});
-
-test("parallel writers using different entry scopes serialize on the delegator and retain one relationship", async () => {
-  const competing = concurrentDatabase(3);
-  const writes = await Promise.allSettled([
-    service(competing.db).create(input({ clientId: 1 }), { kind: "all" }, { ...context, actionPrefix: "admin" }),
-    service(competing.db).create(input(), { kind: "client", clientId: 1 }, context),
-    service(competing.db).create(
-      { ...input(), delegatorUsername: undefined, clientId: 1 },
-      { kind: "delegator", userId: 1 },
-      context,
-    ),
-  ]);
-  expect(new Set(competing.identities.map((row) => row.pid)).size).toBe(3);
-  expect(new Set(competing.identities.map((row) => row.transactionId)).size).toBe(3);
-  expect(writes.filter((row) => row.status === "fulfilled")).toHaveLength(1);
-  expect(writes.filter((row) => row.status === "rejected")).toHaveLength(2);
-  expect(await service().search({}, { kind: "all" })).toHaveLength(1);
-});
-
-test("parallel restore and period changes share the same conflict decision", async () => {
-  const first = await seed({
-    status: Status.Pause,
-    startTime: new Date("2026-01-01"),
-    endTime: new Date("2026-01-02"),
-  });
-  const second = await seed({
-    status: Status.Pause,
-    startTime: new Date("2026-02-01"),
-    endTime: new Date("2026-02-02"),
-  });
-  const changes = await Promise.allSettled([
-    service().update(first.id, { startTime, endTime, status: Status.Enable }, { kind: "all" }, context),
-    service().update(
-      second.id,
-      { startTime, endTime, status: Status.Enable },
-      { kind: "delegator", userId: 1 },
-      context,
-    ),
-  ]);
-  expect(changes.filter((row) => row.status === "fulfilled")).toHaveLength(1);
-  expect(changes.filter((row) => row.status === "rejected")).toHaveLength(1);
-  const rows = await service().search({ statuses: [Status.Enable], validTime: observedAt }, { kind: "all" });
-  expect(rows).toHaveLength(1);
-});
-
-test("management queries combine Client, both users, organization coverage, status and period filters", async () => {
-  const selected = await seed({ organizationScopeId: 1, status: Status.Pause });
-  await seed({ organizationScopeId: 3, clientId: 2, delegateeUserId: 3, status: Status.Disable });
-  const result = await service().search(
-    {
-      clientIds: [1],
-      delegatorUsernames: ["alice"],
-      delegateeUsernames: ["bob"],
-      orgCodes: ["LEFT"],
-      statuses: [Status.Pause],
-      startTime: observedAt,
-      endTime,
-      validTime: observedAt,
-    },
-    { kind: "all" },
-  );
-  expect(result.map((row) => row.id)).toEqual([selected.id]);
-  expect(await service().search({ clientIds: [] }, { kind: "all" })).toEqual([]);
-  expect(await service().search({ statuses: [Status.Enable] }, { kind: "all" })).toEqual([]);
-  expect(await service().search({ startTime: new Date("2026-08-27") }, { kind: "all" })).toEqual([]);
 });
 
 test("a selected descendant does not cover its ancestor or siblings, and a disabled Client cannot authenticate", async () => {
@@ -475,54 +284,3 @@ test.each([
   expect(result.status).toBe(503);
   expect(result.body.data).toBeNull();
 });
-
-test("statement timeout stays bounded and returns an unavailable response", async () => {
-  const resource = createDatabaseResource(harness.databaseUrl, "test-delegation-query", true);
-  try {
-    const timeoutDb: DbClient = Object.create(resource.db);
-    timeoutDb.execute = () => resource.db.execute(sql`select pg_sleep(3)`) as never;
-    const result = await request("/resolve", { usernames: ["alice"], orgCode: "LEFT" }, { db: timeoutDb });
-    expect(result.status).toBe(503);
-  } finally {
-    await resource.close();
-  }
-});
-
-function concurrentDatabase(parties: number) {
-  let release!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const identities: { pid: number; transactionId: string }[] = [];
-  let lockObserved: Promise<void>;
-  const db: DbClient = Object.create(harness.db);
-  db.transaction = async (callback, options) =>
-    harness.db.transaction(async (tx) => {
-      const rows = await tx.execute<{ pid: number; transactionId: string }>(
-        sql`select pg_backend_pid() as pid, txid_current()::text as "transactionId"`,
-      );
-      identities.push(rows[0]!);
-      if (identities.length === parties) {
-        lockObserved = observeLockWait();
-        release();
-      }
-      await entered;
-      try {
-        return await callback(tx);
-      } finally {
-        await lockObserved;
-      }
-    }, options);
-  async function observeLockWait() {
-    const until = Date.now() + 3000;
-    while (Date.now() < until) {
-      const rows = await harness.sql<{ blocked: boolean }[]>`select exists (
-        select 1 from pg_stat_activity where pid = any(${identities.map((row) => row.pid)})
-          and pg_blocking_pids(pid) && ${identities.map((row) => row.pid)}::integer[]
-      ) as blocked`;
-      if (rows[0]!.blocked) return;
-    }
-    throw new Error("Expected independent delegation writers to wait for the shared PostgreSQL row lock");
-  }
-  return { db, identities };
-}

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { CustomError } from "@iam/runtime/errors";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createRegisterPurveyorContactUseCase } from "@integration-api/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 
 const input = {
@@ -111,7 +112,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute(input, options)).resolves.toBe(true);
+    expect(await useCase.execute(input, options)).toBe(true);
 
     expect(setEmployment).toHaveBeenCalledWith(7, 3, 2);
     expect(userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "employment", userId: 7 }]);
@@ -168,7 +169,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute({ ...input, username: "newuser", name: "新用户" }, options)).resolves.toBe(true);
+    expect(await useCase.execute({ ...input, username: "newuser", name: "新用户" }, options)).toBe(true);
 
     expect(setUser).toHaveBeenCalledWith({
       username: "newuser",
@@ -208,7 +209,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       uow: { transaction },
     } as never);
 
-    await expect(useCase.execute(input, options)).rejects.toBe(barrierError);
+    expect(await captureRejection(useCase.execute(input, options))).toBe(barrierError);
 
     expect(transaction).not.toHaveBeenCalled();
   });
@@ -252,7 +253,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       uow: { transaction },
     } as never);
 
-    await expect(useCase.execute(input, options)).resolves.toBe(true);
+    expect(await useCase.execute(input, options)).toBe(true);
 
     expect(subjectAccess.subjectAccessLifecycle.run).toHaveBeenCalledTimes(1);
     expect(transaction).toHaveBeenCalledTimes(2);
@@ -469,7 +470,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute(input, options)).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(await captureRejection(useCase.execute(input, options))).toBeInstanceOf(OrganizationNotFoundError);
   });
 
   test("rejects registration when the default supplier position is missing", async () => {
@@ -509,7 +510,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute(input, options)).rejects.toBeInstanceOf(CustomError);
+    expect(await captureRejection(useCase.execute(input, options))).toBeInstanceOf(CustomError);
   });
 
   test("does not create or mark employment when the supplier contact employment already exists", async () => {
@@ -641,7 +642,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute(input, options)).rejects.toBe(auditError);
+    expect(await captureRejection(useCase.execute(input, options))).toBe(auditError);
 
     expect(sendMessage).not.toHaveBeenCalled();
   });
@@ -687,7 +688,7 @@ describe("RegisterPurveyorContactUseCase", () => {
       },
     } as never);
 
-    await expect(useCase.execute(input, options)).rejects.toBe(smsError);
+    expect(await captureRejection(useCase.execute(input, options))).toBe(smsError);
 
     expect(recordAuditLog).toHaveBeenCalledTimes(1);
   });

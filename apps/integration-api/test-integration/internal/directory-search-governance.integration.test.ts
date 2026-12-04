@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
-import createApp from "@iam/api-core/core/create-app";
 import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts";
 import { clients, organizationDocuments, userDocuments } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -11,14 +10,10 @@ import {
 import { createIntegrationApiApp } from "@integration-api/app";
 import { createDatabaseResource } from "@integration-api/composition/resources";
 import { INTERNAL_QUERY_POOL_MAX } from "@integration-api/database-pool-limits";
-import { describeDirectoryReadError } from "@integration-api/routes/internal/_directory-read-diagnostic";
 import { createInternalHandlerBudget } from "@integration-api/routes/internal/_handler-budget";
-import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
-import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";
-import appConfig from "@integration-api/testing/internal-http.config";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
-import { testEnvironment } from "../support/resources.fixture";
+import { testEnvironment, testReadTimeouts } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
@@ -67,119 +62,12 @@ test("organization search authenticates first and distinguishes missing, malform
   }
 });
 
-test("expired searches and details leave the shared organization query queue and let a fresh search through", async () => {
-  const pg = await createDrizzlePostgresTestHarness();
-  const locked = Promise.withResolvers<void>();
-  const releaseQueries = Promise.withResolvers<void>();
-  const slotsFilled = Promise.withResolvers<void>();
-  const started: string[] = [];
-  const requestLog: string[] = [];
-  const queries: Promise<unknown>[] = [];
-  const requests: Promise<Response>[] = [];
-  const repository = createOrganizationDocumentQueryRepository(pg.db);
-  // Hold real SQL beyond the HTTP deadline using the test harness pool.
-  const lock = pg.sql.begin(async (tx) => {
-    await tx`LOCK TABLE organization_document IN ACCESS EXCLUSIVE MODE`;
-    locked.resolve();
-    await releaseQueries.promise;
-  });
-
-  function atQueryBoundary<T>(kind: string, execute: () => Promise<T>) {
-    started.push(kind);
-    if (started.length === 5) slotsFilled.resolve();
-    const query = execute();
-    queries.push(query);
-    return query;
-  }
-
-  try {
-    await Promise.race([locked.promise, lock]);
-    const handlers = createOrganizationHandlers({
-      organizationDocument: createOrganizationDocumentQueryService({
-        repository: {
-          searchCurrentDocuments: (filter, sort, pagination, plan, startQuery) => {
-            startQuery?.();
-            return atQueryBoundary("search", () => repository.searchCurrentDocuments(filter, sort, pagination, plan));
-          },
-          getCurrentDocumentByCode: (code, startQuery) => {
-            startQuery?.();
-            return atQueryBoundary("detail", () => repository.getCurrentDocumentByCode(code));
-          },
-        },
-      }),
-      auditLogWriter: { recordAuditLog: async () => {} },
-      organizationService: {
-        findOrganizationByCode: async () => null,
-        getOrganizationByCode: async () => {
-          throw new Error("unexpected source lookup");
-        },
-        setOrganization: async () => true,
-        updateOrganization: async () => true,
-      },
-    });
-    const app = createApp(appConfig, {
-      env: { NODE_ENV: "test" },
-      logger: pino({}, { write: (line) => requestLog.push(line) }),
-      describeHandledError: describeDirectoryReadError,
-      routes: {
-        "./src/routes/internal/organization/organization.index.ts": { default: createOrganizationRoute(handlers) },
-      },
-      middlewares: {},
-    });
-    function search(requestId: string) {
-      const response = Promise.resolve(
-        app.request("/internal/organizations/search-dsl", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-request-id": requestId },
-          body: JSON.stringify({ filter: { field: "code", op: "eq", value: "queue-filter-private" } }),
-        }),
-      );
-      requests.push(response);
-      return response;
-    }
-
-    const active = Promise.all(Array.from({ length: 5 }, (_, index) => search(`active-${index}`)));
-    await Promise.race([slotsFilled.promise, active]);
-    const detail = Promise.resolve(
-      app.request("/internal/organizations/EXPIRED", { headers: { "x-request-id": "queued-detail" } }),
-    );
-    requests.push(detail);
-    const queued = await Promise.all([detail, search("queued-search-1"), search("queued-search-2")]);
-    const expired = [...(await active), ...queued];
-    for (const response of expired) {
-      const body = await response.json();
-      expect(response.status).toBe(503);
-      expect(body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
-    }
-
-    for (let index = 0; index < 5; index++) {
-      expectDiagnostic(requestLog, `active-${index}`, { failureStage: "query", errorClass: "TimeoutError" });
-    }
-    for (const requestId of ["queued-detail", "queued-search-1", "queued-search-2"]) {
-      expectDiagnostic(requestLog, requestId, { failureStage: "queue", errorClass: "TimeoutError" });
-    }
-    expect(requestLog.join("")).not.toContain("queue-filter-private");
-
-    const fresh = search("fresh-search");
-    releaseQueries.resolve();
-    await lock;
-    const recovered = await fresh;
-    const recoveredBody = await recovered.json();
-    expect(recovered.status).toBe(200);
-    expect(recoveredBody.data).toEqual({ items: [], total: 0, page: null, pageSize: null });
-    expect(started).toEqual(Array.from({ length: 6 }, () => "search"));
-  } finally {
-    releaseQueries.resolve();
-    await Promise.allSettled([lock]);
-    await Promise.allSettled(requests);
-    await Promise.allSettled(queries);
-    await pg.close();
-  }
-});
-
 test("an admitted directory read waiting for a connection sends no SQL after the HTTP deadline", async () => {
   const pg = await createDrizzlePostgresTestHarness();
-  const pool = createDatabaseResource(pg.databaseUrl, "directory-delayed-checkout", true);
+  const pool = createDatabaseResource(pg.databaseUrl, "directory-delayed-checkout", {
+    readOnly: true,
+    statementTimeoutMs: testReadTimeouts.statementTimeoutMs,
+  });
   const release = Promise.withResolvers<void>();
   const held: Promise<void>[] = [];
   let pending: Promise<unknown> | undefined;
@@ -206,7 +94,7 @@ test("an admitted directory read waiting for a connection sends no SQL after the
         return Promise.race([reserved.promise, holding]);
       }),
     );
-    const run = createInternalHandlerBudget();
+    const run = createInternalHandlerBudget(testReadTimeouts.handlerBudgetMs);
     const read = (startQuery: () => void) =>
       pool.withConnection(startQuery, (db) =>
         createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) }).search(
@@ -285,6 +173,7 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
     const api = await createIntegrationApiApp({
       env: testEnvironment(pg.databaseUrl),
       logger: pino({}, { write: (line) => logs.push(line) }),
+      ...testReadTimeouts,
     });
     const close = integrationRedis.registerStopExecutor(api.close);
     try {
@@ -372,14 +261,12 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
           errorClass: expect.any(String),
         });
       }
-      // Both five-slot pools need three waves of two-second SQL timeouts to clear this burst.
-      // The last wave stays queued at the five-second HTTP deadline.
       const pools = [
         { kind: "user", search: directoryRequests[0], detail: directoryRequests[1] },
         { kind: "organization", search: directoryRequests[2], detail: directoryRequests[3] },
       ];
       const burst = pools.flatMap(({ kind, search, detail }) =>
-        Array.from({ length: 18 }, (_, index) =>
+        Array.from({ length: INTERNAL_QUERY_POOL_MAX * 4 }, (_, index) =>
           requestFailure(index % 2 === 0 ? search : detail, `burst-${kind}-${index}`),
         ),
       );

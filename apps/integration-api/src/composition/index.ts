@@ -29,6 +29,8 @@ export interface CreateIntegrationApiCompositionOptions {
   env?: Env;
   logger?: Logger;
   smsFetch?: SmsTransportOptions["fetch"];
+  statementTimeoutMs?: number;
+  handlerBudgetMs?: number;
 }
 
 export async function createIntegrationApiComposition(options: CreateIntegrationApiCompositionOptions = {}) {
@@ -60,15 +62,20 @@ export async function createIntegrationApiComposition(options: CreateIntegration
     redis.on("error", (error) =>
       logger.warn({ event: "integration.redis.connection_failed", errorType: error.name }, "Redis connection failed"),
     );
-    const userQuery = createDatabaseResource(env.databaseUrl, "iam-integration-api-internal-user", true);
+    const readPool = { readOnly: true, statementTimeoutMs: options.statementTimeoutMs };
+    const userQuery = createDatabaseResource(env.databaseUrl, "iam-integration-api-internal-user", readPool);
     cleanups.push(userQuery.close);
     const organizationQuery = createDatabaseResource(
       env.databaseUrl,
       "iam-integration-api-internal-organization",
-      true,
+      readPool,
     );
     cleanups.push(organizationQuery.close);
-    const delegationQuery = createDatabaseResource(env.databaseUrl, "iam-integration-api-internal-delegation", true);
+    const delegationQuery = createDatabaseResource(
+      env.databaseUrl,
+      "iam-integration-api-internal-delegation",
+      readPool,
+    );
     cleanups.push(delegationQuery.close);
     const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger });
     cleanups.push(userDocuments.close);
@@ -126,6 +133,7 @@ export async function createIntegrationApiComposition(options: CreateIntegration
         unitOfWork,
         barrier: subjectAccess.barrier,
         smsFetch: options.smsFetch,
+        handlerBudgetMs: options.handlerBudgetMs,
       }),
     );
 

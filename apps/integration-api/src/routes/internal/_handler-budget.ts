@@ -2,7 +2,7 @@ import { INTERNAL_QUERY_POOL_MAX } from "../../database-pool-limits";
 
 export const INTERNAL_HANDLER_TIMEOUT_MS = 5_000;
 
-export function createInternalHandlerBudget() {
+export function createInternalHandlerBudget(budgetMs = INTERNAL_HANDLER_TIMEOUT_MS) {
   let active = 0;
   const waiting = new Set<() => void>();
 
@@ -20,11 +20,11 @@ export function createInternalHandlerBudget() {
     operation: (startQuery: () => void) => Promise<T>,
     createTimeoutError: (stage: "queue" | "query") => Error,
   ): Promise<T> {
-    const deadline = performance.now() + INTERNAL_HANDLER_TIMEOUT_MS;
+    const deadline = performance.now() + budgetMs;
     return new Promise<T>((resolve, reject) => {
       let expired = false;
       let started = false;
-      const timeout = setTimeout(expire, INTERNAL_HANDLER_TIMEOUT_MS);
+      const timeout = setTimeout(expire, budgetMs);
 
       function expire() {
         if (expired) return;

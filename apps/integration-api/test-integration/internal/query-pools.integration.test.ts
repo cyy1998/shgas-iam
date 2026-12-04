@@ -4,13 +4,17 @@ import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
-import { testEnvironment } from "../support/resources.fixture";
+import { testEnvironment, testReadTimeouts } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
 test("the dedicated query deadlines fail closed and the remaining service stays available", async () => {
   const pg = await createDrizzlePostgresTestHarness();
-  const api = await createIntegrationApiApp({ env: testEnvironment(pg.databaseUrl), logger: pino({ enabled: false }) });
+  const api = await createIntegrationApiApp({
+    env: testEnvironment(pg.databaseUrl),
+    ...testReadTimeouts,
+    logger: pino({ enabled: false }),
+  });
   const close = integrationRedis.registerStopExecutor(api.close);
   const locked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -52,7 +56,7 @@ test("the dedicated query deadlines fail closed and the remaining service stays 
         return { status: response.status, body: await response.json(), code: query.code };
       }),
     );
-    expect(performance.now() - started).toBeLessThan(4_500);
+    expect(performance.now() - started).toBeLessThan(1_500);
     for (const result of results) {
       expect(result.status).toBe(503);
       expect(result.body).toMatchObject({ code: result.code, data: null });
