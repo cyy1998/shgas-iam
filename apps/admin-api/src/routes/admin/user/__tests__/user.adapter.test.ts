@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
 import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
@@ -266,6 +267,8 @@ describe("admin User adapter authorization projection", () => {
         })),
       },
     } as never);
+    expect(getAdminOperationId(adapter.usersCreate)).toBe("admin.user.create");
+    expect(getAdminOperationId(adapter.userAdminRouter.create)).toBe("admin.user.create");
     const input = { username: "target", name: "Target User", userType: UserType.Formal };
     const context = createContext(["iam:admin"]);
     const json = mock((body: unknown) => body);

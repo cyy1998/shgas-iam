@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
 import type {
   CreateSessionManagementAdapterDeps,
   SessionManagementAdapter,
@@ -296,6 +297,10 @@ describe("admin session management adapter", () => {
         revokeSessions,
       },
     });
+    expect(getAdminOperationId(adapter.sessionsRevoke)).toBe("admin.sessionManagement.revokeSessions");
+    expect(getAdminOperationId(adapter.sessionManagementAdminRouter.revokeSessions)).toBe(
+      "admin.sessionManagement.revokeSessions",
+    );
     const input = {
       target: {
         type: "session" as const,

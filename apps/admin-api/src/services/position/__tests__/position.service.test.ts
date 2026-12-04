@@ -4,6 +4,7 @@ import { createPositionService } from "@admin-api/services/position/position.ser
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { EmploymentStatus, PositionStatus } from "@iam/contracts";
 import { PositionCodeExistsError, PositionHasEmploymentError } from "@iam/domain/position";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createOpenEmploymentFixtureDb } from "../../../testing/drizzle-query-capture";
 
 function position(overrides: Record<string, unknown> = {}) {
@@ -165,3 +166,23 @@ describe("createPositionService", () => {
     expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "position", positionId: 1 }]);
   });
 });
+
+test.each(["update", "status", "delete"] as const)(
+  "rejects a zero-row Position %s without auditing success or dirtying documents",
+  async (operation) => {
+    const { service, tx } = createService();
+    tx.positionRepository.updatePositionByCode.mockImplementationOnce(async () => null as never);
+    tx.positionRepository.softDeletePositionByCode.mockImplementationOnce(async () => null as never);
+    const commands = {
+      update: () => service.updatePosition("DEV", { posName: "Changed" }),
+      status: () => service.updatePositionStatus("DEV", PositionStatus.Disable),
+      delete: () => service.deletePosition("DEV"),
+    };
+
+    const error = await captureRejection(commands[operation]());
+
+    expect(error).toBeInstanceOf(Error);
+    expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
+    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
+  },
+);

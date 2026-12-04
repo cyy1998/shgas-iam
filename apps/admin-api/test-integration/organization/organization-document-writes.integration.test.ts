@@ -130,6 +130,8 @@ test("a stalled real Redis wake preserves committed source work and the same que
     lifecycle.registerCleanup(closeProxy);
     const resources = createOrganizationDocumentWriteResources({
       redis: proxy.redis,
+      wakeUpTimeoutMs: 100,
+      retryStrategy: () => 25,
       prefix: `org-write-${randomUUID()}`,
       logger: { error() {} },
     });
@@ -252,6 +254,8 @@ test("closes organization write resources while the first Redis connection has n
     lifecycle.registerCleanup(redisHarness.registerStopExecutor(() => proxy.close()));
     const resources = createOrganizationDocumentWriteResources({
       redis: proxy.redis,
+      wakeUpTimeoutMs: 100,
+      retryStrategy: () => 25,
       prefix: `org-close-${randomUUID()}`,
       logger: { error() {} },
     });

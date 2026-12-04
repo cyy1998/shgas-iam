@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AdminApiRestContext } from "@admin-api/lib/admin-api-adapter";
+import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
 import { createEmploymentAdapter } from "@admin-api/routes/admin/employment/employment.adapter";
 import { createEmploymentRoute } from "@admin-api/routes/admin/employment/employment.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
@@ -377,6 +378,8 @@ describe("admin employment adapter", () => {
       employmentService: {},
       resignUser: { execute: mock(async () => ({ changed: true, result: null })) },
     } as any);
+    expect(getAdminOperationId(adapter.employmentsCreate)).toBe("admin.employment.create");
+    expect(getAdminOperationId(adapter.employmentAdminRouter.create)).toBe("admin.employment.create");
     const context = createRestContext("unused");
     const caller = adapter.employmentAdminRouter.createCaller({
       hono: context as unknown as Context,
@@ -385,7 +388,8 @@ describe("admin employment adapter", () => {
     await expect(
       caller.create({
         username: "zhangsan",
-        orgCode: "ORG",
+        deptOrgCode: "ORG",
+        companyOrgCode: "COMPANY",
         posCode: "DEV",
         isPrimary: false,
         startTime: "2020-01-01",
@@ -403,7 +407,7 @@ describe("admin employment adapter", () => {
         startTime: "2020-01-01",
         endTime: "2020-02-01",
         description: undefined,
-        expectedAncestorOrgCode: undefined,
+        expectedAncestorOrgCode: "COMPANY",
       },
       expect.objectContaining({
         auditContext: expect.objectContaining({
