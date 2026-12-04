@@ -11,6 +11,7 @@ import { auditLogs, employments, positions, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedOrganization } from "@iam/db/testing/seed";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { asc, eq, inArray, notLike } from "drizzle-orm";
 import { createTestHrScopeResolver, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
@@ -143,12 +144,9 @@ describe("User administration PostgreSQL authorization", () => {
     const beforeUsers = await getHarness().db.select().from(users);
     const beforeEmployments = await getHarness().db.select().from(employments);
     const beforeAudits = await getHarness().db.select().from(auditLogs);
-    let failure: unknown;
-    try {
-      await fixture.service.updateUserStatus("mixed-paused", UserStatus.Enable, undefined, authorization);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      fixture.service.updateUserStatus("mixed-paused", UserStatus.Enable, undefined, authorization),
+    );
     expect(failure).toMatchObject({ httpStatus: 403 });
     const afterUsers = await getHarness().db.select().from(users);
     const afterEmployments = await getHarness().db.select().from(employments);

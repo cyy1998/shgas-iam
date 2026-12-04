@@ -37,12 +37,14 @@ import {
   requireSubjectAccessOperation,
 } from "@iam/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
+import { requestAdminJson } from "../support/admin-harness";
 
 const getPg = useDrizzlePostgresTestHarness();
 const getRedis = useExclusiveRedisTestHarness();
@@ -69,14 +71,7 @@ async function seed(code: string) {
       ssoSecretUpdatedAt: new Date().toISOString(),
     });
 }
-async function failure(work: () => Promise<unknown>) {
-  try {
-    await work();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected failure");
-}
+
 function latch() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => {
@@ -92,112 +87,70 @@ const managed = {
   subjectClaims: ["subjectIdentifier"],
 } satisfies ClientSsoConfig;
 
-async function createManagedRestFixture() {
-  const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-  try {
+test("managed SSO configuration persists, rejects invalid changes, preserves credentials, and repairs its Snapshot", async () => {
+  await runWithOwnedTestResources(async (lifecycle) => {
+    const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
+    lifecycle.registerCleanup(scope.close);
     const code = scope.clientCode("managed");
+    const { db } = getPg();
+    const { redis, observer } = scope.clients;
     await seed(code);
     const candidate = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
-      db: getPg().db,
-      redis: scope.clients.redis,
+      clientCache: createGenericClientCacheInvalidation({ redis }),
+      db,
+      redis,
       logger,
     });
     const app = new Hono();
-    addTestAdminAuthorizationMiddleware(app, ["iam:admin"]);
+    addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
     app.route("/admin", candidate.management.rest);
     const endpoint = `/admin/clients-sso/${encodeURIComponent(code)}`;
-    const save = (config: unknown) =>
-      app.request(`${endpoint}/protocol`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ config }),
-      });
-    return { scope, code, candidate, app, endpoint, save };
-  } catch (error) {
-    return await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => scope.close());
-      throw error;
-    });
-  }
-}
+    const save = (config: unknown) => requestAdminJson(app, `${endpoint}/protocol`, { config });
+    const stored = () => db.select().from(clients).where(eq(clients.clientCode, code));
 
-test("managed REST save persists and publishes the strict shape without exposing credentials", async () => {
-  const { scope, code, candidate, app, endpoint, save } = await createManagedRestFixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
     await candidate.snapshots.client.acquire(code);
+    const originalSecret = await candidate.management.service.readSecret(code);
     const response = await save(managed);
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toMatchObject({ data: { result: { ssoConfig: managed } } });
     expect(JSON.stringify(body)).not.toContain("SENTINEL");
-    const detailResponse = await app.request(endpoint);
-    const detail = await detailResponse.json();
-    expect(detail).toMatchObject({ data: { ssoConfig: managed } });
-    const persisted = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
-    expect(persisted[0]!.ssoConfig).toEqual(managed);
+    const detail = await app.request(endpoint);
+    expect(await detail.json()).toMatchObject({ data: { ssoConfig: managed } });
+    const persisted = await stored();
+    expect(persisted[0]?.ssoConfig).toEqual(managed);
     const published = await candidate.snapshots.client.acquire(code);
     expect(published).toMatchObject({ kind: "present", value: { ssoConfig: managed } });
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
-    expect(JSON.stringify(audits)).not.toContain("SENTINEL");
-  });
-});
 
-test.each([
-  ["managed callbackEndpoint string", { ...managed, callbackEndpoint: "https://obsolete.example/cb" }],
-  ["managed callbackEndpoint null", { ...managed, callbackEndpoint: null }],
-  ["business without callbackEndpoint", { ...managed, callbackType: ClientSsoCallbackType.Business }],
-])("REST rejects %s without changing saved managed configuration", async (_name, invalid) => {
-  const { scope, code, save } = await createManagedRestFixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
-    const saved = await save(managed);
-    expect(saved.status).toBe(200);
-    const before = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
-    const rejected = await save(invalid);
-    expect(rejected.status).toBe(422);
-    const after = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
-    expect(after).toEqual(before);
-  });
-});
+    for (const invalid of [
+      { ...managed, callbackEndpoint: "https://obsolete.example/cb" },
+      { ...managed, callbackEndpoint: null },
+      { ...managed, callbackType: ClientSsoCallbackType.Business },
+    ]) {
+      const rejected = await save(invalid);
+      expect(rejected.status).toBe(422);
+      expect(await stored()).toEqual(persisted);
+    }
 
-test("managed to business and back preserves the existing SSO credential", async () => {
-  const { scope, candidate, code, save } = await createManagedRestFixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
-    const originalSecret = await candidate.management.service.readSecret(code);
-    const saved = await save(managed);
-    expect(saved.status).toBe(200);
     const business = {
       ...managed,
       callbackType: ClientSsoCallbackType.Business,
       callbackEndpoint: "https://business.example/sso/callback",
     };
-    const switched = await save(business);
-    expect(switched.status).toBe(200);
-    const switchedBack = await save(managed);
-    expect(switchedBack.status).toBe(200);
-    const secret = await candidate.management.service.readSecret(code);
-    expect(secret).toEqual(originalSecret);
-    const persisted = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
-    expect(persisted[0]!.ssoConfig).toEqual(managed);
-  });
-});
+    for (const config of [business, managed]) {
+      const saved = await save(config);
+      expect(saved.status).toBe(200);
+    }
+    expect(await candidate.management.service.readSecret(code)).toEqual(originalSecret);
+    expect((await stored())[0]?.ssoConfig).toEqual(managed);
 
-test("managed Snapshot repair makes a fresh reader load the strict persisted shape", async () => {
-  const { scope, code, candidate, save } = await createManagedRestFixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
-    const saved = await save(managed);
-    expect(saved.status).toBe(200);
     await candidate.snapshots.client.acquire(code);
-    await createClientSnapshotMaintenance(scope.clients.redis).repairClient(code);
-    const source = createClientSnapshotRepository(getPg().db);
+    await createClientSnapshotMaintenance(redis).repairClient(code);
+    const source = createClientSnapshotRepository(db);
     let loads = 0;
     const fresh = createClientSnapshots({
-      redis: scope.clients.observer,
+      redis: observer,
       source: {
         ...source,
         async loadClient(value) {
@@ -209,7 +162,7 @@ test("managed Snapshot repair makes a fresh reader load the strict persisted sha
     const acquired = await fresh.client.acquire(code);
     expect(loads).toBe(1);
     expect(acquired).toMatchObject({ kind: "present", value: { ssoConfig: managed } });
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
+    const audits = await db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
     expect(JSON.stringify(audits)).not.toContain("SENTINEL");
   });
 });
@@ -277,7 +230,7 @@ test("rotation authentication uses cached current credentials, retains accepted 
     // Authentication already accepted by the caller remains usable without another acquisition.
     expect(accepted).toEqual(warm);
     unavailable = true;
-    const error = await failure(() => candidate.management.service.rotateSecret(code));
+    const error = await captureRejection(candidate.management.service.rotateSecret(code));
     expect(error).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
     const latest = await candidate.management.service.readSecret(code);
     expect(latest?.secret).not.toBe(current!.secret);
@@ -432,7 +385,7 @@ test("actual committed mutation with failed Redis propagation retains old value 
     await observer.credential.acquire(code);
     failInvalidation = true;
     const before = await getPg().db.select().from(auditLogs);
-    const error = await failure(() =>
+    const error = await captureRejection(
       candidate.management.service.save(code, {
         status: ClientStatus.Maintenance,
       }),
@@ -578,12 +531,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     admin.onError(createErrorHandler({ ...logger, info() {} }));
     admin.route("/admin", createClientAdmissionAdapter(admission).rest);
     const endpoint = `/admin/clients/${encodeURIComponent(code)}/admission`;
-    const write = (suffix: string, data: unknown) =>
-      admin.request(`${endpoint}${suffix}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(data),
-      });
+    const write = (suffix: string, data: unknown) => requestAdminJson(admin, `${endpoint}${suffix}`, data);
 
     const initial = await observer.client.acquire(code);
     expect(initial).toMatchObject({ kind: "present", value: { admissionEnabled: false, admissionFilter: null } });
@@ -703,7 +651,7 @@ for (const operation of ["save", "rotateSecret"] as const) {
           }),
         }),
       });
-      const error = await failure(() =>
+      const error = await captureRejection(
         operation === "save" ? service.save(code, { status: ClientStatus.Disable }) : service.rotateSecret(code),
       );
       expect(error).toBe(original);

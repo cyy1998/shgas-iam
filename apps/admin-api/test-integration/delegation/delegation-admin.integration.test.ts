@@ -12,10 +12,11 @@ import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ClientStatus, OrganizationLevel, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
 import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { z } from "zod";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -23,7 +24,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate client restart identity cascade`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -89,10 +89,12 @@ async function seed() {
     { username: "alice", name: "Alice", password: "synthetic" },
     { username: "bob", name: "Bob", password: "synthetic" },
   ]);
-  const [client] = await harness.db
-    .insert(clients)
-    .values({ clientCode: "expense", clientName: "报销", clientSecret: "secret-not-public", extAttributes: {} })
-    .returning();
+  const client = await seedClient(harness.db, {
+    clientCode: "expense",
+    clientName: "报销",
+    clientSecret: "secret-not-public",
+    extAttributes: {},
+  });
   const [organization] = await harness.db
     .insert(organizations)
     .values({
@@ -119,11 +121,7 @@ async function seed() {
 }
 
 function post(router: ReturnType<typeof app>, path: string, body: unknown) {
-  return router.request(`http://localhost/admin/delegations${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return requestAdminJson(router, `http://localhost/admin/delegations${path}`, body);
 }
 
 describe("Admin Client delegation public requests", () => {
@@ -184,12 +182,7 @@ describe("Admin Client delegation public requests", () => {
     const {
       data: { result },
     } = z.object({ data: z.object({ result: AdminDelegationVoSchema }) }).parse(await created.json());
-    const update = (data: unknown) =>
-      router.request("http://localhost/rpc/update", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: result.id, data }),
-      });
+    const update = (data: unknown) => requestAdminJson(router, "http://localhost/rpc/update", { id: result.id, data });
     const forged = await update({ clientId: 900 });
     expect(forged.status).toBe(400);
     const paused = await update({ status: 2 });
@@ -236,11 +229,12 @@ describe("Admin Client delegation public requests", () => {
       const {
         data: { result },
       } = z.object({ data: z.object({ result: AdminDelegationVoSchema }) }).parse(await created.json());
-      await router.request(`http://localhost/admin/delegations/${result.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: 3 }),
-      });
+      await requestAdminJson(
+        router,
+        `http://localhost/admin/delegations/${result.id}`,
+        { status: 3 },
+        { method: "PATCH" },
+      );
       const unavailable = variant === "deleted";
       await harness.db.update(users).set({ status: UserStatus.Disable, isDelete: unavailable });
       await harness.db.update(clients).set({ status: ClientStatus.Disable, isDelete: unavailable });

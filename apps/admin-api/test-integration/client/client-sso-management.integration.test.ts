@@ -20,13 +20,15 @@ import {
 import type { DbClient } from "@iam/db";
 import { auditLogs, clientDelegations, clients, roles } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
 import { toClientAdminDetailDto } from "@iam/domain/client";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -34,7 +36,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate table client, role restart identity cascade`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -56,22 +57,19 @@ const custom = {
 } satisfies ClientSsoConfig;
 
 async function seed() {
-  const [row] = await harness.db
-    .insert(clients)
-    .values({
-      clientCode: "portal",
-      clientName: "Portal",
-      clientSecret: "internal-stable",
-      status: ClientStatus.Enable,
-      extAttributes: {},
-    })
-    .returning();
+  const row = await seedClient(harness.db, {
+    clientCode: "portal",
+    clientName: "Portal",
+    clientSecret: "internal-stable",
+    status: ClientStatus.Enable,
+    extAttributes: {},
+  });
   await harness.db.insert(roles).values({
-    clientId: row!.id,
+    clientId: row.id,
     roleCode: "portal:reader",
     roleName: "Reader",
   });
-  return row!;
+  return row;
 }
 async function facts() {
   return {
@@ -79,14 +77,7 @@ async function facts() {
     audits: await harness.db.select().from(auditLogs),
   };
 }
-async function failure(fn: () => Promise<unknown>) {
-  try {
-    await fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected failure");
-}
+
 function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
   return {
@@ -127,13 +118,13 @@ test.each([
     sessionTermination: { revokeClientSessions },
   });
   const before = await facts();
-  const blocked = await failure(() => command.service.deleteClient("portal"));
+  const blocked = await captureRejection(command.service.deleteClient("portal"));
   expect(blocked).toMatchObject({ code: "CLIENT.HAS_OPEN_DELEGATION", httpStatus: 409 });
   expect(await facts()).toEqual(before);
   expect(revokeClientSessions).not.toHaveBeenCalled();
   await harness.db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const ended = await harness.db.select().from(clientDelegations);
-  const rolesStillBlock = await failure(() => command.service.deleteClient("portal"));
+  const rolesStillBlock = await captureRejection(command.service.deleteClient("portal"));
   expect(rolesStillBlock).toMatchObject({ code: "CLIENT.HAS_ROLE" });
   await harness.db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client!.id));
   const removed = await command.service.deleteClient("portal");
@@ -166,11 +157,7 @@ async function request(
     selectProtocol: "protocol",
     setEnabled: "enabled",
   }[operation];
-  const response = await app.request(`/admin/clients-sso/portal/${restPath}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await requestAdminJson(app, `/admin/clients-sso/portal/${restPath}`, data);
   return { status: response.status, body: await response.json() };
 }
 
@@ -324,7 +311,7 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
     { ssoConfig: { ...custom, mode: "gateway" } },
     { ssoConfig: { ...custom, unexpectedConfiguration: { enabled: true } } },
   ]) {
-    const err = await failure(() => harness.db.update(clients).set(patch as never));
+    const err = await captureRejection(harness.db.update(clients).set(patch as never));
     expect(err).toBeDefined();
   }
   const after = await facts();
@@ -362,13 +349,10 @@ function decoratedService(
 }
 
 async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
-  const response = await app.request(
+  const response = await requestAdminJson(
+    app,
     `/admin/clients-sso/portal/secret/${operation === "readSecret" ? "read" : "rotate"}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    },
+    {},
   );
   return { status: response.status, text: await response.text() };
 }
@@ -478,7 +462,7 @@ test("Secret rotation and profile save serialize on the same row without overwri
     }),
     "must-roll-back",
   );
-  const error = await failure(() => broken.rotateSecret("portal"));
+  const error = await captureRejection(broken.rotateSecret("portal"));
   expect(error).toBeInstanceOf(Error);
   const after = await facts();
   expect(after).toEqual(before);
@@ -494,7 +478,7 @@ test("audit failure rolls configuration and initial secret back in the same tran
       },
     },
   }));
-  const error = await failure(() => service.selectProtocol("portal", oidc));
+  const error = await captureRejection(service.selectProtocol("portal", oidc));
   expect(error).toBeInstanceOf(Error);
   const after = await facts();
   expect(after).toEqual(before);
@@ -569,7 +553,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
       }),
     }),
   });
-  const error = await failure(() => service.selectProtocol("portal", oidc));
+  const error = await captureRejection(service.selectProtocol("portal", oidc));
   expect(error).toBe(originalError);
   expect(invalidateClient).toHaveBeenCalledTimes(1);
   const after = await facts();

@@ -41,6 +41,7 @@ import {
   DocumentFactsCacheRecordSchema,
 } from "@iam/documents/user/subject-facts";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { openOwnedRedisClient } from "@iam/test-support/external-test-resources";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { mapUnitOfWork } from "@iam/unit-of-work";
@@ -61,7 +62,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pg.reset();
-  await pg.sql`truncate role_assignment, role, client restart identity cascade`;
   await pg.db.insert(clients).values({
     id: 1,
     clientCode: "test-client",
@@ -555,12 +555,7 @@ test("Role deletion rolls back its source fact and audit when Outbox registratio
       },
     },
   }));
-  let failure: unknown;
-  try {
-    await context.role.deleteRole("ROLE");
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(context.role.deleteRole("ROLE"));
   expect(failure).toBe(sentinel);
   const role = await context.role.getRoleDetailByCode("ROLE");
   const work = await pg.db.select().from(userDocumentOutboxEntries);

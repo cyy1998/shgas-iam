@@ -45,7 +45,7 @@ import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createTestHrScopeResolver, seedHrActor } from "../support/admin-harness";
+import { createTestHrScopeResolver, requestAdminJson, seedHrActor } from "../support/admin-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
@@ -140,11 +140,7 @@ function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
 }
 
 function write(app: Hono, method: "POST" | "PUT", path: string, payload: object) {
-  return app.request(`/admin/${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  return requestAdminJson(app, `/admin/${path}`, payload, { method });
 }
 
 test("organization and position keep independent definitions and return their own values through Admin detail", async () => {
@@ -607,10 +603,9 @@ test("HR keeps ordinary in-scope organization access while Admin reserves attrib
     expect(denied.status).toBe(403);
   }
 
-  const deniedRpc = await hr.request("/rpc/admin.organization.update", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ orgCode: "ORG", data: { customAttributes: { grade: { invalid: true } } } }),
+  const deniedRpc = await requestAdminJson(hr, "/rpc/admin.organization.update", {
+    orgCode: "ORG",
+    data: { customAttributes: { grade: { invalid: true } } },
   });
   expect(deniedRpc.status).toBe(403);
   const child = { orgCode: "CHILD", orgName: "Child", orgType: OrganizationType.Department, parentCode: "ORG" };

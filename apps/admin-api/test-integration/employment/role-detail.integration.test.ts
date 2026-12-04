@@ -23,12 +23,13 @@ import {
   RoleType,
   UserType,
 } from "@iam/contracts";
-import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";
+import { clients, employments, organizationClosures, organizations, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedClient, seedEmployment, seedPosition, seedUser } from "@iam/db/testing";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { Hono } from "hono";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
@@ -38,7 +39,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate role_assignment, role, client restart identity cascade`;
 });
 
 afterAll(async () => {
@@ -196,11 +196,12 @@ test("inherited Admin roles change later requests and HR scope follows only the 
   app.route("/admin", createRoleRoute(createRoleAdapter({ roleService })));
   const userDetailRequest = () => app.request("/admin/users/role-holder");
   const updateAsActor = () =>
-    app.request("/admin/roles/ROLE%3AFIRST", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roleName: "Updated by inherited administrator" }),
-    });
+    requestAdminJson(
+      app,
+      "/admin/roles/ROLE%3AFIRST",
+      { roleName: "Updated by inherited administrator" },
+      { method: "PUT" },
+    );
   const patchDuty = (addRoleIds: number[], removeRoleIds: number[] = []) =>
     roleService.updateRole(duty.result.roleCode, { inclusions: { addRoleIds, removeRoleIds } });
 
@@ -322,23 +323,17 @@ function createSubjects() {
 }
 
 async function seedRoleDetailGraph(assignReviewer = true) {
-  const [client] = await harness.db
-    .insert(clients)
-    .values({
-      clientCode: "role-detail",
-      clientName: "Role detail",
-      clientSecret: "synthetic",
-      extAttributes: {},
-    })
-    .returning();
-  const [user] = await harness.db
-    .insert(users)
-    .values({
-      username: "role-holder",
-      name: "Role Holder",
-      userType: UserType.Formal,
-    })
-    .returning();
+  const client = await seedClient(harness.db, {
+    clientCode: "role-detail",
+    clientName: "Role detail",
+    clientSecret: "synthetic",
+    extAttributes: {},
+  });
+  const user = await seedUser(harness.db, {
+    username: "role-holder",
+    name: "Role Holder",
+    userType: UserType.Formal,
+  });
   const [organization] = await harness.db
     .insert(organizations)
     .values({
@@ -356,28 +351,22 @@ async function seedRoleDetailGraph(assignReviewer = true) {
     descendantId: organization!.id,
     depth: 0,
   });
-  const [position] = await harness.db
-    .insert(positions)
-    .values({
-      posCode: "ROLE",
-      posName: "Role Position",
-    })
-    .returning();
-  const [employment] = await harness.db
-    .insert(employments)
-    .values({
-      userId: user!.id,
-      orgId: organization!.id,
-      posId: position!.id,
-      status: EmploymentStatus.Enable,
-      startTime: "2026-01-01",
-    })
-    .returning();
+  const position = await seedPosition(harness.db, {
+    posCode: "ROLE",
+    posName: "Role Position",
+  });
+  const employment = await seedEmployment(harness.db, {
+    userId: user!.id,
+    orgId: organization!.id,
+    posId: position!.id,
+    status: EmploymentStatus.Enable,
+    startTime: "2026-01-01",
+  });
   const seededRoles = await harness.db
     .insert(roles)
     .values([
-      { roleCode: "ROLE:FIRST", roleName: "First role", clientId: client!.id, roleKind: RoleKind.Composite },
-      { roleCode: "ROLE:SECOND", roleName: "Second role", clientId: client!.id },
+      { roleCode: "ROLE:FIRST", roleName: "First role", clientId: client.id, roleKind: RoleKind.Composite },
+      { roleCode: "ROLE:SECOND", roleName: "Second role", clientId: client.id },
       { roleCode: "global:reviewer", roleName: "Reviewer", roleType: RoleType.Global },
     ])
     .returning();
@@ -387,14 +376,14 @@ async function seedRoleDetailGraph(assignReviewer = true) {
       .map((role) => ({
         roleId: role.id,
         targetType: RoleAssignmentTargetType.Employment,
-        targetId: employment!.id,
+        targetId: employment.id,
         includeDescendants: false,
       })),
   );
   return {
-    employmentId: employment!.id,
+    employmentId: employment.id,
     organizationId: organization!.id,
-    positionId: position!.id,
+    positionId: position.id,
     reviewerRoleId: seededRoles.find((role) => role.roleCode === "global:reviewer")!.id,
   };
 }

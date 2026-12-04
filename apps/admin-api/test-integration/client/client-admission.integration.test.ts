@@ -29,12 +29,13 @@ import {
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedUser } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -42,7 +43,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate client restart identity cascade`;
   await harness.db.insert(clients).values([
     { clientCode: "expense", clientName: "报销", clientSecret: "synthetic", extAttributes: {} },
     { clientCode: "admin-portal", clientName: "管理后台", clientSecret: "synthetic", extAttributes: {} },
@@ -132,11 +132,7 @@ test("a rolled-back policy save hides database diagnostics from the response and
     await harness.sql`
       create trigger admission_test_write_failure before update of admission_filter on client
       for each row execute function admission_test_write_failure()`;
-    const failed = await application.request(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ filter }),
-    });
+    const failed = await requestAdminJson(application, path, { filter });
     expect(failed.status).toBe(500);
     const response = await failed.json();
     expect(response).toMatchObject({ code: ApiErrorCode.InternalError });
@@ -155,25 +151,15 @@ test("a rolled-back policy save hides database diagnostics from the response and
   }
 });
 
-test("a new business Client has a disabled application admission policy without a saved expression", async () => {
-  const response = await app().request(path);
-  expect(response.status).toBe(200);
-  expect(await responseData(response)).toEqual({ enabled: false, filter: null, allowedActions });
-});
-
 const formal = { field: "userType", op: "eq", value: UserType.Formal } as const;
-
-function post(application: ReturnType<typeof app>, url: string, body: unknown) {
-  return application.request(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
 
 test("saving an application admission expression persists the policy while disabled and records redacted audit", async () => {
   const application = app();
-  const saved = await post(application, path, { filter: formal });
+  const initial = await application.request(path);
+  expect(initial.status).toBe(200);
+  expect(await responseData(initial)).toEqual({ enabled: false, filter: null, allowedActions });
+
+  const saved = await requestAdminJson(application, path, { filter: formal });
   expect(saved.status).toBe(200);
   expect(await responseData(saved)).toEqual({ changed: true, result: { enabled: false, filter: formal } });
 
@@ -194,24 +180,24 @@ test("saving an application admission expression persists the policy while disab
 test("full administrators can enable, disable and re-enable a saved condition for only the target application", async () => {
   const application = app();
   const enabledPath = `${path}/enabled`;
-  const withoutCondition = await post(application, enabledPath, { enabled: true });
+  const withoutCondition = await requestAdminJson(application, enabledPath, { enabled: true });
   expect(withoutCondition.status).toBe(400);
 
   const filter = { field: "username", op: "eq", value: "admission-condition-sentinel" };
-  const saved = await post(application, path, { filter });
+  const saved = await requestAdminJson(application, path, { filter });
   expect(saved.status).toBe(200);
   const before = await application.request(path);
   expect(await responseData(before)).toEqual({ enabled: false, filter, allowedActions });
 
   for (const enabled of [true, false, true]) {
-    const update = await post(application, enabledPath, { enabled });
+    const update = await requestAdminJson(application, enabledPath, { enabled });
     expect(update.status).toBe(200);
     expect(await responseData(update)).toEqual({ changed: true, result: { enabled } });
     const detail = await application.request(path);
     expect(await responseData(detail)).toEqual({ enabled, filter, allowedActions });
   }
 
-  const noChange = await post(application, "/rpc/admin.clientAdmission.setEnabled", {
+  const noChange = await requestAdminJson(application, "/rpc/admin.clientAdmission.setEnabled", {
     clientCode: "expense",
     data: { enabled: true },
   });
@@ -239,7 +225,7 @@ test("a stored object without a valid condition cannot be enabled", async () => 
     .update(clients)
     .set({ admissionFilter: { and: [] } })
     .where(eq(clients.clientCode, "expense"));
-  const rejected = await post(app(), `${path}/enabled`, { enabled: true });
+  const rejected = await requestAdminJson(app(), `${path}/enabled`, { enabled: true });
   expect(rejected.status).toBe(400);
   const [client] = await harness.db.select().from(clients).where(eq(clients.clientCode, "expense"));
   expect(client).toMatchObject({ admissionEnabled: false, admissionFilter: { and: [] } });
@@ -249,7 +235,7 @@ test("a stored object without a valid condition cannot be enabled", async () => 
 
 test("tRPC returns only trial status for an unsaved condition", async () => {
   const application = app();
-  const trial = await post(application, "/rpc/admin.clientAdmission.preview", {
+  const trial = await requestAdminJson(application, "/rpc/admin.clientAdmission.preview", {
     clientCode: "expense",
     data: { userId: 1, filter: formal },
   });
@@ -258,10 +244,7 @@ test("tRPC returns only trial status for an unsaved condition", async () => {
 });
 
 test("trial evaluation uses published facts and leaves the saved policy and audit unchanged", async () => {
-  const [user] = await harness.db
-    .insert(users)
-    .values({ username: "alice", name: "Alice", userType: UserType.Formal })
-    .returning();
+  const user = await seedUser(harness.db, { username: "alice", name: "Alice", userType: UserType.Formal });
   if (!user) throw new Error("User fixture unavailable");
   const projection = createCurrentUserDocumentProjectionBundle();
   const document = await projection
@@ -276,12 +259,12 @@ test("trial evaluation uses published facts and leaves the saved policy and audi
   await harness.db.update(users).set({ userType: UserType.External }).where(eq(users.id, user.id));
 
   const application = app();
-  const match = await post(application, `${path}/preview`, { userId: user.id, filter: formal });
+  const match = await requestAdminJson(application, `${path}/preview`, { userId: user.id, filter: formal });
   expect(match.status).toBe(200);
   expect(await responseData(match)).toEqual({ status: "match" });
 
   const external = { ...formal, value: UserType.External };
-  const mismatch = await post(application, `${path}/preview`, { userId: user.id, filter: external });
+  const mismatch = await requestAdminJson(application, `${path}/preview`, { userId: user.id, filter: external });
   expect(await responseData(mismatch)).toEqual({ status: "no-match" });
 
   const unchanged = await application.request(path);
@@ -386,7 +369,7 @@ test("trial evaluates independently scoped employments, role visibility, subtree
 
   const application = app();
   async function preview(userId: number, filter: unknown, expected: "match" | "no-match") {
-    const trial = await post(application, `${path}/preview`, { userId, filter });
+    const trial = await requestAdminJson(application, `${path}/preview`, { userId, filter });
     expect(trial.status).toBe(200);
     expect(await responseData(trial)).toEqual({ status: expected });
   }
@@ -430,7 +413,7 @@ test("trial evaluates independently scoped employments, role visibility, subtree
     "no-match",
   );
 
-  const saved = await post(application, path, { filter: hasEmployment(finance) });
+  const saved = await requestAdminJson(application, path, { filter: hasEmployment(finance) });
   expect(saved.status).toBe(200);
   await harness.db.update(organizations).set({ orgCode: "FIN-NEW" }).where(eq(organizations.id, 10));
   await preview(10, hasEmployment(finance), "match");
@@ -452,14 +435,14 @@ test("HR cannot manage admission and full administrators cannot configure a mana
   ] as const) {
     const detail = await application.request(target);
     expect(detail.status).toBe(status);
-    const saved = await post(application, target, { filter: formal });
+    const saved = await requestAdminJson(application, target, { filter: formal });
     expect(saved.status).toBe(status);
-    const trial = await post(application, `${target}/preview`, { userId: 1, filter: formal });
+    const trial = await requestAdminJson(application, `${target}/preview`, { userId: 1, filter: formal });
     expect(trial.status).toBe(status);
-    const enabled = await post(application, `${target}/enabled`, { enabled: true });
+    const enabled = await requestAdminJson(application, `${target}/enabled`, { enabled: true });
     expect(enabled.status).toBe(status);
   }
-  const hrRpc = await post(hr, "/rpc/admin.clientAdmission.setEnabled", {
+  const hrRpc = await requestAdminJson(hr, "/rpc/admin.clientAdmission.setEnabled", {
     clientCode: "expense",
     data: { enabled: false },
   });
@@ -469,11 +452,11 @@ test("HR cannot manage admission and full administrators cannot configure a mana
 });
 
 test("an absent, tombstoned or invalid publication is temporarily unavailable, even if a condition could match", async () => {
-  const [user] = await harness.db.insert(users).values({ username: "alice", name: "Alice" }).returning();
+  const user = await seedUser(harness.db, { username: "alice", name: "Alice" });
   if (!user) throw new Error("User fixture unavailable");
   const application = app();
   const input = { userId: user.id, filter: formal };
-  const missing = await post(application, `${path}/preview`, input);
+  const missing = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(missing)).toEqual({ status: "unavailable" });
 
   const metadata = {
@@ -484,7 +467,7 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
     publishedAt: new Date("2026-11-01T00:00:00Z"),
   };
   await harness.db.insert(userDocuments).values({ ...metadata, searchVisible: false });
-  const tombstoned = await post(application, `${path}/preview`, input);
+  const tombstoned = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(tombstoned)).toEqual({ status: "unavailable" });
 
   await publishUserDocument(harness.db, user.id);
@@ -492,14 +475,14 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
     .update(userDocuments)
     .set({ roleKeys: ["drift"] })
     .where(eq(userDocuments.userId, user.id));
-  const drifted = await post(application, `${path}/preview`, input);
+  const drifted = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(drifted)).toEqual({ status: "match" });
 
   await harness.db
     .update(userDocuments)
     .set({ publicEmployments: [{}], employmentRoles: { global: [[]], clients: {} } })
     .where(eq(userDocuments.userId, user.id));
-  const invalid = await post(application, `${path}/preview`, input);
+  const invalid = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(invalid)).toEqual({ status: "unavailable" });
 });
 
@@ -510,7 +493,7 @@ test("a failure propagating a committed save reports the existing recovery resul
     invalidations++;
     throw new Error("Test snapshot unavailable");
   });
-  const result = await post(application, path, { filter: formal });
+  const result = await requestAdminJson(application, path, { filter: formal });
   expect(result.status).toBe(500);
   expect(await result.json()).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
   expect(invalidations).toBe(1);
