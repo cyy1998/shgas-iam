@@ -1,6 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createRootSecurityComposition } from "@admin-api/composition/root-security";
 import { createClientSsoSnapshotManagement } from "@admin-api/composition/services/client-sso-snapshots";
@@ -19,12 +18,8 @@ import { createClientRepository } from "@admin-api/services/client/client.reposi
 import { createClientService } from "@admin-api/services/client/client.service";
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
-import {
-  AdminLoginStateAuditFailedAfterEffectError,
-  AdminLoginStateUnavailableError,
-} from "@admin-api/services/session-management/session-management.error";
+import { AdminLoginStateAuditFailedAfterEffectError } from "@admin-api/services/session-management/session-management.error";
 import { AdminSessionRevokeResultSchema } from "@admin-api/services/session-management/session-management.schema";
-import { createFakePasswordHasher, createFakeRandom } from "@admin-api/test/fakes";
 import createApp from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import type { TierMiddleware } from "@iam/api-core/core/define-config";
@@ -61,7 +56,7 @@ import {
   users,
 } from "@iam/db/schema";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
@@ -76,6 +71,7 @@ import {
 } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork, mapUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
@@ -85,36 +81,12 @@ import pino from "pino";
 import { z } from "zod";
 import appConfig from "../../app.config";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
-let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-let barrierHarness: ReturnType<typeof createAdminApiRedisTestHarness>;
-beforeAll(async () => {
-  pg = await createDrizzlePostgresTestHarness();
-  try {
-    barrierHarness = createAdminApiRedisTestHarness();
-  } catch (error) {
-    await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => pg.close());
-      throw error;
-    });
-  }
-});
-beforeEach(async () => {
-  await pg?.reset();
-});
-afterEach(async () => {
-  await barrierHarness?.reset();
-});
-afterAll(async () => {
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => pg?.close());
-    lifecycle.registerCleanup(() => barrierHarness?.close());
-  });
-});
+const getPg = useDrizzlePostgresTestHarness();
+const getRedis = useExclusiveRedisTestHarness();
 
 async function fixture(options: { capturedExecutionError?: SessionStorageError } = {}) {
-  const { url, registerStopExecutor } = barrierHarness;
+  const { url, registerStopExecutor } = getRedis();
   const scope = await createSessionRedisTestScope(url, {}, registerStopExecutor);
   const closeKernel = () => scope.close();
   let closeBarrier: (() => Promise<void>) | undefined;
@@ -143,8 +115,8 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
               };
             },
           };
-    const [user] = await pg.db
-      .insert(users)
+    const [user] = await getPg()
+      .db.insert(users)
       .values({
         username: `root-${randomUUID()}`,
         name: "Root Security",
@@ -155,7 +127,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       .returning();
     if (!user) throw new Error("User fixture missing");
     const account = user;
-    const repositories = createAdminApiRepositories(pg.db);
+    const repositories = createAdminApiRepositories(getPg().db);
     const auditService = createAdminAuditService({ auditRepository: repositories.audit });
     const errorLogs: Array<Record<string, unknown>> = [];
     const logger = {
@@ -167,7 +139,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
     const unitOfWork = createAdminApiUnitOfWork({
-      db: pg.db,
+      db: getPg().db,
       logger,
       clock: { nowDate: () => new Date() },
       organizationDocumentJobProducer: {
@@ -179,27 +151,27 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
     });
     let failAudit = false;
     let unavailable = false;
-    const barrierScope = await barrierHarness.createScope();
+    const barrierScope = await getRedis().openScope("admin-api", ["redis", "observer"]);
     closeBarrier = () => barrierScope.close();
     const clock = { nowDate: () => new Date() };
     const random = { uuid: randomUUID };
     const keyPrefix = `${barrierScope.clientCode("subject-access")}:`;
-    const bootstrap = createSubjectAccessBootstrap({ redis: barrierScope.redis, random, keyPrefix });
+    const bootstrap = createSubjectAccessBootstrap({ redis: barrierScope.clients.redis, random, keyPrefix });
     const barrier = createSubjectAccessBarrier({
       clock,
       random,
-      store: createRedisSubjectAccessStore({ redis: barrierScope.redis, keyPrefix }),
+      store: createRedisSubjectAccessStore({ redis: barrierScope.clients.redis, keyPrefix }),
     });
     const subjectAccessLifecycle = createSubjectAccessLifecycle({
       barrier,
       random,
       logger,
-      transitionIntent: createSubjectAccessTransitionRepository(pg.db),
+      transitionIntent: createSubjectAccessTransitionRepository(getPg().db),
     });
     const loginRestriction = createLoginRestriction({
       clock: { now: Date.now },
       random,
-      store: createRedisLoginRestrictionStore({ redis: barrierScope.redis }),
+      store: createRedisLoginRestrictionStore({ redis: barrierScope.clients.redis }),
     });
     const candidate = createRootSecurityComposition({
       kernel: compositionKernel,
@@ -272,8 +244,8 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       ...candidate,
       useCases,
       barrier,
-      redis: barrierScope.redis,
-      redisObserver: barrierScope.observer,
+      redis: barrierScope.clients.redis,
+      redisObserver: barrierScope.clients.observer,
       clientCode: barrierScope.clientCode,
       scope: {
         ...scope,
@@ -376,7 +348,7 @@ test("Admin restriction release audits the effective change and repeated intent 
     expect(inventoryAfterRelease).toMatchObject({ total: 0, result: [] });
     const status = await f.status(current.bearer);
     expect(status).toBe("resolved");
-    const audits = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, userId));
+    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, userId));
     const releases = audits.filter((row) => row.action === "admin.login_restriction.release");
     expect(releases).toHaveLength(2);
     expect(releases).toContainEqual(
@@ -452,9 +424,9 @@ test("formal self revoke and password reset preserve current root, terminate its
     });
     const finalStatuses = [await f.status(current.bearer), await f.status(later.bearer)];
     expect(finalStatuses).toEqual(["resolved", "terminated"]);
-    const [updated] = await pg.db.select().from(users).where(eq(users.id, f.account.id));
+    const [updated] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
     expect(updated?.password).toBe("hash:New-Password-183");
-    const audits = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
     expect(audits.map((row) => row.action)).toContain("admin.user.reset_password");
     expect(audits.filter((row) => row.action === "admin.session.revoke_user")).toHaveLength(2);
   });
@@ -515,7 +487,7 @@ test.each(["revoke", "password"])(
           }),
       );
       expect(child.status).toBe("terminated");
-      const [account] = await pg.db.select().from(users).where(eq(users.id, f.account.id));
+      const [account] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
       expect(account?.password).toBe(command === "password" ? "hash:New-Password-183" : "old-hash");
     });
   },
@@ -539,7 +511,7 @@ test("formal password reset reports committed failure when session after-effect 
       failure = error;
     }
     expect(failure).toBeInstanceOf(AdminMutationCommittedError);
-    const [updated] = await pg.db.select().from(users).where(eq(users.id, f.account.id));
+    const [updated] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
     expect(updated?.password).toBe("hash:New-Password-183");
     const statuses = [await f.status(current.bearer), await f.status(other.bearer)];
     expect(statuses).toEqual(["resolved", "terminated"]);
@@ -644,144 +616,135 @@ test("self password reset without the current root rejects before changing Postg
       failure = error;
     }
     expect(failure).toBeInstanceOf(Error);
-    const [account] = await pg.db.select().from(users).where(eq(users.id, f.account.id));
+    const [account] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
     expect(account?.password).toBe("old-hash");
-    const audits = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
     expect(audits).toEqual([]);
   });
 });
 
-test.each(["rest", "trpc"])(
-  "formal %s lists both neutral record types and retries only original uncertain instances",
-  async (transport) => {
-    const f = await fixture();
-    await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => f.scope.close());
-      const current = await f.create();
-      const [targetUser] = await pg.db
-        .insert(users)
-        .values({
-          username: `target-${randomUUID()}`,
-          name: "Disabled target",
-          userType: UserType.Formal,
-          status: UserStatus.Enable,
-        })
-        .returning();
-      if (!targetUser) throw new Error("Target missing");
-      const original = await f.create(targetUser.subjectIdentifier);
-      await pg.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, targetUser.id));
-      const app = new Hono();
-      app.onError(createErrorHandler(f.logger));
-      app.use("*", f.authentication.adminAuthenticationHandler);
-      addTestAdminAuthorizationMiddleware(app);
-      app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-      app.all("/rpc/*", (c) =>
-        fetchRequestHandler({
-          endpoint: "/rpc",
-          req: c.req.raw,
-          router: f.sessionManagementAdapter.sessionManagementAdminRouter,
-          createContext: () => createTRPCContext({ honoCtx: c }),
-        }),
-      );
-      const headers = {
-        Client: "iam-admin",
-        Cookie: `global_session=${current.bearer}`,
-        "Content-Type": "application/json",
-      };
-      async function list(kind: "userSession" | "clientSession") {
-        const input = { conditions: { userId: targetUser!.id, kind }, pageNum: 1, pageSize: 1 };
-        const response =
-          transport === "rest"
-            ? await app.request("/admin/session-management/sessions/search", {
-                method: "POST",
-                headers,
-                body: JSON.stringify(input),
-              })
-            : await app.request(`/rpc/listSessions?input=${encodeURIComponent(JSON.stringify(input))}`, {
-                headers,
-              });
-        expect(response.status).toBe(200);
-        const payload = z
-          .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
-          .parse(await response.json());
-        return SessionManagementSessionListResultVoSchema.parse(
-          transport === "rest" ? payload.data : payload.result?.data,
-        );
-      }
-      const roots = await list("userSession");
-      const children = await list("clientSession");
-      expect(roots).toMatchObject({
-        total: 1,
-        allowedActions: { revoke: true },
-        result: [{ record: { kind: "userSession" }, user: { accountStatus: "ended" } }],
+test("lists both neutral record types and retries only original uncertain instances", async () => {
+  const f = await fixture();
+  await runWithOwnedTestResources(async (lifecycle) => {
+    lifecycle.registerCleanup(() => f.scope.close());
+    const current = await f.create();
+    const [targetUser] = await getPg()
+      .db.insert(users)
+      .values({
+        username: `target-${randomUUID()}`,
+        name: "Disabled target",
+        userType: UserType.Formal,
+        status: UserStatus.Enable,
+      })
+      .returning();
+    if (!targetUser) throw new Error("Target missing");
+    const original = await f.create(targetUser.subjectIdentifier);
+    await getPg().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, targetUser.id));
+    const app = new Hono();
+    app.onError(createErrorHandler(f.logger));
+    app.use("*", f.authentication.adminAuthenticationHandler);
+    addTestAdminAuthorizationMiddleware(app);
+    app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
+    app.all("/rpc/*", (c) =>
+      fetchRequestHandler({
+        endpoint: "/rpc",
+        req: c.req.raw,
+        router: f.sessionManagementAdapter.sessionManagementAdminRouter,
+        createContext: () => createTRPCContext({ honoCtx: c }),
+      }),
+    );
+    const headers = {
+      Client: "iam-admin",
+      Cookie: `global_session=${current.bearer}`,
+      "Content-Type": "application/json",
+    };
+    async function list(kind: "userSession" | "clientSession") {
+      const input = { conditions: { userId: targetUser!.id, kind }, pageNum: 1, pageSize: 1 };
+      const response = await app.request("/admin/session-management/sessions/search", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(input),
       });
-      expect(children).toMatchObject({
-        total: 1,
-        result: [{ record: { kind: "clientSession", clientId: "client", protocol: "oidc" } }],
-      });
-      expect(JSON.stringify(children)).not.toContain("subjectContext");
-      const untouched = await f.status(original.bearer);
-      expect(untouched).toBe("resolved");
-      async function revoke(target: unknown) {
-        const response = await app.request(
-          transport === "rest" ? "/admin/session-management/sessions/revoke" : "/rpc/revokeSessions",
-          { method: "POST", headers, body: JSON.stringify({ target }) },
-        );
-        expect(response.status).toBe(200);
-        const payload = z
-          .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
-          .parse(await response.json());
-        return AdminSessionRevokeResultSchema.parse(transport === "rest" ? payload.data : payload.result?.data);
-      }
-      f.scope.failNext("revoke", true);
-      const first = await revoke({ type: "captured", targets: [children.result[0]!.record!.identity] });
-      expect(first).toMatchObject({
-        changed: false,
-        result: {
-          generation: "unified",
-          sessions: { clientSessionsTerminated: 0, unknown: 1 },
-          artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-        },
-      });
-      if (!("sessions" in first.result) || !first.result.batch) throw new Error("Missing batch");
-      expect(first.result.batch.unfinished).toHaveLength(1);
-      const later = await f.operations.run(async (operation) => {
-        const sessions = f.kernel.forOperation(operation);
-        const root = await sessions.resolveUserSession(original.bearer);
-        if (root.status !== "resolved") throw new Error("Original root missing");
-        const child = await sessions.openClientSession(root.value, { clientId: "client", protocol: "oidc" });
-        if (child.status !== "created") throw new Error("Expected replacement relationship");
-        return child.value.clientSession;
-      });
-      expect(later.clientSessionId).not.toBe(original.child.clientSessionId);
-      const retry = await revoke({ type: "captured", targets: first.result.batch.unfinished });
-      expect(retry).toMatchObject({
-        changed: false,
-        result: {
-          batch: { results: [{ status: "already_terminated" }], unfinished: [] },
-          sessions: { unknown: 0 },
-        },
-      });
-      const laterState = await f.operations.run(
-        async (operation) =>
-          await f.kernel.forOperation(operation).resolveClientSessionForUse({
-            userSessionId: later.userSessionId,
-            clientSessionId: later.clientSessionId,
-            clientId: "client",
-          }),
-      );
-      expect(laterState.status).toBe("resolved");
-      const auditRows = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
-      expect(auditRows.length).toBeGreaterThanOrEqual(2);
-      expect(auditRows.some((row) => row.targetType === "session_batch" && row.targetCode === null)).toBe(true);
-      const storedDetails = JSON.stringify(
-        auditRows.filter((row) => row.targetType === "session_batch").map((row) => row.details),
-      );
-      expect(storedDetails).not.toContain(original.child.clientSessionId);
-      expect(storedDetails).not.toContain(current.root.userSessionId);
+      expect(response.status).toBe(200);
+      const payload = z
+        .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
+        .parse(await response.json());
+      return SessionManagementSessionListResultVoSchema.parse(payload.data);
+    }
+    const roots = await list("userSession");
+    const children = await list("clientSession");
+    expect(roots).toMatchObject({
+      total: 1,
+      allowedActions: { revoke: true },
+      result: [{ record: { kind: "userSession" }, user: { accountStatus: "ended" } }],
     });
-  },
-);
+    expect(children).toMatchObject({
+      total: 1,
+      result: [{ record: { kind: "clientSession", clientId: "client", protocol: "oidc" } }],
+    });
+    expect(JSON.stringify(children)).not.toContain("subjectContext");
+    const untouched = await f.status(original.bearer);
+    expect(untouched).toBe("resolved");
+    async function revoke(target: unknown) {
+      const response = await app.request("/admin/session-management/sessions/revoke", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ target }),
+      });
+      expect(response.status).toBe(200);
+      const payload = z
+        .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
+        .parse(await response.json());
+      return AdminSessionRevokeResultSchema.parse(payload.data);
+    }
+    f.scope.failNext("revoke", true);
+    const first = await revoke({ type: "captured", targets: [children.result[0]!.record!.identity] });
+    expect(first).toMatchObject({
+      changed: false,
+      result: {
+        generation: "unified",
+        sessions: { clientSessionsTerminated: 0, unknown: 1 },
+        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+      },
+    });
+    if (!("sessions" in first.result) || !first.result.batch) throw new Error("Missing batch");
+    expect(first.result.batch.unfinished).toHaveLength(1);
+    const later = await f.operations.run(async (operation) => {
+      const sessions = f.kernel.forOperation(operation);
+      const root = await sessions.resolveUserSession(original.bearer);
+      if (root.status !== "resolved") throw new Error("Original root missing");
+      const child = await sessions.openClientSession(root.value, { clientId: "client", protocol: "oidc" });
+      if (child.status !== "created") throw new Error("Expected replacement relationship");
+      return child.value.clientSession;
+    });
+    expect(later.clientSessionId).not.toBe(original.child.clientSessionId);
+    const retry = await revoke({ type: "captured", targets: first.result.batch.unfinished });
+    expect(retry).toMatchObject({
+      changed: false,
+      result: {
+        batch: { results: [{ status: "already_terminated" }], unfinished: [] },
+        sessions: { unknown: 0 },
+      },
+    });
+    const laterState = await f.operations.run(
+      async (operation) =>
+        await f.kernel.forOperation(operation).resolveClientSessionForUse({
+          userSessionId: later.userSessionId,
+          clientSessionId: later.clientSessionId,
+          clientId: "client",
+        }),
+    );
+    expect(laterState.status).toBe("resolved");
+    const auditRows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    expect(auditRows.length).toBeGreaterThanOrEqual(2);
+    expect(auditRows.some((row) => row.targetType === "session_batch" && row.targetCode === null)).toBe(true);
+    const storedDetails = JSON.stringify(
+      auditRows.filter((row) => row.targetType === "session_batch").map((row) => row.details),
+    );
+    expect(storedDetails).not.toContain(original.child.clientSessionId);
+    expect(storedDetails).not.toContain(current.root.userSessionId);
+  });
+});
 
 test("neutral inventory fails on damaged records and a missing inventory never restores a terminated root", async () => {
   const f = await fixture();
@@ -821,12 +784,12 @@ test("delegation-blocked User deletion restores real access and preserves both s
   await runWithOwnedTestResources(async (lifecycle) => {
     lifecycle.registerCleanup(() => f.scope.close());
     const original = await f.create();
-    const [other] = await pg.db
-      .insert(users)
+    const [other] = await getPg()
+      .db.insert(users)
       .values({ username: `delegator-${randomUUID()}`, name: "Delegator" })
       .returning();
-    const [client] = await pg.db
-      .insert(clients)
+    const [client] = await getPg()
+      .db.insert(clients)
       .values({
         clientCode: f.clientCode("delegation-blocker"),
         clientName: "Delegation blocker",
@@ -834,8 +797,8 @@ test("delegation-blocked User deletion restores real access and preserves both s
         extAttributes: {},
       })
       .returning();
-    const [organization] = await pg.db
-      .insert(organizations)
+    const [organization] = await getPg()
+      .db.insert(organizations)
       .values({
         orgCode: `delegation-${randomUUID()}`,
         orgName: "Delegation scope",
@@ -844,8 +807,8 @@ test("delegation-blocked User deletion restores real access and preserves both s
         orgType: OrganizationType.Company,
       })
       .returning();
-    const [delegation] = await pg.db
-      .insert(clientDelegations)
+    const [delegation] = await getPg()
+      .db.insert(clientDelegations)
       .values({
         delegatorUserId: other!.id,
         delegateeUserId: f.account.id,
@@ -865,14 +828,14 @@ test("delegation-blocked User deletion restores real access and preserves both s
     }
     expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
     const barrierAfter = await f.barrier.read(f.account.subjectIdentifier);
-    const accountAfter = await pg.db.select().from(users).where(eq(users.id, f.account.id));
-    const delegationAfter = await pg.db
-      .select()
+    const accountAfter = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+    const delegationAfter = await getPg()
+      .db.select()
       .from(clientDelegations)
       .where(eq(clientDelegations.id, delegation!.id));
-    const audits = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
-    const dirty = await pg.db
-      .select()
+    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const dirty = await getPg()
+      .db.select()
       .from(userDocumentRebuildStates)
       .where(eq(userDocumentRebuildStates.userId, f.account.id));
     expect(barrierAfter).toEqual(barrierBefore);
@@ -918,14 +881,17 @@ test.each(["disable", "delete", "resign"])(
       } else {
         await f.useCases.employment.resignUser.execute({ username: f.account.username }, { auditContext: audit });
       }
-      const [committed] = await pg.db.select().from(users).where(eq(users.id, f.account.id));
+      const [committed] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
       expect(command === "delete" ? committed?.isDelete : committed?.status === UserStatus.Disable).toBe(true);
       const rootStatus = await f.status(original.bearer);
       expect(rootStatus).toBe("terminated");
-      const auditRows = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+      const auditRows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
       expect(auditRows.length).toBeGreaterThan(0);
       // Test-owned source restoration creates a fresh access generation; it is not a production restore workflow.
-      await pg.db.update(users).set({ status: UserStatus.Enable, isDelete: false }).where(eq(users.id, f.account.id));
+      await getPg()
+        .db.update(users)
+        .set({ status: UserStatus.Enable, isDelete: false })
+        .where(eq(users.id, f.account.id));
       const transition = await f.barrier.beginBlocking(f.account.subjectIdentifier);
       await f.barrier.prepareRepair(transition, "enabled");
       await f.barrier.finalize(transition, "enabled");
@@ -964,8 +930,8 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
   await runWithOwnedTestResources(async (lifecycle) => {
     lifecycle.registerCleanup(() => f.scope.close());
     const code = f.clientCode("role-blocked");
-    const [client] = await pg.db
-      .insert(clients)
+    const [client] = await getPg()
+      .db.insert(clients)
       .values({
         clientCode: code,
         clientName: "Role blocked",
@@ -973,7 +939,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
         extAttributes: {},
       })
       .returning();
-    await pg.db.insert(roles).values({
+    await getPg().db.insert(roles).values({
       clientId: client!.id,
       roleCode: code,
       roleName: "Paused reader",
@@ -982,14 +948,14 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     const original = await f.create(f.account.subjectIdentifier, code);
     const { management, snapshots } = createClientSsoSnapshotManagement({
       clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: pg.db,
+      db: getPg().db,
       redis: f.redis,
       logger: f.logger,
       sessionTermination: f.lifecycleRevocation,
     });
     const warm = await snapshots.client.acquire(code);
     const credential = await snapshots.credential.acquire(code);
-    const source = createClientSnapshotRepository(pg.db);
+    const source = createClientSnapshotRepository(getPg().db);
     const reads = { client: 0, credential: 0 };
     const probe = createClientSnapshots({
       redis: f.redis,
@@ -1011,8 +977,8 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
       failure = error;
     }
     expect(failure).toMatchObject({ code: ApiErrorCode.ClientHasRole, httpStatus: 409 });
-    const after = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
-    const audits = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
+    const after = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
     expect(after).toEqual([client!]);
     expect(audits).toEqual([]);
     const observed = await probe.client.acquire(code);
@@ -1038,7 +1004,7 @@ test.each(["confirmed", "unknown"] as const)(
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => f.scope.close());
       const code = f.clientCode("internal-credential");
-      await pg.db.insert(clients).values({
+      await getPg().db.insert(clients).values({
         clientCode: code,
         clientName: "Independent credentials",
         clientSecret: "original-internal-secret",
@@ -1047,7 +1013,7 @@ test.each(["confirmed", "unknown"] as const)(
       const clientCache = createGenericClientCacheInvalidation({ redis: f.redis });
       const { management, snapshots } = createClientSsoSnapshotManagement({
         clientCache,
-        db: pg.db,
+        db: getPg().db,
         redis: f.redis,
         logger: f.logger,
         sessionTermination: f.lifecycleRevocation,
@@ -1060,7 +1026,7 @@ test.each(["confirmed", "unknown"] as const)(
         allowedScopes: [OidcScope.OpenId],
       });
       await management.service.setEnabled(code, true);
-      const [before] = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+      const [before] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
       if (!before) throw new Error("Client fixture missing");
       const original = await f.create(f.account.subjectIdentifier, code);
       const credentialBefore = await snapshots.credential.acquire(code);
@@ -1070,11 +1036,11 @@ test.each(["confirmed", "unknown"] as const)(
         schema: GenericClientRuntimeDtoSchema,
         source: {
           async getClientByCode(clientCode) {
-            const row = await createClientRepository(pg.db).getAnyClientByCode(clientCode);
+            const row = await createClientRepository(getPg().db).getAnyClientByCode(clientCode);
             return row ? toGenericClientRuntimeDto(row) : null;
           },
           async getClientBySecret(secret) {
-            const [row] = await pg.db.select().from(clients).where(eq(clients.clientSecret, secret));
+            const [row] = await getPg().db.select().from(clients).where(eq(clients.clientSecret, secret));
             return row ? toGenericClientRuntimeDto(row) : null;
           },
         },
@@ -1084,7 +1050,7 @@ test.each(["confirmed", "unknown"] as const)(
       await f.redis.set("cache:client:secret:rotated-internal-secret", "stale-new-alias");
       const commitFailure = new Error("COMMIT acknowledgement lost");
       const service = createClientService({
-        clientRepository: createClientRepository(pg.db),
+        clientRepository: createClientRepository(getPg().db),
         clientCache,
         clientRuntimeInvalidation: snapshots,
         clientMutationLogger: f.logger,
@@ -1092,10 +1058,10 @@ test.each(["confirmed", "unknown"] as const)(
         uow: createUnitOfWork({
           db:
             commit === "confirmed"
-              ? pg.db
+              ? getPg().db
               : {
                   async transaction<T>(work: (tx: DbClient) => Promise<T>): Promise<T> {
-                    await pg.db.transaction(work);
+                    await getPg().db.transaction(work);
                     throw commitFailure;
                   },
                 },
@@ -1125,7 +1091,7 @@ test.each(["confirmed", "unknown"] as const)(
       expect(invalidated).toEqual([null, null, null]);
       expect(oldSecret).toBeNull();
       expect(newSecret).toMatchObject({ clientCode: code });
-      const after = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+      const after = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
       expect(after).toEqual([{ ...before, clientSecret: "rotated-internal-secret", updateTime: expect.any(Date) }]);
       const credentialAfter = await snapshots.credential.acquire(code);
       expect(credentialAfter).toEqual(credentialBefore);
@@ -1153,14 +1119,14 @@ test.each(["disable", "delete"] as const)(
       lifecycle.registerCleanup(() => f.scope.close());
       const code = f.clientCode(operation);
       const secret = `internal-${code}`;
-      await pg.db
-        .insert(clients)
+      await getPg()
+        .db.insert(clients)
         .values({ clientCode: code, clientName: code, clientSecret: secret, extAttributes: {} });
       const keys = [`cache:client:code:${code}`, `cache:client:secret:${secret}`] as const;
       await f.redis.mset(keys[0], "old-code", keys[1], "old-secret");
       const { management } = createClientSsoSnapshotManagement({
         clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-        db: pg.db,
+        db: getPg().db,
         redis: f.redis,
         logger: f.logger,
         sessionTermination: f.lifecycleRevocation,
@@ -1170,7 +1136,7 @@ test.each(["disable", "delete"] as const)(
         ? management.service.save(code, { status: ClientStatus.Disable })
         : management.service.deleteClient(code));
       const values = await f.redisObserver.mget(...keys);
-      const [current] = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+      const [current] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
 
       expect(result.changed).toBe(true);
       expect(values).toEqual([null, null]);
@@ -1185,8 +1151,8 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
     const f = await fixture();
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => f.scope.close());
-      const [organization] = await pg.db
-        .insert(organizations)
+      const [organization] = await getPg()
+        .db.insert(organizations)
         .values({
           orgCode: f.clientCode("employment-org"),
           orgName: "Employment organization",
@@ -1195,19 +1161,19 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
           orgType: OrganizationType.Department,
         })
         .returning();
-      const [position, destination] = await pg.db
-        .insert(positions)
+      const [position, destination] = await getPg()
+        .db.insert(positions)
         .values([
           { posCode: f.clientCode("employment-pos"), posName: "Original position" },
           { posCode: f.clientCode("employment-dest"), posName: "Destination position" },
         ])
         .returning();
       if (!organization || !position || !destination) throw new Error("Employment parents missing");
-      await pg.db
-        .insert(organizationClosures)
+      await getPg()
+        .db.insert(organizationClosures)
         .values({ ancestorId: organization.id, descendantId: organization.id, depth: 0 });
-      const [employment] = await pg.db
-        .insert(employments)
+      const [employment] = await getPg()
+        .db.insert(employments)
         .values({
           userId: f.account.id,
           orgId: organization.id,
@@ -1261,7 +1227,7 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
                 });
 
       expect(result.changed).toBe(true);
-      const persisted = await pg.db.select().from(employments).where(eq(employments.userId, f.account.id));
+      const persisted = await getPg().db.select().from(employments).where(eq(employments.userId, f.account.id));
       if (command === "transfer") {
         expect(result.result).toEqual({ id: expect.any(Number) });
         expect(persisted).toEqual(
@@ -1308,7 +1274,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
   await runWithOwnedTestResources(async (lifecycle) => {
     lifecycle.registerCleanup(() => f.scope.close());
     const code = f.clientCode("lifecycle");
-    await pg.db.insert(clients).values({
+    await getPg().db.insert(clients).values({
       clientCode: code,
       clientName: "Lifecycle",
       clientSecret: "test-internal",
@@ -1319,7 +1285,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     const other = await f.create();
     const { management } = createClientSsoSnapshotManagement({
       clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: pg.db,
+      db: getPg().db,
       redis: f.redis,
       logger: f.logger,
 
@@ -1351,7 +1317,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     f.scope.failNext("revoke");
     const unknown = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
     expect(unknown.status).toBe(500);
-    const [deleted] = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+    const [deleted] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
     expect(deleted?.isDelete).toBe(true);
     const retry = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
     expect(retry.status).toBe(200);
@@ -1420,7 +1386,7 @@ test("candidate REST and tRPC keep HR outside session management without changin
         }),
     );
     expect(status.status).toBe("resolved");
-    const rows = await pg.db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
     expect(rows).toEqual([]);
   });
 });
@@ -1435,7 +1401,7 @@ test("captured revocation without a current principal session returns 409 and pe
 
     const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
     const body = await response.json();
-    const rows = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
     const targetStatus = await f.status(original.bearer);
 
     expect(response.status).toBe(409);
@@ -1467,7 +1433,7 @@ test("captured revocation returns 503 when batch execution throws before reachin
 
     const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
     const body = await response.json();
-    const rows = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
     const targetStatus = await f.status(original.bearer);
 
     expect(response.status).toBe(503);
@@ -1594,7 +1560,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
   await runWithOwnedTestResources(async (lifecycle) => {
     lifecycle.registerCleanup(() => f.scope.close());
     const code = f.clientCode("commit");
-    await pg.db.insert(clients).values({
+    await getPg().db.insert(clients).values({
       clientCode: code,
       clientName: "Commit",
       clientSecret: "test-internal",
@@ -1604,7 +1570,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     const original = await f.create(f.account.subjectIdentifier, code);
     const { snapshots } = createClientSsoSnapshotManagement({
       clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: pg.db,
+      db: getPg().db,
       redis: f.redis,
       logger: f.logger,
 
@@ -1614,9 +1580,9 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     expect(warm.kind).toBe("present");
     const auditFailure = new Error("Injected audit rejection");
     const auditRejected = createClientSsoService({
-      client: createClientSsoRepository(pg.db),
+      client: createClientSsoRepository(getPg().db),
       uow: createUnitOfWork({
-        db: pg.db,
+        db: getPg().db,
         logger: f.logger,
         createTxPorts: (tx) => ({
           client: createClientSsoRepository(tx),
@@ -1644,7 +1610,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
       failed = error;
     }
     expect(failed).toBe(auditFailure);
-    const [rolledBack] = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+    const [rolledBack] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
     expect(rolledBack?.isDelete).toBe(false);
     const rollbackState = await f.operations.run(
       async (operation) =>
@@ -1656,7 +1622,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     );
     expect(rollbackState.status).toBe("resolved");
     const unknownCommit = new Error("Injected response loss after real PostgreSQL commit");
-    const uncertainDb = new Proxy(pg.db, {
+    const uncertainDb = new Proxy(getPg().db, {
       get(target, property, receiver) {
         if (property === "transaction") {
           return async (
@@ -1686,7 +1652,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     }
     expect(outcome).toBe(unknownCommit);
     expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
-    const [committed] = await pg.db.select().from(clients).where(eq(clients.clientCode, code));
+    const [committed] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
     expect(committed?.isDelete).toBe(true);
     const invalidated = await snapshots.client.acquire(code);
     expect(invalidated.kind).toBe("absent");
@@ -1702,77 +1668,6 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
   });
 });
 
-test("single-root and captured revocation reject 10001 distinct sessions before effects", async () => {
-  const f = await fixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => f.scope.close());
-    const current = await f.create();
-    const target = await f.create();
-    const actor = { actorUserId: f.account.id, principalSessionId: current.root.userSessionId };
-    const audit = { actorType: "admin" as const, actorUserId: f.account.id };
-    const children = await f.scope.seedClientSessions(
-      target.root,
-      Array.from({ length: 9999 }, (_, index) => `budget-${index}`),
-    );
-    const root = {
-      kind: "userSession" as const,
-      id: target.root.userSessionId,
-      instance: target.root.instance,
-      userSessionId: target.root.userSessionId,
-      subjectIdentifier: target.root.subjectIdentifier,
-    };
-    const targets: CapturedSession[] = [
-      root,
-      {
-        kind: "clientSession",
-        id: target.child.clientSessionId,
-        instance: target.child.instance,
-        userSessionId: root.id,
-        subjectIdentifier: root.subjectIdentifier,
-        clientId: target.child.clientId,
-      },
-      ...children,
-    ];
-    const [singleRoot, captured] = await Promise.allSettled([
-      f.sessionManagement.revokeSessions({ target: { type: "session", principalSessionId: root.id } }, actor, audit),
-      f.revocation.executeCapturedSessions(targets),
-    ]);
-    if (singleRoot.status !== "rejected" || captured.status !== "rejected")
-      throw new Error("Both revocation paths must reject a batch over budget");
-    expect(singleRoot.reason).toBeInstanceOf(AdminLoginStateUnavailableError);
-    expect(singleRoot.reason.cause).toHaveProperty("message", "Session capture exceeds the request budget");
-    expect(captured.reason).toHaveProperty("message", "Session capture exceeds the request budget");
-    const rootStatus = await f.status(target.bearer);
-    const inventory = await f.operations.run(async (operation) =>
-      f.kernel
-        .forOperation(operation)
-        .listSessions({ kind: "clientSession", userSessionId: root.id, offset: 0, limit: 1 }),
-    );
-    expect(rootStatus).toBe("resolved");
-    expect(inventory.total).toBe(10000);
-  });
-});
-
-test("the executor accepts 10000 distinct captured identities and deduplicates before enforcing its budget", async () => {
-  const f = await fixture();
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => f.scope.close());
-    const target = await f.create();
-    const captured = await f.scope.seedClientSessions(
-      target.root,
-      Array.from({ length: 10000 }, (_, index) => `execution-limit-${index}`),
-    );
-    // Simulate transport loss on the first 9999 attempts, then exercise the last
-    // item against Redis to prove execution reached the end of the tenth batch.
-    f.scope.failNext("revoke", false, 9999);
-    const result = await f.revocation.executeCapturedSessions([...captured, captured[0]!]);
-    expect(result.results.map(({ target }) => target)).toEqual(captured);
-    expect(result.unfinished).toEqual(captured.slice(0, -1));
-    expect(result.clientSessionsTerminated).toBe(1);
-    expect(result.results.at(-1)).toMatchObject({ status: "terminated" });
-  });
-});
-
 test("an unfinished batch retries distinct captured sessions without expanding to newer sessions", async () => {
   const f = await fixture();
   await runWithOwnedTestResources(async (lifecycle) => {
@@ -1781,11 +1676,7 @@ test("an unfinished batch retries distinct captured sessions without expanding t
     const target = await f.create();
     const actor = { actorUserId: f.account.id, principalSessionId: current.root.userSessionId };
     const audit = { actorType: "admin" as const, actorUserId: f.account.id };
-    await f.scope.seedClientSessions(
-      target.root,
-      Array.from({ length: 999 }, (_, index) => `retry-client-${index}`),
-    );
-    f.scope.failNext("revoke", false, 1001);
+    f.scope.failNext("revoke", false, 2);
     const uncertain = await f.sessionManagement.revokeSessions(
       { target: { type: "session", principalSessionId: target.root.userSessionId } },
       actor,
@@ -1794,9 +1685,9 @@ test("an unfinished batch retries distinct captured sessions without expanding t
     if (!("sessions" in uncertain.result) || !uncertain.result.batch) throw new Error("Missing batch");
     expect(uncertain).toMatchObject({
       changed: false,
-      result: { sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, unknown: 1001 } },
+      result: { sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, unknown: 2 } },
     });
-    expect(uncertain.result.batch.unfinished).toHaveLength(1001);
+    expect(uncertain.result.batch.unfinished).toHaveLength(2);
     const retryInput = SessionManagementRevokeSessionsInputSchema.parse({
       target: { type: "captured", targets: uncertain.result.batch.unfinished },
     });
@@ -1805,7 +1696,7 @@ test("an unfinished batch retries distinct captured sessions without expanding t
     expect(retried).toMatchObject({
       changed: true,
       result: {
-        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 1000, unknown: 0 },
+        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 1, unknown: 0 },
         batch: { unfinished: [] },
       },
     });

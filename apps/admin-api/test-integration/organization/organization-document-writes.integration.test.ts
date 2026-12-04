@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { connect, createServer, type Socket } from "node:net";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
@@ -6,7 +6,7 @@ import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { OrganizationType } from "@iam/contracts";
 import { organizationDocumentOutboxEntries, organizations } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -17,35 +17,12 @@ import {
 } from "@iam/documents/organization/worker";
 import { OrganizationCreateDtoSchema } from "@iam/domain/organization";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
-let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-let redisHarness: ReturnType<typeof createAdminApiRedisTestHarness>;
-beforeAll(async () => {
-  pg = await createDrizzlePostgresTestHarness();
-  try {
-    redisHarness = createAdminApiRedisTestHarness();
-  } catch (error) {
-    await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => pg.close());
-      throw error;
-    });
-  }
-});
-beforeEach(async () => {
-  await pg?.reset();
-});
-afterEach(async () => {
-  await redisHarness?.reset();
-});
-afterAll(async () => {
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => pg?.close());
-    lifecycle.registerCleanup(() => redisHarness?.close());
-  });
-});
+const getPg = useDrizzlePostgresTestHarness();
+const getRedis = useExclusiveRedisTestHarness();
 
 async function withDeadline<T>(pending: Promise<T>, milliseconds: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +39,7 @@ async function withDeadline<T>(pending: Promise<T>, milliseconds: number) {
 }
 
 async function createPausedRedisProxy() {
-  const redis = new URL(redisHarness.url);
+  const redis = new URL(getRedis().url);
   if (redis.protocol !== "redis:") throw new Error("This TCP fault fixture requires a dedicated redis: URL");
   const sockets = new Set<Socket>();
   const fronts = new Set<Socket>();
@@ -126,7 +103,7 @@ async function createPausedRedisProxy() {
 test("a stalled real Redis wake preserves committed source work and the same queue wakes again after recovery", async () => {
   await runWithOwnedTestResources(async (lifecycle) => {
     const proxy = await createPausedRedisProxy();
-    const closeProxy = redisHarness.registerStopExecutor(() => proxy.close());
+    const closeProxy = getRedis().registerStopExecutor(() => proxy.close());
     lifecycle.registerCleanup(closeProxy);
     const resources = createOrganizationDocumentWriteResources({
       redis: proxy.redis,
@@ -135,7 +112,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
       prefix: `org-write-${randomUUID()}`,
       logger: { error() {} },
     });
-    const closeResources = redisHarness.registerStopExecutor(() => resources.close());
+    const closeResources = getRedis().registerStopExecutor(() => resources.close());
     lifecycle.registerCleanup(closeResources);
     const pending: Promise<unknown>[] = [];
     function trackMutation<T>(work: Promise<T>) {
@@ -143,15 +120,15 @@ test("a stalled real Redis wake preserves committed source work and the same que
       return work;
     }
     lifecycle.registerCleanup(
-      redisHarness.registerStopExecutor(async () => {
+      getRedis().registerStopExecutor(async () => {
         proxy.restore();
         await withDeadline(Promise.allSettled(pending), 5_000);
       }),
     );
-    const repositories = createAdminApiRepositories(pg.db);
+    const repositories = createAdminApiRepositories(getPg().db);
     const warnings: unknown[] = [];
     const uow = createAdminApiUnitOfWork({
-      db: pg.db,
+      db: getPg().db,
       logger: {
         error() {},
         warn(value: unknown) {
@@ -186,8 +163,8 @@ test("a stalled real Redis wake preserves committed source work and the same que
     );
     const result = await withDeadline(writing, 3_500);
     expect(result).toMatchObject({ changed: true, result: { orgCode: "OUTAGE" } });
-    const committed = await pg.db.select().from(organizations);
-    const durable = await pg.db.select().from(organizationDocumentOutboxEntries);
+    const committed = await getPg().db.select().from(organizations);
+    const durable = await getPg().db.select().from(organizationDocumentOutboxEntries);
     expect(committed).toMatchObject([{ orgCode: "OUTAGE" }]);
     expect(durable).toMatchObject([{ status: "pending", scope: "self" }]);
     expect(warnings).not.toEqual([]);
@@ -220,12 +197,12 @@ test("a stalled real Redis wake preserves committed source work and the same que
       3_500,
     );
     expect(recovered).toEqual({ changed: true, result: null });
-    const changes = await pg.db.select().from(organizationDocumentOutboxEntries);
+    const changes = await getPg().db.select().from(organizationDocumentOutboxEntries);
     const jobs = await resources.queue.getJobs(["wait"]);
     expect(jobs.map((job) => job.data)).toContainEqual({ outboxId: changes.at(-1)!.id });
     const rebuilds: OrganizationRebuildJobPayload[] = [];
     const processor = createOrganizationDocumentProcessor({
-      db: pg.db,
+      db: getPg().db,
       jobProducer: {
         async enqueueOutboxEntries() {
           return { enqueued: 0 };
@@ -239,7 +216,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
     for (const change of changes) await processor.processOutbox({ outboxId: change.id });
     for (const rebuild of rebuilds) await processor.processRebuild(rebuild);
     const { items: documents } = await createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(pg.db),
+      repository: createOrganizationDocumentQueryRepository(getPg().db),
     }).search({
       filter: { field: "code", op: "in", value: ["OUTAGE", "RESTORED"] },
       select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
@@ -251,7 +228,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
 test("closes organization write resources while the first Redis connection has never become ready", async () => {
   await runWithOwnedTestResources(async (lifecycle) => {
     const proxy = await createPausedRedisProxy();
-    lifecycle.registerCleanup(redisHarness.registerStopExecutor(() => proxy.close()));
+    lifecycle.registerCleanup(getRedis().registerStopExecutor(() => proxy.close()));
     const resources = createOrganizationDocumentWriteResources({
       redis: proxy.redis,
       wakeUpTimeoutMs: 100,
@@ -259,11 +236,11 @@ test("closes organization write resources while the first Redis connection has n
       prefix: `org-close-${randomUUID()}`,
       logger: { error() {} },
     });
-    const closeResources = redisHarness.registerStopExecutor(() => resources.close());
+    const closeResources = getRedis().registerStopExecutor(() => resources.close());
     lifecycle.registerCleanup(closeResources);
     const wake = resources.jobProducer.enqueueOutboxEntries([{ outboxId: randomUUID() }]);
     lifecycle.registerCleanup(
-      redisHarness.registerStopExecutor(async () => {
+      getRedis().registerStopExecutor(async () => {
         await withDeadline(Promise.allSettled([wake]), 3_000);
       }),
     );

@@ -5,14 +5,7 @@ import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-as
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import {
-  seedClient,
-  seedEmployment,
-  seedPosition,
-  seedRole,
-  seedRoleAssignment,
-  type seedUser,
-} from "@iam/db/testing/seed";
+import { seedClient, seedEmployment, seedPosition, seedRole, seedRoleAssignment, seedUser } from "@iam/db/testing/seed";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -48,6 +41,14 @@ export async function grantAdminRole(
     targetType: RoleAssignmentTargetType.Employment,
   });
   return employment;
+}
+
+export const hrFixtureUsernamePrefix = "scope-fixture-";
+
+export async function seedHrActor(db: DbClient, orgIds: readonly number[]) {
+  const user = await seedUser(db, { username: `${hrFixtureUsernamePrefix}${randomUUID()}` });
+  for (const id of orgIds) await grantAdminRole(db, user.id, id, "iam:hr-admin");
+  return { userId: user.id, username: user.username, roles: ["iam:hr-admin"] };
 }
 
 export function useFullStackAdminHarness() {

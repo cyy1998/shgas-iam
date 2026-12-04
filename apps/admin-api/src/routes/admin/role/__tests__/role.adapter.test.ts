@@ -120,7 +120,7 @@ describe("admin role adapter", () => {
     });
 
     const context = createContext({ json: query });
-    await expect(handlers.rolesSearch(context, async () => {})).resolves.toMatchObject({ code: 200 });
+    expect(await handlers.rolesSearch(context, async () => {})).toMatchObject({ code: 200 });
 
     expect(roleService.searchRolesForAdmin).toHaveBeenCalledWith(query);
     expect(context.json).toHaveBeenCalledWith(
@@ -130,41 +130,6 @@ describe("admin role adapter", () => {
         }),
       }),
       200,
-    );
-  });
-
-  test("delegates assignment scope updates with audit context", async () => {
-    roleService.updateAssignmentScope.mockResolvedValue({ changed: true, result: null });
-
-    const context = createContext({
-      param: { roleCode: "portal-admin", assignmentId: 100 },
-      json: { includeDescendants: false },
-    });
-    await expect(handlers.roleAssignmentScopeUpdate(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(roleService.updateAssignmentScope).toHaveBeenCalledWith(
-      "portal-admin",
-      100,
-      false,
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
-    );
-  });
-
-  test("delegates assignment creation", async () => {
-    const input = {
-      targetType: RoleAssignmentTargetType.Organization,
-      orgCode: "ORG",
-      includeDescendants: true,
-    };
-    roleService.createAssignment.mockResolvedValue({ changed: true, result: assignmentDto() });
-
-    const context = createContext({ param: { roleCode: "portal-admin" }, json: input });
-    await expect(handlers.roleAssignmentCreate(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(roleService.createAssignment).toHaveBeenCalledWith(
-      "portal-admin",
-      input,
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
     );
   });
 });

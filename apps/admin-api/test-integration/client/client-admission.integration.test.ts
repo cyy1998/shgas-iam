@@ -443,26 +443,6 @@ test("trial evaluates independently scoped employments, role visibility, subtree
   await preview(10, hasEmployment(finance), "match");
 });
 
-test.each([
-  { and: [] },
-  { field: "password", op: "eq", value: "synthetic" },
-  { field: "userType", op: "eq", value: 1 },
-  { field: "userType", op: "eq", value: "other" },
-  { field: "userType", op: "containsAny", value: [UserType.Formal] },
-  { and: Array.from({ length: 17 }, () => formal) },
-  Array.from({ length: 9 }).reduce<unknown>((child) => ({ not: child }), formal),
-])("invalid or over-budget conditions are rejected by the application management API (%j)", async (filter) => {
-  const application = app();
-  const saved = await post(application, path, { filter });
-  expect([400, 422]).toContain(saved.status);
-  const trial = await post(application, `${path}/preview`, { userId: 1, filter });
-  expect([400, 422]).toContain(trial.status);
-  const reopened = await application.request(path);
-  expect(await responseData(reopened)).toEqual({ enabled: false, filter: null, allowedActions });
-  const audits = await harness.db.select().from(auditLogs);
-  expect(audits).toHaveLength(0);
-});
-
 test("HR cannot manage admission and full administrators cannot configure a management Client", async () => {
   const hr = app(["iam:hr-admin"]);
   const manage = app();

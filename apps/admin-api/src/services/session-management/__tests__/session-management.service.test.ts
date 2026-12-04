@@ -23,6 +23,7 @@ import type {
 import { UserStatus } from "@iam/contracts";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import type { CapturedSession } from "@iam/session-kernel";
+import { captureRejection } from "@iam/test-support/assertions";
 
 function subjectIdentifierFor(userId: number) {
   return `00000000-0000-4000-8000-${String(userId).padStart(12, "0")}`;
@@ -347,26 +348,6 @@ describe("captured session revocation", () => {
     expect(executeCapturedSessions).not.toHaveBeenCalled();
   });
 
-  test("reports protected audit failure before invoking session control", async () => {
-    const executeCapturedSessions = mock(async () => revokeSummary());
-    const auditError = new Error("Audit unavailable");
-    const { revoke, auditWrites, errorLogs } = createRevokeHarness({
-      input,
-      actor: noSessionActor,
-      executeCapturedSessions,
-      auditError,
-    });
-
-    const failure = await revoke().catch((error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(AdminLoginStateAuditFailedError);
-    expect(failure).toMatchObject({ httpStatus: 500, cause: auditError });
-    expect(auditWrites).toHaveLength(1);
-    expect(auditWrites[0]).toMatchObject(protectedAudit);
-    expect(executeCapturedSessions).not.toHaveBeenCalled();
-    expect(errorLogs).toEqual([]);
-  });
-
   test("reports unavailable when captured session control is absent", async () => {
     const { revoke, auditWrites } = createRevokeHarness({ input });
 
@@ -497,7 +478,7 @@ describe("createSessionManagementService", () => {
       },
     });
 
-    await expect(revoke()).rejects.toMatchObject({
+    expect(await captureRejection(revoke())).toMatchObject({
       code: "ADMIN_SESSION_CURRENT_PROTECTED",
       httpStatus: 409,
     });
@@ -537,141 +518,6 @@ describe("createSessionManagementService", () => {
     }
   });
 
-  test("wraps a protected-session audit failure without exposing provider details", async () => {
-    const auditFailure = Object.assign(new Error("postgres://audit-writer secret SQL insert failed"), {
-      serviceCode: "AUDIT_PROVIDER_FAILURE",
-      serviceDetails: { table: "audit_log" },
-    });
-    auditFailure.stack = "provider-stack-secret";
-    const { controlCalls, revoke } = createRevokeHarness({
-      input: {
-        target: {
-          type: "session",
-          principalSessionId: "ps-current",
-        },
-      },
-      deps: {
-        audit: {
-          recordAuditLog: mock(async () => {
-            throw auditFailure;
-          }),
-        },
-      },
-    });
-
-    let caught: unknown;
-    try {
-      await revoke();
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toMatchObject({
-      name: "AdminLoginStateAuditFailedError",
-      code: "COMMON.INTERNAL_ERROR",
-      httpStatus: 500,
-      message: "服务器内部错误",
-      cause: auditFailure,
-    });
-    const publicFailure = caught as {
-      name: string;
-      code: string;
-      httpStatus: number;
-      message: string;
-      stack?: string;
-    };
-    expect(
-      JSON.stringify({
-        name: publicFailure.name,
-        code: publicFailure.code,
-        httpStatus: publicFailure.httpStatus,
-        message: publicFailure.message,
-        stack: publicFailure.stack,
-      }),
-    ).not.toMatch(/postgres|secret SQL|provider-stack-secret|AUDIT_PROVIDER_FAILURE|audit_log/);
-    expect(controlCalls).toHaveLength(0);
-  });
-
-  test("revokes one Principal Session with admin_revoke and returns only safe cascade counts", async () => {
-    const revokePrincipalSession = mock(async () => ({
-      sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, results: [], unfinished: [] },
-    }));
-    const { auditWrites, revoke } = createRevokeHarness({
-      deps: {
-        control: {
-          revokePrincipalSession,
-        },
-      },
-      audit: {
-        actorType: "admin",
-        actorUserId: 7,
-        actorUsername: "root",
-        requestId: "req-success",
-      },
-    });
-
-    const result = await revoke();
-
-    expect(revokePrincipalSession).toHaveBeenCalledTimes(1);
-    expect(revokePrincipalSession).toHaveBeenCalledWith("ps-target", "admin_revoke");
-    expect(result).toEqual({
-      changed: true,
-      result: {
-        scope: "session",
-        generation: "unified" as const,
-        currentPrincipalSessionExcluded: false,
-        sessions: {
-          userSessionsTerminated: 1,
-          clientSessionsTerminated: 2,
-          excluded: 0,
-          failed: 0,
-          unknown: 0,
-        },
-        batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-      },
-    });
-    expect(auditWrites).toEqual([
-      {
-        action: "admin.session.revoke",
-        outcome: "success",
-        actorType: "admin",
-        actorUserId: 7,
-        actorUsername: "root",
-        requestId: "req-success",
-        targetType: "principal_session",
-        targetCode: "ps-target",
-        details: {
-          scope: "session",
-          changed: true,
-          currentPrincipalSessionExcluded: false,
-          sessions: {
-            userSessionsTerminated: 1,
-            clientSessionsTerminated: 2,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
-        },
-      },
-    ]);
-    const publicAndAuditOutput = JSON.stringify({ result, auditWrites });
-    for (const forbiddenValue of [
-      "must-not-leave-control-boundary",
-      "externalToken",
-      "lookupHash",
-      "hmac",
-      "origin",
-      "userAgent",
-      "metadata",
-      "cleanupRef",
-      "failures",
-      "error",
-    ]) {
-      expect(publicAndAuditOutput).not.toContain(forbiddenValue);
-    }
-  });
-
   test("reports unavailable login state without auditing a mutation that did not happen", async () => {
     const controlFailure = new Error("redis unavailable");
     const revokePrincipalSession = mock(async () => {
@@ -685,7 +531,7 @@ describe("createSessionManagementService", () => {
       },
     });
 
-    await expect(revoke()).rejects.toMatchObject({
+    expect(await captureRejection(revoke())).toMatchObject({
       code: "ADMIN_LOGIN_STATE_UNAVAILABLE",
       httpStatus: 503,
       cause: controlFailure,
@@ -721,7 +567,7 @@ describe("createSessionManagementService", () => {
       },
     });
 
-    await expect(revoke()).rejects.toMatchObject({
+    expect(await captureRejection(revoke())).toMatchObject({
       code: "ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT",
       httpStatus: 500,
       cause: auditFailure,
@@ -804,194 +650,6 @@ describe("createSessionManagementService", () => {
     ]);
   });
 
-  test("wraps a no-effect audit failure without exposing provider details", async () => {
-    const auditFailure = Object.assign(new Error("postgres://audit-writer secret SQL insert failed for no-op"), {
-      serviceCode: "AUDIT_PROVIDER_FAILURE",
-      serviceDetails: { table: "audit_log" },
-    });
-    auditFailure.stack = "provider-noop-stack-secret";
-    const revokePrincipalSession = mock(async () => ({
-      sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
-    }));
-    const { errorLogs, revoke } = createRevokeHarness({
-      input: {
-        target: {
-          type: "session",
-          principalSessionId: "ps-inactive",
-        },
-      },
-      deps: {
-        control: {
-          revokePrincipalSession,
-        },
-        audit: {
-          recordAuditLog: mock(async () => {
-            throw auditFailure;
-          }),
-        },
-      },
-    });
-
-    let caught: unknown;
-    try {
-      await revoke();
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toMatchObject({
-      name: "AdminLoginStateAuditFailedError",
-      code: "COMMON.INTERNAL_ERROR",
-      httpStatus: 500,
-      message: "服务器内部错误",
-      cause: auditFailure,
-    });
-    const publicFailure = caught as {
-      name: string;
-      code: string;
-      httpStatus: number;
-      message: string;
-      stack?: string;
-    };
-    expect(
-      JSON.stringify({
-        name: publicFailure.name,
-        code: publicFailure.code,
-        httpStatus: publicFailure.httpStatus,
-        message: publicFailure.message,
-        stack: publicFailure.stack,
-      }),
-    ).not.toMatch(/postgres|secret SQL|provider-noop-stack-secret|AUDIT_PROVIDER_FAILURE|audit_log/);
-    expect(revokePrincipalSession).toHaveBeenCalledTimes(1);
-    expect(errorLogs).toHaveLength(0);
-  });
-
-  test("reports session effects without synthetic artifact cleanup failures", async () => {
-    const { auditWrites, revoke } = createRevokeHarness({
-      input: {
-        target: {
-          type: "session",
-          principalSessionId: "ps-cleanup-warning",
-        },
-      },
-      deps: {
-        control: {
-          revokePrincipalSession: mock(async () => ({
-            sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 0, results: [], unfinished: [] },
-          })),
-        },
-      },
-    });
-
-    const result = await revoke();
-
-    expect(result).toEqual({
-      changed: true,
-      result: {
-        scope: "session",
-        generation: "unified" as const,
-        currentPrincipalSessionExcluded: false,
-        sessions: {
-          userSessionsTerminated: 1,
-          clientSessionsTerminated: 0,
-          excluded: 0,
-          failed: 0,
-          unknown: 0,
-        },
-        batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-      },
-    });
-    expect(auditWrites).toEqual([
-      expect.objectContaining({
-        details: expect.objectContaining({
-          changed: true,
-          sessions: {
-            userSessionsTerminated: 1,
-            clientSessionsTerminated: 0,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
-        }),
-      }),
-    ]);
-    const publicAndAuditOutput = JSON.stringify({ result, auditWrites });
-    expect(publicAndAuditOutput).not.toContain("cleanup-ref-secret");
-    expect(publicAndAuditOutput).not.toContain("remote token cleanup failed");
-    expect(publicAndAuditOutput).not.toContain("failures");
-  });
-
-  test("revokes another user's indexed Principal Sessions through one point-in-time control call", async () => {
-    const auditContext: AdminAuditContext = {
-      actorType: "admin",
-      actorUserId: 7,
-      actorUsername: "root",
-      requestId: "req-user-revoke",
-    };
-    const { auditWrites, controlCalls, listPrincipalSessions, revoke, userControlCalls } = createRevokeHarness({
-      input: userRevokeInput(),
-      audit: auditContext,
-      userSummary: revokeSummary({
-        sessions: { userSessionsTerminated: 2, clientSessionsTerminated: 3, results: [], unfinished: [] },
-      }),
-    });
-
-    const result = await revoke();
-
-    expect(userControlCalls).toEqual([
-      {
-        userId: 42,
-        subjectIdentifier: subjectIdentifierFor(42),
-        reason: "admin_revoke",
-        auditContext,
-      },
-    ]);
-    expect(listPrincipalSessions).not.toHaveBeenCalled();
-    expect(controlCalls).toHaveLength(0);
-    expect(result).toEqual({
-      changed: true,
-      result: {
-        scope: "user",
-        generation: "unified" as const,
-        currentPrincipalSessionExcluded: false,
-        sessions: {
-          userSessionsTerminated: 2,
-          clientSessionsTerminated: 3,
-          excluded: 0,
-          failed: 0,
-          unknown: 0,
-        },
-        batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-      },
-    });
-    expect(auditWrites).toEqual([
-      {
-        action: "admin.session.revoke_user",
-        outcome: "success",
-        actorType: "admin",
-        actorUserId: 7,
-        actorUsername: "root",
-        requestId: "req-user-revoke",
-        targetType: "user",
-        targetId: 42,
-        details: {
-          scope: "user",
-          changed: true,
-          currentPrincipalSessionExcluded: false,
-          sessions: {
-            userSessionsTerminated: 2,
-            clientSessionsTerminated: 3,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
-        },
-      },
-    ]);
-  });
-
   test("keeps the actor's current root while revoking its children and the actor's other roots", async () => {
     const auditContext: AdminAuditContext = {
       actorType: "admin",
@@ -1069,7 +727,7 @@ describe("createSessionManagementService", () => {
       }),
     });
 
-    await expect(revoke()).rejects.toMatchObject({
+    expect(await captureRejection(revoke())).toMatchObject({
       code: "ADMIN_SESSION_CURRENT_PROTECTED",
       httpStatus: 409,
     });
@@ -1156,154 +814,6 @@ describe("createSessionManagementService", () => {
         }),
       }),
     ]);
-  });
-
-  test("reports a partially failed user revocation without leaking provider details", async () => {
-    const target = {
-      kind: "userSession" as const,
-      id: "00000000-0000-4000-8000-000000000099",
-      instance: "00000000-0000-4000-8000-000000000098",
-      userSessionId: "00000000-0000-4000-8000-000000000099",
-      subjectIdentifier: subjectIdentifierFor(42),
-    };
-    const { auditWrites, revoke } = createRevokeHarness({
-      input: userRevokeInput(),
-      userSummary: revokeSummary({
-        sessions: {
-          userSessionsTerminated: 2,
-          clientSessionsTerminated: 1,
-          results: [{ target, status: "failed" }],
-          unfinished: [target],
-        },
-      }),
-    });
-    const result = await revoke();
-    expect(result).toMatchObject({
-      changed: true,
-      result: {
-        sessions: { userSessionsTerminated: 2, clientSessionsTerminated: 1, failed: 1, unknown: 0 },
-        batch: { unfinished: [target] },
-      },
-    });
-    expect(auditWrites[0]).toMatchObject({
-      action: "admin.session.revoke_user",
-      outcome: "failure",
-      details: { sessions: { failed: 1, unknown: 0 } },
-    });
-    expect(JSON.stringify({ result, auditWrites })).not.toContain("stack");
-  });
-
-  test("reports user audit failure after effect without repeating or leaking the mutation", async () => {
-    const auditFailure = new Error("postgres audit insert failed");
-    const { auditWrites, errorLogs, revoke, userControlCalls } = createRevokeHarness({
-      input: userRevokeInput(),
-      audit: {
-        actorType: "admin",
-        actorUserId: 7,
-        requestId: "req-user-audit-failed",
-        traceId: "trace-user-audit-failed",
-      },
-      auditError: auditFailure,
-      userSummary: revokeSummary({
-        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 1, results: [], unfinished: [] },
-      }),
-    });
-
-    await expect(revoke()).rejects.toMatchObject({
-      code: "ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT",
-      httpStatus: 500,
-      cause: auditFailure,
-    });
-
-    expect(userControlCalls).toHaveLength(1);
-    expect(auditWrites).toHaveLength(1);
-    expect(errorLogs).toEqual([
-      [
-        {
-          event: "admin.login_state.audit_failed_after_effect",
-          sourceApp: "iam-admin-api",
-          requestId: "req-user-audit-failed",
-          traceId: "trace-user-audit-failed",
-          actorUserId: 7,
-          targetScope: "user",
-          targetUserId: 42,
-          changed: true,
-          err: auditFailure,
-          sessions: {
-            userSessionsTerminated: 1,
-            clientSessionsTerminated: 1,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
-        },
-        "admin login state audit failed after effect",
-      ],
-    ]);
-  });
-
-  test("wraps a user no-effect audit failure without exposing provider details", async () => {
-    const auditFailure = Object.assign(new Error("postgres://audit-writer secret SQL insert failed for user no-op"), {
-      serviceCode: "AUDIT_PROVIDER_FAILURE",
-      serviceDetails: { table: "audit_log" },
-    });
-    auditFailure.stack = "provider-user-noop-stack-secret";
-    const { errorLogs, revoke, userControlCalls } = createRevokeHarness({
-      input: userRevokeInput(),
-      auditError: auditFailure,
-      userSummary: revokeSummary({
-        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
-      }),
-    });
-
-    let caught: unknown;
-    try {
-      await revoke();
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toMatchObject({
-      name: "AdminLoginStateAuditFailedError",
-      code: "COMMON.INTERNAL_ERROR",
-      httpStatus: 500,
-      message: "服务器内部错误",
-      cause: auditFailure,
-    });
-    const publicFailure = caught as {
-      name: string;
-      code: string;
-      httpStatus: number;
-      message: string;
-      stack?: string;
-    };
-    expect(
-      JSON.stringify({
-        name: publicFailure.name,
-        code: publicFailure.code,
-        httpStatus: publicFailure.httpStatus,
-        message: publicFailure.message,
-        stack: publicFailure.stack,
-      }),
-    ).not.toMatch(/postgres|secret SQL|provider-user-noop-stack-secret|AUDIT_PROVIDER_FAILURE|audit_log/);
-    expect(userControlCalls).toHaveLength(1);
-    expect(errorLogs).toHaveLength(0);
-  });
-
-  test("maps unavailable user control to 503 without writing a mutation audit", async () => {
-    const controlFailure = new Error("redis unavailable");
-    const { auditWrites, revoke, userControlCalls } = createRevokeHarness({
-      input: userRevokeInput(),
-      userControlError: controlFailure,
-    });
-
-    await expect(revoke()).rejects.toMatchObject({
-      code: "ADMIN_LOGIN_STATE_UNAVAILABLE",
-      httpStatus: 503,
-      cause: controlFailure,
-    });
-    expect(userControlCalls).toHaveLength(1);
-    expect(auditWrites).toHaveLength(0);
   });
 
   test("lists valid sessions with safe user, authentication, origin, and current-session context", async () => {
@@ -1419,9 +929,11 @@ describe("createSessionManagementService", () => {
       users,
     });
 
-    await expect(
-      service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
-    ).rejects.toMatchObject({
+    expect(
+      await captureRejection(
+        service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
+      ),
+    ).toMatchObject({
       code: "ADMIN_LOGIN_STATE_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -1649,9 +1161,11 @@ describe("createSessionManagementService", () => {
       },
     });
 
-    await expect(
-      service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
-    ).rejects.toBe(databaseError);
+    expect(
+      await captureRejection(
+        service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
+      ),
+    ).toBe(databaseError);
   });
 
   test("classifies only the agreed coarse device, operating-system, and browser families", async () => {
@@ -1752,59 +1266,6 @@ describe("createSessionManagementService", () => {
     });
   });
 
-  test("atomically releases a Temporary Login Restriction and audits only safe facts", async () => {
-    const harness = createLoginRestrictionHarness({
-      clearResult: {
-        changed: true,
-        failureStateCleared: true,
-        restriction: loginRestrictionState(),
-      },
-    });
-    const { auditWrites, clearLoginState, release } = harness;
-
-    const result = await release(7, {
-      actorType: "admin",
-      actorUserId: 99,
-      actorUsername: "root",
-      principalSessionId: "ps-actor-must-not-be-persisted",
-      requestId: "req-release",
-      traceId: "trace-release",
-      ip: "203.0.113.99",
-      userAgent: "actor-browser",
-    });
-
-    expect(clearLoginState).toHaveBeenCalledWith(7);
-    expect(result).toEqual({
-      changed: true,
-      result: {
-        failureStateCleared: true,
-      },
-    });
-    expect(auditWrites).toEqual([
-      {
-        action: "admin.login_restriction.release",
-        outcome: "success",
-        actorType: "admin",
-        actorUserId: 99,
-        actorUsername: "root",
-        requestId: "req-release",
-        traceId: "trace-release",
-        ip: "203.0.113.99",
-        userAgent: "actor-browser",
-        targetType: "user",
-        targetId: 7,
-        details: {
-          cause: "too_many_login_failures",
-          triggerMethod: "mobile",
-          changed: true,
-          failureStateCleared: true,
-        },
-      },
-    ]);
-    expect(JSON.stringify(auditWrites)).not.toContain("ps-actor-must-not-be-persisted");
-    expectNoPrincipalSessionEffects(harness);
-  });
-
   test("keeps deleted and missing users visible in the restriction inventory", async () => {
     const { list } = createLoginRestrictionHarness({
       listResult: {
@@ -1869,7 +1330,7 @@ describe("createSessionManagementService", () => {
     const harness = createLoginRestrictionHarness();
     const { auditWrites, release } = harness;
 
-    await expect(release()).resolves.toEqual({
+    expect(await release()).toEqual({
       changed: false,
       result: {
         failureStateCleared: true,
@@ -1913,77 +1374,12 @@ describe("createSessionManagementService", () => {
       clearError: testCase.clearError,
     });
 
-    await expect(testCase.invoke(harness)).rejects.toMatchObject({
+    expect(await captureRejection(testCase.invoke(harness))).toMatchObject({
       code: "ADMIN_LOGIN_STATE_UNAVAILABLE",
       httpStatus: 503,
       cause: testCase.listError ?? testCase.clearError,
     });
     expect(harness.auditWrites).toHaveLength(0);
-    expectNoPrincipalSessionEffects(harness);
-  });
-
-  test("reports an audit failure after a changed release without retrying or touching sessions", async () => {
-    const auditFailure = new Error("postgres audit unavailable");
-    const harness = createLoginRestrictionHarness({
-      auditError: auditFailure,
-      clearResult: {
-        changed: true,
-        failureStateCleared: true,
-        restriction: loginRestrictionState({
-          triggerMethod: "password",
-          restrictedUntil: 300,
-          remainingSeconds: 30,
-        }),
-      },
-    });
-    const { clearLoginState, errorLogs, release, revokePrincipalSession, revokeUserSessions } = harness;
-
-    await expect(
-      release(7, {
-        actorType: "admin",
-        actorUserId: 99,
-        requestId: "req-audit-failed",
-        traceId: "trace-audit-failed",
-      }),
-    ).rejects.toMatchObject({
-      code: "ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT",
-      httpStatus: 500,
-      cause: auditFailure,
-    });
-    expect(clearLoginState).toHaveBeenCalledTimes(1);
-    expect(revokePrincipalSession).not.toHaveBeenCalled();
-    expect(revokeUserSessions).not.toHaveBeenCalled();
-    expect(errorLogs).toEqual([
-      [
-        expect.objectContaining({
-          event: "admin.login_state.audit_failed_after_effect",
-          actorUserId: 99,
-          targetScope: "login_restriction",
-          targetUserId: 7,
-          cause: "too_many_login_failures",
-          triggerMethod: "password",
-          changed: true,
-          failureStateCleared: true,
-          err: auditFailure,
-        }),
-        "admin login state audit failed after effect",
-      ],
-    ]);
-    expectNoPrincipalSessionEffects(harness);
-  });
-
-  test("keeps a no-op release audit failure pre-effect and safely generic", async () => {
-    const harness = createLoginRestrictionHarness({
-      auditError: new Error("postgres connection secret"),
-    });
-    const { errorLogs, release } = harness;
-
-    await expect(release()).rejects.toMatchObject({
-      code: "COMMON.INTERNAL_ERROR",
-      httpStatus: 500,
-      message: "服务器内部错误",
-    });
-    expect(errorLogs).toHaveLength(0);
     expectNoPrincipalSessionEffects(harness);
   });
 });

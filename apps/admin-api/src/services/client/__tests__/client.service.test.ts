@@ -3,6 +3,7 @@ import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/
 import { createClientService } from "@admin-api/services/client/client.service";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { captureRejection, expectRejection } from "@iam/test-support/assertions";
 
 function client(overrides: Record<string, unknown> = {}) {
   const record = {
@@ -70,14 +71,14 @@ describe("createClientService", () => {
   test("maps paged client search results", async () => {
     const { service } = createService();
 
-    await expect(
-      service.searchClientsForAdmin({
+    expect(
+      await service.searchClientsForAdmin({
         exactConditions: {},
         fuzzyConditions: {},
         pageNum: 1,
         pageSize: 10,
       } as any),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       result: [{ clientCode: "portal", hasSsoSecret: false }],
       total: 1,
       pages: 1,
@@ -96,7 +97,7 @@ describe("createClientService", () => {
       extAttributes: client().extAttributes,
     };
 
-    await expect(service.createClient(input as any)).resolves.toMatchObject({
+    expect(await service.createClient(input as any)).toMatchObject({
       changed: true,
       result: { clientCode: "portal" },
     });
@@ -119,17 +120,19 @@ describe("createClientService", () => {
     const { service, deps, tx } = createService();
     deps.clientCache.invalidateClient.mockRejectedValueOnce(new Error("cache down"));
 
-    await expect(
-      service.createClient({
-        clientCode: "portal",
-        clientName: "Portal",
-        clientSecret: "secret",
-        url: "https://portal.example.com",
-        status: ClientStatus.Enable,
-        description: null,
-        extAttributes: client().extAttributes,
-      } as any),
-    ).rejects.toBeInstanceOf(AdminMutationCommittedError);
+    expect(
+      await captureRejection(
+        service.createClient({
+          clientCode: "portal",
+          clientName: "Portal",
+          clientSecret: "secret",
+          url: "https://portal.example.com",
+          status: ClientStatus.Enable,
+          description: null,
+          extAttributes: client().extAttributes,
+        } as any),
+      ),
+    ).toBeInstanceOf(AdminMutationCommittedError);
 
     expect(tx.clientRepository.createClient).toHaveBeenCalled();
     expect(tx.auditService.recordAuditLog).toHaveBeenCalled();
@@ -140,14 +143,18 @@ describe("createClientService", () => {
     const { service, tx } = createService();
     (tx.clientRepository.getAnyClientByCode as any).mockResolvedValue(client());
 
-    await expect(
+    await expectRejection(
       service.createClient({
         clientCode: "portal",
         clientName: "Portal",
         clientSecret: "secret",
         extAttributes: client().extAttributes,
       } as any),
-    ).rejects.toThrow("客户端编码已存在");
+      (error) =>
+        expect(() => {
+          throw error;
+        }).toThrow("客户端编码已存在"),
+    );
 
     expect(tx.clientRepository.createClient).not.toHaveBeenCalled();
   });

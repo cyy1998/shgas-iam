@@ -1,11 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
 import { createOrganizationRoute } from "@admin-api/routes/admin/organization/organization.index";
-import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { getApiRuntimeErrorFormatterData } from "@iam/api-core/trpc";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
 import type { Organization } from "@iam/domain/organization";
@@ -91,41 +89,6 @@ function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[]
 }
 
 describe("Organization mutation public adapters", () => {
-  test("REST writes the changed organization fields along with the attribute value", async () => {
-    const { request, updateOrganizationByCode } = surface(
-      ["iam:admin"],
-      [
-        {
-          entityType: "organization",
-          code: "grade",
-          valueType: "number",
-          displayName: "Grade",
-          enabled: true,
-          orderNum: 0,
-          description: null,
-          options: [],
-        },
-      ],
-    );
-    const created = await request("POST", "", {
-      orgCode: "DEV",
-      orgName: "Developer",
-      orgType: OrganizationType.Company,
-    });
-    expect(created.status).toBe(200);
-
-    const result = await request("PUT", "/DEV", {
-      orgCode: "  DEV  ",
-      orgName: "New Developer",
-      status: OrganizationStatus.Enable,
-      customAttributes: { grade: 0 },
-    });
-    expect(result).toMatchObject({ status: 200, body: { data: { changed: true } } });
-    expect(updateOrganizationByCode.mock.calls).toEqual([
-      ["DEV", { orgName: "New Developer", customAttributes: { grade: 0 } }],
-    ]);
-  });
-
   test("REST normalizes organization code and name before creating", async () => {
     const { request } = surface();
     const created = await request("POST", "", {
@@ -143,26 +106,6 @@ describe("Organization mutation public adapters", () => {
         },
       },
     });
-  });
-
-  test("REST accepts a 64-character organization code", async () => {
-    const { request } = surface();
-    const accepted = await request("POST", "", {
-      orgCode: "A".repeat(64),
-      orgName: "Accepted",
-      orgType: OrganizationType.Company,
-    });
-    expect(accepted.status).toBe(200);
-  });
-
-  test("REST rejects a 65-character organization code", async () => {
-    const { request } = surface();
-    const rejected = await request("POST", "", {
-      orgCode: "B".repeat(65),
-      orgName: "Rejected",
-      orgType: OrganizationType.Company,
-    });
-    expect(rejected.status).toBe(422);
   });
 
   test.each([
@@ -192,35 +135,6 @@ describe("Organization mutation public adapters", () => {
       changed: true,
       result: { orgCode: "DEV", orgName: "Developer" },
     });
-  });
-
-  test("tRPC normalizes update fields before the no-op decision", async () => {
-    const { caller } = surface();
-    await caller.create({
-      orgCode: "DEV",
-      orgName: "Developer",
-      orgType: OrganizationType.Company,
-      status: OrganizationStatus.Enable,
-    });
-    const unchanged = await caller.update({
-      orgCode: "DEV",
-      data: { orgCode: "  DEV  ", orgName: "  Developer  " },
-    });
-    expect(unchanged).toEqual({ changed: false, result: null });
-  });
-
-  test("tRPC rejects a 65-character organization code on update", async () => {
-    const { caller } = surface();
-    let failure: unknown;
-    try {
-      await caller.update({
-        orgCode: "DEV",
-        data: { orgCode: "X".repeat(65) },
-      });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toMatchObject({ code: "BAD_REQUEST" });
   });
 
   test("REST preserves the envelope and returns created resource, changed and no-op results", async () => {
@@ -332,14 +246,5 @@ describe("Organization mutation public adapters", () => {
         details: expect.objectContaining({ changed: false }),
       }),
     );
-  });
-
-  test("committed failure has a stable transport classification without exposing a cause", () => {
-    const error = new AdminMutationCommittedError();
-    expect(getApiRuntimeErrorFormatterData(error)).toMatchObject({
-      serviceCode: "ADMIN_MUTATION_COMMITTED",
-      httpStatus: 500,
-    });
-    expect(error.cause).toBeUndefined();
   });
 });

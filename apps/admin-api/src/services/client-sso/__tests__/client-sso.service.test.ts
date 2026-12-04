@@ -1,7 +1,10 @@
 import { expect, mock, test } from "bun:test";
+import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
+import { addTestAdminAuthorizationMiddleware } from "@admin-api/test/admin-authorization";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import {
   ApiErrorCode,
+  ClientSsoCallbackType,
   type ClientSsoConfig,
   ClientSsoProtocol,
   ClientStatus,
@@ -10,6 +13,7 @@ import {
 } from "@iam/contracts";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
+import { Hono } from "hono";
 import { createClientSsoService } from "../client-sso.service";
 import type { ClientSsoRecord, ClientSsoStorageUpdate } from "../client-sso.type";
 
@@ -102,4 +106,35 @@ test("withholds the secret and its storage diagnostics when the audit fails", as
   expect(error).toHaveProperty("code", ApiErrorCode.AdminClientSecretReadAuditFailed);
   expect(error).not.toHaveProperty("cause");
   expect(String(error)).not.toContain(credential.secret);
+});
+
+test.each([
+  ["protocol", { config: { ...oidc, mode: "gateway" } }],
+  [
+    "protocol",
+    {
+      config: {
+        protocol: ClientSsoProtocol.CustomSso,
+        callbackType: ClientSsoCallbackType.Business,
+        callbackEndpoint: "https://portal.example/custom",
+        validRedirectUrls: ["https://portal.example/*"],
+        subjectClaims: ["subjectIdentifier"],
+        logoutEndpoint: "https://portal.example/logout",
+      },
+    },
+  ],
+  ["protocol", { config: oidc, ssoSecret: "forbidden-input" }],
+  ["save", { ssoSecret: "forbidden-input", clientSecret: "forbidden-input" }],
+] as const)("rejects mixed protocol or secret input through REST %s before storage", async (operation, data) => {
+  const { service, client } = fixture();
+  const app = new Hono();
+  addTestAdminAuthorizationMiddleware(app);
+  app.route("/admin", createClientSsoAdapter(service).rest);
+  const response = await app.request(`/admin/clients-sso/portal/${operation}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  expect(response.status).toBe(422);
+  expect(client.lock).not.toHaveBeenCalled();
 });

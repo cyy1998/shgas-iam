@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
@@ -57,6 +56,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
+import { waitForPostgresLock } from "../support/postgres-lock";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
 let harness: DrizzlePostgresTestHarness;
@@ -609,20 +609,6 @@ async function failure(operation: () => Promise<unknown>) {
   throw new Error("Expected command failure");
 }
 
-async function waitForBlocked(table: "role" | "role_assignment" | "role-inclusion-graph", count = 1) {
-  const pattern = table === "role-inclusion-graph" ? "%pg_advisory_xact_lock%role-inclusion-graph%" : `%"${table}"%`;
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    const [row] = await harness.sql<{ blocked: boolean }[]>`
-      select (select count(*) from pg_stat_activity
-        where datname = current_database() and wait_event_type = 'Lock' and query like ${pattern}
-        and application_name = current_setting('application_name') and pid <> pg_backend_pid()) >= ${count} as blocked
-    `;
-    if (row!.blocked) return;
-  }
-  throw new Error(`Expected independent transaction waiting on ${table}`);
-}
-
 async function publish(userId: number, version: string) {
   const processor = createUserDocumentUpdateProcessor({
     db: harness.db,
@@ -835,7 +821,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         secondPending = (first === "delete" ? add : remove)(concurrent);
         const completed = Promise.allSettled([secondPending]);
         await Promise.race([
-          waitForBlocked("role-inclusion-graph"),
+          waitForPostgresLock(harness.sql, "role-inclusion-graph"),
           completed.then(() => {
             throw new Error("The second graph write settled before the first committed");
           }),
@@ -890,7 +876,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     await Promise.race([audited.promise, winner]);
     const contender = service.updateRole(c.roleCode, include(d.id)).catch((error: unknown) => error);
     try {
-      await waitForBlocked("role-inclusion-graph");
+      await waitForPostgresLock(harness.sql, "role-inclusion-graph");
     } finally {
       release.resolve();
     }
@@ -940,7 +926,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updateRoleStatus("ROLE", RoleStatus.Pause)
           : second.updateRole("ROLE", { roleName: "New name" });
       try {
-        await waitForBlocked("role");
+        await waitForPostgresLock(harness.sql, "role");
       } finally {
         release.resolve();
         await Promise.allSettled([pending, competing]);
@@ -1030,7 +1016,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updateRoleStatus("ROLE", RoleStatus.Enable)
           : second.updateRole("ROLE", { status: RoleStatus.Enable });
       try {
-        await waitForBlocked("role");
+        await waitForPostgresLock(harness.sql, "role");
         releaseFirst.resolve();
         const firstResult = await firstPending;
         expect(firstResult).toEqual({ changed: true, result: null });
@@ -1174,7 +1160,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
             : secondService.deleteRole(role.roleCode);
         const completed = Promise.allSettled([competing]);
         // The competing command either waits on the Role or settles while the first transaction is open.
-        await Promise.race([waitForBlocked("role"), completed]);
+        await Promise.race([waitForPostgresLock(harness.sql, "role"), completed]);
         release.resolve();
         await firstPending;
         [secondResult] = await completed;
@@ -1482,9 +1468,9 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     await Promise.race([removed.promise, deletePending]);
     const repeatedPending = createCommand().service.deleteAssignment("ROLE", assignment.id);
     try {
-      await waitForBlocked("role_assignment");
+      await waitForPostgresLock(harness.sql, "role_assignment");
       allowCreate.resolve();
-      await waitForBlocked("role_assignment", 2);
+      await waitForPostgresLock(harness.sql, "role_assignment", 2);
     } finally {
       allowDeleteCommit.resolve();
       allowCreate.resolve();

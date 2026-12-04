@@ -49,6 +49,7 @@ import {
 import { BadRequestError } from "@iam/runtime/errors";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
+import { waitForPostgresLock } from "../support/postgres-lock";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
@@ -666,18 +667,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           : second.updateOrganization("ORGANIZATION", { orgName: "Unexpected" }),
       );
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
-              and application_name = current_setting('application_name')
-              and pid <> pg_backend_pid()) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "organization");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -722,20 +712,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           ? second.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause)
           : second.updateOrganization("ORGANIZATION", { orgName: "New name" });
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (
-              select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
-                and application_name = current_setting('application_name')
-                and pid <> pg_backend_pid()
-            ) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "organization");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);

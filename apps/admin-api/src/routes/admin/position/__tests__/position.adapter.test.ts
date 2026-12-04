@@ -111,7 +111,7 @@ describe("admin position adapter", () => {
 
     const restContext = createRestContext(query);
     const handlerContext = restContext as unknown as Parameters<typeof adapter.positionsSearch>[0];
-    await expect(adapter.positionsSearch(handlerContext, async () => {})).resolves.toMatchObject({ code: 200 });
+    expect(await adapter.positionsSearch(handlerContext, async () => {})).toMatchObject({ code: 200 });
     expect(restContext.json).toHaveBeenCalledWith(
       {
         code: 200,
@@ -122,7 +122,7 @@ describe("admin position adapter", () => {
     );
 
     const caller = adapter.positionAdminRouter.createCaller({ hono: createRestContext(query) as Context });
-    await expect(caller.search(query)).resolves.toEqual(expected);
+    expect(await caller.search(query)).toEqual(expected);
     expect(searchPositionsFuzzy).toHaveBeenNthCalledWith(1, query);
     expect(searchPositionsFuzzy).toHaveBeenNthCalledWith(2, query);
   });

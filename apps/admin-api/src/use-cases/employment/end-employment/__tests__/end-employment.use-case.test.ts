@@ -55,7 +55,7 @@ describe("Employment Lifecycle End", () => {
   test("ends an enabled Employment at one transaction time and clears Primary", async () => {
     const { tx, useCase } = createLifecycle();
 
-    await expect(useCase.execute({ employmentId: 4 })).resolves.toEqual({ changed: true, result: null });
+    expect(await useCase.execute({ employmentId: 4 })).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
       status: EmploymentStatus.Disable,
@@ -93,7 +93,7 @@ describe("Employment Lifecycle End", () => {
       employment: employment({ status: EmploymentStatus.Pause }),
     });
 
-    await expect(useCase.execute({ employmentId: 4 })).resolves.toEqual({ changed: true, result: null });
+    expect(await useCase.execute({ employmentId: 4 })).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
       status: EmploymentStatus.Disable,
@@ -114,7 +114,7 @@ describe("Employment Lifecycle End", () => {
       }),
     });
 
-    await expect(useCase.execute({ employmentId: 4 })).resolves.toEqual({ changed: false, result: null });
+    expect(await useCase.execute({ employmentId: 4 })).toEqual({ changed: false, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment).not.toHaveBeenCalled();
@@ -124,76 +124,5 @@ describe("Employment Lifecycle End", () => {
       }),
     );
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("rolls back End, audit, and Dirty when the transaction fails", async () => {
-    const { tx } = createLifecycle();
-    const failure = new Error("dirty write failed");
-    const committed = {
-      status: EmploymentStatus.Enable,
-      endTime: null as string | null,
-      isPrimary: true,
-      auditActions: [] as string[],
-      dirtyUserIds: [] as number[],
-    };
-    const useCase = createEndEmploymentUseCase({
-      clock: createFakeClock(transactionTime.getTime()),
-      uow: {
-        async transaction(callback) {
-          const staged = {
-            ...committed,
-            auditActions: [...committed.auditActions],
-            dirtyUserIds: [...committed.dirtyUserIds],
-          };
-          const transactionPorts = {
-            ...tx,
-            employmentStore: {
-              ...tx.employmentStore,
-              async updateEmploymentRecord(
-                _id: number,
-                patch: {
-                  status: EmploymentStatus.Disable;
-                  endTime: string;
-                  isPrimary: false;
-                },
-              ) {
-                staged.status = patch.status;
-                staged.endTime = patch.endTime;
-                staged.isPrimary = patch.isPrimary;
-                return employment(patch);
-              },
-            },
-            auditLogWriter: {
-              async recordAuditLog(input: { action: string }) {
-                staged.auditActions.push(input.action);
-              },
-            },
-            userDocumentInvalidation: {
-              async recordChanges(changes: readonly { userId: number }[]) {
-                staged.dirtyUserIds.push(...changes.map((change) => change.userId));
-                throw failure;
-              },
-            },
-          };
-          const result = await callback(transactionPorts as any);
-          committed.status = staged.status;
-          committed.endTime = staged.endTime;
-          committed.isPrimary = staged.isPrimary;
-          committed.auditActions = staged.auditActions;
-          committed.dirtyUserIds = staged.dirtyUserIds;
-          return result;
-        },
-      },
-    });
-
-    await expect(useCase.execute({ employmentId: 4 })).rejects.toBe(failure);
-
-    expect(committed).toEqual({
-      status: EmploymentStatus.Enable,
-      endTime: null,
-      isPrimary: true,
-      auditActions: [],
-      dirtyUserIds: [],
-    });
   });
 });

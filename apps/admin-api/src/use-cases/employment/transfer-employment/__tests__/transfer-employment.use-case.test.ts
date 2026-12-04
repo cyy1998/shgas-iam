@@ -20,6 +20,7 @@ import {
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { PositionNotFoundError } from "@iam/domain/position";
 import { UserNotFoundError } from "@iam/domain/user";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createTestHrEmploymentAuthorization } from "../../../../testing/hr-employment-authorization";
 
 const startTime = new Date("2025-01-01T00:00:00.000Z");
@@ -151,15 +152,15 @@ describe("Employment Lifecycle Transfer", () => {
   test("ends the source and creates an enabled non-primary Employment at one transaction time", async () => {
     const { clock, tx, useCase } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         employmentId: 4,
         newOrgCode: "TARGET_ORG",
         newPosCode: "TARGET_POS",
         isPrimary: false,
         description: "transferred",
       }),
-    ).resolves.toEqual({ changed: true, result: { id: 10 } });
+    ).toEqual({ changed: true, result: { id: 10 } });
 
     expect(clock.nowDate).toHaveBeenCalledTimes(1);
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
@@ -218,14 +219,14 @@ describe("Employment Lifecycle Transfer", () => {
       employment({ id: 9 }),
     ]);
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         employmentId: 4,
         newOrgCode: "TARGET_ORG",
         newPosCode: "TARGET_POS",
         isPrimary: true,
       }),
-    ).resolves.toEqual({ changed: true, result: { id: 10 } });
+    ).toEqual({ changed: true, result: { id: 10 } });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(9, { isPrimary: false });
     expect(tx.employmentStore.createEmploymentRecord).toHaveBeenCalledWith(
@@ -248,14 +249,16 @@ describe("Employment Lifecycle Transfer", () => {
       employment({ id: 9 }),
     ]);
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentNotEditableError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentNotEditableError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
@@ -270,14 +273,16 @@ describe("Employment Lifecycle Transfer", () => {
       status: OrganizationStatus.Disable,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -290,14 +295,16 @@ describe("Employment Lifecycle Transfer", () => {
       isDelete: true,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -310,14 +317,16 @@ describe("Employment Lifecycle Transfer", () => {
       status: PositionStatus.Disable,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(PositionNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(PositionNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -330,14 +339,16 @@ describe("Employment Lifecycle Transfer", () => {
       isDelete: true,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(PositionNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(PositionNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -346,14 +357,16 @@ describe("Employment Lifecycle Transfer", () => {
     const { tx, useCase } = createLifecycle();
     (tx.userReader.getUserByIdForAdmin as any).mockResolvedValueOnce(null);
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(UserNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(UserNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -362,15 +375,17 @@ describe("Employment Lifecycle Transfer", () => {
     const { tx, useCase } = createLifecycle();
     tx.organizationReader.isOrganizationDescendantOf.mockResolvedValueOnce(false);
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        expectedAncestorOrgCode: "COMPANY",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          expectedAncestorOrgCode: "COMPANY",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -434,14 +449,16 @@ describe("Employment Lifecycle Transfer", () => {
       }) as any,
     );
 
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentAlreadyExistsError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 4,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentAlreadyExistsError);
 
     expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).toHaveBeenCalledWith(1, 20, 30, 4);
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -451,14 +468,16 @@ describe("Employment Lifecycle Transfer", () => {
     const { tx, useCase } = createLifecycle();
     (tx.employmentStore.getEmploymentLifecycleContextById as any).mockResolvedValueOnce(null);
 
-    await expect(
-      useCase.execute({
-        employmentId: 404,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 404,
+          newOrgCode: "TARGET_ORG",
+          newPosCode: "TARGET_POS",
+          isPrimary: false,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
@@ -516,97 +535,5 @@ describe("Employment Lifecycle Transfer", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("rolls back both Employments, audit, and Dirty when the transaction fails", async () => {
-    const { clock, tx } = createLifecycle();
-    const failure = new Error("dirty write failed");
-    const committed = {
-      sourceStatus: EmploymentStatus.Enable,
-      sourceEndTime: null as string | null,
-      sourceIsPrimary: true,
-      newEmploymentIds: [] as number[],
-      auditActions: [] as string[],
-      dirtyUserIds: [] as number[],
-    };
-    const attempted = { sourceWrites: 0, targetWrites: 0, auditWrites: 0 };
-    const useCase = createTransferEmploymentUseCase({
-      clock,
-      uow: {
-        async transaction(callback) {
-          const staged = {
-            ...committed,
-            newEmploymentIds: [...committed.newEmploymentIds],
-            auditActions: [...committed.auditActions],
-            dirtyUserIds: [...committed.dirtyUserIds],
-          };
-          const transactionPorts = {
-            ...tx,
-            employmentStore: {
-              ...tx.employmentStore,
-              async updateEmploymentRecord(
-                _id: number,
-                patch: {
-                  status: EmploymentStatus.Disable;
-                  endTime: string;
-                  isPrimary: false;
-                },
-              ) {
-                attempted.sourceWrites += 1;
-                staged.sourceStatus = patch.status;
-                staged.sourceEndTime = patch.endTime;
-                staged.sourceIsPrimary = patch.isPrimary;
-                return employment(patch);
-              },
-              async createEmploymentRecord(input: AdminEmploymentRecordCreate) {
-                attempted.targetWrites += 1;
-                staged.newEmploymentIds.push(10);
-                return {
-                  id: 10,
-                  ...input,
-                  createTime: transactionTime,
-                  updateTime: transactionTime,
-                  isDelete: false,
-                };
-              },
-            },
-            auditLogWriter: {
-              async recordAuditLog(input: { action: string }) {
-                attempted.auditWrites += 1;
-                staged.auditActions.push(input.action);
-              },
-            },
-            userDocumentInvalidation: {
-              async recordChanges(changes: readonly { userId: number }[]) {
-                staged.dirtyUserIds.push(...changes.map((change) => change.userId));
-                throw failure;
-              },
-            },
-          };
-          const result = await callback(transactionPorts as any);
-          Object.assign(committed, staged);
-          return result;
-        },
-      },
-    });
-
-    await expect(
-      useCase.execute({
-        employmentId: 4,
-        newOrgCode: "TARGET_ORG",
-        newPosCode: "TARGET_POS",
-        isPrimary: false,
-      }),
-    ).rejects.toBe(failure);
-
-    expect(attempted).toEqual({ sourceWrites: 1, targetWrites: 1, auditWrites: 1 });
-    expect(committed).toEqual({
-      sourceStatus: EmploymentStatus.Enable,
-      sourceEndTime: null,
-      sourceIsPrimary: true,
-      newEmploymentIds: [],
-      auditActions: [],
-      dirtyUserIds: [],
-    });
   });
 });

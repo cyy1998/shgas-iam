@@ -41,7 +41,8 @@ import {
   DocumentFactsCacheRecordSchema,
 } from "@iam/documents/user/subject-facts";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import type { openOwnedRedisClient } from "@iam/test-support/external-test-resources";
+import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -50,7 +51,6 @@ import {
   addTestAdminAuthorizationMiddleware,
   testFullOrganizationResponsibilityAuthorization,
 } from "../../src/testing/admin-authorization";
-import { type AdminApiRedisTestScope, createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
@@ -96,7 +96,7 @@ afterAll(async () => {
 function runtime(
   decorateRole: (tx: AdminRoleTransactionPorts) => AdminRoleTransactionPorts = (tx) => tx,
   options: {
-    factsRedis?: AdminApiRedisTestScope["redis"];
+    factsRedis?: Awaited<ReturnType<typeof openOwnedRedisClient>>;
     pausePosition?: { reached: () => void; released: Promise<void> };
     pauseOrganization?: { reached: () => void; released: Promise<void> };
   } = {},
@@ -577,9 +577,9 @@ test.each([
   { targetType: RoleAssignmentTargetType.Organization, orgCode: "ROOT" },
 ] as const)("Admin publishes and revokes Global Roles through $targetType assignments", async (target) => {
   await runWithOwnedTestResources(async (lifecycle) => {
-    const redis = createAdminApiRedisTestHarness();
+    const redis = createExclusiveRedisTestHarness();
     lifecycle.registerCleanup(() => redis.close());
-    const scope = await redis.createScope();
+    const { clients: scope } = await redis.openScope("admin-api", ["redis", "observer"]);
     const context = runtime(undefined, { factsRedis: scope.redis });
     lifecycle.registerCleanup(() => context.worker.close());
     await context.worker.startConsumers();

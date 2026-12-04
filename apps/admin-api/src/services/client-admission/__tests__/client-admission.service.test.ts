@@ -36,10 +36,24 @@ test("conceals management clients without reading their stored policy", async ()
   expect(get).not.toHaveBeenCalled();
 });
 
-test("rejects an invalid condition before reads or writes and refuses to enable invalid stored data", async () => {
-  const { service, get, save, setEnabled, recordAuditLog, invalidateClient } = fixture({ field: "password" });
-  expect(() => service.save("expense", { ...filter, field: "password" })).toThrow(BadRequestError);
+test.each([
+  { and: [] },
+  { field: "password", op: "eq", value: "synthetic" },
+  { field: "userType", op: "eq", value: 1 },
+  { field: "userType", op: "eq", value: "other" },
+  { field: "userType", op: "containsAny", value: [UserType.Formal] },
+  { and: Array.from({ length: 17 }, () => filter) },
+  Array.from({ length: 9 }).reduce<unknown>((child) => ({ not: child }), filter),
+])("rejects invalid or over-budget conditions before reading or writing (%j)", async (condition) => {
+  const { service, get, recordAuditLog } = fixture();
+  expect(() => service.save("expense", condition)).toThrow(BadRequestError);
+  expect(await captureRejection(service.preview("expense", 1, condition))).toBeInstanceOf(BadRequestError);
   expect(get).not.toHaveBeenCalled();
+  expect(recordAuditLog).not.toHaveBeenCalled();
+});
+
+test("refuses to enable invalid stored data without effects", async () => {
+  const { service, save, setEnabled, recordAuditLog, invalidateClient } = fixture({ field: "password" });
   expect(await captureRejection(service.setEnabled("expense", true))).toBeInstanceOf(BadRequestError);
   expect(save).not.toHaveBeenCalled();
   expect(setEnabled).not.toHaveBeenCalled();

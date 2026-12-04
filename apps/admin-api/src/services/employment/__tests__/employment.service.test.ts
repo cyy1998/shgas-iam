@@ -14,6 +14,7 @@ import {
 } from "@iam/contracts";
 import { EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection, expectRejection } from "@iam/test-support/assertions";
 import { createTestHrEmploymentAuthorization } from "../../../testing/hr-employment-authorization";
 
 const now = new Date("2026-01-01T00:00:00Z");
@@ -233,7 +234,11 @@ describe("createEmploymentService", () => {
     const { service, deps } = createService();
     deps.employmentRepository.getEmploymentByIdForAdmin.mockResolvedValueOnce(null);
 
-    await expect(service.getEmploymentDetailByIdForAdmin(404)).rejects.toThrow();
+    await expectRejection(service.getEmploymentDetailByIdForAdmin(404), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow(),
+    );
 
     expect(deps.roleAssignmentResolver.resolveEffectiveRoles).not.toHaveBeenCalled();
   });
@@ -241,7 +246,7 @@ describe("createEmploymentService", () => {
   test("updates an employment and marks its existing user dirty", async () => {
     const { update, tx } = createService();
 
-    await expect(update.execute({ employmentId: 4, description: "updated" })).resolves.toEqual({
+    expect(await update.execute({ employmentId: 4, description: "updated" })).toEqual({
       changed: true,
       result: null,
     });
@@ -258,7 +263,7 @@ describe("createEmploymentService", () => {
       employment({ status: EmploymentStatus.Disable, endTime: "2026-01-02", isPrimary: false }),
     );
 
-    await expect(update.execute({ employmentId: 4, description: "rewritten" })).rejects.toBeInstanceOf(
+    expect(await captureRejection(update.execute({ employmentId: 4, description: "rewritten" }))).toBeInstanceOf(
       EmploymentNotEditableError,
     );
 

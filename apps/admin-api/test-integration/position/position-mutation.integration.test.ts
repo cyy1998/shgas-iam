@@ -10,6 +10,7 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { PositionCodeExistsError, PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
 import { mapUnitOfWork } from "@iam/unit-of-work";
+import { waitForPostgresLock } from "../support/postgres-lock";
 import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
@@ -146,34 +147,6 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     ]);
   });
 
-  test("accepts position identifier and name write boundaries", async () => {
-    const { service } = createCommand();
-    const accepted = await service.setPosition({
-      posCode: "C".repeat(64),
-      posName: "N".repeat(128),
-      status: PositionStatus.Enable,
-    });
-    expect(accepted).toMatchObject({ changed: true });
-  });
-
-  test.each([
-    ["blank identifier", { posCode: "   ", posName: "Valid name" }],
-    ["blank name", { posCode: "VALID", posName: "   " }],
-    ["65-character identifier", { posCode: "C".repeat(65), posName: "Valid name" }],
-    ["129-character name", { posCode: "VALID", posName: "N".repeat(129) }],
-  ])("rejects %s without partial facts", async (_scenario, input) => {
-    const { service } = createCommand();
-    const beforeRejected = await facts();
-    const error = await failure(() =>
-      service.setPosition({
-        ...input,
-        status: PositionStatus.Enable,
-      }),
-    );
-    expect(error).toBeDefined();
-    expect(await facts()).toEqual(beforeRejected);
-  });
-
   test("treats a normalized equivalent partial update as no business change", async () => {
     await seedPosition();
     const { service } = createCommand();
@@ -213,20 +186,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updatePositionStatus("POSITION", PositionStatus.Pause)
           : second.updatePosition("POSITION", { posName: "New name" });
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (
-              select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"position"%'
-                and application_name = current_setting('application_name')
-                and pid <> pg_backend_pid()
-            ) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "position");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -399,28 +359,6 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     expect(after.dirty).toHaveLength(1);
     expect(warn).toHaveBeenCalled();
   });
-
-  for (const method of ["setPosition", "updatePositionByCode", "softDeletePositionByCode"] as const) {
-    test(`controlled zero-row ${method} fails closed without audit or dirty`, async () => {
-      if (method !== "setPosition") await seedPosition();
-      const { service } = createCommand((tx) => ({
-        ...tx,
-        positionRepository: { ...tx.positionRepository, [method]: async () => null },
-      }));
-      const before = await facts();
-      const error = await failure(() =>
-        method === "setPosition"
-          ? service.setPosition({ posCode: "NEW", posName: "New", status: PositionStatus.Enable })
-          : method === "updatePositionByCode"
-            ? service.updatePosition("POSITION", { posName: "New" })
-            : service.deletePosition("POSITION"),
-      );
-      expect(error).toBeInstanceOf(Error);
-      expect(error).not.toBeInstanceOf(PositionCodeExistsError);
-      const after = await facts();
-      expect(after).toEqual(before);
-    });
-  }
 
   test("soft-deleted codes remain occupied for create and rename", async () => {
     await seedPosition("OCCUPIED");

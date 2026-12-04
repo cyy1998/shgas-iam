@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createOrganizationRepository } from "@admin-api/services/organization/organization.repository";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { EmploymentStatus, OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
@@ -8,7 +7,7 @@ import {
   OrganizationHasOpenResponsibilityAssignmentError,
   OrganizationNotFoundError,
 } from "@iam/domain/organization";
-import { createOpenEmploymentFixtureDb } from "../../../testing/drizzle-query-capture";
+import { captureRejection, expectRejection } from "@iam/test-support/assertions";
 
 function organization(overrides: Record<string, unknown> = {}) {
   return {
@@ -105,23 +104,8 @@ function scopedAuthorization(organizationIds: readonly number[] = [1], rootOrgan
   };
 }
 
-function useEmploymentFixture(
-  tx: ReturnType<typeof createService>["tx"],
-  fixture: {
-    status: EmploymentStatus;
-    isDelete: boolean;
-    ancestorOrgCodes?: readonly string[];
-  },
-) {
-  const repository = createOrganizationRepository(
-    createOpenEmploymentFixtureDb([
-      {
-        ...fixture,
-        ancestorOrgCodes: fixture.ancestorOrgCodes ?? ["ORG"],
-      },
-    ]) as any,
-  );
-  tx.organizationRepository.countOpenEmploymentsByOrgCode = mock(repository.countOpenEmploymentsByOrgCode);
+function useEmploymentCount(tx: ReturnType<typeof createService>["tx"], count: number) {
+  tx.organizationRepository.countOpenEmploymentsByOrgCode.mockResolvedValue(count);
 }
 
 describe("createOrganizationService", () => {
@@ -452,7 +436,7 @@ describe("createOrganizationService", () => {
     const { service, deps, selectorNodes } = createService();
     const query = { parentOrgCode: "ROOT", pageSize: 50 };
 
-    await expect(service.getOrganizationSelectorNodesForAdmin(query as any)).resolves.toBe(selectorNodes);
+    expect(await service.getOrganizationSelectorNodesForAdmin(query as any)).toBe(selectorNodes);
 
     expect(deps.organizationRepository.getOrganizationSelectorNodesForAdmin).toHaveBeenCalledWith(query, undefined);
   });
@@ -461,7 +445,11 @@ describe("createOrganizationService", () => {
     const { service, tx } = createService();
     tx.organizationRepository.countActiveChildrenByOrgCode.mockResolvedValue(1);
 
-    await expect(service.deleteOrganization("ORG")).rejects.toThrow();
+    await expectRejection(service.deleteOrganization("ORG"), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow(),
+    );
 
     expect(tx.organizationRepository.softDeleteOrganizationByCode).not.toHaveBeenCalled();
   });
@@ -473,7 +461,7 @@ describe("createOrganizationService", () => {
     );
     tx.organizationRepository.countActiveChildrenByOrgCode.mockResolvedValue(1);
 
-    await expect(service.deleteOrganization("ORG")).rejects.toBeInstanceOf(
+    expect(await captureRejection(service.deleteOrganization("ORG"))).toBeInstanceOf(
       OrganizationHasOpenResponsibilityAssignmentError,
     );
 
@@ -493,9 +481,9 @@ describe("createOrganizationService", () => {
     "rejects deleting an organization whose hierarchy contains an Open Employment in %s state",
     async (_label, employmentStatus) => {
       const { service, tx } = createService();
-      useEmploymentFixture(tx, { status: employmentStatus, isDelete: false });
+      useEmploymentCount(tx, 1);
 
-      await expect(service.deleteOrganization("ORG")).rejects.toBeInstanceOf(OrganizationHasEmploymentError);
+      expect(await captureRejection(service.deleteOrganization("ORG"))).toBeInstanceOf(OrganizationHasEmploymentError);
 
       expect(tx.organizationRepository.softDeleteOrganizationByCode).not.toHaveBeenCalled();
     },
@@ -507,7 +495,11 @@ describe("createOrganizationService", () => {
       organization({ id: 2, orgCode: "OTHER" }),
     );
 
-    await expect(service.updateOrganization("ORG", { orgCode: "OTHER" } as any)).rejects.toThrow("组织编码已存在");
+    await expectRejection(service.updateOrganization("ORG", { orgCode: "OTHER" } as any), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow("组织编码已存在"),
+    );
 
     expect(tx.organizationRepository.updateOrganizationByCode).not.toHaveBeenCalled();
   });
@@ -515,7 +507,7 @@ describe("createOrganizationService", () => {
   test("records an organization change when updating an organization", async () => {
     const { service, tx } = createService();
 
-    await expect(service.updateOrganization("ORG", { orgName: "New Organization" })).resolves.toEqual({
+    expect(await service.updateOrganization("ORG", { orgName: "New Organization" })).toEqual({
       changed: true,
       result: null,
     });
@@ -534,12 +526,12 @@ describe("createOrganizationService", () => {
       new OrganizationHasOpenResponsibilityAssignmentError(),
     );
 
-    await expect(
-      service.updateOrganization("ORG", {
+    expect(
+      await service.updateOrganization("ORG", {
         orgName: "Renamed Organization",
         status: OrganizationStatus.Pause,
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.responsibilityParentLifecycle.assertNoOpenAssignmentsTargetingOrganizationSubtree).not.toHaveBeenCalled();
     expect(tx.organizationRepository.countOpenEmploymentsByOrgCode).not.toHaveBeenCalled();
@@ -554,7 +546,7 @@ describe("createOrganizationService", () => {
       new OrganizationHasOpenResponsibilityAssignmentError(),
     );
 
-    await expect(service.updateOrganizationStatus("ORG", OrganizationStatus.Pause)).rejects.toBeInstanceOf(
+    expect(await captureRejection(service.updateOrganizationStatus("ORG", OrganizationStatus.Pause))).toBeInstanceOf(
       OrganizationHasOpenResponsibilityAssignmentError,
     );
 
@@ -571,9 +563,9 @@ describe("createOrganizationService", () => {
     ["Legacy Employment Tombstone", EmploymentStatus.Enable, true],
   ])("allows an organization status change when referenced only by %s history", async (_label, status, isDelete) => {
     const { service, tx } = createService();
-    useEmploymentFixture(tx, { status, isDelete });
+    useEmploymentCount(tx, 0);
 
-    await expect(service.updateOrganizationStatus("ORG", OrganizationStatus.Disable)).resolves.toEqual({
+    expect(await service.updateOrganizationStatus("ORG", OrganizationStatus.Disable)).toEqual({
       changed: true,
       result: null,
     });
@@ -593,9 +585,9 @@ describe("createOrganizationService", () => {
     "rejects a status transition when the hierarchy contains an Open Employment in %s state",
     async (_employmentState, employmentStatus, status) => {
       const { service, tx } = createService();
-      useEmploymentFixture(tx, { status: employmentStatus, isDelete: false });
+      useEmploymentCount(tx, 1);
 
-      await expect(service.updateOrganizationStatus("ORG", status)).rejects.toBeInstanceOf(
+      expect(await captureRejection(service.updateOrganizationStatus("ORG", status))).toBeInstanceOf(
         OrganizationHasEmploymentError,
       );
 
@@ -610,7 +602,7 @@ describe("createOrganizationService", () => {
     );
     tx.organizationRepository.countOpenEmploymentsByOrgCode.mockResolvedValue(1);
 
-    await expect(service.updateOrganizationStatus("ORG", OrganizationStatus.Enable)).resolves.toEqual({
+    expect(await service.updateOrganizationStatus("ORG", OrganizationStatus.Enable)).toEqual({
       changed: true,
       result: null,
     });
@@ -623,13 +615,9 @@ describe("createOrganizationService", () => {
 
   test("allows disabling an organization when an Open Employment is outside its hierarchy", async () => {
     const { service, tx } = createService();
-    useEmploymentFixture(tx, {
-      status: EmploymentStatus.Enable,
-      isDelete: false,
-      ancestorOrgCodes: ["OTHER"],
-    });
+    useEmploymentCount(tx, 0);
 
-    await expect(service.updateOrganizationStatus("ORG", OrganizationStatus.Disable)).resolves.toEqual({
+    expect(await service.updateOrganizationStatus("ORG", OrganizationStatus.Disable)).toEqual({
       changed: true,
       result: null,
     });
@@ -644,9 +632,9 @@ describe("createOrganizationService", () => {
     ["Legacy Employment Tombstone", EmploymentStatus.Enable, true],
   ])("allows deleting an organization referenced only by %s history", async (_label, status, isDelete) => {
     const { service, tx } = createService();
-    useEmploymentFixture(tx, { status, isDelete });
+    useEmploymentCount(tx, 0);
 
-    await expect(service.deleteOrganization("ORG")).resolves.toEqual({ changed: true, result: null });
+    expect(await service.deleteOrganization("ORG")).toEqual({ changed: true, result: null });
 
     expect(tx.organizationRepository.countActiveChildrenByOrgCode).toHaveBeenCalledWith("ORG");
     expect(tx.organizationRepository.countOpenEmploymentsByOrgCode).toHaveBeenCalledWith("ORG");

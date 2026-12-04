@@ -3,6 +3,7 @@ import { createRoleService } from "@admin-api/services/role/role.service";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
 import { RoleAssignmentExistsError } from "@iam/domain/role";
+import { captureRejection, expectRejection } from "@iam/test-support/assertions";
 
 const now = new Date("2026-01-01T00:00:00Z");
 
@@ -104,7 +105,7 @@ describe("createRoleService", () => {
     const { service, tx } = createService();
     tx.roleRepository.updateRoleByCode.mockResolvedValueOnce(role({ status: RoleStatus.Disable }));
 
-    await expect(service.updateRoleStatus("portal-admin", RoleStatus.Disable)).resolves.toMatchObject({
+    expect(await service.updateRoleStatus("portal-admin", RoleStatus.Disable)).toMatchObject({
       changed: true,
       result: null,
     });
@@ -115,12 +116,12 @@ describe("createRoleService", () => {
   test("creates an organization assignment and records its current domain target", async () => {
     const { service, tx } = createService();
 
-    await expect(
-      service.createAssignment("portal-admin", {
+    expect(
+      await service.createAssignment("portal-admin", {
         targetType: RoleAssignmentTargetType.Organization,
         orgCode: "ORG",
       }),
-    ).resolves.toMatchObject({
+    ).toMatchObject({
       changed: true,
       result: { targetType: RoleAssignmentTargetType.Organization, includeDescendants: true },
     });
@@ -152,12 +153,14 @@ describe("createRoleService", () => {
     const conflict = new RoleAssignmentExistsError();
     tx.roleRepository.createAssignment.mockRejectedValue(conflict);
 
-    await expect(
-      service.createAssignment("portal-admin", {
-        targetType: RoleAssignmentTargetType.Organization,
-        orgCode: "ORG",
-      }),
-    ).rejects.toBe(conflict);
+    expect(
+      await captureRejection(
+        service.createAssignment("portal-admin", {
+          targetType: RoleAssignmentTargetType.Organization,
+          orgCode: "ORG",
+        }),
+      ),
+    ).toBe(conflict);
 
     expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
@@ -166,13 +169,17 @@ describe("createRoleService", () => {
   test("rejects descendant scope on non-organization assignment", async () => {
     const { service } = createService();
 
-    await expect(
+    await expectRejection(
       service.createAssignment("portal-admin", {
         targetType: RoleAssignmentTargetType.Position,
         posCode: "POS",
         includeDescendants: true,
       }),
-    ).rejects.toThrow("includeDescendants 仅适用于组织分配");
+      (error) =>
+        expect(() => {
+          throw error;
+        }).toThrow("includeDescendants 仅适用于组织分配"),
+    );
   });
 
   test("rejects scope updates on non-organization assignments", async () => {
@@ -192,8 +199,10 @@ describe("createRoleService", () => {
       }),
     );
 
-    await expect(service.updateAssignmentScope("portal-admin", 100, true)).rejects.toThrow(
-      "仅组织角色分配允许修改作用范围",
+    await expectRejection(service.updateAssignmentScope("portal-admin", 100, true), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow("仅组织角色分配允许修改作用范围"),
     );
 
     expect(tx.roleRepository.updateAssignmentScope).not.toHaveBeenCalled();
@@ -202,7 +211,7 @@ describe("createRoleService", () => {
   test("records the original and updated assignment targets when changing scope", async () => {
     const { service, tx } = createService();
 
-    await expect(service.updateAssignmentScope("portal-admin", 100, false)).resolves.toMatchObject({
+    expect(await service.updateAssignmentScope("portal-admin", 100, false)).toMatchObject({
       changed: true,
       result: null,
     });
@@ -233,7 +242,7 @@ describe("createRoleService", () => {
       }),
     );
 
-    await expect(service.deleteAssignment("portal-admin", 100)).resolves.toEqual({ changed: true, result: null });
+    expect(await service.deleteAssignment("portal-admin", 100)).toEqual({ changed: true, result: null });
 
     expect(tx.roleRepository.deleteAssignment).toHaveBeenCalledWith(1, 100);
     expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([
@@ -249,7 +258,11 @@ describe("createRoleService", () => {
     const { service, tx } = createService();
     tx.roleRepository.countAssignmentsByRoleId.mockResolvedValue(1);
 
-    await expect(service.deleteRole("portal-admin")).rejects.toThrow("角色仍存在分配");
+    await expectRejection(service.deleteRole("portal-admin"), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow("角色仍存在分配"),
+    );
 
     expect(tx.roleRepository.softDeleteRoleByCode).not.toHaveBeenCalled();
   });

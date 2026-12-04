@@ -52,6 +52,7 @@ const excludedDirs = new Set([
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
 const bunAsyncAssertionLockedUnitWorkspaces = new Set([
+  "@iam/admin-api",
   "@iam/auth-api",
   "@iam/test-support",
   "@iam/db",

@@ -6,6 +6,7 @@ import { OrganizationStatus, PositionStatus } from "@iam/contracts";
 import { OrganizationHasEmploymentError } from "@iam/domain/organization";
 import { PositionHasEmploymentError } from "@iam/domain/position";
 import { UserHasOpenEmploymentError } from "@iam/domain/user";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { getTestAdminAuthorizationValue } from "../../../testing/admin-authorization";
 
@@ -38,12 +39,14 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
     } as any);
     const caller = adapter.positionAdminRouter.createCaller(createCallerContext());
 
-    await expect(
-      caller.updateStatus({
-        posCode: "DEV",
-        status: PositionStatus.Disable,
-      }),
-    ).rejects.toMatchObject({
+    expect(
+      await captureRejection(
+        caller.updateStatus({
+          posCode: "DEV",
+          status: PositionStatus.Disable,
+        }),
+      ),
+    ).toMatchObject({
       code: "CONFLICT",
       message: "该岗位存在开放任职，无法停用或删除",
     });
@@ -59,12 +62,14 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
     } as any);
     const caller = adapter.organizationAdminRouter.createCaller(createCallerContext());
 
-    await expect(
-      caller.updateStatus({
-        orgCode: "ORG",
-        status: OrganizationStatus.Disable,
-      }),
-    ).rejects.toMatchObject({
+    expect(
+      await captureRejection(
+        caller.updateStatus({
+          orgCode: "ORG",
+          status: OrganizationStatus.Disable,
+        }),
+      ),
+    ).toMatchObject({
       code: "CONFLICT",
       message: "该组织层级内存在开放任职，无法停用或删除",
     });
@@ -81,7 +86,7 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
     } as any);
     const caller = adapter.userAdminRouter.createCaller(createCallerContext());
 
-    await expect(caller.delete({ username: "zhangsan" })).rejects.toMatchObject({
+    expect(await captureRejection(caller.delete({ username: "zhangsan" }))).toMatchObject({
       code: "CONFLICT",
       message: "该用户存在开放任职，无法删除",
     });

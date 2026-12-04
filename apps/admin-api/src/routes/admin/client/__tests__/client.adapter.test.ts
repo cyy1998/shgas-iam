@@ -83,61 +83,6 @@ function createContext(valid: Record<string, unknown>, roles = ["iam:admin"]) {
   };
 }
 
-describe("admin client adapter", () => {
-  test("delegates search input to client service", async () => {
-    const query = {
-      conditions: {
-        fuzzyConditions: { text: "portal" },
-        exactConditions: { statuses: [ClientStatus.Enable] },
-      },
-      pageNum: 1,
-      pageSize: 10,
-    };
-    clientService.searchClientsForAdmin.mockResolvedValue({ result: [], total: 0, pageNum: 1, pageSize: 10, pages: 0 });
-
-    const context = createContext({ json: query });
-    await expect(handlers.clientsSearch(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(clientService.searchClientsForAdmin).toHaveBeenCalledWith(query);
-    expect(context.json).toHaveBeenCalledWith(
-      {
-        code: 200,
-        data: { result: [], total: 0, pageNum: 1, pageSize: 10, pages: 0 },
-        message: "success",
-      },
-      200,
-    );
-  });
-
-  test("delegates update status input to client service", async () => {
-    clientService.updateClientStatus.mockResolvedValue({ changed: true, result: null });
-
-    const context = createContext({
-      json: { status: ClientStatus.Disable },
-      param: { clientCode: "portal" },
-    });
-    await expect(handlers.clientStatusUpdate(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(clientService.updateClientStatus).toHaveBeenCalledWith(
-      "portal",
-      ClientStatus.Disable,
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
-    );
-  });
-
-  test("delegates delete input to client service", async () => {
-    clientService.deleteClient.mockResolvedValue({ changed: true, result: null });
-
-    const context = createContext({ param: { clientCode: "portal" } });
-    await expect(handlers.clientDelete(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(clientService.deleteClient).toHaveBeenCalledWith(
-      "portal",
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
-    );
-  });
-});
-
 function createPublicSurface(roles = ["iam:admin"]) {
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app, roles);

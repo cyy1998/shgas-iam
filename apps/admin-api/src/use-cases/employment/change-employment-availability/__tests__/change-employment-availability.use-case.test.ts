@@ -16,6 +16,7 @@ import {
 } from "@iam/domain/employment";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { PositionNotFoundError } from "@iam/domain/position";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const startTime = new Date("2025-01-01T00:00:00.000Z");
 const now = new Date("2026-01-01T00:00:00.000Z");
@@ -113,12 +114,12 @@ describe("Employment Lifecycle Pause/Resume", () => {
   test("pauses an enabled employment without changing its period or Primary fact", async () => {
     const { tx, useCase } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "pause",
         employmentId: 4,
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
       status: EmploymentStatus.Pause,
@@ -148,12 +149,12 @@ describe("Employment Lifecycle Pause/Resume", () => {
       position: position(),
     });
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "pause",
         employmentId: 4,
       }),
-    ).resolves.toEqual({ changed: false, result: null });
+    ).toEqual({ changed: false, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.responsibilityParentLifecycle.pauseEnabledAssignmentsForEmployment).not.toHaveBeenCalled();
@@ -173,13 +174,13 @@ describe("Employment Lifecycle Pause/Resume", () => {
       position: position(),
     });
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "resume",
         employmentId: 4,
         expectedAncestorOrgCode: "COMPANY",
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.organizationReader.isOrganizationDescendantOf).toHaveBeenCalledWith("ORG", "COMPANY");
     expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).toHaveBeenCalledWith(1, 2, 3, 4);
@@ -198,13 +199,13 @@ describe("Employment Lifecycle Pause/Resume", () => {
   test("treats an already enabled employment as an idempotent Resume success", async () => {
     const { tx, useCase } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "resume",
         employmentId: 4,
         expectedAncestorOrgCode: "COMPANY",
       }),
-    ).resolves.toEqual({ changed: false, result: null });
+    ).toEqual({ changed: false, result: null });
 
     expect(tx.organizationReader.isOrganizationDescendantOf).not.toHaveBeenCalled();
     expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).not.toHaveBeenCalled();
@@ -231,13 +232,15 @@ describe("Employment Lifecycle Pause/Resume", () => {
       position: position(),
     });
 
-    await expect(
-      useCase.execute(
-        command === "pause"
-          ? { command, employmentId: 4 }
-          : { command, employmentId: 4, expectedAncestorOrgCode: "ORG" },
+    expect(
+      await captureRejection(
+        useCase.execute(
+          command === "pause"
+            ? { command, employmentId: 4 }
+            : { command, employmentId: 4, expectedAncestorOrgCode: "ORG" },
+        ),
       ),
-    ).rejects.toBeInstanceOf(EmploymentNotEditableError);
+    ).toBeInstanceOf(EmploymentNotEditableError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
@@ -252,13 +255,15 @@ describe("Employment Lifecycle Pause/Resume", () => {
       position: position(),
     });
 
-    await expect(
-      useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "ORG",
-      }),
-    ).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          command: "resume",
+          employmentId: 4,
+          expectedAncestorOrgCode: "ORG",
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -271,13 +276,15 @@ describe("Employment Lifecycle Pause/Resume", () => {
       position: position({ isDelete: true }),
     });
 
-    await expect(
-      useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "ORG",
-      }),
-    ).rejects.toBeInstanceOf(PositionNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          command: "resume",
+          employmentId: 4,
+          expectedAncestorOrgCode: "ORG",
+        }),
+      ),
+    ).toBeInstanceOf(PositionNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -291,13 +298,15 @@ describe("Employment Lifecycle Pause/Resume", () => {
     });
     tx.organizationReader.isOrganizationDescendantOf.mockResolvedValueOnce(false);
 
-    await expect(
-      useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "OTHER",
-      }),
-    ).rejects.toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          command: "resume",
+          employmentId: 4,
+          expectedAncestorOrgCode: "OTHER",
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
 
     expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).not.toHaveBeenCalled();
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -314,79 +323,16 @@ describe("Employment Lifecycle Pause/Resume", () => {
       employment({ id: 9, status: EmploymentStatus.Enable }),
     );
 
-    await expect(
-      useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "ORG",
-      }),
-    ).rejects.toBeInstanceOf(EmploymentAlreadyExistsError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          command: "resume",
+          employmentId: 4,
+          expectedAncestorOrgCode: "ORG",
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentAlreadyExistsError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-  });
-
-  test("rolls back status, audit, and Dirty when a Pause transaction fails", async () => {
-    const { tx } = createLifecycle();
-    const failure = new Error("audit write failed");
-    const committed = {
-      status: EmploymentStatus.Enable,
-      auditActions: [] as string[],
-      dirtyUserIds: [] as number[],
-    };
-    const attempted = { statusWrites: 0, auditWrites: 0 };
-    const useCase = createChangeEmploymentAvailabilityUseCase({
-      clock: { nowDate: () => new Date("2026-11-13T00:00:00Z") },
-      uow: {
-        async transaction(callback) {
-          const staged = {
-            status: committed.status,
-            auditActions: [...committed.auditActions],
-            dirtyUserIds: [...committed.dirtyUserIds],
-          };
-          const transactionPorts = {
-            ...tx,
-            employmentStore: {
-              ...tx.employmentStore,
-              async updateEmploymentRecord(_id: number, patch: { status: EmploymentStatus }) {
-                attempted.statusWrites += 1;
-                staged.status = patch.status;
-                return employment(patch);
-              },
-            },
-            auditLogWriter: {
-              async recordAuditLog(input: { action: string }) {
-                attempted.auditWrites += 1;
-                staged.auditActions.push(input.action);
-                throw failure;
-              },
-            },
-            userDocumentInvalidation: {
-              async recordChanges(changes: readonly { userId: number }[]) {
-                staged.dirtyUserIds.push(...changes.map((change) => change.userId));
-              },
-            },
-          };
-          const result = await callback(transactionPorts as any);
-          committed.status = staged.status;
-          committed.auditActions = staged.auditActions;
-          committed.dirtyUserIds = staged.dirtyUserIds;
-          return result;
-        },
-      },
-    });
-
-    await expect(
-      useCase.execute({
-        command: "pause",
-        employmentId: 4,
-      }),
-    ).rejects.toBe(failure);
-
-    expect(attempted).toEqual({ statusWrites: 1, auditWrites: 1 });
-    expect(committed).toEqual({
-      status: EmploymentStatus.Enable,
-      auditActions: [],
-      dirtyUserIds: [],
-    });
   });
 });

@@ -597,7 +597,7 @@ describe("defineAdminApiOperation", () => {
     });
     const caller = router({ update: operation.toTRPC() }).createCaller({ hono });
 
-    await expect(caller.update({ id: "u-2" })).resolves.toEqual({
+    expect(await caller.update({ id: "u-2" })).toEqual({
       contextPassed: true,
       id: "u-2",
     });

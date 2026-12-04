@@ -45,12 +45,13 @@ import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
+import { createTestHrScopeResolver, seedHrActor } from "../support/admin-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
 
-function createTestApp(hrOrganizationId?: number) {
+function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const logger = { info() {}, warn() {}, error() {} };
   const uow = createAdminApiUnitOfWork({
@@ -104,19 +105,14 @@ function createTestApp(hrOrganizationId?: number) {
   );
   const app = new Hono();
   app.onError(createErrorHandler(logger));
-  addTestAdminAuthorizationMiddleware(app, hrOrganizationId === undefined ? ["iam:admin"] : ["iam:hr-admin"]);
-  if (hrOrganizationId !== undefined) {
+  addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);
+  if (hrActor !== undefined) {
     app.use(
       "*",
       createAdminAuthorizationContextHandler(
         createAdminAuthorizationPolicy({
           logger,
-          hrAdministrationScopeResolver: {
-            resolveForActor: async () => ({
-              rootOrganizationIds: [hrOrganizationId],
-              organizationIds: [hrOrganizationId],
-            }),
-          },
+          hrAdministrationScopeResolver: createTestHrScopeResolver(getHarness().db),
         }),
       ),
     );
@@ -595,7 +591,7 @@ test("HR keeps ordinary in-scope organization access while Admin reserves attrib
   const {
     data: { id },
   } = z.object({ data: z.object({ id: z.number() }) }).parse(await existing.json());
-  const hr = createTestApp(id);
+  const hr = createTestApp(await seedHrActor(getHarness().db, [id]));
   for (const { entityType, collection, code, nameKey } of entries) {
     const detail = await hr.request(`/admin/${collection}/${code}`);
     expect(detail.status).toBe(200);

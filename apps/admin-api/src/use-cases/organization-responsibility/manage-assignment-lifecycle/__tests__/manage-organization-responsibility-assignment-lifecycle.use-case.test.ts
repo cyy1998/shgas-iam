@@ -16,6 +16,7 @@ import {
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTargetOrganizationUnavailableError,
 } from "@iam/domain/organization-responsibility";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
@@ -163,7 +164,7 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
   test("atomically pauses an enabled Assignment with a minimal direct audit", async () => {
     const { clock, tx, useCase } = createLifecycle();
 
-    await expect(useCase.execute({ id: 31, command: "pause" })).resolves.toEqual({ changed: true, result: null });
+    expect(await useCase.execute({ id: 31, command: "pause" })).toEqual({ changed: true, result: null });
 
     expect(clock.nowDate).not.toHaveBeenCalled();
     expect(tx.assignmentStore.updateLockedAssignmentLifecycle).toHaveBeenCalledWith({
@@ -208,7 +209,7 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
   test("revalidates holder, target, and the excluding Open slot before Resume", async () => {
     const { tx, useCase } = createLifecycle(OrganizationResponsibilityAssignmentStatus.Pause);
 
-    await expect(useCase.execute({ id: 31, command: "resume" })).resolves.toEqual({ changed: true, result: null });
+    expect(await useCase.execute({ id: 31, command: "resume" })).toEqual({ changed: true, result: null });
 
     expect(tx.assignmentStore.findOpenAssignmentForSlot).toHaveBeenCalledWith({
       employmentId: 11,
@@ -228,23 +229,27 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
     const unavailableHolder = createLifecycle(OrganizationResponsibilityAssignmentStatus.Pause);
     if (unavailableHolder.context.employment === null) throw new Error("test fixture requires holder Employment");
     unavailableHolder.context.employment.status = EmploymentStatus.Pause;
-    await expect(
-      unavailableHolder.useCase.execute({
-        id: 31,
-        command: "resume",
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityHolderEmploymentUnavailableError);
+    expect(
+      await captureRejection(
+        unavailableHolder.useCase.execute({
+          id: 31,
+          command: "resume",
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityHolderEmploymentUnavailableError);
 
     const unavailableTarget = createLifecycle(OrganizationResponsibilityAssignmentStatus.Pause);
     if (unavailableTarget.context.targetOrganization === null)
       throw new Error("test fixture requires target Organization");
     unavailableTarget.context.targetOrganization.status = OrganizationStatus.Pause;
-    await expect(
-      unavailableTarget.useCase.execute({
-        id: 31,
-        command: "resume",
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityTargetOrganizationUnavailableError);
+    expect(
+      await captureRejection(
+        unavailableTarget.useCase.execute({
+          id: 31,
+          command: "resume",
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityTargetOrganizationUnavailableError);
 
     const occupiedSlot = createLifecycle(OrganizationResponsibilityAssignmentStatus.Pause);
     occupiedSlot.tx.assignmentStore.findOpenAssignmentForSlot.mockResolvedValueOnce({
@@ -252,12 +257,14 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
       employmentId: 99,
       isManageable: true,
     });
-    await expect(
-      occupiedSlot.useCase.execute({
-        id: 31,
-        command: "resume",
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityAssignmentCardinalityConflictError);
+    expect(
+      await captureRejection(
+        occupiedSlot.useCase.execute({
+          id: 31,
+          command: "resume",
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityAssignmentCardinalityConflictError);
   });
 
   test("hides an unmanageable Resume slot blocker without audit or dirty", async () => {
@@ -278,7 +285,7 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
   test("ends either Open state once with the injected transaction time", async () => {
     const { clock, tx, useCase } = createLifecycle(OrganizationResponsibilityAssignmentStatus.Pause);
 
-    await expect(useCase.execute({ id: 31, command: "end" })).resolves.toEqual({ changed: true, result: null });
+    expect(await useCase.execute({ id: 31, command: "end" })).toEqual({ changed: true, result: null });
 
     expect(clock.nowDate).toHaveBeenCalledTimes(1);
     expect(tx.assignmentStore.updateLockedAssignmentLifecycle).toHaveBeenCalledWith({
@@ -309,7 +316,7 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
 
     for (const [status, command] of cases) {
       const { clock, tx, useCase } = createLifecycle(status);
-      await expect(useCase.execute({ id: 31, command })).resolves.toEqual({ changed: false, result: null });
+      expect(await useCase.execute({ id: 31, command })).toEqual({ changed: false, result: null });
       expect(clock.nowDate).not.toHaveBeenCalled();
       expect(tx.assignmentStore.updateLockedAssignmentLifecycle).not.toHaveBeenCalled();
       expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
@@ -325,7 +332,7 @@ describe("Manage Organization Responsibility Assignment lifecycle", () => {
     const { tx, useCase } = createLifecycle();
     tx.assignmentStore.lockAssignmentLifecycleContextById.mockResolvedValueOnce(null);
 
-    await expect(useCase.execute({ id: 404, command: "pause" })).rejects.toBeInstanceOf(
+    expect(await captureRejection(useCase.execute({ id: 404, command: "pause" }))).toBeInstanceOf(
       OrganizationResponsibilityAssignmentNotFoundError,
     );
     expect(tx.assignmentStore.updateLockedAssignmentLifecycle).not.toHaveBeenCalled();
