@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createSmsTransport, SmsGatewayHttpError } from "../index";
 
 const url = "https://sms.example.test/send";
@@ -6,18 +7,30 @@ const mobile = "13800000000";
 const message = "测试消息";
 const options = { clock: { now: () => 1_700_000_000_987 }, config: { smsUrl: url, signatureKey: "test-key" } };
 
-test("a non-2xx gateway response rejects even when the body reports success", async () => {
-  const sms = createSmsTransport({
-    ...options,
-    fetch: async () => Response.json({ resultCode: "0000" }, { status: 503 }),
+test("a non-2xx gateway response rejects and releases the response body", async () => {
+  const cancel = mock(() => {});
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"resultCode":"0000"}'));
+    },
+    cancel,
   });
+  const sms = createSmsTransport({ ...options, fetch: async () => new Response(body, { status: 503 }) });
 
-  const [result] = await Promise.allSettled([sms.sendMessage(mobile, message)]);
+  const error = await captureRejection(sms.sendMessage(mobile, message));
+  expect(error).toBeInstanceOf(SmsGatewayHttpError);
+  expect(error).toMatchObject({ status: 503 });
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
 
-  expect(result.status).toBe("rejected");
-  if (result.status !== "rejected") throw new Error("Expected a gateway failure");
-  expect(result.reason).toBeInstanceOf(SmsGatewayHttpError);
-  expect(result.reason).toMatchObject({ status: 503 });
+test("does not send a request whose signal is already aborted", async () => {
+  const aborted = new Error("Cancelled");
+  const fetch = mock(async () => new Response());
+  const sms = createSmsTransport({ ...options, fetch });
+
+  const error = await captureRejection(sms.sendMessage(mobile, message, AbortSignal.abort(aborted)));
+  expect(error).toBe(aborted);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("posts the established signed gateway request and returns the successful response", async () => {
@@ -54,8 +67,8 @@ test("propagates a network failure without retrying a send with an unknown outco
     },
   });
 
-  const [result] = await Promise.allSettled([sms.sendMessage(mobile, message)]);
+  const error = await captureRejection(sms.sendMessage(mobile, message));
 
-  expect(result).toEqual({ status: "rejected", reason: unreachable });
+  expect(error).toBe(unreachable);
   expect(sends).toBe(1);
 });

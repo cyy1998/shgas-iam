@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 test.each([
   ["development", "auto", "pretty"],
   ["development", "json", "json"],
+  ["production", "auto", "json"],
 ])("createLogger uses %s/%s to write %s logs to stdout", async (nodeEnv, logFormat, expectedFormat) => {
   const child = Bun.spawn(
     [

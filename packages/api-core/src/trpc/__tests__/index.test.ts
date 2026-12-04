@@ -1,13 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ApiErrorCode } from "@iam/contracts";
 import { BAD_REQUEST, NOT_FOUND } from "@iam/contracts/http";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
 import { TRPCError } from "@trpc/server";
-import { getApiRuntimeErrorFormatterData, mapCustomErrorToTRPCError } from "..";
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import { Hono } from "hono";
+import { z } from "zod";
+import {
+  createTRPCContext,
+  getApiRuntimeErrorFormatterData,
+  mapCustomErrorToTRPCError,
+  publicProcedure,
+  router,
+} from "..";
 
 class DomainLikeBusinessError extends Error {
-  public code = ApiErrorCode.OrganizationNotFound;
-  public httpStatus = NOT_FOUND;
+  readonly code = ApiErrorCode.OrganizationNotFound;
+  readonly httpStatus = NOT_FOUND;
 
   constructor() {
     super("组织不存在");
@@ -15,78 +24,83 @@ class DomainLikeBusinessError extends Error {
   }
 }
 
-describe("mapCustomErrorToTRPCError", () => {
-  test("maps transport status from CustomError.httpStatus and preserves business code on cause", () => {
-    const err = new CustomError("组织不存在", {
-      code: ApiErrorCode.OrganizationNotFound,
-      httpStatus: NOT_FOUND,
-    });
+test.each([
+  {
+    error: new CustomError("组织不存在", { code: ApiErrorCode.OrganizationNotFound, httpStatus: NOT_FOUND }),
+    code: "NOT_FOUND",
+  },
+  { error: new DomainLikeBusinessError(), code: "NOT_FOUND" },
+  { error: new CustomError("bad input", { httpStatus: BAD_REQUEST }), code: "BAD_REQUEST" },
+  { error: new BadRequestError("非法请求"), code: "BAD_REQUEST" },
+])("maps $error.name to $code and preserves the original cause", ({ error, code }) => {
+  try {
+    mapCustomErrorToTRPCError(error);
+  } catch (caught) {
+    expect(caught).toBeInstanceOf(TRPCError);
+    expect(caught).toMatchObject({ code, cause: error });
+    return;
+  }
+  throw new Error("Expected tRPC mapping to throw");
+});
 
-    try {
-      mapCustomErrorToTRPCError(err);
-      throw new Error("expected TRPCError");
-    } catch (error) {
-      expect(error).toBeInstanceOf(TRPCError);
-      expect((error as TRPCError).code).toBe("NOT_FOUND");
-      expect((error as TRPCError).cause).toBe(err);
-    }
-  });
+test("leaves an unknown error untouched", () => {
+  const error = new Error("boom");
+  expect(() => mapCustomErrorToTRPCError(error)).toThrow(error);
+  expect(getApiRuntimeErrorFormatterData(error)).toBeNull();
+});
 
-  test("maps domain business error shape and preserves formatter fields", () => {
-    const err = new DomainLikeBusinessError();
-
-    try {
-      mapCustomErrorToTRPCError(err);
-      throw new Error("expected TRPCError");
-    } catch (error) {
-      expect(error).toBeInstanceOf(TRPCError);
-      expect((error as TRPCError).code).toBe("NOT_FOUND");
-      expect((error as TRPCError).cause).toBe(err);
-    }
-
-    expect(getApiRuntimeErrorFormatterData(err)).toEqual({
-      serviceCode: ApiErrorCode.OrganizationNotFound,
-      serviceMessage: "组织不存在",
-      httpStatus: NOT_FOUND,
-    });
-  });
-
-  test("maps bad requests to BAD_REQUEST", () => {
-    const err = new CustomError("bad input", { httpStatus: BAD_REQUEST });
-
-    try {
-      mapCustomErrorToTRPCError(err);
-      throw new Error("expected TRPCError");
-    } catch (error) {
-      expect(error).toBeInstanceOf(TRPCError);
-      expect((error as TRPCError).code).toBe("BAD_REQUEST");
-      expect((error as TRPCError).cause).toBe(err);
-    }
-  });
-
-  test("maps BadRequestError to BAD_REQUEST and formatter service fields", () => {
-    const err = new BadRequestError("非法请求");
-
-    try {
-      mapCustomErrorToTRPCError(err);
-      throw new Error("expected TRPCError");
-    } catch (error) {
-      expect(error).toBeInstanceOf(TRPCError);
-      expect((error as TRPCError).code).toBe("BAD_REQUEST");
-      expect((error as TRPCError).cause).toBe(err);
-    }
-
-    expect(getApiRuntimeErrorFormatterData(err)).toEqual({
-      serviceCode: ApiErrorCode.BadRequest,
-      serviceMessage: "非法请求",
-      httpStatus: BAD_REQUEST,
-    });
-  });
-
-  test("leaves unknown errors untouched and out of formatter data", () => {
-    const err = new Error("boom");
-
-    expect(() => mapCustomErrorToTRPCError(err)).toThrow(err);
-    expect(getApiRuntimeErrorFormatterData(err)).toBeNull();
+const secret = "private-diagnostic";
+const app = new Hono<{ Variables: { requestId: string } }>();
+const procedures = router({
+  unexpected: publicProcedure.query(() => {
+    throw new Error(secret);
+  }),
+  internal: publicProcedure.query(() =>
+    mapCustomErrorToTRPCError(new CustomError(secret, { httpStatus: 500, code: ApiErrorCode.InternalError })),
+  ),
+  invalid: publicProcedure.input(z.object({ value: z.number() })).query(({ input }) => input),
+  missing: publicProcedure.query(() => mapCustomErrorToTRPCError(new DomainLikeBusinessError())),
+  badRequest: publicProcedure.query(() => mapCustomErrorToTRPCError(new BadRequestError("非法请求"))),
+});
+app.get("/trpc/*", (c) => {
+  c.set("requestId", "req-trpc");
+  return fetchRequestHandler({
+    endpoint: "/trpc",
+    req: c.req.raw,
+    router: procedures,
+    createContext: () => createTRPCContext({ honoCtx: c }),
   });
 });
+
+test.each([
+  { procedure: "unexpected", status: 500, serviceCode: ApiErrorCode.InternalError },
+  { procedure: "internal", status: 500, serviceCode: ApiErrorCode.InternalError },
+  { procedure: "invalid", status: 400, serviceCode: ApiErrorCode.ValidationFailed },
+])(
+  "formats $procedure without leaking diagnostics and includes the request ID",
+  async ({ procedure, status, serviceCode }) => {
+    const response = await app.request(
+      `/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify({ value: secret }))}`,
+    );
+    const body = await response.text();
+    expect(response.status).toBe(status);
+    expect(body).not.toContain(secret);
+    const { error } = JSON.parse(body);
+    expect({ error }).toMatchObject({ error: { data: { serviceCode, httpStatus: status, requestId: "req-trpc" } } });
+    expect(error.data).not.toHaveProperty("stack");
+  },
+);
+
+test.each([
+  { procedure: "missing", status: 404, serviceCode: ApiErrorCode.OrganizationNotFound, serviceMessage: "组织不存在" },
+  { procedure: "badRequest", status: 400, serviceCode: ApiErrorCode.BadRequest, serviceMessage: "非法请求" },
+])(
+  "delivers the business code and message for $procedure",
+  async ({ procedure, status, serviceCode, serviceMessage }) => {
+    const response = await app.request(`/trpc/${procedure}`);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({
+      error: { data: { serviceCode, serviceMessage, httpStatus: status } },
+    });
+  },
+);

@@ -129,3 +129,16 @@ test("preserves the source cookie when its Client or purpose does not match", as
   expect(response.status).toBe(401);
   expect(response.headers.getSetCookie()).toEqual([]);
 });
+
+test.each([undefined, "a".repeat(65)])(
+  "rejects a missing or malformed Client header (%s) before authenticating",
+  async (client) => {
+    const headers = new Headers({ Authorization: "raw header token" });
+    if (client !== undefined) headers.set("Client", client);
+
+    const response = await fixture().request("/", { headers });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
+    expect(response.headers.getSetCookie()).toEqual([]);
+  },
+);
