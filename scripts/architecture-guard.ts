@@ -177,6 +177,8 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   checkBunAsyncAssertions(repoRoot, workspaces, report);
   checkE2ESourceUnitTests(repoRoot, report);
   checkAdminAntdMocks(repoRoot, report);
+  checkAdminApiNoTrpcWrappers(repoRoot, report);
+  checkIntegrationCoreTableSeeder(repoRoot, report);
   for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
     try {
       validateIntegrationManifest(workspace);
@@ -385,6 +387,80 @@ function checkAdminAntdMocks(repoRoot: string, report: Report) {
             file,
             lineOf(sourceFile, node),
             'Admin tests must use real Ant Design components instead of vi.mock("antd").',
+          );
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+}
+
+function checkAdminApiNoTrpcWrappers(repoRoot: string, report: Report) {
+  for (const file of globSync("apps/admin-api/src/routes/admin/**/*.trpc.ts", {
+    cwd: repoRoot,
+    exclude: ["**/node_modules", "**/dist"],
+  })) {
+    report(
+      "admin-api-no-trpc-wrapper",
+      file,
+      1,
+      "Admin API tRPC routers mount directly from *.adapter.ts; do not add pass-through *.trpc.ts wrappers.",
+    );
+  }
+}
+
+const seededCoreTables = new Set(["users", "organizations", "positions", "employments", "roles", "clients"]);
+const rejectionWrappers = new Set(["captureRejection", "expectRejection"]);
+
+function isInsideRejectionWrapper(node: ts.Node) {
+  let current = node.parent;
+  while (current) {
+    if (
+      ts.isCallExpression(current) &&
+      ts.isIdentifier(current.expression) &&
+      rejectionWrappers.has(current.expression.text)
+    ) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
+  const files = globSync(
+    [
+      "apps/admin-api/test-integration/**/*.integration.test.ts",
+      "apps/integration-api/test-integration/**/*.integration.test.ts",
+    ],
+    { cwd: repoRoot, exclude: ["**/node_modules", "**/dist"] },
+  );
+  for (const file of files) {
+    const sourceFile = ts.createSourceFile(
+      file,
+      readFileSync(join(repoRoot, file), "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "insert"
+      ) {
+        const [tableArg] = node.arguments;
+        if (
+          tableArg &&
+          ts.isIdentifier(tableArg) &&
+          seededCoreTables.has(tableArg.text) &&
+          !isInsideRejectionWrapper(node)
+        ) {
+          report(
+            "integration-core-table-seeder",
+            file,
+            lineOf(sourceFile, node),
+            `Use @iam/db/testing/seed helpers instead of raw .insert(${tableArg.text}) outside captureRejection/expectRejection constraint checks.`,
           );
         }
       }
