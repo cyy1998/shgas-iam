@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -14,15 +14,11 @@ import {
   users,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { type DrizzlePostgresTestHarness, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSessionKernel } from "@iam/session-kernel";
 import { encodeSubjectAccessContext } from "@iam/subject-access";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
-import {
-  requireDedicatedRedisTestUrl,
-  resetRedisTestDatabase,
-  runWithOwnedTestResources,
-} from "@iam/test-support/external-test-resources";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import {
   allocateLoopbackPort,
   createProcessSmokeEnvironment,
@@ -67,102 +63,111 @@ const cases = [
   },
 ] as const;
 
-const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
+let pg: DrizzlePostgresTestHarness;
+let redis: WorkerRedisTestHarness;
+let admin: Awaited<ReturnType<typeof startAdmin>>;
+const stopExecutors: Array<() => Promise<void> | void> = [];
+
+beforeAll(async () => {
+  pg = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
+  redis = await createWorkerRedisTestHarness();
+  stopExecutors.push(redis.close);
+  const auth = await seedAdmin(pg, redis);
+  admin = await startAdmin(pg, stopExecutors, auth);
+});
+
+afterAll(async () => {
+  try {
+    if (stopExecutors.length > 0) await resetRedisTestDatabase(stopExecutors);
+  } finally {
+    await pg?.close();
+  }
+});
 
 for (const scenario of cases) {
   test(scenario.name, async () => {
-    await runWithOwnedTestResources(async ({ registerCleanup }) => {
-      const stopExecutors: Array<() => Promise<void> | void> = [];
-      registerCleanup(async () => {
-        if (stopExecutors.length > 0) await resetRedisTestDatabase(stopExecutors);
-      });
-      const redis = await createWorkerRedisTestHarness();
-      stopExecutors.push(redis.close);
-      const pg = getPostgres();
-      const auth = await seedAdmin(pg, redis);
-      const admin = await startAdmin(pg, stopExecutors, auth);
+    const creation = await admin.request("/admin/employments/", {
+      method: "POST",
+      body: JSON.stringify({
+        username: `employee-${scenario.command}`,
+        orgCode: "RACE",
+        posCode: "RACE",
+        startTime: scenario.startTime,
+        endTime: scenario.endTime,
+        isPrimary: true,
+      }),
+    });
+    const {
+      data: {
+        changed,
+        result: { id },
+      },
+    } = z
+      .object({
+        data: z.object({ changed: z.boolean(), result: z.object({ id: z.number() }) }),
+      })
+      .parse(creation);
+    expect(changed).toBe(true);
+    const path = `/admin/employments/${id}`;
+    const initial = await admin.request(path);
+    expect(initial).toMatchObject({
+      data: {
+        status: scenario.startTime === null ? EmploymentStatus.Enable : EmploymentStatus.Pending,
+        startTime: scenario.startTime,
+        endTime: scenario.endTime,
+      },
+    });
 
-      const creation = await admin.request("/admin/employments/", {
-        method: "POST",
-        body: JSON.stringify({
-          username: "employee",
-          orgCode: "RACE",
-          posCode: "RACE",
-          startTime: scenario.startTime,
-          endTime: scenario.endTime,
-          isPrimary: true,
-        }),
-      });
-      const {
-        data: {
-          changed,
-          result: { id },
-        },
-      } = z
-        .object({
-          data: z.object({ changed: z.boolean(), result: z.object({ id: z.number() }) }),
-        })
-        .parse(creation);
-      expect(changed).toBe(true);
-      const path = `/admin/employments/${id}`;
-      const initial = await admin.request(path);
-      expect(initial).toMatchObject({
-        data: {
-          status: scenario.startTime === null ? EmploymentStatus.Enable : EmploymentStatus.Pending,
-          startTime: scenario.startTime,
-          endTime: scenario.endTime,
-        },
-      });
+    let mutation: ReturnType<typeof admin.request> | undefined;
+    let worker: Awaited<ReturnType<typeof startEmploymentWorker>> | undefined;
+    try {
+      await pg.sql.begin(async (held) => {
+        const [blocker] = await held<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        if (!blocker) throw new Error("Expected a PostgreSQL connection holding the fixture lock");
+        await held`SELECT id FROM employment WHERE id = ${id} FOR UPDATE`;
+        mutation =
+          scenario.command === "update"
+            ? admin.request(path, { method: "PUT", body: JSON.stringify({ startTime: null, endTime: extendedEnd }) })
+            : admin.request(`${path}/${scenario.command}`, { method: "POST" });
+        void mutation.catch(() => {});
 
-      let mutation: ReturnType<typeof admin.request> | undefined;
-      try {
-        const worker = await pg.sql.begin(async (held) => {
-          const [blocker] = await held<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-          if (!blocker) throw new Error("Expected a PostgreSQL connection holding the fixture lock");
-          await held`SELECT id FROM employment WHERE id = ${id} FOR UPDATE`;
-          mutation =
-            scenario.command === "update"
-              ? admin.request(path, { method: "PUT", body: JSON.stringify({ startTime: null, endTime: extendedEnd }) })
-              : admin.request(`${path}/${scenario.command}`, { method: "POST" });
-          void mutation.catch(() => {});
-
-          const adminPid = await Promise.race([
-            mutation.then(() => {
-              throw new Error("Admin mutation finished before acquiring the locked Employment");
-            }),
-            waitFor("Admin waiting on the fixture Employment lock", async () => {
-              const [waiting] = await pg.sql<{ pid: number }[]>`
+        const adminPid = await Promise.race([
+          mutation.then(() => {
+            throw new Error("Admin mutation finished before acquiring the locked Employment");
+          }),
+          waitFor("Admin waiting on the fixture Employment lock", async () => {
+            const [waiting] = await pg.sql<{ pid: number }[]>`
               SELECT pid FROM pg_stat_activity
               WHERE ${blocker.pid} = ANY(pg_blocking_pids(pid))`;
-              return waiting?.pid;
-            }),
-          ]);
-          const worker = await startEmploymentWorker({ pg, redis, stopExecutors, initialTime: workerTime });
-          // The Worker selected the old state and queued behind the already waiting Admin write.
-          await waitForEmploymentWorkerLock(pg, adminPid);
-          return worker;
-        });
-        if (!mutation) throw new Error("Expected an in-flight Admin mutation");
-        const outcome = await mutation;
-        expect(outcome).toMatchObject({ data: { changed: true, result: null } });
-        await worker.waitForEvent("employment.lifecycle.completed");
-
-        const current = await admin.request(path);
-        expect(current).toMatchObject({ data: scenario.expected });
-        const events = await pg.db
-          .select({ action: auditLogs.action, actorType: auditLogs.actorType })
-          .from(auditLogs)
-          .where(and(eq(auditLogs.targetType, "employment"), eq(auditLogs.targetId, id)))
-          .orderBy(auditLogs.id);
-        expect(events).toEqual([
-          { action: "admin.employment.create", actorType: "admin" },
-          { action: `admin.employment.${scenario.command}`, actorType: "admin" },
+            return waiting?.pid;
+          }),
         ]);
-      } finally {
-        // The locking transaction has exited before the pending HTTP operation is drained.
-        await mutation?.catch(() => {});
-      }
-    });
+        worker = await startEmploymentWorker({ pg, redis, stopExecutors, initialTime: workerTime });
+        // The Worker selected the old state and queued behind the already waiting Admin write.
+        await waitForEmploymentWorkerLock(pg, adminPid);
+      });
+      if (!mutation) throw new Error("Expected an in-flight Admin mutation");
+      const outcome = await mutation;
+      expect(outcome).toMatchObject({ data: { changed: true, result: null } });
+      if (!worker) throw new Error("Expected Worker to observe the locked Employment");
+      await worker.waitForEvent("employment.lifecycle.completed");
+
+      const current = await admin.request(path);
+      expect(current).toMatchObject({ data: scenario.expected });
+      const events = await pg.db
+        .select({ action: auditLogs.action, actorType: auditLogs.actorType })
+        .from(auditLogs)
+        .where(and(eq(auditLogs.targetType, "employment"), eq(auditLogs.targetId, id)))
+        .orderBy(auditLogs.id);
+      expect(events).toEqual([
+        { action: "admin.employment.create", actorType: "admin" },
+        { action: `admin.employment.${scenario.command}`, actorType: "admin" },
+      ]);
+    } finally {
+      // The locking transaction has exited before the pending HTTP operation is drained.
+      await mutation?.catch(() => {});
+      await worker?.stop();
+    }
   }, 45_000);
 }
 
@@ -176,7 +181,9 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
       subjectIdentifier,
     })
     .returning({ id: users.id });
-  await pg.db.insert(users).values({ username: "employee", name: "Race Employee" });
+  await pg.db
+    .insert(users)
+    .values(cases.map(({ command }) => ({ username: `employee-${command}`, name: "Race Employee" })));
   const [organization] = await pg.db
     .insert(organizations)
     .values({

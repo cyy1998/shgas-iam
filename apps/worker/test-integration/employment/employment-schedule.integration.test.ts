@@ -29,7 +29,7 @@ import { asc, eq } from "drizzle-orm";
 import { startEmploymentWorker, waitFor, waitForEmploymentWorkerLock } from "../support/employment-worker";
 import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 
-const beforeMidnight = "2026-11-30T15:59:58.000Z";
+const beforeMidnight = "2026-11-30T15:59:59.850Z";
 const midnight = "2026-11-30T16:00:00.000Z";
 const status = EmploymentStatus;
 const assignmentStatus = OrganizationResponsibilityAssignmentStatus;
@@ -259,22 +259,29 @@ test("Worker rechecks a concurrent pause after selecting an Employment for autom
   });
 }, 45_000);
 
-test("an audit write failure rolls back the scheduled transition and startup recovers it once", async () => {
+test("one audit write failure rolls back only its Employment and startup recovers it once", async () => {
   await withFixture(async (fixture) => {
     const due = await fixture.seedEmployment({ status: status.Enable, endTime: "2026-11-30", isPrimary: true });
     await fixture.seedAssignment(due.id, assignmentStatus.Enable);
-    await fixture.pg
-      .sql`ALTER TABLE audit_log ADD CONSTRAINT test_reject_employment_end CHECK (action <> 'worker.employment.end')`;
+    const healthy = await fixture.seedEmployment({ status: status.Enable, endTime: "2026-11-30" });
+    await fixture.pg.sql.unsafe(
+      `ALTER TABLE audit_log ADD CONSTRAINT test_reject_employment_end CHECK (action <> 'worker.employment.end' OR target_id <> ${due.id})`,
+    );
     const worker = await fixture.startWorker(daytime);
     await worker.waitForEvent("employment.lifecycle.failed");
+    expect(worker.output()).toContain('"event":"employment.lifecycle.transition_failed"');
+    await fixture.waitForPublication(healthy, 0, worker.output);
     const rows = await fixture.employmentStates();
     const [assignment] = await fixture.pg.db.select().from(organizationResponsibilityAssignments);
     const audit = await fixture.audit();
     const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
-    expect(rows).toEqual([[due.id, status.Enable, null, "2026-11-30", true]]);
+    expect(rows).toEqual([
+      [due.id, status.Enable, null, "2026-11-30", true],
+      [healthy.id, status.Disable, null, "2026-11-30", false],
+    ]);
     expect(assignment).toMatchObject({ status: assignmentStatus.Enable, endTime: null });
-    expect(audit).toEqual([]);
-    expect(outbox).toEqual([]);
+    expect(audit.map(({ action, targetId }) => [action, targetId])).toEqual([["worker.employment.end", healthy.id]]);
+    expect(outbox).toHaveLength(1);
     await worker.stop();
     await fixture.pg.sql`ALTER TABLE audit_log DROP CONSTRAINT test_reject_employment_end`;
     const recovery = await fixture.startWorker("2026-12-02T08:00:00.000Z");
@@ -282,8 +289,12 @@ test("an audit write failure rolls back the scheduled transition and startup rec
     await fixture.waitForPublication(due, 0);
     const recovered = await fixture.employmentStates();
     const recoveredAudit = await fixture.audit();
-    expect(recovered).toEqual([[due.id, status.Disable, null, "2026-12-02", false]]);
+    expect(recovered).toEqual([
+      [due.id, status.Disable, null, "2026-12-02", false],
+      [healthy.id, status.Disable, null, "2026-11-30", false],
+    ]);
     expect(recoveredAudit.map(({ action }) => action)).toEqual([
+      "worker.employment.end",
       "admin.organization_responsibility_assignment.end",
       "worker.employment.end",
     ]);
