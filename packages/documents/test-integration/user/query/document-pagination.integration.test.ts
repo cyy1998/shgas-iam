@@ -11,6 +11,7 @@ import {
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "../../../src/user/index";
 import { createUserDocumentRowRepository } from "../../../src/user/publication/user-document-row.repository";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness, type PostgresTestHarness } from "../support/postgres-test-harness";
 
 let harness: PostgresTestHarness;
@@ -18,7 +19,7 @@ beforeAll(async () => {
   harness = await createPostgresTestHarness();
 });
 beforeEach(async () => {
-  await harness.reset();
+  await resetUserDocuments(harness);
 });
 afterAll(async () => {
   await harness?.close();

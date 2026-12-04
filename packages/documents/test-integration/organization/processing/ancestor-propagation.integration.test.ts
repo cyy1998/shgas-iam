@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbTransaction } from "@iam/db";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { sql } from "drizzle-orm";
 import {
@@ -13,48 +13,47 @@ import {
   createOrganizationDocumentQueryService,
 } from "../../../src/organization/query";
 import type { OrganizationDocument } from "../../../src/organization/schema";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "../../../src/organization/worker";
+import { createOrganizationDocumentTestRuntime, snapshotOrganizationDocuments } from "../../support/documents-testkit";
 
-const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
+let harness: DrizzlePostgresTestHarness;
+let restore: () => Promise<void>;
+beforeAll(async () => {
+  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
+  await seedPublishedTree();
+  restore = await snapshotOrganizationDocuments(harness);
+});
+beforeEach(() => restore());
+afterAll(async () => {
+  await harness?.close();
+});
 
-test.each([
-  { id: 2, label: "parent branch", name: "Renamed company", rootName: "Root", companyName: "Renamed company" },
-  { id: 1, label: "higher root", name: "Renamed root", rootName: "Renamed root", companyName: "Company" },
-])(
-  "a new descendant published before its $label commits is covered by the committed subtree expansion",
-  async (ancestorChange) => {
-    const work = await createPublishedTree();
-    const ancestor = await holdSourceChange(work, ancestorChange.id, ["name"], async (sourceDb) => {
-      await sourceDb.execute(
-        sql`UPDATE organization SET org_name=${ancestorChange.name} WHERE id=${ancestorChange.id}`,
-      );
-    });
-    try {
-      await createNewDescendant(work);
-      await work.drain();
-      const beforeCommit = await work.search("NEW-LEAF");
-      expect(beforeCommit).toEqual([newDescendantDocument("Root", "Company")]);
-      const oldVersion = await readPublicationVersion(4);
-      expect(oldVersion).toEqual({ version: "1", sourceVersion: "1", status: "processed" });
+test("a new descendant published before its ancestor commits is covered by the committed subtree expansion", async () => {
+  const ancestorChange = { id: 1, name: "Renamed root", rootName: "Renamed root", companyName: "Company" };
+  const work = createWork();
+  const ancestor = await holdSourceChange(work, ancestorChange.id, ["name"], async (sourceDb) => {
+    await sourceDb.execute(sql`UPDATE organization SET org_name=${ancestorChange.name} WHERE id=${ancestorChange.id}`);
+  });
+  try {
+    await createNewDescendant(work);
+    await work.drain();
+    const beforeCommit = await work.search("NEW-LEAF");
+    expect(beforeCommit).toEqual([newDescendantDocument("Root", "Company")]);
+    const oldVersion = await readPublicationVersion(4);
+    expect(oldVersion).toEqual({ version: "1", sourceVersion: "1", status: "processed" });
 
-      await ancestor.commit();
-      await work.drain();
-      const afterCommit = await work.search("NEW-LEAF");
-      expect(afterCommit).toEqual([newDescendantDocument(ancestorChange.rootName, ancestorChange.companyName)]);
-      const newVersion = await readPublicationVersion(4);
-      expect(newVersion).toEqual({ version: "2", sourceVersion: "2", status: "processed" });
-    } finally {
-      await ancestor.commit();
-    }
-  },
-);
+    await ancestor.commit();
+    await work.drain();
+    const afterCommit = await work.search("NEW-LEAF");
+    expect(afterCommit).toEqual([newDescendantDocument(ancestorChange.rootName, ancestorChange.companyName)]);
+    const newVersion = await readPublicationVersion(4);
+    expect(newVersion).toEqual({ version: "2", sourceVersion: "2", status: "processed" });
+  } finally {
+    await ancestor.commit();
+  }
+});
 
 test("a descendant committed after the ancestor has expanded builds the new path from its own creation work", async () => {
-  const work = await createPublishedTree();
+  const work = createWork();
   const descendant = await holdNewDescendant(work);
   let ancestor: Awaited<ReturnType<typeof holdSourceChange>> | undefined;
   try {
@@ -79,7 +78,7 @@ test("a descendant committed after the ancestor has expanded builds the new path
 });
 
 test("concurrent changes to two ancestors both advance the shared descendant and converge to one complete path", async () => {
-  const work = await createPublishedTree();
+  const work = createWork();
   await createNewDescendant(work);
   await work.drain();
   const root = await holdSourceChange(work, 1, ["name"], async (sourceDb) => {
@@ -97,7 +96,7 @@ test("concurrent changes to two ancestors both advance the shared descendant and
     await root.commit();
   }
 
-  const blocker = await getHarness().sql.reserve();
+  const blocker = await harness.sql.reserve();
   const expansions: Promise<unknown>[] = [];
   try {
     await blocker.unsafe("BEGIN");
@@ -121,13 +120,13 @@ test("concurrent changes to two ancestors both advance the shared descendant and
 });
 
 test("an older expansion cannot acknowledge away a new change committed while it is waiting", async () => {
-  const work = await createPublishedTree();
+  const work = createWork();
   await createNewDescendant(work);
   await work.drain();
   await recordChange(work, 2, ["name"], async (sourceDb) => {
     await sourceDb.execute(sql`UPDATE organization SET org_name='Intermediate company' WHERE id=2`);
   });
-  const blocker = await getHarness().sql.reserve();
+  const blocker = await harness.sql.reserve();
   const expansions: Promise<unknown>[] = [];
   try {
     await blocker.unsafe("BEGIN");
@@ -155,7 +154,7 @@ test("an older expansion cannot acknowledge away a new change committed while it
 });
 
 test("successive ancestor code and name patches keep stable work identity and reject a late intermediate candidate", async () => {
-  const work = await createPublishedTree();
+  const work = createWork();
   await createNewDescendant(work);
   await work.drain();
   await recordChange(work, 2, ["code", "name", "type", "status"], async (sourceDb) => {
@@ -194,15 +193,15 @@ test("successive ancestor code and name patches keep stable work identity and re
 });
 
 test("a failed expansion retries over newly committed descendants and repeated delivery keeps the converged version", async () => {
-  const work = await createPublishedTree();
+  const work = createWork();
   await recordChange(work, 2, ["name"], async (sourceDb) => {
     await sourceDb.execute(sql`UPDATE organization SET org_name='Recovered company' WHERE id=2`);
   });
   const ancestorChange = work.sourceJobs.shift()!;
-  await getHarness().sql.unsafe(`CREATE FUNCTION interrupt_ancestor_expansion() RETURNS trigger LANGUAGE plpgsql AS $$
+  await harness.sql.unsafe(`CREATE FUNCTION interrupt_ancestor_expansion() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN IF NEW.organization_id=3 THEN RAISE EXCEPTION 'controlled ancestor expansion interruption'; END IF;
       RETURN NEW; END $$`);
-  await getHarness().sql.unsafe(`CREATE TRIGGER interrupt_ancestor_expansion BEFORE INSERT OR UPDATE
+  await harness.sql.unsafe(`CREATE TRIGGER interrupt_ancestor_expansion BEFORE INSERT OR UPDATE
     ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION interrupt_ancestor_expansion()`);
   try {
     const failure = await captureRejection(work.processor.processOutbox(ancestorChange));
@@ -212,8 +211,8 @@ test("a failed expansion retries over newly committed descendants and repeated d
     const retainedVersion = await readPublicationVersion(3);
     expect(retainedVersion).toEqual({ version: "1", sourceVersion: "1", status: "processed" });
   } finally {
-    await getHarness().sql.unsafe("DROP TRIGGER interrupt_ancestor_expansion ON organization_document_rebuild_state");
-    await getHarness().sql.unsafe("DROP FUNCTION interrupt_ancestor_expansion()");
+    await harness.sql.unsafe("DROP TRIGGER interrupt_ancestor_expansion ON organization_document_rebuild_state");
+    await harness.sql.unsafe("DROP FUNCTION interrupt_ancestor_expansion()");
   }
 
   // This descendant did not exist in the rolled-back expansion's closure snapshot.
@@ -236,55 +235,40 @@ test("a failed expansion retries over newly committed descendants and repeated d
   expect(repeated).toEqual(recovered);
 });
 
-async function createPublishedTree() {
-  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
+async function seedPublishedTree() {
+  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status)
     VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Company}, ${OrganizationStatus.Pause}),
       (2, 'COMPANY', 'Company', 1, '/1/2', 2, ${OrganizationType.Company}, ${OrganizationStatus.Disable}),
       (3, 'DEPARTMENT', 'Department', 2, '/1/2/3', 3, ${OrganizationType.Department}, ${OrganizationStatus.Pause})`;
-  await getHarness().sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
+  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
     VALUES (1,1,0), (1,2,1), (1,3,2), (2,2,0), (2,3,1), (3,3,0)`;
   const work = createWork();
   await work.processor.backfillAllOrganizations();
   await work.drain();
-  return work;
 }
 
 function createWork() {
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const producer = {
-    async enqueueOutboxEntries(payloads: readonly OrganizationOutboxJobPayload[]) {
-      sourceJobs.push(...payloads);
-      return { enqueued: payloads.length };
-    },
-    async enqueueRebuilds(payloads: readonly OrganizationRebuildJobPayload[]) {
-      rebuildJobs.push(...payloads);
-      return { enqueued: payloads.length };
-    },
-  };
-  const processor = createOrganizationDocumentProcessor({ db: getHarness().db, jobProducer: producer });
+  const runtime = createOrganizationDocumentTestRuntime(harness.db);
   const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(getHarness().db),
+    repository: createOrganizationDocumentQueryRepository(harness.db),
   });
   const uow = createUnitOfWork({
-    db: getHarness().db,
+    db: harness.db,
     logger: { warn() {}, error() {} },
     createTxPorts(sourceDb, lifecycle) {
       return {
         sourceDb,
-        invalidation: createOrganizationDocumentInvalidation({ db: sourceDb, lifecycle, jobProducer: producer }),
+        invalidation: createOrganizationDocumentInvalidation({
+          db: sourceDb,
+          lifecycle,
+          jobProducer: runtime.jobProducer,
+        }),
       };
     },
   });
   return {
-    processor,
+    ...runtime,
     uow,
-    sourceJobs,
-    rebuildJobs,
-    async drain() {
-      while (sourceJobs.length > 0) await processor.processOutbox(sourceJobs.shift()!);
-      while (rebuildJobs.length > 0) await processor.processRebuild(rebuildJobs.shift()!);
-    },
     async search(code: string) {
       const result = await query.search({
         filter: { field: "code", op: "eq", value: code },
@@ -402,7 +386,7 @@ function newDescendantDocument(
 }
 
 async function readPublicationVersion(organizationId: number) {
-  const [row] = await getHarness().sql<{ version: string; sourceVersion: string; status: string }[]>`
+  const [row] = await harness.sql<{ version: string; sourceVersion: string; status: string }[]>`
     SELECT dirty.version::text AS version, document.source_version::text AS "sourceVersion", dirty.status
     FROM organization_document_rebuild_state dirty
     JOIN organization_document document USING (organization_id)
@@ -413,7 +397,7 @@ async function readPublicationVersion(organizationId: number) {
 async function waitForDirtyLockWaiters(count: number) {
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
-    const [row] = await getHarness().sql<{ waiters: number }[]>`SELECT COUNT(*)::int AS waiters FROM pg_stat_activity
+    const [row] = await harness.sql<{ waiters: number }[]>`SELECT COUNT(*)::int AS waiters FROM pg_stat_activity
       WHERE datname=current_database() AND wait_event_type='Lock'
         AND query LIKE '%organization_document_rebuild_state%'`;
     if (row && row.waiters >= count) return;

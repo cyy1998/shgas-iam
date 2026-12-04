@@ -9,17 +9,18 @@ import { createInternalUserDocumentQueryRepository } from "../../../src/user/que
 import { createInternalUserDocumentQueryService } from "../../../src/user/query/internal-user-query.service";
 import { createUserDocumentQueryRepository } from "../../../src/user/query/user-document-query.repository";
 import { createUserDocumentQueryService } from "../../../src/user/query/user-document-query.service";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
-let harness: PostgresTestHarness | undefined;
+let harness: PostgresTestHarness;
 
 beforeAll(async () => {
   harness = await createPostgresTestHarness();
 });
 
 beforeEach(async () => {
-  await harness!.reset();
+  await resetUserDocuments(harness);
 });
 
 afterAll(async () => {
@@ -28,7 +29,7 @@ afterAll(async () => {
 
 describe("Internal User Document Detail", () => {
   test("login and contact reads consume their published scalar facts without reading the split JSON payload", async () => {
-    await harness!.db.insert(userDocuments).values([
+    await harness.db.insert(userDocuments).values([
       {
         ...profile(1, 2),
         mobile: "13800000000",
@@ -38,12 +39,12 @@ describe("Internal User Document Detail", () => {
       profile(2, 1),
     ]);
     const service = createUserDocumentQueryService({
-      documentRepository: createUserDocumentQueryRepository(harness!.db),
+      documentRepository: createUserDocumentQueryRepository(harness.db),
     });
     const login = await service.getLoginProfileByUserId(1);
     const mobile = await service.getMobileByUsername("user-1");
     const fullDocumentError = await createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(harness!.db),
+      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
     })
       .getDetailByUsername("user-1", "internal")
       .catch((error) => error);
@@ -55,28 +56,28 @@ describe("Internal User Document Detail", () => {
   });
 
   test("narrow reads preserve SQL NULL mobile and detect ambiguous usernames", async () => {
-    await harness!.db.insert(userDocuments).values(profile(1, 2));
+    await harness.db.insert(userDocuments).values(profile(1, 2));
     const service = createUserDocumentQueryService({
-      documentRepository: createUserDocumentQueryRepository(harness!.db),
+      documentRepository: createUserDocumentQueryRepository(harness.db),
     });
     const mobile = await service.getMobileByUsername("user-1");
     expect(mobile).toBeNull();
-    await harness!.db.insert(userDocuments).values({ ...profile(2, 2), username: "user-1" });
+    await harness.db.insert(userDocuments).values({ ...profile(2, 2), username: "user-1" });
     const ambiguous = await service.getMobileByUsername("user-1").catch((error) => error);
     expect(ambiguous).toBeInstanceOf(Error);
   });
 
   test("the current username and mobile lookups can use the partial username index in a generic plan", async () => {
-    await harness!.sql`INSERT INTO user_document
+    await harness.sql`INSERT INTO user_document
       (user_id, subject_identifier, schema_version, source_version, published_at, search_visible,
        username, name, user_type, status, public_employments, employment_roles, org_path_codes, role_keys)
       SELECT id, gen_random_uuid(), 2, 1, now(), true, 'user-' || id, 'User ' || id, '正式员工', 1,
         '[]'::jsonb, '{"global":[],"clients":{}}'::jsonb, '{}', '{}'
       FROM generate_series(1, 2000) id`;
-    await harness!.sql`ANALYZE user_document`;
+    await harness.sql`ANALYZE user_document`;
     const statements: Array<{ text: string; params: unknown[] }> = [];
     const db = drizzle({
-      client: harness!.sql,
+      client: harness.sql,
       relations,
       logger: { logQuery: (text, params) => statements.push({ text, params }) },
     });
@@ -84,7 +85,7 @@ describe("Internal User Document Detail", () => {
     await createInternalUserDocumentQueryRepository(db).getCurrentByUsername("user-121");
     expect(statements).toHaveLength(2);
     expect(statements[0]?.text).not.toMatch(/custom_attributes|public_employments|employment_roles/u);
-    await harness!.sql.begin(async (tx) => {
+    await harness.sql.begin(async (tx) => {
       await tx`SET LOCAL plan_cache_mode = force_generic_plan`;
       for (const { text, params } of statements) {
         const args = params
@@ -106,9 +107,9 @@ describe("Internal User Document Detail", () => {
   });
 
   test("reads only the strict current Detail by username", async () => {
-    await harness!.db.insert(userDocuments).values([profile(1, 2), profile(2, 1)]);
+    await harness.db.insert(userDocuments).values([profile(1, 2), profile(2, 1)]);
     const service = createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(harness!.db),
+      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
     });
 
     const current = await service.getDetailByUsername("user-1", "internal");

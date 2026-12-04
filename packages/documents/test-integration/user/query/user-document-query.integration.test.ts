@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { and, is, not, or, predicate, within, withinEmployment } from "../../../src/user/__tests__/filter-fixture";
 import { type StoredUserDocument, USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/document";
 import { projectUserDocument } from "../../../src/user/document-query";
 import { createUserDocumentRowRepository } from "../../../src/user/publication/user-document-row.repository";
@@ -12,10 +13,7 @@ let harness: PostgresTestHarness;
 
 beforeAll(async () => {
   harness = await createPostgresTestHarness();
-});
-
-beforeEach(async () => {
-  await harness.reset();
+  await insertDocument(1, alice);
 });
 
 afterAll(async () => {
@@ -23,10 +21,7 @@ afterAll(async () => {
 });
 
 test("role filtering and complete documents observe only the authenticated Client's ownership", async () => {
-  await insertDocument(1, alice);
-  const filter = {
-    exists: { path: "employments", where: { field: "roles", op: "containsAny", value: ["alpha.secret"] } },
-  };
+  const filter = withinEmployment(predicate("roles", "containsAny", ["alpha.secret"]));
 
   const hidden = await search("alpha", filter);
   const visible = await search("beta", filter);
@@ -46,24 +41,18 @@ test("role filtering and complete documents observe only the authenticated Clien
 });
 
 test("boolean role predicates retain Client visibility and the same-employment scope", async () => {
-  await insertDocument(1, alice);
-  const north = { field: "organization.code", op: "eq", value: "north" };
-  const operator = { field: "roles", op: "containsAny", value: ["operator"] };
-  const secret = {
-    exists: { path: "employments", where: { field: "roles", op: "containsAny", value: ["alpha.secret"] } },
-  };
+  const north = is("organization.code", "north");
+  const operator = predicate("roles", "containsAny", ["operator"]);
+  const secret = withinEmployment(predicate("roles", "containsAny", ["alpha.secret"]));
 
-  const sameEmployment = await search("alpha", { exists: { path: "employments", where: { and: [north, operator] } } });
-  const independentEmployments = await search("alpha", {
-    and: [{ exists: { path: "employments", where: north } }, { exists: { path: "employments", where: operator } }],
-  });
-  const missingBothInOne = await search("alpha", {
-    exists: { path: "employments", where: { field: "roles", op: "containsAll", value: ["beta.owned", "operator"] } },
-  });
-  const isolatedNegation = await search("alpha", {
-    and: [{ not: secret }, { or: [secret, { exists: { path: "employments", where: operator } }] }],
-  });
-  const otherClientNegation = await search("beta", { not: secret });
+  const sameEmployment = await search("alpha", withinEmployment(and(north, operator)));
+  const independentEmployments = await search("alpha", and(withinEmployment(north), withinEmployment(operator)));
+  const missingBothInOne = await search(
+    "alpha",
+    withinEmployment(predicate("roles", "containsAll", ["beta.owned", "operator"])),
+  );
+  const isolatedNegation = await search("alpha", and(not(secret), or(secret, withinEmployment(operator))));
+  const otherClientNegation = await search("beta", not(secret));
 
   expect(sameEmployment).toEqual([]);
   expect(independentEmployments.map((document) => document.username)).toEqual(["alice"]);
@@ -73,87 +62,39 @@ test("boolean role predicates retain Client visibility and the same-employment s
 });
 
 test("organization paths and responsibility targets use the same public level and distance facts", async () => {
-  const responsible = structuredClone(alice);
-  responsible.employments[0]!.responsibilities = [
-    {
-      type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
-      targetOrganization: organization("target"),
-    },
-  ];
-  await insertDocument(1, responsible);
-  const byPath = await search("alpha", {
-    exists: {
-      path: "employments",
-      where: {
-        and: [
-          { exists: { path: "organization.path", where: { field: "code", op: "eq", value: "root" } } },
-          {
-            exists: {
-              path: "organization.path",
-              where: {
-                and: [
-                  { field: "code", op: "eq", value: "root" },
-                  { field: "level", op: "eq", value: 1 },
-                  { field: "distanceToTarget", op: "eq", value: 1 },
-                ],
-              },
-            },
-          },
-          {
-            exists: {
-              path: "responsibilities",
-              where: {
-                and: [
-                  { field: "type.code", op: "eq", value: "head" },
-                  { exists: { path: "targetOrganization.path", where: { field: "code", op: "eq", value: "target" } } },
-                  {
-                    exists: {
-                      path: "targetOrganization.path",
-                      where: {
-                        and: [
-                          { field: "code", op: "eq", value: "target" },
-                          { field: "level", op: "eq", value: 2 },
-                          { field: "distanceToTarget", op: "eq", value: 0 },
-                        ],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        ],
-      },
-    },
-  });
-  const outsidePath = await search("alpha", {
-    exists: {
-      path: "employments",
-      where: {
-        exists: { path: "organization.path", where: { field: "distanceToTarget", op: "eq", value: 99 } },
-      },
-    },
-  });
+  const byPath = await search(
+    "alpha",
+    withinEmployment(
+      and(
+        within("organization.path", is("code", "root")),
+        within("organization.path", and(is("code", "root"), is("level", 1), is("distanceToTarget", 1))),
+        within(
+          "responsibilities",
+          and(
+            is("type.code", "head"),
+            within("targetOrganization.path", is("code", "target")),
+            within("targetOrganization.path", and(is("code", "target"), is("level", 2), is("distanceToTarget", 0))),
+          ),
+        ),
+      ),
+    ),
+  );
+  const outsidePath = await search("alpha", withinEmployment(within("organization.path", is("distanceToTarget", 99))));
 
   expect(byPath.map((document) => document.username)).toEqual(["alice"]);
-  expect(byPath[0]?.employments[0]?.responsibilities).toEqual([
-    {
-      type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
-      targetOrganization: organization("target"),
-    },
-  ]);
+  expect(byPath[0]?.employments[0]?.responsibilities).toEqual([targetResponsibility]);
   expect(outsidePath).toEqual([]);
 });
 
 test("null predicates remain two-valued and Client or filter strings cannot change SQL meaning", async () => {
-  await insertDocument(1, alice);
-  const equalsMissingMobile = { field: "mobile", op: "eq", value: "13800000000" };
+  const equalsMissingMobile = is("mobile", "13800000000");
   const positive = await search("alpha", equalsMissingMobile);
-  const negative = await search("alpha", { not: equalsMissingMobile });
-  const injectedClient = await search("alpha' OR TRUE --", {
-    exists: { path: "employments", where: { field: "roles", op: "containsAny", value: ["alpha.secret"] } },
-  });
-  const injectedValue = await search("alpha", { field: "username", op: "eq", value: "alice' OR TRUE --" });
+  const negative = await search("alpha", not(equalsMissingMobile));
+  const injectedClient = await search(
+    "alpha' OR TRUE --",
+    withinEmployment(predicate("roles", "containsAny", ["alpha.secret"])),
+  );
+  const injectedValue = await search("alpha", is("username", "alice' OR TRUE --"));
 
   expect(positive).toEqual([]);
   expect(negative.map((document) => document.username)).toEqual(["alice"]);
@@ -198,6 +139,11 @@ function organization(code: string) {
   };
 }
 
+const targetResponsibility = {
+  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+  targetOrganization: organization("target"),
+};
+
 const alice: StoredUserDocument = {
   subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
   username: "alice",
@@ -211,7 +157,7 @@ const alice: StoredUserDocument = {
       isPrimary: true,
       organization: organization("north"),
       position: { code: "lead", name: "Lead" },
-      responsibilities: [],
+      responsibilities: [targetResponsibility],
       clientRoles: { "c:alpha": ["beta.owned"], "c:beta": ["alpha.secret"] },
       globalRoles: [],
     },

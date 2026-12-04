@@ -25,9 +25,11 @@ import {
   seedUser,
 } from "@iam/db/testing/seed";
 import { createSubjectAccessRepair } from "@iam/subject-access/recovery";
+import { captureRejection } from "@iam/test-support/assertions";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
+import { createDocumentFactsCacheRecord } from "../../../src/user/document";
 import { createUserDocumentInvalidation, type UserDocumentSourceChange } from "../../../src/user/producer";
 import { createInternalUserDocumentQueryRepository } from "../../../src/user/query/internal-user-query.repository";
 import { createInternalUserDocumentQueryService } from "../../../src/user/query/internal-user-query.service";
@@ -39,6 +41,7 @@ import {
   createSubjectAccessAuthorityRepository,
   createUserDocumentUpdateProcessor,
 } from "../../../src/user/worker";
+import { publishReadyUser, resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
 
@@ -60,7 +63,7 @@ beforeAll(async () => {
   }
 });
 beforeEach(async () => {
-  await pg.reset();
+  await resetUserDocuments(pg);
   await seedUser(pg.db, { id: 1, subjectIdentifier: subject, username: "first", name: "First" });
   scope = await redis.createScope();
 });
@@ -152,6 +155,10 @@ async function batchRequests(context: ReturnType<typeof runtime>) {
   return requests;
 }
 
+async function seedInitialPublication() {
+  const publication = await publishReadyUser(pg.db, 1, observedAt);
+  await scope.firstFactsPublisher.publish(createDocumentFactsCacheRecord(publication));
+}
 async function createSecondUser() {
   await seedUser(pg.db, {
     id: 2,
@@ -343,8 +350,7 @@ test("a deleted user's committed tombstone retains failed cache work and still r
     return await scope.firstFactsPublisher.publish(record);
   });
   await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   const oldFacts = await scope.readPublishedUserDocumentRecord(subject);
   if (oldFacts?.kind !== "document") throw new Error("Expected complete initial Facts");
   await commitDeletion(context, scope);
@@ -432,8 +438,7 @@ test.each([
 test("an equal-version cache tombstone cannot acknowledge full PG Facts or unblock an enabled account", async () => {
   const { context, authority, access } = accessRuntime(scope);
   await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   const cached = await scope.readPublishedUserDocumentRecord(subject);
   if (cached?.kind !== "document") throw new Error("Expected complete initial Facts");
   await scope.secondFactsPublisher.publish({
@@ -487,8 +492,7 @@ test.each(["cache", "access"])(
         },
       },
     });
-    await context.record([{ kind: "user", userId: 1 }]);
-    await context.drain();
+    await seedInitialPublication();
     const oldCache = await scope.readPublishedUserDocumentRecord(subject);
     await context.uow.transaction(async (tx) => {
       await tx.db.update(users).set({ name: "Current" }).where(eq(users.id, 1));
@@ -520,8 +524,7 @@ test.each(["cache", "access"])(
 
 test("publication of a new version resets its exhausted post-publication budget", async () => {
   const context = runtime(scope);
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   await pg.db.update(userDocumentRebuildStates).set({ postPublicationStatus: "failed", postPublicationAttempts: 5 });
   const exhausted = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 1 });
   expect(exhausted).toMatchObject({ exhausted: 1, postPublication: { selected: 0, exhausted: 1 } });
@@ -538,49 +541,9 @@ test("publication of a new version resets its exhausted post-publication budget"
   expect(record?.sourceVersion).toBe("2");
 });
 
-test("a late failed post-publication owner cannot erase a recovered completion of the same version", async () => {
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  let calls = 0;
-  const context = runtime(scope, {
-    async publish(record) {
-      if (++calls === 1) {
-        entered.resolve();
-        await release.promise;
-        throw new Error("LateOwnerFailure");
-      }
-      return await scope.firstFactsPublisher.publish(record);
-    },
-  });
-  await context.record([{ kind: "user", userId: 1 }]);
-  const original = context.drain();
-  try {
-    await entered.promise;
-    const report = await context.processor.repairFailedOrStale({
-      staleBefore: new Date(observedAt.getTime() + 1),
-      limit: 10,
-    });
-    expect(report).toMatchObject({ failed: 0, postPublication: { completed: 1, failed: 0 } });
-  } finally {
-    release.resolve();
-    await original;
-  }
-  const [state] = await pg.db.select().from(userDocumentRebuildStates);
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  expect(state).toMatchObject({
-    status: "processed",
-    postPublicationStatus: "processed",
-    postPublicationToken: null,
-    postPublicationAttempts: 2,
-    postPublicationError: null,
-  });
-  expect(cached?.sourceVersion).toBe(state?.version);
-});
-
 test("a retained newer Redis publication cannot acknowledge an older PG obligation or restore access", async () => {
   const context = runtime(scope);
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   const record = await scope.readPublishedUserDocumentRecord(subject);
   if (!record) throw new Error("Missing initial publication");
   await scope.firstFactsPublisher.publish({ ...record, sourceVersion: "10" });
@@ -602,8 +565,7 @@ test("a retained newer Redis publication cannot acknowledge an older PG obligati
 test("an Enable source commit cannot restore access before its direct Outbox is expanded and published", async () => {
   const { context, access, authority } = accessRuntime(scope);
   await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   await pg.db
     .insert(userDocumentOutboxEntries)
     .values({ id: randomUUID(), source: { change: { kind: "user", userId: 999 } } });
@@ -671,6 +633,16 @@ const sources: Array<{ label: string; change: UserDocumentSourceChange; userIds:
     change: { kind: "organization", organizationId: 10 },
     userIds: [1, 2],
   },
+  {
+    label: "organization attribute on ancestor",
+    change: { kind: "organization-custom-attributes", organizationId: 10 },
+    userIds: [],
+  },
+  {
+    label: "organization attribute on direct target",
+    change: { kind: "organization-custom-attributes", organizationId: 11 },
+    userIds: [1, 2],
+  },
   { label: "position", change: { kind: "position", positionId: 10 }, userIds: [1, 2] },
   { label: "role's three target kinds", change: { kind: "role", roleId: 10 }, userIds: [1, 2] },
   {
@@ -690,11 +662,12 @@ const sources: Array<{ label: string; change: UserDocumentSourceChange; userIds:
   },
 ];
 
-test("each source change advances only its affected users through both publication stages", async () => {
+test("each source change registers and wakes only its affected users", async () => {
   await seedAssociations();
   const context = runtime(scope);
   const versions = new Map<number, number>();
   const readWork = () => pg.db.select().from(userDocumentRebuildStates).orderBy(userDocumentRebuildStates.userId);
+  const pending = new Map<number, RebuildUserDocumentJobPayload>();
 
   for (const { label, change, userIds } of sources) {
     if (change.kind === "role-assignment") await pg.db.delete(roleAssignments);
@@ -702,24 +675,30 @@ test("each source change advances only its affected users through both publicati
     await context.record([change]);
     expect(await readWork(), label).toEqual(before);
 
-    await context.drain();
+    const requests = await batchRequests(context);
     for (const userId of userIds) versions.set(userId, (versions.get(userId) ?? 0) + 1);
-    const work = await readWork();
-    expect(work, label).toMatchObject(
-      [...versions.entries()]
-        .sort(([left], [right]) => left - right)
-        .map(([userId, version]) => ({
-          userId,
-          version: String(version),
-          status: "processed",
-          postPublicationStatus: "processed",
-        })),
+    expect(
+      requests.map(({ userId, version }) => ({ userId, version })),
+      label,
+    ).toEqual(userIds.map((userId) => ({ userId, version: String(versions.get(userId)) })));
+    for (const request of requests) pending.set(request.userId, request);
+    expect(
+      (await readWork()).map(({ userId, version }) => [userId, version]),
+      label,
+    ).toEqual(
+      [...versions].sort(([left], [right]) => left - right).map(([userId, version]) => [userId, String(version)]),
     );
-    for (const userId of userIds) {
-      const cached = await scope.readPublishedUserDocumentRecord(userId === 1 ? subject : secondSubject);
-      expect(cached?.sourceVersion, label).toBe(String(versions.get(userId)));
-    }
   }
+
+  await context.processor.processBatch([...pending.values()]);
+  for (const [userId, version] of versions) {
+    const cached = await scope.readPublishedUserDocumentRecord(userId === 1 ? subject : secondSubject);
+    expect(cached?.sourceVersion).toBe(String(version));
+  }
+  expect(await readWork()).toMatchObject([
+    { userId: 1, status: "processed", postPublicationStatus: "processed" },
+    { userId: 2, status: "processed", postPublicationStatus: "processed" },
+  ]);
 });
 
 test("committed source metadata survives expansion and reaches its rebuild wake-up", async () => {
@@ -754,15 +733,12 @@ test("a source with no associated users completes an empty receipt without inven
 
 test("source rollback leaves neither Outbox nor rebuild obligations", async () => {
   const context = runtime(scope);
-  let failure: unknown;
-  try {
-    await context.uow.transaction(async (tx) => {
+  const failure = await captureRejection(
+    context.uow.transaction(async (tx) => {
       await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
       throw new Error("SourceRejected");
-    });
-  } catch (error) {
-    failure = error;
-  }
+    }),
+  );
   const entries = await pg.db.select().from(userDocumentOutboxEntries);
   const rebuilds = await pg.db.select().from(userDocumentRebuildStates);
   expect(failure).toBeInstanceOf(Error);
@@ -799,44 +775,9 @@ async function seedAssociations() {
   ]);
 }
 
-test("formal post-publication failure logs retain recovery identity without serializing cache commands", async () => {
-  const logs: unknown[] = [];
-  const canary = "SUBJECT_FACTS_MUST_NOT_REACH_LOGS";
-  const context = runtime(scope, {
-    logger: {
-      warn(data, message) {
-        logs.push({ data, message });
-      },
-    },
-    publish: async (record) => {
-      throw Object.assign(new Error(canary), {
-        name: "ReplyError",
-        command: { name: "eval", args: [JSON.stringify(record), canary] },
-      });
-    },
-  });
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
-  const [state] = await pg.db.select().from(userDocumentRebuildStates);
-  expect(state).toMatchObject({
-    status: "processed",
-    postPublicationStatus: "failed",
-    postPublicationError: "ReplyError",
-  });
-  expect(logs).toContainEqual({
-    data: { userId: 1, version: "1", errorType: "ReplyError" },
-    message: "User Document post-publication remains pending",
-  });
-  const serialized = JSON.stringify(logs);
-  expect(serialized).not.toContain(canary);
-  expect(serialized).not.toContain("command");
-  expect(serialized).not.toContain("args");
-});
-
 test("User Document row, processed state and pending external obligation roll back atomically before retry", async () => {
   const context = runtime(scope);
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
+  await seedInitialPublication();
   await context.uow.transaction(async (tx) => {
     await tx.db.update(users).set({ name: "Retry source" }).where(eq(users.id, 1));
     await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);

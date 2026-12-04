@@ -1,12 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, lt } from "drizzle-orm";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import type { DocumentFactsCacheRecord } from "../../../src/user/document";
 import { createUserDocumentPostPublicationProcessor } from "../../../src/user/worker/user-document-post-publication.processor";
 import { createCurrentUserDocumentProjectionBundle } from "../../../src/user/worker/user-document-projection";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
 
@@ -24,7 +26,7 @@ beforeAll(async () => {
   }
 });
 beforeEach(async () => {
-  await pg.reset();
+  await resetUserDocuments(pg);
 });
 afterEach(async () => {
   await redis?.reset();
@@ -92,18 +94,22 @@ test("batch post-publication keeps healthy work completed and repairs only a fai
   const scope = await redis.createScope();
   const requests = await seed(2);
   let failSecond = true;
-  const warnings: Record<string, unknown>[] = [];
+  const warnings: Array<{ data: Record<string, unknown>; message: string }> = [];
+  const canary = "SUBJECT_FACTS_MUST_NOT_REACH_LOGS";
   const context = processor(scope, {
     async publish(record) {
       if (record.userId === 2 && failSecond) {
         failSecond = false;
-        throw new Error("sensitive-command-payload");
+        throw Object.assign(new Error(canary), {
+          name: "ReplyError",
+          command: { name: "eval", args: [JSON.stringify(record), canary] },
+        });
       }
       return await scope.firstFactsPublisher.publish(record);
     },
     logger: {
-      warn(data) {
-        warnings.push(data);
+      warn(data, message) {
+        warnings.push({ data, message });
       },
     },
   });
@@ -115,11 +121,17 @@ test("batch post-publication keeps healthy work completed and repairs only a fai
   expect(result).toEqual({ selected: 2, completed: 1, skipped: 0, failed: 1, exhausted: 0 });
   expect(states).toMatchObject([
     { status: "processed", postPublicationStatus: "processed" },
-    { status: "processed", postPublicationStatus: "failed", postPublicationError: "Error" },
+    { status: "processed", postPublicationStatus: "failed", postPublicationError: "ReplyError" },
   ]);
   expect(healthy).toMatchObject({ sourceVersion: "1", kind: "document" });
   expect(failed).toBeNull();
-  expect(warnings).toEqual([{ userId: 2, version: "1", errorType: "Error" }]);
+  expect(warnings).toEqual([
+    {
+      data: { userId: 2, version: "1", errorType: "ReplyError" },
+      message: "User Document post-publication remains pending",
+    },
+  ]);
+  expect(JSON.stringify(warnings)).not.toMatch(/SUBJECT_FACTS_MUST_NOT_REACH_LOGS|command|args/u);
 
   const repaired = await context.repairFailedOrStale({ staleBefore: at, limit: 10 });
   const recovered = await scope.readPublishedUserDocumentRecord(publication(2).subjectIdentifier);
@@ -132,6 +144,10 @@ test("batch post-publication keeps healthy work completed and repairs only a fai
 test("exhausted low IDs release repair capacity and duplicate consumption cannot restart them", async () => {
   const scope = await redis.createScope();
   await seed(3);
+  await pg.db
+    .update(userDocumentRebuildStates)
+    .set({ postPublicationStatus: "failed", postPublicationAttempts: 3 })
+    .where(lt(userDocumentRebuildStates.userId, 3));
   const calls: number[] = [];
   let failing = true;
   const context = processor(scope, {
@@ -142,7 +158,7 @@ test("exhausted low IDs release repair capacity and duplicate consumption cannot
       return await scope.firstFactsPublisher.publish(record);
     },
   });
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
+  for (const attempt of [4, 5]) {
     const report = await context.repairFailedOrStale({ staleBefore: at, limit: 2 });
     expect(report).toEqual({ selected: 2, completed: 0, skipped: 0, failed: 2, exhausted: attempt === 5 ? 2 : 0 });
   }
@@ -150,7 +166,7 @@ test("exhausted low IDs release repair capacity and duplicate consumption cannot
   expect(repaired).toEqual({ selected: 1, completed: 1, skipped: 0, failed: 0, exhausted: 2 });
   const duplicate = await context.process(1, "1");
   expect(duplicate).toEqual({ status: "exhausted" });
-  expect(calls.filter((id) => id === 1)).toHaveLength(5);
+  expect(calls.filter((id) => id === 1)).toHaveLength(2);
   const unchanged = await context.repairFailedOrStale({ staleBefore: at, limit: 1 });
   expect(unchanged).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 2 });
   const states = await pg.db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
@@ -159,12 +175,7 @@ test("exhausted low IDs release repair capacity and duplicate consumption cannot
     { status: "processed", postPublicationStatus: "failed", postPublicationAttempts: 5 },
     { status: "processed", postPublicationStatus: "processed", postPublicationAttempts: 1 },
   ]);
-  let mismatched: unknown;
-  try {
-    await context.retryExhausted({ userId: 1, version: "2", staleBefore: at });
-  } catch (error) {
-    mismatched = error;
-  }
+  const mismatched = await captureRejection(context.retryExhausted({ userId: 1, version: "2", staleBefore: at }));
   expect(mismatched).toBeInstanceOf(Error);
   failing = false;
   const explicit = await context.retryExhausted({ userId: 1, version: "1", staleBefore: at });
@@ -231,12 +242,13 @@ test("forced failures keep their renewed budget and are attempted only once per 
   expect(states.every((row) => row.postPublicationStatus === "failed" && row.postPublicationAttempts === 1)).toBe(true);
 });
 
-test.each(["targeted", "force"])(
-  "the active fifth attempt is protected and %s stale takeover fences its late owner",
+test.each(["automatic", "targeted", "force"] as const)(
+  "%s stale takeover fences a late owner while preserving active work",
   async (mode) => {
     const scope = await redis.createScope();
     await seed(1);
-    await pg.db.update(userDocumentRebuildStates).set({ postPublicationAttempts: 4 });
+    const exhausted = mode !== "automatic";
+    if (exhausted) await pg.db.update(userDocumentRebuildStates).set({ postPublicationAttempts: 4 });
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let calls = 0;
@@ -257,20 +269,19 @@ test.each(["targeted", "force"])(
       expect(active).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 0 });
       const forcedActive = await context.repairFailedOrStale({ staleBefore: at, limit: 1, force: true });
       expect(forcedActive).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 0 });
-      let activeRetry: unknown;
-      try {
-        await context.retryExhausted({ userId: 1, version: "1", staleBefore: at });
-      } catch (error) {
-        activeRetry = error;
-      }
+      const activeRetry = await captureRejection(context.retryExhausted({ userId: 1, version: "1", staleBefore: at }));
       expect(activeRetry).toBeInstanceOf(Error);
       await pg.db.update(userDocumentRebuildStates).set({ postPublicationStartedAt: new Date(at.getTime() - 1) });
-      const stale = await context.repairFailedOrStale({ staleBefore: at, limit: 1 });
-      expect(stale).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 1 });
+      const automatic = await context.repairFailedOrStale({ staleBefore: at, limit: 1 });
+      if (exhausted) {
+        expect(automatic).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 1 });
+      }
       const takeover =
         mode === "force"
           ? await context.repairFailedOrStale({ staleBefore: at, limit: 1, force: true })
-          : await context.retryExhausted({ userId: 1, version: "1", staleBefore: at });
+          : mode === "targeted"
+            ? await context.retryExhausted({ userId: 1, version: "1", staleBefore: at })
+            : automatic;
       expect(takeover).toEqual({ selected: 1, completed: 1, skipped: 0, failed: 0, exhausted: 0 });
     } finally {
       release.resolve();
@@ -278,11 +289,14 @@ test.each(["targeted", "force"])(
     }
     const [state] = await pg.db.select().from(userDocumentRebuildStates);
     expect(state).toMatchObject({
+      status: "processed",
       postPublicationStatus: "processed",
-      postPublicationAttempts: 1,
+      postPublicationAttempts: exhausted ? 1 : 2,
       postPublicationToken: null,
       postPublicationError: null,
     });
+    const cached = await scope.readPublishedUserDocumentRecord(publication(1).subjectIdentifier);
+    expect(cached?.sourceVersion).toBe(state?.version);
     expect(calls).toBe(2);
   },
 );
@@ -474,12 +488,7 @@ test("metadata waits preserve stricter session budgets and LOCAL settings roll b
     await single.sql`SET statement_timeout='1s'`;
     const context = processor(scope, { db: single.db });
     const start = performance.now();
-    let failure: unknown;
-    try {
-      await context.processMany(requests);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(context.processMany(requests));
     expect(failure).toBeInstanceOf(Error);
     expect(performance.now() - start).toBeLessThan(2_000);
     const [settings] =

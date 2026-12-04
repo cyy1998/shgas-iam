@@ -8,6 +8,7 @@ import {
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { sql } from "drizzle-orm";
 import { createDocumentUpdateProcessor, type PreparedDocumentPublication } from "../../../src/update";
+import { resetOrganizationDocuments } from "../../support/documents-testkit";
 import { organizationPublicationFields } from "./publication.fixture";
 
 type Document = { name: string };
@@ -18,7 +19,8 @@ beforeAll(async () => {
   await harness.sql`CREATE TABLE batch_followup (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
 });
 beforeEach(async () => {
-  await harness.reset();
+  await resetOrganizationDocuments(harness);
+  await harness.sql`DELETE FROM batch_followup`;
 });
 afterAll(async () => {
   await harness?.close();

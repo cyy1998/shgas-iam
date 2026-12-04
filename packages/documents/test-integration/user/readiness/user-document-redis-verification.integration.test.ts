@@ -1,14 +1,16 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { UserStatus } from "@iam/contracts";
-import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
+import { userDocuments, users } from "@iam/db/schema";
+import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "../../../src/user/document";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentRedisAccessReadinessWithProjection,
 } from "../../../src/user/worker";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
-import { createRedisTestHarness } from "../support/redis-test-harness";
+import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
 
 let pg: Awaited<ReturnType<typeof createPostgresTestHarness>>;
 let redis: Awaited<ReturnType<typeof createRedisTestHarness>>;
@@ -17,7 +19,7 @@ beforeAll(async () => {
   redis = createRedisTestHarness();
 });
 beforeEach(async () => {
-  await pg.reset();
+  await resetUserDocuments(pg);
 });
 afterAll(async () => {
   await redis?.close();
@@ -28,19 +30,23 @@ test("complete Redis verification includes every status and deletion tombstone, 
   const scope = await redis.createScope();
   const subjects = Array.from({ length: 5 }, () => randomUUID());
   const statuses = [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable, UserStatus.Disable, UserStatus.Enable];
-  for (const [index, subject] of subjects.entries()) {
-    await pg.sql`INSERT INTO "user" (id,subject_identifier,username,name,status,is_delete)
-      VALUES (${index + 1},${subject},${`verify-${index}`},${`User ${index}`},${statuses[index]!},${index === 3})`;
-  }
+  await pg.db.insert(users).values(
+    statuses.map((status, index) => ({
+      id: index + 1,
+      subjectIdentifier: subjects[index],
+      username: `verify-${index}`,
+      name: `User ${index}`,
+      status,
+      isDelete: index === 3,
+    })),
+  );
   const projection = createCurrentUserDocumentProjectionBundle();
   const publications = await projection
-    .createBuilder({ db: pg.db, clock: { nowDate: () => new Date() }, batchSize: 1 })
+    .createBuilder({ db: pg.db, clock: { nowDate: () => new Date() }, batchSize: subjects.length })
     .buildMany(subjects.map((_subject, index) => ({ userId: index + 1, sourceVersion: "1" })));
   expect(publications).toHaveLength(5);
-  for (const document of publications) {
-    await projection.createRowRepository(pg.db).upsert(document);
-    await scope.firstFactsPublisher.publish(createDocumentFactsCacheRecord(document));
-  }
+  await pg.db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
+  await scope.firstFactsPublisher.publishMany(publications.map(createDocumentFactsCacheRecord));
   await pg.sql`INSERT INTO user_document_rebuild_state
     (user_id,version,status,processed_at,post_publication_version,post_publication_status,post_publication_completed_at)
     SELECT id,1,'processed',NOW(),1,'processed',NOW() FROM "user"`;
@@ -52,17 +58,7 @@ test("complete Redis verification includes every status and deletion tombstone, 
     })),
     new Date(),
   );
-  const gate = createUserDocumentRedisAccessReadinessWithProjection({
-    db: pg.db,
-    subjectFactsRedis: scope.projectionRedis.inspector,
-    subjectAccessBootstrap: scope.subjectAccessBootstrap,
-    projection: {
-      ...projection,
-      subjectFacts: { ...projection.subjectFacts, createInspector: () => scope.factsInspector },
-    },
-    clock: { nowDate: () => new Date() },
-    config: { buildBatchSize: 1 },
-  });
+  const gate = verificationGate(scope);
   const wrongBarrier = await gate.verify({ batchSize: 1 });
   expect(wrongBarrier.counts).toMatchObject({
     users: 5,
@@ -110,18 +106,7 @@ test("Redis verification rejects extra stored fields nested in otherwise valid F
     throw new Error("Expected published employment Facts");
   await scope.firstFactsPublisher.publish(record);
   await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], new Date());
-  const projection = createCurrentUserDocumentProjectionBundle();
-  const gate = createUserDocumentRedisAccessReadinessWithProjection({
-    db: pg.db,
-    subjectFactsRedis: scope.projectionRedis.inspector,
-    subjectAccessBootstrap: scope.subjectAccessBootstrap,
-    projection: {
-      ...projection,
-      subjectFacts: { ...projection.subjectFacts, createInspector: () => scope.factsInspector },
-    },
-    clock: { nowDate: () => new Date() },
-    config: { buildBatchSize: 1 },
-  });
+  const gate = verificationGate(scope);
   const valid = await gate.verify({ batchSize: 1 });
   expect(valid).toMatchObject({ status: "passed", failures: [] });
   Object.assign(record.facts.employments[0].position, { internalId: 42 });
@@ -132,3 +117,18 @@ test("Redis verification rejects extra stored fields nested in otherwise valid F
     failures: [{ code: "facts-invalid", count: 1, samples: ["user:1"] }],
   });
 });
+
+function verificationGate(scope: RedisTestScope) {
+  const projection = createCurrentUserDocumentProjectionBundle();
+  return createUserDocumentRedisAccessReadinessWithProjection({
+    db: pg.db,
+    subjectFactsRedis: scope.projectionRedis.inspector,
+    subjectAccessBootstrap: scope.subjectAccessBootstrap,
+    projection: {
+      ...projection,
+      subjectFacts: { ...projection.subjectFacts, createInspector: () => scope.factsInspector },
+    },
+    clock: { nowDate: () => new Date() },
+    config: { buildBatchSize: 1 },
+  });
+}

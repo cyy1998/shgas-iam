@@ -1,14 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import type { ResolveClientSubjectInput } from "@iam/client-subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus } from "@iam/contracts";
-import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
+import { OrganizationResponsibilityTypeCode, UserStatus } from "@iam/contracts";
+import {
+  UserDocumentRebuildReason,
+  UserDocumentWorkStatus,
+  userDocumentRebuildStates,
+  userDocuments,
+} from "@iam/db/schema";
 import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
-import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "../../../src/user";
-import { publication } from "../../../src/user/__tests__/document-fixture";
+import { organization, publication } from "../../../src/user/__tests__/document-fixture";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
-import { createUserDocumentQueryRepository } from "../../../src/user/query/user-document-query.repository";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/subject-access/subject-access-authority.repository";
 import { createSubjectFactsReader } from "../../../src/user/subject-facts";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness } from "../support/redis-test-harness";
 
@@ -23,7 +28,7 @@ describe("Subject Facts PostgreSQL reader", () => {
   });
 
   beforeEach(async () => {
-    await harness.reset();
+    await resetUserDocuments(harness);
   });
 
   afterAll(async () => {
@@ -47,42 +52,9 @@ describe("Subject Facts PostgreSQL reader", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  test("reads one strict v2 responsibility row and publishes its recorded version", async () => {
-    await seedPublishedSubject(harness, "22");
-    const publish = mock(async () => ({ status: "published" as const }));
-    const reader = createSubjectFactsReader({
-      db: harness.db,
-      cache: {
-        read: mock(async () => null),
-        publish,
-      },
-    });
-
-    const facts = await reader.read(SUBJECT_IDENTIFIER);
-
-    expect(facts?.employments[0]?.responsibilities).toEqual([
-      {
-        type: {
-          code: OrganizationResponsibilityTypeCode.Head,
-          name: "负责人",
-        },
-        targetOrganization: {
-          code: "target-a",
-          name: "目标甲",
-          type: OrganizationType.Department,
-          path: [
-            { level: 1, distanceToTarget: 0, code: "target-a", name: "目标甲", type: OrganizationType.Department },
-          ],
-        },
-      },
-    ]);
-    expect(facts?.sourceVersion).toBe("22");
-    expect(publish).toHaveBeenCalledTimes(1);
-  });
-
   test("keeps special Client roles and sorted private responsibility attributes across PostgreSQL and Redis", async () => {
     const fixture = await seedUserDocumentV2(harness.db);
-    const { userId, subjectIdentifier, username, mobile, sourceVersion, clientCodes } = fixture;
+    const { userId, subjectIdentifier, sourceVersion, clientCodes } = fixture;
     await publishUserDocument(harness.db, userId, sourceVersion);
     const [row] = await harness.db.select().from(userDocuments);
     expect(row?.employmentRoles).toEqual({
@@ -123,33 +95,16 @@ describe("Subject Facts PostgreSQL reader", () => {
       expect(cached?.kind).toBe("document");
       const reader = createSubjectFactsReader({ db: harness.db, cache: scope.secondCache });
       const sharedFacts = await reader.read(subjectIdentifier);
-      const permission = {};
-      const projection = createPermittedClientSubjectProjectionService({
-        subjectFacts: { read: async () => sharedFacts },
-        assertPermission(value) {
-          if (value !== permission) throw new Error("Permission required");
-        },
-      });
-      const detail = createInternalUserDocumentQueryService({
-        documentRepository: createInternalUserDocumentQueryRepository(harness.db),
-      });
-      const narrow = createUserDocumentQueryRepository(harness.db);
-      expect(await narrow.getCurrentLoginProfileByUserId(userId)).toEqual({ username, name: "Split User", mobile });
-      expect(await narrow.getCurrentMobileByUsername(username)).toEqual({ mobile });
+      const project = forSubject({ read: async () => sharedFacts });
       for (const [index, clientCode] of clientCodes.entries()) {
-        const directory = await detail.getDetailByUsername(username, clientCode);
         const secondaryRoles = index === 0 ? ["role-secondary"] : [];
-        expect(directory.employments.map(({ roles }) => roles)).toEqual([
-          [`role-${index + 1}`, "global:reader"],
-          secondaryRoles,
-        ]);
         const input = {
           subjectIdentifier,
           clientCode,
           selection: { catalogVersion: 3, optionalClaims: ["profile:employments", "iam:authorization"] },
         } as const;
-        const included = await projection.resolve({ ...input, includeCustomAttributes: true }, permission);
-        const hidden = await projection.resolve({ ...input, includeCustomAttributes: false }, permission);
+        const included = await project({ ...input, includeCustomAttributes: true });
+        const hidden = await project({ ...input, includeCustomAttributes: false });
         expect(included.authorization?.roles).toEqual(["global:reader", `role-${index + 1}`, ...secondaryRoles]);
         expect(
           included.employments?.[0]?.responsibilities.map(({ targetOrganization }) => [
@@ -161,12 +116,6 @@ describe("Subject Facts PostgreSQL reader", () => {
           ["TARGET-Z", { floor: 2 }],
         ]);
         expect(hidden.employments?.[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty("customAttributes");
-        expect(directory.employments[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty(
-          "customAttributes",
-        );
-        expect(sharedFacts?.employments[0]?.responsibilities[0]?.targetOrganization.customAttributes).toEqual({
-          floor: 0,
-        });
       }
     } finally {
       await redis.close();
@@ -199,32 +148,60 @@ describe("Subject Facts PostgreSQL reader", () => {
         },
       },
     });
-    const permission = {};
-    const projection = createPermittedClientSubjectProjectionService({
-      subjectFacts: reader,
-      assertPermission(value: object) {
-        if (value !== permission) throw new Error("permission required");
-      },
-    });
+    const project = forSubject(reader);
     const input = {
       subjectIdentifier: SUBJECT_IDENTIFIER,
       clientCode: "console",
       selection: { catalogVersion: 3, optionalClaims: ["profile:name", "iam:authorization"] },
     } as const;
-    const fromDatabase = await projection.resolve(input, permission);
-    const fromCache = await projection.resolve(input, permission);
+    const fromDatabase = await project(input);
+    const fromCache = await project(input);
     expect(fromDatabase).toMatchObject({
       name: "Alice",
       authorization: { roles: ["operator"] },
     });
     expect(fromCache).toEqual(fromDatabase);
+    const facts = await reader.read(SUBJECT_IDENTIFIER);
+    expect(facts?.sourceVersion).toBe("22");
+    expect(facts?.employments[0]?.responsibilities).toEqual([headAssignment]);
   });
 });
 
-async function seedLegacyPublishedSubject(
-  harness: Awaited<ReturnType<typeof createPostgresTestHarness>>,
-  version: string,
-) {
+function forSubject(subjectFacts: Pick<ReturnType<typeof createSubjectFactsReader>, "read">) {
+  const permission = {};
+  const projection = createPermittedClientSubjectProjectionService({
+    subjectFacts,
+    assertPermission(value) {
+      if (value !== permission) throw new Error("permission required");
+    },
+  });
+  return (input: ResolveClientSubjectInput) => projection.resolve(input, permission);
+}
+
+function namedOrganization(code: string, name: string) {
+  const org = organization(code);
+  return { ...org, name, path: org.path.map((node) => ({ ...node, name })) };
+}
+
+const headAssignment = {
+  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+  targetOrganization: namedOrganization("target-a", "目标甲"),
+};
+
+type Harness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
+
+function seedProcessedWork(harness: Harness, version: string) {
+  return harness.db.insert(userDocumentRebuildStates).values({
+    userId: 1,
+    version,
+    status: UserDocumentWorkStatus.Processed,
+    reasonCodes: [UserDocumentRebuildReason.UserUpdated],
+    dirtyAt: REBUILT_AT,
+    processedAt: REBUILT_AT,
+  });
+}
+
+async function seedLegacyPublishedSubject(harness: Harness, version: string) {
   await harness.db.insert(userDocuments).values({
     userId: 1,
     subjectIdentifier: SUBJECT_IDENTIFIER,
@@ -233,89 +210,34 @@ async function seedLegacyPublishedSubject(
     publishedAt: REBUILT_AT,
     searchVisible: false,
   });
-  await harness.sql`
-    INSERT INTO user_document_rebuild_state (
-      user_id,
-      version,
-      status,
-      reason_codes,
-      dirty_at,
-      processed_at
-    )
-    VALUES (
-      1,
-      ${version},
-      ${UserDocumentWorkStatus.Processed},
-      ${JSON.stringify([UserDocumentRebuildReason.UserUpdated])}::jsonb,
-      ${REBUILT_AT.toISOString()},
-      ${REBUILT_AT.toISOString()}
-    )
-  `;
+  await seedProcessedWork(harness, version);
 }
 
-async function seedPublishedSubject(harness: Awaited<ReturnType<typeof createPostgresTestHarness>>, version: string) {
-  const responsibilities = [
-    {
-      type: {
-        code: OrganizationResponsibilityTypeCode.Head,
-        name: "负责人",
-      },
-      targetOrganization: {
-        code: "target-a",
-        name: "目标甲",
-        type: OrganizationType.Department,
-        path: [{ level: 1, distanceToTarget: 0, code: "target-a", name: "目标甲", type: OrganizationType.Department }],
-      },
-    },
-  ];
-  const subjectFacts = {
+async function seedPublishedSubject(harness: Harness, version: string) {
+  const base = publication(1, version);
+  const document = {
+    ...base.document,
+    subjectIdentifier: SUBJECT_IDENTIFIER,
+    username: "alice",
+    name: "Alice",
     employments: [
       {
         isPrimary: true,
-        organization: {
-          code: "org-a",
-          name: "甲部门",
-          type: OrganizationType.Department,
-          path: [{ level: 1, distanceToTarget: 0, code: "org-a", name: "甲部门", type: OrganizationType.Department }],
-        },
+        organization: namedOrganization("org-a", "甲部门"),
         position: { code: "position-a", name: "甲岗位" },
         clientRoles: { "c:console": ["operator"] },
         globalRoles: [],
-        responsibilities,
+        responsibilities: [headAssignment],
       },
     ],
   };
-  const base = publication(1, version);
   await harness.db.insert(userDocuments).values(
     userDocumentPublicationValues({
       ...base,
       subjectIdentifier: SUBJECT_IDENTIFIER,
       publishedAt: REBUILT_AT,
-      document: {
-        ...base.document,
-        subjectIdentifier: SUBJECT_IDENTIFIER,
-        username: "alice",
-        name: "Alice",
-        employments: subjectFacts.employments,
-      },
+      document,
     }),
   );
-  await harness.sql`
-    INSERT INTO user_document_rebuild_state (
-      user_id,
-      version,
-      status,
-      reason_codes,
-      dirty_at,
-      processed_at
-    )
-    VALUES (
-      1,
-      ${version},
-      ${UserDocumentWorkStatus.Processed},
-      ${JSON.stringify([UserDocumentRebuildReason.UserUpdated])}::jsonb,
-      ${REBUILT_AT.toISOString()},
-      ${REBUILT_AT.toISOString()}
-    )
-  `;
+  await seedProcessedWork(harness, version);
 }

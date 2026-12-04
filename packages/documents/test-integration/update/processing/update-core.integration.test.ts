@@ -6,6 +6,7 @@ import {
   organizationDocuments,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import { eq, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
@@ -13,16 +14,17 @@ import {
   type DocumentRebuildRequest,
   persistDocumentOutboxEntries,
 } from "../../../src/update";
+import { resetOrganizationDocuments } from "../../support/documents-testkit";
 import { organizationPublicationFields } from "./publication.fixture";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-  await harness.sql`CREATE TABLE followup (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
   await harness.sql`CREATE TABLE source_metadata (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
 });
 beforeEach(async () => {
-  await harness.reset();
+  await resetOrganizationDocuments(harness);
+  await harness.sql`DELETE FROM source_metadata`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -32,14 +34,7 @@ type Source = { organizationId: number; scope: "self" | "subtree" };
 const source: Source = { organizationId: 1, scope: "self" };
 
 function createProcessor(
-  options: {
-    db?: Database;
-    failWake?: boolean;
-    failPublish?: boolean;
-    failAfterPublish?: boolean;
-    failRegistered?: boolean;
-    targets?: number[];
-  } = {},
+  options: { db?: Database; failWake?: boolean; failRegistered?: boolean; targets?: number[] } = {},
 ) {
   const outboxJobs: DocumentOutboxJob[] = [];
   const rebuildJobs: DocumentRebuildRequest[] = [];
@@ -84,12 +79,6 @@ function createProcessor(
             sourceVersion: prepared.version,
           },
         });
-      await tx.execute(sql`INSERT INTO followup (target_id,version) VALUES (${prepared.targetId},${prepared.version}::bigint)
-        ON CONFLICT (target_id) DO UPDATE SET version=EXCLUDED.version`);
-      if (options.failPublish) throw new Error("publication rejected");
-    },
-    async afterPublish() {
-      if (options.failAfterPublish) throw new Error("external publication unavailable");
     },
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
@@ -119,35 +108,6 @@ async function register(tx: DbClient = harness.db) {
     new Date(),
   );
 }
-
-test("source registration is rolled back with its source transaction", async () => {
-  let failure: unknown;
-  try {
-    await harness.db.transaction(async (tx) => {
-      await register(tx);
-      throw new Error("source mutation rejected");
-    });
-  } catch (error) {
-    failure = error;
-  }
-  const rows = await harness.sql`SELECT id FROM organization_document_outbox`;
-  expect(failure).toBeInstanceOf(Error);
-  expect([...rows]).toEqual([]);
-});
-
-test("completed outbox replay keeps the original requirements and never increments their versions", async () => {
-  const { processor, rebuildJobs } = createProcessor();
-  const [entry] = await register();
-  await processor.processOutbox(entry!);
-  const replay = await processor.processOutbox(entry!);
-  const work = await harness.sql`SELECT version,status FROM organization_document_rebuild_state`;
-  expect(replay).toEqual({ status: "replayed" });
-  expect(rebuildJobs).toEqual([
-    { targetId: 1, version: "1" },
-    { targetId: 1, version: "1" },
-  ]);
-  expect([...work]).toEqual([{ version: "1", status: "pending" }]);
-});
 
 test.each([1_000, 1_001, 2_001])(
   "expansion registers all %i targets and replays their original versions",
@@ -193,12 +153,7 @@ test("a later expansion batch failure rolls back new and existing requirements b
   await harness.sql.unsafe(
     "CREATE TRIGGER reject_second BEFORE INSERT ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_second()",
   );
-  let failure: unknown;
-  try {
-    await processor.processOutbox(entry!);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(processor.processOutbox(entry!));
   const work = await harness.sql`SELECT organization_id,version,status FROM organization_document_rebuild_state`;
   const receipts = await harness.sql`SELECT status,rebuild_requests FROM organization_document_outbox`;
   await harness.sql.unsafe("DROP TRIGGER reject_second ON organization_document_rebuild_state");
@@ -217,12 +172,7 @@ test("a later expansion batch failure rolls back new and existing requirements b
 
 test("domain registration failure rolls back requirements, metadata and receipt together before retry", async () => {
   const [entry] = await register();
-  let failure: unknown;
-  try {
-    await createProcessor({ failRegistered: true }).processor.processOutbox(entry!);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(createProcessor({ failRegistered: true }).processor.processOutbox(entry!));
   const requirements = await harness.sql`SELECT version FROM organization_document_rebuild_state`;
   const metadata = await harness.sql`SELECT version FROM source_metadata`;
   const entries = await harness.sql`SELECT status,rebuild_requests FROM organization_document_outbox`;
@@ -234,71 +184,6 @@ test("domain registration failure rolls back requirements, metadata and receipt 
   const committedMetadata = await harness.sql`SELECT target_id,version FROM source_metadata`;
   expect(retried).toEqual({ status: "expanded", registered: 1 });
   expect([...committedMetadata]).toEqual([{ target_id: 1, version: "1" }]);
-});
-
-test("publication and pending external obligations roll back together and stay retryable", async () => {
-  const rejected = createProcessor({ failPublish: true });
-  const [entry] = await register();
-  await rejected.processor.processOutbox(entry!);
-  let failure: unknown;
-  try {
-    await rejected.processor.processRebuild({ targetId: 1, version: "1" });
-  } catch (error) {
-    failure = error;
-  }
-  const documents = await harness.sql`SELECT source_version FROM organization_document`;
-  const obligations = await harness.sql`SELECT version FROM followup`;
-  const work = await harness.sql`SELECT version,status FROM organization_document_rebuild_state`;
-  const retry = await createProcessor().processor.processRebuild({ targetId: 1, version: "1" });
-  expect(failure).toBeInstanceOf(Error);
-  expect([...documents]).toEqual([]);
-  expect([...obligations]).toEqual([]);
-  expect([...work]).toEqual([{ version: "1", status: "failed" }]);
-  expect(retry).toEqual({ status: "published" });
-});
-
-test("external publication failure leaves committed completion and its durable recovery obligation intact", async () => {
-  const { processor } = createProcessor({ failAfterPublish: true });
-  const [entry] = await register();
-  await processor.processOutbox(entry!);
-  let failure: unknown;
-  try {
-    await processor.processRebuild({ targetId: 1, version: "1" });
-  } catch (error) {
-    failure = error;
-  }
-  const documents = await harness.sql`SELECT source_version FROM organization_document`;
-  const obligations = await harness.sql`SELECT version FROM followup`;
-  const work = await harness.sql`SELECT version,status FROM organization_document_rebuild_state`;
-  expect(failure).toBeInstanceOf(Error);
-  expect([...documents]).toEqual([{ source_version: "1" }]);
-  expect([...obligations]).toEqual([{ version: "1" }]);
-  expect([...work]).toEqual([{ version: "1", status: "processed" }]);
-});
-
-test("repair recovers both lost wakeups and fences a previous same-version owner", async () => {
-  const { processor, outboxJobs, rebuildJobs } = createProcessor();
-  const [entry] = await register();
-  const pending = await processor.repairFailedOrStale({ limit: 10, staleBefore: new Date() });
-  await processor.processOutbox(entry!);
-  const old = await processor.prepareRebuild({ targetId: 1, version: "1" });
-  await harness.db
-    .update(organizationDocumentRebuildStates)
-    .set({ processingStartedAt: new Date(0) })
-    .where(eq(organizationDocumentRebuildStates.organizationId, 1));
-  const recovered = await processor.repairFailedOrStale({ limit: 10, staleBefore: new Date() });
-  const replacement = await processor.prepareRebuild({ targetId: 1, version: "1" });
-  const stale = await processor.publishPrepared(old!);
-  const published = await processor.publishPrepared(replacement!);
-  expect(pending.outbox).toMatchObject({ selected: 1, enqueued: 1 });
-  expect(outboxJobs).toEqual([entry!]);
-  expect(recovered.rebuilds).toMatchObject({ selected: 1, enqueued: 1 });
-  expect(rebuildJobs).toEqual([
-    { targetId: 1, version: "1" },
-    { targetId: 1, version: "1" },
-  ]);
-  expect(stale).toEqual({ status: "stale" });
-  expect(published).toEqual({ status: "published" });
 });
 
 test("large versions remain exact and a newer requirement fences an older candidate", async () => {

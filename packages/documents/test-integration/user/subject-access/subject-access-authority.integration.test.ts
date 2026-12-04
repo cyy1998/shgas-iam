@@ -11,7 +11,7 @@ import { seedUser } from "@iam/db/testing/seed";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/worker";
-import { seedPublishedUser } from "../../support/documents-testkit";
+import { resetUserDocuments, seedPublishedUser } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const SUBJECT_IDENTIFIER = "e84250ac-69ec-4a6e-aa10-84cb1dc43ebb";
@@ -25,7 +25,7 @@ describe("Subject Access PostgreSQL authority", () => {
   });
 
   beforeEach(async () => {
-    await harness.reset();
+    await resetUserDocuments(harness);
   });
 
   afterAll(async () => {

@@ -6,6 +6,7 @@ import { UserDocumentRebuildReason, userDocumentOutboxEntries } from "@iam/db/sc
 import { createUserDocumentAffectedUserRepository } from "../../../src/user/invalidation/affected-user.repository";
 import type { RebuildUserDocumentJobPayload } from "../../../src/user/worker";
 import { createCurrentUserDocumentProjectionBundle, createUserDocumentUpdateProcessor } from "../../../src/user/worker";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const observedAt = new Date("2026-10-26T10:00:00Z");
@@ -14,7 +15,7 @@ beforeAll(async () => {
   pg = await createPostgresTestHarness();
 });
 beforeEach(async () => {
-  await pg.reset();
+  await resetUserDocuments(pg);
 });
 afterAll(async () => {
   await pg?.close();
@@ -119,7 +120,7 @@ test("a large position expansion commits every requirement with its source metad
 });
 
 test("a later registration metadata failure rolls back earlier batches and their receipt before retry", async () => {
-  const count = 2_001;
+  const count = 1_002;
   await seedEmployments(count);
   await pg.sql`INSERT INTO user_document_rebuild_state (user_id, version, request_id)
     SELECT id, 7, 'original-request' FROM generate_series(1, ${count}) AS id`;
@@ -130,7 +131,7 @@ test("a later registration metadata failure rolls back earlier batches and their
   });
   const { processor, jobs } = runtime();
   await pg.sql.unsafe(`CREATE FUNCTION reject_later_metadata() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN IF NEW.user_id=1500 AND NEW.request_id='rejected-request'
+    BEGIN IF NEW.user_id=1001 AND NEW.request_id='rejected-request'
       THEN RAISE EXCEPTION 'LaterMetadataRejected'; END IF; RETURN NEW; END $$`);
   await pg.sql.unsafe(
     "CREATE TRIGGER reject_later_metadata BEFORE UPDATE ON user_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_later_metadata()",

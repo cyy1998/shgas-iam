@@ -6,30 +6,28 @@ import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "../../../src/organization/query";
-import {
-  createOrganizationDocumentProcessor,
-  createOrganizationDocumentVerifier,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "../../../src/organization/worker";
+import { createOrganizationDocumentVerifier } from "../../../src/organization/worker";
+import { createOrganizationDocumentTestRuntime, snapshotOrganizationDocuments } from "../../support/documents-testkit";
 
 let harness: DrizzlePostgresTestHarness;
+let restore: () => Promise<void>;
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-});
-beforeEach(async () => {
-  await harness.reset();
   await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status, is_delete)
     VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}, ${OrganizationStatus.Pause}, false),
       (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department}, ${OrganizationStatus.Disable}, true)`;
   await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
+  await publishAll();
+  restore = await snapshotOrganizationDocuments(harness);
 });
+beforeEach(() => restore());
 afterAll(async () => {
   await harness?.close();
 });
 
 test("full verification rejects every missing publication and deletion tombstone before first build", async () => {
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  await clearPublications();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.counts).toMatchObject({ organizations: 2, deletedOrganizations: 1, documents: 0, rebuildStates: 0 });
@@ -40,8 +38,7 @@ test("full verification rejects every missing publication and deletion tombstone
 });
 
 test("normal first build passes a complete independent inventory including processed deletion tombstones", async () => {
-  await publishAll();
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report).toMatchObject({
     schemaVersion: 2,
@@ -60,7 +57,6 @@ test("normal first build passes a complete independent inventory including proce
 });
 
 test("valid publications still require a validated, enforced v2 CHECK", async () => {
-  await publishAll();
   const verifier = createOrganizationDocumentVerifier({ db: harness.db });
   const [check] = await harness.sql<{ definition: string }[]>`
     SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
@@ -94,6 +90,7 @@ test("valid publications still require a validated, enforced v2 CHECK", async ()
 });
 
 test("backfill publishes past both missing and lagging Rebuild State versions", async () => {
+  await clearPublications();
   await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
     VALUES (1, 1, 7, false), (2, 1, 11, false)`;
   await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version) VALUES (2, 3)`;
@@ -104,36 +101,28 @@ test("backfill publishes past both missing and lagging Rebuild State versions", 
     { organization_id: 1, schema_version: 2, source_version: "8", search_visible: true },
     { organization_id: 2, schema_version: 2, source_version: "12", search_visible: false },
   ]);
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
   expect(report.status).toBe("passed");
 });
 
 async function publishAll() {
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
+  const { processor, drain } = createOrganizationDocumentTestRuntime(harness.db);
   await processor.backfillAllOrganizations({ batchSize: 1 });
-  for (const payload of sourceJobs) await processor.processOutbox(payload);
-  for (const payload of rebuildJobs) await processor.processRebuild(payload);
-  return processor;
+  await drain();
+}
+
+async function clearPublications() {
+  await harness.sql`DELETE FROM organization_document;
+    DELETE FROM organization_document_rebuild_state; DELETE FROM organization_document_outbox`.simple();
+}
+
+function verify() {
+  return createOrganizationDocumentVerifier({ db: harness.db }).verify();
 }
 
 test("verification rejects old schema rows including tombstones while online search only filters those rows", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization_document SET schema_version = 1`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
   const search = createOrganizationDocumentQueryService({
     repository: createOrganizationDocumentQueryRepository(harness.db),
   });
@@ -163,10 +152,9 @@ for (const [column, mutation, invalid] of [
   ],
 ] as const) {
   test(`verification detects drift in ${column} without changing stored rows`, async () => {
-    await publishAll();
     await harness.sql.unsafe(`UPDATE organization_document SET ${mutation} WHERE organization_id = 1`);
     const before = await harness.sql`SELECT * FROM organization_document ORDER BY organization_id`;
-    const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+    const report = await verify();
     const after = await harness.sql`SELECT * FROM organization_document ORDER BY organization_id`;
 
     expect(report.status).toBe("failed");
@@ -184,20 +172,18 @@ for (const [column, mutation, invalid] of [
 }
 
 test("verification compares full source facts and deletion state rather than trusting structurally valid documents", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization SET org_name = 'New root', is_virtual = true WHERE id = 1`;
   await harness.sql`UPDATE organization SET is_delete = false WHERE id = 2`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({ code: "source-mismatch", count: 2, organizationIds: [1, 2], outboxIds: [] });
 });
 
 test("verification reports all invalid source paths without aborting the remaining organization scan", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization SET is_delete = false WHERE id = 2`;
   await harness.sql`UPDATE organization SET path = '/999' WHERE id = 1`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({
@@ -210,13 +196,12 @@ test("verification reports all invalid source paths without aborting the remaini
 
 for (const status of ["pending", "processing", "failed"] as const) {
   test(`full verification rejects ${status} work in both durable stages`, async () => {
-    await publishAll();
     const token = status === "processing" ? randomUUID() : null;
     const startedAt = status === "processing" ? new Date().toISOString() : null;
     await harness.sql`UPDATE organization_document_outbox SET status = ${status}, processing_token = ${token}, processing_started_at = ${startedAt}, processed_at = NULL`;
     await harness.sql`UPDATE organization_document_rebuild_state SET status = ${status}, processing_token = ${token}, processing_started_at = ${startedAt}, processed_at = NULL`;
     const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
-    const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+    const report = await verify();
 
     expect(report.status).toBe("failed");
     expect(report.failures).toContainEqual({
@@ -235,9 +220,8 @@ for (const status of ["pending", "processing", "failed"] as const) {
 }
 
 test("verification rejects publication versions that differ from processed work for live rows and tombstones", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization_document SET source_version = 9`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({
@@ -249,11 +233,10 @@ test("verification rejects publication versions that differ from processed work 
 });
 
 test("processed status cannot replace completion receipts for either durable stage", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization_document_outbox SET processed_at = NULL`;
   await harness.sql`UPDATE organization_document_rebuild_state SET processed_at = NULL`;
   const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({
@@ -271,10 +254,9 @@ test("processed status cannot replace completion receipts for either durable sta
 });
 
 test("verification rejects completed source events whose recorded rebuild versions were never fulfilled", async () => {
-  await publishAll();
   await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = jsonb_build_array(jsonb_build_object('targetId', organization_id, 'version', '9'))`;
   const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({
@@ -287,12 +269,11 @@ test("verification rejects completed source events whose recorded rebuild versio
 
 for (const corruption of ["empty", "invalid-version"] as const) {
   test(`verification diagnoses ${corruption} expansion receipts instead of trusting processed status`, async () => {
-    await publishAll();
     if (corruption === "empty")
       await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = '[]'::jsonb`;
     else
       await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = jsonb_build_array(jsonb_build_object('targetId', organization_id, 'version', 'invalid'))`;
-    const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+    const report = await verify();
     const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
 
     expect(report.status).toBe("failed");
@@ -306,13 +287,12 @@ for (const corruption of ["empty", "invalid-version"] as const) {
 }
 
 test("full verification rejects orphan publications and durable work outside the source inventory", async () => {
-  await publishAll();
   const outboxId = randomUUID();
   await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible) VALUES (999, 2, 1, false)`;
   await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version, status, processed_at) VALUES (999, 1, 'processed', now())`;
   await harness.sql`INSERT INTO organization_document_outbox (id, organization_id, scope, status, processed_at, rebuild_requests)
     VALUES (${outboxId}, 999, 'self', 'processed', now(), '[{"targetId":999,"version":"1"}]'::jsonb)`;
-  const report = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const report = await verify();
 
   expect(report.status).toBe("failed");
   expect(report.failures).toContainEqual({ code: "orphan-document", count: 1, organizationIds: [999], outboxIds: [] });
@@ -331,7 +311,6 @@ test("full verification rejects orphan publications and durable work outside the
 });
 
 test("source reader, publications, deletion counts and both work stages share one repeatable-read snapshot", async () => {
-  await publishAll();
   const locked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const writer = harness.sql.begin(async (tx) => {
@@ -344,7 +323,7 @@ test("source reader, publications, deletion counts and both work stages share on
     await tx`UPDATE organization_document_outbox SET rebuild_requests = '[{"targetId":1,"version":"2"}]'::jsonb WHERE organization_id = 1`;
   });
   await locked.promise;
-  const verifying = createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const verifying = verify();
   try {
     const deadline = Date.now() + 5000;
     let waiting = false;
@@ -363,7 +342,7 @@ test("source reader, publications, deletion counts and both work stages share on
     await writer;
   }
   const during = await verifying;
-  const after = await createOrganizationDocumentVerifier({ db: harness.db }).verify();
+  const after = await verify();
   expect(during).toMatchObject({
     status: "passed",
     counts: { deletedOrganizations: 1, visibleDocuments: 1, tombstones: 1 },
