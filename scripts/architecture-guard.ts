@@ -69,6 +69,8 @@ const customSsoSource = `${backendSource}/protocols/custom-sso`;
 const roleAssignmentSchema = `${backendSource}/platform/db/schema`;
 const roleAssignmentSchemaOwners = [
   `${backendSource}/directory/assignment-resolution/role-assignment`,
+  `${backendSource}/directory/role`,
+  `${backendSource}/directory/initialization`,
   `${backendSource}/surfaces/admin/services/role`,
   `${backendSource}/surfaces/ops/commands/initialization`,
 ];
@@ -85,7 +87,7 @@ const backendDependencies = new Map<string, readonly string[]>([
 const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
 const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
 const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
-const convergedSurfaces = new Set<string>(["sso", "worker", "integration"]);
+const convergedSurfaces = new Set<string>(["sso", "worker", "integration", "auth"]);
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);
