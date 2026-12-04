@@ -1,14 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import {
-  ClientStatus,
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  ClientDelegationStatus as Status,
-  UserStatus,
-} from "@iam/contracts";
-import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
+import { ClientStatus, OrganizationStatus, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts";
+import { users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedOrganization, seedUser } from "@iam/db/testing/seed";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
@@ -43,23 +37,18 @@ beforeEach(async () => {
     clients: { redis },
   } = await redisHarness.openScope("self-delegation", ["redis"]);
   sessionFixture = createSessionFixture(redis, env);
-  await harness.db.insert(users).values([
-    { username: "alice", name: "Alice", subjectIdentifier: aliceSubject, password: "secret", mobile: "13800000000" },
-    { username: "bob", name: "Bob", subjectIdentifier: bobSubject },
-    { username: "carol", name: "Carol" },
-  ]);
-  await harness.db
-    .insert(clients)
-    .values({ clientCode: "expenses", clientName: "报销系统", clientSecret: "private-secret", extAttributes: {} });
-  await harness.db.insert(clients).values(personalDelegationClient);
-  await harness.db.insert(organizations).values({
-    orgCode: "FINANCE",
-    orgName: "财务部",
-    path: "FINANCE",
-    level: OrganizationLevel.One,
-    orgType: OrganizationType.Department,
+  await seedUser(harness.db, {
+    username: "alice",
+    name: "Alice",
+    subjectIdentifier: aliceSubject,
+    password: "secret",
+    mobile: "13800000000",
   });
-  await harness.db.insert(organizationClosures).values({ ancestorId: 1, descendantId: 1, depth: 0 });
+  await seedUser(harness.db, { username: "bob", name: "Bob", subjectIdentifier: bobSubject });
+  await seedUser(harness.db, { username: "carol", name: "Carol" });
+  await seedClient(harness.db, { clientCode: "expenses", clientName: "报销系统", clientSecret: "private-secret" });
+  await seedClient(harness.db, personalDelegationClient);
+  await seedOrganization(harness.db, { orgCode: "FINANCE", orgName: "财务部" });
 });
 async function request(path: string, body: unknown, options: { subject?: string; method?: string } = {}) {
   const subject = options.subject ?? aliceSubject;
@@ -114,25 +103,15 @@ test("selection directories expose only enabled safe identities and exclude the 
     .update(users)
     .set({ password: "secret-password", mobile: "13900000000", wxId: "private-wx" })
     .where(eq(users.username, "bob"));
-  await harness.db.insert(users).values([
-    { username: "paused", name: "Paused", status: UserStatus.Pause },
-    { username: "deleted", name: "Deleted", isDelete: true },
-  ]);
-  await harness.db.insert(clients).values({
+  await seedUser(harness.db, { username: "paused", name: "Paused", status: UserStatus.Pause });
+  await seedUser(harness.db, { username: "deleted", name: "Deleted", isDelete: true });
+  await seedClient(harness.db, {
     clientCode: "paused",
     clientName: "Paused",
     clientSecret: "private",
     status: ClientStatus.Maintenance,
-    extAttributes: {},
   });
-  await harness.db.insert(organizations).values({
-    orgCode: "CLOSED",
-    orgName: "Closed",
-    path: "CLOSED",
-    level: OrganizationLevel.One,
-    orgType: OrganizationType.Department,
-    status: OrganizationStatus.Disable,
-  });
+  await seedOrganization(harness.db, { orgCode: "CLOSED", orgName: "Closed", status: OrganizationStatus.Disable });
   const people = await request("/choices/users", undefined, { method: "GET" });
   expect(people.status).toBe(200);
   expect(people.body.data).toEqual([

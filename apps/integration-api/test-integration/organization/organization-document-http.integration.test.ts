@@ -2,8 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { ClientStatus, OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { customAttributeDefinitions, organizationClosures, organizationDocuments, organizations } from "@iam/db/schema";
+import { customAttributeDefinitions, organizationDocuments, organizations } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization, seedOrgTree } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -765,65 +766,33 @@ async function tombstone(id: number) {
 }
 
 async function seedTree() {
-  await harness.db.insert(organizations).values([
-    {
-      id: 30,
-      orgCode: "ROOT",
-      orgName: "根组织",
-      orgType: OrganizationType.Company,
-      status: OrganizationStatus.Disable,
-      level: 1,
-      parentId: -1,
-      path: "/30",
-      isVirtual: false,
-      isEntity: true,
-    },
-    {
-      id: 20,
-      orgCode: "COMPANY",
-      orgName: "公司",
-      orgType: OrganizationType.Company,
-      status: OrganizationStatus.Pause,
-      level: 2,
-      parentId: 30,
-      path: "/30/20",
-      isVirtual: false,
-      isEntity: true,
-    },
-    {
-      id: 10,
-      orgCode: "DEPT",
-      orgName: "已发布部门",
-      orgType: OrganizationType.Department,
-      status: OrganizationStatus.Enable,
-      level: 3,
-      parentId: 20,
-      path: "/30/20/10",
-      isVirtual: false,
-      isEntity: true,
-    },
-    {
-      id: 40,
-      orgCode: "OTHER",
-      orgName: "另一个根",
-      orgType: OrganizationType.Virtual,
-      status: OrganizationStatus.Enable,
-      level: 1,
-      parentId: -1,
-      path: "/40",
-      isVirtual: true,
-      isEntity: false,
-    },
-  ]);
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: 30, descendantId: 30, depth: 0 },
-    { ancestorId: 30, descendantId: 20, depth: 1 },
-    { ancestorId: 20, descendantId: 20, depth: 0 },
-    { ancestorId: 30, descendantId: 10, depth: 2 },
-    { ancestorId: 20, descendantId: 10, depth: 1 },
-    { ancestorId: 10, descendantId: 10, depth: 0 },
-    { ancestorId: 40, descendantId: 40, depth: 0 },
-  ]);
+  await seedOrgTree(harness.db, {
+    id: 30,
+    orgCode: "ROOT",
+    orgName: "根组织",
+    orgType: OrganizationType.Company,
+    status: OrganizationStatus.Disable,
+    isEntity: true,
+    children: [
+      {
+        id: 20,
+        orgCode: "COMPANY",
+        orgName: "公司",
+        orgType: OrganizationType.Company,
+        status: OrganizationStatus.Pause,
+        isEntity: true,
+        children: [{ id: 10, orgCode: "DEPT", orgName: "已发布部门", isEntity: true }],
+      },
+    ],
+  });
+  await seedOrganization(harness.db, {
+    id: 40,
+    orgCode: "OTHER",
+    orgName: "另一个根",
+    orgType: OrganizationType.Virtual,
+    isVirtual: true,
+    isEntity: false,
+  });
 }
 
 async function publishAll() {

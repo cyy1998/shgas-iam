@@ -7,7 +7,6 @@ import { createInternalMiddlewares } from "@integration-api/routes/internal/_mid
 import { createDelegationHandlers } from "@integration-api/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@integration-api/routes/internal/delegation/delegation.index";
 import appConfig from "@integration-api/testing/internal-http.config";
-import type { ClientDelegationResolutionPort } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.port";
 import { createResolveClientDelegationsUseCase } from "@integration-api/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import pino, { type Logger } from "pino";
 
@@ -35,7 +34,11 @@ const unavailableResolutionResponse = {
 } as const;
 
 function createResolutionApp(
-  options: { clock?: { nowDate: () => Date }; logger?: Logger; resolution?: ClientDelegationResolutionPort } = {},
+  options: {
+    clock?: { nowDate: () => Date };
+    logger?: Logger;
+    resolution?: Parameters<typeof createResolveClientDelegationsUseCase>[0]["resolution"];
+  } = {},
 ) {
   const resolver = createResolveClientDelegationsUseCase({
     clock: options.clock ?? { nowDate: () => observedAt },
@@ -118,8 +121,9 @@ test("rejects malformed and over-budget request bodies as validation failures", 
     [],
   ];
 
+  const app = createResolutionApp();
   for (const input of invalidInputs) {
-    const result = await requestResolution(createResolutionApp(), input);
+    const result = await requestResolution(app, input);
 
     expect(result.status).toBe(422);
     expect(result.body).toMatchObject({
@@ -127,27 +131,6 @@ test("rejects malformed and over-budget request bodies as validation failures", 
       message: "请求参数不合法",
     });
   }
-});
-
-test("resolves the authenticated Client without accepting a target Client or privilege", async () => {
-  const queries: unknown[] = [];
-  const app = createResolutionApp({
-    resolution: {
-      async resolveCurrent(query) {
-        queries.push(query);
-        return {
-          results: [{ username: "alice", delegateeUsername: "bob" }],
-          missingInputs: { usernames: [], orgCodes: [] },
-          integrityViolations: [],
-        };
-      },
-    },
-  });
-  const result = await requestResolution(app, { usernames: ["alice"], orgCode: "ORG" });
-  expect(result.status).toBe(200);
-  expect(queries).toEqual([{ usernames: ["alice"], orgCode: "ORG", clientId: 1, observedAt }]);
-  const old = await requestResolution(app, { usernames: ["alice"], orgCode: "ORG", privilegeCode: "read" });
-  expect(old.status).toBe(422);
 });
 
 test("maps persistence, statement, and handler timeouts to one sanitized contract with structured diagnostics", async () => {

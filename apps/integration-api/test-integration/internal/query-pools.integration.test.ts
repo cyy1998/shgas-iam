@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient } from "@iam/db/testing/seed";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
@@ -20,11 +20,10 @@ test("the dedicated query deadlines fail closed and the remaining service stays 
   const release = Promise.withResolvers<void>();
   let holder: Promise<unknown> | undefined;
   try {
-    await pg.db.insert(clients).values({
+    await seedClient(pg.db, {
       clientCode: "queries",
       clientName: "Queries",
       clientSecret: "query-test-key",
-      extAttributes: {},
     });
     const headers = { apikey: "query-test-key", "Content-Type": "application/json" };
     const checks = [

@@ -10,10 +10,7 @@ import {
 import { OrganizationDocumentSearchResultSchema } from "@iam/contracts";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { OrganizationDocumentFilterValidationError, OrganizationDocumentSchema } from "@iam/documents/organization";
-import {
-  OrganizationCreateDtoSchema,
-  OrganizationUpdateDtoSchema,
-} from "@integration-api/services/organization/organization.schema";
+import { OrganizationCreateDtoSchema, OrganizationUpdateDtoSchema } from "@iam/domain/organization";
 import { validateDirectorySearchBody } from "../_directory-search-body";
 import { internalClientSecurity } from "../authz";
 import { OrganizationDocumentSearchBodySchema } from "./organization.schema";

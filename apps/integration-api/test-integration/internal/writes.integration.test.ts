@@ -1,17 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { OrganizationLevel, OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts";
 import {
   auditLogs,
-  clients,
   employments,
-  organizationClosures,
   organizationDocumentOutboxEntries,
   organizations,
-  positions,
   userDocumentOutboxEntries,
   users,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedOrganization, seedPosition } from "@iam/db/testing/seed";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
 import pino from "pino";
@@ -43,32 +41,13 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
   });
   const close = integrationRedis.registerStopExecutor(api.close);
   try {
-    const [parent] = await pg.db
-      .insert(organizations)
-      .values({
-        orgCode: "GY",
-        orgName: "Purveyor root",
-        path: "",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Company,
-      })
-      .returning();
-    await pg.db
-      .update(organizations)
-      .set({ path: `/${parent!.id}` })
-      .where(eq(organizations.id, parent!.id));
-    await pg.db.insert(organizationClosures).values({ ancestorId: parent!.id, descendantId: parent!.id, depth: 0 });
-    await pg.db.insert(positions).values({ posCode: "P001", posName: "Supplier Contact" });
-    await pg.db.insert(clients).values({
-      clientCode: "directory",
-      clientName: "Directory",
-      clientSecret: "writes-test-key",
-      extAttributes: {},
-    });
+    await seedOrganization(pg.db, { orgCode: "GY", orgName: "Purveyor root", orgType: OrganizationType.Company });
+    await seedPosition(pg.db, { posCode: "P001", posName: "Supplier Contact" });
+    await seedClient(pg.db, { clientCode: "directory", clientSecret: "writes-test-key" });
     const write = (method: "POST" | "PUT", path: string, body: unknown) =>
       api.app.request(`/internal/${path}`, {
         method,
-        headers: { apikey: "writes-test-key", "Content-Type": "application/json" },
+        headers: { apikey: "writes-test-key", "Content-Type": "application/json", Client: "forged-client" },
         body: JSON.stringify(body),
       });
 
@@ -99,7 +78,15 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
         },
         contact: { username: "contact-one" },
         jobs: expect.any(Array),
-        audits: [{ actorClientCode: "directory", targetCode: "contact-one" }],
+        audits: [
+          {
+            actorClientCode: "directory",
+            targetCode: "contact-one",
+            route: "/internal/users/purveyor/contacts",
+            method: "POST",
+            details: { existingContact: false, mobile: "138****0001" },
+          },
+        ],
       },
     ]);
     const contact = await pg.db.select().from(users).where(eq(users.username, "contact-one"));

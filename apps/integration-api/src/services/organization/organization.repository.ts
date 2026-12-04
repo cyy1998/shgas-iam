@@ -3,11 +3,12 @@ import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { compactUpdate, firstRow } from "@iam/db/query-utils";
 import { organizationClosures, organizations } from "@iam/db/schema";
-import { type Organization, OrganizationCodeExistsError } from "@iam/domain/organization";
-import type {
-  OrganizationCreateDto,
-  OrganizationUpdateDto,
-} from "@integration-api/services/organization/organization.type";
+import {
+  type Organization,
+  OrganizationCodeExistsError,
+  type OrganizationCreateDto,
+  type OrganizationUpdateDto,
+} from "@iam/domain/organization";
 import { and, eq, inArray } from "drizzle-orm";
 
 export function createOrganizationRepository(db: DbClient) {

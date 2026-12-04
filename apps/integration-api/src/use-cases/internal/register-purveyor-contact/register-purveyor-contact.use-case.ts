@@ -2,10 +2,22 @@ import { UserType } from "@iam/contracts";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { normalizeRegisteredIdentifier } from "@iam/domain/user";
 import { CustomError } from "@iam/runtime/errors";
+import type { ApiRequestContext, InternalAuditActor } from "@integration-api/services/audit/audit.context";
 import { withApiRequestContext } from "@integration-api/services/audit/audit.context";
 import { buildInternalPurveyorContactRegisterAudit } from "@integration-api/services/audit/events/internal.audit";
 import type { RegisterPurveyorContactUseCaseDeps } from "./register-purveyor-contact.port";
-import type { RegisterPurveyorContactInput, RegisterPurveyorContactOptions } from "./register-purveyor-contact.type";
+
+interface RegisterPurveyorContactInput {
+  username: string;
+  mobile: string;
+  name: string;
+  orgCode: string;
+}
+
+export interface RegisterPurveyorContactOptions {
+  actor: InternalAuditActor;
+  requestContext?: ApiRequestContext;
+}
 
 class ConcurrentContactAppearedError extends Error {}
 class ConcurrentContactDisappearedError extends Error {}

@@ -1,13 +1,20 @@
+import type { ClientDelegationResolutionRepository } from "@integration-api/services/delegation/client-delegation-resolution.repository";
 import type {
   ClientDelegationResolutionMissingInputs,
+  ClientDelegationResolutionQuery,
   ClientDelegationResolutionResult,
 } from "@integration-api/services/delegation/client-delegation-resolution.type";
 import {
   ClientDelegationResolutionInputNotFoundError,
   ClientDelegationResolutionUnavailableError,
 } from "./resolve-client-delegations.error";
-import type { ResolveClientDelegationsUseCaseDeps } from "./resolve-client-delegations.port";
-import type { ResolveClientDelegationsInput } from "./resolve-client-delegations.type";
+
+type ResolveClientDelegationsInput = Omit<ClientDelegationResolutionQuery, "observedAt">;
+
+interface ResolveClientDelegationsUseCaseDeps {
+  clock: { nowDate: () => Date };
+  resolution: Pick<ClientDelegationResolutionRepository, "resolveCurrent">;
+}
 
 function hasMissingInputs(input: ClientDelegationResolutionMissingInputs) {
   return input.usernames.length > 0 || input.orgCodes.length > 0;
