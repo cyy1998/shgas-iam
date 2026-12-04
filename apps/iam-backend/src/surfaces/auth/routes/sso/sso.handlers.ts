@@ -1,6 +1,6 @@
 import type { LoginWithOaUseCase, LoginWithWechatUseCase } from "@backend/identity/authentication/login";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
@@ -29,7 +29,7 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
             token,
             currentSessionToken: sessionId,
           },
-          { requestContext: getApiAuditRequestContext(c) },
+          { requestContext: getAuditRequestContext(c, "auth-api") },
         ),
     );
     if (data.kind === "authenticated" || globalSessionCookie === undefined) {
@@ -54,7 +54,7 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
     const { code, redirectUrl, client, state } = c.req.valid("query");
     const data = await deps.authentication.loginWithWechat.execute(
       { code },
-      { requestContext: getApiAuditRequestContext(c) },
+      { requestContext: getAuditRequestContext(c, "auth-api") },
     );
     setCookie(c, "global_session", data.token, {
       httpOnly: true,

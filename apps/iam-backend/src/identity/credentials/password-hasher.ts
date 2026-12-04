@@ -1,6 +1,5 @@
 import { WeakPasswordError } from "@backend/directory/domain/user";
-import type { User } from "@backend/platform/db/schema/public";
-import type { UserPasswordHelperDeps } from "./user.port";
+import type { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 
 const LETTER_CHECK_REGEX = /[a-z]/i;
 const DIGIT_CHECK_REGEX = /\d/;
@@ -18,13 +17,13 @@ export function assertStrongPassword(password: string) {
   }
 }
 
-export function createUserPasswordHelper(deps: UserPasswordHelperDeps) {
+export function createUserPasswordHelper(passwordHasher: ReturnType<typeof createPasswordHasher>) {
   async function hashUserPassword(password: string) {
-    return await deps.passwordHasher.hashPassword(password);
+    return await passwordHasher.hashPassword(password);
   }
 
-  async function verifyUserPassword(user: Pick<User, "password">, inputPassword: string) {
-    return user.password ? await deps.passwordHasher.verifyPassword(inputPassword, user.password) : false;
+  async function verifyUserPassword(user: { password: string | null }, inputPassword: string) {
+    return user.password ? await passwordHasher.verifyPassword(inputPassword, user.password) : false;
   }
 
   return {

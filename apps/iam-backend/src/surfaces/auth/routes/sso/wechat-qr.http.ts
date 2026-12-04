@@ -8,12 +8,12 @@ import type {
   WechatQrMobileUseCase,
   WechatQrState,
 } from "@backend/identity/authentication/wechat-qr";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import type { OpenBindings } from "@backend/surfaces/auth/routes/open/open.type";
 import type { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import {
   IMAGE_CAPTCHA_PROOF_HEADER,
   WechatQrBindPasswordSchema,
@@ -118,7 +118,7 @@ export function createWechatQrDesktopRouter(options: {
       return c.json(resp.ok({ decision: "continue" }));
     };
     function auditContext(c: Context, suffix: string) {
-      return { ...getApiAuditRequestContext(c), route: `/auth/wechat-qr/:requestId/${suffix}` };
+      return { ...getAuditRequestContext(c, "auth-api"), route: `/auth/wechat-qr/:requestId/${suffix}` };
     }
     router.post("/:requestId/complete", async (c) => {
       const requestId = WechatQrIdSchema.safeParse(c.req.param("requestId"));

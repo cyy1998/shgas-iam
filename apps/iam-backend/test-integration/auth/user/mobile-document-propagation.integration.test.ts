@@ -1,16 +1,18 @@
 import { expect, test } from "bun:test";
 import { UserNotFoundError } from "@backend/directory/domain/user";
+import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
+import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { createSmsChallengeService } from "@backend/identity/authentication/sms-challenge";
-import { createAuditLogWriter } from "@backend/platform/db/audit";
+import {
+  createUserMobileBinding,
+  createUserSelfCommands,
+  type UserMobileBindingDeps,
+} from "@backend/identity/credentials/self-commands";
+import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { auditLogs, userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAuthApiRepositories } from "@backend/surfaces/auth/composition/repositories";
-import { createAuthApiUnitOfWork } from "@backend/surfaces/auth/composition/tx";
-import type { UserMobileBindingDeps } from "@backend/surfaces/auth/services/user/user.port";
-import { createUserService } from "@backend/surfaces/auth/services/user/user.service";
-import { createUserMobileBinding } from "@backend/surfaces/auth/services/user/user-mobile-binding.helper";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { UserStatus } from "@iam/contracts-core";
 import Redis from "ioredis";
@@ -32,7 +34,7 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   const scope = { purpose: "bind_mobile", userId: user.id, phone } as const;
   const code = "004217";
   const { smsChallenge, redis, closeRedis } = createSmsFixture();
-  const repositories = createAuthApiRepositories(getDatabase().db);
+  const userRepository = createAuthUserFacts(getDatabase().db);
   const service = makeUserService(
     {
       ...smsChallenge,
@@ -52,7 +54,7 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
     const pending = service.setMobile(user.id, phone, code);
     try {
       await Promise.race([consumed.promise, pending]);
-      const paused = await repositories.user.updateEnabledUserStatus(user.id, UserStatus.Pause);
+      const paused = await userRepository.updateEnabledUserStatus(user.id, UserStatus.Pause);
       expect(paused?.status).toBe(UserStatus.Pause);
       continueWrite.resolve();
       const [failed] = await Promise.allSettled([pending]);
@@ -82,37 +84,37 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
 });
 
 function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], redis: UserMobileBindingDeps["redis"]) {
-  const repositories = createAuthApiRepositories(getDatabase().db);
-  const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: repositories.audit });
-  const uow = createAuthApiUnitOfWork({
-    db: getDatabase().db,
-    logger: { warn() {}, error() {} },
-    clock: { nowDate: () => new Date("2026-10-26T12:00:00Z") },
-    userDocumentJobProducer: {
-      async enqueueOutboxEntries(entries) {
-        return { enqueued: entries.length, jobIds: [] };
-      },
-    },
+  const { db } = getDatabase();
+  const userRepository = createAuthUserFacts(db);
+  const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
+  const uow = createSourceUnitOfWork(db, { warn() {}, error() {} });
+  const mobileBinding = createUserMobileBinding({
+    isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
+    auditLogWriter,
+    smsChallenge,
+    redis,
+    checkValidPhoneNumber: () => true,
   });
-  return createUserService({
-    userRepository: repositories.user,
-    documentQuery: { getLoginProfileByUserId: unused, getMobileByUsername: unused },
-    mobileBinding: createUserMobileBinding({
-      userRepository: repositories.user,
-      auditLogWriter,
-      smsChallenge,
-      redis,
-      checkValidPhoneNumber: () => true,
-    }),
+  return createUserSelfCommands({
+    userRepository,
+    getLoginProfileByUserId: unused,
+    getMobileByUsername: unused,
+    consumeBindingCode: mobileBinding.consumeBindingCode,
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },
-    sessionRevocation: { revokeUserSessions: unused },
-    subjectAccessLifecycle: { run: unused },
-    uow: mapUnitOfWork(uow, (tx) => ({
-      userRepository: tx.repositories.user,
-      auditLogWriter: tx.auditLogWriter,
-      subjectAccessMutation: tx.subjectAccessMutation,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
+    revokeUserSessions: unused,
+    runSubjectAccessLifecycle: unused,
+    recordUserDocumentChange: (tx, change) =>
+      createUserDocumentInvalidation({
+        db: tx.db,
+        lifecycle: tx,
+        clock: { nowDate: () => new Date("2026-10-26T12:00:00Z") },
+        jobProducer: {
+          async enqueueOutboxEntries(entries) {
+            return { enqueued: entries.length, jobIds: [] };
+          },
+        },
+      }).recordChanges([change]),
+    uow,
   });
 }
 

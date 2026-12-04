@@ -1,14 +1,13 @@
+import type { UserMobileBinding, UserSelfCommands } from "@backend/identity/credentials/self-commands";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type { UserService } from "@backend/surfaces/auth/services/user/user.service";
-import type { UserMobileBinding } from "@backend/surfaces/auth/services/user/user-mobile-binding.helper";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { PublicRouteHandler } from "./public.type";
 
 export interface CreatePublicHandlersDeps {
-  userService: Pick<UserService, "getActiveUserBySubjectIdentifier" | "setMobile" | "setPassword">;
-  mobileBinding: Pick<UserMobileBinding, "sendBindingCode">;
+  userService: UserSelfCommands;
+  sendBindingCode: UserMobileBinding["sendBindingCode"];
 }
 
 export function createPublicHandlers(deps: CreatePublicHandlersDeps) {
@@ -24,7 +23,7 @@ export function createPublicHandlers(deps: CreatePublicHandlersDeps) {
     const { oldPassword, newPassword } = c.req.valid("json");
     const account = await resolveAccount(c.get("subjectIdentifier"));
     const data = await deps.userService.setPassword(account.username, oldPassword, newPassword, {
-      requestContext: getApiAuditRequestContext(c),
+      requestContext: getAuditRequestContext(c, "auth-api"),
     });
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
@@ -33,7 +32,7 @@ export function createPublicHandlers(deps: CreatePublicHandlersDeps) {
     const { phoneNumber, code } = c.req.valid("json");
     const account = await resolveAccount(c.get("subjectIdentifier"));
     await deps.userService.setMobile(account.id, phoneNumber, code, {
-      requestContext: getApiAuditRequestContext(c),
+      requestContext: getAuditRequestContext(c, "auth-api"),
     });
     return c.json(resp.ok(true), HttpStatusCodes.OK);
   };
@@ -41,8 +40,8 @@ export function createPublicHandlers(deps: CreatePublicHandlersDeps) {
   const mobileSendCode: PublicRouteHandler<"mobileSendCode"> = async (c) => {
     const { phoneNumber } = c.req.valid("json");
     const account = await resolveAccount(c.get("subjectIdentifier"));
-    const data = await deps.mobileBinding.sendBindingCode(account.id, phoneNumber, {
-      requestContext: getApiAuditRequestContext(c),
+    const data = await deps.sendBindingCode(account.id, phoneNumber, {
+      requestContext: getAuditRequestContext(c, "auth-api"),
     });
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };

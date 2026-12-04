@@ -7,16 +7,13 @@ import {
 } from "@backend/identity/authentication/human-verification";
 import type { SmsChallengeService } from "@backend/identity/authentication/sms-challenge";
 import { buildSmsCodeSendAudit, isValidMobileNumber } from "@backend/identity/authentication/sms-challenge";
+import type { RequestPasswordResetCodeUseCase, ResetPasswordUseCase } from "@backend/identity/credentials/recovery";
 import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
-import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import { getAuditRequestContext, withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
-import type { LoggerPort } from "@backend/surfaces/auth/composition/runtime/types";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type { RequestPasswordResetCodeUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
-import type { ResetPasswordUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/reset-password/reset-password.use-case";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import { type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
@@ -32,7 +29,7 @@ export interface CreateOpenHandlersDeps {
     resetPassword: ResetPasswordUseCase;
   };
   auditLogWriter: AuditLogWriterPort;
-  logger: Pick<LoggerPort, "warn">;
+  logger: { warn: (data: object, message: string) => void };
   smsCooldownSeconds: number;
   recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
@@ -61,7 +58,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const maskedMobile: OpenRouteHandler<"maskedMobile"> = async (c) => {
     const { username } = c.req.valid("param");
     const { capToken } = c.req.valid("query");
-    const requestContext = getApiAuditRequestContext(c);
+    const requestContext = getAuditRequestContext(c, "auth-api");
     const context = createHumanVerificationContext(requestContext, username);
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     if (proof) context.imageCaptchaProof = proof;
@@ -80,7 +77,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
 
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
     const { phoneNumber, username, usage, capToken } = c.req.valid("json");
-    const requestContext = getApiAuditRequestContext(c);
+    const requestContext = getAuditRequestContext(c, "auth-api");
     const isRecovery = usage === "password_reset";
     const source = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP"));
     requestContext.ip = source ?? null;
@@ -131,7 +128,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
     const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
-    const requestContext = getApiAuditRequestContext(c);
+    const requestContext = getAuditRequestContext(c, "auth-api");
     requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
     const context = createHumanVerificationContext(requestContext, username);
     const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);

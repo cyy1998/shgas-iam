@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createAccountRecoveryService } from "@backend/surfaces/auth/services/account-recovery/account-recovery.service";
+import { createBoundRecoveryAccountResolver } from "../recovery";
 
 const boundUser = {
   id: 1,
@@ -9,16 +9,16 @@ const boundUser = {
 };
 
 test.each([undefined, boundUser.mobile, "177****2865"])("resolves the same bound account for %s", async (phone) => {
-  const service = createAccountRecoveryService(async () => boundUser);
-  const account = await service.resolveBoundAccount(boundUser.username, phone);
+  const resolveBoundAccount = createBoundRecoveryAccountResolver(async () => boundUser);
+  const account = await resolveBoundAccount(boundUser.username, phone);
   expect(account).toMatchObject(boundUser);
 });
 
 test.each([null, { ...boundUser, mobile: null }, { ...boundUser, mobile: "13800000000" }])(
   "conceals which account or binding check failed",
   async (user) => {
-    const service = createAccountRecoveryService(async () => user);
-    const account = await service.resolveBoundAccount(boundUser.username, "177****2865");
+    const resolveBoundAccount = createBoundRecoveryAccountResolver(async () => user);
+    const account = await resolveBoundAccount(boundUser.username, "177****2865");
     expect(account).toBeNull();
   },
 );

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createRequestPasswordResetCodeUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
+import { createRequestPasswordResetCodeUseCase } from "../recovery";
 
 const boundAccount = {
   id: 1,
@@ -17,17 +17,13 @@ test("requests a password-reset code for the bound mobile before auditing", asyn
         events.push("audit");
       },
     },
-    boundMobileResolver: {
-      resolveBoundAccount: async () => {
-        events.push("resolve");
-        return boundAccount;
-      },
+    resolveBoundAccount: async () => {
+      events.push("resolve");
+      return boundAccount;
     },
-    smsChallenge: {
-      issue: async () => {
-        events.push("send");
-        return { retryAfterSeconds: 60 };
-      },
+    issueSmsCode: async () => {
+      events.push("send");
+      return { retryAfterSeconds: 60 };
     },
   });
 
@@ -44,12 +40,8 @@ test("records the existing masked password-reset code audit", async () => {
         audit = input;
       },
     },
-    boundMobileResolver: {
-      resolveBoundAccount: async () => boundAccount,
-    },
-    smsChallenge: {
-      issue: async () => ({ retryAfterSeconds: 60 }),
-    },
+    resolveBoundAccount: async () => boundAccount,
+    issueSmsCode: async () => ({ retryAfterSeconds: 60 }),
   });
 
   await useCase.execute(
@@ -87,13 +79,9 @@ test("does not audit when password-reset SMS send fails", async () => {
         audited = true;
       },
     },
-    boundMobileResolver: {
-      resolveBoundAccount: async () => boundAccount,
-    },
-    smsChallenge: {
-      issue: async () => {
-        throw new Error("sms failed");
-      },
+    resolveBoundAccount: async () => boundAccount,
+    issueSmsCode: async () => {
+      throw new Error("sms failed");
     },
   });
 
@@ -110,12 +98,8 @@ test("propagates password-reset code audit failures", async () => {
         throw new Error("audit failed");
       },
     },
-    boundMobileResolver: {
-      resolveBoundAccount: async () => boundAccount,
-    },
-    smsChallenge: {
-      issue: async () => ({ retryAfterSeconds: 60 }),
-    },
+    resolveBoundAccount: async () => boundAccount,
+    issueSmsCode: async () => ({ retryAfterSeconds: 60 }),
   });
 
   const [result] = await Promise.allSettled([useCase.execute({ username: "zhangsan" })]);

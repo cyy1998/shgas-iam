@@ -25,9 +25,8 @@ import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/int
 import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
 import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
 import { OidcProtocolError } from "@backend/protocols/oidc/errors";
-import { createAuthApiApp } from "@backend/surfaces/auth/app";
 import appConfig from "@backend/surfaces/auth/app.config";
-import { createAuthApiComposition } from "@backend/surfaces/auth/composition";
+import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
 import {
   AuthErrorCode,

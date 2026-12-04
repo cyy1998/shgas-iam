@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";
-import { createUserRepository } from "@backend/surfaces/auth/services/user/user.repository";
 import { UserStatus } from "@iam/contracts-core";
 
 const getHarness = useDrizzlePostgresTestHarness();
@@ -12,7 +12,7 @@ describe("Account Recovery account existence", () => {
     async (status) => {
       const { db } = getHarness();
       const { id, username } = await seedUser(db, { status });
-      const result = await createUserRepository(db).findUserIdentityByUsername(username);
+      const result = await createAuthUserFacts(db).findUserIdentityByUsername(username);
       expect(result).toEqual({ id });
     },
   );
@@ -20,7 +20,7 @@ describe("Account Recovery account existence", () => {
   test("treats deleted and unknown accounts as absent", async () => {
     const { db } = getHarness();
     const { username } = await seedUser(db, { isDelete: true });
-    const repository = createUserRepository(db);
+    const repository = createAuthUserFacts(db);
     const deleted = await repository.findUserIdentityByUsername(username);
     const unknown = await repository.findUserIdentityByUsername("unknown");
     expect(deleted).toBeNull();

@@ -3,8 +3,8 @@ import type {
   LoginWithMobileUseCase,
   LoginWithPasswordUseCase,
 } from "@backend/identity/authentication/login";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
@@ -26,7 +26,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
   const loginPassword: AuthRouteHandler<"loginPassword"> = async (c) => {
     const { credential, capToken } = c.req.valid("json");
     const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
-    const requestContext = getApiAuditRequestContext(c);
+    const requestContext = getAuditRequestContext(c, "auth-api");
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithPassword
       .execute({ capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })
@@ -42,7 +42,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
 
   const loginMobile: AuthRouteHandler<"loginMobile"> = async (c) => {
     const { code, phoneNumber, capToken } = c.req.valid("json");
-    const requestContext = getApiAuditRequestContext(c);
+    const requestContext = getAuditRequestContext(c, "auth-api");
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithMobile
       .execute({ capToken, code, phoneNumber, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })

@@ -1,13 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createUserMobileBinding } from "@backend/surfaces/auth/services/user/user-mobile-binding.helper";
-import { createUserPasswordHelper } from "@backend/surfaces/auth/services/user/user-password.helper";
-import { createFakePasswordHasher } from "@backend/surfaces/auth/testing/fakes";
+import { createUserPasswordHelper } from "../password-hasher";
+import { createUserMobileBinding } from "../self-commands";
+import { createFakePasswordHasher } from "./fakes";
 
 describe("user helper factories", () => {
   test("hashes and verifies passwords through injected hasher", async () => {
-    const passwordHelper = createUserPasswordHelper({
-      passwordHasher: createFakePasswordHasher(),
-    });
+    const passwordHelper = createUserPasswordHelper(createFakePasswordHasher());
 
     const hashed = await passwordHelper.hashUserPassword("Abcd1234");
     expect(hashed).toBe("hashed:Abcd1234");
@@ -21,7 +19,7 @@ describe("user helper factories", () => {
       recordAuditLog: mock(async () => undefined),
     };
     const mobileBinding = createUserMobileBinding({
-      userRepository: { isMobileRegisteredByOtherUser: async () => false },
+      isMobileRegisteredByOtherUser: async () => false,
       auditLogWriter,
       checkValidPhoneNumber: () => true,
       redis: { eval: async () => 0 },

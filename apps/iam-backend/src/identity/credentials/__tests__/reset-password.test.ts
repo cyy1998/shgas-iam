@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
-import type { ResetPasswordUseCaseDeps } from "@backend/surfaces/auth/use-cases/account-recovery/reset-password/reset-password.port";
-import { createResetPasswordUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/reset-password/reset-password.use-case";
+import type { ResetPasswordUseCaseDeps } from "../recovery";
+import { createResetPasswordUseCase } from "../recovery";
 
 const user = {
   id: 1,
@@ -18,11 +18,11 @@ function setup() {
   }));
   const deps = {
     auditLogWriter: { recordAuditLog: async () => {} },
-    boundMobileResolver: { resolveBoundAccount: async () => user },
-    recoveryRateLimit: { reserveSubmission: async () => async () => {} },
-    passwordHasher: { assertStrongPassword() {}, hashUserPassword: async () => "hashed" },
-    smsChallenge: { consume: async () => "verified" },
-    sessionRevocation: { revokeForPasswordReset },
+    resolveBoundAccount: async () => user,
+    reserveSubmission: async () => async () => {},
+    hashUserPassword: async () => "hashed",
+    consumeSmsCode: async () => "verified",
+    revokeForPasswordReset,
     logger: { warn() {}, error() {} },
     uow: {
       transaction: async () => {
