@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { OrganizationCreateDtoSchema, toOrganizationDto } from "../index";
+import { OrganizationCreateDtoSchema, OrganizationUpdateDtoSchema, toOrganizationDto } from "../index";
 
 const createdAt = new Date("2026-01-01T00:00:00.000Z");
 const updatedAt = new Date("2026-01-02T00:00:00.000Z");
@@ -25,7 +25,38 @@ function organization(id = 1, orgCode = "ORG") {
   };
 }
 
-describe("OrganizationCreateDtoSchema", () => {
+describe("organization write schemas", () => {
+  const required = { orgCode: "ORG", orgName: "Organization", orgType: OrganizationType.Department };
+
+  test.each([OrganizationStatus.Pause, OrganizationStatus.Disable])(
+    "rejects explicit create status %s while permitting it on update",
+    (status) => {
+      const result = OrganizationCreateDtoSchema.safeParse({ ...required, status });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.issues.map(({ path }) => path)).toEqual([["status"]]);
+      expect(OrganizationUpdateDtoSchema.parse({ status })).toEqual({ status });
+    },
+  );
+
+  test("accepts Enable explicitly and defaults omitted status, path and level", () => {
+    const expected = {
+      ...required,
+      status: OrganizationStatus.Enable,
+      path: "",
+      level: OrganizationLevel.One,
+    } satisfies ReturnType<typeof OrganizationCreateDtoSchema.parse>;
+
+    expect(OrganizationCreateDtoSchema.parse(required)).toEqual(expected);
+    expect(OrganizationCreateDtoSchema.parse({ ...required, status: OrganizationStatus.Enable })).toEqual(expected);
+  });
+
+  test("trims write fields before checking organization code length", () => {
+    const orgCode = "X".repeat(64);
+    expect(OrganizationCreateDtoSchema.parse({ ...required, orgCode: ` ${orgCode} ` }).orgCode).toBe(orgCode);
+    expect(OrganizationCreateDtoSchema.safeParse({ ...required, orgCode: `${orgCode}X` }).success).toBe(false);
+    expect(OrganizationUpdateDtoSchema.safeParse({ orgName: "  " }).success).toBe(false);
+  });
+
   test("preserves supported create fields and strips storage-only fields", () => {
     const input = OrganizationCreateDtoSchema.parse({
       ...organization(),

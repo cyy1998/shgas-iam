@@ -7,6 +7,8 @@ import {
   UserStatus,
   UserType,
 } from "@iam/contracts";
+import { assertValidEmploymentPeriod, getEmploymentStatusForDate } from "../employment-date";
+import { EmploymentInvalidPeriodError } from "../errors";
 import { toEmploymentDto } from "../schema";
 
 const now = new Date("2026-01-01T00:00:00.000Z");
@@ -137,5 +139,33 @@ describe("toEmploymentDto", () => {
       fullOrgPath: [{ ...orgNode(3, "DEPT", "部门", OrganizationType.Department, 2, 0), pathIndex: 0 }],
       companyNodes: [],
     });
+  });
+});
+
+describe("employment dates", () => {
+  test.each([
+    { startTime: "2026-02-29", endTime: null },
+    { startTime: null, endTime: "2026-04-31" },
+    { startTime: "2026-01-01T00:00:00Z", endTime: null },
+  ])("rejects invalid date-only boundaries at the DTO and period validation", (period) => {
+    expect(() => toEmploymentDto({ ...employmentInput(), ...period })).toThrow();
+    expect(() => assertValidEmploymentPeriod(period)).toThrow(EmploymentInvalidPeriodError);
+  });
+
+  test("accepts leap day and open ends but rejects a same-day interval", () => {
+    expect(toEmploymentDto({ ...employmentInput(), startTime: "2028-02-29" }).startTime).toBe("2028-02-29");
+    expect(() => assertValidEmploymentPeriod({ startTime: null, endTime: "2028-02-29" })).not.toThrow();
+    expect(() => assertValidEmploymentPeriod({ startTime: "2028-02-29", endTime: "2028-02-29" })).toThrow(
+      EmploymentInvalidPeriodError,
+    );
+  });
+
+  test("includes the start date and excludes the end date even while paused", () => {
+    const period = { startTime: "2026-03-01", endTime: "2026-03-02" };
+
+    expect(getEmploymentStatusForDate(period, "2026-02-28")).toBe(EmploymentStatus.Pending);
+    expect(getEmploymentStatusForDate(period, "2026-03-01")).toBe(EmploymentStatus.Enable);
+    expect(getEmploymentStatusForDate(period, "2026-03-01", { preservePause: true })).toBe(EmploymentStatus.Pause);
+    expect(getEmploymentStatusForDate(period, "2026-03-02", { preservePause: true })).toBe(EmploymentStatus.Disable);
   });
 });
