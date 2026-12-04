@@ -1,0 +1,87 @@
+import { expect, test } from "bun:test";
+import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
+import { customSsoFixture, oidcFixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
+
+test("OIDC form_post confines the form to the registered origin and escapes response state", async () => {
+  const f = await oidcFixture(redisHarness());
+  await f.login();
+  const response = await f.authorize({ response_mode: "form_post", state: 'quote"<>&' }, "POST");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Pragma")).toBe("no-cache");
+  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  expect(response.headers.get("Content-Security-Policy")?.split("; ")).toEqual([
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "form-action https://rp.example",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ]);
+  expect(response.headers.getSetCookie()).toEqual([]);
+  const html = await response.text();
+  expect(html).toContain('<form method="post" action="https://rp.example/callback">');
+  expect(html).toContain('name="state" value="quote&quot;&lt;&gt;&amp;"');
+});
+
+test("expired browser continuations and managed Codes cannot deliver credentials", async () => {
+  const ttl = 1;
+  const [custom, oidc] = await Promise.all([
+    customSsoFixture(redisHarness(), { codeTtlSeconds: ttl, continuationTtlSeconds: ttl }),
+    oidcFixture(redisHarness(), { ttl: { code: ttl, continuation: ttl } }),
+  ]);
+  const redirectUrl = "https://app.example/work";
+  custom.setClient({
+    ...custom.getClient(),
+    ssoConfig: {
+      protocol: ClientSsoProtocol.CustomSso,
+      callbackType: ClientSsoCallbackType.Managed,
+      validRedirectUrls: [redirectUrl],
+      subjectClaims: [SubjectClaim.SubjectIdentifier],
+    },
+  });
+  const authorizePath = `/sso/authorize?${new URLSearchParams({ client: "iam", redirectUrl })}`;
+  const [customStart, oidcStart] = await Promise.all([custom.app.request(authorizePath), oidc.authorize()]);
+  expect(customStart.status).toBe(302);
+  expect(oidcStart.status).toBe(302);
+  const customSearch = new URL(customStart.headers.get("Location")!, "https://iam.example").search;
+  const oidcSearch = new URL(oidcStart.headers.get("Location")!, "https://iam.example").search;
+  const binding = customStart.headers.getSetCookie().find((cookie) => cookie.startsWith("custom_sso_continuation="));
+  if (!binding) throw new Error("Expected a Custom SSO continuation Cookie");
+
+  const [root] = await Promise.all([custom.login(), oidc.login()]);
+  const headers = { Cookie: `global_session=${root}; ${binding.split(";")[0]}` };
+  const [managed, authorized, guard] = await Promise.all([
+    custom.app.request(authorizePath, { headers }),
+    oidc.authorize(),
+    custom.app.request(`/sso/login-guard${customSearch}`, { headers }),
+  ]);
+  expect(managed.status).toBe(302);
+  expect(authorized.status).toBe(303);
+  expect(guard.status).toBe(200);
+  expect(guard.headers.getSetCookie()).toEqual([]);
+  const callback = new URL(managed.headers.get("Location")!);
+  const code = new URL(authorized.headers.get("Location")!).searchParams.get("code")!;
+  expect(await oidc.oidcState.readCode(oidc.clientId, code)).toMatchObject({ issuer: oidc.issuer });
+
+  await Bun.sleep(ttl * 1_000);
+  const [resume, delivery, guardAfterExpiry] = await Promise.all([
+    custom.app.request(`/sso/resume${customSearch}`, { headers }),
+    custom.app.request(`/sso/callback${callback.search}`),
+    oidc.request(`/oidc/login-guard${oidcSearch}`),
+  ]);
+  expect(resume.status).toBe(400);
+  expect(delivery.status).toBe(401);
+  expect(guardAfterExpiry.status).toBe(400);
+  for (const response of [resume, delivery, guardAfterExpiry]) {
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.getSetCookie()).toEqual([]);
+  }
+  expect(await custom.codes.tokenInventory()).toEqual([]);
+  expect(await oidc.oidcState.readCode(oidc.clientId, code)).toBeNull();
+  const aged = await oidc.authorize({ max_age: "1" });
+  expect(new URL(aged.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
+  const ordinary = await oidc.authorize();
+  expect(new URL(ordinary.headers.get("Location")!).searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+});

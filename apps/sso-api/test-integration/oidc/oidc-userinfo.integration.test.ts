@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
@@ -18,12 +18,12 @@ import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing"
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user/subject-facts";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
-import { fixture as customSsoFixture } from "../custom-sso/custom-sso.fixture";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { userInfoFixture } from "./oidc-userinfo.fixture";
+import { customSsoFixture, userInfoFixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 test("UserInfo real GET/POST and form Bearer transport retain standard errors and registered Client CORS", async () => {
-  const f = await userInfoFixture();
+  const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
     for (const method of ["GET", "POST"]) {
@@ -119,7 +119,7 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
 });
 
 test("UserInfo current added and removed scopes affect old Tokens, preserve ID Token and no lifecycle renewal", async () => {
-  const f = await userInfoFixture();
+  const f = await userInfoFixture(redisHarness());
   try {
     await f.scopes([OidcScope.OpenId]);
     const issued = await f.issue();
@@ -164,7 +164,7 @@ test("UserInfo current added and removed scopes affect old Tokens, preserve ID T
 });
 
 test("UserInfo checks the original root even when the child index is missing", async () => {
-  const f = await userInfoFixture();
+  const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
     expect((await f.me(issued.access_token)).status).toBe(200);
@@ -184,7 +184,7 @@ test("UserInfo checks the original root even when the child index is missing", a
 });
 
 test("UserInfo corrupt Token is unavailable without terminating its original instance", async () => {
-  const f = await userInfoFixture();
+  const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
     const before = await f.scope.inspect(issued.target);
@@ -199,7 +199,7 @@ test("UserInfo corrupt Token is unavailable without terminating its original ins
 });
 
 test("UserInfo protocol/enablement/maintenance changes recover original Token until exact instance is revoked", async () => {
-  const f = await userInfoFixture();
+  const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
     let original: ClientSnapshotValue;
@@ -257,7 +257,7 @@ test("UserInfo protocol/enablement/maintenance changes recover original Token un
 
 for (const failure of ["clientFailure", "factFailure", "permission"] as const) {
   test(`UserInfo ${failure} remains transient and preserves reusable Token`, async () => {
-    const f = await userInfoFixture();
+    const f = await userInfoFixture(redisHarness());
     try {
       const issued = await f.issue();
       if (failure === "permission") f.state.permission = "unknown";
@@ -284,7 +284,7 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const f = await userInfoFixture({
+  const f = await userInfoFixture(redisHarness(), {
     subjectFacts: {
       async read(subject) {
         entered();
@@ -317,7 +317,7 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
 test("UserInfo maps published employment wire and isolates two Clients authorization", async () => {
   const other = `other-${randomUUID()}`;
   let first = "";
-  const f = await userInfoFixture({
+  const f = await userInfoFixture(redisHarness(), {
     subjectFacts: {
       async read(subject): Promise<SubjectFactsSnapshot> {
         return {
@@ -410,24 +410,23 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
 });
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetApiRedisTestDatabase);
 
 test("OIDC and Custom SSO admit and disclose distinct roles from the same published v2 row", async () => {
   const resources = createTestResourceCleanupStack();
-  const close = apiRedis.registerStopExecutor(resources.close);
+  const close = redisHarness().registerStopExecutor(resources.close);
   try {
     const { db } = getDatabase();
-    const scope = await apiRedis.openScope("directory-v2-protocols", ["facts"]);
+    const scope = await redisHarness().openScope("directory-v2-protocols", ["facts"]);
     resources.registerCleanup(scope.close);
     const subjectFacts = createSubjectFactsReader({
       db,
       cache: createSubjectFactsRedisCache(scope.clients.facts, { keyPrefix: `directory-v2:${randomUUID()}:` }),
     });
     const admission = createApplicationAdmissionEvaluator(db);
-    const oidc = await userInfoFixture({ subjectFacts, authorization: { admission } });
+    const oidc = await userInfoFixture(redisHarness(), { subjectFacts, authorization: { admission } });
     resources.registerCleanup(oidc.close);
     const clientCode = "directory-custom-sso";
-    const custom = await customSsoFixture({
+    const custom = await customSsoFixture(redisHarness(), {
       subjectFacts,
       admission,
       businessClientCode: clientCode,

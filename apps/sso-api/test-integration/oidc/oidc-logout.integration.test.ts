@@ -1,17 +1,15 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
 import { createOidcSigningKeys } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture, signingKeys } from "./oidc.fixture";
+import { oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
-afterEach(resetApiRedisTestDatabase);
+const redisHarness = useSsoRedis();
+
 async function setup() {
-  const f = await fixture({ withTokens: true });
+  const f = await fixture(redisHarness(), { withTokens: true });
   await f.setClient((value) => ({
     ...value,
     ssoConfig:
@@ -199,10 +197,9 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     const next = await f.authorize({ prompt: "none" });
     expect(new URL(next.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
   });
-  it.each(["hint", "client", "redirect", "no-hint", "duplicate"])(
-    "rejects unsafe %s locally without root effects",
-    async (caseName) => {
-      const f = await setup();
+  it("rejects unsafe logout parameters locally and preserves the root", async () => {
+    const f = await setup();
+    for (const caseName of ["hint", "client", "redirect", "no-hint", "duplicate"]) {
       const params = f.logoutParameters();
       if (caseName === "hint") params.set("id_token_hint", "invalid");
       if (caseName === "client") params.set("client_id", "other-client");
@@ -215,12 +212,11 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect(JSON.parse(start.html).error).toBe("invalid_request");
       expect(start.response.headers.getSetCookie()).toEqual([]);
       expect(await rootStatus(f)).toBe("resolved");
-    },
-  );
-  it.each(["xsrf", "browser", "handle", "expiry"])(
-    "rejects %s mismatch/replay without consuming another valid flow",
-    async (caseName) => {
-      const f = await setup();
+    }
+  });
+  it("rejects mismatched logout confirmations and preserves the valid root", async () => {
+    const f = await setup();
+    for (const caseName of ["xsrf", "browser", "handle", "expiry"]) {
       const start = await begin(f);
       const cookies = new Map(f.cookies);
       if (caseName === "browser") f.cookies.set("oidc_logout_binding", "b".repeat(43));
@@ -233,12 +229,11 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
         f.cookies.set(key, value);
       });
       if (caseName !== "expiry") expect((await confirm(f, start.xsrf, false)).status).toBe(303);
-    },
-  );
-  it.each(["root", "configuration", "state", "corrupt"])(
-    "preserves recoverable cookies on %s unavailability",
-    async (caseName) => {
-      const f = await setup();
+    }
+  });
+  it("preserves recoverable Cookies on logout dependency failures", async () => {
+    const f = await setup();
+    for (const caseName of ["root", "configuration", "state", "corrupt"]) {
       const start = await begin(f);
       if (caseName === "root") f.scope.failNext("resolveUser");
       if (caseName === "configuration") f.state.clientFailure = true;
@@ -251,8 +246,8 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect(f.cookies.get("global_session")).toBe(f.rootToken);
       f.state.clientFailure = false;
       expect(await rootStatus(f)).toBe("resolved");
-    },
-  );
+    }
+  });
   it.each([false, true])(
     "reports revocation uncertainty after execution=%s without claiming logout or clearing cookies",
     async (after) => {
@@ -301,23 +296,21 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect((await begin(f, f.logoutParameters({ id_token_hint: await f.signing.sign(claims) }))).response.status).toBe(
       200,
     );
-    const other = createOidcSigningKeys({ currentJwkJson: signingKeys("untrusted") });
+    const { previousJwkJson } = ssoSigningKeyJson();
+    const previous = createOidcSigningKeys({ currentJwkJson: previousJwkJson });
+    const hintFromPrevious = await previous.sign(claims);
+    expect((await begin(f, f.logoutParameters({ id_token_hint: hintFromPrevious }))).response.status).toBe(200);
+    const [header, payload, signature] = hintFromPrevious.split(".");
+    if (!header || !payload || !signature) throw new Error("Missing ID Token segments");
+    const invalidSignature = signature.startsWith("A") ? `B${signature.slice(1)}` : `A${signature.slice(1)}`;
     for (const hint of [
       await f.signing.sign({ ...claims, iss: "https://evil.example" }),
       await f.signing.sign({ ...claims, aud: "other" }),
-      await other.sign(claims),
+      `${header}.${payload}.${invalidSignature}`,
       `${Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url")}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`,
     ]) {
       expect((await begin(f, f.logoutParameters({ id_token_hint: hint }))).response.status).toBe(400);
     }
-    const current = signingKeys();
-    const previous = signingKeys("previous");
-    const keys = createOidcSigningKeys({ currentJwkJson: current, previousJwkJson: previous });
-    const hint = await createOidcSigningKeys({ currentJwkJson: previous }).sign(claims);
-    expect(await keys.verifyLogoutHint(hint, claims.iss)).toEqual({
-      clientId: f.clientId,
-      subjectIdentifier: f.subjectIdentifier,
-    });
   });
   it("clears logout state without TTL, a legacy token index and unknown owner keys", async () => {
     const f = await setup();
@@ -331,7 +324,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect(before).toMatchObject({ matching: 4, unknown: 0 });
     const applied = await maintenance.apply();
     expect(applied).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
-    const independent = await createOidcRedisTestScope(apiRedis.url, apiRedis.registerStopExecutor);
+    const independent = await createOidcRedisTestScope(redisHarness().url, redisHarness().registerStopExecutor);
     try {
       const after = await createOidcInventory(independent.redis, f.oidcState.namespace).inventory();
       expect(after).toMatchObject({ matching: 0, unknown: 0 });

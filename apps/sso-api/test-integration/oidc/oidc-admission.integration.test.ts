@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ClientSsoProtocol, OidcScope, UserType } from "@iam/contracts";
 import { userDocuments, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -8,11 +8,11 @@ import type { OidcAuthorizationOptions } from "@iam/oidc";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture } from "./oidc.fixture";
+import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetApiRedisTestDatabase);
 
 const policy = {
   admissionEnabled: true,
@@ -35,7 +35,7 @@ async function admissionFixture({
   beforeEvaluation?: () => Promise<void>;
 } = {}) {
   const resources = createTestResourceCleanupStack();
-  const close = apiRedis.registerStopExecutor(resources.close);
+  const close = redisHarness().registerStopExecutor(resources.close);
   try {
     const { db } = getDatabase();
     const evaluator = createApplicationAdmissionEvaluator(db);
@@ -45,7 +45,7 @@ async function admissionFixture({
         return evaluator.evaluate(input);
       },
     };
-    const f = await fixture({ issuer, withTokens: true, authorization: { admission } });
+    const f = await fixture(redisHarness(), { issuer, withTokens: true, authorization: { admission } });
     resources.registerCleanup(f.close);
     await db.insert(users).values({
       id: 1,
@@ -61,65 +61,72 @@ async function admissionFixture({
   }
 }
 
-test.each([
-  ["query", "https://iam.example/oidc"],
-  ["fragment", "https://iam.internal/oidc"],
-  ["form_post", "https://iam.example/oidc"],
-] as const)("OIDC %s denial returns the registered callback and the IAM page for %s", async (mode, issuer) => {
-  const f = await admissionFixture({ issuer });
+test("OIDC admission denial keeps the configured issuer in redirect and form responses", async () => {
+  const f = await admissionFixture();
   try {
     await publishUserDocument(f.db, 1);
     const root = await f.login();
-    const before = f.state.acquisitions;
-    const traceId = "1234567890abcdef1234567890abcdef";
-    const response = await f.request(`/oidc/auth?${f.parameters({ response_mode: mode, state: 'rp-state<&"' })}`, {
-      headers: {
-        Host: "untrusted.example",
-        "X-Request-Id": "req-oidc-admission",
-        traceparent: `00-${traceId}-1234567890abcdef-01`,
-      },
-    });
-    const page = `${new URL(issuer).origin}/portal/application-access-denied?client=${f.clientId}`;
-    expect(f.state.acquisitions - before).toBe(1);
-    if (mode === "form_post") {
-      expect(response.status).toBe(200);
-      expect(response.headers.get("location")).toBeNull();
-      const body = await response.text();
-      expect(body).toContain('method="post" action="https://rp.example/callback"');
-      expect(body).toContain(`name="iss" value="${issuer}"`);
-      expect(body).toContain('name="state" value="rp-state&lt;&amp;&quot;"');
-      expect(body).toContain('name="error" value="access_denied"');
-      expect(body).toContain(`name="error_uri" value="${page}"`);
-      expect(body).not.toContain('name="code"');
-    } else {
-      expect(response.status).toBe(303);
-      const callback = redirect(response);
-      expect(`${callback.origin}${callback.pathname}`).toBe("https://rp.example/callback");
-      const parameters = mode === "query" ? callback.searchParams : new URLSearchParams(callback.hash.slice(1));
-      expect(Object.fromEntries(parameters)).toEqual({
-        iss: issuer,
-        state: 'rp-state<&"',
-        error: "access_denied",
-        error_description: "Application access denied",
-        error_uri: page,
-      });
+    for (const [mode, issuer] of [
+      ["query", f.issuer],
+      ["fragment", "https://iam.internal/oidc"],
+      ["form_post", f.issuer],
+    ] as const) {
+      const entry = issuer === f.issuer ? f : f.startIssuer(issuer);
+      const reportOffset = f.reports.length;
+      const before = f.state.acquisitions;
+      const traceId = "1234567890abcdef1234567890abcdef";
+      const response = await entry.request(
+        `/oidc/auth?${f.parameters({ response_mode: mode, state: 'rp-state<&"' })}`,
+        {
+          headers: {
+            Host: "untrusted.example",
+            "X-Request-Id": "req-oidc-admission",
+            traceparent: `00-${traceId}-1234567890abcdef-01`,
+          },
+        },
+      );
+      const page = `${new URL(issuer).origin}/portal/application-access-denied?client=${f.clientId}`;
+      expect(f.state.acquisitions - before).toBe(1);
+      if (mode === "form_post") {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("location")).toBeNull();
+        const body = await response.text();
+        expect(body).toContain('method="post" action="https://rp.example/callback"');
+        expect(body).toContain(`name="iss" value="${issuer}"`);
+        expect(body).toContain('name="state" value="rp-state&lt;&amp;&quot;"');
+        expect(body).toContain('name="error" value="access_denied"');
+        expect(body).toContain(`name="error_uri" value="${page}"`);
+        expect(body).not.toContain('name="code"');
+      } else {
+        expect(response.status).toBe(303);
+        const callback = redirect(response);
+        expect(`${callback.origin}${callback.pathname}`).toBe("https://rp.example/callback");
+        const parameters = mode === "query" ? callback.searchParams : new URLSearchParams(callback.hash.slice(1));
+        expect(Object.fromEntries(parameters)).toEqual({
+          iss: issuer,
+          state: 'rp-state<&"',
+          error: "access_denied",
+          error_description: "Application access denied",
+          error_uri: page,
+        });
+      }
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(f.cookies.get("global_session")).toBe(root);
+      const records = await f.scope.countRecords();
+      expect(records).toBe(1);
+      const grants = await f.oidcState.snapshot();
+      expect(grants).toEqual([]);
+      expect(f.reports.slice(reportOffset)).toEqual([
+        {
+          event: "application.admission.denied",
+          outcome: "no-match",
+          protocol: "oidc",
+          clientCode: f.clientId,
+          requestId: "req-oidc-admission",
+          traceId,
+        },
+      ]);
     }
-    expect(response.headers.getSetCookie()).toEqual([]);
-    expect(f.cookies.get("global_session")).toBe(root);
-    const records = await f.scope.countRecords();
-    expect(records).toBe(1);
-    const grants = await f.oidcState.snapshot();
-    expect(grants).toEqual([]);
-    expect(f.reports).toEqual([
-      {
-        event: "application.admission.denied",
-        outcome: "no-match",
-        protocol: "oidc",
-        clientCode: f.clientId,
-        requestId: "req-oidc-admission",
-        traceId,
-      },
-    ]);
   } finally {
     await f.close();
   }

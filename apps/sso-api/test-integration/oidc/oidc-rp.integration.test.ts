@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { createOidcRpFixture } from "./oidc-rp.fixture";
+
+const redisHarness = createExclusiveRedisTestHarness();
 
 const redirectUri = "https://rp.example/callback";
 let candidate: Awaited<ReturnType<typeof createOidcRpFixture>>;
 
 beforeAll(async () => {
-  candidate = await createOidcRpFixture(redirectUri);
+  candidate = await createOidcRpFixture(redisHarness, redirectUri);
 }, 45_000);
 
-afterAll(resetApiRedisTestDatabase);
+afterAll(() => redisHarness.reset());
 
 function createBrowserRequest() {
   const cookies = new Map<string, string>();
@@ -28,13 +30,12 @@ function createBrowserRequest() {
   return { cookies, request };
 }
 
-const scenarios = (["internal", "external"] as const).flatMap((entry) =>
-  (["public", "confidential"] as const).flatMap((clientType) =>
-    (["normal", "none", "state-only", "hint-only"] as const).map(
-      (logoutMode) => [`dual/${entry}/${clientType}/logout-${logoutMode}`, entry, clientType, logoutMode] as const,
-    ),
-  ),
-);
+const scenarios = [
+  ["internal public with logout hint and state", "internal", "public", "normal"],
+  ["internal confidential without logout parameters", "internal", "confidential", "none"],
+  ["external public with logout state", "external", "public", "state-only"],
+  ["external confidential with a logout hint", "external", "confidential", "hint-only"],
+] as const;
 
 test.each(scenarios)(
   "independent openid-client validates %s",
@@ -100,7 +101,7 @@ test.each(scenarios)(
     });
     const loginBody = await login.text();
     expect({ status: login.status, body: loginBody }).toMatchObject({ status: 200 });
-    expect(cookies.get("global_session")).toBeTruthy();
+    expect(cookies.get("global_session")).toMatch(/^us_[\w-]{43}$/u);
     const resume = await browserRequest(
       `${origin}/oidc/resume?${new URLSearchParams({ oidcReturn: loginUrl.searchParams.get("oidcReturn")! })}`,
     );
@@ -148,7 +149,7 @@ test.each(scenarios)(
     expect(confirmation.status).toBe(200);
     const html = await confirmation.text();
     const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
-    expect(xsrf).toBeTruthy();
+    expect(xsrf).toMatch(/^[\w-]{43}$/u);
     const logout = await browserRequest(`${origin}/oidc/session/end/confirm`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

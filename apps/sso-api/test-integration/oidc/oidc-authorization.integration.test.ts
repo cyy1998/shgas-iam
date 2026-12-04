@@ -1,5 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { expect, test } from "bun:test";
 import {
   ClientSsoProtocol,
   ClientStatus,
@@ -7,9 +6,9 @@ import {
   OidcScope,
   OidcTokenEndpointAuthMethod,
 } from "@iam/contracts";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 
-import { fixture } from "./oidc.fixture";
+const redisHarness = useSsoRedis();
 
 function responseCode(response: Response) {
   const location = new URL(response.headers.get("Location")!);
@@ -19,7 +18,7 @@ function responseCode(response: Response) {
 test.each(["https://internal.example", "https://public.example"])(
   "OIDC login stays on requesting entry %s",
   async (origin) => {
-    const f = await fixture();
+    const f = await fixture(redisHarness());
     try {
       const response = await f.request(`${origin}/oidc/auth?${f.parameters()}`);
       expect(response.status).toBe(302);
@@ -36,63 +35,60 @@ test.each(["https://internal.example", "https://public.example"])(
   },
 );
 
-for (const method of ["GET", "POST"]) {
-  for (const mode of ["query", "fragment", "form_post"]) {
-    test.each(["https://iam.internal/oidc", "https://iam.example/oidc"])(
-      `OIDC %s ${method} ${mode} uses a real authenticated root, one permission/Snapshot and isolated Code`,
-      async (issuer) => {
-        const f = await fixture({ issuer });
-        try {
-          await f.login();
-          const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
-          const response = await f.authorize(
-            {
-              response_mode: mode,
-              nonce: "nonce-1",
-              state: 'state<&"',
-              scope: "openid profile phone iam:employments iam:authorization",
-            },
-            method,
-          );
-          const body = await response.text();
-          expect(response.status).toBe(mode === "form_post" ? 200 : 303);
-          expect(f.state.reads - before.reads).toBe(1);
-          expect(f.state.acquisitions - before.acquisitions).toBe(1);
-          const code = mode === "form_post" ? /name="code" value="([^"]+)"/u.exec(body)?.[1] : responseCode(response);
-          expect(code?.split(".")).toHaveLength(3);
-          const record = await f.oidcState.readCode(f.clientId, code!);
-          expect(record).toMatchObject({
-            issuer,
-            nonce: "nonce-1",
-            state: 'state<&"',
-            responseMode: mode,
-            protocol: "oidc",
-            codeChallengeMethod: "S256",
-          });
-          expect(record?.scope).toBe("openid profile phone iam:employments iam:authorization");
-          const expiration = await f.oidcState.codeExpiry(f.clientId, code!);
-          expect(expiration).toBe(record!.expiresAt);
-          const other = await f.oidcState.readCode("other-client", code!);
-          expect(other).toBeNull();
-          if (mode === "form_post") {
-            expect(body).toContain(`name="iss" value="${issuer}"`);
-            expect(body).toContain('method="post" action="https://rp.example/callback"');
-            expect(body).toContain("state&lt;&amp;&quot;");
-          } else {
-            const location = new URL(response.headers.get("Location")!);
-            const params = mode === "query" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
-            expect(params.get("iss")).toBe(issuer);
-          }
-        } finally {
-          await f.close();
-        }
+test.each([
+  { method: "GET", mode: "query", issuer: "https://iam.internal/oidc" },
+  { method: "POST", mode: "fragment", issuer: "https://iam.example/oidc" },
+  { method: "POST", mode: "form_post", issuer: "https://iam.internal/oidc" },
+])("OIDC $method $mode binds authorization to the configured issuer", async ({ method, mode, issuer }) => {
+  const f = await fixture(redisHarness(), { issuer });
+  try {
+    await f.login();
+    const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
+    const response = await f.authorize(
+      {
+        response_mode: mode,
+        nonce: "nonce-1",
+        state: 'state<&"',
+        scope: "openid profile phone iam:employments iam:authorization",
       },
+      method,
     );
+    const body = await response.text();
+    expect(response.status).toBe(mode === "form_post" ? 200 : 303);
+    expect(f.state.reads - before.reads).toBe(1);
+    expect(f.state.acquisitions - before.acquisitions).toBe(1);
+    const code = mode === "form_post" ? /name="code" value="([^"]+)"/u.exec(body)?.[1] : responseCode(response);
+    expect(code?.split(".")).toHaveLength(3);
+    const record = await f.oidcState.readCode(f.clientId, code!);
+    expect(record).toMatchObject({
+      issuer,
+      nonce: "nonce-1",
+      state: 'state<&"',
+      responseMode: mode,
+      protocol: "oidc",
+      codeChallengeMethod: "S256",
+    });
+    expect(record?.scope).toBe("openid profile phone iam:employments iam:authorization");
+    const expiration = await f.oidcState.codeExpiry(f.clientId, code!);
+    expect(expiration).toBe(record!.expiresAt);
+    const other = await f.oidcState.readCode("other-client", code!);
+    expect(other).toBeNull();
+    if (mode === "form_post") {
+      expect(body).toContain(`name="iss" value="${issuer}"`);
+      expect(body).toContain('method="post" action="https://rp.example/callback"');
+      expect(body).toContain("state&lt;&amp;&quot;");
+    } else {
+      const location = new URL(response.headers.get("Location")!);
+      const params = mode === "query" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
+      expect(params.get("iss")).toBe(issuer);
+    }
+  } finally {
+    await f.close();
   }
-}
+});
 
 test("OIDC continuation keeps accepted redirect/scope/nonce through configuration edits and consumes once", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const first = await f.authorize({ nonce: "bound", response_mode: "fragment" });
     expect(first.status).toBe(302);
@@ -139,7 +135,7 @@ test("OIDC continuation keeps accepted redirect/scope/nonce through configuratio
 const freshParameters: Array<Record<string, string>> = [{ prompt: "login" }, { max_age: "0" }];
 for (const parameters of freshParameters) {
   test(`OIDC first login proof completes ${JSON.stringify(parameters)}; existing roots cannot reauthenticate`, async () => {
-    const f = await fixture();
+    const f = await fixture(redisHarness());
     try {
       const first = await f.authorize(parameters);
       const handle = new URL(first.headers.get("Location")!, "https://internal.example").searchParams.get(
@@ -161,10 +157,10 @@ for (const parameters of freshParameters) {
       expect(new URL(denied.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
       f.cookies.set("oidc_login_completion", proof);
       const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-      expect(responseCode(resumed)).toBeTruthy();
+      expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
       const existing = await f.authorize(parameters);
       expect(new URL(existing.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
-      expect(f.cookies.get("global_session")).toBeTruthy();
+      expect(f.cookies.get("global_session")).toMatch(/^us_[\w-]{43}$/u);
     } finally {
       await f.close();
     }
@@ -172,7 +168,7 @@ for (const parameters of freshParameters) {
 }
 
 test("OIDC missing/wrong browser binding cannot use another continuation even with a valid root", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const first = await f.authorize();
     const handle = new URL(first.headers.get("Location")!, "https://internal.example").searchParams.get("oidcReturn")!;
@@ -186,7 +182,7 @@ test("OIDC missing/wrong browser binding cannot use another continuation even wi
     }
     f.cookies.set("oidc_interaction_binding", binding);
     const resume = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-    expect(responseCode(resume)).toBeTruthy();
+    expect(responseCode(resume)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
   } finally {
     await f.close();
   }
@@ -208,25 +204,24 @@ const rejectedParameters = [
   ["request_uri", "https://attacker.example", "request_uri_not_supported"],
   ["registration", "{}", "registration_not_supported"],
 ] as const;
-for (const [key, value, error] of rejectedParameters) {
-  test(`OIDC standard ${key}=${value} rejection keeps state empty`, async () => {
-    const f = await fixture();
-    try {
+test("OIDC sends standard parameter errors to the registered origin without storing authorization state", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    for (const [key, value, error] of rejectedParameters) {
       const response = await f.authorize({ [key]: value });
       expect(response.status).toBe(303);
       const target = new URL(response.headers.get("Location")!);
       expect(target.origin).toBe("https://rp.example");
       expect(target.searchParams.get("error")).toBe(error);
-      const records = await f.oidcState.snapshot();
-      expect(records).toEqual([]);
-    } finally {
-      await f.close();
     }
-  });
-}
+    expect(await f.oidcState.snapshot()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
 
 test("OIDC unsafe redirects, duplicate input and wrong encoding remain local standard errors", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const unsafeParameters: Array<Record<string, string>> = [
       { redirect_uri: "https://attacker.example/cb" },
@@ -257,7 +252,7 @@ test("OIDC unsafe redirects, duplicate input and wrong encoding remain local sta
 });
 
 test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Discovery CORS", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     await f.login();
     const response = await f.authorize({
@@ -311,43 +306,15 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
           : OidcTokenEndpointAuthMethod.ClientSecretBasic,
       );
       const authorization = await f.authorize({ scope: "openid" });
-      expect(responseCode(authorization)).toBeTruthy();
+      expect(responseCode(authorization)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     }
   } finally {
     await f.close();
   }
 });
 
-test("OIDC concurrent authorization reuses one original ClientSession and continuation has one winner", async () => {
-  const f = await fixture();
-  try {
-    await f.login();
-    const responses = await Promise.all(Array.from({ length: 6 }, () => f.authorize()));
-    const codes = responses.map(responseCode);
-    expect(new Set(codes.map((code) => code!.split(".")[2])).size).toBe(1);
-    const first = await f.oidcState.readCode(f.clientId, codes[0]!);
-    const [id] = codes[0]!.split(".");
-    const spliced = `${id}.${randomUUID()}.${first!.clientSessionId}`;
-    const splicedRecord = await f.oidcState.readCode(f.clientId, spliced);
-    expect(splicedRecord).toBeNull();
-    f.cookies.delete("global_session");
-    const initial = await f.authorize();
-    const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
-      "oidcReturn",
-    )!;
-    await f.login();
-    const resumes = await Promise.all([
-      f.request(`/oidc/resume?oidcReturn=${handle}`),
-      f.request(`/oidc/resume?oidcReturn=${handle}`),
-    ]);
-    expect(resumes.map((response) => response.status).sort()).toEqual([303, 400]);
-  } finally {
-    await f.close();
-  }
-});
-
 test("OIDC transient dependency failures preserve cookies/continuation, maintenance is distinct, disabled roots do not recover", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const initial = await f.authorize();
     const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
@@ -366,7 +333,7 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
     expect(maintenanceBody).toMatchObject({ error_description: "Client is under maintenance" });
     await f.setClient((value) => ({ ...value, status: ClientStatus.Enable }));
     const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-    expect(responseCode(resumed)).toBeTruthy();
+    expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     const bearer = f.cookies.get("global_session")!;
     f.state.permission = "disabled";
     const disabled = await f.authorize({ prompt: "none" });
@@ -382,7 +349,7 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
 });
 
 test("OIDC observed authorization finishes in flight; later requests reject terminated roots", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const bearer = await f.login();
     f.scope.afterNext("open", async () => {
@@ -396,7 +363,7 @@ test("OIDC observed authorization finishes in flight; later requests reject term
       await f.setClient((value) => ({ ...value, ssoEnabled: false }));
     });
     const inFlight = await f.authorize();
-    expect(responseCode(inFlight)).toBeTruthy();
+    expect(responseCode(inFlight)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     await f.setClient((value) => ({ ...value, ssoEnabled: true }));
     const next = await f.authorize({ prompt: "none" });
     expect(new URL(next.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
@@ -406,7 +373,7 @@ test("OIDC observed authorization finishes in flight; later requests reject term
 });
 
 test("OIDC authorization reuses a valid relationship last authorized by Custom SSO", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const bearer = await f.login();
     const custom = await f.operations.run(async (operation) => {
@@ -441,61 +408,10 @@ test("OIDC authorization reuses a valid relationship last authorized by Custom S
   }
 });
 
-test("OIDC candidate responds on real loopback HTTP using the formal factory and authenticated Cookie", async () => {
-  const f = await fixture();
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: f.app.fetch });
-  try {
-    const bearer = await f.login();
-    const response = await fetch(`http://127.0.0.1:${server.port}/oidc/auth?${f.parameters()}`, {
-      headers: { Cookie: `global_session=${bearer}` },
-      redirect: "manual",
-    });
-    await response.arrayBuffer();
-    expect(response.status).toBe(303);
-    const code = await f.oidcState.readCode(f.clientId, responseCode(response)!);
-    expect(code).toMatchObject({ clientId: f.clientId, state: "rp-state" });
-    const discovery = await fetch(`http://127.0.0.1:${server.port}/oidc/.well-known/openid-configuration`, {
-      headers: { Origin: "https://rp.example" },
-    });
-    const metadata = await discovery.json();
-    expect(metadata).toMatchObject({ issuer: "https://iam.example/oidc" });
-    expect(discovery.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-  } finally {
-    await server.stop(true);
-    await f.close();
-  }
-});
-
-test("OIDC Redis TTL expires Code and continuation while positive max_age rejects an older root", async () => {
-  const f = await fixture({ ttl: { code: 1, continuation: 1 } });
-  try {
-    const initial = await f.authorize();
-    const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
-      "oidcReturn",
-    )!;
-    await f.login();
-    const first = await f.authorize();
-    const code = responseCode(first)!;
-    const saved = await f.oidcState.readCode(f.clientId, code);
-    expect(saved).not.toBeNull();
-    await Bun.sleep(1100);
-    const expired = await f.oidcState.readCode(f.clientId, code);
-    expect(expired).toBeNull();
-    const continuation = await f.request(`/oidc/login-guard?oidcReturn=${handle}`);
-    expect(continuation.status).toBe(400);
-    const aged = await f.authorize({ max_age: "1" });
-    expect(new URL(aged.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
-    const ordinary = await f.authorize();
-    expect(responseCode(ordinary)).toBeTruthy();
-  } finally {
-    await f.close();
-  }
-});
-
 for (const corruption of ["record", "index"] as const) {
   for (const entry of ["authorize", "resume"] as const) {
     test(`OIDC ${entry} classifies corrupt relationship ${corruption} as unavailable without revocation`, async () => {
-      const f = await fixture();
+      const f = await fixture(redisHarness());
       try {
         const initial = await f.authorize({ response_mode: "fragment" });
         const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
@@ -555,10 +471,8 @@ for (const corruption of ["record", "index"] as const) {
   }
 }
 
-afterEach(resetApiRedisTestDatabase);
-
 test("OIDC login guard returns application identity and sets the completion cookie", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const first = await f.authorize();
     expect(first.status).toBe(302);

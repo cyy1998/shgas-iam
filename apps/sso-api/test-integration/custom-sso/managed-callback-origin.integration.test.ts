@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture } from "./custom-sso.fixture";
+import { customSsoFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 function configure(f: Awaited<ReturnType<typeof fixture>>, patterns: string[], type = ClientSsoCallbackType.Managed) {
   f.setClient({
@@ -28,7 +29,7 @@ test.each([
   ["http://localhost:8181/work/*", "http://localhost:8181/work/orders?order=123", "http://localhost:8181"],
   ["https://app.example:8443/work/*", "https://APP.example:8443/work/orders", "https://app.example:8443"],
 ])("managed accepts %s and fixes callback and full landing facts", async (pattern, redirectUrl, origin) => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     configure(f, [pattern!]);
     const root = await f.login();
@@ -58,9 +59,9 @@ test.each([
     expect(landing.searchParams.get("order")).toBe(new URL(redirectUrl!).searchParams.get("order"));
     expect(landing.hash).toBe(new URL(redirectUrl!).hash);
     expect(landing.searchParams.get("state")).toBe("original");
-    expect(landing.searchParams.get("token")).toBeTruthy();
+    expect(landing.searchParams.get("token")).toMatch(/^cs_[\w-]{43}$/u);
     const replay = await f.app.request(`/sso/callback${callback.search}`);
-    expect(replay.status).not.toBe(302);
+    expect(replay.status).toBe(401);
   } finally {
     await f.scope.close();
   }
@@ -73,14 +74,14 @@ test.each([
   "https://app.example/other",
   "https://deep.app.example/work/order",
 ])("managed rejects disallowed complete landing %s before issuing Code", async (redirectUrl) => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     configure(f, ["https://*.example/work/*"]);
     const root = await f.login();
     const response = await f.app.request(`/sso/authorize?${new URLSearchParams({ client: "iam", redirectUrl })}`, {
       headers: { Cookie: `global_session=${root}` },
     });
-    expect(response.status).not.toBe(302);
+    expect(response.status).toBe(400);
     expect(response.headers.get("location")).toBeNull();
   } finally {
     await f.scope.close();
@@ -90,7 +91,7 @@ test.each([
 test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
   "%s continuation and Code reject a later callback type change",
   async (type) => {
-    const f = await fixture();
+    const f = await fixture(redisHarness());
     try {
       const redirectUrl = "https://app.example/work";
       configure(f, [redirectUrl], type);
@@ -119,7 +120,7 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
           redirectUrl,
         })}`,
       );
-      expect(delivered.status).not.toBe(302);
+      expect(delivered.status).toBe(type === ClientSsoCallbackType.Managed ? 400 : 401);
       const exchanged = await f.app.request("/sso/token", {
         method: "POST",
         headers: {
@@ -129,7 +130,7 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
         },
         body: new URLSearchParams({ code: callback.searchParams.get("code")!, redirect_uri: redirectUrl }),
       });
-      expect(exchanged.status).not.toBe(200);
+      expect(exchanged.status).toBe(400);
     } finally {
       await f.scope.close();
     }
@@ -137,7 +138,7 @@ test.each([ClientSsoCallbackType.Managed, ClientSsoCallbackType.Business])(
 );
 
 test("managed continuation keeps its original callback after allowlist edits and a missing session", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   try {
     const redirectUrl = "https://app.example/work/order?order=1";
     configure(f, ["https://app.example/work/*"]);
@@ -176,47 +177,3 @@ test("managed continuation keeps its original callback after allowlist edits and
     await f.scope.close();
   }
 });
-
-test("an unused login continuation expires without renewal", async () => {
-  const f = await fixture({ continuationTtlSeconds: 1 });
-  try {
-    const start = await f.app.request("/sso/authorize?client=iam&redirectUrl=https://app.example/callback");
-    const continuation = new URL(start.headers.get("location")!, "https://iam.example");
-    const binding = /custom_sso_continuation=([^;]+)/u.exec(start.headers.get("set-cookie")!)![1];
-    const root = await f.login();
-    const headers = { Cookie: `custom_sso_continuation=${binding}; global_session=${root}` };
-    const guard = await f.app.request(`/sso/login-guard${continuation.search}`, { headers });
-    expect(guard.status).toBe(200);
-    expect(guard.headers.getSetCookie()).toEqual([]);
-    await Bun.sleep(1100);
-    const expired = await f.app.request(`/sso/resume${continuation.search}`, { headers });
-    expect(expired.status).toBe(400);
-    expect(expired.headers.getSetCookie()).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-test("expired managed Code cannot deliver a Cookie or Token", async () => {
-  const f = await fixture({ codeTtlSeconds: 1 });
-  try {
-    const redirectUrl = "https://app.example/work";
-    configure(f, [redirectUrl]);
-    const root = await f.login();
-    const issued = await f.app.request(`/sso/authorize?${new URLSearchParams({ client: "iam", redirectUrl })}`, {
-      headers: { Cookie: `global_session=${root}` },
-    });
-    const callback = new URL(issued.headers.get("location")!);
-    await Bun.sleep(1100);
-    const expired = await f.app.request(`/sso/callback${callback.search}`);
-    expect(expired.status).not.toBe(302);
-    expect(expired.headers.get("location")).toBeNull();
-    expect(expired.headers.get("set-cookie")).toBeNull();
-    const inventory = await f.codes.tokenInventory();
-    expect(inventory).toEqual([]);
-  } finally {
-    await f.scope.close();
-  }
-});
-
-afterEach(resetApiRedisTestDatabase);
