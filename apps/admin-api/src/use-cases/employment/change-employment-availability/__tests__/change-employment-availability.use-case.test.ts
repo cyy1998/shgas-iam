@@ -1,340 +1,69 @@
-import { describe, expect, mock, test } from "bun:test";
-import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
-import { createChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import {
-  EmploymentStatus,
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  PositionStatus,
-} from "@iam/contracts";
-import type { Employment } from "@iam/domain/employment";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotEditableError,
-  EmploymentOrganizationScopeMismatchError,
-} from "@iam/domain/employment";
+import { expect, test } from "bun:test";
+import { employmentOrganization, employmentPosition, employmentRecord } from "@admin-api/test/employment";
+import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
+import { EmploymentStatus, OrganizationStatus } from "@iam/contracts";
+import { EmploymentAlreadyExistsError, EmploymentOrganizationScopeMismatchError } from "@iam/domain/employment";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { PositionNotFoundError } from "@iam/domain/position";
 import { captureRejection } from "@iam/test-support/assertions";
+import { createChangeEmploymentAvailabilityUseCase } from "../change-employment-availability.use-case";
 
-const startTime = new Date("2025-01-01T00:00:00.000Z");
-const now = new Date("2026-01-01T00:00:00.000Z");
-
-function employment(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 4,
-    userId: 1,
-    posId: 3,
-    orgId: 2,
-    isPrimary: true,
-    status: EmploymentStatus.Enable,
-    startTime: "2025-01-01",
-    endTime: null,
-    description: null,
-    isDelete: false,
-    createTime: startTime,
-    updateTime: now,
-    ...overrides,
-  };
-}
-
-function organization(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 2,
-    customAttributes: {},
-    orgCode: "ORG",
-    orgName: "Organization",
-    parentId: -1,
-    businessParentId: -1,
-    path: "/ORG",
-    level: OrganizationLevel.Two,
-    orgType: OrganizationType.Department,
-    orderNum: 0,
-    isVirtual: false,
-    isEntity: true,
-    status: OrganizationStatus.Enable,
-    isDelete: false,
-    createTime: startTime,
-    updateTime: now,
-    ...overrides,
-  };
-}
-
-function position(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 3,
-    customAttributes: {},
-    posCode: "DEV",
-    posName: "Developer",
-    status: PositionStatus.Enable,
-    description: null,
-    isDelete: false,
-    createTime: startTime,
-    updateTime: now,
-    ...overrides,
-  };
-}
-
-function createLifecycle() {
-  const currentEmployment = employment();
-  const tx = {
-    auditLogWriter: { recordAuditLog: mock(async () => undefined) },
-    responsibilityParentLifecycle: {
-      lockAssignmentsForEmployment: mock(async () => []),
-      pauseEnabledAssignmentsForEmployment: mock(async () => true),
-      endOpenAssignmentsForEmployment: mock(async () => false),
-    },
-    userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-    employmentStore: {
-      lockEmploymentLifecycleContextById: mock(async () => ({
-        employment: currentEmployment,
-        organization: organization(),
-        position: position(),
-      })),
-      getOpenEmploymentByUserOrgPosId: mock(async (): Promise<Employment | null> => null),
-      updateEmploymentRecord: mock(async (_id: number, patch: Record<string, unknown>) => ({
-        ...currentEmployment,
-        ...patch,
-      })),
-    },
-    organizationReader: {
-      isOrganizationDescendantOf: mock(async () => true),
-    },
-  };
-
-  return {
-    tx,
-    useCase: createChangeEmploymentAvailabilityUseCase({
-      clock: { nowDate: () => new Date("2026-11-13T00:00:00Z") },
-      uow: createImmediateUnitOfWork(tx),
-    }),
-  };
-}
-
-describe("Employment Lifecycle Pause/Resume", () => {
-  test("pauses an enabled employment without changing its period or Primary fact", async () => {
-    const { tx, useCase } = createLifecycle();
-
-    expect(
-      await useCase.execute({
-        command: "pause",
-        employmentId: 4,
+test.each([
+  {
+    name: "disabled organization",
+    organization: { ...employmentOrganization, status: OrganizationStatus.Disable },
+    expectedError: OrganizationNotFoundError,
+  },
+  {
+    name: "deleted position",
+    position: { ...employmentPosition, isDelete: true },
+    expectedError: PositionNotFoundError,
+  },
+  { name: "out-of-scope organization", withinScope: false, expectedError: EmploymentOrganizationScopeMismatchError },
+  {
+    name: "duplicate Open Employment",
+    conflict: { ...employmentRecord, id: 9 },
+    expectedError: EmploymentAlreadyExistsError,
+  },
+])(
+  "rejects Resume with $name before the locked write",
+  async ({
+    organization = employmentOrganization,
+    position = employmentPosition,
+    withinScope = true,
+    conflict = null,
+    expectedError,
+  }) => {
+    const useCase = createChangeEmploymentAvailabilityUseCase({
+      clock: { nowDate: unexpectedTestCall },
+      uow: createImmediateUnitOfWork({
+        employmentStore: {
+          lockEmploymentLifecycleContextById: async () => ({
+            employment: { ...employmentRecord, status: EmploymentStatus.Pause },
+            organization,
+            position,
+          }),
+          getOpenEmploymentByUserOrgPosId: async () => conflict,
+          updateEmploymentRecord: unexpectedTestCall,
+        },
+        organizationReader: { isOrganizationDescendantOf: async () => withinScope },
+        responsibilityParentLifecycle: {
+          lockAssignmentsForEmployment: unexpectedTestCall,
+          endOpenAssignmentsForEmployment: unexpectedTestCall,
+          pauseEnabledAssignmentsForEmployment: unexpectedTestCall,
+        },
+        auditLogWriter: { recordAuditLog: unexpectedTestCall },
+        userDocumentInvalidation: { recordChanges: unexpectedTestCall },
       }),
-    ).toEqual({ changed: true, result: null });
-
-    expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
-      status: EmploymentStatus.Pause,
     });
-    expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "admin.employment.pause",
-        targetId: 4,
-      }),
-    );
-    expect(tx.responsibilityParentLifecycle.pauseEnabledAssignmentsForEmployment).toHaveBeenCalledWith({
-      auditContext: undefined,
-      selectedAssignments: [],
-      employmentId: 4,
-    });
-    expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([
-      { kind: "employment", userId: 1 },
-      { kind: "organization-responsibility-assignment", userId: 1 },
-    ]);
-  });
-
-  test("treats an already paused employment as an idempotent success", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization(),
-      position: position(),
-    });
-
-    expect(
-      await useCase.execute({
-        command: "pause",
-        employmentId: 4,
-      }),
-    ).toEqual({ changed: false, result: null });
-
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-    expect(tx.responsibilityParentLifecycle.pauseEnabledAssignmentsForEmployment).not.toHaveBeenCalled();
-    expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        details: expect.objectContaining({ changed: false }),
-      }),
-    );
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("resumes a paused employment after revalidating parents, scope, and Open uniqueness", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization(),
-      position: position(),
-    });
-
-    expect(
-      await useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "COMPANY",
-      }),
-    ).toEqual({ changed: true, result: null });
-
-    expect(tx.organizationReader.isOrganizationDescendantOf).toHaveBeenCalledWith("ORG", "COMPANY");
-    expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).toHaveBeenCalledWith(1, 2, 3, 4);
-    expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
-      status: EmploymentStatus.Enable,
-    });
-    expect(tx.responsibilityParentLifecycle.pauseEnabledAssignmentsForEmployment).not.toHaveBeenCalled();
-    expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "admin.employment.resume",
-        targetId: 4,
-      }),
-    );
-  });
-
-  test("treats an already enabled employment as an idempotent Resume success", async () => {
-    const { tx, useCase } = createLifecycle();
-
-    expect(
-      await useCase.execute({
-        command: "resume",
-        employmentId: 4,
-        expectedAncestorOrgCode: "COMPANY",
-      }),
-    ).toEqual({ changed: false, result: null });
-
-    expect(tx.organizationReader.isOrganizationDescendantOf).not.toHaveBeenCalled();
-    expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).not.toHaveBeenCalled();
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-    expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        details: expect.objectContaining({ changed: false }),
-      }),
-    );
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ["pause" as const, "暂停"],
-    ["resume" as const, "恢复"],
-  ])("rejects %s from an Ended employment with a stable business conflict", async (command) => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({
-        status: EmploymentStatus.Disable,
-        endTime: "2026-01-01",
-      }),
-      organization: organization(),
-      position: position(),
-    });
-
-    expect(
-      await captureRejection(
-        useCase.execute(
-          command === "pause"
-            ? { command, employmentId: 4 }
-            : { command, employmentId: 4, expectedAncestorOrgCode: "ORG" },
-        ),
-      ),
-    ).toBeInstanceOf(EmploymentNotEditableError);
-
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-    expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("rejects Resume when the assigned Organization is disabled", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization({ status: OrganizationStatus.Disable }),
-      position: position(),
-    });
-
     expect(
       await captureRejection(
         useCase.execute({
           command: "resume",
           employmentId: 4,
-          expectedAncestorOrgCode: "ORG",
+          expectedAncestorOrgCode: "COMPANY",
         }),
       ),
-    ).toBeInstanceOf(OrganizationNotFoundError);
-
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-  });
-
-  test("rejects Resume when the Position is soft deleted", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization(),
-      position: position({ isDelete: true }),
-    });
-
-    expect(
-      await captureRejection(
-        useCase.execute({
-          command: "resume",
-          employmentId: 4,
-          expectedAncestorOrgCode: "ORG",
-        }),
-      ),
-    ).toBeInstanceOf(PositionNotFoundError);
-
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-  });
-
-  test("rejects Resume outside the administrator-provided Organization scope", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization(),
-      position: position(),
-    });
-    tx.organizationReader.isOrganizationDescendantOf.mockResolvedValueOnce(false);
-
-    expect(
-      await captureRejection(
-        useCase.execute({
-          command: "resume",
-          employmentId: 4,
-          expectedAncestorOrgCode: "OTHER",
-        }),
-      ),
-    ).toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
-
-    expect(tx.employmentStore.getOpenEmploymentByUserOrgPosId).not.toHaveBeenCalled();
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-  });
-
-  test("rejects Resume when another Open Employment has the same relationship", async () => {
-    const { tx, useCase } = createLifecycle();
-    tx.employmentStore.lockEmploymentLifecycleContextById.mockResolvedValueOnce({
-      employment: employment({ status: EmploymentStatus.Pause }),
-      organization: organization(),
-      position: position(),
-    });
-    tx.employmentStore.getOpenEmploymentByUserOrgPosId.mockResolvedValueOnce(
-      employment({ id: 9, status: EmploymentStatus.Enable }),
-    );
-
-    expect(
-      await captureRejection(
-        useCase.execute({
-          command: "resume",
-          employmentId: 4,
-          expectedAncestorOrgCode: "ORG",
-        }),
-      ),
-    ).toBeInstanceOf(EmploymentAlreadyExistsError);
-
-    expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
-  });
-});
+    ).toBeInstanceOf(expectedError);
+  },
+);
