@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { employmentPosition, employmentRecord } from "@backend/directory/employment/__tests__/fixture";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
+import { createPositionQueries } from "@backend/directory/position/admin-queries";
 import { mountAdminRpc, readAdminResult, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { PositionStatus } from "@iam/contracts-core";
@@ -30,11 +30,31 @@ test("returns a paginated Position VO with an active member count", async () => 
     },
   ]);
   const adapter = createPositionAdapter({
-    positionService: createPositionService({
-      positionRepository: { searchPositionsFuzzy, getPositionDetailByCode: unexpectedTestCall },
-      customAttributeDefinitions: { list: unexpectedTestCall },
-      uow: { transaction: unexpectedTestCall },
-    }),
+    positionService: {
+      ...createPositionQueries({
+        positionRepository: {
+          searchPositionsFuzzy,
+          getPositionDetailByCode: unexpectedTestCall,
+          getPositionByCode: unexpectedTestCall,
+          lockPositionByCode: unexpectedTestCall,
+          setPosition: unexpectedTestCall,
+          updatePositionByCode: unexpectedTestCall,
+          softDeletePositionByCode: unexpectedTestCall,
+          countOpenEmploymentsByPosCode: unexpectedTestCall,
+        },
+        customAttributeDefinitions: {
+          list: unexpectedTestCall,
+          lockForValues: unexpectedTestCall,
+          lock: unexpectedTestCall,
+          insert: unexpectedTestCall,
+          update: unexpectedTestCall,
+        },
+      }),
+      setPosition: unexpectedTestCall,
+      updatePosition: unexpectedTestCall,
+      updatePositionStatus: unexpectedTestCall,
+      deletePosition: unexpectedTestCall,
+    },
   });
   const query = {
     conditions: {

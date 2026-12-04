@@ -1,22 +1,26 @@
-import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
+import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
 import { createDelegationService } from "@backend/directory/delegation";
 import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
 import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
+import { createPositionCommands } from "@backend/directory/position/admin-commands";
+import { createPositionQueries } from "@backend/directory/position/admin-queries";
+import { createRoleCommands } from "@backend/directory/role/admin-commands";
+import { createRoleQueries } from "@backend/directory/role/admin-queries";
 import type { DbClient } from "@backend/platform/db";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
 import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createClientService } from "@backend/surfaces/admin/services/client/client.service";
-import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import type { AdminApiRepositories } from "../repositories";
 import { createRootSecurityComposition } from "../root-security";
 import type { AdminApiRuntimePorts } from "../runtime/types";
 import type { AdminApiSession } from "../session";
+import type { createAdminDirectoryCommandDependencies } from "../source-commands";
 import type { createAdminApiUnitOfWork } from "../tx";
 import { createClientAdmissionManagement } from "./client-admission-management";
 import { createClientSsoSnapshotManagement } from "./client-sso-snapshots";
@@ -33,12 +37,12 @@ export interface CreateAdminApiServicesOptions {
     AdminApiSession,
     "kernel" | "loginRestriction" | "revocation" | "subjectAccessLifecycle" | "subjectAccess"
   >;
-  source: AdminSourceCommandDeps;
+  source: ReturnType<typeof createAdminDirectoryCommandDependencies>;
   unitOfWork: AdminApiUnitOfWork;
 }
 
 export function createAdminApiServices(options: CreateAdminApiServicesOptions) {
-  const { roleAssignmentResolver, runtime, repositories, session, unitOfWork } = options;
+  const { roleAssignmentResolver, runtime, repositories, session, source, unitOfWork } = options;
   const rootSecurity = createRootSecurityComposition({
     kernel: session.kernel,
     barrier: session.subjectAccess,
@@ -58,8 +62,8 @@ export function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       passwordHasher: runtime.passwordHasher,
       random: runtime.random,
       subjectAccessLifecycle: session.subjectAccessLifecycle,
-      uow: options.source.uow,
-      recordUserDocumentChanges: options.source.recordUserDocumentChanges,
+      uow: source.uow,
+      recordUserDocumentChanges: source.recordUserDocumentChanges,
     },
   });
 
@@ -88,41 +92,8 @@ export function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     })),
   });
 
-  const organizationService = createOrganizationService({
-    organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-    })),
-  });
   const organizationResponsibilityService = createOrganizationResponsibilityService({
     repository: repositories.organizationResponsibility,
-  });
-
-  const positionService = createPositionService({
-    positionRepository: repositories.position,
-    customAttributeDefinitions: repositories.customAttribute,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      positionRepository: tx.repositories.position,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const roleService = createRoleService({
-    roleRepository: repositories.role,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      roleRepository: tx.repositories.role,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
   });
 
   const employmentService = createEmploymentService({
@@ -146,20 +117,31 @@ export function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       logger: runtime.logger,
     }),
     clientSso: clientSso.management,
-    customAttribute: createCustomAttributeDefinitionService({
-      reader: repositories.customAttribute,
-      uow: mapUnitOfWork(unitOfWork, (tx) => ({
-        definitions: tx.repositories.customAttribute,
-        audit: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      })),
-    }),
+    customAttribute: {
+      ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
+      ...createCustomAttributeDefinitionCommands(source),
+    },
     employment: employmentService,
-    organization: organizationService,
+    organization: {
+      ...createOrganizationQueries({
+        organizationRepository: repositories.organization,
+        customAttributeDefinitions: repositories.customAttribute,
+        responsibilityReader: repositories.organizationResponsibility,
+      }),
+      ...createOrganizationCommands({ ...source, organizationRepository: repositories.organization }),
+    },
     organizationResponsibility: organizationResponsibilityService,
-    position: positionService,
-    role: roleService,
+    position: {
+      ...createPositionQueries({
+        positionRepository: repositories.position,
+        customAttributeDefinitions: repositories.customAttribute,
+      }),
+      ...createPositionCommands(source),
+    },
+    role: {
+      ...createRoleQueries(repositories.role),
+      ...createRoleCommands(source),
+    },
     rootSecurity,
     sessionManagement: rootSecurity.sessionManagement,
     user: rootSecurity.user,

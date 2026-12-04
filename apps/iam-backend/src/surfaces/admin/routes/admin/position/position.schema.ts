@@ -2,7 +2,7 @@ import {
   PositionDetailSchema,
   PositionDtoSchema,
   PositionMemberCountDetailSchema,
-} from "@backend/surfaces/admin/services/position/position.schema";
+} from "@backend/directory/position/admin-schema";
 import { positionStatusToString } from "@iam/contracts-core";
 import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";

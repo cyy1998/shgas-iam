@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { connect, createServer, type Socket } from "node:net";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -13,10 +14,8 @@ import {
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization";
 import { organizationDocumentOutboxEntries, organizations } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
+import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { OrganizationType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
@@ -134,7 +133,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
     );
     const repositories = createAdminApiRepositories(getPg().db);
     const warnings: unknown[] = [];
-    const uow = createAdminApiUnitOfWork({
+    const uow = createAdminDirectoryCommandDependencies({
       db: getPg().db,
       logger: {
         error() {},
@@ -143,26 +142,14 @@ test("a stalled real Redis wake preserves committed source work and the same que
         },
       },
       clock: { nowDate: () => new Date() },
-      userDocumentJobProducer: {
+      jobProducer: {
         async enqueueOutboxEntries() {
           return { enqueued: 0, jobIds: [] };
         },
       },
       organizationDocumentJobProducer: resources.jobProducer,
     });
-    const service = createOrganizationService({
-      organizationRepository: repositories.organization,
-      customAttributeDefinitions: repositories.customAttribute,
-      responsibilityReader: repositories.organizationResponsibility,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        organizationRepository: tx.repositories.organization,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      })),
-    });
+    const service = createOrganizationCommands({ ...uow, organizationRepository: repositories.organization });
     const createOrganization = (orgCode: string, orgName: string) =>
       trackMutation(
         service.setOrganization(

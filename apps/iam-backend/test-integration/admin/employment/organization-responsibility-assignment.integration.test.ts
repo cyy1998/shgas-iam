@@ -13,6 +13,11 @@ import {
   createChangeEmploymentAvailabilityUseCase,
 } from "@backend/directory/employment/admin-commands";
 import {
+  bindOrganizationParticipants,
+  createOrganizationCommands,
+} from "@backend/directory/organization/admin-commands";
+import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
+import {
   bindCreateOrganizationResponsibilityAssignmentParticipants,
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createCreateOrganizationResponsibilityAssignmentUseCase,
@@ -20,6 +25,7 @@ import {
 } from "@backend/directory/organization-responsibility/admin-commands";
 import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
 import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/directory/organization-responsibility/admin-schema";
+import { createPositionCommands } from "@backend/directory/position/admin-commands";
 import {
   bindResignationParticipants,
   createAdminUserCommands,
@@ -50,12 +56,8 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork, type TransactionContext, type UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
-import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
@@ -73,7 +75,6 @@ import {
 import { captureRejection } from "@iam/test-support/assertions";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
   failAfter,
@@ -1938,12 +1939,9 @@ function createUnitOfWork(
 ) {
   const options = { sourceDb: getHarness().db, clock: { nowDate: () => now }, enqueueRebuildJobs, warn };
   return {
-    ...createDocumentCommandUnitOfWork(options),
     source: createTestSourceCommandDependencies(options),
   };
 }
-
-type UnitOfWorkPorts<Uow> = Uow extends UnitOfWorkPort<infer Ports> ? Ports : never;
 
 type ResignationParticipants = ReturnType<typeof bindResignationParticipants>;
 type TxOverrides = (tx: ResignationParticipants) => Partial<ResignationParticipants>;
@@ -1992,25 +1990,24 @@ function assignmentLifecycleCommand(
 function createOrganizationCommand(
   uow: ReturnType<typeof createUnitOfWork>,
   overrides: (
-    tx: TransactionContext<AdminApiTxPorts>,
-  ) => Partial<UnitOfWorkPorts<Parameters<typeof createOrganizationService>[0]["uow"]>> = () => ({}),
+    tx: ReturnType<typeof bindOrganizationParticipants>,
+  ) => Partial<ReturnType<typeof bindOrganizationParticipants>> = () => ({}),
 ) {
   const repositories = createAdminApiRepositories(getHarness().db);
-  return createOrganizationService({
-    organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-
-    uow: mapUnitOfWork(uow, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      ...overrides(tx),
-    })),
-  });
+  return {
+    ...createOrganizationQueries({
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
+    }),
+    ...createOrganizationCommands(
+      { ...uow.source, organizationRepository: repositories.organization },
+      (tx, source) => {
+        const participants = bindOrganizationParticipants(tx, source);
+        return { ...participants, ...overrides(participants) };
+      },
+    ),
+  };
 }
 
 function resignCommand(
@@ -2214,16 +2211,7 @@ function createHistoryParentCommands(
   return {
     endEmployment: directoryCommands(now, uow).employment.endEmployment,
     organization: createOrganizationCommand(uow),
-    position: createPositionService({
-      positionRepository: repositories.position,
-      customAttributeDefinitions: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        positionRepository: tx.repositories.position,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
+    position: createPositionCommands(uow.source),
     user: createAdminUserCommands({
       ...uow.source,
       userRepository: repositories.user,

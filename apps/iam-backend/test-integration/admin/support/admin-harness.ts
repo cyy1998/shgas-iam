@@ -26,47 +26,33 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
-import { type CreateAdminApiUnitOfWorkOptions, createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createUserDocumentSourceConsumer } from "./user-document-workflow";
 
-export function createTestSourceCommandDependencies(options: {
-  sourceDb: Parameters<typeof createUserDocumentSourceConsumer>[0];
-  clock: CreateAdminApiUnitOfWorkOptions["clock"];
-  enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
-  warn?: CreateAdminApiUnitOfWorkOptions["logger"]["warn"];
-}) {
-  const { sourceDb, clock, enqueueRebuildJobs, warn = mock(() => undefined) } = options;
-  return createAdminSourceCommandDependencies({
-    db: sourceDb,
-    clock,
-    logger: { error: mock(() => undefined), warn },
-    jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
-  });
-}
+type DirectoryCommandOptions = Parameters<typeof createAdminDirectoryCommandDependencies>[0];
 
-export function createDocumentCommandUnitOfWork({
+export function createTestSourceCommandDependencies({
   sourceDb,
-  db = sourceDb,
   clock,
   enqueueRebuildJobs,
   warn = mock(() => undefined),
   organizationDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) },
-}: Pick<CreateAdminApiUnitOfWorkOptions, "clock"> &
-  Partial<Pick<CreateAdminApiUnitOfWorkOptions, "db" | "organizationDocumentJobProducer">> & {
-    sourceDb: Parameters<typeof createUserDocumentSourceConsumer>[0];
-    enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
-    warn?: CreateAdminApiUnitOfWorkOptions["logger"]["warn"];
-  }) {
-  return createAdminApiUnitOfWork({
-    db,
+}: {
+  sourceDb: DirectoryCommandOptions["db"];
+  clock: DirectoryCommandOptions["clock"];
+  enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
+  warn?: DirectoryCommandOptions["logger"]["warn"];
+  organizationDocumentJobProducer?: DirectoryCommandOptions["organizationDocumentJobProducer"];
+}) {
+  return createAdminDirectoryCommandDependencies({
+    db: sourceDb,
     clock,
     logger: { error: mock(() => undefined), warn },
     organizationDocumentJobProducer,
-    userDocumentJobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
+    jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
   });
 }
 

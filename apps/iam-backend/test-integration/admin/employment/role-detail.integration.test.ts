@@ -5,6 +5,8 @@ import {
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
 import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { createRoleCommands } from "@backend/directory/role/admin-commands";
+import { createRoleQueries } from "@backend/directory/role/admin-queries";
 import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
 import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -18,13 +20,10 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import {
   mountAdminRpc,
   readAdminResult,
@@ -232,15 +231,11 @@ test("inherited Admin roles change later requests and HR scope follows only the 
 function createSubjects() {
   const repositories = createAdminApiRepositories(getHarness().db);
   const roleAssignmentResolver = createRoleAssignmentResolver(getHarness().db);
-  const source = {
+  const source = createAdminDirectoryCommandDependencies({
     db: getHarness().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
     clock: { nowDate: () => new Date("2026-09-22T00:00:00Z") },
     jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
-  };
-  const unitOfWork = createAdminApiUnitOfWork({
-    ...source,
-    userDocumentJobProducer: source.jobProducer,
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries() {
         return { enqueued: 0 };
@@ -266,7 +261,7 @@ function createSubjects() {
       roleRepository: repositories.role,
     }),
     ...createAdminUserCommands({
-      ...createAdminSourceCommandDependencies(source),
+      ...source,
       userRepository: repositories.user,
       passwordHasher: { hashPassword: async (password) => password },
       random: {
@@ -277,14 +272,10 @@ function createSubjects() {
       subjectAccessLifecycle,
     }),
   };
-  const roleService = createRoleService({
-    roleRepository: repositories.role,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      roleRepository: tx.repositories.role,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+  const roleService = {
+    ...createRoleQueries(repositories.role),
+    ...createRoleCommands(source),
+  };
   return { employmentService, userService, roleService };
 }
 

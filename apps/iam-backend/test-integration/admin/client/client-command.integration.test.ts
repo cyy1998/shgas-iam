@@ -1,5 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
+import { createRoleCommands } from "@backend/directory/role/admin-commands";
+import { RoleHasAssignmentError } from "@backend/directory/role/admin-schema";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -8,18 +10,17 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createClientSsoManagement } from "@backend/surfaces/admin/composition/services/client-sso-management";
+import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
 import { createClientAdapter } from "@backend/surfaces/admin/routes/admin/client/client.adapter";
 import type { AdminClientTransactionPorts } from "@backend/surfaces/admin/services/client/client.service";
 import { createClientService } from "@backend/surfaces/admin/services/client/client.service";
-import { RoleHasAssignmentError } from "@backend/surfaces/admin/services/role/contracts";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Hono } from "hono";
-import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
+import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";
 
 const getPg = useDrizzlePostgresTestHarness();
 
@@ -34,7 +35,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     cleanup: { attempted: 0, succeeded: 0, failed: 0, failures: [] },
   }));
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 0, jobIds: [] }));
-  const uow = createDocumentCommandUnitOfWork({
+  const uow = createTestSourceCommandDependencies({
     sourceDb: getPg().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
     enqueueRebuildJobs,
@@ -46,14 +47,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     invalidation: { invalidateClient },
     sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
   });
-  const roleService = createRoleService({
-    roleRepository: createAdminApiRepositories(getPg().db).role,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      roleRepository: tx.repositories.role,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+  const roleService = createRoleCommands(uow);
   const service = createClientService({
     clientRepository: createAdminApiRepositories(getPg().db).client,
     clientCache: {
@@ -63,7 +57,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     clientRuntimeInvalidation: { invalidateClient },
     clientMutationLogger: { error: mock(() => undefined) },
     management: management.service,
-    uow: mapUnitOfWork(uow, (tx) =>
+    uow: mapUnitOfWork(createAdminApiUnitOfWork({ db: getPg().db, logger: { warn, error: mock() } }), (tx) =>
       decorate({
         clientRepository: tx.repositories.client,
         auditService: tx.auditService,

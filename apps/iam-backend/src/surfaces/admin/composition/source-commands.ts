@@ -11,13 +11,18 @@ import {
   createCreateOrganizationResponsibilityAssignmentUseCase,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin-commands";
+import type { OrganizationDocumentSourceChange } from "@backend/directory/source-changes";
+import {
+  type CreateOrganizationDocumentInvalidationInput,
+  createOrganizationDocumentInvalidation,
+} from "@backend/documents/core/organization/producer";
 import {
   type CreateUserDocumentInvalidationDeps,
   createUserDocumentInvalidation,
 } from "@backend/documents/core/user/producer";
 import { type bindResignationParticipants, createResignUser } from "@backend/identity/account-lifecycle/admin-commands";
-import type { Database } from "@backend/platform/db";
-import { type AfterCommitLoggerPort, createSourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { Database, DbTransaction } from "@backend/platform/db";
+import { type AfterCommitLoggerPort, createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
 
 export function createAdminSourceCommandDependencies(options: {
   db: Database;
@@ -30,11 +35,24 @@ export function createAdminSourceCommandDependencies(options: {
     clock,
     uow: createSourceUnitOfWork(db, logger),
     async recordUserDocumentChanges(tx, changes) {
-      await createUserDocumentInvalidation({
-        db: tx.db,
-        jobProducer,
-        lifecycle: { afterCommit: tx.afterCommit, observability: tx.observability },
-        clock,
+      await createUserDocumentInvalidation({ db: tx.db, jobProducer, lifecycle: tx, clock }).recordChanges(changes);
+    },
+  };
+}
+
+export function createAdminDirectoryCommandDependencies(
+  options: Parameters<typeof createAdminSourceCommandDependencies>[0] & {
+    organizationDocumentJobProducer: CreateOrganizationDocumentInvalidationInput["jobProducer"];
+  },
+) {
+  return {
+    ...createAdminSourceCommandDependencies(options),
+    async recordOrganizationDocumentChanges(tx: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) {
+      await createOrganizationDocumentInvalidation({
+        db: tx.db as DbTransaction,
+        jobProducer: options.organizationDocumentJobProducer,
+        lifecycle: tx,
+        clock: options.clock,
       }).recordChanges(changes);
     },
   };

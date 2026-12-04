@@ -1,6 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
+import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
+import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
   UserHasOpenEmploymentError,
@@ -31,13 +33,11 @@ import {
 import { seedOrganization } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
 import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -54,7 +54,6 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
   failAfter,
@@ -110,7 +109,6 @@ function createCommand({
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(() => "Random123!") };
   const barrier = createSubjectAccessBarrier({ clock, random, store });
-  const uow = createDocumentCommandUnitOfWork({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
   const subjectAccessLifecycle = createSubjectAccessLifecycle({
     barrier: prepareRepairError
       ? {
@@ -151,15 +149,10 @@ function createCommand({
     revokeUserSessions,
     warn,
     random,
-    definitions: createCustomAttributeDefinitionService({
-      reader: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        definitions: tx.repositories.customAttribute,
-        audit: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      })),
-    }),
+    definitions: {
+      ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
+      ...createCustomAttributeDefinitionCommands(source),
+    },
     service: {
       ...queries,
       ...createAdminAccountQueries({

@@ -1,3 +1,12 @@
+import type { OrganizationCommands } from "@backend/directory/organization/admin-commands";
+import type { OrganizationQueries } from "@backend/directory/organization/admin-queries";
+import {
+  OrganizationChildrenQueryDtoSchema,
+  OrganizationCreateDtoSchema,
+  OrganizationPaginationQueryDtoSchema,
+  OrganizationSelectorQueryDtoSchema,
+  OrganizationUpdateDtoSchema,
+} from "@backend/directory/organization/admin-schema";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -5,29 +14,11 @@ import {
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  OrganizationChildrenQueryDtoSchema,
-  OrganizationCreateDtoSchema,
-  OrganizationPaginationQueryDtoSchema,
-  OrganizationSelectorQueryDtoSchema,
-  OrganizationUpdateDtoSchema,
-} from "@backend/surfaces/admin/services/organization/organization.schema";
-import type { OrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { OrganizationStatus } from "@iam/contracts-core";
 import { z } from "zod";
 
 export interface CreateOrganizationAdapterDeps {
-  organizationService: Pick<
-    OrganizationService,
-    | "deleteOrganization"
-    | "getOrganizationChildrenForAdmin"
-    | "getOrganizationDetailByCodeForAdmin"
-    | "getOrganizationSelectorNodesForAdmin"
-    | "searchOrganizationsForAdmin"
-    | "setOrganization"
-    | "updateOrganization"
-    | "updateOrganizationStatus"
-  >;
+  organizationService: OrganizationCommands & OrganizationQueries;
 }
 
 export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {

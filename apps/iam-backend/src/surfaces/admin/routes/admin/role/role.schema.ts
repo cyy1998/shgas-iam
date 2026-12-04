@@ -1,8 +1,4 @@
-import {
-  AdminRoleDetailDtoSchema,
-  RoleAssignmentDtoSchema,
-  RoleDtoSchema,
-} from "@backend/surfaces/admin/services/role/role.schema";
+import { AdminRoleDetailDtoSchema, RoleAssignmentDtoSchema, RoleDtoSchema } from "@backend/directory/role/admin-schema";
 import type { RoleStatus } from "@iam/contracts-core";
 import { RoleAssignmentTargetType, roleStatusToString } from "@iam/contracts-core";
 import { z } from "zod";

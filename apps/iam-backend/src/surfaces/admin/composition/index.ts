@@ -22,7 +22,7 @@ import { createAdminApiRouteComposition } from "./routes";
 import { createAdminApiRuntime } from "./runtime/create-runtime";
 import { createAdminApiServices } from "./services";
 import { createAdminApiSession } from "./session";
-import { createAdminApiCommands, createAdminSourceCommandDependencies } from "./source-commands";
+import { createAdminApiCommands, createAdminDirectoryCommandDependencies } from "./source-commands";
 import { createAdminApiUnitOfWork } from "./tx";
 
 export interface AdminApiComposition {
@@ -111,14 +111,12 @@ export async function createAdminApiComposition(
     const unitOfWork = createAdminApiUnitOfWork({
       db: compositionDb,
       logger: runtime.afterCommitLogger,
-      userDocumentJobProducer,
-      organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
-      clock: runtime.clock,
     });
-    const source = createAdminSourceCommandDependencies({
+    const source = createAdminDirectoryCommandDependencies({
       db: compositionDb,
       logger: runtime.afterCommitLogger,
       jobProducer: userDocumentJobProducer,
+      organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
       clock: runtime.clock,
     });
     const services = createAdminApiServices({
