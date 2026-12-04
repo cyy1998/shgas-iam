@@ -5,11 +5,12 @@
     "module": "Preserve",
     "moduleResolution": "bundler",
     "types": ["bun"],
+    "allowImportingTsExtensions": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "test-integration/**/*"]
 }

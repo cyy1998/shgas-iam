@@ -58,6 +58,9 @@ const bunAsyncAssertionLockedUnitWorkspaces = new Set([
   "@iam/documents",
   "@iam/assignment-resolution",
   "@iam/jobs",
+  "@iam/custom-sso",
+  "@iam/oidc",
+  "@iam/delegation",
 ]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
