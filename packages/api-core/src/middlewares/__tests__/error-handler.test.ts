@@ -64,7 +64,7 @@ describe("errorHandler", () => {
       errorMessage: "登录凭证无效",
     });
     expect(firstCall?.[0]).not.toHaveProperty("err");
-    await expect(res.json()).resolves.toEqual({
+    expect(await res.json()).toEqual({
       code: ApiErrorCode.InvalidLoginCredential,
       data: null,
       message: "登录凭证无效",
@@ -91,7 +91,7 @@ describe("errorHandler", () => {
       errorName: "OrganizationNotFoundError",
       errorMessage: "组织不存在",
     });
-    await expect(res.json()).resolves.toEqual({
+    expect(await res.json()).toEqual({
       code: ApiErrorCode.OrganizationNotFound,
       data: null,
       message: "组织不存在",
@@ -119,7 +119,7 @@ describe("errorHandler", () => {
       errorName: "BadRequestError",
       errorMessage: "非法请求",
     });
-    await expect(res.json()).resolves.toEqual({
+    expect(await res.json()).toEqual({
       code: ApiErrorCode.BadRequest,
       data: null,
       message: "非法请求",
@@ -152,7 +152,7 @@ describe("errorHandler", () => {
       errorName: "HTTPException",
       errorMessage: "bad request",
     });
-    await expect(res.json()).resolves.toEqual({
+    expect(await res.json()).toEqual({
       code: ApiErrorCode.InternalError,
       data: { requestId: "req-http" },
       message: "bad request",
@@ -213,7 +213,7 @@ describe("errorHandler", () => {
       });
       expect(firstCall[1]).toBe("unhandled request error");
       expect(res.status).toBe(INTERNAL_SERVER_ERROR);
-      await expect(res.json()).resolves.toEqual({
+      expect(await res.json()).toEqual({
         code: ApiErrorCode.InternalError,
         data: { requestId: "req-app" },
         message: "服务器内部错误，请联系管理员并提供 requestId",
@@ -277,7 +277,7 @@ describe("errorHandler", () => {
     });
     expect(firstCall[1]).toBe("unhandled request error");
     expect(res.status).toBe(INTERNAL_SERVER_ERROR);
-    await expect(res.json()).resolves.toEqual({
+    expect(await res.json()).toEqual({
       code: ApiErrorCode.InternalError,
       data: { requestId: "req-request" },
       message: "服务器内部错误，请联系管理员并提供 requestId",

@@ -1,45 +1,25 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import type { LoginRestriction } from "@iam/login-restriction";
 import { LOGIN_FAILURE_WINDOW_SECONDS, LOGIN_RESTRICTION_DURATION_SECONDS } from "@iam/login-restriction";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { createDeferredLatch, releaseTogether } from "@iam/test-support/assertions";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import type { LoginRestrictionRedisTestScope } from "./redis-test-scope";
 import { createLoginRestrictionRedisTestScope, waitForRedisCondition } from "./redis-test-scope";
 
-let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
+const harness = useExclusiveRedisTestHarness();
 let scope: LoginRestrictionRedisTestScope;
 let writer: LoginRestriction;
 let observer: LoginRestriction;
 
-beforeAll(() => {
-  harness = createExclusiveRedisTestHarness();
-});
 beforeEach(async () => {
-  scope = await createLoginRestrictionRedisTestScope(harness);
-  writer = scope.writer;
-  observer = scope.observer;
-});
-afterEach(async () => {
-  await harness?.reset();
-});
-afterAll(async () => {
-  await harness?.close();
+  scope = await createLoginRestrictionRedisTestScope(harness());
+  ({ writer, observer } = scope);
 });
 
 async function recordFailures(userId: number, count = 5) {
   for (let attempt = 0; attempt < count; attempt += 1) {
     await writer.recordFailure({ triggerMethod: "password", userId });
   }
-}
-
-function releaseTogether<T>(operations: readonly (() => Promise<T>)[]) {
-  const gate = Promise.withResolvers<void>();
-  const pending = operations.map(async (operation) => {
-    await gate.promise;
-    return await operation();
-  });
-  // Both connected clients have reached the same start gate before either operation runs.
-  gate.resolve();
-  return Promise.all(pending);
 }
 
 describe("LoginRestriction real Redis contract", () => {
@@ -77,6 +57,23 @@ describe("LoginRestriction real Redis contract", () => {
     });
   });
 
+  test("the sixth failure keeps the original restriction deadline and trigger", async () => {
+    await recordFailures(1001);
+    await scope.setRestrictionExpiries([{ userId: 1001, remainingMilliseconds: 60_000 }]);
+    const before = await scope.inspectLoginState(1001);
+
+    const result = await observer.recordFailure({ triggerMethod: "mobile", userId: 1001 });
+    const after = await scope.inspectLoginState(1001);
+    expect(result).toMatchObject({
+      failureCount: 6,
+      newlyRestricted: false,
+      restriction: { restrictedUntil: Number(before.indexedUntil), triggerMethod: "password" },
+    });
+    expect(after.indexedUntil).toBe(before.indexedUntil);
+    expect(after.restrictionTtl).toBeGreaterThan(0);
+    expect(after.restrictionTtl).toBeLessThanOrEqual(before.restrictionTtl);
+  });
+
   test("rolling window cleanup removes old members from a still-live failure key", async () => {
     await scope.seedFailureHistory(1001, [
       LOGIN_FAILURE_WINDOW_SECONDS * 1_000 + 10_000,
@@ -109,27 +106,26 @@ describe("LoginRestriction real Redis contract", () => {
 
   test("a concurrent clear and failure produce a legal serial outcome", async () => {
     await recordFailures(1001, 4);
-    const gate = Promise.withResolvers<void>();
-    const clear = (async () => {
-      await gate.promise;
-      return await writer.clearLoginState(1001);
-    })();
-    const failure = (async () => {
-      await gate.promise;
-      return await observer.recordFailure({ triggerMethod: "mobile", userId: 1001 });
-    })();
-    gate.resolve();
-    const [cleared, recorded] = await Promise.all([clear, failure]);
-    if (recorded.failureCount === 5) {
-      expect(recorded.newlyRestricted).toBe(true);
-      expect(cleared.changed).toBe(true);
+    const start = createDeferredLatch();
+    const clear = start.wait().then(() => writer.clearLoginState(1001));
+    const failure = start.wait().then(() => observer.recordFailure({ triggerMethod: "mobile", userId: 1001 }));
+    start.release();
+    const [clearedState, recordedFailure] = await Promise.all([clear, failure]);
+    if (recordedFailure.failureCount === 5) {
+      expect(recordedFailure.newlyRestricted).toBe(true);
+      expect(clearedState.changed).toBe(true);
     } else {
-      expect(recorded).toEqual({ failureCount: 1, newlyRestricted: false, remainingAttempts: 4, restriction: null });
-      expect(cleared.changed).toBe(false);
+      expect(recordedFailure).toEqual({
+        failureCount: 1,
+        newlyRestricted: false,
+        remainingAttempts: 4,
+        restriction: null,
+      });
+      expect(clearedState.changed).toBe(false);
     }
     const stored = await scope.inspectLoginState(1001);
     expect(stored).toEqual({
-      failureCount: recorded.failureCount === 5 ? 0 : 1,
+      failureCount: recordedFailure.failureCount === 5 ? 0 : 1,
       restrictionTtl: -2,
       indexedUntil: null,
     });

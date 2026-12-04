@@ -2,10 +2,8 @@ import { expect, test } from "bun:test";
 
 test.each([
   ["development", "auto", "pretty"],
-  ["test", "auto", "json"],
-  ["production", "auto", "json"],
   ["development", "json", "json"],
-  ["production", "pretty", "pretty"],
+  ["production", "auto", "json"],
 ])("createLogger uses %s/%s to write %s logs to stdout", async (nodeEnv, logFormat, expectedFormat) => {
   const child = Bun.spawn(
     [

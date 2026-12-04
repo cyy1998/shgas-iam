@@ -365,3 +365,37 @@ test("binds a single JSONPath for up to 50 distinct values with quoted keys and 
     for (const value of values.slice(0, count)) expect(path).toContain(`@ == ${JSON.stringify(value)}`);
   }
 });
+
+test("wraps the exact predicate and keeps the candidate outside the wrapper", () => {
+  const filter = engine.parse({ field: "username", op: "eq", value: "alice" });
+  const query = dialect.sqlToQuery(
+    engine.compile(filter, {
+      document,
+      paths: { username: { extractCandidate: () => [sql`candidate`], compileCondition: () => sql`exact_match` } },
+      wrapExact: (predicate) => sql`wrapped(${predicate})`,
+    }),
+  );
+  expect(query.sql).toMatch(/candidate\)+ AND wrapped\(\(+exact_match\)/u);
+});
+
+test.each(["__proto__", "constructor", "toString"])("rejects inherited field and collection names %s", (name) => {
+  expect(engine.filterSchema.safeParse({ field: name, op: "eq", value: "admin" }).success).toBe(false);
+  expect(
+    engine.filterSchema.safeParse({ exists: { path: name, where: { field: "username", op: "eq", value: "a" } } })
+      .success,
+  ).toBe(false);
+});
+
+test.each([
+  { op: "in", filter: { field: "username", op: "in", value: [] } },
+  {
+    op: "containsAny",
+    filter: { exists: { path: "entries", where: { field: "roles", op: "containsAny", value: [] } } },
+  },
+  {
+    op: "containsAll",
+    filter: { exists: { path: "entries", where: { field: "roles", op: "containsAll", value: [] } } },
+  },
+])("rejects an empty $op operand", ({ filter }) => {
+  expect(engine.filterSchema.safeParse(filter).success).toBe(false);
+});

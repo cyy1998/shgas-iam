@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ApiErrorCode } from "@iam/contracts";
 import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   AfterCommitRequiredTaskError,
   consumeTransactionRollbackConfirmation,
@@ -92,21 +93,35 @@ describe("createUnitOfWork", () => {
   });
 
   test("does not mark a required after-commit failure as rollback confirmed", async () => {
+    const events: string[] = [];
     const uow = createUnitOfWork({
-      db: createTransactionalDb({}),
+      db: {
+        async transaction<T>(callback: (tx: object) => Promise<T>) {
+          try {
+            const result = await callback({});
+            events.push("commit");
+            return result;
+          } catch (error) {
+            events.push("rollback");
+            throw error;
+          }
+        },
+      },
       logger: createLogger(),
       createTxPorts: () => ({}),
     });
 
-    const caught = await uow
-      .transaction(async (tx) => {
+    const caught = await captureRejection(
+      uow.transaction(async (tx) => {
         tx.afterCommit.required("required.fail", () => {
+          events.push("required.fail");
           throw new Error("post-commit failed");
         });
         return "committed";
-      })
-      .catch((error) => error);
+      }),
+    );
 
+    expect(events).toEqual(["commit", "required.fail"]);
     expect(caught).toBeInstanceOf(AfterCommitRequiredTaskError);
     expect(consumeTransactionRollbackConfirmation(caught)).toBe(false);
   });
@@ -203,14 +218,15 @@ describe("createUnitOfWork", () => {
     });
     const failure = new Error("rollback");
 
-    await expect(
+    const caught = await captureRejection(
       uow.transaction(async (tx) => {
         tx.afterCommit.required("callback.required", () => {
           events.push("callback.required");
         });
         throw failure;
       }),
-    ).rejects.toThrow(failure);
+    );
+    expect(caught).toBe(failure);
 
     expect(events).toEqual([]);
     expect(logger.warn).toHaveBeenCalledTimes(0);
@@ -275,7 +291,7 @@ describe("createUnitOfWork", () => {
       createTxPorts: () => ({}),
     });
 
-    await expect(
+    const caught = await captureRejection(
       uow.transaction(
         async (tx) => {
           tx.afterCommit.required("required.fail", () => {
@@ -290,7 +306,8 @@ describe("createUnitOfWork", () => {
           },
         },
       ),
-    ).rejects.toBeInstanceOf(AfterCommitRequiredTaskError);
+    );
+    expect(caught).toBeInstanceOf(AfterCommitRequiredTaskError);
 
     expect(logger.error.mock.calls[0]).toEqual([
       {
@@ -313,7 +330,7 @@ describe("createImmediateUnitOfWork", () => {
     const events: string[] = [];
     const uow = createImmediateUnitOfWork({ value: 1 }, { logger });
 
-    await expect(
+    const caught = await captureRejection(
       uow.transaction(async (tx) => {
         events.push(`callback:${tx.value}`);
         tx.afterCommit.bestEffort("best.fail", () => {
@@ -329,7 +346,8 @@ describe("createImmediateUnitOfWork", () => {
         });
         return "ok";
       }),
-    ).rejects.toBeInstanceOf(AfterCommitRequiredTaskError);
+    );
+    expect(caught).toBeInstanceOf(AfterCommitRequiredTaskError);
 
     expect(events).toEqual(["callback:1", "best.fail", "required.fail", "best.ok"]);
     expect(logger.warn).toHaveBeenCalledTimes(1);

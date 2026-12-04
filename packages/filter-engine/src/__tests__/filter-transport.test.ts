@@ -52,3 +52,12 @@ test("transport checks shared budgets before walking a deeply recursive schema",
     if (!result.success) expect(result.error.issues).toEqual([{ code: "custom", message, path: [] }]);
   }
 });
+
+test("counts nested exists scopes against the same depth limit", () => {
+  const { budgetedSchema } = createFilterTransportSchemas();
+  const within = (where: unknown) => ({ exists: { path: "entries", where } });
+  let atLimit: unknown = condition;
+  for (let depth = 1; depth < 8; depth++) atLimit = within(atLimit);
+  expect(budgetedSchema.parse(atLimit)).toEqual(atLimit);
+  expect(budgetedSchema.safeParse(within(atLimit)).success).toBe(false);
+});

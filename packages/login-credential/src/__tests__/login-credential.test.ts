@@ -34,7 +34,8 @@ describe("login credential protocol", () => {
       password: "plaintext-password-sentinel",
     };
     const credential = createLoginCredential(input);
-    const encodedEnvelope = credential.split(".")[1]!;
+    const [, encodedEnvelope] = credential.split(".");
+    if (!encodedEnvelope) throw new Error("Expected an encoded envelope");
     const envelope = Buffer.from(encodedEnvelope, "base64url").toString("utf8");
     for (const plaintext of [input.username, input.password]) {
       expect(credential).not.toContain(plaintext);
@@ -84,18 +85,41 @@ describe("login credential protocol", () => {
     expect(() => decryptLoginCredential(credential, inheritedKeys)).toThrow(LoginCredentialError);
   });
 
-  test("rejects tampered envelope tags before returning plaintext", () => {
-    const credential = createLoginCredential(FIXED_INPUT);
-    const [prefix, encodedEnvelope] = credential.split(".");
-    const envelope = JSON.parse(Buffer.from(encodedEnvelope, "base64url").toString("utf8")) as { tag: string };
-    envelope.tag = envelope.tag.replace(/.$/u, (char) => (char === "A" ? "B" : "A"));
-    const tampered = `${prefix}.${Buffer.from(JSON.stringify(envelope), "utf8").toString("base64url")}`;
+  const keys = { [FIXED_INPUT.kid]: KEY_PAIR.privateKey };
+  const credential = createLoginCredential(FIXED_INPUT);
 
-    expect(() =>
-      decryptLoginCredential(tampered, {
-        [FIXED_INPUT.kid]: KEY_PAIR.privateKey,
-      }),
-    ).toThrow(LoginCredentialError);
+  test.each([
+    { v: 2 },
+    { alg: "unsupported" },
+    { kid: "another-key-id" },
+    ...["ek", "iv", "ct", "tag"].map((field) => ({ field })),
+  ])("rejects a changed envelope field %j", (change) => {
+    const [prefix, encodedEnvelope] = credential.split(".");
+    if (!encodedEnvelope) throw new Error("Expected an encoded envelope");
+    const envelope: Record<string, unknown> = JSON.parse(Buffer.from(encodedEnvelope, "base64url").toString("utf8"));
+    let modified: Record<string, unknown> = change;
+    if ("field" in change && change.field) {
+      const value = envelope[change.field];
+      if (typeof value !== "string") throw new Error(`Expected envelope field ${change.field}`);
+      const alternate = value.replace(/^./u, (char) => (char === "A" ? "B" : "A"));
+      modified = { [change.field]: alternate };
+    }
+    const tampered = `${prefix}.${Buffer.from(JSON.stringify({ ...envelope, ...modified }), "utf8").toString("base64url")}`;
+    expect(() => decryptLoginCredential(tampered, { ...keys, "another-key-id": KEY_PAIR.privateKey })).toThrow(
+      LoginCredentialError,
+    );
+  });
+
+  test("preserves the WeChat binding purpose and QR request ID in the decrypted payload", () => {
+    const requestId = "ab".repeat(24);
+    const binding = createLoginCredential({ ...FIXED_INPUT, wechatQrRequestId: requestId });
+
+    expect(decryptLoginCredential(binding, keys).payload).toMatchObject({
+      typ: "wechat-binding-password",
+      requestId,
+      username: FIXED_INPUT.username,
+      password: FIXED_INPUT.password,
+    });
   });
 
   test("rejects malformed credential text", () => {

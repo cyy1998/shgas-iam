@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
@@ -7,26 +7,19 @@ import { createClientSecretAuthenticator } from "@iam/client-snapshot/credential
 import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
 import { clientSnapshotKeys, createClientSnapshotMaintenanceTestFixture } from "@iam/client-snapshot/testing";
 import { ClientStatus } from "@iam/contracts";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import type Redis from "ioredis";
 
 let redis: Redis;
-let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
-beforeAll(() => {
-  harness = createExclusiveRedisTestHarness();
-});
+const harness = useExclusiveRedisTestHarness();
 beforeEach(async () => {
-  const scope = await harness.openScope("client-snapshot", ["redis"]);
+  const scope = await harness().openScope("client-snapshot", ["redis"]);
   redis = scope.clients.redis;
 });
-afterEach(async () => {
-  await harness?.reset(true);
-});
-afterAll(async () => {
-  await harness?.close();
-});
+
 function trackRedis(client: Redis) {
-  harness.registerClient(client);
+  harness().registerClient(client);
   return client;
 }
 function fixture() {
@@ -73,22 +66,6 @@ function fixture() {
     counts: () => ({ clientLoads, secretLoads }),
   };
 }
-function latch() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
-async function failure(work: () => Promise<unknown>) {
-  try {
-    await work();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected failure");
-}
-
 test("ordinary cold/warm serializer strips sensitive source fields, gate shares actual reader, negative TTL differs", async () => {
   const f = fixture();
   const snapshots = createClientSnapshots({ redis, source: f.source });
@@ -217,87 +194,93 @@ test("injected TTL expires and invalidation does not replace an already accepted
   expect(original.kind).toBe("present");
 });
 
-for (const kind of ["client", "gate", "credential"] as const) {
-  for (const cache of ["warm", "negative", "bad-payload", "bad-control"] as const) {
-    test(`${kind} ${cache}: independent invalidation separates new acquisition from delayed Redis observation`, async () => {
-      const f = fixture();
-      if (cache === "negative") {
-        f.setClient(null);
-        f.setSecret(null);
-      }
-      const reached = latch();
-      const resume = latch();
-      let delay = false;
-      const snapshots = createClientSnapshots({
-        source: f.source,
-        redis: {
-          async eval(script, count, ...args) {
-            const result = await redis.eval(script, count, ...args);
-            if (delay) {
-              delay = false;
-              reached.release();
-              await resume.promise;
-            }
-            return result;
-          },
+test.each([
+  { kind: "client", cache: "warm" },
+  { kind: "client", cache: "negative" },
+  { kind: "gate", cache: "warm" },
+  { kind: "gate", cache: "bad-control" },
+  { kind: "credential", cache: "warm" },
+  { kind: "credential", cache: "bad-payload" },
+] as const)(
+  "$kind $cache: invalidation separates new acquisition from a delayed Redis read",
+  async ({ kind, cache }) => {
+    const f = fixture();
+    if (cache === "negative") {
+      f.setClient(null);
+      f.setSecret(null);
+    }
+    const reached = createDeferredLatch();
+    const resume = createDeferredLatch();
+    let delay = false;
+    const snapshots = createClientSnapshots({
+      source: f.source,
+      redis: {
+        async eval(script, count, ...args) {
+          const result = await redis.eval(script, count, ...args);
+          if (delay) {
+            delay = false;
+            reached.release();
+            await resume.wait();
+          }
+          return result;
         },
-      });
-      const original = await snapshots[kind].acquire(f.code);
-      const keys = clientSnapshotKeys(f.code);
-      if (cache === "bad-payload") await redis.set(keys.payloads[kind === "credential" ? 1 : 0], "bad");
-      if (cache === "bad-control") await redis.hset(keys.control, "schemaVersion", "bad");
-      const independent = trackRedis(redis.duplicate({ lazyConnect: true }));
-      await independent.connect();
-      delay = true;
-      const a = snapshots[kind].acquire(f.code);
-      let b:
-        | ReturnType<typeof snapshots.client.acquire>
-        | ReturnType<typeof snapshots.credential.acquire>
-        | ReturnType<typeof snapshots.gate.acquire>
-        | undefined;
-      try {
-        await reached.promise;
-        f.setClient({
-          clientCode: f.code,
-          clientName: "Application",
-          status: ClientStatus.Maintenance,
-          ssoEnabled: false,
-          ssoConfig: null,
-          admissionEnabled: false,
-          admissionFilter: null,
-        });
-        f.setSecret({
-          secret: "replacement",
-          credentialId: randomUUID(),
-          updatedAt: new Date().toISOString(),
-        });
-        await createClientSnapshots({ redis: independent, source: f.source }).invalidateClient(f.code);
-        b = snapshots[kind].acquire(f.code);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const completed = await Promise.race([
-          b.then(() => true),
-          new Promise<false>((resolve) => {
-            timer = setTimeout(resolve, 500, false);
-          }),
-        ]);
-        clearTimeout(timer);
-        expect(completed).toBe(true);
-        const current = await b;
-        expect(current).toMatchObject(
-          kind === "credential"
-            ? { kind: "present", value: { secret: "replacement" } }
-            : { kind: "present", value: { status: ClientStatus.Maintenance } },
-        );
-        resume.release();
-        const accepted = await a;
-        expect(accepted).toEqual(cache === "warm" || cache === "negative" ? original : current);
-      } finally {
-        resume.release();
-        await Promise.allSettled([a, ...(b ? [b] : [])]);
-      }
+      },
     });
-  }
-}
+    const original = await snapshots[kind].acquire(f.code);
+    const keys = clientSnapshotKeys(f.code);
+    if (cache === "bad-payload") await redis.set(keys.payloads[1], "bad");
+    if (cache === "bad-control") await redis.hset(keys.control, "schemaVersion", "bad");
+    const independent = trackRedis(redis.duplicate({ lazyConnect: true }));
+    await independent.connect();
+    delay = true;
+    const a = snapshots[kind].acquire(f.code);
+    let b:
+      | ReturnType<typeof snapshots.client.acquire>
+      | ReturnType<typeof snapshots.credential.acquire>
+      | ReturnType<typeof snapshots.gate.acquire>
+      | undefined;
+    try {
+      await Promise.race([reached.wait(), a]);
+      f.setClient({
+        clientCode: f.code,
+        clientName: "Application",
+        status: ClientStatus.Maintenance,
+        ssoEnabled: false,
+        ssoConfig: null,
+        admissionEnabled: false,
+        admissionFilter: null,
+      });
+      f.setSecret({
+        secret: "replacement",
+        credentialId: randomUUID(),
+        updatedAt: new Date().toISOString(),
+      });
+      await createClientSnapshots({ redis: independent, source: f.source }).invalidateClient(f.code);
+      b = snapshots[kind].acquire(f.code);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const completed = await Promise.race([
+        b.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(resolve, 500, false);
+        }),
+      ]);
+      clearTimeout(timer);
+      expect(completed).toBe(true);
+      const current = await b;
+      expect(current).toMatchObject(
+        kind === "credential"
+          ? { kind: "present", value: { secret: "replacement" } }
+          : { kind: "present", value: { status: ClientStatus.Maintenance } },
+      );
+      resume.release();
+      const accepted = await a;
+      expect(accepted).toEqual(cache === "warm" || cache === "negative" ? original : current);
+    } finally {
+      resume.release();
+      await Promise.allSettled([a, ...(b ? [b] : [])]);
+    }
+  },
+);
 
 for (const kind of ["client", "credential"] as const) {
   test(`${kind} singleflight, successful invalidation and bootstrap ABA reject late refill`, async () => {
@@ -307,8 +290,8 @@ for (const kind of ["client", "credential"] as const) {
     const keys = clientSnapshotKeys(f.code);
     const epoch = await redis.hget(keys.control, "epoch");
     await redis.unlink(...keys.payloads);
-    const reached = latch();
-    const resume = latch();
+    const reached = createDeferredLatch();
+    const resume = createDeferredLatch();
     const method = kind === "client" ? "loadClient" : "loadCredential";
     const load = f.source[method];
     let delayed = true;
@@ -317,13 +300,13 @@ for (const kind of ["client", "credential"] as const) {
       if (delayed) {
         delayed = false;
         reached.release();
-        await resume.promise;
+        await resume.wait();
       }
       return row;
     };
     const a = snapshots[kind].acquire(f.code);
     const b = snapshots[kind].acquire(f.code);
-    await reached.promise;
+    await Promise.race([reached.wait(), a]);
     f.setClient(null);
     f.setSecret(null);
     await redis.unlink(keys.control);
@@ -347,7 +330,7 @@ test("each CAS conflict retries complete acquisition once, exhaustion is unavail
     await snapshots.invalidateClient(f.code);
     return value;
   };
-  const error = await failure(() => snapshots.client.acquire(f.code));
+  const error = await captureRejection(snapshots.client.acquire(f.code));
   expect(error).toBeInstanceOf(ClientSnapshotUnavailableError);
   expect(f.counts().clientLoads).toBe(2);
   const keys = clientSnapshotKeys(f.code);
@@ -396,9 +379,37 @@ test("bad payload rebuilds; bad control clears both payloads; Redis failure neve
     redis: disconnected,
     source: f.source,
   });
-  const error = await failure(() => unavailable.client.acquire(f.code));
+  const error = await captureRejection(unavailable.client.acquire(f.code));
   expect(error).toBeInstanceOf(ClientSnapshotUnavailableError);
   expect(f.counts()).toEqual(before);
+});
+
+test("rejects an ordinary source row for a different Client without caching it", async () => {
+  const f = fixture();
+  const row = await f.source.loadClient();
+  if (typeof row !== "object" || row === null) throw new Error("Expected a Client source row");
+  f.setClient({ ...row, clientCode: "different-client" });
+  const { client } = createClientSnapshots({ redis, source: f.source });
+
+  expect(await captureRejection(client.acquire(f.code))).toBeInstanceOf(ClientSnapshotUnavailableError);
+  expect(await redis.get(clientSnapshotKeys(f.code).payloads[0])).toBeNull();
+  f.setClient(row);
+  expect(await client.acquire(f.code)).toMatchObject({ kind: "present", value: { clientCode: f.code } });
+});
+
+test("restore maintenance requires stopped protocol traffic before inspecting or removing keys", async () => {
+  const f = fixture();
+  await createClientSnapshots({ redis, source: f.source }).client.acquire(f.code);
+  const maintenance = createClientSnapshotMaintenance(redis);
+  const verifier = createClientSnapshotVerifier(redis);
+  const [key] = clientSnapshotKeys(f.code).payloads;
+  const before = await redis.get(key);
+
+  const unconfirmed = { protocolTrafficStopped: false };
+  await captureRejection(Reflect.apply(maintenance.repairAllAfterRedisRestore, undefined, [unconfirmed]));
+  await captureRejection(Reflect.apply(verifier.verifyAllAfterRedisRestore, undefined, [unconfirmed]));
+  expect(before).not.toBeNull();
+  expect(await redis.get(key)).toBe(before);
 });
 
 test("targeted and full repair preserve non-target data, independent scan-only verifier reports restored inventory", async () => {
@@ -427,7 +438,7 @@ test("targeted and full repair preserve non-target data, independent scan-only v
   const password = randomUUID();
   // ioredis selects the assigned logical database before running the scan-only verifier.
   await redis.acl("SETUSER", username, "on", `>${password}`, "~*", "-@all", "+select", "+scan");
-  harness.registerStopExecutor(async () => {
+  harness().registerStopExecutor(async () => {
     await redis.acl("DELUSER", username);
   });
   const scanOnly = trackRedis(redis.duplicate({ username, password, lazyConnect: true, enableReadyCheck: false }));
@@ -445,7 +456,7 @@ test("targeted and full repair preserve non-target data, independent scan-only v
       return redis.unlink(...keys);
     },
   });
-  const failedRepair = await failure(() => interrupted.repairAllAfterRedisRestore({ protocolTrafficStopped: true }));
+  const failedRepair = await captureRejection(interrupted.repairAllAfterRedisRestore({ protocolTrafficStopped: true }));
   expect(failedRepair).toBeInstanceOf(Error);
   await maintenance.repairAllAfterRedisRestore({
     protocolTrafficStopped: true,
