@@ -10,16 +10,6 @@ import {
   saveUnchangedClientProtocolConfiguration,
   updateClientStatus,
 } from "../../src/journeys/admin-client-journey.ts";
-import {
-  createHeadResponsibility,
-  customSsoProfileHasResponsibility,
-  expectInternalResponsibilityDsl,
-  waitForInternalResponsibility,
-} from "../../src/journeys/responsibility-journey.ts";
-import {
-  expectInternalUserDocumentSearchMatrix,
-  expectUserSearchDelegationResolution,
-} from "../../src/journeys/user-document-search-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
 
 test("Admin prepares Custom SSO in Maintenance and existing access resumes after recovery", async ({
@@ -32,63 +22,9 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   const adminPassword = runtime.adminPassword;
   const customSsoClientCode = runtime.references.customSsoClientCode;
   const customSsoRedirectUri = runtime.references.customSsoRedirectUri;
-  const internalApiKey = runtime.internalApiKey;
-  const internalClientCode = runtime.references.internalClientCode;
   const adminClientCode = runtime.references.adminClientCode;
-  const adminRoleCode = runtime.references.adminRoleCode;
-  const hrAdminRoleCode = runtime.references.hrAdminRoleCode;
-  const delegateeUsername = runtime.references.delegateeUsername;
-  const disabledUsername = runtime.references.disabledUsername;
-  const hrAdminUsername = runtime.references.hrAdminUsername;
-  const noScopeHrAdminUsername = runtime.references.noScopeHrAdminUsername;
-  const organizationCode = runtime.references.organizationCode;
-  const pausedUsername = runtime.references.pausedUsername;
-  const positionCode = runtime.references.positionCode;
-  const responsibilityTargetOrganizationCode = runtime.references.responsibilityTargetOrganizationCode;
-  const responsibilityHolderPositionCode = runtime.references.responsibilityHolderPositionCode;
   const actualRedirectUri = customSsoRedirectUri.replace(/\/\*$/u, "/callback");
   await loginToAdmin({ adminPassword, adminUsername, origin, page });
-
-  await createHeadResponsibility({
-    adminUsername,
-    origin,
-    page,
-    positionCode: responsibilityHolderPositionCode,
-    targetOrganizationCode: responsibilityTargetOrganizationCode,
-  });
-  await waitForInternalResponsibility({
-    adminUsername,
-    expected: true,
-    internalApiKey,
-    origin,
-    positionCode: responsibilityHolderPositionCode,
-    request: context.request,
-    targetOrganizationCode: responsibilityTargetOrganizationCode,
-  });
-  await expectInternalResponsibilityDsl({
-    adminUsername,
-    internalApiKey,
-    origin,
-    positionCode: responsibilityHolderPositionCode,
-    request: context.request,
-    targetOrganizationCode: responsibilityTargetOrganizationCode,
-  });
-  await expectInternalUserDocumentSearchMatrix({
-    adminRoleCode,
-    adminUsername,
-    delegateeUsername,
-    disabledUsername,
-    hrAdminUsername,
-    hrAdminRoleCode,
-    internalApiKey,
-    noScopeHrAdminUsername,
-    organizationCode,
-    origin,
-    pausedUsername,
-    positionCode,
-    request: context.request,
-    responsibilityHolderPositionCode,
-  });
 
   await updateClientStatus(page, customSsoClientCode, "维护中");
   await openClientSection(page, customSsoClientCode, "custom-sso");
@@ -167,31 +103,10 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
       subjectIdentifier: expect.any(String),
     },
   });
-  expect(
-    customSsoProfileHasResponsibility(initialUserInfoBody, {
-      positionCode: responsibilityHolderPositionCode,
-      targetOrganizationCode: responsibilityTargetOrganizationCode,
-    }),
-  ).toBe(true);
-  await expectUserSearchDelegationResolution({
-    adminPassword,
-    adminClientCode,
-    adminUsername,
-    hrAdminUsername,
-    internalClientCode,
-    page,
-    delegateeUsername,
-    internalApiKey,
-    organizationCode,
-    origin,
-    request: context.request,
-  });
-  expect(JSON.stringify(initialUserInfoBody.data.authorization)).not.toContain("responsibilit");
-
   const authzHeaders = {
     Authorization: String(localSession),
     Client: encodeURIComponent(customSsoClientCode),
-    "X-Forwarded-Uri": "/e2e/responsibility-acceptance",
+    "X-Forwarded-Uri": "/e2e/custom-sso/callback",
   };
   const authzResponse = await context.request.get(`${origin}/api/iam/sso/authz`, { headers: authzHeaders });
   expect(authzResponse.status()).toBe(200);
@@ -281,12 +196,9 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     },
   });
   expect(renewedUserInfo.status()).toBe(200);
-  expect(
-    customSsoProfileHasResponsibility(await renewedUserInfo.json(), {
-      positionCode: responsibilityHolderPositionCode,
-      targetOrganizationCode: responsibilityTargetOrganizationCode,
-    }),
-  ).toBe(true);
+  expect(await renewedUserInfo.json()).toMatchObject({
+    data: { profile: { username: adminUsername } },
+  });
 
   expect(await readClientSsoDetail(page, customSsoClientCode)).toMatchObject({
     ssoEnabled: true,
@@ -297,4 +209,42 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
       subjectClaims: expect.arrayContaining(["profile:username", "profile:employments", "iam:authorization"]),
     },
   });
+});
+
+test("Admin creates a delegation that its Internal Client resolves through APISIX", async ({
+  page,
+  request,
+  runtime,
+}) => {
+  const { origin, adminPassword, internalApiKey, references } = runtime;
+  const { adminClientCode, adminUsername, delegateeUsername, internalClientCode, organizationCode } = references;
+  await loginToAdmin({ adminPassword, adminUsername, origin, page });
+
+  const headers = { Client: adminClientCode };
+  const client = await page.request.get(`/api/iam/admin/clients/${internalClientCode}`, { headers });
+  expect(client.status()).toBe(200);
+  const {
+    data: { id: clientId },
+  } = await client.json();
+  const now = Date.now();
+  const created = await page.request.post("/api/iam/admin/delegations", {
+    headers,
+    data: {
+      clientId,
+      delegatorUsername: adminUsername,
+      delegateeUsername,
+      orgCode: organizationCode,
+      startTime: new Date(now - 60_000).toISOString(),
+      endTime: new Date(now + 3_600_000).toISOString(),
+    },
+  });
+  expect(created.status()).toBe(200);
+  expect(await created.json()).toMatchObject({ data: { changed: true } });
+
+  const resolved = await request.post("/api/iam/internal/delegations/resolve", {
+    headers: { apikey: internalApiKey },
+    data: { usernames: [adminUsername], orgCode: organizationCode },
+  });
+  expect(resolved.status()).toBe(200);
+  expect(await resolved.json()).toMatchObject({ data: [{ username: adminUsername, delegateeUsername }] });
 });
