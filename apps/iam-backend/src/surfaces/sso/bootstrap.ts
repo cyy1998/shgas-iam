@@ -17,9 +17,9 @@ import {
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
+import { createOwnedDatabase, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
-import { relations } from "@backend/platform/db/relations";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -76,10 +76,7 @@ import {
   createPermittedClientSubjectProjectionService,
   type SubjectFactsSnapshot,
 } from "@iam/contracts-core/subject-projection";
-import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
 import type { Context } from "hono";
-import postgres from "postgres";
 import appConfig from "./app.config";
 import { type Env, parseSsoApiEnv } from "./env";
 import { redactRetiredLoginPath } from "./routes/retired-login-path";
@@ -106,12 +103,12 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       sourceApp: LoggerSourceApp.SsoApi,
     });
   const signing = createSsoApiSigning(env.oidc);
-  const pg = postgres(env.databaseUrl);
-  const db = drizzle({ client: pg, relations });
+  const ownedDb = createOwnedDatabase(env.databaseUrl);
+  const db = ownedDb.db;
   const redis = createOwnedRedisClient(env.redis);
   async function close() {
     redis.disconnect();
-    await pg.end({ timeout: 5 });
+    await ownedDb.close(5);
   }
 
   try {
@@ -200,7 +197,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     health.get("/oidc/health", redisHealth);
     health.get("/ready", async (c) => {
       try {
-        await Promise.all([redis.ping(), db.execute(sql`SELECT 1`)]);
+        await Promise.all([redis.ping(), verifyDatabaseConnection(db)]);
         return c.json({ status: "ok" }, OK);
       } catch {
         return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);

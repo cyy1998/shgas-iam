@@ -85,7 +85,7 @@ const backendDependencies = new Map<string, readonly string[]>([
 const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
 const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
 const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
-const convergedSurfaces = new Set<string>();
+const convergedSurfaces = new Set<string>(["sso", "worker"]);
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);

@@ -14,8 +14,7 @@ import {
   createSubjectAccessRepair,
   createSubjectAccessTransitionRecovery,
 } from "@backend/identity/subject-access/recovery";
-import type { Database, DbClient } from "@backend/platform/db";
-import { relations } from "@backend/platform/db/relations";
+import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
 import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
@@ -30,11 +29,8 @@ import {
   selectQueueRegistrations,
   startWorkerModules,
 } from "@backend/surfaces/worker/modules/registry";
-import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
 import type Redis from "ioredis";
 import type { Logger } from "pino";
-import postgres from "postgres";
 import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
 import { startEmploymentSchedule } from "./maintenance/employment-schedule";
 
@@ -122,9 +118,9 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
     if (options.database) {
       db = options.database.db;
     } else {
-      const pg = postgres(options.env.databaseUrl, { connection: { application_name: "iam-worker" } });
-      cleanups.push(() => pg.end({ timeout: 5 }));
-      db = drizzle({ client: pg, relations });
+      const ownedDb = createOwnedDatabase(options.env.databaseUrl, { connection: { application_name: "iam-worker" } });
+      cleanups.push(() => ownedDb.close(5));
+      db = ownedDb.db;
     }
     const { env, logger } = options;
     const redis = createOwnedRedisClient(env.redis);
@@ -159,7 +155,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       dashboardQueues,
       checkHealth: async () => {
         try {
-          await Promise.all([runtime.redis.ping(), db.execute(sql`select 1`)]);
+          await Promise.all([runtime.redis.ping(), verifyDatabaseConnection(db)]);
           return {
             ready: true,
             dependencies: {

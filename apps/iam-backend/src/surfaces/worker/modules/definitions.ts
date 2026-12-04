@@ -7,11 +7,10 @@ import {
   USER_DOCUMENT_WORKER_MODULE_KEY,
 } from "@backend/documents/jobs/documents/user";
 import type { SubjectAccessRepair } from "@backend/identity/subject-access/recovery";
-import type { Database } from "@backend/platform/db";
 import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
 
 type WorkerModuleDependencies = {
-  db: Database;
+  db: Parameters<typeof createUserDocumentWorkerModule>[0]["db"];
   runtime: WorkerRuntime;
   subjectAccessRepair: SubjectAccessRepair;
 };
