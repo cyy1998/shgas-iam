@@ -1,12 +1,7 @@
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { normalizeAuditActor } from "@iam/contracts-directory/audit";
 import type { Context } from "hono";
-
-export type InternalAuditActor = Pick<
-  AuditLogInput,
-  "actorType" | "actorUserId" | "actorUsername" | "actorClientCode" | "actorSystemKey"
->;
 
 export function getApiAuditRequestContext(c: Context): AuditRequestContext {
   return getAuditRequestContext(c, "iam");

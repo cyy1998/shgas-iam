@@ -1,12 +1,26 @@
+import { maskMobileForAudit } from "@backend/directory/domain/audit";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
-import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
+import { bindPurveyorFacts, type getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
+import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
+import type { DbTransaction } from "@backend/platform/db";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
+import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { InternalAuditActor } from "@backend/surfaces/integration/services/audit/audit.context";
-import { buildInternalPurveyorContactRegisterAudit } from "@backend/surfaces/integration/services/audit/events/internal.audit";
+import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
 import { UserType } from "@iam/contracts-core";
-import type { AuditRequestContext } from "@iam/contracts-directory/audit";
-import type { RegisterPurveyorContactUseCaseDeps } from "./register-purveyor-contact.port";
+import type { AuditActor, AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+
+interface RegisterPurveyorContactDeps {
+  getActiveUserByMobile: (mobile: string) => ReturnType<typeof getActivePurveyorContact>;
+  recordAuditLog: AuditLogWriter["recordAuditLog"];
+  recordUserDocumentChanges: (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) => Promise<void>;
+  runSubjectAccess: SubjectAccessLifecycle["run"];
+  sendWelcomeSms?: (mobile: string, name: string) => Promise<void>;
+  uuid: () => string;
+  uow: SourceUnitOfWork;
+}
 
 interface RegisterPurveyorContactInput {
   username: string;
@@ -16,30 +30,35 @@ interface RegisterPurveyorContactInput {
 }
 
 export interface RegisterPurveyorContactOptions {
-  actor: InternalAuditActor;
+  actor: AuditActor;
   requestContext?: AuditRequestContext;
 }
 
 class ConcurrentContactAppearedError extends Error {}
 class ConcurrentContactDisappearedError extends Error {}
 
-export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorContactUseCaseDeps) {
+export function createRegisterPurveyorContactUseCase(
+  deps: RegisterPurveyorContactDeps,
+  bindFacts = bindPurveyorFacts,
+  bindMutation = (db: SqlSession) => createSubjectAccessTransitionRepository(db as DbTransaction).runMutation,
+) {
   async function execute(
     input: RegisterPurveyorContactInput,
     options: RegisterPurveyorContactOptions,
   ): Promise<boolean> {
     const mobile = normalizeRegisteredIdentifier(input.mobile);
-    const existingUser = mobile === null ? null : await deps.userReader.getActiveUserByMobile(mobile);
+    const existingUser = mobile === null ? null : await deps.getActiveUserByMobile(mobile);
     const registerExistingContact = async (mobile: string) =>
       await deps.uow.transaction(
         async (tx) => {
-          await tx.userRepository.lockPurveyorContactMobile(mobile);
-          const existingUser = await tx.userRepository.getUserByMobile(mobile);
+          const facts = bindFacts(tx.db);
+          await facts.lockPurveyorContactMobile(mobile);
+          const existingUser = await facts.getUserByMobile(mobile);
           if (existingUser === null) throw new ConcurrentContactDisappearedError();
 
           const [position, organization] = await Promise.all([
-            tx.positionRepository.getPositionByCode("P001"),
-            tx.organizationRepository.getOrganizationByCode(input.orgCode),
+            facts.getPositionByCode("P001"),
+            facts.getOrganizationByCode(input.orgCode),
           ]);
           if (organization === null) {
             throw new OrganizationNotFoundError("供应商尚未注册");
@@ -47,14 +66,14 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
           if (position === null) {
             throw new CustomError("系统基本信息缺失");
           }
-          const existingEmployment = await tx.employmentRepository.getEmploymentByUserOrgPosId(
+          const existingEmployment = await facts.getEmploymentByUserOrgPosId(
             existingUser.id,
             organization.id,
             position.id,
           );
           if (existingEmployment === null) {
-            await tx.employmentRepository.setEmployment(existingUser.id, position.id, organization.id);
-            await tx.userDocumentInvalidation.recordChanges([{ kind: "employment", userId: existingUser.id }]);
+            await facts.setEmployment(existingUser.id, position.id, organization.id);
+            await deps.recordUserDocumentChanges(tx, [{ kind: "employment", userId: existingUser.id }]);
           }
           return { targetUserId: existingUser.id, existingContact: true };
         },
@@ -62,25 +81,26 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
       );
 
     const registerNewContact = async () => {
-      const subjectIdentifier = deps.random.uuid();
-      return await deps.subjectAccessLifecycle.run({
+      const subjectIdentifier = deps.uuid();
+      return await deps.runSubjectAccess({
         subjectIdentifier,
         disposition: "awaiting_publication",
         mutate: async (receipt) =>
           await deps.uow.transaction(
             async (tx) =>
-              await tx.subjectAccessMutation.runMutation(
+              await bindMutation(tx.db)(
                 receipt,
                 async () => {
+                  const facts = bindFacts(tx.db);
                   if (mobile !== null) {
-                    await tx.userRepository.lockPurveyorContactMobile(mobile);
-                    const existingUser = await tx.userRepository.getUserByMobile(mobile);
+                    await facts.lockPurveyorContactMobile(mobile);
+                    const existingUser = await facts.getUserByMobile(mobile);
                     if (existingUser !== null) throw new ConcurrentContactAppearedError();
                   }
 
                   const [position, organization] = await Promise.all([
-                    tx.positionRepository.getPositionByCode("P001"),
-                    tx.organizationRepository.getOrganizationByCode(input.orgCode),
+                    facts.getPositionByCode("P001"),
+                    facts.getOrganizationByCode(input.orgCode),
                   ]);
                   if (organization === null) {
                     throw new OrganizationNotFoundError("供应商尚未注册");
@@ -89,7 +109,7 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
                     throw new CustomError("系统基本信息缺失");
                   }
 
-                  const user = await tx.userRepository.setUser({
+                  const user = await facts.setUser({
                     username: input.username,
                     name: input.name,
                     mobile,
@@ -97,8 +117,8 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
                     password: null,
                     subjectIdentifier,
                   });
-                  await tx.employmentRepository.setEmployment(user.id, position.id, organization.id);
-                  await tx.userDocumentInvalidation.recordChanges([
+                  await facts.setEmployment(user.id, position.id, organization.id);
+                  await deps.recordUserDocumentChanges(tx, [
                     { kind: "user", userId: user.id },
                     { kind: "employment", userId: user.id },
                   ]);
@@ -134,22 +154,18 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
       }
     }
 
-    await deps.auditLogWriter.recordAuditLog(
-      withAuditRequestContext(
-        options.requestContext,
-        buildInternalPurveyorContactRegisterAudit(options.actor, {
-          targetUserId: registration.targetUserId,
-          username: input.username,
-          name: input.name,
-          mobile,
-          orgCode: input.orgCode,
-          existingContact: registration.existingContact,
-        }),
-      ),
-    );
-    if (deps.config.nodeEnv === "production" && mobile !== null) {
-      await deps.mobileService.sendMessage(mobile, deps.mobileService.getPurveyorWelcomeMessage(input.name));
-    }
+    await deps.recordAuditLog({
+      ...options.requestContext,
+      ...buildInternalPurveyorContactRegisterAudit(options.actor, {
+        targetUserId: registration.targetUserId,
+        username: input.username,
+        name: input.name,
+        mobile,
+        orgCode: input.orgCode,
+        existingContact: registration.existingContact,
+      }),
+    });
+    if (mobile !== null) await deps.sendWelcomeSms?.(mobile, input.name);
     return true;
   }
 
@@ -157,3 +173,31 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
 }
 
 export type RegisterPurveyorContactUseCase = ReturnType<typeof createRegisterPurveyorContactUseCase>;
+
+function buildInternalPurveyorContactRegisterAudit(
+  actor: AuditActor,
+  input: {
+    targetUserId: number | null;
+    username: string;
+    name: string;
+    mobile: string | null;
+    orgCode: string;
+    existingContact: boolean;
+  },
+): AuditLogInput {
+  return {
+    action: "internal.purveyor_contact.register",
+    outcome: "success",
+    ...actor,
+    targetType: "user",
+    targetId: input.targetUserId,
+    targetCode: input.username,
+    details: {
+      username: input.username,
+      name: input.name,
+      mobile: maskMobileForAudit(input.mobile),
+      orgCode: input.orgCode,
+      existingContact: input.existingContact,
+    },
+  };
+}

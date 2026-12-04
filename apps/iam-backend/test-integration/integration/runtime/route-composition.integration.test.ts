@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
+import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { testEnvironment } from "../support/resources.fixture";
 
 const production = {

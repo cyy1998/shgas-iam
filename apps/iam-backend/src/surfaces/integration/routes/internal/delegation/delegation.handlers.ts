@@ -1,16 +1,16 @@
 import type { DelegationService } from "@backend/directory/delegation";
+import {
+  CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
+  ClientDelegationResolutionInputNotFoundError,
+  ClientDelegationResolutionUnavailableError,
+  type ResolveClientDelegationsUseCase,
+} from "@backend/directory/delegation/resolve";
 import { getContextValue } from "@backend/platform/http/core/request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
   getApiAuditRequestContext,
   getInternalAuditActor,
-} from "@backend/surfaces/integration/services/audit/audit.context";
-import {
-  CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
-  ClientDelegationResolutionInputNotFoundError,
-  ClientDelegationResolutionUnavailableError,
-} from "@backend/surfaces/integration/use-cases/internal/resolve-client-delegations/resolve-client-delegations.error";
-import type { ResolveClientDelegationsUseCase } from "@backend/surfaces/integration/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
+} from "@backend/surfaces/integration/middlewares/audit-context";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
@@ -21,7 +21,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as CLIENT_DELEGATION_RESOLUTION_HANDLER_TIM
 
 export interface CreateDelegationHandlersDeps {
   delegationService: Pick<DelegationService, "create" | "search" | "update">;
-  resolveClientDelegations: Pick<ResolveClientDelegationsUseCase, "execute">;
+  resolveClientDelegations: ResolveClientDelegationsUseCase;
 }
 
 export function createDelegationHandlers(deps: CreateDelegationHandlersDeps) {

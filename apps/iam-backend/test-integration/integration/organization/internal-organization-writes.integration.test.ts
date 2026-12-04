@@ -1,16 +1,25 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
+import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
+import { createInternalOrganizationQueries } from "@backend/directory/organization/internal-queries";
+import {
+  createOrganizationRepository,
+  type OrganizationRepository,
+} from "@backend/directory/repositories/organization.repository";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@backend/documents/core/organization";
+import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
 import {
   createOrganizationDocumentProcessor,
   type OrganizationOutboxJobPayload,
   type OrganizationRebuildJobPayload,
 } from "@backend/documents/core/organization/worker";
-import { createAuditLogWriter } from "@backend/platform/db/audit";
+import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
+import type { DbTransaction } from "@backend/platform/db";
+import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import {
   auditLogs,
   organizationClosures,
@@ -23,17 +32,11 @@ import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createIntegrationRepositories } from "@backend/surfaces/integration/composition/repositories";
-import { createIntegrationUnitOfWork } from "@backend/surfaces/integration/composition/tx";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@backend/surfaces/integration/routes/internal/organization/organization.index";
-import {
-  createOrganizationService,
-  type OrganizationTransactionPorts,
-} from "@backend/surfaces/integration/services/organization/organization.service";
 import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
 import {
   ClientStatus,
@@ -80,47 +83,51 @@ afterAll(async () => {
 
 interface OrganizationAppOptions {
   hideOccupiedCodeInTransaction?: string;
-  decorateTransaction?: (tx: OrganizationTransactionPorts) => OrganizationTransactionPorts;
+  decorateRepository?: (repository: OrganizationRepository) => OrganizationRepository;
+  afterRecordOrganizationChanges?: () => void;
 }
 
 function createWriteServices(options: OrganizationAppOptions = {}) {
-  const repositories = createIntegrationRepositories(harness.db);
-  const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: repositories.audit });
-  const uow = createIntegrationUnitOfWork({
-    db: harness.db,
-    logger: { error() {}, warn() {} },
-    clock: { nowDate: () => now },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
+  const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: createAuditRepository(harness.db) });
+  const clock = { nowDate: () => now };
+  const organizationService = {
+    ...createInternalOrganizationQueries(createOrganizationRepository(harness.db).getOrganizationByCode),
+    ...createInternalOrganizationCommands(
+      {
+        uow: createSourceUnitOfWork(harness.db, { error() {}, warn() {} }),
+        async recordOrganizationDocumentChanges(tx, changes) {
+          await createOrganizationDocumentInvalidation({
+            db: tx.db as DbTransaction,
+            lifecycle: tx,
+            clock,
+            jobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0 }) },
+          }).recordChanges(changes);
+          options.afterRecordOrganizationChanges?.();
+        },
+        async recordUserDocumentChanges(tx, changes) {
+          await createUserDocumentInvalidation({
+            db: tx.db,
+            lifecycle: tx,
+            clock,
+            jobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) },
+          }).recordChanges(changes);
+        },
       },
-    },
-    userDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0, jobIds: [] };
-      },
-    },
-  });
-  const organizationService = createOrganizationService({
-    organizationRepository: repositories.organization,
-    uow: mapUnitOfWork(uow, (tx) => {
-      const ports: OrganizationTransactionPorts = {
-        organizationRepository: options.hideOccupiedCodeInTransaction
+      (db) => {
+        const repository = createOrganizationRepository(db as DbTransaction);
+        const checked = options.hideOccupiedCodeInTransaction
           ? {
-              ...tx.repositories.organization,
+              ...repository,
               getAnyOrganizationByCode: async (orgCode: string) =>
                 orgCode === options.hideOccupiedCodeInTransaction
                   ? null
-                  : await tx.repositories.organization.getAnyOrganizationByCode(orgCode),
+                  : await repository.getAnyOrganizationByCode(orgCode),
             }
-          : tx.repositories.organization,
-        responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      };
-      return options.decorateTransaction?.(ports) ?? ports;
-    }),
-  });
+          : repository;
+        return options.decorateRepository?.(checked) ?? checked;
+      },
+    ),
+  };
   return { organizationService, auditLogWriter };
 }
 
@@ -322,15 +329,12 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       "/A",
       { status: OrganizationStatus.Pause },
       {
-        decorateTransaction: (tx) => ({
-          ...tx,
-          organizationRepository: {
-            ...tx.organizationRepository,
-            async updateOrganizationByCodeReturningId(code, patch) {
-              prechecked.resolve();
-              await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
-            },
+        decorateRepository: (repository) => ({
+          ...repository,
+          async updateOrganizationByCodeReturningId(code, patch) {
+            prechecked.resolve();
+            await release.promise;
+            return await repository.updateOrganizationByCodeReturningId(code, patch);
           },
         }),
       },
@@ -363,15 +367,12 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       "/A",
       { orgName: "Actual updated name" },
       {
-        decorateTransaction: (tx) => ({
-          ...tx,
-          organizationRepository: {
-            ...tx.organizationRepository,
-            async updateOrganizationByCodeReturningId(code, patch) {
-              prechecked.resolve();
-              await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
-            },
+        decorateRepository: (repository) => ({
+          ...repository,
+          async updateOrganizationByCodeReturningId(code, patch) {
+            prechecked.resolve();
+            await release.promise;
+            return await repository.updateOrganizationByCodeReturningId(code, patch);
           },
         }),
       },
@@ -442,15 +443,12 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       "/A",
       { orgName: "No actual target" },
       {
-        decorateTransaction: (tx) => ({
-          ...tx,
-          organizationRepository: {
-            ...tx.organizationRepository,
-            async updateOrganizationByCodeReturningId(code, patch) {
-              prechecked.resolve();
-              await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
-            },
+        decorateRepository: (repository) => ({
+          ...repository,
+          async updateOrganizationByCodeReturningId(code, patch) {
+            prechecked.resolve();
+            await release.promise;
+            return await repository.updateOrganizationByCodeReturningId(code, patch);
           },
         }),
       },
@@ -640,15 +638,12 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       "/SUPPLIER",
       { orgName: "Original" },
       {
-        decorateTransaction: (tx) => ({
-          ...tx,
-          organizationRepository: {
-            ...tx.organizationRepository,
-            async updateOrganizationByCodeReturningId(code, patch) {
-              prechecked.resolve();
-              await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
-            },
+        decorateRepository: (repository) => ({
+          ...repository,
+          async updateOrganizationByCodeReturningId(code, patch) {
+            prechecked.resolve();
+            await release.promise;
+            return await repository.updateOrganizationByCodeReturningId(code, patch);
           },
         }),
       },
@@ -689,15 +684,9 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
         operation === "create" ? "/purveyors" : "/SUPPLIER",
         operation === "create" ? { orgCode: "NEW", orgName: "New" } : { orgName: "Rolled back" },
         {
-          decorateTransaction: (tx) => ({
-            ...tx,
-            organizationDocumentInvalidation: {
-              async recordChanges(changes) {
-                await tx.organizationDocumentInvalidation.recordChanges(changes);
-                throw new Error("injected search registration failure");
-              },
-            },
-          }),
+          afterRecordOrganizationChanges() {
+            throw new Error("injected search registration failure");
+          },
         },
       );
       expect(result.status).toBe(500);

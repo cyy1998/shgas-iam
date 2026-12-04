@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createDelegationService } from "@backend/directory/delegation";
+import {
+  createClientDelegationResolutionReader,
+  createResolveClientDelegationsUseCase,
+} from "@backend/directory/delegation/resolve";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import type { DbClient } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -20,9 +24,7 @@ import { createInternalAuthenticationHandler } from "@backend/surfaces/integrati
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createDelegationHandlers } from "@backend/surfaces/integration/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@backend/surfaces/integration/routes/internal/delegation/delegation.index";
-import { createClientDelegationResolutionRepository } from "@backend/surfaces/integration/services/delegation/client-delegation-resolution.repository";
 import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
-import { createResolveClientDelegationsUseCase } from "@backend/surfaces/integration/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import {
   OrganizationStatus,
   OrganizationType,
@@ -74,7 +76,7 @@ function createAppForDelegation(db: DbClient) {
     delegationService: service(db),
     resolveClientDelegations: createResolveClientDelegationsUseCase({
       clock: { nowDate: () => observedAt },
-      resolution: createClientDelegationResolutionRepository(db),
+      resolveCurrent: createClientDelegationResolutionReader(db),
     }),
   });
   return createApp(appConfig, {

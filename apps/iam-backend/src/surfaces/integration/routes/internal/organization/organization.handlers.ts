@@ -1,5 +1,10 @@
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
 import {
+  buildInternalPurveyorRegisterAudit,
+  type InternalOrganizationCommands,
+} from "@backend/directory/organization/internal-commands";
+import type { InternalOrganizationQueries } from "@backend/directory/organization/internal-queries";
+import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,
 } from "@backend/documents/core/organization";
@@ -8,9 +13,7 @@ import { withAuditRequestContext } from "@backend/platform/http/audit-request-co
 import {
   getApiAuditRequestContext,
   getInternalAuditActor,
-} from "@backend/surfaces/integration/services/audit/audit.context";
-import { buildInternalPurveyorRegisterAudit } from "@backend/surfaces/integration/services/audit/events/internal.audit";
-import type { OrganizationService } from "@backend/surfaces/integration/services/organization/organization.service";
+} from "@backend/surfaces/integration/middlewares/audit-context";
 import { OrganizationType } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
@@ -23,10 +26,7 @@ export interface CreateOrganizationHandlersDeps {
   handlerBudgetMs?: number;
   auditLogWriter: AuditLogWriterPort;
   organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
-  organizationService: Pick<
-    OrganizationService,
-    "findOrganizationByCode" | "getOrganizationByCode" | "setOrganization" | "updateOrganization"
-  >;
+  organizationService: InternalOrganizationCommands & InternalOrganizationQueries;
 }
 
 export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps) {

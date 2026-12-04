@@ -9,7 +9,7 @@ import {
 } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedOrganization, seedPosition } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
+import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import pino from "pino";

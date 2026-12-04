@@ -5,7 +5,7 @@ import { createClientSnapshotRepository } from "@backend/platform/db/client-snap
 import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
+import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { ClientStatus, CommonErrorCode } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";

@@ -46,7 +46,7 @@ import {
 } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
-import { createDatabaseResource } from "@backend/surfaces/integration/composition/resources";
+import { createDatabaseResource } from "@backend/surfaces/integration/bootstrap";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";

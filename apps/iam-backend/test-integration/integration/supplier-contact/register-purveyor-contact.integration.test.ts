@@ -1,20 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { createEmploymentRepository } from "@backend/directory/repositories/employment.repository";
-import { createOrganizationRepository } from "@backend/directory/repositories/organization.repository";
-import { createPositionRepository } from "@backend/directory/repositories/position.repository";
+import { bindPurveyorFacts, getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
+import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
 import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
-import type { DbClient } from "@backend/platform/db";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
 import { createUserRoute } from "@backend/surfaces/integration/routes/internal/user/user.index";
-import { createUserRepository } from "@backend/surfaces/integration/services/user/user.repository";
-import type { RegisterPurveyorContactTransactionPorts } from "@backend/surfaces/integration/use-cases/internal/register-purveyor-contact/register-purveyor-contact.port";
-import { createRegisterPurveyorContactUseCase } from "@backend/surfaces/integration/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
@@ -338,26 +333,18 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
 function createUseCase({ readExistingContact = false, delayLockedMobileMiss = false } = {}) {
   const auditEvents: AuditLogInput[] = [];
   const pendingSubjectAccessReceipts = [...subjectAccessMutationReceipts];
-  const useCase = createRegisterPurveyorContactUseCase({
-    auditLogWriter: {
+  const useCase = createRegisterPurveyorContactUseCase(
+    {
       recordAuditLog: mock(async (event) => {
         auditEvents.push(event);
       }),
-    },
-    config: { nodeEnv: "test" },
-    mobileService: {
-      getPurveyorWelcomeMessage: mock(() => "welcome"),
-      sendMessage: mock(async () => true),
-    },
-    random: {
+      recordUserDocumentChanges: mock(async () => undefined),
       uuid: () => {
         const receipt = pendingSubjectAccessReceipts.shift();
         if (receipt === undefined) throw new Error("Subject Access receipt fixture is exhausted");
         return receipt.subjectIdentifier;
       },
-    },
-    subjectAccessLifecycle: {
-      async run(input) {
+      async runSubjectAccess(input) {
         const receipt = subjectAccessMutationReceipts.find(
           (candidate) => candidate.subjectIdentifier === input.subjectIdentifier,
         );
@@ -368,21 +355,31 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
         }
         return await input.mutate(receipt);
       },
-    },
-    uow: createUnitOfWork<DbClient, RegisterPurveyorContactTransactionPorts>({
-      db: harness.db,
-      logger: {
+      uow: createSourceUnitOfWork(harness.db, {
         error: mock(() => undefined),
         warn: mock(() => undefined),
-      },
-      createTxPorts: (tx) => createTransactionPorts(tx, delayLockedMobileMiss),
-    }),
-    userReader: {
+      }),
       getActiveUserByMobile: readExistingContact
-        ? createUserRepository(harness.db).getUserByMobile
+        ? (mobile) => getActivePurveyorContact(harness.db, mobile)
         : mock(async () => null),
     },
-  });
+    (db) => {
+      const facts = bindPurveyorFacts(db);
+      return {
+        ...facts,
+        async getUserByMobile(currentMobile: string) {
+          const user = await facts.getUserByMobile(currentMobile);
+          if (delayLockedMobileMiss && user === null) await db.execute(sql`select pg_sleep(0.1)`);
+          return user;
+        },
+      };
+    },
+    () => async (_receipt, mutation, resolveTarget) => {
+      const result = await mutation();
+      resolveTarget(result);
+      return result;
+    },
+  );
   return { auditEvents, useCase };
 }
 
@@ -409,31 +406,4 @@ async function requestContact(app: Hono, body: unknown) {
     },
     body: JSON.stringify(body),
   });
-}
-
-function createTransactionPorts(tx: DbClient, delayLockedMobileMiss: boolean): RegisterPurveyorContactTransactionPorts {
-  const repository = createUserRepository(tx);
-  return {
-    employmentRepository: createEmploymentRepository(tx),
-    organizationRepository: createOrganizationRepository(tx),
-    positionRepository: createPositionRepository(tx, { enabledOnly: true }),
-    subjectAccessMutation: {
-      async runMutation(_receipt, mutation, resolveTarget) {
-        const result = await mutation();
-        resolveTarget(result);
-        return result;
-      },
-    },
-    userDocumentInvalidation: {
-      recordChanges: mock(async () => undefined),
-    },
-    userRepository: {
-      ...repository,
-      async getUserByMobile(currentMobile: string) {
-        const user = await repository.getUserByMobile(currentMobile);
-        if (delayLockedMobileMiss && user === null) await tx.execute(sql`select pg_sleep(0.1)`);
-        return user;
-      },
-    },
-  };
 }
