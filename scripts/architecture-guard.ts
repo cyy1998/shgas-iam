@@ -319,7 +319,11 @@ function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly Workspac
   const patterns = ["e2e/system/src/**/*.ts"];
   for (const { directory, iamWorkspace } of workspaces) {
     if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
-    patterns.push(`${directory}/test-integration/**/*.ts`, `${directory}/src/**/__tests__/**/*.ts`);
+    patterns.push(
+      `${directory}/test-integration/**/*.ts`,
+      `${directory}/src/**/__tests__/**/*.ts`,
+      `${directory}/src/**/*.test.ts`,
+    );
   }
   for (const file of globSync(patterns, { cwd: repoRoot, exclude: ["**/node_modules"] })) {
     const sourceFile = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest);
@@ -371,7 +375,7 @@ function checkAdminAntdMocks(repoRoot: string, report: Report) {
         if (
           ts.isIdentifier(expression) &&
           expression.text === "vi" &&
-          name.text === "mock" &&
+          (name.text === "mock" || name.text === "doMock") &&
           target &&
           ts.isStringLiteralLike(target) &&
           target.text === "antd"

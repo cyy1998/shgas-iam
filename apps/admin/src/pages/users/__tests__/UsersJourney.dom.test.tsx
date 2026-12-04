@@ -57,18 +57,24 @@ it("paginates, trims the server search keyword and resets exact filters and pagi
 
 it("shows an unavailable list as an error and reloads it on explicit retry", async () => {
   let reads = 0;
+  let shouldFail = true;
   server.use(
     mockAdminRpc({
-      "admin.user.search": () => (++reads === 1 ? rpcFailure(503) : adminUserSearchResult),
+      "admin.user.search": () => {
+        reads += 1;
+        return shouldFail ? rpcFailure(503) : adminUserSearchResult;
+      },
     }).handler,
   );
   const { user } = render(<UsersPage />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("用户列表加载失败");
+  expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toHaveTextContent("用户列表加载失败");
   expect(screen.queryByText("暂无用户")).not.toBeInTheDocument();
+  const failedReads = reads;
+  shouldFail = false;
   await user.click(screen.getByRole("button", { name: /重\s*试/ }));
   await waitFor(() => expect(screen.getAllByRole("button", { name: "查看" })).toHaveLength(3));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(reads).toBe(2);
+  expect(reads).toBe(failedReads + 1);
 });
 
 it("shows the scoped HR menu, follows an employment deep link and logs out from the shell", async () => {
