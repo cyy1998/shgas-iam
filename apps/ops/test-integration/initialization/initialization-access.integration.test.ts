@@ -47,7 +47,7 @@ afterEach(async () => {
     if (redis && factsKey && barrierKey) await redis.writer.del(factsKey, barrierKey);
   } finally {
     try {
-      await redisHarness.close();
+      await redisHarness.reset(true);
     } finally {
       redis = undefined;
       factsKey = "";

@@ -13,7 +13,8 @@ import {
 import { bounded } from "./apisix.fixture";
 
 const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
-export type GatewayApplyBody = { scope: string; yaml: string; dryRun?: boolean; prune?: boolean };
+type GatewayBody = { scope: string; yaml: string; variables?: Record<string, string> };
+export type GatewayApplyBody = GatewayBody & { dryRun?: boolean; prune?: boolean };
 
 export async function createGatewayProcessFixture(input: {
   databaseUrl: string;
@@ -21,6 +22,7 @@ export async function createGatewayProcessFixture(input: {
   adminKey: string;
   operationTimeoutMs?: number;
   requestTimeoutMs?: number;
+  shutdownTimeoutMs?: number;
   lifecycle: OwnedTestResourceLifecycle;
 }) {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), "iam-gateway-process-"));
@@ -42,7 +44,7 @@ export async function createGatewayProcessFixture(input: {
         IAM_GATEWAY_PORT: String(port),
         IAM_GATEWAY_OPERATION_TIMEOUT_MS: String(input.operationTimeoutMs ?? 15_000),
         IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: String(input.requestTimeoutMs ?? 10_000),
-        IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: String((input.operationTimeoutMs ?? 15_000) + 5000),
+        IAM_GATEWAY_SHUTDOWN_TIMEOUT_MS: String(input.shutdownTimeoutMs ?? (input.operationTimeoutMs ?? 15_000) + 5000),
         NO_PROXY: "127.0.0.1,localhost",
         no_proxy: "127.0.0.1,localhost",
       },
@@ -53,19 +55,21 @@ export async function createGatewayProcessFixture(input: {
   let ready = false;
   let shutdownSent = false;
   let closing: Promise<void> | undefined;
+  async function request(operation: "apply" | "diff", body: GatewayApplyBody) {
+    const response = await fetch(`${origin}/${operation}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: "lifecycle-client-key" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return { status: response.status, body: await response.json() };
+  }
   const fixture = {
     origin,
     port,
     child,
-    async apply(body: GatewayApplyBody) {
-      const response = await fetch(`${origin}/apply`, {
-        method: "POST",
-        headers: { "content-type": "application/json", apikey: "lifecycle-client-key" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(20_000),
-      });
-      return { status: response.status, body: await response.json() };
-    },
+    apply: (body: GatewayApplyBody) => request("apply", body),
+    diff: (body: GatewayBody) => request("diff", body),
     waitForEvent(event: string) {
       const evidence = `"event":"${event}"`;
       if (running.output().includes(evidence)) return Promise.resolve();

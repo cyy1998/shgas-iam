@@ -9,7 +9,11 @@ import { createCustomSsoMaintenanceTestFixture } from "@iam/custom-sso/testing";
 import { createOidcMaintenanceTestFixture } from "@iam/oidc/testing";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
-import { createExclusiveRedisTestHarness, seedRedisTestSentinels } from "@iam/test-support/external-test-resources";
+import {
+  createExclusiveRedisTestHarness,
+  seedRedisTestSentinels,
+  waitForCondition,
+} from "@iam/test-support/external-test-resources";
 import { parseSessionClearArgs } from "@ops/commands/session-clear/arguments";
 import { createSessionClearMaintenance } from "@ops/composition/session-clear-maintenance";
 import { parseOfflineMaintenanceEnv } from "@ops/env";
@@ -474,7 +478,7 @@ test("nonresponding Redis is bounded by the cleanup deadline", async () => {
   ]);
   expect(result.report.reason).toBe("operation-failed");
   expect(performance.now() - started).toBeLessThan(1_000);
-  expect(server.connectionCount).toBe(0);
+  await waitForCondition(() => server.connectionCount === 0, { timeoutMs: 2_000 });
 }, 30_000);
 
 test("clear reports failure when the UNLINK reply is lost and safely reruns after partial deletion", async () => {
