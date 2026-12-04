@@ -1,11 +1,12 @@
 import { parseArgs } from "node:util";
 import { createMaintenancePostgresResources } from "@iam/db/maintenance";
-import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
+import { LoggerSourceApp } from "@iam/runtime/logger";
 import {
   closeMaintenanceResources,
   createOfflineMaintenanceRedis,
   runMaintenanceCommandWithLifecycle,
 } from "@iam/runtime/maintenance";
+import { type CommandContext, createCommandLogger } from "@ops/command-context";
 import { completePublishedInitializationAccess } from "@ops/composition/initialization-access";
 import { createOrganizationDocumentBackfillCommandComposition } from "@ops/composition/organization-document-command";
 import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
@@ -19,7 +20,7 @@ import { parseCommandDeadline } from "../deadline-option";
 import { InitializationInputSchema, resolveInitializationSecrets } from "./initialization-input";
 import { initializeSourceFacts, verifyInitializationSource } from "./initialization-source";
 
-async function main(args: string[]) {
+async function main(args: string[], context: CommandContext) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -29,10 +30,10 @@ async function main(args: string[]) {
   if (positionals.length !== 1 || (operation !== "source" && operation !== "access") || !values.input)
     throw new Error("initialization-invalid-arguments");
   const input = InitializationInputSchema.parse(await Bun.file(values.input).json());
-  const secrets = resolveInitializationSecrets(process.env);
+  const secrets = resolveInitializationSecrets(context.env);
   const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
-  const env = parseUserDocumentPostgresReadinessCommandEnv(process.env);
-  const logger = createLogger({
+  const env = parseUserDocumentPostgresReadinessCommandEnv(context.env, context.stderr);
+  const logger = createCommandLogger(context, {
     nodeEnv: env.nodeEnv,
     logLevel: env.log.level,
     logFormat: env.log.format,
@@ -40,7 +41,7 @@ async function main(args: string[]) {
   });
   const shutdowns: Array<(reason: string) => void | Promise<void>> = [];
   const result = await runMaintenanceCommandWithLifecycle({
-    signals: process,
+    signals: context,
     deadlineMs,
     shutdown: (reason) =>
       closeMaintenanceResources(shutdowns.map((shutdown) => Promise.resolve().then(() => shutdown(reason)))),
@@ -48,8 +49,8 @@ async function main(args: string[]) {
       const postgres = createMaintenancePostgresResources({ databaseUrl: env.databaseUrl, deadlineMs, scope: "user" });
       shutdowns.push(postgres.close);
       if (operation === "source") {
-        const userEnv = parseUserDocumentCommandEnv(process.env);
-        const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(process.env);
+        const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
+        const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
         const user = createUserDocumentCommandComposition({ env: userEnv, logger, deadlineMs, signal });
         shutdowns.push(user.shutdown);
         const organization = createOrganizationDocumentBackfillCommandComposition({
@@ -72,7 +73,7 @@ async function main(args: string[]) {
         return { ...source, userDocument, organizationDocument, publication: "not-verified" };
       }
 
-      const redis = createOfflineMaintenanceRedis(parseOfflineMaintenanceEnv(process.env), signal);
+      const redis = createOfflineMaintenanceRedis(parseOfflineMaintenanceEnv(context.env, context.stderr), signal);
       shutdowns.push(() => redis.close());
       const source = await verifyInitializationSource(postgres.db, input, secrets);
       await redis.connect();
@@ -93,15 +94,15 @@ async function main(args: string[]) {
   );
 }
 
-export async function run(args: string[]) {
+export async function run(args: string[], context: CommandContext = process) {
   try {
-    await main(args);
+    await main(args, context);
   } catch (error) {
     const code =
       error instanceof Error && /^initialization-[a-z-]+$/.test(error.message)
         ? error.message
         : "initialization-failed";
-    process.stderr.write(`${code}\n`);
-    process.exitCode ||= 1;
+    context.stderr.write(`${code}\n`);
+    context.exitCode ||= 1;
   }
 }

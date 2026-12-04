@@ -93,7 +93,7 @@ test(
   "the real backfill CLI retains committed changes and closes resources when Redis wakeup fails",
   async () => {
     const pending = runOpsCommand({
-      args: ["organization-document", "backfill", "--batch-size", "1"],
+      args: ["organization-document", "backfill", "--batch-size", "1", "--deadline-ms", "200"],
       env: {
         ...process.env,
 

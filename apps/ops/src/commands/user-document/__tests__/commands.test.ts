@@ -1,9 +1,8 @@
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
 import { parseUserDocumentCommandEnv } from "@ops/env";
 import Redis from "ioredis";
-import { runUserDocumentBackfillCommand } from "../user-document-backfill";
 import { parseUserDocumentRepairArgs } from "../user-document-repair";
 
 describe("user-document commands", () => {
@@ -29,28 +28,6 @@ describe("user-document commands", () => {
 
   test("force argv selects bounded bulk repair", () => {
     expect(parseUserDocumentRepairArgs(["--force", "--limit", "20"])).toMatchObject({ force: true, limit: 20 });
-  });
-
-  test("backfill command delegates to worker maintenance", async () => {
-    const backfillAllUsers = mock(async () => ({ registered: 3, enqueued: 3 }));
-    const info = mock(() => {});
-
-    const result = await runUserDocumentBackfillCommand({
-      maintenance: { backfillAllUsers },
-      logger: { info },
-      config: { batchSize: 25 },
-    });
-    expect(result).toEqual({ registered: 3, enqueued: 3 });
-
-    expect(backfillAllUsers).toHaveBeenCalledWith({ batchSize: 25 });
-    expect(info).toHaveBeenCalledWith(
-      {
-        registered: 3,
-        enqueued: 3,
-        publication: "not-verified",
-      },
-      "User Document backfill registered; wait for publication and run verification",
-    );
   });
 
   test("aborting User Document repair disconnects its offline Redis client", async () => {

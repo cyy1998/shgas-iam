@@ -25,7 +25,12 @@ test("session cleanup accepts explicit stopped and drained scopes without changi
     "maintenance:custom:",
     ...stopped,
   ]);
-  expect(input).toMatchObject({ mode: "apply", owner: "custom-sso", customNamespace: "maintenance:custom:" });
+  expect(input).toMatchObject({
+    mode: "apply",
+    owner: "custom-sso",
+    customNamespace: "maintenance:custom:",
+    deadlineMs: 300_000,
+  });
 });
 
 test.each([

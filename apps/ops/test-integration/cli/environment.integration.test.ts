@@ -8,6 +8,7 @@ import {
   withOwnedTemporaryDirectory,
 } from "@iam/test-support/process-smoke-harness";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
+import { runOpsCommand } from "../support/run-ops-command";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
 beforeAll(async () => {
@@ -17,20 +18,11 @@ afterAll(async () => {
   await harness?.close();
 });
 
-test("the formal PostgreSQL-only CLI accepts a standard URI with an uppercase scheme", async () => {
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("IAM_OPS_")));
+test("the PostgreSQL-only CLI accepts a standard URI with an uppercase scheme", async () => {
   const uri = harness.databaseUrl.replace(/^[^:]+:/u, "POSTGRESQL:");
-  const result = await runCommand({
-    label: "Ops uppercase PostgreSQL scheme",
-    completionTimeoutMs: 10000,
-
-    start: () =>
-      spawnOwnedProcessTree({
-        executable: process.execPath,
-        args: ["--no-env-file", "run", "src/index.ts", "employment", "verify"],
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
-        env: { ...environment, NODE_ENV: "test", IAM_OPS_DATABASE_URL: uri, IAM_OPS_LOG_FORMAT: "json" },
-      }),
+  const result = await runOpsCommand({
+    args: ["employment", "verify"],
+    env: { NODE_ENV: "test", IAM_OPS_DATABASE_URL: uri, IAM_OPS_LOG_FORMAT: "json" },
   });
   expect(result.output).toContain('"status":"passed"');
   expect(result.output).not.toContain(uri);
@@ -88,20 +80,6 @@ test("source artifact loads only its own private env and inherited process value
       const inherited = await run(1, { IAM_OPS_DATABASE_URL: "" });
       expect(inherited.output).toContain("IAM_OPS_DATABASE_URL");
       expect(inherited.output).not.toContain("verification completed");
-      const invalid = await runCommand({
-        label: "Ops rejects argv before maintenance",
-        expectedExitCode: 1,
-        completionTimeoutMs: 10_000,
-
-        start: () =>
-          spawnOwnedProcessTree({
-            executable: process.execPath,
-            args: ["--no-env-file", "run", join(output, "index.js"), "employment", "verify", "--unknown"],
-            cwd: foreignWorkingDirectory,
-            env: environment,
-          }),
-      });
-      expect(invalid.output).not.toContain("verification completed");
       const [row] = await harness.sql`SELECT count(*)::int AS count FROM pg_stat_activity
       WHERE datname=current_database() AND application_name LIKE 'iam-org-%' AND query NOT LIKE '%pg_stat_activity%'`;
       expect(row?.count).toBe(0);

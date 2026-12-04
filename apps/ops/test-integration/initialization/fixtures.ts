@@ -28,18 +28,16 @@ export function fixtureInput() {
       },
     })),
   });
-  const secrets = resolveInitializationSecrets(
-    Object.fromEntries(
-      [
-        "ADMIN_PASSWORD",
-        "IAM_CLIENT_SECRET",
-        "IAM_SSO_SECRET",
-        "ADMIN_CLIENT_SECRET",
-        "ADMIN_SSO_SECRET",
-        "GDS_CLIENT_SECRET",
-        "GDS_SSO_SECRET",
-      ].map((name) => [`IAM_INITIAL_${name}`, `controlled-${name}`]),
-    ),
+  const secretEnvironment = Object.fromEntries(
+    [
+      "ADMIN_PASSWORD",
+      "IAM_CLIENT_SECRET",
+      "IAM_SSO_SECRET",
+      "ADMIN_CLIENT_SECRET",
+      "ADMIN_SSO_SECRET",
+      "GDS_CLIENT_SECRET",
+      "GDS_SSO_SECRET",
+    ].map((name) => [`IAM_INITIAL_${name}`, `controlled-${name}`]),
   );
-  return { input, secrets };
+  return { input, secrets: resolveInitializationSecrets(secretEnvironment), secretEnvironment };
 }

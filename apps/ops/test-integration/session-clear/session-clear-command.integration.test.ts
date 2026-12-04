@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
-import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
 import { createClientSnapshotMaintenanceTestFixture } from "@iam/client-snapshot/testing";
 import { ClientStatus } from "@iam/contracts";
 import { createCustomSsoMaintenanceTestFixture } from "@iam/custom-sso/testing";
@@ -11,11 +10,11 @@ import { createOidcMaintenanceTestFixture } from "@iam/oidc/testing";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
 import { createExclusiveRedisTestHarness, seedRedisTestSentinels } from "@iam/test-support/external-test-resources";
-import { runClientSnapshotMaintenance } from "@ops/commands/client-runtime/client-snapshot-maintenance";
 import { parseSessionClearArgs } from "@ops/commands/session-clear/arguments";
 import { createSessionClearMaintenance } from "@ops/composition/session-clear-maintenance";
 import { parseOfflineMaintenanceEnv } from "@ops/env";
 import Redis from "ioredis";
+import { createHangingRedisServer } from "../support/hanging-redis-server";
 import { overrideOpsRedisTestUrl } from "../support/redis-test-url";
 import { runOpsCommand } from "../support/run-ops-command";
 
@@ -56,6 +55,16 @@ async function command(operation: string, args: string[], expectedExitCode = 0, 
   expect(result.output).not.toContain("sensitive-fixture");
   return { ...result, report };
 }
+async function snapshotCommand(args: string[], redisUrl = harness.url, expectedExitCode = 0) {
+  const { output, exitCode } = await runOpsCommand({
+    args: ["client-snapshot", ...args, "--deadline-ms", "500"],
+    env: { NODE_ENV: "test", IAM_OPS_REDIS_URL: redisUrl },
+    expectedExitCode,
+  });
+  expect(output).not.toContain(redisUrl);
+  return { exitCode, report: JSON.parse(output) };
+}
+
 const stopped = ["--writers-stopped", "--drained"];
 
 async function runSessionOwners(mode: "inventory" | "apply" | "verify", args: string[], redis: Redis) {
@@ -80,7 +89,7 @@ async function verifySessions(args: string[], expectedMatching = 0, redis = writ
 async function withMaintenanceRedis<T>(url: string, run: (redis: Redis) => Promise<T>) {
   let connection: ReturnType<typeof createOfflineMaintenanceRedis> | undefined;
   return await runMaintenanceCommandWithLifecycle({
-    deadlineMs: 10_000,
+    deadlineMs: 500,
     async shutdown() {
       connection?.close();
     },
@@ -90,12 +99,6 @@ async function withMaintenanceRedis<T>(url: string, run: (redis: Redis) => Promi
       return await run(connection.redis);
     },
   });
-}
-
-function verifySnapshots(redis: Redis) {
-  return createClientSnapshotVerifier({
-    scan: async (cursor, match, pattern, count, limit) => await redis.scan(cursor, match, pattern, count, limit),
-  }).verifyAllAfterRedisRestore({ protocolTrafficStopped: true });
 }
 
 async function restrictedRedis(username: string) {
@@ -339,30 +342,28 @@ test("Snapshot verification reports remaining inventory through a read-only ACL"
   harness.registerStopExecutor(async () => {
     await writer.call("ACL", "DELUSER", user);
   });
-  const environment = { IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ username: user, password: "scan-password" }) };
+  const readOnlyUrl = overrideOpsRedisTestUrl({ username: user, password: "scan-password" });
   const scope = ["--all", ...stopped];
   const cache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
     `snapshot-${randomUUID()}`,
   );
   const before = await observation([cache]);
-  const blocked = await runClientSnapshotMaintenance(["verify", ...scope], environment);
+  const blocked = await snapshotCommand(["verify", ...scope], readOnlyUrl, 1);
   expect(blocked).toMatchObject({ exitCode: 1, report: { mode: "verify", status: "failed", matching: 1 } });
   const afterVerify = await observation([cache]);
   expect(afterVerify).toEqual(before);
 
-  const denied = await runClientSnapshotMaintenance(["repair", ...scope], environment);
+  const denied = await snapshotCommand(["repair", ...scope], readOnlyUrl, 1);
   expect(denied).toMatchObject({ exitCode: 1, report: { mode: "repair", status: "failed" } });
   const afterDeniedRepair = await observation([cache]);
   expect(afterDeniedRepair).toEqual(before);
 
-  const repaired = await runClientSnapshotMaintenance(["repair", ...scope], {
-    IAM_OPS_REDIS_URL: harness.url,
-  });
+  const repaired = await snapshotCommand(["repair", ...scope]);
   expect(repaired).toMatchObject({
     exitCode: 0,
     report: { mode: "repair", status: "completed", scope: "all-client-runtime-caches" },
   });
-  const verified = await runClientSnapshotMaintenance(["verify", ...scope], environment);
+  const verified = await snapshotCommand(["verify", ...scope], readOnlyUrl);
   expect(verified).toMatchObject({ exitCode: 0, report: { mode: "verify", status: "completed", matching: 0 } });
 }, 30_000);
 
@@ -402,9 +403,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
   const sessions = await fixtures(`iam193:${randomUUID()}`).kernel.seedUnified();
   const sessionBefore = await observation(sessions);
   enabled = false;
-  const repaired = await runClientSnapshotMaintenance(["repair", "--client-code", clientCode], {
-    IAM_OPS_REDIS_URL: harness.url,
-  });
+  const repaired = await snapshotCommand(["repair", "--client-code", clientCode]);
   expect(repaired).toMatchObject({
     exitCode: 0,
     report: { status: "completed", reason: "scope-complete", scope: "client-protocol-snapshot" },
@@ -426,9 +425,9 @@ test("Snapshot full repair clears invalid payloads without changing sessions", a
   const badCache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
     `session-clear-${randomUUID()}`,
   );
-  await createClientSnapshotMaintenance(writer).repairAllAfterRedisRestore({ protocolTrafficStopped: true });
-  const verified = await verifySnapshots(writer);
-  expect(verified.matchingKeys).toBe(0);
+  await snapshotCommand(["repair", "--all", ...stopped]);
+  const verified = await snapshotCommand(["verify", "--all", ...stopped]);
+  expect(verified.report.matching).toBe(0);
   const remaining = await observer.exists(badCache);
   const finalSessions = await observation(sessions);
   expect(remaining).toBe(0);
@@ -464,17 +463,18 @@ async function listen(server: ReturnType<typeof createServer>, sockets: Set<Sock
 
 test("nonresponding Redis is bounded by the cleanup deadline", async () => {
   const ns = `session-clear:${randomUUID()}`;
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-  });
-  const port = await listen(server, sockets);
-  const started = Date.now();
-  await command("inventory", [...target(ns), "--deadline-ms", "200"], 1, {
-    IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ port }),
-  });
-  expect(Date.now() - started).toBeLessThan(10_000);
+  const server = await createHangingRedisServer();
+  harness.registerStopExecutor(server.close);
+  const started = performance.now();
+  const [result] = await Promise.all([
+    command("inventory", [...target(ns), "--deadline-ms", "100"], 1, {
+      IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ port: server.port }),
+    }),
+    server.waitForConnection(AbortSignal.timeout(1_000)),
+  ]);
+  expect(result.report.reason).toBe("operation-failed");
+  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(server.connectionCount).toBe(0);
 }, 30_000);
 
 test("clear reports failure when the UNLINK reply is lost and safely reruns after partial deletion", async () => {

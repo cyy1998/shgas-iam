@@ -85,3 +85,22 @@ describe("Employment verifier production command", () => {
     });
   }
 });
+
+test("the command uses Ops configuration and redacts unavailable database credentials", async () => {
+  const missing = await runOpsCommand({
+    args: ["employment", "verify"],
+    env: { IAM_WORKER_DATABASE_URL: "postgresql://private-old-worker/iam" },
+    expectedExitCode: 1,
+  });
+  expect(missing.output).toContain("IAM_OPS_DATABASE_URL");
+  expect(missing.output).not.toContain("private-old-worker");
+
+  const unavailable = await runOpsCommand({
+    args: ["employment", "verify"],
+    env: { NODE_ENV: "test", IAM_OPS_DATABASE_URL: "postgresql://iam:private-cli-secret@127.0.0.1:1/iam" },
+    expectedExitCode: 1,
+  });
+  expect(unavailable.output).toContain("Employment verification failed");
+  expect(unavailable.output).not.toContain("private-cli-secret");
+  expect(unavailable.output).not.toContain("verification completed");
+});
