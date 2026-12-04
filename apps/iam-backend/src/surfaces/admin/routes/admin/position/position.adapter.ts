@@ -12,7 +12,7 @@ import {
 import { paginate } from "@backend/surfaces/admin/lib/pagination/paginate";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { PositionStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";

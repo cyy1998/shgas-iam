@@ -8,8 +8,7 @@ import {
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");

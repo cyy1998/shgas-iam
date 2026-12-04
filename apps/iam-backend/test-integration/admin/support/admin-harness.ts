@@ -26,7 +26,7 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiComposition, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
@@ -171,19 +171,8 @@ export function useFullStackAdminHarness() {
       IAM_ADMIN_API_LOG_LEVEL: "silent",
     };
     const env = readAdminApiEnv({ ...process.env, ...overrides });
-    const previous = new Map(Object.keys(overrides).map((key) => [key, process.env[key]]));
-    Object.assign(process.env, overrides);
-    const { default: app, closeAdminApi } = await (async () => {
-      try {
-        return await import("@backend/surfaces/admin/app");
-      } finally {
-        for (const [key, value] of previous) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      }
-    })();
-    redisHarness.registerStopExecutor(closeAdminApi);
+    const { app, close } = await createAdminApiComposition({ env });
+    redisHarness.registerStopExecutor(close);
 
     const random = { uuid: randomUUID };
     const clock = { nowDate: () => new Date() };

@@ -1,3 +1,5 @@
+import type { AdminSessionCommands } from "@backend/identity/session-management/admin-commands";
+import type { AdminSessionQueries } from "@backend/identity/session-management/admin-queries";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
   defineAdminApiMutationOperation,
@@ -5,8 +7,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import type { SessionManagementService } from "@backend/surfaces/admin/services/session-management/session-management.service";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { Context } from "hono";
 import {
   SessionManagementListLoginRestrictionsInputSchema,
@@ -21,10 +22,7 @@ import {
 } from "./session-management.schema";
 
 export interface CreateSessionManagementAdapterDeps {
-  sessionManagementService: Pick<
-    SessionManagementService,
-    "listLoginRestrictions" | "listSessions" | "releaseLoginRestriction" | "revokeSessions"
-  >;
+  sessionManagementService: AdminSessionCommands & AdminSessionQueries;
 }
 
 export function createSessionManagementAdapter(deps: CreateSessionManagementAdapterDeps) {

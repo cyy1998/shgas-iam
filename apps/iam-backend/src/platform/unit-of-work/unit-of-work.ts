@@ -118,20 +118,3 @@ export function createSourceUnitOfWork(
     createTxPorts: (tx, lifecycle) => ({ db: tx, observability: lifecycle.observability }),
   });
 }
-
-export function mapUnitOfWork<SourceTxPorts extends object, MappedTxPorts extends object>(
-  unitOfWork: UnitOfWorkPort<SourceTxPorts>,
-  map: (tx: TransactionContext<SourceTxPorts>) => MappedTxPorts,
-): UnitOfWorkPort<MappedTxPorts> {
-  return {
-    async transaction(callback, options) {
-      return await unitOfWork.transaction(async (tx) => {
-        const mappedTxPorts = map(tx);
-        return await callback({
-          ...mappedTxPorts,
-          afterCommit: tx.afterCommit,
-        });
-      }, options);
-    },
-  };
-}

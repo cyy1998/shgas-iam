@@ -15,7 +15,7 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { EmploymentStatus, PositionStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";

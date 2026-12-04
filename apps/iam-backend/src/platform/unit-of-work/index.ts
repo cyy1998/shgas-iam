@@ -23,5 +23,4 @@ export {
   consumeTransactionRollbackConfirmation,
   createSourceUnitOfWork,
   createUnitOfWork,
-  mapUnitOfWork,
 } from "./unit-of-work";

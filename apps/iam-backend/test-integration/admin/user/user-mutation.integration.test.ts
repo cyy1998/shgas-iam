@@ -33,8 +33,7 @@ import {
 import { seedOrganization } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";

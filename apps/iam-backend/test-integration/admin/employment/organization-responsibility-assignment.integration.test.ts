@@ -56,8 +56,7 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,

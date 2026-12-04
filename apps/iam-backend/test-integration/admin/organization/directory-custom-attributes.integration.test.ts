@@ -24,8 +24,7 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";

@@ -7,8 +7,7 @@ import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,

@@ -46,8 +46,7 @@ import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backe
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";
 import { withTestFullOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/testing/admin-authorization";
 import {

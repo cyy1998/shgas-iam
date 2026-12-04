@@ -13,7 +13,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { OrganizationStatus } from "@iam/contracts-core";
 import { z } from "zod";
 

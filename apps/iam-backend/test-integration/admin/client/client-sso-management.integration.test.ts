@@ -1,18 +1,18 @@
 import { expect, mock, test } from "bun:test";
-import type { DbClient } from "@backend/platform/db";
+import { toAdminClientRecord, toClientAdminDetailDto } from "@backend/directory/client/admin-schema";
+import {
+  bindClientSsoTransaction,
+  createClientSsoRepository,
+  createClientSsoService,
+} from "@backend/directory/client/sso-admin";
+import type { DbTransaction } from "@backend/platform/db";
 import { clientDelegations, clients, roles } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedRole } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createUnitOfWork } from "@backend/platform/unit-of-work";
-import { createClientSsoManagement } from "@backend/surfaces/admin/composition/services/client-sso-management";
+import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createClientSsoManagement } from "@backend/surfaces/admin/bootstrap";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
-import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
-import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
-import { toAdminClientRecord, toClientAdminDetailDto } from "@backend/surfaces/admin/services/client/client.schema";
-import { createClientSsoRepository } from "@backend/surfaces/admin/services/client-sso/client-sso.repository";
-import type { ClientSsoTransactionPorts } from "@backend/surfaces/admin/services/client-sso/client-sso.service";
-import { createClientSsoService } from "@backend/surfaces/admin/services/client-sso/client-sso.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import type { ClientSsoConfig } from "@iam/contracts-core";
@@ -63,15 +63,8 @@ async function facts() {
 
 function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
-  return {
-    ...createClientSsoManagement({
-      db: getPg().db,
-      logger,
-
-      invalidation: { invalidateClient },
-    }),
-    invalidateClient,
-  };
+  const service = createClientSsoManagement({ db: getPg().db, logger, invalidation: { invalidateClient } });
+  return { service, ...createClientSsoAdapter(service), invalidateClient };
 }
 
 test.each([
@@ -101,16 +94,16 @@ test.each([
     sessionTermination: { revokeClientSessions },
   });
   const before = await facts();
-  const blocked = await captureRejection(command.service.deleteClient("portal"));
+  const blocked = await captureRejection(command.deleteClient("portal"));
   expect(blocked).toMatchObject({ code: "CLIENT.HAS_OPEN_DELEGATION", httpStatus: 409 });
   expect(await facts()).toEqual(before);
   expect(revokeClientSessions).not.toHaveBeenCalled();
   await getPg().db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const ended = await getPg().db.select().from(clientDelegations);
-  const rolesStillBlock = await captureRejection(command.service.deleteClient("portal"));
+  const rolesStillBlock = await captureRejection(command.deleteClient("portal"));
   expect(rolesStillBlock).toMatchObject({ code: "CLIENT.HAS_ROLE" });
   await getPg().db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client!.id));
-  const removed = await command.service.deleteClient("portal");
+  const removed = await command.deleteClient("portal");
   expect(removed).toEqual({ changed: true, result: null });
   expect(await getPg().db.select().from(clientDelegations)).toEqual(ended);
   expect(revokeClientSessions).toHaveBeenCalledTimes(1);
@@ -290,34 +283,27 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
   expect(after.clients[0]!.ssoConfig).toBeNull();
 });
 
+type ClientSsoTransactionPorts = ReturnType<typeof bindClientSsoTransaction>;
+
 function decoratedService(
   decorate: (tx: ClientSsoTransactionPorts) => ClientSsoTransactionPorts,
   generatedSecret = "new-current-secret",
 ) {
-  return createClientSsoService({
-    client: createClientSsoRepository(getPg().db),
-    logger,
+  return createClientSsoService(
+    {
+      client: createClientSsoRepository(getPg().db),
+      logger,
 
-    invalidation: { invalidateClient: async () => undefined },
-    credentials: {
-      create: () => ({
+      invalidateRuntimeSnapshot: async () => undefined,
+      createCredential: () => ({
         secret: generatedSecret,
         id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
         updatedAt: "2026-09-14T00:00:00Z",
       }),
+      uow: createSourceUnitOfWork(getPg().db, logger),
     },
-    uow: createUnitOfWork({
-      db: getPg().db,
-      logger,
-      createTxPorts: (tx) =>
-        decorate({
-          client: createClientSsoRepository(tx),
-          audit: createAdminAuditService({
-            auditRepository: createAuditRepository(tx),
-          }),
-        }),
-    }),
-  });
+    (tx) => decorate(bindClientSsoTransaction(tx)),
+  );
 }
 
 async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
@@ -492,28 +478,21 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
     client: createClientSsoRepository(getPg().db),
     logger,
 
-    invalidation: { invalidateClient },
-    credentials: {
-      create: () => ({
-        secret: "new-current-secret",
-        id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
-        updatedAt: "2026-09-14T00:00:00Z",
-      }),
-    },
+    invalidateRuntimeSnapshot: invalidateClient,
+    createCredential: () => ({
+      secret: "new-current-secret",
+      id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
+      updatedAt: "2026-09-14T00:00:00Z",
+    }),
     uow: createUnitOfWork({
       db: {
-        transaction: async <T>(command: (tx: DbClient) => Promise<T>): Promise<T> => {
+        transaction: async <T>(command: (tx: DbTransaction) => Promise<T>): Promise<T> => {
           await getPg().db.transaction(command);
           throw originalError;
         },
       },
       logger,
-      createTxPorts: (tx) => ({
-        client: createClientSsoRepository(tx),
-        audit: createAdminAuditService({
-          auditRepository: createAuditRepository(tx),
-        }),
-      }),
+      createTxPorts: (db, { observability }) => ({ db, observability }),
     }),
   });
   expect(await captureRejection(service.selectProtocol("portal", oidc))).toBe(originalError);

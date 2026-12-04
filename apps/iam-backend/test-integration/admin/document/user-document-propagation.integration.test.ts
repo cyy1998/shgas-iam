@@ -21,11 +21,11 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import {
   createAdminApiCommands,
+  createAdminApiRepositories,
   createAdminDirectoryCommandDependencies,
-} from "@backend/surfaces/admin/composition/source-commands";
+} from "@backend/surfaces/admin/bootstrap";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import {
   addTestAdminAuthorizationMiddleware,

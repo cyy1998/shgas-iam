@@ -6,7 +6,7 @@ import {
   UserWecomExternalBindingSchema,
 } from "@backend/directory/user/admin-queries";
 import type { AdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
-import type { RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
+import type { SessionEffectSchema } from "@backend/identity/session-management/admin-schema";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -17,8 +17,7 @@ import {
   getAdminAuthorizationContext,
   resolveAdminUserAuthorizationForContext,
 } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import type { SessionEffectSchema } from "@backend/surfaces/admin/services/session-management/session-management.schema";
+import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -27,7 +26,7 @@ import { toUserDetailVo, toUserVo } from "./user.schema";
 const openEmploymentStatuses: readonly EmploymentStatus[] = OPEN_EMPLOYMENT_STATUSES;
 
 export interface CreateUserAdapterDeps {
-  random: Pick<RandomPort, "password">;
+  random: { password: (length: number) => string };
   userService: Pick<
     AdminUserCommands<z.infer<typeof SessionEffectSchema>> & AdminUserQueries,
     | "deleteUser"

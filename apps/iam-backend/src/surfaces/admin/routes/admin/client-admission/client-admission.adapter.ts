@@ -1,3 +1,5 @@
+import type { ClientAdmissionService } from "@backend/directory/client/admission-admin";
+import type { UserDocumentFilter } from "@backend/documents/core/user/query";
 import { createFilterTransportSchemas } from "@backend/documents/filter-engine";
 import { isApiRuntimeError } from "@backend/platform/runtime/errors";
 import {
@@ -6,8 +8,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import type { ClientAdmissionService } from "@backend/surfaces/admin/services/client-admission/client-admission.service";
+import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
@@ -26,7 +27,7 @@ async function writePolicy<T>(write: () => Promise<T>) {
   }
 }
 
-export function createClientAdmissionAdapter(service: ClientAdmissionService) {
+export function createClientAdmissionAdapter(service: ClientAdmissionService<UserDocumentFilter>) {
   const detail = defineAdminApiQueryOperation({
     operationId: "admin.clientAdmission.detail",
     input: target,

@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { createAdminAuditService, createAuditRepository } from "@backend/directory/admin/audit";
 import { createDelegationService } from "@backend/directory/delegation";
 import { clients, organizations, users } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedUser } from "@backend/platform/db/testing/seed";
 import { createDelegationAdapter } from "@backend/surfaces/admin/routes/admin/delegation/delegation.adapter";
 import { AdminDelegationVoSchema } from "@backend/surfaces/admin/routes/admin/delegation/delegation.schema";
-import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
-import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,

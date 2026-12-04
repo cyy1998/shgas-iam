@@ -31,7 +31,7 @@
 
 ### Route、Middleware 与上下文
 
-- 公共 REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`。Admin 只提供管理 tRPC 和 `/ready`。Router 从 `*.adapter.ts` 直接装配至 `surfaces/admin/composition/routes/index.ts`。Gateway 的薄协议入口位于 `src/http/`。公共会话与 Internal Client HTTP 认证适配位于后端的 `platform/http`。
+- 公共 REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`。Admin 只提供管理 tRPC 和 `/ready`。Router 从 `*.adapter.ts` 直接装配至 `surfaces/admin/bootstrap.ts`。Gateway 的薄协议入口位于 `src/http/`。公共会话与 Internal Client HTTP 认证适配位于后端的 `platform/http`。
 
 ### 请求、审计与可观测上下文
 

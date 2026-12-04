@@ -14,8 +14,7 @@ import {
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization";
 import { organizationDocumentOutboxEntries, organizations } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";

@@ -3,7 +3,6 @@ import {
   AfterCommitRequiredTaskError,
   consumeTransactionRollbackConfirmation,
   createUnitOfWork,
-  mapUnitOfWork,
   NestedUnitOfWorkError,
 } from "@backend/platform/unit-of-work";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
@@ -459,33 +458,5 @@ describe("createImmediateUnitOfWork", () => {
       },
       "best-effort afterCommit task failed",
     ]);
-  });
-});
-
-describe("mapUnitOfWork", () => {
-  test("maps transaction ports and preserves the same afterCommit registration API", async () => {
-    const events: string[] = [];
-    const logger = createLogger();
-    const source = createUnitOfWork({
-      db: createTransactionalDb({}),
-      logger,
-      createTxPorts: () => ({ repository: { id: 1 }, hidden: true }),
-    });
-    const mapped = mapUnitOfWork(source, (tx) => ({
-      repository: tx.repository,
-      sourceAfterCommit: tx.afterCommit,
-    }));
-
-    const result = await mapped.transaction(async (tx) => {
-      expect(tx.afterCommit).toBe(tx.sourceAfterCommit);
-      events.push(`callback:${tx.repository.id}`);
-      tx.afterCommit.required("mapped.required", () => {
-        events.push("mapped.required");
-      });
-      return "mapped";
-    });
-
-    expect(result).toBe("mapped");
-    expect(events).toEqual(["callback:1", "mapped.required"]);
   });
 });

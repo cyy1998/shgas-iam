@@ -34,7 +34,7 @@ import {
 import { seedClient, seedOrganization, seedRole as seedRoleRow } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {

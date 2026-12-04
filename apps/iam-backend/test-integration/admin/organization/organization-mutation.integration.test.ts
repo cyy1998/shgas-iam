@@ -41,7 +41,7 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
   OrganizationLevel,

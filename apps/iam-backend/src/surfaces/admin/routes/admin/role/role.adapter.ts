@@ -14,7 +14,7 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";
 

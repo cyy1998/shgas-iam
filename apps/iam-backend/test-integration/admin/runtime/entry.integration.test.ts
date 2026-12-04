@@ -112,7 +112,7 @@ test(
                   import { relations } from "@backend/platform/db/relations";
                   import { drizzle } from "drizzle-orm/postgres-js";
                   import postgres from "postgres";
-                  import { createAdminApiComposition } from "./src/surfaces/admin/composition";
+                  import { createAdminApiComposition } from "./src/surfaces/admin/bootstrap";
                   import { readAdminApiEnv } from "./src/surfaces/admin/env";
 
                   const env = readAdminApiEnv({

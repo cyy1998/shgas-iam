@@ -5,8 +5,7 @@ import { createOrganizationQueries } from "@backend/directory/organization/admin
 import type { DbClient } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";

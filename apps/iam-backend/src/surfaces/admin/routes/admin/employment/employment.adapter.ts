@@ -26,7 +26,7 @@ import {
   getAdminAuthorizationContext,
   resolveAdminUserAuthorizationForContext,
 } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";
 

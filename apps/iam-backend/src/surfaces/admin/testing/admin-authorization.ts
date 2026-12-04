@@ -1,8 +1,8 @@
 import { mock } from "bun:test";
+import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { testFullOrganizationResponsibilityAuthorization } from "@backend/directory/organization-responsibility/__tests__/authorization-fixture";
-import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { Env, Hono } from "hono";
 
 export { testFullOrganizationResponsibilityAuthorization };

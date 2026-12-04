@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ADMIN_OPERATION_REGISTRY } from "@backend/directory/authorization/admin";
-import { createAdminApiRouteComposition } from "@backend/surfaces/admin/composition/routes";
+import { createAdminApiRouteComposition } from "@backend/surfaces/admin/bootstrap";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
 
 function createProductionMountedSurfaces() {
@@ -10,7 +10,7 @@ function createProductionMountedSurfaces() {
     services: {
       client: {},
       delegation: {},
-      clientSso: { service: {} },
+      clientSso: {},
       employment: {},
       organization: {},
       organizationResponsibility: {},

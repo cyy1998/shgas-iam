@@ -17,7 +17,7 @@ import {
   seedRole,
   seedRoleAssignment,
 } from "@backend/platform/db/testing/seed";
-import { createClientAdmissionManagement } from "@backend/surfaces/admin/composition/services/client-admission-management";
+import { createClientAdmissionManagement } from "@backend/surfaces/admin/bootstrap";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {

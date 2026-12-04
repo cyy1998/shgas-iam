@@ -1,7 +1,7 @@
+import type { AdminAuditService } from "@backend/directory/admin/audit";
+import { AuditLogPaginationQueryDtoSchema } from "@backend/directory/admin/audit";
 import { defineAdminApiQueryOperation } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { AuditLogPaginationQueryDtoSchema } from "@backend/surfaces/admin/services/audit/audit.schema";
-import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 
 export interface CreateAuditAdapterDeps {
   auditService: Pick<AdminAuditService, "searchAuditLogsForAdmin">;
