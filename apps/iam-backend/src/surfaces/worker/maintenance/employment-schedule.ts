@@ -1,5 +1,5 @@
 import { EMPLOYMENT_TIME_ZONE, getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
-import type { WorkerLogger } from "./runtime";
+import type { WorkerLogger } from "../bootstrap";
 
 interface EmploymentSweepResult {
   ended: number;

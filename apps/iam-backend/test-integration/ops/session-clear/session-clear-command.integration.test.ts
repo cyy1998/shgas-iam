@@ -5,12 +5,12 @@ import { createConnection, createServer } from "node:net";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createClientSnapshotMaintenanceTestFixture } from "@backend/identity/client-snapshot/testing";
 import { createSessionMaintenanceTestFixture } from "@backend/identity/session-kernel/testing";
+import { createSessionClearMaintenance } from "@backend/identity/session-management/offline";
 import {
   createOfflineMaintenanceRedis,
   runMaintenanceCommandWithLifecycle,
 } from "@backend/platform/runtime/maintenance";
 import { parseSessionClearArgs } from "@backend/surfaces/ops/commands/session-clear/arguments";
-import { createSessionClearMaintenance } from "@backend/surfaces/ops/composition/session-clear-maintenance";
 import { parseOfflineMaintenanceEnv } from "@backend/surfaces/ops/env";
 import { ClientStatus } from "@iam/contracts-core";
 import {

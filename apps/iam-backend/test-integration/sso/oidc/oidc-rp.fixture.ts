@@ -10,7 +10,7 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ba
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createSsoApiApp } from "@backend/surfaces/sso/app";
+import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";

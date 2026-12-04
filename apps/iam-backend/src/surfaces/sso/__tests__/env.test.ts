@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { signingKeys } from "@backend/protocols/oidc/testing";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createSsoApiApp } from "../app";
+import { createSsoApiApp } from "../bootstrap";
 import { parseSsoApiEnv } from "../env";
 
 const minimum = {

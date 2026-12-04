@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { createSweep } from "@backend/directory/employment/internal/sweep";
+import { relations } from "@backend/platform/db/relations";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
 import { EmploymentStatus } from "@iam/contracts-core";
-import type { SweepEmploymentsUseCaseDeps } from "../sweep-employments.port";
-import { createSweepEmploymentsUseCase } from "../sweep-employments.use-case";
+import { drizzle } from "drizzle-orm/postgres-js";
 
-type Transaction = Parameters<Parameters<SweepEmploymentsUseCaseDeps["uow"]["transaction"]>[0]>[0];
+type Transaction = ReturnType<NonNullable<Parameters<typeof createSweep>[1]>>;
 type LockedEmployment = NonNullable<Awaited<ReturnType<Transaction["lockEmployment"]>>>;
 
 function fixture() {
@@ -16,17 +17,30 @@ function fixture() {
     [3, { id: 3, userId: 103, isDelete: false, status: EmploymentStatus.Pause, startTime: date, endTime: null }],
   ]);
   const audit: Parameters<Transaction["recordAudit"]>[0][] = [];
-  const invalidations: Parameters<Transaction["invalidateDocuments"]>[0][number][] = [];
-  const sweep = createSweepEmploymentsUseCase({
-    clock: { nowDate: () => now },
-    reportTransitionFailure: (_candidate, error) => {
-      throw error;
+  const invalidations: Parameters<Parameters<typeof createSweep>[0]["recordUserDocumentChanges"]>[1][number][] = [];
+  const db = Object.assign(drizzle.mock({ relations }), {
+    rollback(): never {
+      throw new Error("Unexpected explicit rollback");
     },
-    uow: createImmediateUnitOfWork<Omit<Transaction, "afterCommit">>({
-      async selectCandidates(_date, phase, afterId = 0) {
-        const id = (phase === "end" ? [1] : [2, 3]).find((id) => id > afterId);
-        return id === undefined ? [] : [{ id }];
+    async setTransaction() {
+      throw new Error("Unexpected transaction configuration");
+    },
+  });
+  const sweep = createSweep(
+    {
+      clock: { nowDate: () => now },
+      logger: {
+        error: () => {
+          throw new Error("Unexpected transition failure");
+        },
       },
+      uow: createImmediateUnitOfWork({ db, observability: null }),
+      async recordUserDocumentChanges(tx, changes) {
+        expect(tx.db).toBe(db);
+        invalidations.push(...changes);
+      },
+    },
+    () => ({
       async lockEmployment(id) {
         return employments.get(id) ?? null;
       },
@@ -49,11 +63,12 @@ function fixture() {
       async recordAudit(event) {
         audit.push(event);
       },
-      async invalidateDocuments(changes) {
-        invalidations.push(...changes);
-      },
     }),
-  });
+    async (_db, _date, phase, afterId = 0) => {
+      const id = (phase === "end" ? [1] : [2, 3]).find((id) => id > afterId);
+      return id === undefined ? [] : [{ id }];
+    },
+  );
   return {
     execute: (signal = new AbortController().signal) => sweep.execute(date, signal),
     moveToNextDay: () => {

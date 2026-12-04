@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createCustomSsoSubjectDeliveryRequestScope } from "@backend/surfaces/sso/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
+import { createCustomSsoSubjectDeliveryRequestScope } from "@backend/surfaces/sso/routes/sso/custom-sso-subject-delivery-request-scope";
 import { captureRejection } from "@iam/test-support/assertions";
 
 describe("Custom SSO subject delivery request scope", () => {

@@ -1,8 +1,15 @@
+import { createEmploymentSweep } from "@backend/directory/employment/sweep";
 import { createSubjectFactsRedisPublisher } from "@backend/documents/core/user";
-import { createSubjectAccessAuthorityRepository } from "@backend/documents/core/user/worker";
+import {
+  createSubjectAccessAuthorityRepository,
+  createUserDocumentInvalidation,
+} from "@backend/documents/core/user/worker";
 import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/command";
 import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization";
-import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user";
+import {
+  createUserDocumentWriteResources,
+  USER_DOCUMENT_WORKER_MODULE_KEY,
+} from "@backend/documents/jobs/documents/user";
 import {
   createSubjectAccessRepair,
   createSubjectAccessTransitionRecovery,
@@ -13,6 +20,7 @@ import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
 } from "@backend/platform/db/subject-access-transition";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type { WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
 import { createWorkerModules } from "@backend/surfaces/worker/modules/definitions";
@@ -24,21 +32,38 @@ import {
 } from "@backend/surfaces/worker/modules/registry";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
+import type Redis from "ioredis";
+import type { Logger } from "pino";
 import postgres from "postgres";
-import { startDocumentRepairSchedule } from "./document-repair-schedule";
-import { startEmploymentLifecycle } from "./employment-lifecycle";
-import type { WorkerLogger } from "./runtime";
-import { createWorkerRuntime } from "./runtime";
+import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
+import { startEmploymentSchedule } from "./maintenance/employment-schedule";
 
-export interface CreateWorkerCompositionOptions {
+export type WorkerLogger = Pick<Logger, "debug" | "info" | "warn" | "error" | "child">;
+
+export interface WorkerRuntime {
+  env: WorkerEnv;
+  logger: WorkerLogger;
+  redis: Redis;
+  clock: {
+    now: () => number;
+    nowDate: () => Date;
+  };
+  config: {
+    redis: WorkerEnv["redis"];
+    userDocument: WorkerEnv["userDocument"];
+    organizationDocument: WorkerEnv["organizationDocument"];
+  };
+}
+
+interface CreateWorkerCompositionOptions {
   env: WorkerEnv;
   entryPath?: string;
   logger: WorkerLogger;
   database?: { db: Database; close: () => Promise<void> };
-  clock?: ReturnType<typeof createWorkerRuntime>["clock"];
+  clock?: WorkerRuntime["clock"];
 }
 
-function createWorkerSubjectAccessRepair(db: DbClient, runtime: ReturnType<typeof createWorkerRuntime>) {
+function createWorkerSubjectAccessRepair(db: DbClient, runtime: WorkerRuntime) {
   const {
     barrier: subjectAccessBarrier,
     bootstrap: subjectAccessBootstrap,
@@ -101,8 +126,16 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       cleanups.push(() => pg.end({ timeout: 5 }));
       db = drizzle({ client: pg, relations });
     }
-    const runtime = createWorkerRuntime({ env: options.env, logger: options.logger, clock: options.clock });
-    cleanups.push(() => runtime.redis.disconnect());
+    const { env, logger } = options;
+    const redis = createOwnedRedisClient(env.redis);
+    cleanups.push(() => redis.disconnect());
+    const runtime: WorkerRuntime = {
+      env,
+      logger,
+      redis,
+      clock: options.clock ?? { now: Date.now, nowDate: () => new Date() },
+      config: { redis: env.redis, userDocument: env.userDocument, organizationDocument: env.organizationDocument },
+    };
     const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);
     const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
     const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
@@ -164,8 +197,27 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       scheduleCleanups.push(() => schedule.close());
     }
     if (enabledModuleKeys.includes(userDocumentModule.key)) {
-      const employmentLifecycle = startEmploymentLifecycle(db, runtime);
-      scheduleCleanups.push(() => employmentLifecycle.close());
+      const producer = createUserDocumentWriteResources({ redis: runtime.config.redis, logger: runtime.logger });
+      const sweep = createEmploymentSweep({
+        db,
+        logger: runtime.logger,
+        clock: runtime.clock,
+        recordUserDocumentChanges: (tx, changes) =>
+          createUserDocumentInvalidation({
+            db: tx.db,
+            lifecycle: tx,
+            clock: runtime.clock,
+            jobProducer: producer.jobProducer,
+          }).recordChanges(changes),
+      });
+      const schedule = startEmploymentSchedule({ clock: runtime.clock, logger: runtime.logger, sweep: sweep.execute });
+      scheduleCleanups.push(async () => {
+        try {
+          await schedule.close();
+        } finally {
+          await producer.close();
+        }
+      });
     }
     if (options.database) cleanups.unshift(options.database.close);
 
@@ -207,5 +259,3 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
     throw error;
   }
 }
-
-export type WorkerComposition = Awaited<ReturnType<typeof createWorkerComposition>>;

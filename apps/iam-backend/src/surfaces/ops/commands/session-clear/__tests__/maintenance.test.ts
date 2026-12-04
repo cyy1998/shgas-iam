@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createSessionClearMaintenance } from "@backend/surfaces/ops/composition/session-clear-maintenance";
+import { createSessionClearMaintenance } from "@backend/identity/session-management/offline";
 import { parseSessionClearArgs } from "../arguments";
 
 test.each([

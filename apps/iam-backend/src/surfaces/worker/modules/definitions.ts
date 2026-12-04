@@ -8,7 +8,7 @@ import {
 } from "@backend/documents/jobs/documents/user";
 import type { SubjectAccessRepair } from "@backend/identity/subject-access/recovery";
 import type { Database } from "@backend/platform/db";
-import type { WorkerRuntime } from "@backend/surfaces/worker/composition/runtime";
+import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
 
 type WorkerModuleDependencies = {
   db: Database;

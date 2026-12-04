@@ -31,8 +31,9 @@ import type { OidcTokenResponse } from "@backend/protocols/oidc/wire";
 import {
   type CustomSsoCompositionOptions,
   createCustomSsoComposition,
-} from "@backend/surfaces/sso/composition/custom-sso";
-import { createOidcComposition, type OidcCompositionOptions } from "@backend/surfaces/sso/composition/oidc";
+  createOidcComposition,
+  type OidcCompositionOptions,
+} from "@backend/surfaces/sso/bootstrap";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,

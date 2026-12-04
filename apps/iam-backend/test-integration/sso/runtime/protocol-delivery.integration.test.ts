@@ -11,7 +11,7 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ba
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createSsoApiApp } from "@backend/surfaces/sso/app";
+import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";

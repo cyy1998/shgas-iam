@@ -4,7 +4,7 @@ import { parseDocumentRepairInvocation, parseWorkerEnv } from "@backend/surfaces
 async function main(entryPath: string) {
   const env = parseWorkerEnv();
   const { logger } = await import("@backend/surfaces/worker/lib/logger");
-  const { createWorkerComposition } = await import("@backend/surfaces/worker/composition");
+  const { createWorkerComposition } = await import("@backend/surfaces/worker/bootstrap");
   const composition = await createWorkerComposition({ env, logger, entryPath });
 
   process.once("SIGINT", () => void composition.shutdown("SIGINT"));
