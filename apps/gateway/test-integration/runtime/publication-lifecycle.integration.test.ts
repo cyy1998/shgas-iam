@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
+import { once } from "node:events";
+import { connect } from "node:net";
+import { ClientStatus } from "@iam/contracts";
+import { clients } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { bounded } from "../support/apisix.fixture";
 import { withGatewayLifecycleFixture } from "../support/gateway-lifecycle.fixture";
+import { verifySevenKinds } from "../support/seven-kinds.fixture";
 
 const getDatabase = useDrizzlePostgresTestHarness();
 
@@ -60,9 +66,18 @@ test("the service deadline blocks a disconnected publish even when its original 
   );
 }, 180_000);
 
-test("normal shutdown stops new apply and waits for the original real publication before releasing resources", async () => {
+test("the Gateway publishes seven resource kinds and drains an in-flight apply before shutdown", async () => {
   await withGatewayLifecycleFixture(getDatabase(), async ({ proxy, remote, database, startGateway, body }) => {
+    await database.db.insert(clients).values({
+      clientCode: "iam",
+      clientName: "IAM",
+      clientSecret: "lifecycle-client-key",
+      extAttributes: {},
+      status: ClientStatus.Enable,
+    });
     const gateway = await startGateway();
+    await verifySevenKinds(gateway, remote, proxy);
+    const journalStart = proxy.journal.length;
     const gate = proxy.interceptOnce({ method: "PUT", path: "/apisix/admin/upstreams/tender.api.test" });
     const publication = gateway.apply(body("drained"));
     await gate.entered;
@@ -84,7 +99,7 @@ test("normal shutdown stops new apply and waits for the original real publicatio
     expect(refusedConnection || (newApply?.status === 503 && newApply.body.code === "GATEWAY_STOPPING")).toBe(true);
     expect(gateway.child.exitCode).toBeNull();
     expect(gateway.child.signalCode).toBeNull();
-    expect(proxy.journal.filter((entry) => entry.method === "PUT")).toHaveLength(1);
+    expect(proxy.journal.slice(journalStart).filter((entry) => entry.method === "PUT")).toHaveLength(1);
     gate.release();
     const result = await publication;
     expect(result).toMatchObject({ status: 200, body: { data: { outcome: "applied", written: true } } });
@@ -105,6 +120,40 @@ test("normal shutdown stops new apply and waits for the original real publicatio
     expect(listening).toBe(false);
   });
 }, 180_000);
+
+test("shutdown exits 1 when an incomplete HTTP request exceeds the drain deadline", async () => {
+  await withGatewayLifecycleFixture(getDatabase(), async ({ proxy, startGateway }) => {
+    const gateway = await startGateway({
+      operationTimeoutMs: 100,
+      requestTimeoutMs: 100,
+      shutdownTimeoutMs: 150,
+    });
+    const socket = connect(gateway.port, "127.0.0.1");
+    try {
+      await once(socket, "connect", { signal: AbortSignal.timeout(2_000) });
+      await bounded(
+        new Promise<void>((resolve, reject) => {
+          socket.write(
+            'POST /apply HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\napikey: lifecycle-client-key\r\nContent-Length: 200\r\n\r\n{"scope":',
+            (error) => (error ? reject(error) : resolve()),
+          );
+        }),
+        "partial HTTP request",
+        2_000,
+      );
+      const health = await fetch(`${gateway.origin}/health`, { signal: AbortSignal.timeout(2_000) });
+      await health.arrayBuffer();
+      expect(health.status).toBe(200);
+      gateway.shutdown();
+      const exited = await gateway.waitForExit();
+      expect(exited).toEqual({ code: 1, signal: null });
+      await gateway.waitForEvent("gateway_shutdown_failed");
+      expect(proxy.journal).toEqual([]);
+    } finally {
+      socket.destroy();
+    }
+  });
+}, 10_000);
 
 test("an undeliverable unknown result remains blocked until manual repair and a fresh process", async () => {
   await withGatewayLifecycleFixture(
@@ -136,6 +185,11 @@ test("an undeliverable unknown result remains blocked until manual repair and a 
       const rejected = await gateway.apply(body("still-blocked"));
       expect(rejected.body.code).toBe("GATEWAY_BLOCKED");
       expect(proxy.journal.length).toBe(accessBeforeBlocked);
+      const preview = await gateway.diff(body("unknown"));
+      expect(preview).toMatchObject({ status: 200, body: { data: { outcome: "preview" } } });
+      const previewCalls = proxy.journal.slice(accessBeforeBlocked);
+      expect(previewCalls).not.toHaveLength(0);
+      expect(previewCalls.every(({ method }) => method === "GET")).toBe(true);
       const actual = await remote.read();
       expect(actual.upstreams).toHaveLength(1);
       expect(actual.upstreams[0]).toMatchObject({ id: "tender.api.test", desc: "unknown" });

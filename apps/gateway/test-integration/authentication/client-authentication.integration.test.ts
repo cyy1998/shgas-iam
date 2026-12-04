@@ -91,6 +91,17 @@ test("Gateway HTTP observes current PostgreSQL credentials, lifecycle and dataso
     expect(deleted.status).toBe(401);
     await database.sql.unsafe("ALTER TABLE client RENAME TO unavailable_client");
     try {
+      await database.sql`
+        CREATE VIEW client AS SELECT * FROM unavailable_client
+        WHERE current_setting('default_transaction_read_only') = 'on'
+          AND current_setting('transaction_read_only') = 'on'
+      `;
+      try {
+        const readOnly = await request("test:other", "same-secret");
+        expect(readOnly.status).toBe(200);
+      } finally {
+        await database.sql`DROP VIEW client`;
+      }
       const unavailable = await request("test:tender", "new-secret");
       expect(unavailable.status).toBe(503);
       const unavailableBody = await unavailable.json();

@@ -86,6 +86,32 @@ describe("worker HTTP app", () => {
     });
   });
 
+  test.each(["starting", "redis-down"])("returns 503 while %s", async (state) => {
+    const app = createWorkerHttpApp({
+      env: env(),
+      healthState: {
+        enabledModules: ["user-document"],
+        dashboardOnly: false,
+        modulesStarted: state !== "starting",
+      },
+      dashboardQueues: [],
+      redis: {
+        async ping() {
+          if (state === "redis-down") throw new Error("Redis unavailable");
+          return "PONG";
+        },
+      },
+    });
+
+    const response = await app.request("/healthz");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      modulesStarted: state !== "starting",
+      dependencies: { redis: state === "redis-down" ? "error" : "ok" },
+    });
+  });
+
   test("requires Basic Auth for dashboard routes", async () => {
     const app = createDashboardHttpApp();
 

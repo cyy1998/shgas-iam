@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { UserStatus } from "@iam/contracts";
+import { OrganizationLevel, OrganizationType, UserStatus } from "@iam/contracts";
 import { closeMaintenancePostgresInvocation, createMaintenancePostgresResources } from "@iam/db/maintenance";
-import { users } from "@iam/db/schema";
+import { organizationClosures, organizations, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createOrganizationDocumentInvalidation } from "@iam/documents/organization/producer";
 import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user";
 import { createUserDocumentInvalidation } from "@iam/documents/user/producer";
 import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
@@ -15,10 +16,18 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ia
 import { resetRedisTestDatabase, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
 import { createUnitOfWork } from "@iam/unit-of-work";
-import { startDocumentRepairSchedule } from "@worker/composition/document-repair-schedule";
 import type { DocumentRepairInvocation } from "@worker/env";
 import { createWorkerRedisTestHarness } from "../support/redis-test-harness";
 import { observeWorker, parseFixtureWorkerEnv, startWorker } from "../support/worker-composition.fixture";
+
+const organizationRetryMs = 175;
+const bothSchedules = {
+  IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
+  IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: "true",
+  IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: "10",
+  IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: String(organizationRetryMs),
+  IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: String(organizationRetryMs),
+};
 
 const logger = createLogger({
   sourceApp: LoggerSourceApp.Worker,
@@ -27,8 +36,9 @@ const logger = createLogger({
   logFormat: "json",
 });
 
-test("the production Worker repairs a lost Outbox wake, publishes Document and Facts, and restores Subject Access", async () => {
+test("User repair publishes and restores Subject Access while Organization repair times out and retries", async () => {
   await withFixture(async (fixture) => {
+    await fixture.seedOrganization();
     const barrier = createSubjectAccessBarrier({
       clock: { nowDate: () => new Date() },
       random: { uuid: randomUUID },
@@ -40,33 +50,51 @@ test("the production Worker repairs a lost Outbox wake, publishes Document and F
       redis: fixture.redis.observer,
       random: { uuid: randomUUID },
     });
-    const result = await observeWorker({
-      label: "scheduled User Document repair production entry",
-      start: () => fixture.startEntry(),
-
-      timeoutMs: 15_000,
-
-      probe: async () => {
-        const document = await fixture.published();
-        if (document?.document_name !== "Scheduled user" || document.post_publication_status !== "processed") return;
-        const [access] = await bootstrap.inspectMany([fixture.subject]);
-        return access?.status === "valid" &&
-          access.record.state === "enabled" &&
-          access.record.transitionId === transition.transitionId
-          ? document
-          : undefined;
-      },
-    });
+    const { release, lockOutcome } = await lockOrganizationOutbox(fixture);
+    let recoveredUserWhileOrganizationWasBlocked = false;
+    let document: Awaited<ReturnType<typeof fixture.published>>;
+    try {
+      document = await observeWorker({
+        label: "independent User and Organization repair schedules",
+        start: () => fixture.startEntry(bothSchedules),
+        timeoutMs: 5_000,
+        probe: async (output) => {
+          const user = await fixture.published();
+          if (user?.document_name !== "Scheduled user" || user.post_publication_status !== "processed") return;
+          const [access] = await bootstrap.inspectMany([fixture.subject]);
+          if (
+            access?.status !== "valid" ||
+            access.record.state !== "enabled" ||
+            access.record.transitionId !== transition.transitionId
+          )
+            return;
+          if (!recoveredUserWhileOrganizationWasBlocked) {
+            if (!output.includes('"event":"organization_document.repair.failed"')) return;
+            expect(await fixture.publishedOrganization()).toBeUndefined();
+            recoveredUserWhileOrganizationWasBlocked = true;
+            release();
+            const failure = await lockOutcome;
+            if (failure !== undefined) throw failure;
+          }
+          const organization = await fixture.publishedOrganization();
+          if (organization?.name === "Scheduled organization" && organization.status === "processed") return user;
+        },
+      });
+    } finally {
+      release();
+    }
     const storedFacts = await createSubjectFactsRedisCache(fixture.redis.observer).read(fixture.subject);
     const facts = storedFacts === null ? null : DocumentFactsCacheRecordSchema.parse(JSON.parse(storedFacts));
     const [access] = await bootstrap.inspectMany([fixture.subject]);
     const [outbox] = await fixture.pg.sql`SELECT status FROM user_document_outbox`;
-    expect(result.document_name).toBe("Scheduled user");
+    expect(document?.document_name).toBe("Scheduled user");
     expect(outbox?.status).toBe("processed");
+    const [organizationOutbox] = await fixture.pg.sql`SELECT status FROM organization_document_outbox`;
+    expect(organizationOutbox?.status).toBe("processed");
     expect(facts).toMatchObject({
       kind: "document",
       subjectIdentifier: fixture.subject,
-      sourceVersion: result.source_version,
+      sourceVersion: document?.source_version,
       facts: { profile: { name: "Scheduled user" } },
     });
     expect(access).toMatchObject({
@@ -80,52 +108,95 @@ test("the production Worker repairs a lost Outbox wake, publishes Document and F
   }, "disabled");
 }, 30_000);
 
-for (const selection of [
-  { name: "disabled", enabled: "false", modules: "user-document", dashboard: "false" },
-  { name: "organization-only", enabled: "true", modules: "organization-document", dashboard: "false" },
-  { name: "dashboard-only", enabled: "true", modules: "none", dashboard: "true" },
-]) {
-  test(`the production ${selection.name} Worker leaves User repair disabled`, async () => {
-    await withFixture(async (fixture) => {
-      let observingSince: number | undefined;
-      let scheduleOutput = "";
+test("a real repair cleanup failure stops only that schedule and leaves the other Document recovery running", async () => {
+  await withFixture(async (fixture) => {
+    await fixture.seedOrganization();
+    await runWithOwnedTestResources(async ({ registerCleanup }) => {
+      const role = `iam_cleanup_${randomUUID().replaceAll("-", "")}`;
+      const password = randomUUID();
+      const databaseUrl = new URL(fixture.pg.databaseUrl);
+      databaseUrl.username = role;
+      databaseUrl.password = password;
+      await fixture.pg.sql.unsafe(`CREATE ROLE "${role}" LOGIN PASSWORD '${password}'`);
+      let lock: Promise<unknown> | undefined;
+      let release = () => {};
+
+      registerCleanup(async () => {
+        await fixture.pg.sql.unsafe(`DROP ROLE "${role}"`);
+      });
+      registerCleanup(async () => {
+        await fixture.pg.sql.unsafe(`DROP OWNED BY "${role}"`);
+      });
+      registerCleanup(async () => {
+        await fixture.pg.sql`GRANT EXECUTE ON FUNCTION pg_catalog.pg_cancel_backend(integer) TO PUBLIC`;
+      });
+      registerCleanup(async () => {
+        release();
+        if (lock) {
+          const failure = await lock;
+          if (failure) throw failure;
+        }
+      });
+      await fixture.pg.sql.unsafe(`GRANT USAGE ON SCHEMA public TO "${role}"`);
+      await fixture.pg.sql.unsafe(`GRANT ALL ON ALL TABLES IN SCHEMA public TO "${role}"`);
+      await fixture.pg.sql.unsafe(`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "${role}"`);
+      // A real control-connection permission failure, isolated to this disposable database.
+      await fixture.pg.sql`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_cancel_backend(integer) FROM PUBLIC`;
+      const acquired = Promise.withResolvers<void>();
+      const releaseGate = Promise.withResolvers<void>();
+      release = () => releaseGate.resolve();
+      lock = fixture.pg.sql
+        .begin(async (tx) => {
+          await tx`LOCK TABLE organization_document_outbox IN ACCESS EXCLUSIVE MODE`;
+          acquired.resolve();
+          await releaseGate.promise;
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      await acquired.promise;
+      let cleanupObservedAt: number | undefined;
       const result = await observeWorker({
-        label: `${selection.name} Worker repair gate`,
+        label: "required cleanup failure stops one production schedule",
+        allowShutdownFailure: true,
         start() {
           return fixture.startEntry({
-            IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: selection.enabled,
-            IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "100",
-            IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "100",
-            IAM_WORKER_ENABLED_MODULES: selection.modules,
-            IAM_WORKER_BULL_BOARD_ENABLED: selection.dashboard,
+            IAM_WORKER_DATABASE_URL: databaseUrl.toString(),
+            ...bothSchedules,
           });
         },
 
-        timeoutMs: 10_000,
+        timeoutMs: 5_000,
 
         probe: async (output) => {
-          scheduleOutput = output;
-          observingSince ??= performance.now();
-          const [outbox] = await fixture.pg.sql`SELECT status FROM user_document_outbox`;
-          const published = await fixture.published();
-          if (outbox?.status !== "pending" || published !== undefined)
-            throw new Error("A disabled User repair scheduler processed durable work");
-          // More than three configured intervals after the real Worker has started.
-          return performance.now() - observingSince > 350 ? outbox : undefined;
+          if (!output.includes('"event":"organization_document.repair.cleanup-failed"')) return;
+          cleanupObservedAt ??= performance.now();
+          release();
+          const lockFailure = await lock;
+          if (lockFailure) throw lockFailure;
+          const [user] = await fixture.pg.sql`SELECT user_document.name,post_publication_status
+            FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
+          if (user?.name !== "Scheduled user" || user.post_publication_status !== "processed") return;
+          if (performance.now() - cleanupObservedAt < organizationRetryMs + 50) return;
+          const [outbox] = await fixture.pg.sql`SELECT status FROM organization_document_outbox`;
+          const organization = await fixture.publishedOrganization();
+          return { outbox: outbox?.status, organization, output };
         },
       });
-      expect(result.status).toBe("pending");
-      expect(scheduleOutput).not.toContain('"event":"user_document.repair.started"');
+      expect(result.outbox).toBe("pending");
+      expect(result.organization).toBeUndefined();
+      expect(result.output.match(/"event":"organization_document.repair.started"/gu)).toHaveLength(1);
+      expect(result.output).toContain('"exitCode":70');
+      const sessions = await fixture.pg.sql`SELECT pid FROM pg_stat_activity WHERE usename=${role}`;
+      expect([...sessions]).toEqual([]);
     });
-  }, 20_000);
-}
+  });
+}, 30000);
 
-test("stopping a blocked repair child is bounded and preserves the active consumer's shared resources", async () => {
+test("Worker shutdown reclaims its blocked repair owner and preserves a peer and active consumer", async () => {
   await withFixture(async (fixture) => {
-    const env = fixture.parsedEnv({
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "60000",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "60000",
-    });
+    const env = fixture.parsedEnv();
     const consumer = createUserDocumentWorkerModule({
       db: fixture.pg.db,
       redis: env.redis,
@@ -141,65 +212,6 @@ test("stopping a blocked repair child is bounded and preserves the active consum
     });
     fixture.stopExecutors.push(consumer.close);
     await consumer.startConsumers();
-    let schedule: ReturnType<typeof startDocumentRepairSchedule> | undefined;
-    fixture.stopExecutors.push(() => schedule?.close());
-    await fixture.pg.sql.begin(async (tx) => {
-      await tx`LOCK TABLE user_document_outbox IN ACCESS EXCLUSIVE MODE`;
-      const peer = createMaintenancePostgresResources({
-        databaseUrl: fixture.pg.databaseUrl,
-        deadlineMs: 60_000,
-        scope: "organization",
-      });
-      fixture.stopExecutors.push(() => peer.close("fixture-cleanup"));
-      const peerOutcome = (async () => await peer.db.execute("SELECT count(*) FROM user_document_outbox"))().then(
-        (result) => ({ result }),
-        (error: unknown) => ({ error }),
-      );
-      await waitUntil(async () => {
-        const rows = await fixture.pg.sql`SELECT pid FROM pg_stat_activity
-          WHERE application_name=${peer.applicationName} AND state='active' AND wait_event_type='Lock'`;
-        return rows.length === 1;
-      });
-      schedule = startDocumentRepairSchedule({ document: "user", env, enabledModuleKeys: ["user-document"], logger });
-      let commandOwner: string | undefined;
-      await waitUntil(async () => {
-        const [row] = await fixture.pg.sql<{ application_name: string }[]>`
-          SELECT application_name FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'iam-user-%'
-            AND wait_event_type='Lock' AND query LIKE '%user_document_outbox%'
-        `;
-        commandOwner = row?.application_name;
-        return commandOwner !== undefined;
-      });
-      const started = performance.now();
-      await schedule.close();
-      expect(performance.now() - started).toBeLessThan(6_000);
-      const owner = commandOwner;
-      if (owner === undefined) throw new Error("The active repair command did not expose its PostgreSQL owner");
-      // Both the lock and the independent same-role peer are still live here.
-      // SQL timeout is 60s, so it cannot stand in for the <6s shutdown budget.
-      const sessions = await fixture.pg.sql`SELECT pid,state,wait_event_type,query_start,application_name
-        FROM pg_stat_activity WHERE application_name=${owner} OR application_name=${`${owner}-cancel`}`;
-      const peers = await fixture.pg.sql`SELECT pid,state,wait_event_type FROM pg_stat_activity
-        WHERE application_name=${peer.applicationName}`;
-      expect([...peers]).toMatchObject([{ state: "active", wait_event_type: "Lock" }]);
-      expect([...sessions]).toEqual([]);
-      await peer.close("deadline");
-      const canceledPeer = await peerOutcome;
-      expect(canceledPeer).toHaveProperty("error");
-    });
-
-    const repaired = await consumer.maintenance.repairFailedOrStale({ staleBefore: new Date(), limit: 10 });
-    expect(repaired.failed).toBe(0);
-    await waitUntil(async () => (await fixture.published())?.post_publication_status === "processed");
-    const document = await fixture.published();
-    const ping = await fixture.redis.observer.ping();
-    expect(document?.document_name).toBe("Scheduled user");
-    expect(ping).toBe("PONG");
-  });
-}, 25_000);
-
-test("Worker shutdown waits for its blocked repair database owner and preserves a peer", async () => {
-  await withFixture(async (fixture) => {
     const peer = createMaintenancePostgresResources({
       databaseUrl: fixture.pg.databaseUrl,
       deadlineMs: 60_000,
@@ -248,6 +260,10 @@ test("Worker shutdown waits for its blocked repair database owner and preserves 
       const peerFailure = await peerOutcome;
       expect(peerFailure).toHaveProperty("cause");
     });
+    const repaired = await consumer.maintenance.repairFailedOrStale({ staleBefore: new Date(), limit: 10 });
+    expect(repaired.failed).toBe(0);
+    await waitUntil(async () => (await fixture.published())?.post_publication_status === "processed");
+    expect(await fixture.redis.observer.ping()).toBe("PONG");
   });
 }, 25000);
 
@@ -312,6 +328,33 @@ test("Worker shutdown reports a failure when it cannot cancel the repair databas
   });
 }, 25000);
 
+async function lockOrganizationOutbox(fixture: Awaited<ReturnType<typeof createFixture>>) {
+  const acquired = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const lockOutcome = fixture.pg.sql
+    .begin(async (tx) => {
+      await tx`LOCK TABLE organization_document_outbox IN ACCESS EXCLUSIVE MODE`;
+      acquired.resolve();
+      await released.promise;
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  fixture.stopExecutors.push(async () => {
+    released.resolve();
+    const failure = await lockOutcome;
+    if (failure !== undefined) throw failure;
+  });
+  await Promise.race([
+    acquired.promise,
+    lockOutcome.then((failure) => {
+      throw failure;
+    }),
+  ]);
+  return { release: () => released.resolve(), lockOutcome };
+}
+
 const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
 
 test.each(["deadline", "SIGTERM"] as const)(
@@ -342,7 +385,7 @@ test.each(["deadline", "SIGTERM"] as const)(
         document: "user",
         postgresInvocationId: randomUUID(),
         limit: 10,
-        deadlineMs: reason === "deadline" ? 300 : 30_000,
+        deadlineMs: reason === "deadline" ? 125 : 30_000,
         env: {
           nodeEnv: "test",
           databaseUrl: getPostgres().databaseUrl,
@@ -407,20 +450,27 @@ async function createFixture(
   stopExecutors.push(redis.close);
   const subject = randomUUID();
   const clock = { nowDate: () => new Date() };
+  const lostWake = {
+    async enqueueOutboxEntries() {
+      throw new Error("lost queue wake");
+    },
+  };
   const uow = createUnitOfWork({
     db: pg.db,
     logger,
     createTxPorts: (db, lifecycle) => ({
       db,
+      organization: createOrganizationDocumentInvalidation({
+        db,
+        lifecycle,
+        clock,
+        jobProducer: lostWake,
+      }),
       invalidation: createUserDocumentInvalidation({
         db,
         lifecycle,
         clock,
-        jobProducer: {
-          async enqueueOutboxEntries() {
-            throw new Error("lost queue wake");
-          },
-        },
+        jobProducer: lostWake,
       }),
     }),
   });
@@ -448,9 +498,9 @@ async function createFixture(
       IAM_WORKER_BULL_BOARD_AUTH_ENABLED: "false",
       IAM_WORKER_LOG_LEVEL: "info",
       IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "2000",
       IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: "10",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
+      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "1500",
       ...overrides,
     };
   }
@@ -459,6 +509,27 @@ async function createFixture(
     redis,
     subject,
     stopExecutors,
+    async seedOrganization() {
+      await uow.transaction(async (tx) => {
+        await tx.db.insert(organizations).values({
+          id: 1,
+          orgCode: "SCHEDULED",
+          orgName: "Scheduled organization",
+          parentId: -1,
+          path: "/1",
+          level: OrganizationLevel.One,
+          orgType: OrganizationType.Department,
+        });
+        await tx.db.insert(organizationClosures).values({ ancestorId: 1, descendantId: 1, depth: 0 });
+        await tx.organization.recordChanges([{ kind: "created", organizationId: 1 }]);
+      });
+    },
+    async publishedOrganization() {
+      const [row] = await pg.sql<{ name: string; status: string }[]>`
+        SELECT name, organization_document_rebuild_state.status
+        FROM organization_document JOIN organization_document_rebuild_state USING (organization_id) WHERE organization_id=1`;
+      return row;
+    },
     startEntry(overrides: NodeJS.ProcessEnv = {}) {
       return startWorker(environment(overrides));
     },

@@ -62,7 +62,8 @@ describe("apisix admin client", () => {
         )) as any,
     });
 
-    await expect(client.list(getDefinition("routes"))).resolves.toEqual([
+    const routes = await client.list(getDefinition("routes"));
+    expect(routes).toEqual([
       {
         id: "route-a",
         uri: "/a/*",

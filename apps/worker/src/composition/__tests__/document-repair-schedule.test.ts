@@ -50,22 +50,25 @@ test("enabling User Document repair does not enable Organization Document repair
   }
 });
 
-test("enabled Organization Document repair requires its own module", async () => {
-  const run = mock(async (): Promise<DocumentRepairRunResult> => ({ status: "completed" }));
-  const schedule = startDocumentRepairSchedule({
-    document: "organization",
-    env: environment(true),
-    enabledModuleKeys: ["user-document"],
-    logger: logger(),
-    run,
-  });
-  try {
-    await delay(intervalMs * 3);
-    expect(run).not.toHaveBeenCalled();
-  } finally {
-    await schedule.close();
-  }
-});
+test.each([["user-document"], []].map((enabledModuleKeys) => ({ enabledModuleKeys })))(
+  "enabled Organization Document repair requires its own module: %j",
+  async ({ enabledModuleKeys }) => {
+    const run = mock(async (): Promise<DocumentRepairRunResult> => ({ status: "completed" }));
+    const schedule = startDocumentRepairSchedule({
+      document: "organization",
+      env: environment(true),
+      enabledModuleKeys,
+      logger: logger(),
+      run,
+    });
+    try {
+      await delay(intervalMs * 3);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      await schedule.close();
+    }
+  },
+);
 
 test("starts enabled Organization Document repair immediately with its module", async () => {
   let calls = 0;

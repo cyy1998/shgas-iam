@@ -40,6 +40,7 @@ function finishWhenAborted(signal: AbortSignal) {
 test.each([
   { enabled: false, enabledModuleKeys: ["user-document"] },
   { enabled: true, enabledModuleKeys: ["organization-document"] },
+  { enabled: true, enabledModuleKeys: [] },
 ])("does not run repair when disabled or the User Document module is absent: %j", async (configuration) => {
   const run = mock(async (): Promise<UserDocumentRepairRunResult> => ({ status: "completed" }));
   const schedule = startUserDocumentRepairSchedule({

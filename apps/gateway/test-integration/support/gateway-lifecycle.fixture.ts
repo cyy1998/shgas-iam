@@ -38,7 +38,12 @@ type LifecycleContext = {
   proxy: Awaited<ReturnType<typeof createApisixFaultProxy>>;
   remote: ApisixAdminClient;
   database: DrizzlePostgresTestHarness;
-  startGateway(options?: { operationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<GatewayProcessFixture>;
+  startGateway(
+    options?: Pick<
+      Parameters<typeof createGatewayProcessFixture>[0],
+      "operationTimeoutMs" | "requestTimeoutMs" | "shutdownTimeoutMs"
+    >,
+  ): Promise<GatewayProcessFixture>;
   connectCaller(
     gateway: GatewayProcessFixture,
     input: GatewayApplyBody,

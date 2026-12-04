@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@iam/db/schema";
 import { readPublishedUserDocument } from "@iam/documents/testing";
 import { DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
@@ -7,11 +8,13 @@ import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/w
 import { SubjectAccessRecordSchema } from "@iam/subject-access";
 import { SUBJECT_ACCESS_REDIS_KEY_PREFIX } from "@iam/subject-access/redis";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import type Redis from "ioredis";
 import { initializeSourceFacts } from "../../src/commands/initialization/initialization-source";
 import { completePublishedInitializationAccess } from "../../src/composition/initialization-access";
 import { createOpsSubjectAccess } from "../../src/composition/subject-access";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
+import { runOpsCommand } from "../support/run-ops-command";
 import { fixtureInput } from "./fixtures";
 
 let pg: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
@@ -44,7 +47,7 @@ afterEach(async () => {
     if (redis && factsKey && barrierKey) await redis.writer.del(factsKey, barrierKey);
   } finally {
     try {
-      await redisHarness.close();
+      await redisHarness.reset(true);
     } finally {
       redis = undefined;
       factsKey = "";
@@ -189,8 +192,9 @@ test("完整 publication 后种缺失 Barrier，重复执行保留 PG/Facts/Barr
   });
 
   const [initialProfile] = await pg.sql`select to_jsonb(p) as row from user_document p where user_id=${source.userId}`;
-  const first = await completeAccess();
-  expect(first).toEqual({ seeded: 1, retainedExisting: 0 });
+  const first = await initializeCommand("access");
+  expect(first.output).toContain('"access":"verified"');
+  expect(first.output).toContain('"seeded":1');
   const initialBarrier = await redis!.observer.get(barrierKey);
   const { bootstrap } = createOpsSubjectAccess({ redis: redis!.writer, clock });
   const inspected = await bootstrap.inspectMany([source.subjectIdentifier]);
@@ -240,5 +244,38 @@ for (const state of ["disabled", "blocking", "invalid"] as const) {
           );
     await redis!.writer.set(barrierKey, serialized);
     await expectPending("initialization-access-not-verified", serialized);
+  });
+}
+
+test("initialize source CLI persists authority and registers both document rebuilds", async () => {
+  await pg.reset();
+  const result = await initializeCommand("source");
+  expect(result.output).toContain('"publication":"not-verified"');
+  const [counts] = await pg.sql`
+    SELECT (SELECT count(*)::int FROM role_assignment) AS assignments,
+           (SELECT count(*)::int FROM user_document_rebuild_state) AS user_rebuilds,
+           (SELECT count(*)::int FROM organization_document_outbox) AS organization_rebuilds
+  `;
+  expect(counts).toMatchObject({ assignments: 1, user_rebuilds: 1, organization_rebuilds: 1 });
+});
+
+function initializeCommand(operation: "source" | "access") {
+  const { input, secretEnvironment } = fixtureInput();
+  return withOwnedTemporaryDirectory({
+    prefix: "iam-initialize-",
+    async run(directory) {
+      const file = join(directory, "input.json");
+      await Bun.write(file, JSON.stringify(input));
+      return await runOpsCommand({
+        args: ["initialize", operation, "--input", file, "--deadline-ms", "3000"],
+        env: {
+          NODE_ENV: "test",
+          IAM_OPS_DATABASE_URL: pg.databaseUrl,
+          IAM_OPS_REDIS_URL: redisHarness.url,
+          IAM_OPS_LOG_FORMAT: "json",
+          ...secretEnvironment,
+        },
+      });
+    },
   });
 }
