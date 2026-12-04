@@ -656,9 +656,6 @@ importers:
       '@iam/contracts-core':
         specifier: workspace:*
         version: link:../../packages/contracts-core
-      '@iam/custom-sso':
-        specifier: workspace:*
-        version: link:../../packages/custom-sso
       '@iam/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -668,18 +665,12 @@ importers:
       '@iam/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
-      '@iam/oidc':
-        specifier: workspace:*
-        version: link:../../packages/oidc
       '@iam/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@iam/session-kernel':
         specifier: workspace:*
         version: link:../../packages/session-kernel
-      '@iam/subject-access':
-        specifier: workspace:*
-        version: link:../../packages/subject-access
       bcrypt-ts:
         specifier: ^9.0.3
         version: 9.0.3
@@ -699,6 +690,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@iam/subject-access':
+        specifier: workspace:*
+        version: link:../../packages/subject-access
       '@iam/test-support':
         specifier: workspace:*
         version: link:../../packages/test-support
@@ -1375,6 +1369,12 @@ importers:
       '@iam/documents':
         specifier: workspace:*
         version: link:../documents
+      '@iam/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@iam/subject-access':
+        specifier: workspace:*
+        version: link:../subject-access
       bullmq:
         specifier: ^6.7.7
         version: 6.7.7(ioredis@6.0.0(supports-color@10.2.2))

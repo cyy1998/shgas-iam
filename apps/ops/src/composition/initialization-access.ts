@@ -6,8 +6,8 @@ import {
   createCurrentUserDocumentRedisAccessReadiness,
 } from "@iam/documents/user/maintenance";
 import { createDocumentFactsCacheRecord, createSubjectFactsRedisInspector } from "@iam/documents/user/subject-facts";
+import { createDocumentSubjectAccess } from "@iam/jobs/documents/command";
 import type { OpsRuntime } from "./runtime";
-import { createOpsSubjectAccess } from "./subject-access";
 
 interface InitializationAccessDependencies {
   verifyPostgres(): Promise<{ status: "passed" | "failed" }>;
@@ -33,7 +33,7 @@ export async function completePublishedInitializationAccess(input: {
   signal?: AbortSignal;
 }) {
   const { db, runtime, source, config, signal } = input;
-  const { bootstrap } = createOpsSubjectAccess(runtime);
+  const { bootstrap } = createDocumentSubjectAccess(runtime);
   const readinessInput = { db, clock: runtime.clock, config: { buildBatchSize: config.buildBatchSize } };
   const postgres = createCurrentUserDocumentPostgresReadiness(readinessInput);
   const access = createCurrentUserDocumentRedisAccessReadiness({

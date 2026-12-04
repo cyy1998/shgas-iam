@@ -46,9 +46,7 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  const { createOrganizationDocumentCommandComposition } = await import(
-    "@ops/composition/organization-document-command"
-  );
+  const { createOrganizationDocumentCommandComposition } = await import("@iam/jobs/documents/command");
   const composition = createOrganizationDocumentCommandComposition({ env, logger, deadlineMs });
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,

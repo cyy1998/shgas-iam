@@ -7,7 +7,6 @@
     ".": "./src/index.ts",
     "./wechat-qr": "./src/wechat-qr.ts",
     "./wire": "./src/wire.ts",
-    "./maintenance": "./src/maintenance.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

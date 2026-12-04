@@ -6,7 +6,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./documents/user": "./src/documents/user/index.ts",
-    "./documents/organization": "./src/documents/organization/index.ts"
+    "./documents/user/write-resources": "./src/documents/user/write-resources.ts",
+    "./documents/organization": "./src/documents/organization/index.ts",
+    "./documents/organization/write-resources": "./src/documents/organization/write-resources.ts",
+    "./documents/command": "./src/documents/command/index.ts"
   },
   "scripts": {
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
@@ -20,6 +23,8 @@
   "dependencies": {
     "@iam/db": "workspace:*",
     "@iam/documents": "workspace:*",
+    "@iam/runtime": "workspace:*",
+    "@iam/subject-access": "workspace:*",
     "bullmq": "^6.7.7",
     "ioredis": "^6.0.0"
   },

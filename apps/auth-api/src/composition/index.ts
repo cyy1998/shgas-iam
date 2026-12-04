@@ -1,7 +1,7 @@
 import { type Env, parseAuthApiEnv } from "@auth-api/env";
 import { createAuditLogWriter } from "@iam/db/audit";
 import { relations } from "@iam/db/relations";
-import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
+import { createUserDocumentWriteResources } from "@iam/jobs/documents/user/write-resources";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type { Logger } from "pino";

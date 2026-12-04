@@ -3,6 +3,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
+import { analyzeEntrypointReachability } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
@@ -199,6 +200,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     }
   }
 
+  violations.push(...analyzeEntrypointReachability(repoRoot, graph));
   return violations.sort(compareViolations);
 }
 

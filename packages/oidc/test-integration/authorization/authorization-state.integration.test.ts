@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
+import { createMaintenanceInventory, createMaintenanceRemoval } from "@iam/session-kernel/maintenance";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
@@ -60,7 +60,7 @@ test("OIDC maintenance clears every Client and unknown key family while preservi
     await f.state.removeContinuationTtl(continuation.handle);
     await f.authorize("other");
     await f.state.addUnknown();
-    const maintenance = createOidcMaintenance(f.state.redis, f.state.namespace);
+    const maintenance = createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`);
     let cursor = "0";
     let matched = 0;
     do {
@@ -80,7 +80,10 @@ test("OIDC maintenance clears every Client and unknown key family while preservi
     expect(after).toHaveLength(0);
     const connection = f.trackConnection(new Redis(f.url, { maxRetriesPerRequest: 0, retryStrategy: () => null }));
     await connection.ping();
-    const verifier = createOidcInventory({ scan: (...args) => connection.scan(...args) }, f.state.namespace);
+    const verifier = createMaintenanceInventory(
+      { scan: (...args) => connection.scan(...args) },
+      `${f.state.namespace}:oidc:`,
+    );
     let matching = 0;
     do {
       const page = await verifier.inventory({ cursor });
@@ -102,20 +105,20 @@ test("OIDC maintenance reports failed writes and permits an explicit retry", asy
     const authorization = await f.authorize("target");
     if (authorization.kind !== "response" || !("code" in authorization.response.parameters))
       throw new Error("Code required");
-    const maintenance = createOidcMaintenance(
+    const maintenance = createMaintenanceRemoval(
       {
         scan: (...args) => f.state.redis.scan(...args),
         unlink: async () => {
           throw new Error("Injected write unavailable");
         },
       },
-      f.state.namespace,
+      `${f.state.namespace}:oidc:`,
     );
     const failed = await maintenance.apply();
     expect(failed).toMatchObject({ removed: 0, unknown: 1 });
     const surviving = await f.state.readCode("target", authorization.response.parameters.code);
     expect(surviving).not.toBeNull();
-    const retry = await createOidcMaintenance(f.state.redis, f.state.namespace).apply();
+    const retry = await createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`).apply();
     expect(retry).toMatchObject({ removed: 1, unknown: 0 });
   });
 });
@@ -128,7 +131,7 @@ test("OIDC maintenance clears corrupt Code payloads", async () => {
     if (authorization.kind !== "response" || !("code" in authorization.response.parameters))
       throw new Error("Code required");
     await f.state.corruptCode("target", authorization.response.parameters.code);
-    const corrupt = await createOidcMaintenance(f.state.redis, f.state.namespace).apply();
+    const corrupt = await createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`).apply();
     expect(corrupt).toMatchObject({ matching: 1, removed: 1, unknown: 0 });
     const after = await f.state.snapshot();
     expect(after).toHaveLength(0);

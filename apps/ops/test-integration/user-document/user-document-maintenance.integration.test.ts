@@ -14,6 +14,7 @@ import {
   DocumentFactsCacheRecordSchema,
 } from "@iam/documents/user";
 import { createCurrentUserDocumentReadiness, createSubjectAccessAuthorityRepository } from "@iam/documents/user/worker";
+import { createUserDocumentCommandComposition } from "@iam/jobs/documents/command";
 import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
@@ -29,7 +30,6 @@ import {
   userDocumentGateExitCode,
 } from "@ops/commands/user-document/user-document-readiness";
 import { parseUserDocumentRepairArgs } from "@ops/commands/user-document/user-document-repair";
-import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
 import { createUserDocumentReadinessCommandComposition } from "@ops/composition/user-document-readiness-command";
 import { parseUserDocumentCommandEnv } from "@ops/env";
 import Redis from "ioredis";
@@ -468,7 +468,13 @@ async function createMaintenanceFixture() {
             await composition?.shutdown(reason);
           },
           async run(signal) {
-            composition = createUserDocumentCommandComposition({ env, logger: commandLogger, deadlineMs, signal });
+            composition = createUserDocumentCommandComposition({
+              env,
+              logger: commandLogger,
+              deadlineMs,
+              signal,
+              limit: env.userDocument.backfillBatchSize,
+            });
             const { shutdown } = composition;
             stopExecutors.push(() => shutdown("test-cleanup"));
             if (operation === "backfill") {

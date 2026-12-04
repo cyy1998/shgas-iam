@@ -4,7 +4,6 @@ import { codeDigest, createOidcState, digest, parseOidcCode, statePrefix } from 
 import type { OidcTokenRecord } from "./token-state";
 import { createOidcTokenState } from "./token-state";
 
-export { createOidcMaintenanceTestFixture } from "./offline/testing";
 export { signingKeys } from "./testing/signing";
 
 /** Owner-only state observation and faults. Tests do not reimplement persistence or a Redis server. */

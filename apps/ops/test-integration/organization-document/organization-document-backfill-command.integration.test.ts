@@ -3,7 +3,7 @@ import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
-} from "@iam/documents/organization/query";
+} from "@iam/documents/organization";
 import { DEFAULT_QUEUE_PREFIX } from "@iam/jobs";
 import { createOrganizationDocumentWorkerModule } from "@iam/jobs/documents/organization";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";

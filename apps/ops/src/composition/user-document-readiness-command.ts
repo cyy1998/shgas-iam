@@ -3,10 +3,10 @@ import {
   createCurrentUserDocumentPostgresReadiness,
   createCurrentUserDocumentRedisAccessReadiness,
 } from "@iam/documents/user/maintenance";
+import { createDocumentSubjectAccess } from "@iam/jobs/documents/command";
 import { closeMaintenanceResources, createOfflineMaintenanceRedis } from "@iam/runtime/maintenance";
 import type { RedisConfig } from "@iam/runtime/redis/config";
 import type { OpsLogger } from "./runtime";
-import { createOpsSubjectAccess } from "./subject-access";
 
 export function createUserDocumentReadinessCommandComposition(options: {
   databaseUrl: string;
@@ -24,7 +24,7 @@ export function createUserDocumentReadinessCommandComposition(options: {
     ? createCurrentUserDocumentRedisAccessReadiness({
         ...verifierInput,
         subjectFactsRedis: redis.redis,
-        subjectAccessBootstrap: createOpsSubjectAccess({ redis: redis.redis, clock }).bootstrap,
+        subjectAccessBootstrap: createDocumentSubjectAccess({ redis: redis.redis, clock }).bootstrap,
       })
     : createCurrentUserDocumentPostgresReadiness(verifierInput);
   let closing: Promise<void> | undefined;

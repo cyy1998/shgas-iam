@@ -31,14 +31,11 @@
   "dependencies": {
     "@iam/client-snapshot": "workspace:*",
     "@iam/contracts-core": "workspace:*",
-    "@iam/custom-sso": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/documents": "workspace:*",
     "@iam/jobs": "workspace:*",
-    "@iam/oidc": "workspace:*",
     "@iam/runtime": "workspace:*",
     "@iam/session-kernel": "workspace:*",
-    "@iam/subject-access": "workspace:*",
     "bcrypt-ts": "^9.0.3",
     "drizzle-orm": "1.0.0-rc.2",
     "ioredis": "^6.0.0",
@@ -47,6 +44,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@iam/subject-access": "workspace:*",
     "@iam/test-support": "workspace:*",
     "@iam/unit-of-work": "workspace:*",
     "@types/bun": "latest",

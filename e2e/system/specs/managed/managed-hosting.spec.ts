@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
-  ORGANIZATION_REBUILD_JOB_NAME,
-  OrganizationRebuildJobPayloadSchema,
-} from "@iam/documents/organization/producer";
-import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
   OrganizationDirectoryNotFoundError,
-} from "@iam/documents/organization/query";
+} from "@iam/documents/organization";
+import {
+  ORGANIZATION_REBUILD_JOB_NAME,
+  OrganizationRebuildJobPayloadSchema,
+} from "@iam/documents/organization/producer";
 import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
 import {
   RebuildUserDocumentsBatchJobPayloadSchema,

@@ -67,7 +67,7 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  const { createUserDocumentCommandComposition } = await import("@ops/composition/user-document-command");
+  const { createUserDocumentCommandComposition } = await import("@iam/jobs/documents/command");
   let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,
@@ -80,7 +80,10 @@ async function main(args: string[], context: CommandContext) {
         env,
         logger,
         deadlineMs: options.deadlineMs,
-        subjectAccessOnly: options.subjectAccessOnly,
+        subjectAccessOnly: options.subjectAccessOnly
+          ? { shutdownMessage: "Ops Subject Access repair shutting down" }
+          : undefined,
+        limit: env.userDocument.backfillBatchSize,
         signal,
       });
       await composition.connect();

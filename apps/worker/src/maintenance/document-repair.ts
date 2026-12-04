@@ -1,7 +1,9 @@
+import {
+  createOrganizationDocumentCommandComposition,
+  createUserDocumentCommandComposition,
+} from "@iam/jobs/documents/command";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { MaintenanceCommandCleanupError, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
-import { createOrganizationDocumentCommandComposition } from "@worker/composition/organization-document-command";
-import { createUserDocumentCommandComposition } from "@worker/composition/user-document-command";
 import type { DocumentRepairInvocation } from "@worker/env";
 import { DOCUMENT_REPAIR_CLEANUP_FAILURE_EXIT_CODE } from "@worker/maintenance/document-repair-protocol";
 

@@ -4,7 +4,7 @@ import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
-} from "@iam/documents/organization/query";
+} from "@iam/documents/organization";
 import {
   createOrganizationDocumentVerifier,
   ORGANIZATION_DOCUMENT_QUEUE_NAME,

@@ -5,13 +5,12 @@ import { createConnection, createServer } from "node:net";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSnapshotMaintenanceTestFixture } from "@iam/client-snapshot/testing";
 import { ClientStatus } from "@iam/contracts-core";
-import { createCustomSsoMaintenanceTestFixture } from "@iam/custom-sso/testing";
-import { createOidcMaintenanceTestFixture } from "@iam/oidc/testing";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { createSessionMaintenanceTestFixture } from "@iam/session-kernel/testing";
 import {
   createExclusiveRedisTestHarness,
   seedRedisTestSentinels,
+  seedVersionedRedisKeys,
   waitForCondition,
 } from "@iam/test-support/external-test-resources";
 import { parseSessionClearArgs } from "@ops/commands/session-clear/arguments";
@@ -138,19 +137,22 @@ function target(ns: string) {
     ...stopped,
   ];
 }
-function fixtures(ns: string) {
-  return {
-    kernel: createSessionMaintenanceTestFixture(writer, ns),
-    custom: createCustomSsoMaintenanceTestFixture(writer, ns),
-    oidc: createOidcMaintenanceTestFixture(writer, ns),
-  };
+function kernelFixture(ns: string) {
+  return createSessionMaintenanceTestFixture(writer, ns);
 }
+
 async function seedUnified(ns: string) {
-  const owners = fixtures(ns);
   return [
-    ...(await owners.kernel.seedUnified()),
-    ...(await owners.custom.seedUnified()),
-    ...(await owners.oidc.seedUnified()),
+    ...(await kernelFixture(ns).seedUnified()),
+    ...(await seedRedisTestSentinels(writer, [
+      `${ns}:custom-sso:v1:token:`,
+      `${ns}:custom-sso:v1:code:`,
+      `${ns}:custom-sso:v1:continuation:`,
+      `${ns}:oidc:v1:token:`,
+      `${ns}:oidc:v1:code:`,
+      `${ns}:oidc:v1:continuation:`,
+      `${ns}:oidc:v1:logout:`,
+    ])),
   ];
 }
 
@@ -181,7 +183,7 @@ for (const variant of ["leading-and-trailing-whitespace", "only-whitespace", "re
       await writer.call("ACL", "DELUSER", username);
     });
     const targetKeys = await seedUnified(ns);
-    const peerKeys = await fixtures(`peer:${ns}`).kernel.seedUnified();
+    const peerKeys = await kernelFixture(`peer:${ns}`).seedUnified();
     const before = await observation([...targetKeys, ...peerKeys]);
     const url = overrideOpsRedisTestUrl({ username, password });
     const reports = await withMaintenanceRedis(url, (redis) => maintainSessions("inventory", target(ns), redis));
@@ -200,7 +202,7 @@ test("session clear counts and removes all owned records while preserving other 
   const ns = `session-clear:${randomUUID()}`;
   const keys = await seedUnified(ns);
   const retained = [
-    ...(await fixtures(`other:${ns}`).kernel.seedUnified()),
+    ...(await kernelFixture(`other:${ns}`).seedUnified()),
     ...(await seedRedisTestSentinels(writer, [
       `${ns}:subject-access:`,
       `${ns}:client-runtime-snapshot:v1:foreign:`,
@@ -232,15 +234,13 @@ test("session clear counts and removes all owned records while preserving other 
 
 test("session clear ignores payload versions, malformed records, unknown key families and Redis value types", async () => {
   const ns = `session-clear:${randomUUID()}`;
-  const owners = fixtures(ns);
   const keys = [
     ...(await seedUnified(ns)),
-    ...(await owners.kernel.seedCorruptUnified()),
-    await owners.custom.seedCorruptUnified(),
-    await owners.oidc.seedMalformedToken(),
-    ...(await owners.kernel.seedVersionedKeys()),
-    ...(await owners.custom.seedVersionedKeys()),
-    ...(await owners.oidc.seedVersionedKeys()),
+    ...(await kernelFixture(ns).seedCorruptUnified()),
+    ...(await seedRedisTestSentinels(writer, [`${ns}:custom-sso:v1:code:`, `${ns}:oidc:v1:token:`])),
+    ...(await kernelFixture(ns).seedVersionedKeys()),
+    ...(await seedVersionedRedisKeys(writer, `${ns}:custom-sso`)),
+    ...(await seedVersionedRedisKeys(writer, `${ns}:oidc`)),
   ];
   const before = await observation(keys);
   const inventory = await maintainSessions("inventory", target(ns));
@@ -256,16 +256,13 @@ test("session clear ignores payload versions, malformed records, unknown key fam
 
 test("single owner clears every Client and preserves other owners and exact namespace bytes", async () => {
   const ns = `session-clear:${randomUUID()}:`;
-  const owners = fixtures(ns);
   const own = [
-    ...(await owners.custom.seedUnified("alpha")),
-    ...(await owners.custom.seedUnified("beta")),
-    ...(await owners.custom.seedVersionedKeys()),
+    ...(await seedRedisTestSentinels(writer, [`${ns}:custom-sso:v1:code:alpha:`, `${ns}:custom-sso:v1:code:beta:`])),
+    ...(await seedVersionedRedisKeys(writer, `${ns}:custom-sso`)),
   ];
   const retained = [
-    ...(await owners.kernel.seedUnified()),
-    ...(await owners.oidc.seedUnified()),
-    ...(await fixtures(ns.slice(0, -1)).custom.seedUnified()),
+    ...(await kernelFixture(ns).seedUnified()),
+    ...(await seedRedisTestSentinels(writer, [`${ns}:oidc:v1:token:`, `${ns.slice(0, -1)}:custom-sso:v1:token:`])),
   ];
   const before = await observation(retained);
   const scope = ["--layout", "unified", "--owner", "custom-sso", "--custom-namespace", ns, ...stopped];
@@ -279,9 +276,11 @@ test("single owner clears every Client and preserves other owners and exact name
 
 test("session clear paginates whole keys and removes large indexes without inspecting members", async () => {
   const ns = `session-clear:${randomUUID()}`;
-  const owners = fixtures(ns);
-  const index = await owners.kernel.seedLargeUnifiedIndex(1001);
-  const keys = await Promise.all(Array.from({ length: 250 }, () => owners.custom.seedUnknownUnifiedFamily()));
+  const index = await kernelFixture(ns).seedLargeUnifiedIndex(1001);
+  const keys = await seedRedisTestSentinels(
+    writer,
+    Array.from({ length: 250 }, () => `${ns}:custom-sso:v1:unknown:`),
+  );
   const before = await index.count();
   expect(before).toBe(1001);
   const inventory = await maintainSessions("inventory", target(ns));
@@ -315,7 +314,8 @@ test("inventory and verify need only SCAN; clear needs only SCAN and UNLINK", as
   });
   const reader = await restrictedRedis(user);
   await verifySessions(target(ns), 0, reader);
-  const dirty = await fixtures(ns).oidc.seedMalformedToken();
+  const dirty = `${ns}:oidc:v1:token:${randomUUID()}`;
+  await writer.set(dirty, "sensitive-fixture");
   const inventory = await maintainSessions("inventory", target(ns), reader);
   expect(inventory.reduce((total, report) => total + report.matching, 0)).toBe(1);
   await verifySessions(target(ns), 1, reader);
@@ -404,7 +404,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
   await snapshots.client.acquire(other);
   await snapshots.credential.acquire(other);
   const otherBefore = await observation(otherKeys);
-  const sessions = await fixtures(`iam193:${randomUUID()}`).kernel.seedUnified();
+  const sessions = await kernelFixture(`iam193:${randomUUID()}`).seedUnified();
   const sessionBefore = await observation(sessions);
   enabled = false;
   const repaired = await snapshotCommand(["repair", "--client-code", clientCode]);
@@ -424,7 +424,7 @@ test("Snapshot repair shares control across ordinary and sensitive readers witho
 }, 30_000);
 
 test("Snapshot full repair clears invalid payloads without changing sessions", async () => {
-  const sessions = await fixtures(`session-clear:${randomUUID()}`).kernel.seedUnified();
+  const sessions = await kernelFixture(`session-clear:${randomUUID()}`).seedUnified();
   const sessionBefore = await observation(sessions);
   const badCache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
     `session-clear-${randomUUID()}`,

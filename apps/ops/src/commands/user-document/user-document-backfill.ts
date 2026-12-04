@@ -47,7 +47,7 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  const { createUserDocumentCommandComposition } = await import("@ops/composition/user-document-command");
+  const { createUserDocumentCommandComposition } = await import("@iam/jobs/documents/command");
   let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
   await runMaintenanceCommandWithLifecycle({
     signals: context,
@@ -56,7 +56,13 @@ async function main(args: string[], context: CommandContext) {
       await composition?.shutdown(reason);
     },
     async run(signal) {
-      composition = createUserDocumentCommandComposition({ env, logger, deadlineMs, signal });
+      composition = createUserDocumentCommandComposition({
+        env,
+        logger,
+        deadlineMs,
+        signal,
+        limit: env.userDocument.backfillBatchSize,
+      });
       const maintenance = composition.maintenance;
       if (!maintenance) throw new Error("User Document maintenance is required");
       return await runUserDocumentBackfillCommand({ maintenance, logger, config: { batchSize } }, signal);

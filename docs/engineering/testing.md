@@ -61,6 +61,8 @@ expect(failure).toBeInstanceOf(ExpectedError);
 
 静态规则由 [`scripts/architecture-guard.ts`](../../scripts/architecture-guard.ts) 实施，运行 `pnpm check:architecture`。永久规则须对应文档约束，且现有类型或行为检查无法更直接覆盖。用临时允许与违规 fixture 调用 `analyzeRepositoryArchitecture(repoRoot)`，验证后清理临时目录。
 
+入口可达性守卫用 Bun 分别打包 Auth、SSO、Integration、Admin、Worker、Ops 与 Gateway 的生产入口，检查构建输入以及保留在元数据和 JavaScript 中的外部导入。角色的隔离规则集中声明在 [`scripts/entrypoint-audit.ts`](../../scripts/entrypoint-audit.ts)。用 `bun scripts/entrypoint-audit.ts --build-dir <dir>` 可保留各角色的 bundle、元数据和 SHA-256 清单。
+
 - Bun 异步断言规则覆盖所有非前端 workspace 的 `src/**/__tests__/**/*.ts`、`test-integration/**/*.ts` 及全部 `e2e/system/src/**/*.ts`。使用 Vitest 的 Admin 和 SSO 不受此规则约束。
 - `e2e/system/src/__tests__/` 仅允许 `managed-iam-input.test.ts` 和 `e2e-stubs-server.test.ts`。运行时接线由 Full-system E2E 验证。
 - Admin 测试使用真实 Ant Design 组件，禁止 `vi.mock("antd")`。

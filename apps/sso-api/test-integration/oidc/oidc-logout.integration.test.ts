@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { createOidcSigningKeys } from "@iam/oidc";
-import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";
+import { createMaintenanceInventory, createMaintenanceRemoval } from "@iam/session-kernel/maintenance";
 import { oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
@@ -318,7 +318,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     await f.oidcState.removeLogoutTtl(f.cookies.get("oidc_logout_request")!);
     await f.oidcState.seedLegacyTokenIndex(f.tokens.access_token);
     await f.oidcState.addUnknown();
-    const maintenance = createOidcMaintenance(f.oidcState.redis, f.oidcState.namespace);
+    const maintenance = createMaintenanceRemoval(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
     const rootBefore = await rootStatus(f);
     const before = await maintenance.inventory();
     expect(before).toMatchObject({ matching: 4, unknown: 0 });
@@ -326,7 +326,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect(applied).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
     const independent = await createOidcRedisTestScope(redisHarness().url, redisHarness().registerStopExecutor);
     try {
-      const after = await createOidcInventory(independent.redis, f.oidcState.namespace).inventory();
+      const after = await createMaintenanceInventory(independent.redis, `${f.oidcState.namespace}:oidc:`).inventory();
       expect(after).toMatchObject({ matching: 0, unknown: 0 });
     } finally {
       await independent.close();

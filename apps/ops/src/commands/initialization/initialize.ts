@@ -1,5 +1,9 @@
 import { parseArgs } from "node:util";
 import { createMaintenancePostgresResources } from "@iam/db/maintenance";
+import {
+  createOrganizationDocumentCommandComposition,
+  createUserDocumentCommandComposition,
+} from "@iam/jobs/documents/command";
 import { LoggerSourceApp } from "@iam/runtime/logger";
 import {
   closeMaintenanceResources,
@@ -8,8 +12,6 @@ import {
 } from "@iam/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@ops/command-context";
 import { completePublishedInitializationAccess } from "@ops/composition/initialization-access";
-import { createOrganizationDocumentBackfillCommandComposition } from "@ops/composition/organization-document-command";
-import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
 import {
   parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
@@ -51,9 +53,15 @@ async function main(args: string[], context: CommandContext) {
       if (operation === "source") {
         const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
         const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
-        const user = createUserDocumentCommandComposition({ env: userEnv, logger, deadlineMs, signal });
+        const user = createUserDocumentCommandComposition({
+          env: userEnv,
+          logger,
+          deadlineMs,
+          signal,
+          limit: userEnv.userDocument.backfillBatchSize,
+        });
         shutdowns.push(user.shutdown);
-        const organization = createOrganizationDocumentBackfillCommandComposition({
+        const organization = createOrganizationDocumentCommandComposition({
           env: organizationEnv,
           logger,
           deadlineMs,

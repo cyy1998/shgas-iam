@@ -3,7 +3,6 @@ import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
 } from "@iam/db/subject-access-transition";
-import { createSubjectFactsRedisPublisher } from "@iam/documents/user";
 import {
   createCurrentUserDocumentProjectionBundle,
   createSubjectAccessAuthorityRepository,
@@ -12,43 +11,51 @@ import {
   repairUserDocument,
   type UserDocumentRepairOptions,
 } from "@iam/documents/user/maintenance";
-import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
+import { createSubjectFactsRedisPublisher } from "@iam/documents/user/subject-facts";
+import type { createLogger } from "@iam/runtime/logger";
 import { closeMaintenanceResources, createOfflineMaintenanceRedis } from "@iam/runtime/maintenance";
+import type { RedisConfig } from "@iam/runtime/redis/config";
 import { createSubjectAccessRepair, createSubjectAccessTransitionRecovery } from "@iam/subject-access/recovery";
-import type { UserDocumentCommandEnv } from "@ops/env";
-import type { OpsLogger } from "./runtime";
-import { createOpsSubjectAccess } from "./subject-access";
+import { createUserDocumentWriteResources } from "../user/write-resources";
+import { createDocumentSubjectAccess } from "./subject-access";
 
-/** This command owns only its PG connection, Redis and optional producer queue; it starts no consumer. */
 export function createUserDocumentCommandComposition(options: {
-  env: UserDocumentCommandEnv;
-  logger: OpsLogger;
+  env: {
+    databaseUrl: string;
+    redis: RedisConfig;
+    userDocument: { rebuildBatchSize: number; repairStaleSeconds: number };
+  };
+  logger: Pick<ReturnType<typeof createLogger>, "info" | "warn" | "error">;
   deadlineMs: number;
   signal: AbortSignal;
-  subjectAccessOnly?: boolean;
+  limit: number;
+  postgresInvocationId?: string;
+  subjectAccessOnly?: { shutdownMessage: string };
 }) {
   const postgres = createMaintenancePostgresResources({
     databaseUrl: options.env.databaseUrl,
     deadlineMs: options.deadlineMs,
     scope: "user",
+    invocationId: options.postgresInvocationId,
   });
   const redis = createOfflineMaintenanceRedis(options.env.redis, options.signal);
   const clock = { nowDate: () => new Date(), now: Date.now };
-  const subjectAccess = createOpsSubjectAccess({ redis: redis.redis, clock });
+  const { store, barrier } = createDocumentSubjectAccess({ redis: redis.redis, clock });
+  const subjectFactsPublisher = createSubjectFactsRedisPublisher(redis.redis);
   const repair = createSubjectAccessRepair({
     authority: createSubjectAccessAuthorityRepository({
       db: postgres.db,
-      subjectFactsPublisher: createSubjectFactsRedisPublisher(redis.redis),
+      subjectFactsPublisher,
     }),
-    backlog: subjectAccess.store,
-    barrier: subjectAccess.barrier,
+    backlog: store,
+    barrier,
     logger: options.logger,
   });
   const transitionRecovery = createSubjectAccessTransitionRecovery({
     authority: createSubjectAccessTransitionRecoveryAuthority({
       transaction: async (callback) => await postgres.db.transaction(async (tx) => await callback(tx)),
     }),
-    backlog: subjectAccess.store,
+    backlog: store,
     logger: options.logger,
   });
   const writes = options.subjectAccessOnly
@@ -63,7 +70,7 @@ export function createUserDocumentCommandComposition(options: {
         db: postgres.db,
         projection: createCurrentUserDocumentProjectionBundle(),
         jobProducer: writes.jobProducer,
-        subjectFactsPublisher: createSubjectFactsRedisPublisher(redis.redis),
+        subjectFactsPublisher,
         subjectAccessRepair: repair,
         clock,
         logger: options.logger,
@@ -71,13 +78,13 @@ export function createUserDocumentCommandComposition(options: {
       })
     : undefined;
   const repairDependencies = {
-    subjectAccessRepairBacklog: subjectAccess.store,
+    subjectAccessRepairBacklog: store,
     subjectAccessRepair: repair,
     subjectAccessTransitionRecovery: transitionRecovery,
     subjectAccessTransitionReaper: createSubjectAccessTransitionRepository(postgres.db),
     logger: options.logger,
     config: {
-      limit: options.env.userDocument.backfillBatchSize,
+      limit: options.limit,
       repairStaleSeconds: options.env.userDocument.repairStaleSeconds,
       transitionStaleSeconds: options.env.userDocument.repairStaleSeconds,
     },
@@ -96,14 +103,14 @@ export function createUserDocumentCommandComposition(options: {
     connect: redis.connect,
     subjectAccess: {
       repair,
-      repairBacklog: subjectAccess.store,
+      repairBacklog: store,
       transitionRecovery,
       transitionReaper: repairDependencies.subjectAccessTransitionReaper,
     },
     shutdown(reason: string) {
       options.logger.info(
         { reason, applicationName: postgres.applicationName },
-        options.subjectAccessOnly ? "Ops Subject Access repair shutting down" : "User Document command shutting down",
+        options.subjectAccessOnly?.shutdownMessage ?? "User Document command shutting down",
       );
       closing ??= closeMaintenanceResources([
         Promise.resolve().then(() => redis.close()),

@@ -13,7 +13,6 @@
     "./user/maintenance": "./src/user/maintenance/index.ts",
     "./organization": "./src/organization/index.ts",
     "./organization/producer": "./src/organization/producer/index.ts",
-    "./organization/query": "./src/organization/query/index.ts",
     "./organization/worker": "./src/organization/worker/index.ts",
     "./organization/maintenance": "./src/organization/maintenance.ts",
     "./testing": "./src/testing.ts"

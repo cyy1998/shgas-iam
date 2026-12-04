@@ -48,10 +48,8 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  const { createOrganizationDocumentBackfillCommandComposition } = await import(
-    "@ops/composition/organization-document-command"
-  );
-  const composition = createOrganizationDocumentBackfillCommandComposition({ env, logger, deadlineMs });
+  const { createOrganizationDocumentCommandComposition } = await import("@iam/jobs/documents/command");
+  const composition = createOrganizationDocumentCommandComposition({ env, logger, deadlineMs });
   await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs,

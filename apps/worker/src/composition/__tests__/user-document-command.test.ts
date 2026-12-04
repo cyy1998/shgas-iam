@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createUserDocumentCommandComposition } from "@iam/jobs/documents/command";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { parseWorkerEnv } from "@worker/env";
 import Redis from "ioredis";
-import { createUserDocumentCommandComposition } from "../user-document-command";
 
 test("aborting the User Document repair child disconnects its offline Redis client", async () => {
   const controller = new AbortController();
@@ -17,7 +17,7 @@ test("aborting the User Document repair child disconnects its offline Redis clie
     deadlineMs: 1_000,
     limit: 1,
     postgresInvocationId: randomUUID(),
-    subjectAccessOnly: true,
+    subjectAccessOnly: { shutdownMessage: "worker Subject Access repair shutting down" },
     signal: controller.signal,
   });
   const disconnect = spyOn(Redis.prototype, "disconnect");

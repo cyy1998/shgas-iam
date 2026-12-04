@@ -1,21 +1,15 @@
 import { createMaintenancePostgresResources } from "@iam/db/maintenance";
 import { createOrganizationDocumentProcessor } from "@iam/documents/organization/maintenance";
-import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
+import type { createLogger } from "@iam/runtime/logger";
 import { closeMaintenanceResources } from "@iam/runtime/maintenance";
-import type { DocumentRepairInvocation } from "@worker/env";
-
-type OrganizationDocumentRepairEnv = Pick<
-  DocumentRepairInvocation["env"],
-  "databaseUrl" | "redis" | "organizationDocument"
->;
-
-import type { WorkerLogger } from "./runtime";
+import type { RedisConfig } from "@iam/runtime/redis/config";
+import { createOrganizationDocumentWriteResources } from "../organization/write-resources";
 
 export function createOrganizationDocumentCommandComposition(options: {
-  env: OrganizationDocumentRepairEnv;
-  logger: WorkerLogger;
+  env: { databaseUrl: string; redis: RedisConfig };
+  logger: Pick<ReturnType<typeof createLogger>, "info" | "error">;
   deadlineMs: number;
-  postgresInvocationId: string;
+  postgresInvocationId?: string;
 }) {
   const postgres = createMaintenancePostgresResources({
     databaseUrl: options.env.databaseUrl,

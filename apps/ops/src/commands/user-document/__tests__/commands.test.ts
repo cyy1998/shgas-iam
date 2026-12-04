@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { createUserDocumentCommandComposition } from "@iam/jobs/documents/command";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
-import { createUserDocumentCommandComposition } from "@ops/composition/user-document-command";
 import { parseUserDocumentCommandEnv } from "@ops/env";
 import Redis from "ioredis";
 import { parseUserDocumentRepairArgs } from "../user-document-repair";
@@ -40,7 +40,8 @@ describe("user-document commands", () => {
       }),
       logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
       deadlineMs: 1_000,
-      subjectAccessOnly: true,
+      limit: 1,
+      subjectAccessOnly: { shutdownMessage: "Ops Subject Access repair shutting down" },
       signal: controller.signal,
     });
     const disconnect = spyOn(Redis.prototype, "disconnect");

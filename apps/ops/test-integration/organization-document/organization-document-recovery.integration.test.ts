@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createOrganizationDocumentInvalidation } from "@iam/documents/organization/producer";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
-} from "@iam/documents/organization/query";
+} from "@iam/documents/organization";
+import { createOrganizationDocumentInvalidation } from "@iam/documents/organization/producer";
 import {
   type ORGANIZATION_OUTBOX_JOB_NAME,
   type ORGANIZATION_REBUILD_JOB_NAME,

@@ -1,26 +1,14 @@
 import {
-  createCustomSsoInventory,
-  createCustomSsoMaintenance,
-  createCustomSsoVerifier,
-} from "@iam/custom-sso/maintenance";
-import { createOidcInventory, createOidcMaintenance, createOidcVerifier } from "@iam/oidc/maintenance";
-import {
-  createSessionInventory,
-  createSessionMaintenance,
-  createSessionVerifier,
+  createMaintenanceInventory,
+  createMaintenanceRemoval,
+  createMaintenanceVerifier,
+  type MaintenanceRemovalRedis,
 } from "@iam/session-kernel/maintenance";
 import type { SessionClearInput } from "@ops/commands/session-clear/arguments";
-import type { Redis } from "ioredis";
 
 interface Report {
   matching: number;
   removed: number;
-  unknown: number;
-}
-interface Page {
-  nextCursor: string;
-  matching: number;
-  removed?: number;
   unknown: number;
 }
 interface Owner {
@@ -28,33 +16,37 @@ interface Owner {
   run: () => Promise<Report>;
 }
 
-export function createSessionClearMaintenance(redis: Redis, input: SessionClearInput, signal: AbortSignal): Owner[] {
-  const reader = {
-    scan: async (cursor: string, match: "MATCH", pattern: string, count: "COUNT", limit: string) =>
-      await redis.scan(cursor, match, pattern, count, limit),
-  };
-  const writer = {
-    ...reader,
-    unlink: async (...keys: string[]) => await redis.unlink(...keys),
-  };
+export function createSessionClearMaintenance(
+  redis: MaintenanceRemovalRedis,
+  input: SessionClearInput,
+  signal: AbortSignal,
+): Owner[] {
   const owners: Owner[] = [];
-  function add(
-    name: string,
-    inventory: (cursor: string) => Promise<Page>,
-    apply: (cursor: string) => Promise<Page>,
-    verify: () => Promise<{ matching: number }>,
-  ) {
+  const scopes = [
+    { owner: "kernel", namespace: input.kernelNamespace, keyFamily: "unified" },
+    { owner: "custom-sso", namespace: input.customNamespace, keyFamily: "custom-sso" },
+    { owner: "oidc", namespace: input.oidcNamespace, keyFamily: "oidc" },
+  ];
+  for (const { owner, namespace, keyFamily } of scopes) {
+    if (input.owner !== "all" && input.owner !== owner) continue;
+    if (!namespace) throw new Error("Maintenance scope is incomplete");
+    const prefix = `${namespace}:${keyFamily}:`;
+    const { inventory } = createMaintenanceInventory(redis, prefix);
+    const { apply } = createMaintenanceRemoval(redis, prefix);
+    const { verify } = createMaintenanceVerifier(redis, prefix);
     owners.push({
-      name,
+      name: `unified-${owner}`,
       async run() {
-        if (input.mode === "verify") return { ...(await verify()), removed: 0, unknown: 0 };
+        if (input.mode === "verify") return { ...(await verify(signal)), removed: 0, unknown: 0 };
         const report: Report = { matching: 0, removed: 0, unknown: 0 };
         let cursor = "0";
         let pages = 0;
         do {
           signal.throwIfAborted();
           if (++pages > 100_000) throw new Error("Session cleanup page budget exhausted");
-          const page = await (input.mode === "apply" ? apply(cursor) : inventory(cursor));
+          const page: Awaited<ReturnType<typeof inventory>> & { removed?: number } = await (input.mode === "apply"
+            ? apply({ cursor })
+            : inventory({ cursor }));
           signal.throwIfAborted();
           cursor = page.nextCursor;
           report.matching += page.matching;
@@ -64,39 +56,6 @@ export function createSessionClearMaintenance(redis: Redis, input: SessionClearI
         return report;
       },
     });
-  }
-  if (input.owner === "all" || input.owner === "kernel") {
-    const inventory = createSessionInventory(reader, input.kernelNamespace!);
-    const maintenance = createSessionMaintenance(writer, input.kernelNamespace!);
-    const verifier = createSessionVerifier(reader, input.kernelNamespace!);
-    add(
-      "unified-kernel",
-      (cursor) => inventory.inventory({ cursor }),
-      (cursor) => maintenance.apply({ cursor }),
-      () => verifier.verify(signal),
-    );
-  }
-  if (input.owner === "all" || input.owner === "custom-sso") {
-    const inventory = createCustomSsoInventory(reader, input.customNamespace!);
-    const maintenance = createCustomSsoMaintenance(writer, input.customNamespace!);
-    const verifier = createCustomSsoVerifier(reader, input.customNamespace!);
-    add(
-      "unified-custom-sso",
-      (cursor) => inventory.inventory({ cursor }),
-      (cursor) => maintenance.apply({ cursor }),
-      () => verifier.verify(signal),
-    );
-  }
-  if (input.owner === "all" || input.owner === "oidc") {
-    const inventory = createOidcInventory(reader, input.oidcNamespace!);
-    const maintenance = createOidcMaintenance(writer, input.oidcNamespace!);
-    const verifier = createOidcVerifier(reader, input.oidcNamespace!);
-    add(
-      "unified-oidc",
-      (cursor) => inventory.inventory({ cursor }),
-      (cursor) => maintenance.apply({ cursor }),
-      () => verifier.verify(signal),
-    );
   }
   return owners;
 }

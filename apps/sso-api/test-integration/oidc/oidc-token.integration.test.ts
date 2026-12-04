@@ -3,8 +3,8 @@ import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts-core";
 import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@iam/oidc";
-import { createOidcInventory, createOidcVerifier } from "@iam/oidc/maintenance";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
+import { createMaintenanceInventory, createMaintenanceVerifier } from "@iam/session-kernel/maintenance";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { expireRedisKey, oidcFixture as fixture, type OidcFixtureOptions, useSsoRedis } from "../support/sso-testkit";
 
@@ -481,7 +481,7 @@ test("live Client authentication failures are outside the OIDC artifact inventor
     for (let attempt = 0; attempt < 5; attempt++) await limiter.recordFailure(f.clientId, "192.0.2.30");
     const blocked = await limiter.isBlocked(f.clientId, "192.0.2.30");
     expect(blocked).toBe(true);
-    const inventory = createOidcInventory(f.oidcState.redis, f.oidcState.namespace);
+    const inventory = createMaintenanceInventory(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
     let cursor = "0";
     let matching = 0;
     let unknown = 0;
@@ -492,7 +492,7 @@ test("live Client authentication failures are outside the OIDC artifact inventor
       cursor = page.nextCursor;
     } while (cursor !== "0");
     expect({ matching, unknown }).toEqual({ matching: 0, unknown: 0 });
-    const verified = await createOidcVerifier(f.oidcState.redis, f.oidcState.namespace).verify();
+    const verified = await createMaintenanceVerifier(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`).verify();
     expect(verified).toEqual({ matching: 0 });
     const stillBlocked = await limiter.isBlocked(f.clientId, "192.0.2.30");
     expect(stillBlocked).toBe(true);
