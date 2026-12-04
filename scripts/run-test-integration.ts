@@ -51,6 +51,7 @@ const priority = (task: IntegrationTask) => {
   const rank = taskPriority.indexOf(task.name);
   return rank === -1 ? taskPriority.length : rank;
 };
+const taskLabel = ({ name, shard }: IntegrationTask) => (shard === undefined ? name : `${name}-shard-${shard}`);
 
 async function preflight<T>(service: string, variables: string, check: () => Promise<T>): Promise<T> {
   try {
@@ -156,7 +157,7 @@ async function executeTasks({ root, logDirectory, tasks, taskEnvironments, optio
     while (!controller.signal.aborted) {
       const task = tasks[next++];
       if (!task) return;
-      const packageName = encodeURIComponent(task.name.replace(/^@iam\//u, ""));
+      const packageName = encodeURIComponent(taskLabel(task).replace(/^@iam\//u, ""));
       const logPath = join(logDirectory, `${packageName}.log`);
       const start = performance.now();
       let status: TaskOutcome["status"] = "passed";
@@ -207,9 +208,9 @@ async function executeTasks({ root, logDirectory, tasks, taskEnvironments, optio
     const outcome = outcomes.get(task);
     if (!outcome) continue;
     const { status, durationMs, logPath, exitCode, failure } = outcome;
-    console.log(`[integration] ${task.name} ${status} in ${durationMs} ms; log ${logPath}`);
+    console.log(`[integration] ${taskLabel(task)} ${status} in ${durationMs} ms; log ${logPath}`);
     if (status === "failed") {
-      failures.push(new Error(`${task.name} failed; see ${logPath}`, { cause: failure }));
+      failures.push(new Error(`${taskLabel(task)} failed; see ${logPath}`, { cause: failure }));
       if (exitCode) process.exitCode ||= exitCode;
     }
   }
