@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redisUrlString } from "@iam/runtime/redis/config";
+import { redisUrlString } from "@iam/backend/platform/runtime/redis/config";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { runOwnedCommand } from "@iam/test-support/owned-command";
 import { allocateLoopbackPort } from "@iam/test-support/process-smoke-harness";
@@ -189,7 +189,7 @@ export async function withE2ERuntime<T>(
       console.log("[e2e] migrate database");
       const migration = await runOwnedCommand({
         executable: "pnpm",
-        args: ["--filter", "@iam/db", "db:migrate"],
+        args: ["--filter", "@iam/backend", "db:migrate"],
         cwd: repositoryRoot,
         env: { ...process.env, DATABASE_URL: databaseUrl },
         signal: startup,

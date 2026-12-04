@@ -7,7 +7,7 @@
 - 通用开发入口归根 `README.md`，Agent 任务路由归 `AGENTS.md`，领域术语归 `GLOSSARY.md`。决策与取舍归 `docs/adr/`，退役编号不复用、不重排。
 - 跨应用工程约定归 `docs/engineering/`，业务不变量归 `docs/features/`，管理员与第三方操作归 `docs/guides/`，运维步骤归 `docs/releases/`。
 - 模块的导出、实现约束和代码入口归对应模块的 README。字段定义、可用命令和默认配置以代码、配置及 OpenAPI 为准。
-- 本页统一登记 `docs/` 下的主题文档、应用与包 README 及系统测试资产 README。增删或移动这些文件时同步清单，调整引用后运行 `pnpm check:docs` 与 `git diff --check`。
+- 本页统一登记 `docs/` 下的主题文档、应用、包、后端模块及系统测试资产 README。增删或移动这些文件时同步清单，调整引用后运行 `pnpm check:docs` 与 `git diff --check`。
 - 历史版本可从 Git 按文件查阅。[固定快照 `73315e4c`](https://github.com/cyy1998/shgas-iam/tree/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs)保存早期功能和 ADR 原文，[归档标签 `archive/openspec-and-scratch-2026-11`](https://github.com/cyy1998/shgas-iam/tree/archive/openspec-and-scratch-2026-11)保存旧 `openspec/` 与 `.scratch/`。
 
 ## 文档清单
@@ -72,13 +72,13 @@
 
 ### 模块实现契约
 
-- [Documents](../packages/documents/README.md) — 目录文档列布局、失效与发布、搜索和全列核验
-- [Subject Access](../packages/subject-access/README.md) — 单次操作许可、账号状态切换与恢复不变量
-- [Client Snapshot](../packages/client-snapshot/README.md) — 配置与凭据、读取一致性与缓存失效
-- [Session Kernel](../packages/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
-- [Assignment Resolution](../packages/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
-- [Worker](../apps/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
-- [Ops](../apps/ops/README.md) — 一次性命令入口与资源隔离
+- [Documents](../apps/iam-backend/src/documents/core/README.md) — 目录文档列布局、失效与发布、搜索和全列核验
+- [Subject Access](../apps/iam-backend/src/identity/subject-access/README.md) — 单次操作许可、账号状态切换与恢复不变量
+- [Client Snapshot](../apps/iam-backend/src/identity/client-snapshot/README.md) — 配置与凭据、读取一致性与缓存失效
+- [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
+- [Assignment Resolution](../apps/iam-backend/src/directory/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
+- [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
+- [Ops](../apps/iam-backend/src/surfaces/ops/README.md) — 一次性命令入口与资源隔离
 - [Gateway](../apps/gateway/README.md) — APISIX 发布服务的代码入口、串行执行与补偿
 - [系统测试资产](../e2e/system/test-assets/README.md) — 容器 E2E 夹具与初始化资产
 

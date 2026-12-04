@@ -1,9 +1,9 @@
-import type { DbClient } from "@iam/db";
-import { userDocumentOutboxEntries } from "@iam/db/schema";
-import type { UserDocumentSourceChange } from "@iam/documents/user/producer";
-import { UserDocumentJobName } from "@iam/documents/user/worker";
-import type { BullMqRedisConfig } from "@iam/jobs";
-import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
+import type { UserDocumentSourceChange } from "@iam/backend/documents/core/user/producer";
+import { UserDocumentJobName } from "@iam/backend/documents/core/user/worker";
+import type { BullMqRedisConfig } from "@iam/backend/documents/jobs";
+import { createUserDocumentWriteResources } from "@iam/backend/documents/jobs/documents/user";
+import type { DbClient } from "@iam/backend/platform/db";
+import { userDocumentOutboxEntries } from "@iam/backend/platform/db/schema/public";
 import { and, eq, sql } from "drizzle-orm";
 
 export function createUserDocumentWakeFault(options: { db: DbClient; redis: BullMqRedisConfig }) {

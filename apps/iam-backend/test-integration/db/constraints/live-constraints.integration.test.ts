@@ -1,0 +1,281 @@
+import { expect, test } from "bun:test";
+import type { DbClient } from "@backend/platform/db";
+import { createGenericClientRepository } from "@backend/platform/db/client-snapshot";
+import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import {
+  clients,
+  employments,
+  insertUserSchema,
+  updateUserSchema,
+  users,
+  userWechatExternalBindings,
+} from "@backend/platform/db/schema/public";
+import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedClient, seedOrganization, seedUser } from "@backend/platform/db/testing/seed";
+import { ClientSsoConfigSchema, EmploymentStatus } from "@iam/contracts-core";
+import { captureRejection } from "@iam/test-support/assertions";
+import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres";
+import { and, eq } from "drizzle-orm";
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { z } from "zod";
+import { createPostgresTestHarness } from "../support/postgres-harness";
+
+const harness = useDrizzlePostgresTestHarness({ client: { onnotice: () => {} } });
+
+test("organization codes are case-sensitive and a duplicate exposes PostgreSQL metadata through Drizzle", async () => {
+  const { db } = harness();
+  const first = await seedOrganization(db, { orgCode: "HQ" });
+  const second = await seedOrganization(db, { orgCode: "hq" });
+  expect([first.orgCode, second.orgCode]).toEqual(["HQ", "hq"]);
+
+  const failure = await captureRejection(seedOrganization(db, { orgCode: "HQ" }));
+  expect(failure).toBeInstanceOf(DrizzleQueryError);
+  expect(extractPostgresError(failure)).toEqual({ code: "23505", constraint: "organization_org_code_key" });
+});
+
+test("employment dates accept open bounds and reject equal or reversed bounded periods", async () => {
+  const { db, sql } = harness();
+  const columns = await sql`
+    SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'employment'
+      AND column_name IN ('start_time', 'end_time') ORDER BY column_name
+  `;
+  expect([...columns]).toEqual([
+    { column_name: "end_time", data_type: "date", is_nullable: "YES", column_default: null },
+    { column_name: "start_time", data_type: "date", is_nullable: "YES", column_default: null },
+  ]);
+
+  const relationship = { userId: 1, orgId: 2, posId: 3 };
+  const rows = await db
+    .insert(employments)
+    .values([
+      relationship,
+      { ...relationship, userId: 2, startTime: "2026-11-13" },
+      { ...relationship, userId: 3, endTime: "2026-11-13" },
+    ])
+    .returning({ startTime: employments.startTime, endTime: employments.endTime });
+  expect(rows).toEqual([
+    { startTime: null, endTime: null },
+    { startTime: "2026-11-13", endTime: null },
+    { startTime: null, endTime: "2026-11-13" },
+  ]);
+
+  for (const endTime of ["2026-11-13", "2026-11-12"]) {
+    const failure = await captureRejection(
+      db.insert(employments).values({ ...relationship, userId: 4, startTime: "2026-11-13", endTime }),
+    );
+    expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "employment_period_check" });
+  }
+});
+
+const openStatuses = [EmploymentStatus.Enable, EmploymentStatus.Pause, EmploymentStatus.Pending];
+
+async function assertOpenEmploymentUniqueness(db: Pick<DbClient, "insert">, status: EmploymentStatus) {
+  const relationship = { userId: 1, orgId: 2, posId: 3 };
+  await db.insert(employments).values({ ...relationship, status });
+
+  for (const duplicateStatus of openStatuses) {
+    const failure = await captureRejection(db.insert(employments).values({ ...relationship, status: duplicateStatus }));
+    expect(extractPostgresError(failure)).toEqual({
+      code: "23505",
+      constraint: "employment_active_relationship_unique_idx",
+    });
+  }
+
+  const history = { ...relationship, status: EmploymentStatus.Disable };
+  const deleted = { ...relationship, status: EmploymentStatus.Pending, isDelete: true };
+  const allowed = await db
+    .insert(employments)
+    .values([
+      { ...relationship, userId: 10 },
+      { ...relationship, orgId: 20 },
+      { ...relationship, posId: 30 },
+      history,
+      history,
+      deleted,
+      deleted,
+    ])
+    .returning();
+  expect(allowed).toHaveLength(7);
+}
+
+test.each(openStatuses)(
+  "open employment status %i excludes every other open status for the same tuple",
+  async (status) => {
+    await assertOpenEmploymentUniqueness(harness().db, status);
+  },
+);
+
+test("employment uniqueness also holds in DDL generated from the current Drizzle definition", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { sql, close } = await createPostgresTestHarness();
+  resources.defer(close);
+  const empty = await generateDrizzleJson({});
+  const schema = await generateDrizzleJson({ employments });
+  for (const statement of await generateMigration(empty, schema)) await sql.unsafe(statement);
+  const db = drizzle({ client: sql });
+  for (const status of openStatuses) {
+    await assertOpenEmploymentUniqueness(db, status);
+    await sql`TRUNCATE employment`;
+  }
+});
+
+test("a WeCom identity is exclusive per corporation until its active binding is revoked", async () => {
+  const { db } = harness();
+  const owner = await seedUser(db, { wxId: "member-a" });
+  const candidate = await seedUser(db);
+  const identity = { corpId: "corp-a", openId: "member-a" };
+  await db.insert(userWechatExternalBindings).values({ ...identity, userId: owner.id });
+  await db.insert(userWechatExternalBindings).values([
+    { ...identity, userId: owner.id, openId: "member-b" },
+    { ...identity, userId: candidate.id, corpId: "corp-b" },
+  ]);
+  const reassign = () =>
+    db
+      .insert(userWechatExternalBindings)
+      .values({ ...identity, userId: candidate.id })
+      .returning();
+  expect(extractPostgresError(await captureRejection(reassign()))).toEqual({
+    code: "23505",
+    constraint: "user_wechat_external_binding_active_identity_idx",
+  });
+
+  await db
+    .update(userWechatExternalBindings)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(eq(userWechatExternalBindings.userId, owner.id), eq(userWechatExternalBindings.openId, identity.openId)),
+    );
+  const [replacement] = await reassign();
+  expect(replacement).toMatchObject({ ...identity, userId: candidate.id, revokedAt: null });
+  const [storedOwner] = await db.select({ wxId: users.wxId }).from(users).where(eq(users.id, owner.id));
+  expect(storedOwner).toEqual({ wxId: "member-a" });
+});
+
+test("PostgreSQL generates unique non-null Subject Identifiers outside user write DTOs", async () => {
+  const { db } = harness();
+  const owner = await seedUser(db);
+  const candidate = await seedUser(db);
+  expect(z.uuid().parse(owner.subjectIdentifier)).not.toBe(z.uuid().parse(candidate.subjectIdentifier));
+  expect("subjectIdentifier" in insertUserSchema.shape).toBe(false);
+  expect("subjectIdentifier" in updateUserSchema.shape).toBe(false);
+
+  const duplicate = await captureRejection(seedUser(db, { subjectIdentifier: owner.subjectIdentifier }));
+  expect(extractPostgresError(duplicate)).toMatchObject({ code: "23505" });
+  const missing = await captureRejection(
+    harness().sql`UPDATE "user" SET subject_identifier = NULL WHERE id = ${candidate.id}`,
+  );
+  expect(extractPostgresError(missing)).toMatchObject({ code: "23502" });
+});
+
+test("Client lookups by code and Internal credential expose only the protocol-neutral projection", async () => {
+  const { db } = harness();
+  const client = await seedClient(db, {
+    clientCode: "portal",
+    clientSecret: "internal-secret",
+    ssoConfig: ClientSsoConfigSchema.parse({
+      protocol: "oidc",
+      clientType: "confidential",
+      redirectUris: ["https://rp.example/callback"],
+      postLogoutRedirectUris: [],
+      allowedScopes: ["openid"],
+    }),
+    ssoSecret: "sso-secret",
+    ssoCredentialId: "20000000-0000-4000-8000-000000000001",
+    ssoSecretUpdatedAt: "2026-01-01T00:00:00Z",
+    ssoEnabled: true,
+    extAttributes: { private: true },
+  });
+  const repository = createGenericClientRepository(db, (row) => row);
+  const expected = {
+    id: client.id,
+    clientCode: client.clientCode,
+    clientName: client.clientName,
+    clientSecret: client.clientSecret,
+    url: client.url,
+    status: client.status,
+    description: client.description,
+    isDelete: client.isDelete,
+    createTime: client.createTime,
+    updateTime: client.updateTime,
+  };
+  expect(await repository.getClientByCode("portal")).toEqual(expected);
+  expect(await repository.getClientBySecret("internal-secret")).toEqual(expected);
+  expect(await repository.getClientBySecret("sso-secret")).toBeNull();
+
+  const credential = await captureRejection(db.update(clients).set({ ssoCredentialId: null }));
+  expect(extractPostgresError(credential)).toEqual({ code: "23514", constraint: "client_sso_credential_check" });
+});
+
+test.each([{ callbackType: "managed" }, { callbackType: "business", callbackEndpoint: "https://rp.example/callback" }])(
+  "accepts current Custom SSO $callbackType configuration and rejects retired fields",
+  async (callback) => {
+    const { sql } = harness();
+    const config = {
+      protocol: "custom-sso",
+      ...callback,
+      validRedirectUrls: ["https://rp.example/*"],
+      subjectClaims: ["subjectIdentifier"],
+    };
+    const insert = (code: string, value: typeof config) => sql`
+    INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+    VALUES (${code}, 'Portal', 'fixture-secret', '{}', true, ${JSON.stringify(value)}::jsonb)
+  `;
+    await insert("current", config);
+
+    const invalidConfigs = [
+      { ...config, orcas: { enabled: true } },
+      { ...config, orcas: { enabled: false } },
+      { ...config, catalogVersion: 2 },
+      { ...config, callbackEndpoint: null },
+      { ...config, subjectClaims: [] },
+      callback.callbackType === "managed"
+        ? { ...config, callbackEndpoint: "https://rp.example/legacy" }
+        : { ...config, callbackEndpoint: undefined },
+    ];
+    for (const value of invalidConfigs) {
+      const failure = await captureRejection(sql`
+      UPDATE client SET sso_config = ${JSON.stringify(value)}::jsonb WHERE client_code = 'current'
+    `);
+      expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
+    }
+    const [stored] = await sql`SELECT sso_config FROM client WHERE client_code = 'current'`;
+    expect(stored?.sso_config).toEqual(config);
+  },
+);
+
+test("recovery and responsibility indexes cover pending owners and every target organization", async () => {
+  const { sql } = harness();
+  const indexes = await sql`
+    SELECT ind.indexrelid::regclass::text AS name, am.amname AS method, ind.indisvalid AS valid,
+      ind.indisunique AS is_unique, pg_get_expr(ind.indpred, ind.indrelid) AS predicate,
+      ARRAY(SELECT pg_get_indexdef(ind.indexrelid, i, true) FROM generate_series(1, ind.indnatts::int) AS i) AS columns
+    FROM pg_index ind
+    JOIN pg_class idx ON idx.oid = ind.indexrelid
+    JOIN pg_am am ON am.oid = idx.relam
+    WHERE ind.indexrelid IN (
+      'org_resp_assignment_target_organization_id_idx'::regclass,
+      'subject_access_transition_pending_update_time_idx'::regclass
+    )
+    ORDER BY name
+  `;
+  expect([...indexes]).toEqual([
+    {
+      name: "org_resp_assignment_target_organization_id_idx",
+      method: "btree",
+      valid: true,
+      is_unique: false,
+      predicate: null,
+      columns: ["target_organization_id"],
+    },
+    {
+      name: "subject_access_transition_pending_update_time_idx",
+      method: "btree",
+      valid: true,
+      is_unique: false,
+      predicate: expect.stringMatching(/status.*pending.*target_state IS NULL/u),
+      columns: ["update_time", "id"],
+    },
+  ]);
+});

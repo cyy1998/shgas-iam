@@ -22,8 +22,8 @@ export async function preparePostgresTemplate({
 }: PostgresTemplateOptions): Promise<string> {
   const result = await runOwnedCommand({
     executable: "bun",
-    args: ["--no-env-file", "test-integration/support/prepare-postgres-template.ts", templateName],
-    cwd: join(root, "packages/db"),
+    args: ["--no-env-file", "test-integration/db/support/prepare-postgres-template.ts", templateName],
+    cwd: join(root, "apps/iam-backend"),
     env: { ...env, [TEST_POSTGRES_URL_ENV]: databaseUrl },
     signal,
     logFile,

@@ -66,8 +66,8 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 
 ## 认证、会话与访问控制
 
-- **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../packages/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
-- **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../packages/subject-access/README.md) 许可；[Session Kernel](../../packages/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
+- **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
+- **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可；[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
 - **登录限制（`@iam/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
 - **应用委托（`@iam/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。
@@ -97,4 +97,4 @@ Admin 按请求时数据库事实授权（已获授权请求可在并发撤权�
 
 ## 后台处理与恢复
 
-源事务提交后由队列唤醒消费者，发布与恢复以持久版本与处理 token 为准（见 [Documents README](../../packages/documents/README.md) 与 [Assignment Resolution README](../../packages/assignment-resolution/README.md)）。常驻消费与周期 repair 归 [Worker](../../apps/worker/README.md)，人工维护归 [Ops](../../apps/ops/README.md)。
+源事务提交后由队列唤醒消费者，发布与恢复以持久版本与处理 token 为准（见 [Documents README](../../apps/iam-backend/src/documents/core/README.md) 与 [Assignment Resolution README](../../apps/iam-backend/src/directory/assignment-resolution/README.md)）。常驻消费与周期 repair 归 [Worker](../../apps/iam-backend/src/surfaces/worker/README.md)，人工维护归 [Ops](../../apps/iam-backend/src/surfaces/ops/README.md)。

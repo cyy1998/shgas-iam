@@ -88,7 +88,7 @@ pnpm --filter @iam/ops iam-ops organization-document repair -- --limit 500
 
 两类文档均内置于对应 Worker 模块的周期 repair（仅对应 consumer 与开关同开时生效，dashboard-only 不启动；已有外部同类 cron 须停用；需停流切换时停 Worker 或关开关重启并等在途退出）：
 
-用户与组织分别通过 `IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED` 与 `IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED` 启停自动恢复。每组的 `INTERVAL_MS` 控制轮间间隔，`LIMIT` 限制单轮各阶段处理量，`DEADLINE_MS` 限制单轮预算。预算不得超过间隔。变量默认值与约束见 [Worker env](../../apps/worker/src/env.ts)，Compose 开关见[生产应用配置](../../docker/compose.prod.apps.yaml)与[开发配置](../../docker/compose.dev.yaml)。
+用户与组织分别通过 `IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED` 与 `IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED` 启停自动恢复。每组的 `INTERVAL_MS` 控制轮间间隔，`LIMIT` 限制单轮各阶段处理量，`DEADLINE_MS` 限制单轮预算。预算不得超过间隔。变量默认值与约束见 [Worker env](../../apps/iam-backend/src/surfaces/worker/env.ts)，Compose 开关见[生产应用配置](../../docker/compose.prod.apps.yaml)与[开发配置](../../docker/compose.dev.yaml)。
 
 普通失败留待下轮。清理失败会停止后续自动轮次，须排查后重启。自动轮次不使用 `--force`，`exhausted` 仍须人工处理。
 

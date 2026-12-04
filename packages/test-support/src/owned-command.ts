@@ -1,7 +1,10 @@
 import { createWriteStream, fchmodSync } from "node:fs";
 import process from "node:process";
 import { finished } from "node:stream/promises";
-import { spawnOwnedProcessTree, waitForOwnedProcessTree } from "@iam/runtime/process";
+import {
+  spawnOwnedProcessTree,
+  waitForOwnedProcessTree,
+} from "../../../apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts";
 
 export type OwnedCommandOptions = {
   executable: string;

@@ -1,24 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
   OrganizationDirectoryNotFoundError,
-} from "@iam/documents/organization";
+} from "@iam/backend/documents/core/organization";
 import {
   ORGANIZATION_REBUILD_JOB_NAME,
   OrganizationRebuildJobPayloadSchema,
-} from "@iam/documents/organization/producer";
-import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@iam/documents/user/subject-facts";
+} from "@iam/backend/documents/core/organization/producer";
+import {
+  createSubjectFactsRedisCache,
+  DocumentFactsCacheRecordSchema,
+} from "@iam/backend/documents/core/user/subject-facts";
 import {
   RebuildUserDocumentsBatchJobPayloadSchema,
   USER_DOCUMENT_QUEUE_NAME,
   UserDocumentJobName,
   type UserDocumentJobPayload,
-} from "@iam/documents/user/worker";
-import { createJobQueue } from "@iam/jobs";
-import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
+} from "@iam/backend/documents/core/user/worker";
+import { createJobQueue } from "@iam/backend/documents/jobs";
+import { createOrganizationDocumentWriteResources } from "@iam/backend/documents/jobs/documents/organization";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { sql } from "drizzle-orm";

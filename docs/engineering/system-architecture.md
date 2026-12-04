@@ -48,15 +48,15 @@
 
 ## 一致性边界
 
-| 场景               | 必须理解的边界                                                 | 详细出处                                                                            |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入               | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)           |
-| 账号访问           | 单次业务操作固定一次许可，新操作重查；重启用不恢复旧代         | [Subject Access](../../packages/subject-access/README.md#单次操作许可)              |
-| Client 配置        | 一次获取固定一份快照；传播失败须显式修复                       | [Client Snapshot](../../packages/client-snapshot/README.md#读取与失效)              |
-| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                 | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                  |
-| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                   | [组织发布与核验](../../packages/documents/README.md#organization-search-发布与核验) |
-| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                   | [Session Kernel](../../packages/session-kernel/README.md#会话与可信观察)            |
-| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复 | [Gateway README](../../apps/gateway/README.md)                                      |
+| 场景               | 必须理解的边界                                                 | 详细出处                                                                                             |
+| ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入               | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)                            |
+| 账号访问           | 单次业务操作固定一次许可，新操作重查；重启用不恢复旧代         | [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md#单次操作许可)          |
+| Client 配置        | 一次获取固定一份快照；传播失败须显式修复                       | [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md#读取与失效)          |
+| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                 | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                                   |
+| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                   | [组织发布与核验](../../apps/iam-backend/src/documents/core/README.md#organization-search-发布与核验) |
+| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                   | [Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md#会话与可信观察)        |
+| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复 | [Gateway README](../../apps/gateway/README.md)                                                       |
 
 ## 部署与观测
 

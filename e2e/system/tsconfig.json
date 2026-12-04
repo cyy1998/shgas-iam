@@ -5,6 +5,7 @@
     "moduleDetection": "force",
     "module": "Preserve",
     "moduleResolution": "bundler",
+    "paths": { "@backend/*": ["../../apps/iam-backend/src/*"] },
     "types": ["bun"],
     "allowImportingTsExtensions": true,
     "strict": true,

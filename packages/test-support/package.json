@@ -26,7 +26,6 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@iam/runtime": "workspace:*",
     "ioredis": "^6.0.0",
     "postgres": "^3.4.9"
   },

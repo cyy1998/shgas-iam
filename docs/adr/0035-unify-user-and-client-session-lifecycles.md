@@ -4,7 +4,7 @@ status: accepted
 
 # 统一两类会话生命周期、Redis 实时权威与协议边界
 
-UserSession 表示固定期限的根登录，ClientSession 表示根登录与单个 Client 的应用关系（可跨协议复用且受根期限约束）。`session-kernel` 持有协议中性关系与精确撤销，`custom-sso` / `oidc` 各自持有完整协议能力，`auth-api` / `sso-api` / `admin-api` 负责根认证与 HTTP 适配。实现契约见 [Session Kernel README](../../packages/session-kernel/README.md)。
+UserSession 表示固定期限的根登录，ClientSession 表示根登录与单个 Client 的应用关系（可跨协议复用且受根期限约束）。`session-kernel` 持有协议中性关系与精确撤销，`custom-sso` / `oidc` 各自持有完整协议能力，`auth-api` / `sso-api` / `admin-api` 负责根认证与 HTTP 适配。实现契约见 [Session Kernel README](../../apps/iam-backend/src/identity/session-kernel/README.md)。
 
 ## Redis 实时权威与模块所有权
 

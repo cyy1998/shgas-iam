@@ -24,7 +24,7 @@
 ## 路径与命名
 
 - **Unit（L1）**：workspace 内 `__tests__/*.test.ts[x]`（Admin/SSO 浏览器 DOM 用例为 `*.dom.test.ts[x]`）。
-- **类型契约**：typecheck 收集的 `*.type-contract.ts`（既有例外：[schema-export-contract.typecheck.ts](../../packages/db/src/schema-export-contract.typecheck.ts)），用正向约束与 `@ts-expect-error` 验证边界。
+- **类型契约**：typecheck 收集的 `*.type-contract.ts`（既有例外：[schema-export-contract.typecheck.ts](../../apps/iam-backend/src/platform/db/schema-export-contract.typecheck.ts)），用正向约束与 `@ts-expect-error` 验证边界。
 - **Integration（L2）**：workspace 内 `test-integration/<feature>/**/*.integration.test.ts`，由 Bun 执行。
 - **Full-system E2E（L3）**：`e2e/system/specs/**/*.spec.ts`，由 Playwright 执行。
 
@@ -54,7 +54,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 ## 收集与编排
 
 - 每个测试归属一个 workspace 的一个 collection（Vitest 不跨 workspace 共享配置）。Turbo 缓存 `build`、`typecheck`、`test:unit`。L2 由根 [`scripts/run-test-integration.ts`](../../scripts/run-test-integration.ts) 收集调度。含 L2 测试的 workspace 在 `package.json` 的 `iamTest.integration` 对象直接声明所需资源（如 `{ "postgres": true, "redis": true }`、`{ "postgres": true, "apisix": true }`），无需外部资源时用 `{}`。Bun 关闭自动加载 `.env`，仅读进程环境，单用例默认超时本地 10s / CI 15s，本地默认并发上限与 CI 并发上限均为 3，首错取消在途进程树。
-- **工作区分片**：Admin API 在 `iamTest.integrationShards` 声明 3 个分片。运行器优先启动耗时较长的任务，并按文件大小向分片分配完整测试文件，每个分片拥有独立的 Redis 槽位和日志。分片共享顶层并发上限。使用独占 APISIX 的工作区保持单任务运行。
+- **工作区分片**：IAM Backend 在 `iamTest.integrationShards` 声明 8 个分片。运行器优先启动耗时较长的任务，并按文件大小向分片分配完整测试文件，每个分片拥有独立的 Redis 槽位和日志。分片共享顶层并发上限。使用独占 APISIX 的工作区保持单任务运行。
 - **Root 工具链一次性验证**：runner、资源管理、Git hook 与静态守卫统一采用一次性行为验证（正常/失败/退出码/独立临时资源清理），不维护常驻根单测；无特权沙箱经独立 `shgas-afk` 的 `shgas-afk smoke --repo shgas-iam` 实测。
 
 ### 架构守卫
@@ -66,10 +66,9 @@ expect(failure).toBeInstanceOf(ExpectedError);
 - Bun 异步断言规则覆盖所有非前端 workspace 的 `src/**/__tests__/**/*.ts`、`test-integration/**/*.ts` 及全部 `e2e/system/src/**/*.ts`。使用 Vitest 的 Admin 和 SSO 不受此规则约束。
 - `e2e/system/src/__tests__/` 仅允许 `managed-iam-input.test.ts` 和 `e2e-stubs-server.test.ts`。运行时接线由 Full-system E2E 验证。
 - Admin 测试使用真实 Ant Design 组件，禁止 `vi.mock("antd")`。
-- `apps/admin-api/src/routes/admin/` 禁止新增纯转发 `*.trpc.ts` 壳文件，tRPC router 直接由 `*.adapter.ts` 暴露并在 composition 挂载。
-- `apps/admin-api/test-integration/` 与 `apps/integration-api/test-integration/` 中，核心目录表（`users`、`organizations`、`positions`、`employments`、`roles`、`clients`）禁止绕过 `@iam/db/testing/seed` 做裸 `.insert(...)`，仅允许在 `captureRejection` / `expectRejection` 直接断言数据库约束失败时调用。
+- `apps/iam-backend/test-integration/{admin,integration}/` 中，核心目录表（`users`、`organizations`、`positions`、`employments`、`roles`、`clients`）统一通过 `@backend/platform/db/testing/seed` 写入。数据库约束失败的测试可用 `captureRejection` / `expectRejection` 直接断言 `.insert(...)` 的结果。
 
-应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再逐个复制目标应用和工作区依赖。前端镜像复制构建闭包，后端镜像复制生产闭包。两者均使用 `--filter <target>...` 离线安装。架构守卫沿 `FROM` 与 `COPY --from` 校验参与最终镜像构建的阶段。后端最终阶段接收 `pnpm deploy --prod` 的产物，前端最终阶段接收静态资源与 Nginx 配置。实际镜像由 L3 E2E 和 Ops 镜像冒烟测试验证。
+应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再逐个复制目标应用和工作区依赖。前端镜像复制构建闭包，后端镜像复制生产闭包。两者均使用 `--filter <target>...` 离线安装。架构守卫沿 `FROM` 与 `COPY --from` 校验参与最终镜像构建的阶段。后端最终阶段接收六个角色的 bundle 和 `pnpm deploy --prod` 生成的生产依赖。Gateway 接收完整的生产部署目录。前端最终阶段接收静态资源与 Nginx 配置。实际镜像由 L3 E2E 和 Ops 镜像冒烟测试验证。
 
 ### 专用资源与隔离
 

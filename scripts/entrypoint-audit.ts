@@ -8,43 +8,49 @@ import type { BuildMetafile } from "bun";
 import { collectWorkspaceGraph, type WorkspaceGraph } from "./workspace-graph.ts";
 
 const loginSecurity = ["bcrypt", "bcrypt-ts", "sm-crypto", "@cap.js/server", "pngjs"];
-const protocolPackages = ["packages/oidc", "packages/custom-sso"];
+const backendSource = "apps/iam-backend/src";
+const protocolPaths = [`${backendSource}/protocols/oidc`, `${backendSource}/protocols/custom-sso`];
 
 const roles = {
   auth: {
-    entry: "apps/auth-api/src/index.ts",
-    paths: ["delegation", "packages/oidc/src/provider", "packages/oidc/src/signing", "worker-module"],
+    entry: `${backendSource}/entry/auth.ts`,
+    paths: [
+      `${backendSource}/directory/delegation`,
+      `${backendSource}/protocols/oidc/provider`,
+      `${backendSource}/protocols/oidc/signing`,
+      "worker-module",
+    ],
     imports: ["oidc-provider", "jose", "@trpc/server", "@bull-board/*"],
   },
   sso: {
-    entry: "apps/sso-api/src/index.ts",
+    entry: `${backendSource}/entry/sso.ts`,
     paths: [
-      "packages/sms",
-      "packages/delegation",
-      "packages/jobs",
-      "packages/documents/src/user/producer",
-      "packages/documents/src/organization",
+      `${backendSource}/identity/sms`,
+      `${backendSource}/directory/delegation`,
+      `${backendSource}/documents/jobs`,
+      `${backendSource}/documents/core/user/producer`,
+      `${backendSource}/documents/core/organization`,
     ],
     imports: [...loginSecurity, "bullmq", "@trpc/server", "@bull-board/*"],
   },
   integration: {
-    entry: "apps/integration-api/src/index.ts",
-    paths: [...protocolPackages, "worker-module"],
+    entry: `${backendSource}/entry/integration.ts`,
+    paths: [...protocolPaths, "worker-module"],
     imports: [...loginSecurity, "@trpc/server", "@bull-board/*"],
   },
   admin: {
-    entry: "apps/admin-api/src/index.ts",
-    paths: [...protocolPackages, "packages/sms", "worker-module"],
+    entry: `${backendSource}/entry/admin.ts`,
+    paths: [...protocolPaths, `${backendSource}/identity/sms`, "worker-module"],
     imports: ["sm-crypto", "@cap.js/server", "pngjs", "@bull-board/*"],
   },
   worker: {
-    entry: "apps/worker/src/index.ts",
-    paths: [...protocolPackages, "packages/sms"],
+    entry: `${backendSource}/entry/worker.ts`,
+    paths: [...protocolPaths, `${backendSource}/identity/sms`],
     imports: [...loginSecurity, "@trpc/server"],
   },
   ops: {
-    entry: "apps/ops/src/index.ts",
-    paths: [...protocolPackages, "packages/sms"],
+    entry: `${backendSource}/entry/ops.ts`,
+    paths: [...protocolPaths, `${backendSource}/identity/sms`],
     imports: [
       "hono",
       "@hono/zod-openapi",
@@ -58,7 +64,7 @@ const roles = {
   },
   gateway: {
     entry: "apps/gateway/src/main.ts",
-    paths: ["packages/session-kernel", "packages/documents", ...protocolPackages, "packages/delegation"],
+    paths: [backendSource],
     imports: ["ioredis", "bullmq", ...loginSecurity, "@trpc/server", "@hono/zod-openapi", "drizzle-orm"],
   },
 };
@@ -81,12 +87,10 @@ function matchesImport(specifier: string, forbidden: string) {
   return forbidden.endsWith("/*") ? specifier.startsWith(forbidden.slice(0, -1)) : atOrBelow(specifier, forbidden);
 }
 
-function externalFlags(graph: WorkspaceGraph) {
+function externalFlags(graph: WorkspaceGraph, workspaceName: string) {
   const names = new Set(Object.values(roles).flatMap(({ imports }) => imports));
-  for (const { productionDependencies } of graph.byManifestPath.values()) {
-    for (const name of productionDependencies) {
-      if (!graph.byName.has(name)) names.add(name);
-    }
+  for (const name of graph.byName.get(workspaceName)?.productionDependencies ?? []) {
+    if (!graph.byName.has(name)) names.add(name);
   }
   return [...names].sort().map((name) => `--external=${name}`);
 }
@@ -129,11 +133,11 @@ function readBundle(repoRoot: string, entry: string, directory: string, flags: r
   return { artifact, inputs, imports: [...imports] };
 }
 
-function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: string) {
+function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: string, backendOnly = false) {
   const temp = mkdtempSync(join(tmpdir(), "iam-entrypoint-audit-"));
   try {
-    const flags = externalFlags(graph);
-    const reports = Object.entries(roles).map(([role, { entry, paths, imports }]) => {
+    const selected = Object.entries(roles).filter(([role]) => !backendOnly || role !== "gateway");
+    const reports = selected.map(([role, { entry, paths, imports }]) => {
       const report = (message: string) => ({
         ruleId: "entrypoint-reachability",
         file: entry,
@@ -141,6 +145,7 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
         message: `${role} -> ${message}`,
       });
       try {
+        const flags = externalFlags(graph, role === "gateway" ? "@iam/gateway-apisix" : "@iam/backend");
         const bundle = readBundle(repoRoot, entry, join(temp, role), flags);
         const violations = [];
         for (const forbidden of paths) {
@@ -194,9 +199,14 @@ export function analyzeEntrypointReachability(repoRoot: string, graph = collectW
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { "build-dir": { type: "string" } } });
+  const { values } = parseArgs({ options: { "build-dir": { type: "string" }, "backend-only": { type: "boolean" } } });
   const repoRoot = resolve(import.meta.dirname, "..");
-  const { reports, violations } = auditEntrypoints(repoRoot, collectWorkspaceGraph(repoRoot), values["build-dir"]);
+  const { reports, violations } = auditEntrypoints(
+    repoRoot,
+    collectWorkspaceGraph(repoRoot),
+    values["build-dir"],
+    values["backend-only"],
+  );
   for (const { role, bundle, violations: failures } of reports) {
     const stats = bundle ? ` | ${bundle.bytes} bytes | ${bundle.tsInputs} TS inputs` : "";
     console.log(`${role} ${failures.length ? "FAIL" : "PASS"}${stats}`);

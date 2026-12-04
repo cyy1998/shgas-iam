@@ -1,0 +1,125 @@
+import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
+import { expireCustomSsoCookies, mapRetryableUnavailableError } from "@backend/platform/http/http";
+import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
+import { BadRequestError } from "@backend/platform/runtime/errors";
+import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@backend/protocols/custom-sso";
+import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
+import { appendNavigationParameters } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import type { Context } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
+import type { SsoRouteHandler } from "./sso.type";
+
+type Authorization = ReturnType<CustomSsoAuthorization["forOperation"]>;
+type AuthorizationActions = Pick<Authorization, "authorize" | "checkLoginContinuation" | "resume">;
+type CompletedAuthorization = Exclude<Awaited<ReturnType<Authorization["authorize"]>>, { kind: "login" }>;
+
+export function createAuthorizationHandlers(deps: {
+  authorization: {
+    forOperation: (operation: Parameters<CustomSsoAuthorization["forOperation"]>[0]) => AuthorizationActions;
+  };
+  operations: ReturnType<typeof createSubjectAccessOperations>;
+  logger: Pick<CustomSsoLoggerPort, "warn">;
+  loginEndpoint: string;
+  retryAfterSeconds: number;
+}) {
+  const boundary = createSubjectAccessHttpAdapter();
+  function redirectAuthorization(c: Context, data: CompletedAuthorization) {
+    if (data.kind === "denied") {
+      deps.logger.warn(
+        {
+          event: "application.admission.denied",
+          outcome: "no-match",
+          protocol: "custom_sso",
+          clientCode: data.clientCode,
+          requestId: getRequestId(c) ?? c.req.header("x-request-id") ?? null,
+          traceId: getTraceId(c),
+        },
+        "Application admission denied",
+      );
+      return c.redirect(buildApplicationAccessDeniedPath(data.clientCode));
+    }
+    const callback = new URL(data.callbackEndpoint);
+    callback.searchParams.set("client", data.clientCode);
+    callback.searchParams.set("redirectUrl", data.redirectUrl);
+    callback.searchParams.set("code", data.code);
+    callback.searchParams.delete("state");
+    if (data.redeemer === "business" && data.state !== undefined) callback.searchParams.set("state", data.state);
+    return c.redirect(callback.href);
+  }
+  async function run<T>(
+    c: Context,
+    cookie: string | undefined,
+    action: (authorization: AuthorizationActions) => Promise<T>,
+  ) {
+    try {
+      return await boundary.run(
+        c,
+        {
+          clearCookiesOnInvalidSession: cookie === undefined ? [] : ["global_session"],
+          retryAfterSeconds: deps.retryAfterSeconds,
+        },
+        () => deps.operations.run((operation) => action(deps.authorization.forOperation(operation))),
+      );
+    } catch (error) {
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+    }
+  }
+  const authorize: SsoRouteHandler<"authorize"> = async (c) => {
+    const { client, redirectUrl, state, token } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.authorize({
+        clientCode: client,
+        redirectUrl,
+        state,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
+      }),
+    );
+    if (data.kind !== "login") return redirectAuthorization(c, data);
+    if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
+    setCookie(c, "custom_sso_continuation", data.browserBinding, {
+      httpOnly: true,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: data.continuationTtlSeconds,
+    });
+    return c.redirect(
+      appendNavigationParameters(deps.loginEndpoint, new URLSearchParams({ ssoReturn: data.continuation })),
+    );
+  };
+  const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
+    const { ssoReturn } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.checkLoginContinuation({
+        continuation: ssoReturn,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie,
+      }),
+    );
+    const { decision, clientCode, clientName, clearGlobalSessionCookie } = data;
+    if (clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
+    return c.json(resp.ok({ decision, clientCode, clientName }), HttpStatusCodes.OK);
+  };
+  const resume: SsoRouteHandler<"resume"> = async (c) => {
+    const { ssoReturn } = c.req.valid("query");
+    const cookie = getCookie(c, "global_session");
+    const data = await run(c, cookie, (authorization) =>
+      authorization.resume({
+        continuation: ssoReturn,
+        browserBinding: getCookie(c, "custom_sso_continuation"),
+        globalSessionToken: cookie,
+      }),
+    );
+    if (data.kind === "login_required") {
+      if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
+      throw new BadRequestError("登录状态已失效，请重新登录");
+    }
+    return redirectAuthorization(c, data);
+  };
+  return { authorize, loginGuard, resume };
+}

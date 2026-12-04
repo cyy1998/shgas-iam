@@ -22,10 +22,10 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
-        "$TURBO_ROOT$/packages/runtime/package.json",
-        "$TURBO_ROOT$/packages/runtime/src/**",
         "$TURBO_ROOT$/packages/test-support/package.json",
-        "$TURBO_ROOT$/packages/test-support/src/**"
+        "$TURBO_ROOT$/packages/test-support/src/**",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/redis/config.ts"
       ]
     },
     "test:coverage": {
@@ -34,6 +34,40 @@
     },
     "typecheck": {
       "dependsOn": ["^typecheck"]
+    },
+    "@iam/backend#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/entrypoint-audit.ts",
+        "$TURBO_ROOT$/scripts/workspace-graph.ts",
+        "$TURBO_ROOT$/pnpm-workspace.yaml"
+      ],
+      "outputs": ["dist/**"]
+    },
+    "@iam/test-support#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/redis/config.ts"
+      ]
+    },
+    "@iam/test-support#test:unit": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/redis/config.ts"
+      ]
+    },
+    "@iam/test-support#transit": {
+      "dependsOn": ["^transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts",
+        "$TURBO_ROOT$/apps/iam-backend/src/platform/runtime/redis/config.ts"
+      ]
     }
   }
 }

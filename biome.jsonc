@@ -11,7 +11,7 @@
       "**/*.{cjs,css,cts,js,json,jsonc,jsx,mjs,mts,ts,tsx}",
       "!!.agents/skills",
       "!!apps/sso/public/cap",
-      "!!packages/db/src/migrations",
+      "!!apps/iam-backend/src/platform/db/migrations",
       "!!**/.cache",
       "!!**/.turbo",
       "!!**/coverage",
@@ -90,8 +90,11 @@
     {
       // The old service preset reported console usage without blocking the command.
       "includes": [
-        "apps/{admin-api,auth-api,gateway,integration-api,sso-api,worker}/**",
-        "packages/{api-core,client-snapshot,login-restriction,session-kernel,subject-access}/**"
+        "apps/gateway/**",
+        "apps/iam-backend/src/surfaces/{admin,auth,integration,sso,worker}/**",
+        "apps/iam-backend/test-integration/{admin,auth,integration,sso,worker}/**",
+        "apps/iam-backend/src/platform/http/**",
+        "apps/iam-backend/src/identity/{client-snapshot,login-restriction,session-kernel,subject-access}/**"
       ],
       "linter": {
         "rules": {

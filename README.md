@@ -4,12 +4,7 @@ IAM 提供统一登录、应用接入、组织与任职管理、角色授权和�
 
 ## 仓库结构
 
-- `apps/auth-api` 提供身份认证、企微回调、风控与账号自助。
-- `apps/sso-api` 提供 Custom SSO、OIDC 和 APISIX 用户会话鉴权。
-- `apps/integration-api` 提供内部应用鉴权、目录查询、应用委托及集成写入。
-- `apps/admin-api` 提供管理端 REST 和 tRPC。
-- `apps/worker` 运行队列消费和周期维护。
-- `apps/ops` 提供人工维护与核验命令。
+- `apps/iam-backend` 包含 Auth、SSO、Integration、Admin、Worker 和 Ops 六个独立运行入口。
 - `apps/gateway` 提供 APISIX 配置校验与发布 API。
 - `apps/admin` 和 `apps/sso` 分别是管理后台与 SSO 门户。
 - `packages/` 存放共享能力。
@@ -35,12 +30,12 @@ Compose 会解析整份开发配置，即使只启动 `db redis`，也需要模�
 ### 2. 配置应用和迁移工具
 
 ```bash
-cp packages/db/.env.example packages/db/.env
-cp apps/auth-api/.env.example apps/auth-api/.env
-cp apps/sso-api/.env.example apps/sso-api/.env
-cp apps/integration-api/.env.example apps/integration-api/.env
-cp apps/admin-api/.env.example apps/admin-api/.env
-cp apps/worker/.env.example apps/worker/.env
+cp apps/iam-backend/env/db/.env.example apps/iam-backend/env/db/.env
+cp apps/iam-backend/env/auth/.env.example apps/iam-backend/env/auth/.env
+cp apps/iam-backend/env/sso/.env.example apps/iam-backend/env/sso/.env
+cp apps/iam-backend/env/integration/.env.example apps/iam-backend/env/integration/.env
+cp apps/iam-backend/env/admin/.env.example apps/iam-backend/env/admin/.env
+cp apps/iam-backend/env/worker/.env.example apps/iam-backend/env/worker/.env
 cp apps/admin/.env.example apps/admin/.env.local
 cp apps/sso/.env.example apps/sso/.env.local
 ```
@@ -52,7 +47,7 @@ Auth API 的 SM2 私钥与 SSO 前端的公钥需要配对。Auth API 与 SSO AP
 ### 3. 执行数据库迁移
 
 ```bash
-pnpm --filter @iam/db db:migrate
+pnpm --filter @iam/backend db:migrate
 ```
 
 ### 4. 启动应用
@@ -60,11 +55,11 @@ pnpm --filter @iam/db db:migrate
 在各自的终端执行对应命令。
 
 ```bash
-pnpm --filter @iam/auth-api dev
-pnpm --filter @iam/sso-api dev
-pnpm --filter @iam/integration-api dev
-pnpm --filter @iam/admin-api dev
-pnpm --filter @iam/worker dev
+pnpm --filter @iam/backend dev:auth
+pnpm --filter @iam/backend dev:sso
+pnpm --filter @iam/backend dev:integration
+pnpm --filter @iam/backend dev:admin
+pnpm --filter @iam/backend dev:worker
 pnpm --filter @iam/admin dev
 pnpm --filter @iam/sso dev
 ```
@@ -81,7 +76,7 @@ pnpm --filter @iam/sso dev
 开发 Compose 默认以生产模式运行这些服务。本地调试时可在 `docker/.env` 中把对应的
 `IAM_AUTH_API_NODE_ENV`、`IAM_SSO_API_NODE_ENV`、`IAM_INTEGRATION_API_NODE_ENV` 或 `IAM_ADMIN_API_NODE_ENV` 设为 `development`。
 
-后台进程、网关与维护命令见 [Worker](apps/worker/README.md)、[Gateway](apps/gateway/README.md)和 [Ops](apps/ops/README.md)。
+后台进程、网关与维护命令见 [Worker](apps/iam-backend/src/surfaces/worker/README.md)、[Gateway](apps/gateway/README.md)和 [Ops](apps/iam-backend/src/surfaces/ops/README.md)。
 
 ## 开发与项目文档
 

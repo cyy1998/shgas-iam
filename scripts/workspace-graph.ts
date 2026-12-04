@@ -3,12 +3,7 @@ import { join, posix, sep } from "node:path";
 
 const workspaceKinds = ["backend", "frontend", "cli", "test-support", "e2e"] as const;
 type WorkspaceKind = (typeof workspaceKinds)[number];
-type WorkspaceTier = "public-api" | "layered-backend";
-
-type WorkspaceMetadata = Readonly<{
-  kind: WorkspaceKind;
-  architecture?: Readonly<{ tier: WorkspaceTier }>;
-}>;
+type WorkspaceMetadata = Readonly<{ kind: WorkspaceKind }>;
 
 const buildDependencySections = ["dependencies", "devDependencies", "optionalDependencies"] as const;
 const productionDependencySections = ["dependencies", "optionalDependencies", "peerDependencies"] as const;
@@ -55,9 +50,7 @@ function readWorkspaceMetadata(metadata: unknown): WorkspaceMetadata | undefined
   if (!isRecord(metadata)) return undefined;
   const kind = workspaceKinds.find((item) => item === metadata.kind);
   if (!kind) return undefined;
-  if (!Object.hasOwn(metadata, "architecture")) return { kind };
-  const tier = isRecord(metadata.architecture) ? metadata.architecture.tier : undefined;
-  if (tier === "public-api" || tier === "layered-backend") return { kind, architecture: { tier } };
+  return { kind };
 }
 
 export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
@@ -105,13 +98,6 @@ export function collectWorkspaceGraph(repoRoot: string): WorkspaceGraph {
     byManifestPath.set(manifestPath, node);
   }
   return { byName, byManifestPath, invalidManifests };
-}
-
-export function selectWorkspaces(graph: WorkspaceGraph, tier: WorkspaceTier) {
-  return [...graph.byManifestPath.values()].filter(({ iamWorkspace }) => {
-    const declared = iamWorkspace?.architecture?.tier;
-    return declared === tier || (tier === "layered-backend" && declared === "public-api");
-  });
 }
 
 export function expandWorkspaceClosure(

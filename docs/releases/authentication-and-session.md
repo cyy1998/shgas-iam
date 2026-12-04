@@ -1,6 +1,6 @@
 # 登录与会话
 
-用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，CLI 环境变量规则见 [Ops README](../../apps/ops/README.md)。
+用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，CLI 环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
 
 ## 密码登录配置
 

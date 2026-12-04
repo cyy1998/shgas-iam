@@ -46,7 +46,7 @@ test("concurrent clones contain the migrated baseline and isolate their data", a
     const baseline = await first.value.sql<{ name: string }[]>`SELECT name FROM drizzle.__drizzle_migrations`;
     const migrations = await Array.fromAsync(
       new Bun.Glob("*/migration.sql").scan({
-        cwd: fileURLToPath(new URL("../../../db/src/migrations/", import.meta.url)),
+        cwd: fileURLToPath(new URL("../../../../apps/iam-backend/src/platform/db/migrations/", import.meta.url)),
       }),
       (file) => basename(dirname(file)),
     );
