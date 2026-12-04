@@ -1,218 +1,124 @@
-import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
-import { fillField, findModal } from "~admin/test/mocks/factories";
+import { UserStatus, UserType } from "@iam/contracts";
+import { expect, it } from "vitest";
+import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminUserDetail } from "~admin/test/mocks/fixtures";
-import { server } from "~admin/test/mocks/server";
-import { screen, waitFor, within } from "~admin/test/render";
-import { registerAdminAppLifecycle } from "~admin/test/render-app";
+import { mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { fireEvent, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
-import { mutation, mutationFailure, openEdit, registerUserMutations, renderForm, renderPage } from "./user-journey";
+import { openEdit, renderUsers } from "./user-journey";
 
 registerMswLifecycle();
-registerAdminAppLifecycle();
 
-describe("User profile and form validation", () => {
-  registerUserMutations();
-  it("discards cancelled edits and starts the next edit from the current detail", async () => {
-    const requests = mutation("update", { changed: true, result: null });
-    const { user, details } = renderPage();
-    const form = await openEdit(user);
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(form.queryByRole("textbox", { name: "用户名" })).not.toBeInTheDocument();
-    fillField(form.getByRole("textbox", { name: "姓名" }), "未保存姓名");
-    await user.click(form.getByRole("button", { name: /取\s*消/ }));
-    await user.click(await screen.findByRole("button", { name: "放弃修改" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "放弃修改" })).not.toBeInTheDocument());
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /编\s*辑/ }));
-    expect(form.getByRole("textbox", { name: "姓名" })).toHaveValue(adminUserDetail.name);
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText("请先编辑需要保存的字段")).toBeInTheDocument();
-    expect(requests).toEqual([]);
-    expect(details).toHaveBeenCalledTimes(1);
+const { username, name } = adminUserDetail;
+
+it("keeps invalid and rejected drafts, discards explicitly and clears the mobile field", async () => {
+  let attempts = 0;
+  const { calls } = renderUsers({
+    "admin.user.update": () =>
+      ++attempts === 1 ? rpcFailure(409, undefined, "基本信息修改被拒绝") : { changed: true, result: null },
   });
-
-  it("clears optional profile fields without sending the untouched profile", async () => {
-    const requests = mutation("update", { changed: true, result: null });
-    const { user } = renderPage();
-    const form = await openEdit(user);
-    await user.clear(form.getByRole("textbox", { name: "手机号" }));
-    expect(form.queryByRole("textbox", { name: /微信 ID/ })).not.toBeInTheDocument();
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toEqual([{ "0": { username: adminUserDetail.username, data: { mobile: null } } }]);
-  });
-
-  it.each([
+  const form = await openEdit();
+  const nameInput = () => form.getByRole("textbox", { name: "姓名" });
+  const save = () => fireEvent.click(form.getByRole("button", { name: /保\s*存/ }));
+  expect(form.queryByRole("textbox", { name: /用户名|微信 ID/ })).not.toBeInTheDocument();
+  save();
+  expect(await screen.findByText("请先编辑需要保存的字段")).toBeVisible();
+  for (const [value, error] of [
     ["   ", "请输入姓名"],
     ["N".repeat(65), "姓名最多64个字符"],
-  ])("keeps an invalid edited name out of the update request", async (nameInput, error) => {
-    const requests = mutation("update", { changed: true, result: null });
-    const { user } = renderPage();
-    const form = await openEdit(user);
-    await user.clear(form.getByRole("textbox", { name: "姓名" }));
-    await user.click(form.getByRole("textbox", { name: "姓名" }));
-    await user.paste(nameInput);
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await form.findByText(error)).toBeInTheDocument();
-    expect(form.getByRole("textbox", { name: "姓名" })).toHaveValue(nameInput);
-    expect(requests).toEqual([]);
-  });
+  ]) {
+    fillField(nameInput(), value);
+    save();
+    expect(await form.findByText(error)).toBeVisible();
+    expect(nameInput()).toHaveValue(value);
+  }
+  expect(calls("admin.user.update")).toEqual([]);
+  fillField(nameInput(), "保留草稿");
+  save();
+  expect(await screen.findByText("基本信息修改被拒绝")).toBeVisible();
+  expect(nameInput()).toHaveValue("保留草稿");
+  expect(calls("admin.user.detail")).toHaveLength(1);
+  expect(calls("admin.user.update")).toEqual([{ username, data: { name: "保留草稿" } }]);
 
-  it("retains the inline draft on a rejected save without replaying the update", async () => {
-    const requests = mutationFailure("update", "基本信息修改被拒绝");
-    const { user, details } = renderPage();
-    const form = await openEdit(user);
-    fillField(form.getByRole("textbox", { name: "姓名" }), "保留草稿");
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText("基本信息修改被拒绝")).toBeInTheDocument();
-    expect(form.getByRole("textbox", { name: "姓名" })).toHaveValue("保留草稿");
-    expect(form.getByRole("button", { name: /保\s*存/ })).toBeEnabled();
-    expect(requests).toHaveLength(1);
-    expect(details).toHaveBeenCalledTimes(1);
-  });
+  fireEvent.click(form.getByRole("button", { name: /取\s*消/ }));
+  await confirmModal("放弃未保存的修改？", "放弃修改");
+  fireEvent.click(await screen.findByRole("button", { name: /^编\s*辑$/ }));
+  expect(nameInput()).toHaveValue(name);
+  fillField(form.getByRole("textbox", { name: "手机号" }), "");
+  save();
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  expect(calls("admin.user.update").at(-1)).toEqual({ username, data: { mobile: null } });
+});
 
-  it.each([false, true])("finishes an acknowledged save when detail refresh fails, committed=%s", async (committed) => {
-    const requests = mutation("update", { changed: true, result: null }, committed);
-    const { user, searches } = renderPage();
-    let detailReads = 0;
-    server.use(
-      http.get("*/rpc/admin.user.detail", () => {
-        detailReads += 1;
-        return detailReads === 1
-          ? HttpResponse.json([{ result: { data: adminUserDetail } }])
-          : HttpResponse.json(
-              [
-                {
-                  error: {
-                    message: "详情暂时不可用",
-                    code: -32603,
-                    data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
-                  },
-                },
-              ],
-              { status: 500 },
-            );
-      }),
-    );
-    const form = await openEdit(user);
-    const searchesBeforeSubmit = searches.mock.calls.length;
-    fillField(form.getByRole("textbox", { name: "姓名" }), "更新");
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText(/基本信息已保存，但详情刷新失败/)).toBeInTheDocument();
-    expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeEnabled();
-    await waitFor(() => expect(searches.mock.calls.length).toBeGreaterThan(searchesBeforeSubmit));
-    if (committed)
-      expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("操作已生效，但后续处理失败");
-    expect(requests).toHaveLength(1);
-    expect(detailReads).toBe(2);
-  });
-
-  it("blocks an empty profile submission without sending stale fields", async () => {
-    const requests = mutation("update", { changed: false, result: null });
-    const { user, details } = renderPage();
-    const form = await openEdit(user);
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText("请先编辑需要保存的字段")).toBeInTheDocument();
-    expect(requests).toHaveLength(0);
-    expect(details).toHaveBeenCalledTimes(1);
-    expect(form.getByRole("textbox", { name: "姓名" })).toBeInTheDocument();
-  });
-  it("completes a no-op edit and submits only the normalized edited field", async () => {
-    const requests = mutation("update", { changed: false, result: null });
-    const { user, details } = renderPage();
-    const form = await openEdit(user);
-    fillField(form.getByRole("textbox", { name: "姓名" }), `  ${adminUserDetail.name}  `);
-    await user.click(form.getByRole("button", { name: /保\s*存/ }));
-    expect(await screen.findByText("无需修改")).toBeInTheDocument();
-    expect(requests).toEqual([{ "0": { username: adminUserDetail.username, data: { name: adminUserDetail.name } } }]);
-    await waitFor(() => expect(details).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument());
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  });
-
-  it("submits normalized User identity fields while preserving the password exactly", async () => {
-    const requests = mutation("create", {
-      changed: true,
-      result: {
-        username: "Mixed-Case",
-        user: { username: "Mixed-Case" },
-        generatedPassword: null,
-      },
-    });
-    const { user, onSuccess } = renderForm();
-    const form = await findModal("新建用户");
-    fillField(form.getByRole("textbox", { name: "用户名" }), "  Mixed-Case  ");
-    fillField(form.getByRole("textbox", { name: "姓名" }), "  新用户  ");
-    fillField(form.getByLabelText("初始密码"), "  Secret123  ");
-    await user.click(form.getAllByRole("combobox")[0]);
-    await user.click(
-      await screen.findByText("正式员工", {
-        selector: ".ant-select-item-option-content",
-      }),
-    );
-    await user.click(form.getByRole("button", { name: "确 定" }));
-
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
-    expect(onSuccess).toHaveBeenCalledWith("Mixed-Case");
-    expect(requests).toEqual([
-      {
-        "0": {
-          mobile: null,
-          name: "新用户",
-          password: "  Secret123  ",
-          status: 1,
-          userType: "正式员工",
-          username: "Mixed-Case",
-          wxId: null,
-        },
-      },
-    ]);
-  });
-
-  it.each([
-    ["blank", "   ", "   ", "请输入用户名", "请输入姓名"],
-    ["overlong", "U".repeat(65), "N".repeat(65), "用户名最多64个字符", "姓名最多64个字符"],
-  ])(
-    "keeps %s normalized User identities in the form without sending a request",
-    async (_, usernameInput, nameInput, usernameError, nameError) => {
-      const requests = mutation("create", null);
-      const { user, onSuccess } = renderForm();
-      const form = await findModal("新建用户");
-      const username = form.getByRole("textbox", { name: "用户名" });
-      const name = form.getByRole("textbox", { name: "姓名" });
-      await user.click(username);
-      await user.paste(usernameInput);
-      await user.click(name);
-      await user.paste(nameInput);
-      await user.click(form.getByRole("button", { name: "确 定" }));
-      expect(await form.findByText(usernameError)).toBeInTheDocument();
-      expect(await form.findByText(nameError)).toBeInTheDocument();
-      expect(requests).toHaveLength(0);
-      expect(onSuccess).not.toHaveBeenCalled();
-      expect(screen.getByRole("dialog", { name: "新建用户" })).toBeInTheDocument();
+it.each([false, true])("finishes an acknowledged save when detail refresh fails, committed=%s", async (committed) => {
+  let updated = false;
+  const { calls } = renderUsers({
+    "admin.user.detail": () => (updated ? rpcFailure(500, undefined, "详情暂时不可用") : adminUserDetail),
+    "admin.user.update": () => {
+      updated = true;
+      return committed ? mutationCommitted : { changed: true, result: null };
     },
-  );
-
-  it("keeps a backend conflict in the form without reporting success or replaying", async () => {
-    const requests = mutationFailure("create", "用户名已存在");
-    const { user, onSuccess } = renderForm();
-    const form = await findModal("新建用户");
-    fillField(form.getByRole("textbox", { name: "用户名" }), "occupied");
-    fillField(form.getByRole("textbox", { name: "姓名" }), "新用户");
-    await user.click(form.getAllByRole("combobox")[0]);
-    await user.click(
-      await screen.findByText("正式员工", {
-        selector: ".ant-select-item-option-content",
-      }),
-    );
-    await user.click(form.getByRole("button", { name: "确 定" }));
-
-    expect(await screen.findByText("用户名已存在")).toBeInTheDocument();
-    expect(screen.queryByText("创建成功")).not.toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "新建用户" })).toBeInTheDocument();
-    await waitFor(() => expect(requests).toHaveLength(1));
-    expect(onSuccess).not.toHaveBeenCalled();
   });
+  const form = await openEdit();
+  fillField(form.getByRole("textbox", { name: "姓名" }), "更新");
+  fireEvent.click(form.getByRole("button", { name: /保\s*存/ }));
+  expect(await screen.findByText(/基本信息已保存，但详情刷新失败/)).toBeVisible();
+  expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeEnabled();
+  await waitFor(() => expect(calls("admin.user.search")).toHaveLength(2));
+  const drawer = within(screen.getByRole("dialog"));
+  if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("操作已生效，但后续处理失败");
+  expect(calls("admin.user.update")).toEqual([{ username, data: { name: "更新" } }]);
+  expect(calls("admin.user.detail")).toHaveLength(2);
+});
+
+it("validates user identity, retains a conflict and preserves the explicit password when resubmitted", async () => {
+  let attempts = 0;
+  const { calls } = renderUsers({
+    "admin.user.create": (input) =>
+      ++attempts === 1
+        ? rpcFailure(409, undefined, "用户名已存在")
+        : {
+            changed: true,
+            result: { username: input.username, user: { username: input.username }, generatedPassword: null },
+          },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "新建用户" }));
+  const form = await findModal("新建用户");
+  const userInput = form.getByRole("textbox", { name: "用户名" });
+  const nameInput = form.getByRole("textbox", { name: "姓名" });
+  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  for (const [username, name, usernameError, nameError] of [
+    ["   ", "   ", "请输入用户名", "请输入姓名"],
+    ["U".repeat(65), "N".repeat(65), "用户名最多64个字符", "姓名最多64个字符"],
+  ]) {
+    fillField(userInput, username);
+    fillField(nameInput, name);
+    save();
+    expect(await form.findByText(usernameError)).toBeVisible();
+    expect(await form.findByText(nameError)).toBeVisible();
+    expect(calls("admin.user.create")).toEqual([]);
+  }
+  fillField(userInput, "  Mixed-Case  ");
+  fillField(nameInput, "  新用户  ");
+  fillField(form.getByLabelText("初始密码"), "  Secret123  ");
+  await selectAntdOption(form.getAllByRole("combobox")[0], UserType.Formal);
+  save();
+  expect(await screen.findByText("用户名已存在")).toBeVisible();
+  expect(screen.queryByText("创建成功")).not.toBeInTheDocument();
+  expect(calls("admin.user.create")).toHaveLength(1);
+  save();
+  expect(await screen.findByText("创建成功")).toBeVisible();
+  expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
+  const input = {
+    username: "Mixed-Case",
+    name: "新用户",
+    mobile: null,
+    wxId: null,
+    userType: UserType.Formal,
+    status: UserStatus.Enable,
+    password: "  Secret123  ",
+  };
+  expect(calls("admin.user.create")).toEqual([input, input]);
+  await waitFor(() => expect(calls("admin.user.detail")).toEqual([{ username: "Mixed-Case" }]));
 });

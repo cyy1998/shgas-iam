@@ -1,3 +1,4 @@
+import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { ApiErrorCode, ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts";
 import { HttpResponse, http } from "msw";
@@ -5,7 +6,7 @@ import { expect, it } from "vitest";
 import { adminClientDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
@@ -14,6 +15,11 @@ registerAdminAppLifecycle();
 
 const clientCode = "portal";
 const path = `/iam-admin/clients/${clientCode}/sso`;
+const openSso = () =>
+  render(<ClientSsoPage />, {
+    path: "/clients/:clientCode/sso",
+    initialEntry: `/clients/${clientCode}/sso`,
+  });
 const initial: ClientSsoDetail = {
   ...adminClientDetail,
   clientCode,
@@ -63,7 +69,7 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
     ),
     rpc.handler,
   );
-  const app = renderAdminApp(path);
+  const app = openSso();
   await app.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
   expect(await screen.findByText(repair)).toBeVisible();
   expect(reads).toBe(0);
@@ -87,7 +93,7 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
   await read();
   await screen.findByText(secret);
   app.unmount();
-  renderAdminApp(path);
+  openSso();
   expect(await screen.findByText(repair)).toBeVisible();
   expect(screen.queryByText(secret)).not.toBeInTheDocument();
   expect(reads).toBe(4);
@@ -108,7 +114,7 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  const { user } = renderAdminApp(path);
+  const { user } = openSso();
   async function select(label: string, value: string) {
     await user.click(await screen.findByLabelText(label, { exact: true }));
     await user.click(await screen.findByTitle(value, { exact: true }));
@@ -179,7 +185,7 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  const app = renderAdminApp(path);
+  const app = openSso();
   await screen.findByLabelText("回调地址");
   fillCallback("https://business.example/new");
   await app.user.click(saveButton());
@@ -187,7 +193,7 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   await waitFor(() => expect(saveButton()).toBeDisabled());
   await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
   app.unmount();
-  renderAdminApp(path);
+  openSso();
   expect(await screen.findByLabelText("回调地址")).toHaveValue("https://business.example/new");
   expect(screen.getByText(/刷新或读取 Secret 成功不代表传播已修复/)).toBeVisible();
   expect(saveButton()).toBeDisabled();
@@ -209,7 +215,7 @@ it("retains the repair warning after rejection, uncertain result, success, no-op
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  const app = renderAdminApp(path);
+  const app = openSso();
   await screen.findByLabelText("回调地址");
   fillCallback("https://business.example/committed");
   await app.user.click(saveButton());
@@ -230,7 +236,7 @@ it("retains the repair warning after rejection, uncertain result, success, no-op
   }
   await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
   app.unmount();
-  renderAdminApp(path);
+  openSso();
   expect(await screen.findByText(repair)).toBeVisible();
   expect(sessionStorage.getItem(key)).toBe(persisted);
   expect(writes).toBe(5);
@@ -281,7 +287,7 @@ it("refreshes permissions after an unknown Secret rotation and never reads a for
     }),
     rpc.handler,
   );
-  const { user } = renderAdminApp(path);
+  const { user } = openSso();
   const rotate = await screen.findByRole("button", { name: "轮换 SSO Secret" });
   const read = screen.getByRole("button", { name: "读取当前 Secret" });
   expect(read).toBeDisabled();

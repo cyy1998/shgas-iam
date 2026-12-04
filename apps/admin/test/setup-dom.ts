@@ -2,7 +2,7 @@
 import "./disable-motion";
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup } from "@testing-library/react";
+import { act, cleanup, configure } from "@testing-library/react";
 import { ConfigProvider, Modal, message } from "antd";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeEach, vi } from "vitest";
@@ -10,6 +10,7 @@ import { domConfig } from "./dom-config";
 import { resetTestAccess } from "./render";
 
 const nativeSetImmediate = globalThis.setImmediate;
+configure({ asyncUtilTimeout: 3000 });
 
 beforeEach(() => {
   ConfigProvider.config({ holderRender: (children) => createElement(ConfigProvider, domConfig, children) });

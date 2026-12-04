@@ -1,6 +1,6 @@
 import { adminRoutes } from "@admin/routes";
 import { restoreLoginRedirectState } from "@admin/utils/auth";
-import { cleanup, configure, render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -37,7 +37,6 @@ export function renderAdminApp(initialEntry: string, { restoreCallback = false }
 }
 
 export function registerAdminAppLifecycle() {
-  configure({ asyncUtilTimeout: 3000 });
   afterEach(() => {
     cleanup();
     for (const router of routers) router.dispose();

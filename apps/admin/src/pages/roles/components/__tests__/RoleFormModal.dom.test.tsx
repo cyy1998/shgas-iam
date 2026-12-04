@@ -47,34 +47,22 @@ async function setup() {
 }
 
 describe("RoleFormModal application prefix", () => {
-  it("submits one application prefix and preserves the role name", async () => {
-    const { user, dialog, onSuccess } = await setup();
-    fillField(dialog.getByRole("textbox", { name: "角色编码" }), "admin");
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    await waitFor(() =>
-      expect(createRole).toHaveBeenCalledWith({
-        roleKind: "basic",
-        roleType: "client",
-        clientCode: "tender",
-        roleCode: "tender:admin",
-        roleName: "管理员",
-        status: 1,
-        description: null,
-      }),
-    );
-    expect(onSuccess).toHaveBeenCalledWith("tender:admin");
-  });
-
-  it("replaces the prefix when changing applications without replacing the suffix", async () => {
-    const { user, dialog, selectClient } = await setup();
+  it("replaces the prefix while keeping the suffix and role name", async () => {
+    const { user, dialog, selectClient, onSuccess } = await setup();
     fillField(dialog.getByRole("textbox", { name: "角色编码" }), "admin");
     await selectClient("门户");
+    createRole.mockResolvedValueOnce({ changed: true, result: { roleCode: "portal:admin" } });
     await user.click(dialog.getByRole("button", { name: "确 定" }));
-    await waitFor(() =>
-      expect(createRole).toHaveBeenCalledWith(
-        expect.objectContaining({ clientCode: "portal", roleCode: "portal:admin" }),
-      ),
-    );
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("portal:admin"));
+    expect(createRole).toHaveBeenCalledExactlyOnceWith({
+      roleKind: "basic",
+      roleType: "client",
+      clientCode: "portal",
+      roleCode: "portal:admin",
+      roleName: "管理员",
+      status: 1,
+      description: null,
+    });
   });
 
   it("accepts a pasted complete code without repeating its prefix and reports that code after a committed failure", async () => {
@@ -88,44 +76,40 @@ describe("RoleFormModal application prefix", () => {
     expect(createRole).toHaveBeenCalledWith(expect.objectContaining({ roleCode: "tender:admin" }));
   });
 
-  it.each(["   ", "a".repeat(58)])(
-    "rejects an empty suffix or a full code beyond 64 characters: %s",
-    async (suffix) => {
-      const { user, dialog } = await setup();
-      fillField(dialog.getByRole("textbox", { name: "角色编码" }), suffix);
-      await user.click(dialog.getByRole("button", { name: "确 定" }));
-      await screen.findByText(suffix.trim() ? "角色编码含应用前缀不能超过 64 个字符" : "请输入角色编码");
-      expect(createRole).not.toHaveBeenCalled();
-    },
-  );
-
-  it("allows a 64-character complete code and rejects an application whose prefix leaves no room", async () => {
+  it("validates prefix and suffix lengths, then resets the form when reopened", async () => {
     const { user, dialog, selectClient } = await setup();
-    const input = dialog.getByRole("textbox", { name: "角色编码" });
-    fillField(input, "a".repeat(57));
+    const suffix = () => dialog.getByRole("textbox", { name: "角色编码" });
+    const submit = () => user.click(dialog.getByRole("button", { name: "确 定" }));
+    for (const [value, error] of [
+      ["   ", "请输入角色编码"],
+      ["a".repeat(58), "角色编码含应用前缀不能超过 64 个字符"],
+    ]) {
+      fillField(suffix(), value);
+      await submit();
+      await waitFor(() => expect(dialog.getByText(error)).toBeVisible());
+      expect(createRole).not.toHaveBeenCalled();
+    }
     await selectClient("长编码应用");
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    await screen.findByText("角色编码含应用前缀不能超过 64 个字符");
+    fillField(suffix(), "a".repeat(57));
+    await submit();
+    await waitFor(() => expect(dialog.getByText("角色编码含应用前缀不能超过 64 个字符")).toBeVisible());
     expect(createRole).not.toHaveBeenCalled();
     await selectClient("采招系统");
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
+    await submit();
     await waitFor(() =>
-      expect(createRole).toHaveBeenCalledWith(expect.objectContaining({ roleCode: `tender:${"a".repeat(57)}` })),
+      expect(createRole).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ roleCode: `tender:${"a".repeat(57)}` }),
+      ),
     );
-  });
-
-  it("clears the suffix and application when the modal is reopened", async () => {
-    const { user, dialog } = await setup();
-    fillField(dialog.getByRole("textbox", { name: "角色编码" }), "admin");
-    await user.click(dialog.getByRole("button", { name: "取 消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "重新创建" }));
     const reopened = within(await screen.findByRole("dialog"));
-    expect(reopened.getByRole("textbox", { name: "角色编码" })).toHaveValue("");
-    fillField(reopened.getByRole("textbox", { name: "角色编码" }), "admin");
+    const code = reopened.getByRole("textbox", { name: "角色编码" });
+    expect(code).toHaveValue("");
+    fillField(code, "admin");
     fillField(reopened.getByRole("textbox", { name: "角色名称" }), "管理员");
     await user.click(reopened.getByRole("button", { name: "确 定" }));
-    await screen.findByText("请选择所属应用");
-    expect(createRole).not.toHaveBeenCalled();
+    expect(await reopened.findByText("请选择所属应用")).toBeVisible();
+    expect(createRole).toHaveBeenCalledOnce();
   });
 });

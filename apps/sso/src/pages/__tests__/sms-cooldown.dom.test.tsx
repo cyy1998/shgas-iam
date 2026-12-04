@@ -64,54 +64,37 @@ async function openPage(page: Page) {
   return view;
 }
 
+it.each([
+  ["login", ApiErrorCode.SmsSendFailed, 500],
+  ["login", ApiErrorCode.SmsCooldown, 429],
+  ...(["resetPassword", "bmn", "accountMobile"] as const).flatMap((page) => [
+    [page, ApiErrorCode.SmsSendFailed, 500] as const,
+    [page, ApiErrorCode.SmsCooldown, 429] as const,
+  ]),
+] as const)("%s restores the server cooldown after %s", async (page, code, status) => {
+  const send = vi.fn(() =>
+    HttpResponse.json({ code, message: "请稍候", data: null }, { status, headers: { "Retry-After": "37" } }),
+  );
+  server.use(http.post(smsPath(page), send));
+  const submit = () => fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  const view = await openPage(page);
+  submit();
+  const waiting = await screen.findByRole("button", { name: /37/ });
+  expect(waiting).toBeDisabled();
+  fireEvent.click(waiting);
+  expect(send).toHaveBeenCalledOnce();
+  if (page === "login") {
+    view.unmount();
+    await openPage(page);
+    submit();
+    expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+  }
+});
+
 it("uses the server cooldown after an accepted public login send", async () => {
   await openPage("login");
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
-});
-
-it.each(
-  (["login", "resetPassword", "bmn", "accountMobile"] as const).flatMap((page) => [
-    { page, code: ApiErrorCode.SmsCooldown, status: 429 },
-    { page, code: ApiErrorCode.SmsSendFailed, status: 500 },
-  ]),
-)("$page restores remaining time for $code", async ({ page, code, status }) => {
-  let attempts = 0;
-  server.use(
-    http.post(smsPath(page), () => {
-      attempts += 1;
-      return HttpResponse.json(
-        { code, message: "发送失败，请稍后重试", data: null },
-        {
-          status,
-          headers: { "Retry-After": "37" },
-        },
-      );
-    }),
-  );
-  await openPage(page);
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
-  const waiting = await screen.findByRole("button", { name: /37/ });
-  expect(waiting).toBeDisabled();
-  fireEvent.click(waiting);
-  expect(attempts).toBe(1);
-});
-it.each([
-  [ApiErrorCode.SmsSendFailed, 500, "50"],
-  [ApiErrorCode.SmsCooldown, 429, "25"],
-] as const)("login shows remaining time after %s and restores it after remount", async (code, status, delay) => {
-  server.use(
-    http.post("*/api/iam/auth/sms/send", () =>
-      HttpResponse.json({ code, message: "请稍后重试", data: null }, { status, headers: { "Retry-After": delay } }),
-    ),
-  );
-  const view = await openPage("login");
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
-  expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
-  view.unmount();
-  await openPage("login");
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
-  expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
 });
 
 it.each([
@@ -146,11 +129,14 @@ it.each([
       HttpResponse.json({ code, message: feedback, data: null }, { status: 429, headers: { "Retry-After": delay } }),
     ),
   );
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   await openPage(page);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
   expect(showError).toHaveBeenCalledWith(feedback);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + (Number(delay) + 1) * 1000);
   act(() => vi.advanceTimersByTime(1000));
   expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();

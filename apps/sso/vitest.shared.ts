@@ -2,7 +2,7 @@ import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
-const defaultMaxWorkers = process.env.CI ? 2 : Math.min(12, Math.max(2, Math.floor(availableParallelism() / 2)));
+const defaultMaxWorkers = process.env.CI ? 2 : Math.min(6, Math.max(2, Math.floor(availableParallelism() / 2)));
 
 export const domTestOptions = {
   deps: {

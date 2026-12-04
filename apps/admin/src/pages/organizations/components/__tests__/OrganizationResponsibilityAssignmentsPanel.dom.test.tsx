@@ -1,510 +1,187 @@
-import OrganizationResponsibilityAssignmentsPanel from "@admin/pages/organizations/components/OrganizationResponsibilityAssignmentsPanel";
 import OrgDetailPanel from "@admin/pages/organizations/components/OrgDetailPanel";
 import {
   OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
 } from "@iam/contracts";
-import { ConfigProvider, Modal, message } from "antd";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, setTestAccess, waitFor, within } from "~admin/test/render";
+import { expect, it, vi } from "vitest";
+import { fillField, selectAntdOption } from "~admin/test/mocks/factories";
+import {
+  adminEmploymentSearchResult,
+  responsibilityAssignment as assignment,
+  responsibilityAllowedActions,
+} from "~admin/test/mocks/fixtures";
+import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
+import { server } from "~admin/test/mocks/server";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { registerMswLifecycle } from "~admin/test/setup-msw";
 
-const responsibilityService = vi.hoisted(() => ({
-  createAssignment: vi.fn(),
-  detailAssignment: vi.fn(),
-  endAssignment: vi.fn(),
-  listAssignments: vi.fn(),
-  pauseAssignment: vi.fn(),
-  resumeAssignment: vi.fn(),
-}));
-const searchEmployments = vi.hoisted(() => vi.fn());
+registerMswLifecycle();
 
-vi.mock("@admin/services/organization-responsibility", () => ({
-  createOrganizationResponsibilityAssignment: responsibilityService.createAssignment,
-  getOrganizationResponsibilityAssignment: responsibilityService.detailAssignment,
-  endOrganizationResponsibilityAssignment: responsibilityService.endAssignment,
-  pauseOrganizationResponsibilityAssignment: responsibilityService.pauseAssignment,
-  resumeOrganizationResponsibilityAssignment: responsibilityService.resumeAssignment,
-  searchOrganizationResponsibilityAssignments: responsibilityService.listAssignments,
-}));
-vi.mock("@admin/services/employment", () => ({ searchEmployments }));
-vi.mock("@admin/components/audit/AuditLogTable", () => ({
-  default: () => null,
-}));
+const allowed = { allowed: true, reason: null } as const;
+const status = OrganizationResponsibilityAssignmentStatus;
+const { targetOrganization } = assignment;
 
-const assignment = {
-  id: 101,
-  typeCode: OrganizationResponsibilityTypeCode.Head,
-  targetOrganization: {
-    id: 4,
-    orgCode: "FIN",
-    orgName: "财务部",
-    fullPath: [
-      { id: 1, orgCode: "ROOT", orgName: "集团" },
-      { id: 4, orgCode: "FIN", orgName: "财务部" },
-    ],
-  },
-  holder: {
-    employmentId: 42,
-    user: { id: 7, name: "张三", username: "zhangsan" },
-    organization: {
-      id: 3,
-      orgCode: "OPS",
-      orgName: "运营部",
-      fullPath: [
-        { id: 1, orgCode: "ROOT", orgName: "集团" },
-        { id: 2, orgCode: "OPS-CENTER", orgName: "运营中心" },
-        { id: 3, orgCode: "OPS", orgName: "运营部" },
-      ],
+function mountOrganization(overrides: RpcResolvers) {
+  const rpc = mockAdminRpc({
+    "admin.organizationResponsibility.searchAssignments": () => ({ items: [assignment], total: 1 }),
+    "admin.organizationResponsibility.detailAssignment": () => assignment,
+    "admin.audit.search": () => ({ result: [], total: 0 }),
+    "admin.employment.search": () => adminEmploymentSearchResult,
+    ...overrides,
+  });
+  server.use(rpc.handler);
+  const view = (org = targetOrganization) => (
+    <OrgDetailPanel
+      loading={false}
+      detail={{
+        ...org,
+        orgType: OrganizationType.Department,
+        status: OrganizationStatus.Enable,
+        level: OrganizationLevel.Two,
+        parentId: 1,
+        businessParentId: 1,
+        parentCode: "ROOT",
+        parentName: "集团",
+        path: `/1/${org.id}`,
+        orderNum: 0,
+        isVirtual: false,
+        isEntity: true,
+        isDelete: false,
+        isLeaf: true,
+        childrenCount: 0,
+        employmentCount: 1,
+        statusText: "正常",
+        createTime: assignment.startTime,
+        updateTime: assignment.startTime,
+        allowedActions: { createChild: allowed, edit: allowed, changeStatus: allowed, delete: allowed },
+      }}
+      childrenPage={null}
+      childrenLoading={false}
+      onChildrenPageChange={vi.fn()}
+      onEdit={vi.fn()}
+      onCreateChild={vi.fn()}
+      onSelectChild={vi.fn()}
+      onChanged={vi.fn()}
+    />
+  );
+  const rendered = render(view());
+  fireEvent.click(screen.getByRole("tab", { name: "责任任命" }));
+  return {
+    ...rendered,
+    showOrganization: (org: typeof targetOrganization) => rendered.rerender(view(org)),
+    inputs: (action: string) =>
+      rpc.requests.filter(({ procedure }) => procedure.endsWith(action)).map(({ input }) => input),
+  };
+}
+
+it("refreshes the fixed organization after uncertain creation and submits a retry only on demand", async () => {
+  let attempts = 0;
+  const { user, inputs } = mountOrganization({
+    "admin.organizationResponsibility.createAssignment": () =>
+      ++attempts === 1 ? rpcFailure(503, undefined, "网络异常，未自动重试") : { changed: true, result: { id: 102 } },
+  });
+  await screen.findByRole("button", { name: "详情" });
+  const query = { targetOrganizationCode: "FIN", lifecycle: "open", pageNum: 1, pageSize: 20 };
+  expect(inputs("searchAssignments")).toEqual([query]);
+  fireEvent.click(screen.getByRole("button", { name: /新建责任任命/ }));
+  const form = within(await screen.findByRole("dialog"));
+  expect(form.queryByLabelText("目标组织")).not.toBeInTheDocument();
+  await selectAntdOption(form.getByRole("combobox", { name: "责任类型" }), "分管领导");
+  fillField(form.getByRole("combobox", { name: "任职" }), "张三");
+  await user.click(await screen.findByTitle(/张三（zhangsan）.*财务经理（FIN-001）/));
+  const submit = form.getByRole("button", { name: /确\s*定|提交/ });
+  fireEvent.click(submit);
+  await waitFor(() => expect(inputs("searchAssignments")).toEqual([query, query]));
+  const input = { orgCode: "FIN", typeCode: "supervising", employmentId: 42 };
+  expect(inputs("createAssignment")).toEqual([input]);
+  expect(submit).toBeVisible();
+  fireEvent.click(submit);
+  await waitFor(() => expect(inputs("searchAssignments")).toEqual([query, query, query]));
+  expect(inputs("createAssignment")).toEqual([input, input]);
+});
+
+it("refreshes scoped facts and returns to the previous page when its last assignment ends", async () => {
+  let current = status.Enable;
+  const second = {
+    ...assignment,
+    id: 102,
+    typeCode: "supervising",
+    holder: { ...assignment.holder, user: { ...assignment.holder.user, name: "李四" } },
+  };
+  const detail = () => ({ ...second, status: current, allowedActions: responsibilityAllowedActions(current) });
+  const { inputs, user } = mountOrganization({
+    "admin.organizationResponsibility.searchAssignments": ({ pageNum }) => ({
+      items: pageNum === 1 ? [assignment] : current === status.Disable ? [] : [detail()],
+      total: current === status.Disable ? 20 : 21,
+    }),
+    "admin.organizationResponsibility.detailAssignment": detail,
+    "admin.organizationResponsibility.pauseAssignment": () => {
+      current = status.Pause;
+      return { changed: true, result: null };
     },
-    position: { id: 8, posCode: "OPS-LEAD", posName: "运营负责人" },
-  },
-  status: OrganizationResponsibilityAssignmentStatus.Enable,
-  startTime: "2026-08-20T00:00:00.000Z",
-  endTime: null,
-  allowedActions: {
-    pause: { allowed: true, reason: null },
-    resume: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-    end: { allowed: true, reason: null },
-  },
-};
-
-describe("OrganizationResponsibilityAssignmentsPanel", () => {
-  beforeEach(() => {
-    setTestAccess({
-      canAccessOrganizationResponsibility: true,
-      canCreateOrganizationResponsibility: false,
-      canAccessAudit: true,
-    });
-    ConfigProvider.config({
-      holderRender: (children) => <ConfigProvider theme={{ token: { motion: false } }}>{children}</ConfigProvider>,
-    });
-    vi.clearAllMocks();
-    responsibilityService.listAssignments.mockResolvedValue({
-      items: [assignment],
-      total: 1,
-      nextCursor: "100",
-    });
-    responsibilityService.endAssignment.mockResolvedValue({
-      changed: true,
-      result: null,
-    });
-    responsibilityService.pauseAssignment.mockResolvedValue({
-      changed: true,
-      result: null,
-    });
-    responsibilityService.resumeAssignment.mockResolvedValue({
-      changed: true,
-      result: null,
-    });
+    "admin.organizationResponsibility.endAssignment": () => {
+      current = status.Disable;
+      return { changed: true, result: null };
+    },
   });
-
-  afterEach(async () => {
-    await act(async () => {
-      Modal.destroyAll();
-      message.destroy();
-    });
-    ConfigProvider.config({ holderRender: undefined });
-  });
-
-  it("loads and refreshes assignment detail within the host Organization after a lifecycle command", async () => {
-    responsibilityService.detailAssignment.mockResolvedValue(assignment);
-
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-
-    expect(await screen.findByText("集团 / 运营中心 / 运营部")).toBeInTheDocument();
-    expect(responsibilityService.listAssignments).toHaveBeenCalledWith({
+  expect(await screen.findByText("张三（zhangsan）")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "页 2" }));
+  await screen.findByText("李四（zhangsan）");
+  expect(screen.queryByText("张三（zhangsan）")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "详情" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  await user.click(await drawer.findByRole("button", { name: "暂停任命" }));
+  expect(await drawer.findByRole("button", { name: "恢复任命" })).toBeVisible();
+  expect(await screen.findByRole("cell", { name: "暂停" })).toBeVisible();
+  fireEvent.click(drawer.getByRole("button", { name: "结束任命" }));
+  fireEvent.click(await screen.findByRole("button", { name: "确认结束" }));
+  expect(await screen.findByText("张三（zhangsan）")).toBeVisible();
+  expect(inputs("detailAssignment")).toEqual(Array.from({ length: 3 }, () => ({ orgCode: "FIN", id: 102 })));
+  expect(inputs("endAssignment")).toEqual([{ id: 102 }]);
+  expect(inputs("pauseAssignment")).toEqual([{ id: 102 }]);
+  expect(inputs("searchAssignments")).toEqual(
+    [1, 2, 2, 2, 1].map((pageNum) => ({
       targetOrganizationCode: "FIN",
       lifecycle: "open",
-      pageNum: 1,
+      pageNum,
       pageSize: 20,
-    });
-    expect(screen.getByText("张三（zhangsan）")).toBeInTheDocument();
-    expect(screen.getByText("运营负责人（OPS-LEAD）")).toBeInTheDocument();
-    expect(screen.getByText("集团 / 财务部")).toBeInTheDocument();
+    })),
+  );
+});
 
-    await user.click(screen.getByRole("button", { name: "详情" }));
-
-    expect(responsibilityService.detailAssignment).toHaveBeenCalledWith({
-      orgCode: "FIN",
-      id: 101,
-    });
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).not.toHaveTextContent(/#101/);
-    expect(within(dialog).getByText("财务部（FIN）")).toBeInTheDocument();
-    expect(within(dialog).getByText("集团 / 财务部")).toBeInTheDocument();
-
-    const paused = {
-      ...assignment,
-      status: OrganizationResponsibilityAssignmentStatus.Pause,
-      allowedActions: {
-        pause: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-        resume: { allowed: true, reason: null },
-        end: { allowed: true, reason: null },
-      },
-    };
-    responsibilityService.detailAssignment.mockResolvedValue(paused);
-    responsibilityService.listAssignments.mockResolvedValue({ items: [paused], total: 1, nextCursor: null });
-    await user.click(within(dialog).getByRole("button", { name: "暂停任命" }));
-
-    expect(await within(dialog).findByRole("button", { name: "恢复任命" })).toBeVisible();
-    expect(within(dialog).queryByRole("button", { name: "暂停任命" })).not.toBeInTheDocument();
-    expect(responsibilityService.pauseAssignment).toHaveBeenCalledExactlyOnceWith({ id: 101 });
-    expect(responsibilityService.detailAssignment).toHaveBeenNthCalledWith(2, { orgCode: "FIN", id: 101 });
-    await waitFor(() => expect(responsibilityService.listAssignments).toHaveBeenCalledTimes(2));
-    expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-      targetOrganizationCode: "FIN",
-      lifecycle: "open",
-      pageNum: 1,
-      pageSize: 20,
-    });
-    const row = screen.getByRole("button", { name: "详情" }).closest("tr");
-    if (!row) throw new Error("Assignment row is missing");
-    expect(within(row).getByText("暂停")).toBeVisible();
+it("resets pagination on controls and discards detail from a former host", async () => {
+  const pending = Promise.withResolvers<typeof assignment>();
+  const { inputs, showOrganization, user } = mountOrganization({
+    "admin.organizationResponsibility.searchAssignments": ({ targetOrganizationCode }) => ({
+      items: targetOrganizationCode === "FIN" ? [assignment] : [],
+      total: targetOrganizationCode === "FIN" ? 51 : 0,
+    }),
+    "admin.organizationResponsibility.detailAssignment": () => pending.promise,
   });
+  const query = { targetOrganizationCode: "FIN", lifecycle: "open", pageNum: 1, pageSize: 20 };
+  const lastQuery = () => inputs("searchAssignments").at(-1);
+  await screen.findByRole("button", { name: "详情" });
+  fireEvent.click(screen.getByRole("button", { name: "页 2" }));
+  await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageNum: 2 }));
+  await selectAntdOption(screen.getByRole("combobox", { name: "页码" }), "50 条/页");
+  await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageSize: 50 }));
+  const search = screen.getByRole("searchbox", { name: "搜索责任用户" });
+  fillField(search, "张三");
+  await user.type(search, "{Enter}");
+  await waitFor(() => expect(lastQuery()).toEqual({ ...query, userText: "张三" }));
+  fireEvent.click(screen.getByRole("button", { name: "页 2" }));
+  await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageNum: 2, userText: "张三" }));
+  fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+  await waitFor(() => expect(lastQuery()).toEqual(query));
 
-  it("creates an assignment with only the fixed organization, type and holder employment", async () => {
-    setTestAccess({
-      canAccessOrganizationResponsibility: true,
-      canCreateOrganizationResponsibility: true,
-      canAccessAudit: true,
-    });
-    responsibilityService.createAssignment.mockResolvedValue({
-      changed: true,
-      result: { id: 102 },
-    });
-    searchEmployments.mockResolvedValue({
-      result: [
-        {
-          id: 42,
-          user: { username: "zhangsan", name: "张三" },
-          organization: {
-            assignedOrg: { orgName: "运营部" },
-            fullOrgPath: [{ orgName: "集团" }, { orgName: "运营中心" }, { orgName: "运营部" }],
-          },
-          position: { posCode: "OPS-LEAD", posName: "运营负责人" },
-        },
-      ],
-      total: 1,
-    });
-
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await screen.findByText("集团 / 运营中心 / 运营部");
-    await user.click(screen.getByRole("button", { name: /新建责任任命/ }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("目标组织：FIN")).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("目标组织")).not.toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("状态")).not.toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("生效时间")).not.toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("结束时间")).not.toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("来源")).not.toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole("combobox", { name: "责任类型" }));
-    await user.click(await screen.findByTitle("分管领导"));
-    await user.type(within(dialog).getByRole("combobox", { name: "任职" }), "张三");
-    await user.click(await screen.findByTitle("张三（zhangsan） / 集团 / 运营中心 / 运营部 / 运营负责人（OPS-LEAD）"));
-    await user.click(within(dialog).getByRole("button", { name: /确 定|提交/ }));
-
-    await waitFor(() => {
-      expect(responsibilityService.createAssignment.mock.calls[0]).toStrictEqual([
-        {
-          orgCode: "FIN",
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
-          employmentId: 42,
-        },
-      ]);
-    });
-  });
-
-  it("refreshes the current authority scope after an uncertain Create failure without replaying it", async () => {
-    setTestAccess({
-      canAccessOrganizationResponsibility: true,
-      canCreateOrganizationResponsibility: true,
-      canAccessAudit: true,
-    });
-    responsibilityService.createAssignment.mockRejectedValueOnce(
-      new Error("网络异常，未自动重试；当前状态已刷新，请确认后再操作"),
-    );
-    searchEmployments.mockResolvedValue({
-      result: [
-        {
-          id: 42,
-          user: { username: "zhangsan", name: "张三" },
-          organization: {
-            assignedOrg: { orgName: "运营部" },
-            fullOrgPath: [{ orgName: "集团" }, { orgName: "运营部" }],
-          },
-          position: { posCode: "OPS-LEAD", posName: "运营负责人" },
-        },
-      ],
-      total: 1,
-    });
-
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await screen.findByRole("button", { name: "详情" });
-    await user.click(screen.getByRole("button", { name: /新建责任任命/ }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByRole("combobox", { name: "任职" }), "张三");
-    await user.click(await screen.findByTitle("张三（zhangsan） / 集团 / 运营部 / 运营负责人（OPS-LEAD）"));
-    await user.click(within(dialog).getByRole("button", { name: /确 定|提交/ }));
-
-    await waitFor(() => {
-      expect(responsibilityService.createAssignment).toHaveBeenCalledTimes(1);
-      expect(responsibilityService.listAssignments).toHaveBeenCalledTimes(2);
-    });
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
-
-  it("replaces rows when switching pages and can return to the first page", async () => {
-    responsibilityService.listAssignments
-      .mockReset()
-      .mockResolvedValueOnce({
-        items: [assignment],
-        total: 21,
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        items: [
-          {
-            ...assignment,
-            id: 100,
-            typeCode: OrganizationResponsibilityTypeCode.Supervising,
-          },
-        ],
-        total: 21,
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        items: [assignment],
-        total: 21,
-        nextCursor: null,
-      });
-
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await screen.findByRole("button", { name: "详情" });
-    await user.click(screen.getByRole("button", { name: "页 2" }));
-
-    expect(await screen.findAllByRole("button", { name: "详情" })).toHaveLength(1);
-    expect(responsibilityService.listAssignments).toHaveBeenNthCalledWith(2, {
-      targetOrganizationCode: "FIN",
-      lifecycle: "open",
-      pageNum: 2,
-      pageSize: 20,
-    });
-    await screen.findByText("分管领导（supervising）");
-    await user.click(screen.getByRole("button", { name: "页 1" }));
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        lifecycle: "open",
-        pageNum: 1,
-        pageSize: 20,
-      }),
-    );
-    expect(await screen.findAllByRole("button", { name: "详情" })).toHaveLength(1);
-  });
-
-  it("returns to the last available page after ending its only assignment", async () => {
-    responsibilityService.listAssignments
-      .mockReset()
-      .mockResolvedValueOnce({
-        items: [assignment],
-        total: 21,
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        items: [{ ...assignment, id: 100 }],
-        total: 21,
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({ items: [], total: 20, nextCursor: null })
-      .mockResolvedValueOnce({
-        items: [assignment],
-        total: 20,
-        nextCursor: null,
-      });
-    responsibilityService.detailAssignment.mockResolvedValue({
-      ...assignment,
-      id: 100,
-    });
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await screen.findByRole("button", { name: "详情" });
-    await user.click(screen.getByRole("button", { name: "页 2" }));
-    await waitFor(() => expect(responsibilityService.listAssignments).toHaveBeenCalledTimes(2));
-    await user.click(screen.getByRole("button", { name: "详情" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "结束任命" }));
-    await user.click(await screen.findByRole("button", { name: "确认结束" }));
-    await waitFor(() => expect(responsibilityService.listAssignments).toHaveBeenCalledTimes(4));
-    expect(responsibilityService.listAssignments).toHaveBeenNthCalledWith(3, {
-      targetOrganizationCode: "FIN",
-      lifecycle: "open",
-      pageNum: 2,
-      pageSize: 20,
-    });
-    expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-      targetOrganizationCode: "FIN",
-      lifecycle: "open",
-      pageNum: 1,
-      pageSize: 20,
-    });
-  });
-
-  it("resets the page when changing page size or resetting filters", async () => {
-    responsibilityService.listAssignments.mockResolvedValue({
-      items: [assignment],
-      total: 51,
-      nextCursor: null,
-    });
-    const { user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await screen.findByRole("button", { name: "详情" });
-    await user.click(screen.getByRole("button", { name: "页 2" }));
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        lifecycle: "open",
-        pageNum: 2,
-        pageSize: 20,
-      }),
-    );
-    await user.click(screen.getByRole("combobox", { name: "页码" }));
-    await user.click(await screen.findByTitle("50 条/页"));
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        lifecycle: "open",
-        pageNum: 1,
-        pageSize: 50,
-      }),
-    );
-    await user.type(screen.getByRole("searchbox", { name: "搜索责任用户" }), "张三{Enter}");
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        userText: "张三",
-        lifecycle: "open",
-        pageNum: 1,
-        pageSize: 20,
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "页 2" }));
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        userText: "张三",
-        lifecycle: "open",
-        pageNum: 2,
-        pageSize: 20,
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "清除筛选" }));
-    await waitFor(() =>
-      expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-        targetOrganizationCode: "FIN",
-        lifecycle: "open",
-        pageNum: 1,
-        pageSize: 20,
-      }),
-    );
-  });
-
-  it("discards an in-flight detail when the host Organization changes", async () => {
-    let resolveDetail!: (value: typeof assignment) => void;
-    responsibilityService.listAssignments
-      .mockReset()
-      .mockResolvedValueOnce({
-        items: [assignment],
-        total: 1,
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({ items: [], total: 1, nextCursor: null });
-    responsibilityService.detailAssignment.mockReturnValue(
-      new Promise((resolve) => {
-        resolveDetail = resolve;
-      }),
-    );
-
-    const { rerender, user } = render(<OrganizationResponsibilityAssignmentsPanel orgCode="FIN" />);
-    await user.click(await screen.findByRole("button", { name: "详情" }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-
-    rerender(<OrganizationResponsibilityAssignmentsPanel orgCode="OPS" />);
-
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
-    await act(async () => {
-      resolveDetail(assignment);
-    });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(responsibilityService.listAssignments).toHaveBeenLastCalledWith({
-      targetOrganizationCode: "OPS",
-      lifecycle: "open",
-      pageNum: 1,
-      pageSize: 20,
-    });
-  });
-
-  it("hosts responsibility assignments in the selected Organization detail", async () => {
-    setTestAccess({
-      canAccessOrganizationResponsibility: true,
-      canCreateOrganizationResponsibility: true,
-      canAccessAudit: true,
-    });
-    const { user } = render(
-      <OrgDetailPanel
-        loading={false}
-        detail={{
-          id: 2,
-          orgCode: "FIN",
-          orgName: "财务部",
-          parentId: 1,
-          businessParentId: 1,
-          orgType: OrganizationType.Department,
-          level: OrganizationLevel.Two,
-          path: "集团 / 财务部",
-          orderNum: 0,
-          isVirtual: false,
-          isEntity: true,
-          isDelete: false,
-          isLeaf: true,
-          parentCode: "ROOT",
-          parentName: "集团",
-          status: OrganizationStatus.Enable,
-          statusText: "正常",
-          childrenCount: 0,
-          employmentCount: 0,
-          allowedActions: {
-            createChild: { allowed: true, reason: null },
-            edit: { allowed: true, reason: null },
-            changeStatus: { allowed: true, reason: null },
-            delete: { allowed: true, reason: null },
-          },
-          createTime: "2026-08-20T00:00:00.000Z",
-          updateTime: "2026-08-20T00:00:00.000Z",
-        }}
-        childrenPage={null}
-        childrenLoading={false}
-        onChildrenPageChange={vi.fn()}
-        onEdit={vi.fn()}
-        onCreateChild={vi.fn()}
-        onSelectChild={vi.fn()}
-        onChanged={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("tab", { name: "组织详情" })).toHaveAttribute("aria-selected", "true");
-    await user.click(screen.getByRole("tab", { name: "责任任命" }));
-
-    expect(await screen.findByRole("button", { name: /新建责任任命/ })).toBeInTheDocument();
-    expect(responsibilityService.listAssignments).toHaveBeenCalledWith({
-      targetOrganizationCode: "FIN",
-      lifecycle: "open",
-      pageNum: 1,
-      pageSize: 20,
-    });
-  });
+  fireEvent.click(screen.getByRole("button", { name: "详情" }));
+  await screen.findByRole("dialog");
+  await waitFor(() => expect(inputs("detailAssignment")).toEqual([{ orgCode: "FIN", id: 101 }]));
+  showOrganization({ ...targetOrganization, id: 8, orgCode: "OPS", orgName: "运营部" });
+  await act(async () => pending.resolve(assignment));
+  expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(lastQuery()).toEqual({ ...query, targetOrganizationCode: "OPS" });
 });

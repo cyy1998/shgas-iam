@@ -36,58 +36,35 @@ describe("Role assignments", () => {
     }
   });
 
-  it("closes a committed assignment creation and retains the repair warning", async () => {
-    const requests = mutation("assignments.create", false, 500, true);
+  it.each([false, true])("creates an assignment and rereads detail after committed failure=%s", async (committed) => {
+    const requests = mutation("assignments.create", true, committed ? 500 : undefined, committed);
     const { user } = await assignments();
     await user.click(screen.getByRole("button", { name: "新增分配" }));
     const form = await findModal("新增角色分配");
     await user.click(form.getByRole("combobox", { name: "" }));
     await user.click(await screen.findByText("授权根 A (ROOT-A)", { exact: true }));
     await user.click(form.getByRole("button", { name: /确\s*定/ }));
+    const feedback = committed ? /操作已生效，但后续处理失败/ : "分配已创建";
+    expect(await screen.findByText(feedback)).toBeVisible();
     await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-    expect(await screen.findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复")).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByText("新增角色分配", { selector: ".ant-modal-title" })).not.toBeInTheDocument(),
     );
     expect(requests).toHaveLength(1);
   });
 
-  it("creates an assignment and refreshes the committed detail", async () => {
-    const requests = mutation("assignments.create");
-    const { user } = await assignments();
-    await user.click(screen.getByRole("button", { name: "新增分配" }));
-    const form = await findModal("新增角色分配");
-    await user.click(form.getByRole("combobox", { name: "" }));
-    await user.click(await screen.findByText("授权根 A (ROOT-A)", { exact: true }));
-    await user.click(form.getByRole("button", { name: /确\s*定/ }));
-    expect(await screen.findByText("分配已创建")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it.each([true, false])("reports assignment scope changed=%s", async (changed) => {
-    const requests = mutation("assignments.updateScope", changed);
+  it.each([
+    [true, undefined, "作用范围已更新"],
+    [false, undefined, "无需修改"],
+    [false, 500, /操作已生效，但后续处理失败/],
+  ] as const)("reports an assignment scope write with changed=%s and HTTP %s", async (changed, status, feedback) => {
+    const requests = mutation("assignments.updateScope", changed, status, status === 500);
     const { user } = await assignments();
     await user.click(screen.getByRole("button", { name: "含下级" }));
-    expect(await screen.findByText(changed ? "作用范围已更新" : "无需修改")).toBeInTheDocument();
-    expect(requests).toEqual([
-      {
-        "0": {
-          roleCode: "reader",
-          assignmentId: 10,
-          includeDescendants: true,
-        },
-      },
-    ]);
-  });
-  it("refreshes an assignment committed failure without replay or losing its warning", async () => {
-    const requests = mutation("assignments.updateScope", false, 500, true);
-    const { user } = await assignments();
-    await user.click(screen.getByRole("button", { name: "含下级" }));
+    expect(await screen.findByText(feedback)).toBeVisible();
     await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
     await waitFor(() => expect(reads.assignments.mock.calls.length).toBeGreaterThan(1));
-    expect(await screen.findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
+    expect(requests).toEqual([{ "0": { roleCode: "reader", assignmentId: 10, includeDescendants: true } }]);
   });
   it("deletes an assignment and refreshes its list", async () => {
     const requests = mutation("assignments.delete");

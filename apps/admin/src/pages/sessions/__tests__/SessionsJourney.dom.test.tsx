@@ -35,17 +35,17 @@ it("loads application sessions per root on demand, paginates, and clears actions
   const currentRow = within(await screen.findByRole("row", { name: /张三/ }));
   const otherRow = within(screen.getByRole("row", { name: /已删除用户/ }));
   expect(app.inputs("listSessions")).toMatchObject([{ conditions: { kind: "userSession" } }]);
-  await act(async () => app.user.click(currentRow.getByRole("button", { name: "应用会话" })));
+  fireEvent.click(currentRow.getByRole("button", { name: "应用会话" }));
   const client = await screen.findByText("ps-current-app-1");
   const expanded = client.closest<HTMLElement>(".ant-table-expanded-row");
   if (!expanded) throw new Error("Expected the ClientSession in an expanded row");
-  await app.user.click(within(expanded).getByRole("button", { name: "下一页" }));
+  fireEvent.click(within(expanded).getByRole("button", { name: "下一页" }));
   await screen.findByText("ps-current-app-2");
   expect(app.inputs("listSessions").at(-1)).toMatchObject({
     conditions: { kind: "clientSession", userSessionId: "ps-current" },
     pageNum: 2,
   });
-  await app.user.click(otherRow.getByRole("button", { name: "应用会话" }));
+  fireEvent.click(otherRow.getByRole("button", { name: "应用会话" }));
   await screen.findByText("ps-deleted-app-1");
   expect(app.inputs("listSessions").at(-1)).toMatchObject({
     conditions: { kind: "clientSession", userSessionId: "ps-deleted" },
@@ -81,12 +81,12 @@ it.each(["switch-root", "refresh-root"])("ignores a late application response af
   server.events.on("response:mocked", onResponse);
   try {
     const buttons = await screen.findAllByRole("button", { name: "应用会话" });
-    await app.user.click(buttons[0]);
+    fireEvent.click(buttons[0]);
     await started.promise;
     allowed = false;
     if (change === "switch-root") {
       const second = (await screen.findAllByRole("button", { name: "应用会话" }))[0];
-      await app.user.click(second);
+      fireEvent.click(second);
       await screen.findByText("暂无应用会话");
     } else {
       await app.click("手动刷新");
@@ -179,7 +179,7 @@ it.each([false, true])(
     const mutation = restriction ? "releaseLoginRestriction" : "revokeSessions";
     if (restriction) await app.tab(tabName);
     const row = within(await screen.findByRole("row", { name: /已删除用户/ }));
-    await app.user.click(row.getByRole("button", { name: restriction ? "解除限制" : "下线该用户全部" }));
+    fireEvent.click(row.getByRole("button", { name: restriction ? "解除限制" : "下线该用户全部" }));
     const reads = app.inputs(listName).length;
     await app.click(restriction ? "确认解除" : "确认下线");
     const warning = "操作可能已生效，但审计记录失败，请刷新确认且不要自动重试";
@@ -233,43 +233,37 @@ it.each(["changed", "expired", "unavailable"] as const)(
   },
 );
 
-it.each([false, true])("distinguishes an empty inventory from unavailable login state (%s)", async (unavailable) => {
+it("clears stale actions on either tab and distinguishes an empty inventory from unavailability", async () => {
+  let offline = false;
+  let empty = false;
   const app = open({
-    "admin.sessionManagement.listSessions": () => (unavailable ? loginStateUnavailable : list([])),
+    "admin.sessionManagement.listSessions": () =>
+      offline ? loginStateUnavailable : list(empty ? [] : firstPageSessions),
+    "admin.sessionManagement.listLoginRestrictions": () =>
+      offline ? loginStateUnavailable : list(firstPageLoginRestrictions),
   });
-  if (unavailable) {
-    expect(await screen.findByText("登录状态服务暂时不可用")).toBeVisible();
-    expect(screen.queryByText("暂无数据")).not.toBeInTheDocument();
-  } else {
-    expect(
-      await within(await screen.findByRole("tabpanel", { name: "会话记录" })).findByText("暂无数据", {
-        selector: ".ant-empty-description",
-      }),
-    ).toBeVisible();
-    expect(screen.queryByText("加载失败")).not.toBeInTheDocument();
-  }
-  expect(app.inputs("revokeSessions")).toEqual([]);
-});
-
-it.each(["会话记录", "临时登录限制"] as const)(
-  "clears stale rows and actions when %s cannot be refreshed",
-  async (tab) => {
-    let offline = false;
-    const app = open({
-      "admin.sessionManagement.listSessions": () => (offline ? loginStateUnavailable : list(firstPageSessions)),
-      "admin.sessionManagement.listLoginRestrictions": () =>
-        offline ? loginStateUnavailable : list(firstPageLoginRestrictions),
-    });
-    const restrictions = tab === "临时登录限制";
-    if (restrictions) await app.tab(tab);
-    const row = within(await screen.findByRole("row", { name: /已删除用户/ }));
-    const action = restrictions ? "解除限制" : "下线该用户全部";
+  for (const [tab, action, procedure] of [
+    ["会话记录", "下线该用户全部", "listSessions"],
+    ["临时登录限制", "解除限制", "listLoginRestrictions"],
+  ] as const) {
+    if (tab === "临时登录限制") await app.tab(tab);
+    const panel = within(await screen.findByRole("tabpanel", { name: tab }));
+    const row = within(await panel.findByRole("row", { name: /已删除用户/ }));
     expect(row.getByRole("button", { name: action })).toBeEnabled();
     offline = true;
     await app.click("手动刷新");
-    expect(await screen.findByText("登录状态服务暂时不可用")).toBeVisible();
-    expect(screen.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
-    expect(app.inputs(restrictions ? "listLoginRestrictions" : "listSessions")).toHaveLength(2);
-  },
-);
+    expect(await panel.findByText("登录状态服务暂时不可用")).toBeVisible();
+    expect(panel.queryByText("暂无数据")).not.toBeInTheDocument();
+    expect(panel.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: action })).not.toBeInTheDocument();
+    expect(app.inputs(procedure)).toHaveLength(2);
+    offline = false;
+  }
+  empty = true;
+  await app.tab("会话记录");
+  await app.click("手动刷新");
+  const sessions = within(await screen.findByRole("tabpanel", { name: "会话记录" }));
+  expect(await sessions.findByText("暂无数据", { selector: ".ant-empty-description" })).toBeVisible();
+  expect(sessions.queryByText("加载失败")).not.toBeInTheDocument();
+  expect(app.inputs("revokeSessions")).toEqual([]);
+});

@@ -1,315 +1,159 @@
 import PositionsPage from "@admin/pages/positions";
-import PositionFormModal from "@admin/pages/positions/components/PositionFormModal";
-import { HttpResponse, http } from "msw";
-import { type ComponentProps, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fillField, findModal } from "~admin/test/mocks/factories";
-import { adminPositionSearchResult } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc } from "~admin/test/mocks/rpc";
+import { PositionStatus } from "@iam/contracts";
+import { expect, it } from "vitest";
+import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { adminPositions } from "~admin/test/mocks/fixtures";
+import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { render, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
 
-beforeEach(() => {
-  server.use(mockAdminRpc().handler);
-});
+const position = adminPositions[0];
+const done = { changed: true, result: null };
+const careerLevel = {
+  entityType: "position",
+  code: "career_level",
+  displayName: "岗位职级",
+  valueType: "text",
+  description: null,
+  orderNum: 0,
+  enabled: true,
+  options: [],
+} as const;
 
-function mutationResponse(procedure: string, changed: boolean) {
-  const requests: unknown[] = [];
-  server.use(
-    http.post(`*/rpc/admin.position.${procedure}`, async ({ request }) => {
-      requests.push(await request.json());
-      return HttpResponse.json([
-        {
-          result: {
-            data: {
-              changed,
-              result: procedure === "create" ? adminPositionSearchResult.result[0] : null,
-            },
-          },
-        },
-      ]);
-    }),
-  );
-  return requests;
-}
-
-function Form({
-  editing,
-  onSuccess,
-}: Pick<ComponentProps<typeof PositionFormModal>, "onSuccess"> & { editing: boolean }) {
-  const [open, setOpen] = useState(true);
-  return (
-    <PositionFormModal
-      open={open}
-      initialValues={editing ? { ...adminPositionSearchResult.result[0], isDelete: false, statusText: "正常" } : null}
-      onOpenChange={setOpen}
-      onSuccess={onSuccess}
-    />
-  );
-}
-
-function renderForm(editing = false) {
-  const onSuccess = vi.fn();
+function mountPositions(overrides: RpcResolvers) {
+  const rpc = mockAdminRpc(overrides);
+  server.use(rpc.handler);
   return {
-    ...render(<Form editing={editing} onSuccess={onSuccess} />),
-    onSuccess,
+    ...render(<PositionsPage />),
+    inputs: (action: string) => rpc.requests.filter(({ procedure }) => procedure === action).map(({ input }) => input),
   };
 }
 
-describe("Position management", () => {
-  const careerLevel = {
-    entityType: "position",
-    code: "career_level",
-    displayName: "岗位职级",
-    description: null,
-    orderNum: 0,
-    enabled: true,
-    valueType: "text",
-    options: [],
-  } as const;
+async function edit() {
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  return within(await screen.findByRole("dialog"));
+}
 
-  it("creates a position with a definition configured from the position list", async () => {
-    const requests = mutationResponse("create", true);
-    const definitionRequests: unknown[] = [];
-    let definitions: Array<typeof careerLevel> = [];
-    server.use(
-      http.get("*/rpc/admin.customAttribute.list", () => HttpResponse.json([{ result: { data: definitions } }])),
-      http.post("*/rpc/admin.customAttribute.create", async ({ request }) => {
-        definitionRequests.push(await request.json());
-        definitions = [careerLevel];
-        return HttpResponse.json([{ result: { data: { changed: true, result: careerLevel } } }]);
-      }),
-    );
-    const { user } = render(<PositionsPage />);
-    await screen.findByText(adminPositionSearchResult.result[0].posName);
-    await user.click(screen.getByRole("button", { name: "自定义属性" }));
-    const drawer = await findModal("自定义属性定义");
-    await drawer.findByText("暂无自定义属性定义");
-    await user.click(drawer.getByRole("button", { name: "新建属性定义" }));
-    fillField(drawer.getByRole("textbox", { name: /属性编码/ }), "career_level");
-    fillField(drawer.getByRole("textbox", { name: /显示名称/ }), "岗位职级");
-    await user.click(drawer.getByRole("button", { name: "保存定义" }));
-    expect(await drawer.findByText("岗位职级")).toBeInTheDocument();
-    expect(definitionRequests).toMatchObject([{ "0": { entityType: "position", code: "career_level" } }]);
-    await user.click(drawer.getByRole("button", { name: "关闭" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "新建岗位" }));
-    const form = within(await screen.findByRole("dialog"));
-    fillField(form.getByRole("textbox", { name: "岗位编码" }), "POS-2");
-    fillField(form.getByRole("textbox", { name: "岗位名称" }), "新岗位");
-    fillField(await form.findByRole("textbox", { name: "岗位职级" }), "P5");
-    await user.click(form.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([{ "0": { customAttributes: { career_level: "P5" } } }]);
+it("defines a position attribute, validates name and code boundaries, then creates and clears the attribute", async () => {
+  let defined = false;
+  let career: string | null = "P5";
+  const { inputs } = mountPositions({
+    "admin.customAttribute.list": () => (defined ? [careerLevel] : []),
+    "admin.customAttribute.create": () => {
+      defined = true;
+      return { changed: true, result: careerLevel };
+    },
+    "admin.position.create": () => ({ changed: true, result: position }),
+    "admin.position.detail": () => ({
+      ...position,
+      customAttributeDefinitions: [careerLevel],
+      customAttributes: { career_level: career },
+    }),
+    "admin.position.update": () => {
+      career = null;
+      return done;
+    },
   });
+  fireEvent.click(await screen.findByRole("button", { name: "自定义属性" }));
+  const drawer = await findModal("自定义属性定义");
+  fireEvent.click(await drawer.findByRole("button", { name: "新建属性定义" }));
+  fillField(drawer.getByRole("textbox", { name: /属性编码/ }), careerLevel.code);
+  fillField(drawer.getByRole("textbox", { name: /显示名称/ }), careerLevel.displayName);
+  fireEvent.click(drawer.getByRole("button", { name: "保存定义" }));
+  await drawer.findByText(careerLevel.displayName);
+  expect(inputs("admin.customAttribute.create")).toMatchObject([{ entityType: "position", code: careerLevel.code }]);
+  fireEvent.click(drawer.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "新建岗位" }));
 
-  it("reads and clears a configured position attribute from the existing position entry", async () => {
-    const requests = mutationResponse("update", true);
-    server.use(
-      http.get("*/rpc/admin.position.detail", () =>
-        HttpResponse.json([
-          {
-            result: {
-              data: {
-                ...adminPositionSearchResult.result[0],
-                customAttributeDefinitions: [careerLevel],
-                customAttributes: { career_level: "P5" },
-              },
-            },
-          },
-        ]),
-      ),
-    );
-    const { user } = render(<PositionsPage />);
-    const details = await screen.findAllByRole("button", { name: "详情" });
-    await user.click(details[0]);
-    const drawer = await findModal("岗位详情");
-    expect(await drawer.findByText("P5")).toBeInTheDocument();
-    await user.click(drawer.getByRole("button", { name: "关闭" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await user.click((await screen.findAllByText("编辑"))[0]);
-    const dialog = within(await screen.findByRole("dialog"));
-    const input = await dialog.findByRole("textbox", { name: "岗位职级" });
-    expect(input).toHaveValue("P5");
-    await user.clear(input);
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([{ "0": { data: { customAttributes: { career_level: null } } } }]);
-  });
-  it("creates a position, closes the form and refreshes the list", async () => {
-    const requests = mutationResponse("create", true);
-    const searches = vi.fn(() => HttpResponse.json([{ result: { data: adminPositionSearchResult } }]));
-    server.use(http.get("*/rpc/admin.position.search", searches));
-    const { user } = render(<PositionsPage />);
-    await screen.findByText(adminPositionSearchResult.result[0].posName);
-    await user.click(screen.getByRole("button", { name: "新建岗位" }));
-    const dialog = within(await screen.findByRole("dialog"));
-    fillField(dialog.getAllByRole("textbox")[0], "  NEW  ");
-    fillField(dialog.getAllByRole("textbox")[1], "  新岗位  ");
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(requests).toEqual([{ "0": { posCode: "NEW", posName: "新岗位", status: 1 } }]);
-    await waitFor(() => expect(searches.mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it.each([true, false])("reports status changed=%s", async (changed) => {
-    const requests = mutationResponse("updateStatus", changed);
-    const { user } = render(<PositionsPage />);
-    await screen.findAllByText("编辑");
-    const statusButtons = screen.getAllByRole("button", { name: "状态" });
-    await user.hover(statusButtons[0]);
-    await user.click(await screen.findByText("切为「暂停」"));
-    expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-  });
-
-  it("saves an edited name without stale status, closes the form and refreshes the list", async () => {
-    const requests = mutationResponse("update", true);
-    const searches = vi.fn(() => HttpResponse.json([{ result: { data: adminPositionSearchResult } }]));
-    server.use(http.get("*/rpc/admin.position.search", searches));
-    const { user } = render(<PositionsPage />);
-    await user.click((await screen.findAllByText("编辑"))[0]);
-    const dialog = within(await screen.findByRole("dialog"));
-    fillField(dialog.getAllByRole("textbox")[1], "  修改后的岗位  ");
-    const searchesBeforeSubmit = searches.mock.calls.length;
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toEqual([
-      {
-        "0": {
-          posCode: adminPositionSearchResult.result[0].posCode,
-          data: {
-            posName: "修改后的岗位",
-            description: adminPositionSearchResult.result[0].description || null,
-          },
-        },
-      },
-    ]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(searches.mock.calls.length).toBeGreaterThan(searchesBeforeSubmit));
-  });
-
-  it("confirms deletion and reports a committed change", async () => {
-    const requests = mutationResponse("delete", true);
-    const { user } = render(<PositionsPage />);
-    await user.click((await screen.findAllByText("删除"))[0]);
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("已删除")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-  });
+  const form = within(await screen.findByRole("dialog"));
+  const submit = form.getByRole("button", { name: /确\s*定/ });
+  const code = form.getByRole("textbox", { name: "岗位编码" });
+  const name = form.getByRole("textbox", { name: "岗位名称" });
+  for (const [posCode, posName, codeError, nameError] of [
+    ["   ", "   ", "请输入岗位编码", "请输入岗位名称"],
+    ["C".repeat(65), "N".repeat(129), "岗位编码最多64个字符", "岗位名称最多128个字符"],
+  ]) {
+    fillField(code, posCode);
+    fillField(name, posName);
+    fireEvent.click(submit);
+    expect(await form.findByText(codeError)).toBeVisible();
+    expect(await form.findByText(nameError)).toBeVisible();
+    expect(inputs("admin.position.create")).toEqual([]);
+  }
+  fillField(code, `  ${"C".repeat(64)}  `);
+  fillField(name, `  ${"N".repeat(128)}  `);
+  fillField(await form.findByRole("textbox", { name: careerLevel.displayName }), "P5");
+  fireEvent.click(submit);
+  expect(await screen.findByText("创建成功")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(inputs("admin.position.create")).toEqual([
+    {
+      posCode: "C".repeat(64),
+      posName: "N".repeat(128),
+      status: PositionStatus.Enable,
+      customAttributes: { career_level: "P5" },
+    },
+  ]);
+  await waitFor(() => expect(inputs("admin.position.search").length).toBeGreaterThan(1));
+  fireEvent.click(screen.getByRole("button", { name: "详情" }));
+  const detail = await findModal("岗位详情");
+  expect(await detail.findByText("P5")).toBeVisible();
+  fireEvent.click(detail.getByRole("button", { name: "关闭" }));
+  const update = await edit();
+  const attribute = await update.findByRole("textbox", { name: careerLevel.displayName });
+  expect(attribute).toHaveValue("P5");
+  fillField(attribute, "");
+  fireEvent.click(update.getByRole("button", { name: /确\s*定/ }));
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  expect(inputs("admin.position.update")).toMatchObject([{ data: { customAttributes: { career_level: null } } }]);
 });
 
-describe("PositionFormModal through the position service", () => {
-  it("validates padded position boundaries after normalization", async () => {
-    const requests = mutationResponse("create", true);
-    const { user, onSuccess } = renderForm();
-    const dialog = within(await screen.findByRole("dialog"));
-    // Validate the submitted boundaries without simulating each character's keyboard events.
-    await user.click(dialog.getAllByRole("textbox")[0]);
-    await user.paste(`  ${"C".repeat(64)}  `);
-    await user.click(dialog.getAllByRole("textbox")[1]);
-    await user.paste(`  ${"N".repeat(128)}  `);
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    expect(onSuccess).toHaveBeenCalledTimes(1);
-    expect(requests).toEqual([
-      {
-        "0": {
-          posCode: "C".repeat(64),
-          posName: "N".repeat(128),
-          status: 1,
-        },
-      },
-    ]);
+it("keeps a rejected edit open and applies changes or no-ops only when submitted", async () => {
+  let attempts = 0;
+  const { inputs } = mountPositions({
+    "admin.position.update": () =>
+      [rpcFailure(404, undefined, "岗位不存在"), done, { ...done, changed: false }][attempts++],
   });
+  let form = await edit();
+  const name = form.getByRole("textbox", { name: "岗位名称" });
+  fillField(name, " 修改后的岗位 ");
+  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  save();
+  expect(await screen.findByText("岗位不存在")).toBeVisible();
+  expect(name).toHaveValue(" 修改后的岗位 ");
+  expect(screen.queryByText("更新成功")).not.toBeInTheDocument();
+  expect(inputs("admin.position.update")).toHaveLength(1);
+  const searchesBefore = inputs("admin.position.search").length;
+  save();
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  await waitFor(() => expect(inputs("admin.position.search").length).toBeGreaterThan(searchesBefore));
+  const expected = { posCode: position.posCode, data: { posName: "修改后的岗位", description: position.description } };
+  expect(inputs("admin.position.update")).toEqual([expected, expected]);
 
-  it.each([
-    {
-      scenario: "blank values",
-      posCode: "   ",
-      posName: "   ",
-      codeError: "请输入岗位编码",
-      nameError: "请输入岗位名称",
-    },
-    {
-      scenario: "overlong values",
-      posCode: "C".repeat(65),
-      posName: "N".repeat(129),
-      codeError: "岗位编码最多64个字符",
-      nameError: "岗位名称最多128个字符",
-    },
-  ])("keeps $scenario in the form without sending a request", async ({ posCode, posName, codeError, nameError }) => {
-    const requests = mutationResponse("create", true);
-    const { user, onSuccess } = renderForm();
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getAllByRole("textbox")[0]);
-    await user.paste(posCode);
-    await user.click(dialog.getAllByRole("textbox")[1]);
-    await user.paste(posName);
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await dialog.findByText(codeError)).toBeInTheDocument();
-    expect(await dialog.findByText(nameError)).toBeInTheDocument();
-    expect(requests).toHaveLength(0);
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
+  form = await edit();
+  await selectAntdOption(form.getByRole("combobox", { name: "状态" }), "暂停");
+  save();
+  expect(await screen.findByText("无需修改")).toBeVisible();
+  expect(inputs("admin.position.update").at(-1)).toMatchObject({ data: { status: PositionStatus.Pause } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
 
-  it("completes a no-op edit and closes the form", async () => {
-    const requests = mutationResponse("update", false);
-    const { user, onSuccess } = renderForm(true);
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("无需修改")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    expect(onSuccess).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+it.each([true, false])("reports the result of status changes (changed=%s) and confirms deletion", async (changed) => {
+  const { inputs, user } = mountPositions({
+    "admin.position.updateStatus": () => ({ ...done, changed }),
+    "admin.position.delete": () => done,
   });
-
-  it("includes an explicitly changed status in the edit patch", async () => {
-    const requests = mutationResponse("update", true);
-    const { user, onSuccess } = renderForm(true);
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("combobox"));
-    await user.click(
-      await screen.findByText("暂停", {
-        selector: ".ant-select-item-option-content",
-      }),
-    );
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(onSuccess).toHaveBeenCalledTimes(1);
-    expect(requests).toMatchObject([{ "0": { data: { status: 2 } } }]);
-  });
-
-  it("keeps a failed edit open and never automatically replays it", async () => {
-    const mutate = vi.fn(() =>
-      HttpResponse.json(
-        [
-          {
-            error: {
-              message: "岗位不存在",
-              code: -32004,
-              data: { code: "NOT_FOUND", httpStatus: 404 },
-            },
-          },
-        ],
-        { status: 404 },
-      ),
-    );
-    server.use(http.post("*/rpc/admin.position.update", mutate));
-    const { user, onSuccess } = renderForm(true);
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("岗位不存在")).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(mutate).toHaveBeenCalledTimes(1);
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(screen.queryByText("更新成功")).not.toBeInTheDocument();
-  });
+  await user.hover(await screen.findByRole("button", { name: "状态" }));
+  await user.click(await screen.findByText("切为「暂停」"));
+  expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeVisible();
+  expect(inputs("admin.position.updateStatus")).toEqual([{ posCode: position.posCode, status: PositionStatus.Pause }]);
+  if (!changed) return;
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+  expect(inputs("admin.position.delete")).toEqual([]);
+  await confirmModal(`删除岗位 ${position.posName}？`);
+  expect(await screen.findByText("已删除")).toBeVisible();
+  expect(inputs("admin.position.delete")).toEqual([{ posCode: position.posCode }]);
 });
