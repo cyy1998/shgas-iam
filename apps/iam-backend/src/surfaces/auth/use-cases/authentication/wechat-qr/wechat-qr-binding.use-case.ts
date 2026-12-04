@@ -1,7 +1,6 @@
 import { CustomError } from "@backend/platform/runtime/errors";
 import { consumeTransactionRollbackConfirmation } from "@backend/platform/unit-of-work";
 import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
-import type { ApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { buildWechatBindingAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import type { AuthorizedWechatQrBinding } from "@backend/surfaces/auth/services/authentication/wechat-qr.state";
 import {
@@ -10,6 +9,7 @@ import {
 } from "@backend/surfaces/auth/services/human-verification/human-verification.type";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { LoginFailedError } from "../login.error";
 import { runLoginProtectionOperation } from "../login-protection.helper";
 import { formatLoginFailureMessage, formatTemporaryLoginRestrictionMessage } from "../login-restriction-message";
@@ -55,7 +55,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   }
 
   function recordFailure(
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
     method: VerifiedWechatBindingAccount["method"],
     reason: string,
     user?: WechatBindingAccount,
@@ -70,7 +70,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function assertUnrestricted(
     user: WechatBindingAccount,
     method: VerifiedWechatBindingAccount["method"],
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
     verified = false,
   ) {
     const restriction = await runLoginProtectionOperation({
@@ -86,7 +86,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function rejectInvalidCredential(input: {
     action: HumanVerificationAction.WechatBindingPassword | HumanVerificationAction.WechatBindingSmsVerify;
     humanContext: HumanVerificationContext;
-    requestContext: ApiRequestContext;
+    requestContext: AuditRequestContext;
     account: WechatBindingAccount;
     method: VerifiedWechatBindingAccount["method"];
     reason: "invalid_password" | "invalid_verification_code";
@@ -108,7 +108,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function verifyPassword(
     binding: AuthorizedWechatQrBinding,
     input: { credential: string; capToken?: string; imageCaptchaProof?: string },
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
   ): Promise<VerifiedWechatBindingAccount> {
     const { username, password } = await deps.credentials.parseWechatBindingPasswordCredential(
       input.credential,
@@ -143,7 +143,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
     return { ...account, method: "password", password: account.password };
   }
 
-  function smsHumanContext(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: ApiRequestContext) {
+  function smsHumanContext(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: AuditRequestContext) {
     return {
       ...createHumanVerificationContext(requestContext, input.phoneNumber),
       imageCaptchaProof: input.imageCaptchaProof,
@@ -151,7 +151,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
     };
   }
 
-  async function sendSms(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: ApiRequestContext) {
+  async function sendSms(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: AuditRequestContext) {
     await deps.humanVerification.ensureActionAllowed(
       HumanVerificationAction.WechatBindingSmsSend,
       input.capToken,
@@ -179,7 +179,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function verifySms(
     binding: AuthorizedWechatQrBinding,
     input: SmsInput & { code: string },
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
   ): Promise<VerifiedWechatBindingAccount> {
     const action = HumanVerificationAction.WechatBindingSmsVerify;
     const humanContext = smsHumanContext(binding, input, requestContext);
@@ -212,7 +212,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function assertAccess(
     account: WechatBindingAccount,
     method: VerifiedWechatBindingAccount["method"],
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
     verified: boolean,
   ) {
     try {
@@ -226,7 +226,7 @@ export function createWechatQrBindingUseCase(deps: WechatQrBindingPorts) {
   async function bind(
     binding: AuthorizedWechatQrBinding,
     account: VerifiedWechatBindingAccount,
-    requestContext: ApiRequestContext,
+    requestContext: AuditRequestContext,
   ) {
     await assertUnrestricted(account, account.method, requestContext, true);
     await assertAccess(account, account.method, requestContext, true);

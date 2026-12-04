@@ -5,8 +5,9 @@ import type {
   OrganizationResponsibilityTypeCode,
 } from "@iam/contracts-core";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
-import type { AdminAuditContext, AuditLogInput } from "../audit.context";
+import type { AdminAuditContext } from "../audit.context";
 
 export function buildOrganizationResponsibilityAssignmentCreateAudit(
   assignment: OrganizationResponsibilityAssignmentRecordCreate & { id: number },

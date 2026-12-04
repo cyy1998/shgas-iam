@@ -8,7 +8,7 @@ import { createSubjectAccessTransitionRepository } from "@backend/platform/db/su
 import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAuthApiRepositories } from "../repositories";
-import type { ClockPort } from "../runtime";
+import type { ClockPort } from "../runtime/types";
 
 export function createAuthApiUnitOfWork(options: {
   db: DbClient;

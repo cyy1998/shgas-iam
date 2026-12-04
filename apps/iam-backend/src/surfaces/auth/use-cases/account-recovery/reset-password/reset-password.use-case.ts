@@ -1,8 +1,8 @@
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { BoundRecoveryAccount } from "@backend/surfaces/auth/services/account-recovery/account-recovery.type";
-import { withApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import {
   buildPasswordResetFailureAudit,
   buildPasswordResetRevocationAudit,
@@ -34,7 +34,7 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
 
       failed = true;
       await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(options.requestContext, buildPasswordResetFailureAudit(user, user.mobile)),
+        withAuditRequestContext(options.requestContext, buildPasswordResetFailureAudit(user, user.mobile)),
       );
       throw new InvalidVerificationCodeError();
     } finally {
@@ -72,7 +72,7 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
     let revocationAudit: PasswordResetResult["revocationAudit"] = "recorded";
     try {
       await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(options.requestContext, buildPasswordResetRevocationAudit(user, details)),
+        withAuditRequestContext(options.requestContext, buildPasswordResetRevocationAudit(user, details)),
       );
     } catch {
       const effectMayHaveOccurred = details.unknown > 0 || details.batchUnconfirmed;
@@ -105,7 +105,7 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
           throw new InvalidVerificationCodeError();
         }
         await tx.auditLogWriter.recordAuditLog(
-          withApiRequestContext(options.requestContext, buildPasswordResetSuccessAudit(user, phoneNumber)),
+          withAuditRequestContext(options.requestContext, buildPasswordResetSuccessAudit(user, phoneNumber)),
         );
       },
       { observability: options.requestContext },

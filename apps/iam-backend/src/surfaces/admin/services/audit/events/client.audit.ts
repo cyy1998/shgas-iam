@@ -1,5 +1,6 @@
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
-import type { AdminAuditContext, AuditLogInput } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 
 export function buildAdminClientAudit(

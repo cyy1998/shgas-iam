@@ -14,10 +14,7 @@ import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/a
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
 import { buildOrganizationAudit } from "@backend/surfaces/admin/services/audit/events/organization.audit";
-import type {
-  CustomAttributeDefinitionReader,
-  CustomAttributeValueWritePort,
-} from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.port";
+import type { CustomAttributeRepository } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.repository";
 import {
   prepareCustomAttributeWrite,
   readActiveCustomAttributes,
@@ -54,7 +51,7 @@ export interface AdminOrganizationTransactionPorts {
     | "countOpenEmploymentsByOrgCode"
     | "softDeleteOrganizationByCode"
   >;
-  customAttributeDefinitions: CustomAttributeValueWritePort;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "lockForValues">;
   auditService: AuditLogWriterPort;
   responsibilityParentLifecycle: {
     assertNoOpenAssignmentsTargetingOrganizationSubtree: (input: { organizationId: number }) => Promise<void>;
@@ -77,7 +74,7 @@ export interface AdminOrganizationServiceDeps {
     | "searchOrganizationsForAdmin"
     | "getOrganizationSelectorNodesForAdmin"
   >;
-  customAttributeDefinitions: CustomAttributeDefinitionReader;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "list">;
   responsibilityReader: {
     hasOpenAssignmentTargetingOrganizationSubtree: (organizationId: number) => Promise<boolean>;
     hasOpenAssignmentTargetingOrganizationSubtreeOutsideScope: (

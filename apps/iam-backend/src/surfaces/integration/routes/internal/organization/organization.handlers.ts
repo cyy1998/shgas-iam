@@ -3,11 +3,11 @@ import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,
 } from "@backend/documents/core/organization";
-import type { AuditLogWriterPort } from "@backend/surfaces/integration/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import {
   getApiAuditRequestContext,
   getInternalAuditActor,
-  withApiRequestContext,
 } from "@backend/surfaces/integration/services/audit/audit.context";
 import { buildInternalPurveyorRegisterAudit } from "@backend/surfaces/integration/services/audit/events/internal.audit";
 import type { OrganizationService } from "@backend/surfaces/integration/services/organization/organization.service";
@@ -71,7 +71,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
     });
     await deps.organizationService.setOrganization(organizationCreateDto);
     await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
+      withAuditRequestContext(
         getApiAuditRequestContext(c),
         buildInternalPurveyorRegisterAudit(getInternalAuditActor(c), {
           orgCode,

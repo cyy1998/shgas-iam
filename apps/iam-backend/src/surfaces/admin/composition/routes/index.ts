@@ -20,7 +20,7 @@ import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/a
 import { createAdminRouter } from "@backend/surfaces/admin/trpc/routers/admin";
 import { createAppRouter } from "@backend/surfaces/admin/trpc/trpc.router";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import type { AdminApiRuntimePorts } from "../runtime";
+import type { AdminApiRuntimePorts } from "../runtime/types";
 import type { AdminApiServices } from "../services";
 import type { AdminApiUseCases } from "../use-cases";
 

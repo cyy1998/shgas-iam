@@ -2,7 +2,7 @@ import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createRequestPasswordResetCodeUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import { createResetPasswordUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/reset-password/reset-password.use-case";
-import type { LoggerPort } from "../runtime";
+import type { LoggerPort } from "../runtime/types";
 import type { ApiServices } from "../services";
 import type { createAuthApiUnitOfWork } from "../tx";
 

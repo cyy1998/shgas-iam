@@ -1,4 +1,5 @@
 import { ClientNotFoundError } from "@backend/directory/domain/client";
+import type { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
@@ -11,7 +12,6 @@ import type {
   AdminClientRuntimeInvalidationPort,
 } from "@backend/surfaces/admin/services/client/client.port";
 import { createAdminClientMutation } from "@backend/surfaces/admin/services/client/client-mutation";
-import type { ClientAdmissionEvaluatorPort } from "./client-admission.port";
 import type { createClientAdmissionRepository } from "./client-admission.repository";
 
 function parseAdmissionFilter(filter: unknown) {
@@ -30,7 +30,7 @@ export interface ClientAdmissionTransactionPorts {
 export interface ClientAdmissionServiceDeps {
   client: Pick<ClientAdmissionRepository, "get">;
   users: Pick<ClientAdmissionRepository, "findSubjectIdentifier">;
-  evaluator: ClientAdmissionEvaluatorPort;
+  evaluator: Pick<ReturnType<typeof createApplicationAdmissionEvaluator>, "evaluate">;
   adminClientCodes: readonly string[];
   invalidation: AdminClientRuntimeInvalidationPort;
   logger: AdminClientMutationLoggerPort;

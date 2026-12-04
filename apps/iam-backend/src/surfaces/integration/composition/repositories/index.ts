@@ -1,8 +1,8 @@
+import { createEmploymentRepository } from "@backend/directory/repositories/employment.repository";
+import { createOrganizationRepository } from "@backend/directory/repositories/organization.repository";
+import { createPositionRepository } from "@backend/directory/repositories/position.repository";
 import type { DbClient } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import { createEmploymentRepository } from "@backend/surfaces/integration/services/employment/employment.repository";
-import { createOrganizationRepository } from "@backend/surfaces/integration/services/organization/organization.repository";
-import { createPositionRepository } from "@backend/surfaces/integration/services/position/position.repository";
 import { createUserRepository } from "@backend/surfaces/integration/services/user/user.repository";
 
 export function createIntegrationRepositories(client: DbClient) {
@@ -10,7 +10,7 @@ export function createIntegrationRepositories(client: DbClient) {
     audit: createAuditRepository(client),
     employment: createEmploymentRepository(client),
     organization: createOrganizationRepository(client),
-    position: createPositionRepository(client),
+    position: createPositionRepository(client, { enabledOnly: true }),
     user: createUserRepository(client),
   };
 }

@@ -1,6 +1,6 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
-import type { AuditLogWriterPort } from "@backend/surfaces/auth/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { buildWechatLoginSuccessAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import { toSessionOrigin } from "@backend/surfaces/auth/services/session/session-origin";
 import { z } from "zod";

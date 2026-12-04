@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { RedisPort } from "@backend/surfaces/auth/composition/runtime";
+import type { RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 

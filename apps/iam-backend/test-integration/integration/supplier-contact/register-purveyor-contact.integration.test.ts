@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { createEmploymentRepository } from "@backend/directory/repositories/employment.repository";
+import { createOrganizationRepository } from "@backend/directory/repositories/organization.repository";
+import { createPositionRepository } from "@backend/directory/repositories/position.repository";
 import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
 import type { DbClient } from "@backend/platform/db";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
@@ -9,9 +12,6 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
 import { createUserRoute } from "@backend/surfaces/integration/routes/internal/user/user.index";
-import { createEmploymentRepository } from "@backend/surfaces/integration/services/employment/employment.repository";
-import { createOrganizationRepository } from "@backend/surfaces/integration/services/organization/organization.repository";
-import { createPositionRepository } from "@backend/surfaces/integration/services/position/position.repository";
 import { createUserRepository } from "@backend/surfaces/integration/services/user/user.repository";
 import type { RegisterPurveyorContactTransactionPorts } from "@backend/surfaces/integration/use-cases/internal/register-purveyor-contact/register-purveyor-contact.port";
 import { createRegisterPurveyorContactUseCase } from "@backend/surfaces/integration/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
@@ -416,7 +416,7 @@ function createTransactionPorts(tx: DbClient, delayLockedMobileMiss: boolean): R
   return {
     employmentRepository: createEmploymentRepository(tx),
     organizationRepository: createOrganizationRepository(tx),
-    positionRepository: createPositionRepository(tx),
+    positionRepository: createPositionRepository(tx, { enabledOnly: true }),
     subjectAccessMutation: {
       async runMutation(_receipt, mutation, resolveTarget) {
         const result = await mutation();

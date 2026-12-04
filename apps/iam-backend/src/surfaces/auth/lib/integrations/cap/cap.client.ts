@@ -1,5 +1,5 @@
 import process from "node:process";
-import type { ClockPort, RedisPort } from "@backend/surfaces/auth/composition/runtime";
+import type { ClockPort, RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import Cap from "@cap.js/server";
 
 type ChallengeData = {

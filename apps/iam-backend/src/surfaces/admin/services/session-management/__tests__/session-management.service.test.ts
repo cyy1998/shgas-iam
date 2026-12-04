@@ -1,8 +1,9 @@
 import { expect, mock, test } from "bun:test";
 import type { CapturedSession } from "@backend/identity/session-kernel";
-import type { AdminAuditContext, AuditLogInput } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { UserStatus } from "@iam/contracts-core";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";
 import {
   AdminLoginStateAuditFailedAfterEffectError,

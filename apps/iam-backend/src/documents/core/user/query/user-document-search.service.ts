@@ -7,11 +7,11 @@ import {
   UserDocumentSearchResultTooLargeError,
   UserDocumentSearchUnavailableError,
 } from "./user-document-search.error";
-import type { UserDocumentSearchRepositoryPort } from "./user-document-search.port";
-import { USER_DOCUMENT_RESULT_LIMIT } from "./user-document-search.port";
 import { prepareUserDocumentProjection } from "./user-document-search.projection";
+import type { UserDocumentSearchRepository } from "./user-document-search.repository";
+import { USER_DOCUMENT_RESULT_LIMIT } from "./user-document-search.repository";
 export interface UserDocumentSearchServiceDeps {
-  readonly documentRepository: UserDocumentSearchRepositoryPort;
+  readonly documentRepository: UserDocumentSearchRepository;
 }
 export function createUserDocumentSearchService(deps: UserDocumentSearchServiceDeps) {
   async function searchParsedDocuments(

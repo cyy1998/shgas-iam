@@ -1,8 +1,8 @@
 import { PublishedUserLoginProfileSchema, UserNotFoundError } from "@backend/directory/domain/user";
-import type { UserDocumentQueryRepositoryPort } from "./user-document-query.port";
+import type { UserDocumentQueryRepository } from "./user-document-query.repository";
 
 export interface UserDocumentQueryServiceDeps {
-  documentRepository: UserDocumentQueryRepositoryPort;
+  documentRepository: UserDocumentQueryRepository;
 }
 
 export function createUserDocumentQueryService(deps: UserDocumentQueryServiceDeps) {

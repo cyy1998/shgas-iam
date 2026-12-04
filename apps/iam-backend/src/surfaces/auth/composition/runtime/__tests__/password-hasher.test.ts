@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createApiPasswordHasher } from "../password-hasher";
+import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 
-const { hashPassword, verifyPassword } = createApiPasswordHasher(4);
+const { hashPassword, verifyPassword } = createPasswordHasher(4);
 
 const EXISTING_BCRYPT_TS_8_HASH = "$2b$04$ZwwFh9CSK/owUc7IdLKdFOPiqfxmljguVbVqfGRZq8J9tkkdrcxH2";
 

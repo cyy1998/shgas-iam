@@ -326,10 +326,10 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
           ...tx,
           organizationRepository: {
             ...tx.organizationRepository,
-            async updateOrganizationByCode(code, patch) {
+            async updateOrganizationByCodeReturningId(code, patch) {
               prechecked.resolve();
               await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCode(code, patch);
+              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
             },
           },
         }),
@@ -367,10 +367,10 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
           ...tx,
           organizationRepository: {
             ...tx.organizationRepository,
-            async updateOrganizationByCode(code, patch) {
+            async updateOrganizationByCodeReturningId(code, patch) {
               prechecked.resolve();
               await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCode(code, patch);
+              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
             },
           },
         }),
@@ -446,10 +446,10 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
           ...tx,
           organizationRepository: {
             ...tx.organizationRepository,
-            async updateOrganizationByCode(code, patch) {
+            async updateOrganizationByCodeReturningId(code, patch) {
               prechecked.resolve();
               await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCode(code, patch);
+              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
             },
           },
         }),
@@ -644,10 +644,10 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
           ...tx,
           organizationRepository: {
             ...tx.organizationRepository,
-            async updateOrganizationByCode(code, patch) {
+            async updateOrganizationByCodeReturningId(code, patch) {
               prechecked.resolve();
               await release.promise;
-              return await tx.organizationRepository.updateOrganizationByCode(code, patch);
+              return await tx.organizationRepository.updateOrganizationByCodeReturningId(code, patch);
             },
           },
         }),

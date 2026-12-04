@@ -1,15 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
-import {
-  intString,
-  logFormatSchema,
-  logLevelSchema,
-  nodeEnvSchema,
-  parseEnvSchema,
-  postgresUrlString,
-} from "@backend/platform/runtime/env-schema";
-import { redisUrlString } from "@backend/platform/runtime/redis/config";
+import { backendEnvFields, intString, parseEnvSchema } from "@backend/platform/runtime/env-schema";
 import { z } from "zod";
 import type { CommandContext } from "./command-context";
 
@@ -26,19 +18,19 @@ export function loadOpsEnvironment(file = new URL("../../../env/ops/.env", impor
 }
 
 const logging = {
-  NODE_ENV: nodeEnvSchema(),
-  IAM_OPS_LOG_LEVEL: logLevelSchema(),
-  IAM_OPS_LOG_FORMAT: logFormatSchema(),
+  NODE_ENV: backendEnvFields.nodeEnv,
+  IAM_OPS_LOG_LEVEL: backendEnvFields.logLevel,
+  IAM_OPS_LOG_FORMAT: backendEnvFields.logFormat,
 };
 const postgres = {
-  IAM_OPS_DATABASE_URL: postgresUrlString(),
+  IAM_OPS_DATABASE_URL: backendEnvFields.databaseUrl,
 };
 const RawOpsEnvSchema = z.object({
   ...postgres,
   ...logging,
 });
 const redis = {
-  IAM_OPS_REDIS_URL: redisUrlString(),
+  IAM_OPS_REDIS_URL: backendEnvFields.redisUrl,
 };
 const userDocument = {
   IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: intString({ default: 100, min: 1 }),

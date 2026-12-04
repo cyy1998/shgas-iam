@@ -7,7 +7,7 @@ import {
   decodeCustomSsoClientCode,
   expireCustomSsoCookies,
 } from "../http/custom-sso-transport";
-import type { MapRetryableUnavailableErrorOptions } from "../http/retryable-unavailable";
+import { type MapRetryableUnavailableErrorOptions, mapRetryableUnavailableError } from "../http/retryable-unavailable";
 import { createSubjectAccessHttpAdapter } from "../http/subject-access";
 import type { AuthenticatedSubjectVariables } from "../types/lib";
 
@@ -27,11 +27,12 @@ export interface PublicAuthenticationDeps<TCapability> {
   ) => Promise<void>;
   runWithCapability: (context: Context, capability: TCapability, next: Next) => Promise<void>;
   shouldPreserveSessionCookie: (error: AuthzUnauthorizedError, clientCode: string) => boolean;
-  mapRetryableError: (error: unknown, options: MapRetryableUnavailableErrorOptions) => unknown;
+  mapRetryableError?: (error: unknown, options: MapRetryableUnavailableErrorOptions) => unknown;
   retryAfterSeconds: number;
 }
 
 export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthenticationDeps<TCapability>) {
+  const mapRetryableError = deps.mapRetryableError ?? mapRetryableUnavailableError;
   return async function publicAuthenticationHandler(c: Context, next: Next) {
     const encodedClientCode = c.req.header("Client");
     const clientCodeResult = ClientCodeSchema.safeParse(
@@ -68,7 +69,7 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
       ) {
         expireCustomSsoCookies(c, sourceCookies);
       }
-      throw deps.mapRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+      throw mapRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }
   };
 }

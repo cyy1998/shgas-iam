@@ -1,3 +1,4 @@
+import type { OrganizationResponsibilityParentLifecycleGuard } from "@backend/directory/assignment-resolution/organization-responsibility/parent-lifecycle";
 import {
   OrganizationAlreadyExistsError,
   OrganizationCodeExistsError,
@@ -6,12 +7,28 @@ import {
   type OrganizationUpdateDto,
   toOrganizationDto,
 } from "@backend/directory/domain/organization";
+import type { OrganizationRepository } from "@backend/directory/repositories/organization.repository";
+import type {
+  OrganizationDocumentChangedField,
+  OrganizationDocumentInvalidation,
+} from "@backend/documents/core/organization/producer";
+import type { UserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { OrganizationStatus } from "@iam/contracts-core";
-import type { ApiOrganizationDocumentChangedField, OrganizationChangePorts } from "./organization.port";
-import type { OrganizationRepository } from "./organization.repository";
 
-export type OrganizationTransactionPorts = OrganizationChangePorts & { organizationRepository: OrganizationRepository };
+export interface OrganizationTransactionPorts {
+  responsibilityParentLifecycle: OrganizationResponsibilityParentLifecycleGuard;
+  organizationDocumentInvalidation: OrganizationDocumentInvalidation;
+  userDocumentInvalidation: UserDocumentInvalidation;
+  organizationRepository: Pick<
+    OrganizationRepository,
+    | "getAnyOrganizationByCode"
+    | "getOrganizationByCode"
+    | "getOrganizationByCodeIncludingDisabled"
+    | "setOrganization"
+    | "updateOrganizationByCodeReturningId"
+  >;
+}
 
 interface OrganizationServiceDeps {
   organizationRepository: Pick<OrganizationRepository, "getOrganizationByCode">;
@@ -52,7 +69,7 @@ export function createOrganizationService(deps: OrganizationServiceDeps) {
 
   async function updateOrganization(orgCode: string, data: OrganizationUpdateDto) {
     return await deps.uow.transaction(async (tx) => {
-      const existing = await tx.organizationRepository.getOrganizationByCodeForAdmin(orgCode);
+      const existing = await tx.organizationRepository.getOrganizationByCodeIncludingDisabled(orgCode);
       if (existing === null) {
         throw new OrganizationNotFoundError("组织不存在");
       }
@@ -62,10 +79,10 @@ export function createOrganizationService(deps: OrganizationServiceDeps) {
           throw new OrganizationCodeExistsError(`组织编码已存在: ${data.orgCode}`);
         }
       }
-      const updated = await tx.organizationRepository.updateOrganizationByCode(orgCode, data);
+      const updated = await tx.organizationRepository.updateOrganizationByCodeReturningId(orgCode, data);
       // Internal writes keep their existing unlocked precheck. A same-value patch can
       // overwrite a concurrent change, so register every explicitly written public field.
-      const changedFields: ApiOrganizationDocumentChangedField[] = [];
+      const changedFields: OrganizationDocumentChangedField[] = [];
       if (data.orgCode !== undefined) changedFields.push("code");
       if (data.orgName !== undefined) changedFields.push("name");
       if (data.orgType !== undefined) changedFields.push("type");

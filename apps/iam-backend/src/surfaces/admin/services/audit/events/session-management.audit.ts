@@ -1,4 +1,4 @@
-import type { AdminAuditContext, AuditLogInput } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import type {
   AdminLoginRestrictionReleaseResult,
   AdminLoginRestrictionTriggerMethodValue,
@@ -8,6 +8,7 @@ import {
   AdminLoginRestrictionCause,
   AdminLoginRestrictionTriggerMethod,
 } from "@backend/surfaces/admin/services/session-management/session-management.type";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 
 interface BuildAdminSessionRevokeAuditBaseInput {
   outcome: "success" | "failure";

@@ -1,3 +1,4 @@
+import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
 import { EmploymentNotFoundError } from "@backend/surfaces/admin/services/employment/contracts";
 import {
@@ -5,13 +6,12 @@ import {
   toEmploymentDto,
 } from "@backend/surfaces/admin/services/employment/employment.schema";
 import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import type { AdminEmploymentEffectiveRoleResolverPort } from "./employment.port";
 import type { EmploymentRepository } from "./employment.repository";
 import type { EmploymentAdminPaginationQueryDto } from "./employment.type";
 
 export interface AdminEmploymentServiceDeps {
   employmentRepository: Pick<EmploymentRepository, "getEmploymentByIdForAdmin" | "searchEmploymentsFuzzyForAdminPaged">;
-  roleAssignmentResolver: AdminEmploymentEffectiveRoleResolverPort;
+  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
   roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
 }
 

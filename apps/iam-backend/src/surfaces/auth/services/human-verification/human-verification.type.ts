@@ -1,5 +1,5 @@
-import type { ApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import type { PublicSmsUsage } from "@iam/contracts-auth";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export type HumanVerificationContext = {
   subject?: string;
@@ -12,7 +12,7 @@ export type HumanVerificationContext = {
 };
 
 export function createHumanVerificationContext(
-  requestContext: Pick<ApiRequestContext, "ip" | "requestId" | "traceId"> | null | undefined,
+  requestContext: Pick<AuditRequestContext, "ip" | "requestId" | "traceId"> | null | undefined,
   subject?: string,
 ): HumanVerificationContext {
   return {

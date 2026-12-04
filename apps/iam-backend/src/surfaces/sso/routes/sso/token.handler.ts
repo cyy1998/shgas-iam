@@ -1,6 +1,6 @@
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
-import { getAuditRequestContext } from "@backend/platform/http/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";
 import type { CustomSsoOperations } from "@backend/protocols/custom-sso";
 import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@backend/protocols/custom-sso";

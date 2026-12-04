@@ -1,4 +1,4 @@
-import { withApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import type { RequestPasswordResetCodeUseCaseDeps } from "./request-password-reset-code.port";
 import type {
@@ -16,7 +16,7 @@ export function createRequestPasswordResetCodeUseCase(deps: RequestPasswordReset
     const phoneNumber = account.mobile;
     await deps.smsChallenge.issue({ purpose: "password_reset", userId: account.id, phone: phoneNumber });
     await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
+      withAuditRequestContext(
         options.requestContext,
         buildSmsCodeSendAudit({
           phoneNumber,

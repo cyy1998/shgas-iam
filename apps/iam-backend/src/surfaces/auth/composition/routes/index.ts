@@ -12,11 +12,13 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
+import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso";
 import { createCustomSsoOperations } from "@backend/protocols/custom-sso";
+import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
 import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
-import { createApiPublicAuthenticationHandler } from "@backend/surfaces/auth/middlewares/public-authentication";
 import { createRootAuthHandlers } from "@backend/surfaces/auth/routes/auth/auth.handlers";
 import * as authRoutes from "@backend/surfaces/auth/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@backend/surfaces/auth/routes/open/image-captcha.routes";
@@ -32,7 +34,7 @@ import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import type { MiddlewareHandler } from "hono";
 import type { AuthApiRepositories } from "../repositories";
-import type { ApiRuntimePorts } from "../runtime";
+import type { ApiRuntimePorts } from "../runtime/types";
 import type { ApiServices } from "../services";
 import type { createAuthApiUnitOfWork } from "../tx";
 import type { ApiUseCases } from "../use-cases";
@@ -163,7 +165,8 @@ export function createAuthApiRoutes(options: {
   account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
-    createApiPublicAuthenticationHandler({
+    createPublicAuthenticationHandler<CustomSsoSubjectDeliveryCapability>({
+      shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {
           const sessions = clientCode === "iam" ? roots : applicationSessions;

@@ -15,8 +15,12 @@ import {
   type CustomAttributeOption,
 } from "@iam/contracts-core/custom-attributes";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
-import type { CustomAttributeDefinitionReader, DefinitionChanges, DefinitionRecord } from "./custom-attribute.port";
-import type { createCustomAttributeRepository } from "./custom-attribute.repository";
+import type {
+  CustomAttributeRepository,
+  createCustomAttributeRepository,
+  DefinitionChanges,
+  DefinitionRecord,
+} from "./custom-attribute.repository";
 import type {
   DefinitionCreateInput,
   DefinitionKey,
@@ -64,7 +68,7 @@ export interface CustomAttributeDefinitionTransactionPorts {
 }
 
 export interface CustomAttributeDefinitionServiceDeps {
-  reader: CustomAttributeDefinitionReader;
+  reader: Pick<CustomAttributeRepository, "list">;
   uow: UnitOfWorkPort<CustomAttributeDefinitionTransactionPorts>;
 }
 

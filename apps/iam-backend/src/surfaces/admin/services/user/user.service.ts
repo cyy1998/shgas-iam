@@ -1,3 +1,4 @@
+import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { selectActiveCustomAttributeValues } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import {
   UserHasOpenClientDelegationError,
@@ -11,9 +12,10 @@ import type {
   SubjectAccessTransitionTarget,
 } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import type { PasswordHasherPort, RandomPort } from "@backend/surfaces/admin/composition/runtime";
+import type { PasswordHasherPort, RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
 import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
 import {
   createAdminMutation,
@@ -23,11 +25,9 @@ import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/a
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
 import { buildAdminUserAudit } from "@backend/surfaces/admin/services/audit/events/user.audit";
-import type {
-  CustomAttributeDefinitionReader,
-  CustomAttributeValueWritePort,
-} from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.port";
+import type { CustomAttributeRepository } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.repository";
 import { prepareCustomAttributeWrite } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute-values";
+import type { EmploymentRepository } from "@backend/surfaces/admin/services/employment/employment.repository";
 import {
   EmploymentDetailDtoSchema,
   toEmploymentDto,
@@ -38,11 +38,6 @@ import { CommonErrorCode, EmploymentStatus, UserStatus } from "@iam/contracts-co
 import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { z } from "zod";
-import type {
-  AdminSubjectAccessLifecyclePort,
-  AdminUserEffectiveRoleResolverPort,
-  AdminUserEmploymentReaderPort,
-} from "./user.port";
 import type { UserRepository } from "./user.repository";
 import type { User, UserAdminCreateDto, UserDetailDto, UserPaginationQueryDto, UserUpdateDto } from "./user.type";
 
@@ -65,7 +60,7 @@ export interface AdminUserTransactionPorts {
     | "revokeWecomExternalBinding"
     | "revokeAllWecomExternalBindings"
   >;
-  customAttributeDefinitions: CustomAttributeValueWritePort;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "lockForValues">;
   auditService: AuditLogWriterPort;
   subjectAccessMutation: {
     runMutation: <T>(
@@ -90,9 +85,9 @@ export interface AdminUserServiceDeps {
     | "listWecomExternalBindings"
     | "searchUsersFuzzyPaged"
   >;
-  customAttributeDefinitions: CustomAttributeDefinitionReader;
-  employmentRepository: AdminUserEmploymentReaderPort;
-  roleAssignmentResolver: AdminUserEffectiveRoleResolverPort;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "list">;
+  employmentRepository: Pick<EmploymentRepository, "getAllEmploymentsByUserIdForAdmin">;
+  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
   roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
   passwordHasher: Pick<PasswordHasherPort, "hashPassword">;
   random: Pick<RandomPort, "password" | "uuid">;
@@ -112,7 +107,7 @@ export interface AdminUserServiceDeps {
     exceptPrincipalSessionId?: string;
     auditContext?: AdminAuditContext;
   }) => Promise<z.infer<typeof SessionEffectSchema>>;
-  subjectAccessLifecycle: AdminSubjectAccessLifecyclePort;
+  subjectAccessLifecycle: Pick<SubjectAccessLifecycle, "run">;
   uow: UnitOfWorkPort<AdminUserTransactionPorts>;
 }
 

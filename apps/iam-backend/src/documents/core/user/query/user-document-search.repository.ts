@@ -6,8 +6,9 @@ import { sql } from "drizzle-orm";
 import { directoryOrderBy, readDirectoryPage } from "../../query/directory-page";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../document";
 import { compileParsedUserDocumentFilter, type ParsedUserDocumentFilter } from "./user-document.filter";
-import { USER_DOCUMENT_RESULT_LIMIT, type UserDocumentSearchRepositoryPort } from "./user-document-search.port";
 import { selectUserDocumentFields, userScalarColumns } from "./user-document-search.projection";
+
+export const USER_DOCUMENT_RESULT_LIMIT = 500;
 
 const visible = sql`${table.searchVisible} AND ${table.schemaVersion} = ${USER_DOCUMENT_SCHEMA_VERSION}`;
 export function createUserDocumentSearchRepository(db: DbClient) {
@@ -51,7 +52,7 @@ export function createUserDocumentSearchRepository(db: DbClient) {
         .limit(USER_DOCUMENT_RESULT_LIMIT + 1);
       return { rows, total: rows.length };
     },
-  } satisfies UserDocumentSearchRepositoryPort;
+  };
 }
 
 export type UserDocumentSearchRepository = ReturnType<typeof createUserDocumentSearchRepository>;

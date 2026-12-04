@@ -1,12 +1,13 @@
 import { InvalidMobileError } from "@backend/directory/domain/user";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
-import type { LoggerPort } from "@backend/surfaces/auth/composition/runtime";
+import type { LoggerPort } from "@backend/surfaces/auth/composition/runtime/types";
 import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
-import type { AuditLogWriterPort } from "@backend/surfaces/auth/services/audit/audit.context";
-import { getApiAuditRequestContext, withApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
+import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import type { CapService } from "@backend/surfaces/auth/services/human-verification/cap.service";
 import { InvalidHumanVerificationSiteError } from "@backend/surfaces/auth/services/human-verification/human-verification.error";
@@ -110,7 +111,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
       if (!user) return;
       await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone });
       await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(requestContext, buildSmsCodeSendAudit({ phoneNumber: phone, usage, username })),
+        withAuditRequestContext(requestContext, buildSmsCodeSendAudit({ phoneNumber: phone, usage, username })),
       );
     }
 

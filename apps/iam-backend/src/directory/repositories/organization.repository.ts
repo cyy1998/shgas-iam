@@ -8,8 +8,18 @@ import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
 import { organizationClosures, organizations } from "@backend/platform/db/schema/public";
+import { and, eq, inArray } from "@backend/platform/db/sql";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
-import { and, eq, inArray } from "drizzle-orm";
+
+import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+
+type OrganizationCreateValues = OrganizationCreateDto & { customAttributes?: CustomAttributeValues };
+type OrganizationUpdateValues = OrganizationUpdateDto & { customAttributes?: CustomAttributeValues };
+type OrganizationRecord = Organization & { customAttributes?: CustomAttributeValues };
+type OrganizationWithRelations = OrganizationRecord & {
+  parent: OrganizationRecord | null;
+  children: OrganizationRecord[];
+};
 
 export function createOrganizationRepository(db: DbClient) {
   async function write<T>(operation: () => Promise<T>): Promise<T> {
@@ -25,6 +35,12 @@ export function createOrganizationRepository(db: DbClient) {
       }
       throw error;
     }
+  }
+  function updateByCode(orgCode: string, data: OrganizationUpdateValues) {
+    return db
+      .update(organizations)
+      .set(compactUpdate(data))
+      .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)));
   }
 
   return {
@@ -45,7 +61,7 @@ export function createOrganizationRepository(db: DbClient) {
         .limit(1);
       return firstRow(await attachOrganizationRelations(rows, db)) ?? null;
     },
-    async setOrganization(organizationCreateDto: OrganizationCreateDto, parentOrganization: Organization | null) {
+    async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
       const { parentCode, ...org } = organizationCreateDto;
       const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));
       if (newOrganization === null) throw new Error("Organization insert returned no row");
@@ -67,7 +83,8 @@ export function createOrganizationRepository(db: DbClient) {
             ),
           )
           .returning(),
-      )!;
+      );
+      if (updatedOrganization === null) throw new Error("Organization initialization returned no row");
 
       const parentAncestors =
         parentOrganization === null
@@ -94,39 +111,45 @@ export function createOrganizationRepository(db: DbClient) {
       await db.insert(organizationClosures).values(closureRelations).onConflictDoNothing();
       return firstRow(await attachOrganizationRelations([updatedOrganization], db))!;
     },
-    async getOrganizationByCodeForAdmin(orgCode: string) {
+    async getOrganizationByCodeIncludingDisabled(orgCode: string, organizationIds?: readonly number[]) {
       const rows = await db
         .select()
         .from(organizations)
-        .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)))
+        .where(
+          and(
+            eq(organizations.orgCode, orgCode),
+            eq(organizations.isDelete, false),
+            organizationIds ? inArray(organizations.id, organizationIds) : undefined,
+          ),
+        )
         .limit(1);
-      return firstRow(await attachOrganizationRelations(rows, db, { activeChildrenOnly: true })) ?? null;
+      return (
+        firstRow(
+          await attachOrganizationRelations(rows, db, {
+            activeChildrenOnly: true,
+            organizationIds,
+          }),
+        ) ?? null
+      );
     },
-    async updateOrganizationByCode(orgCode: string, data: OrganizationUpdateDto) {
-      return await write(async () => {
-        return firstRow(
-          await db
-            .update(organizations)
-            .set(compactUpdate(data))
-            .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)))
-            .returning({ id: organizations.id }),
-        );
-      });
+    async updateOrganizationByCode(orgCode: string, data: OrganizationUpdateValues) {
+      return write(async () => firstRow(await updateByCode(orgCode, data).returning()));
+    },
+    async updateOrganizationByCodeReturningId(orgCode: string, data: OrganizationUpdateValues) {
+      return write(async () => firstRow(await updateByCode(orgCode, data).returning({ id: organizations.id })));
     },
   };
 }
 
 export type OrganizationRepository = ReturnType<typeof createOrganizationRepository>;
 
-type OrganizationWithRelations = Organization & {
-  parent: Organization | null;
-  children: Organization[];
-};
-
-async function attachOrganizationRelations(
-  rows: Organization[],
+export async function attachOrganizationRelations(
+  rows: OrganizationRecord[],
   tx: DbClient,
-  options: { activeChildrenOnly?: boolean } = {},
+  options: {
+    activeChildrenOnly?: boolean;
+    organizationIds?: readonly number[];
+  } = {},
 ): Promise<OrganizationWithRelations[]> {
   if (rows.length === 0) {
     return [];
@@ -146,12 +169,13 @@ async function attachOrganizationRelations(
         and(
           inArray(organizations.parentId, rowIds),
           options.activeChildrenOnly ? eq(organizations.isDelete, false) : undefined,
+          options.organizationIds ? inArray(organizations.id, options.organizationIds) : undefined,
         ),
       ),
   ]);
 
   const parentMap = new Map(parents.map((parent) => [parent.id, parent]));
-  const childrenMap = new Map<number, Organization[]>();
+  const childrenMap = new Map<number, OrganizationRecord[]>();
   for (const child of children) {
     const orgChildren = childrenMap.get(child.parentId) ?? [];
     orgChildren.push(child);

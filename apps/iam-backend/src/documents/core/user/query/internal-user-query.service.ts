@@ -8,7 +8,7 @@ import {
   InternalUserDocumentDetailIntegrityError,
   InternalUserDocumentSearchUnavailableError,
 } from "./internal-user-query.error";
-import type { InternalUserDocumentQueryRepositoryPort } from "./internal-user-query.port";
+import type { InternalUserDocumentQueryRepository } from "./internal-user-query.repository";
 import { prepareUserDocumentProjection } from "./user-document-search.projection";
 
 const fullProjection = prepareUserDocumentProjection(
@@ -16,12 +16,12 @@ const fullProjection = prepareUserDocumentProjection(
 );
 
 export interface InternalUserDocumentQueryServiceDeps {
-  readonly documentRepository: InternalUserDocumentQueryRepositoryPort;
+  readonly documentRepository: InternalUserDocumentQueryRepository;
 }
 export function createInternalUserDocumentQueryService(deps: InternalUserDocumentQueryServiceDeps) {
   return {
     async getDetailByUsername(username: string, authenticatedClientCode: string, startQuery?: () => void) {
-      let row: Awaited<ReturnType<InternalUserDocumentQueryRepositoryPort["getCurrentByUsername"]>>;
+      let row: Awaited<ReturnType<InternalUserDocumentQueryRepository["getCurrentByUsername"]>>;
       try {
         row = await deps.documentRepository.getCurrentByUsername(username, startQuery);
       } catch (error) {

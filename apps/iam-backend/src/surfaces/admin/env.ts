@@ -1,15 +1,11 @@
 import {
+  backendEnvFields,
   intString,
-  logFormatSchema,
-  logLevelSchema,
-  namespaceString,
-  nodeEnvSchema,
   optionalHostnameString,
   parseEnvSchema,
   portString,
-  postgresUrlString,
 } from "@backend/platform/runtime/env-schema";
-import { type RedisConfig, redisUrlString } from "@backend/platform/runtime/redis/config";
+import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { z } from "zod";
 
 function listString(defaultValue: string) {
@@ -25,18 +21,18 @@ function listString(defaultValue: string) {
 }
 
 const RawEnvSchema = z.object({
-  IAM_ADMIN_API_DATABASE_URL: postgresUrlString(),
+  IAM_ADMIN_API_DATABASE_URL: backendEnvFields.databaseUrl,
   IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
   IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
   IAM_ADMIN_API_PORT: portString(30001),
-  NODE_ENV: nodeEnvSchema(),
-  IAM_ADMIN_API_REDIS_URL: redisUrlString(),
-  IAM_ADMIN_API_LOG_LEVEL: logLevelSchema(),
-  IAM_ADMIN_API_LOG_FORMAT: logFormatSchema(),
+  NODE_ENV: backendEnvFields.nodeEnv,
+  IAM_ADMIN_API_REDIS_URL: backendEnvFields.redisUrl,
+  IAM_ADMIN_API_LOG_LEVEL: backendEnvFields.logLevel,
+  IAM_ADMIN_API_LOG_FORMAT: backendEnvFields.logFormat,
   IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
-  IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-  IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
-  IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+  IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
+  IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
+  IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
 });
 
 type RawEnv = z.infer<typeof RawEnvSchema>;

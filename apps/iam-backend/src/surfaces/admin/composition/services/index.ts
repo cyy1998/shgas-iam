@@ -14,7 +14,7 @@ import { createPositionService } from "@backend/surfaces/admin/services/position
 import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import type { AdminApiRepositories } from "../repositories";
 import { createRootSecurityComposition } from "../root-security";
-import type { AdminApiRuntimePorts } from "../runtime";
+import type { AdminApiRuntimePorts } from "../runtime/types";
 import type { AdminApiSession } from "../session";
 import type { createAdminApiUnitOfWork } from "../tx";
 import { createClientAdmissionManagement } from "./client-admission-management";

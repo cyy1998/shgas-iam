@@ -1,5 +1,5 @@
 import { createSmsTransport } from "@backend/identity/sms";
-import type { ClockPort } from "@backend/surfaces/auth/composition/runtime";
+import type { ClockPort } from "@backend/surfaces/auth/composition/runtime/types";
 import { z } from "zod";
 
 const SMSServiceResultSchema = z.object({

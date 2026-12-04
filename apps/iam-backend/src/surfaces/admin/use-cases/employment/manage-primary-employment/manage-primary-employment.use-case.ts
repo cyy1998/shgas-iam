@@ -1,14 +1,17 @@
+import type { UserDocumentInvalidation } from "@backend/documents/core/user/producer";
+import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
 import { buildEmploymentAudit } from "@backend/surfaces/admin/services/audit/events/employment.audit";
 import {
   EmploymentNotEditableError,
   EmploymentNotFoundError,
 } from "@backend/surfaces/admin/services/employment/contracts";
+import type { EmploymentRepository } from "@backend/surfaces/admin/services/employment/employment.repository";
 import { isOpenEmploymentStatus } from "@iam/contracts-core";
-import type { ManagePrimaryEmploymentUseCaseDeps } from "./manage-primary-employment.port";
 
 type ManagePrimaryEmploymentInput =
   | {
@@ -25,7 +28,21 @@ interface ManagePrimaryEmploymentOptions {
   auditContext?: AdminAuditContext;
 }
 
-export function createManagePrimaryEmploymentUseCase(deps: ManagePrimaryEmploymentUseCaseDeps) {
+interface ManagePrimaryEmploymentTransactionPorts {
+  employmentStore: Pick<
+    EmploymentRepository,
+    | "getEmploymentLifecycleContextById"
+    | "getOpenPrimaryEmploymentIdsByUserId"
+    | "lockEmploymentsByIds"
+    | "updateEmploymentRecord"
+  >;
+  auditLogWriter: AuditLogWriterPort;
+  userDocumentInvalidation: UserDocumentInvalidation;
+}
+
+export function createManagePrimaryEmploymentUseCase(deps: {
+  uow: UnitOfWorkPort<ManagePrimaryEmploymentTransactionPorts>;
+}) {
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: ManagePrimaryEmploymentInput, options: ManagePrimaryEmploymentOptions = {}) {
     const { auditContext, authorization } = options;

@@ -17,7 +17,7 @@ import {
 import { createWechatQrBindingUseCase } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-binding.use-case";
 import { createWechatQrCompletionUseCase } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import type { AuthApiRepositories } from "../repositories";
-import type { ApiRuntimePorts } from "../runtime";
+import type { ApiRuntimePorts } from "../runtime/types";
 import type { ApiServices } from "../services";
 import type { createAuthApiUnitOfWork } from "../tx";
 

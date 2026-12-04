@@ -29,7 +29,8 @@ test.each([
   const useCase = createManagePrimaryEmploymentUseCase({
     uow: createImmediateUnitOfWork({
       employmentStore: {
-        getEmploymentLifecycleContextById: async () => ("missing" in example ? null : { employment: employmentRecord }),
+        getEmploymentLifecycleContextById: async () =>
+          "missing" in example ? null : { employment: employmentRecord, organization: null, position: null },
         getOpenPrimaryEmploymentIdsByUserId: async () => [],
         lockEmploymentsByIds: async () => [...(example.locked ?? [])],
         updateEmploymentRecord: unexpectedTestCall,

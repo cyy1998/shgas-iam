@@ -2,7 +2,6 @@ export * from "./document";
 export { parsePublishedUserDocumentRow } from "./publication/user-document-columns";
 export * from "./query";
 export * from "./query/internal-user-query.error";
-export * from "./query/internal-user-query.port";
 export { createInternalUserDocumentQueryRepository } from "./query/internal-user-query.repository";
 export type {
   InternalUserDocumentQueryService,

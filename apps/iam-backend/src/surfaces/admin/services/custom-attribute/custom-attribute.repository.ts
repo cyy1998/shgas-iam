@@ -10,12 +10,16 @@ import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { and, eq, inArray } from "drizzle-orm";
-import type { DefinitionChanges } from "./custom-attribute.port";
 import type { DefinitionKey } from "./custom-attribute.schema";
+
+export type DefinitionRecord = CustomAttributeDefinition & { id: number };
+export type DefinitionChanges = Partial<
+  Pick<CustomAttributeDefinition, "displayName" | "description" | "orderNum" | "options" | "enabled">
+>;
 
 export function createCustomAttributeRepository(db: DbClient) {
   return {
-    async list(entityType: CustomAttributeEntityType, enabledOnly = false) {
+    async list(entityType: CustomAttributeEntityType, enabledOnly = false): Promise<CustomAttributeDefinition[]> {
       return await db
         .select()
         .from(definitions)
@@ -24,7 +28,7 @@ export function createCustomAttributeRepository(db: DbClient) {
     },
 
     // Object updates hold their object lock first. Definition edits lock only the definition.
-    async lockForValues(entityType: CustomAttributeEntityType, codes: string[]) {
+    async lockForValues(entityType: CustomAttributeEntityType, codes: string[]): Promise<CustomAttributeDefinition[]> {
       if (codes.length === 0) return [];
       return await db
         .select()
@@ -66,3 +70,5 @@ export function createCustomAttributeRepository(db: DbClient) {
     },
   };
 }
+
+export type CustomAttributeRepository = ReturnType<typeof createCustomAttributeRepository>;

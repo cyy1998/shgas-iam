@@ -1,4 +1,4 @@
-import type { RandomPort } from "@backend/surfaces/admin/composition/runtime";
+import type { RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

@@ -1,4 +1,4 @@
-import type { AuditLogWriterPort } from "@backend/surfaces/auth/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import type { LoginPrincipalSessionPort } from "@backend/surfaces/auth/use-cases/authentication/login.port";
 import { createLoginWithMobileUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
 import type { LoginWithOaDeps } from "@backend/surfaces/auth/use-cases/authentication/login-with-oa/login-with-oa.use-case";
@@ -6,7 +6,7 @@ import { createLoginWithOaUseCase } from "@backend/surfaces/auth/use-cases/authe
 import { createLoginWithPasswordUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-password/login-with-password.use-case";
 import { createLoginWithWechatUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-wechat/login-with-wechat.use-case";
 import { sleep } from "bun";
-import type { ApiRuntimePorts } from "../runtime";
+import type { ApiRuntimePorts } from "../runtime/types";
 import type { ApiServices } from "../services";
 
 interface AuthenticationCompositionOptions {

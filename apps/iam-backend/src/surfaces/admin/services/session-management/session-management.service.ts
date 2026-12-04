@@ -1,5 +1,5 @@
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
-import type { AdminAuditContext, AuditLogInput } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import {
   buildAdminLoginRestrictionReleaseAudit,
   buildAdminSessionBatchRevokeAudit,
@@ -7,6 +7,7 @@ import {
   buildAdminSessionRevokeUserAudit,
 } from "@backend/surfaces/admin/services/audit/events/session-management.audit";
 import { UserStatus } from "@iam/contracts-core";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import {
   AdminLoginStateAuditFailedAfterEffectError,
   AdminLoginStateAuditFailedError,

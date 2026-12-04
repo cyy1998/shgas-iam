@@ -1,58 +1,25 @@
 import {
-  MobileAlreadyExistsError,
-  UsernameAlreadyExistsError,
-  WxIdAlreadyExistsError,
-} from "@backend/directory/domain/user";
+  createUserRepository as createDirectoryUserRepository,
+  rethrowUserWriteError,
+} from "@backend/directory/repositories/user.repository";
 import type { DbClient } from "@backend/platform/db";
-import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
-import {
-  clientDelegations,
-  employments,
-  USER_MOBILE_UNIQUE_INDEX,
-  USER_WX_ID_UNIQUE_INDEX,
-  users,
-  userWechatExternalBindings,
-} from "@backend/platform/db/schema/public";
+import { clientDelegations, employments, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
 import type {
   UserCreateDto,
   UserPaginationQueryDto,
   UserUpdateDto,
 } from "@backend/surfaces/admin/services/user/user.type";
-import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
+import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 
-function rethrowUserWriteError(error: unknown): never {
-  const detail = extractPostgresError(error);
-  if (detail?.code === "23505") {
-    switch (detail.constraint) {
-      case "user_username_key":
-      case "user_username_unique":
-        throw new UsernameAlreadyExistsError();
-      case USER_MOBILE_UNIQUE_INDEX:
-        throw new MobileAlreadyExistsError();
-      case USER_WX_ID_UNIQUE_INDEX:
-        throw new WxIdAlreadyExistsError();
-    }
-  }
-  throw error;
-}
-
 export function createUserRepository(db: DbClient) {
+  const shared = createDirectoryUserRepository(db);
   return {
-    async getAnyUserByUsername(username: string) {
-      return (await db.query.users.findFirst({ where: { username } })) ?? null;
-    },
-    async lockUserByUsername(username: string, includeDeleted = false) {
-      return firstRow(
-        await db
-          .select()
-          .from(users)
-          .where(and(eq(users.username, username), includeDeleted ? undefined : eq(users.isDelete, false)))
-          .for("update"),
-      );
-    },
+    getAnyUserByUsername: shared.getAnyUserByUsername,
+    lockUserByUsername: shared.lockUserByUsername,
+    setPassword: shared.setPassword,
     async getSessionManagementUserSummaries(userIds: readonly number[]) {
       if (userIds.length === 0) return [];
       return await db
@@ -80,15 +47,6 @@ export function createUserRepository(db: DbClient) {
         })
         .from(users)
         .where(inArray(users.subjectIdentifier, [...subjectIdentifiers]));
-    },
-    async setPassword(userId: number, password: string) {
-      return firstRow(
-        await db
-          .update(users)
-          .set({ password })
-          .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
-          .returning(),
-      );
     },
     async unlinkWecom(userId: number) {
       return firstRow(
@@ -150,13 +108,7 @@ export function createUserRepository(db: DbClient) {
         })) ?? null
       );
     },
-    async getUserByUsernameIncludingDeletedForAuthorization(username: string) {
-      return (
-        (await db.query.users.findFirst({
-          where: { username },
-        })) ?? null
-      );
-    },
+    getUserByUsernameIncludingDeletedForAuthorization: shared.getAnyUserByUsername,
     async getOpenEmploymentOrganizationIdsByUserId(userId: number) {
       const rows = await db
         .selectDistinct({ organizationId: employments.orgId })
@@ -235,7 +187,7 @@ export function createUserRepository(db: DbClient) {
             .returning(),
         );
       } catch (error) {
-        rethrowUserWriteError(error);
+        rethrowUserWriteError(error, "admin");
       }
     },
     async softDeleteUserByUsername(username: string) {
@@ -275,14 +227,10 @@ export function createUserRepository(db: DbClient) {
         );
       return firstRow(rows)?.value ?? 0;
     },
-    async setUserForAdmin(
+    setUserForAdmin(
       userCreateDto: UserCreateDto & { subjectIdentifier: string; customAttributes?: CustomAttributeValues },
     ) {
-      try {
-        return firstRow(await db.insert(users).values(userCreateDto).returning());
-      } catch (error) {
-        rethrowUserWriteError(error);
-      }
+      return shared.setUser(userCreateDto, "admin");
     },
   };
 }

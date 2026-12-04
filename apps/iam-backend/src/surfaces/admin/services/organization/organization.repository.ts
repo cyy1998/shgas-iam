@@ -1,8 +1,10 @@
 import type { Organization } from "@backend/directory/domain/organization";
-import { OrganizationCodeExistsError } from "@backend/directory/domain/organization";
+import {
+  attachOrganizationRelations,
+  createOrganizationRepository as createDirectoryOrganizationRepository,
+} from "@backend/directory/repositories/organization.repository";
 import type { DbClient } from "@backend/platform/db";
-import { extractPostgresError } from "@backend/platform/db/postgres-error";
-import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
+import { firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import {
   clientDelegations,
   employments,
@@ -11,39 +13,19 @@ import {
 } from "@backend/platform/db/schema/public";
 import type {
   AdminOrganizationReadScope,
-  AdminOrganizationRecord,
-  OrganizationCreateValues,
   OrganizationPaginationQueryDto,
   OrganizationPathNode,
   OrganizationSelectorNode,
   OrganizationSelectorQueryDto,
-  OrganizationUpdateValues,
 } from "@backend/surfaces/admin/services/organization/organization.type";
-import {
-  ClientDelegationStatus,
-  getChildOrganizationLevel,
-  OPEN_EMPLOYMENT_STATUSES,
-  OrganizationStatus,
-} from "@iam/contracts-core";
+import { ClientDelegationStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationStatus } from "@iam/contracts-core";
 import { and, count, eq, exists, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 export function createOrganizationRepository(db: DbClient) {
-  async function write<T>(operation: () => Promise<T>): Promise<T> {
-    try {
-      return await operation();
-    } catch (error) {
-      const detail = extractPostgresError(error);
-      if (
-        detail?.code === "23505" &&
-        (detail.constraint === "organization_org_code_unique" || detail.constraint === "organization_org_code_key")
-      ) {
-        throw new OrganizationCodeExistsError();
-      }
-      throw error;
-    }
-  }
+  const shared = createDirectoryOrganizationRepository(db);
   return {
+    ...shared,
     async lockOrganizationByCode(orgCode: string) {
       return firstRow(
         await db
@@ -52,73 +34,6 @@ export function createOrganizationRepository(db: DbClient) {
           .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)))
           .for("update"),
       );
-    },
-    async getAnyOrganizationByCode(orgCode: string) {
-      return firstRow(await db.select().from(organizations).where(eq(organizations.orgCode, orgCode)).limit(1));
-    },
-    async getOrganizationByCode(orgCode: string) {
-      const rows = await db
-        .select()
-        .from(organizations)
-        .where(
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.status, OrganizationStatus.Enable),
-            eq(organizations.isDelete, false),
-          ),
-        )
-        .limit(1);
-      return firstRow(await attachOrganizationRelations(rows, db)) ?? null;
-    },
-    async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
-      const { parentCode, ...org } = organizationCreateDto;
-      const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));
-      if (newOrganization === null) throw new Error("Organization insert returned no row");
-      const path = `${parentOrganization ? parentOrganization.path : ""}/${newOrganization.id}`;
-      const level = getChildOrganizationLevel(parentOrganization?.level ?? null);
-      const updatedOrganization = firstRow(
-        await db
-          .update(organizations)
-          .set({
-            path,
-            level,
-            parentId: parentOrganization?.id ?? -1,
-          })
-          .where(
-            and(
-              eq(organizations.id, newOrganization.id),
-              eq(organizations.status, OrganizationStatus.Enable),
-              eq(organizations.isDelete, false),
-            ),
-          )
-          .returning(),
-      );
-      if (updatedOrganization === null) throw new Error("Organization initialization returned no row");
-
-      const parentAncestors =
-        parentOrganization === null
-          ? []
-          : await db
-              .select({
-                ancestorId: organizationClosures.ancestorId,
-                depth: organizationClosures.depth,
-              })
-              .from(organizationClosures)
-              .where(eq(organizationClosures.descendantId, parentOrganization.id));
-
-      const closureRelations = parentAncestors.map((rel) => ({
-        ancestorId: rel.ancestorId,
-        descendantId: newOrganization.id,
-        depth: rel.depth + 1,
-      }));
-      closureRelations.push({
-        ancestorId: newOrganization.id,
-        descendantId: newOrganization.id,
-        depth: 0,
-      });
-
-      await db.insert(organizationClosures).values(closureRelations).onConflictDoNothing();
-      return firstRow(await attachOrganizationRelations([updatedOrganization], db))!;
     },
     async listOrgChildrenByParentCode(
       parentOrgCode: string | null,
@@ -196,26 +111,8 @@ export function createOrganizationRepository(db: DbClient) {
         total,
       };
     },
-    async getOrganizationByCodeForAdmin(orgCode: string, scope?: AdminOrganizationReadScope) {
-      const rows = await db
-        .select()
-        .from(organizations)
-        .where(
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.isDelete, false),
-            scope ? inArray(organizations.id, scope.organizationIds) : undefined,
-          ),
-        )
-        .limit(1);
-      return (
-        firstRow(
-          await attachOrganizationRelations(rows, db, {
-            activeChildrenOnly: true,
-            organizationIds: scope?.organizationIds,
-          }),
-        ) ?? null
-      );
+    getOrganizationByCodeForAdmin(orgCode: string, scope?: AdminOrganizationReadScope) {
+      return shared.getOrganizationByCodeIncludingDisabled(orgCode, scope?.organizationIds);
     },
     async searchOrganizationsForAdmin(query: OrganizationPaginationQueryDto, scope?: AdminOrganizationReadScope) {
       const { fuzzyConditions, exactConditions } = query.conditions;
@@ -346,17 +243,6 @@ export function createOrganizationRepository(db: DbClient) {
         .limit(1);
       return rows.length > 0;
     },
-    async updateOrganizationByCode(orgCode: string, data: OrganizationUpdateValues) {
-      return write(async () =>
-        firstRow(
-          await db
-            .update(organizations)
-            .set(compactUpdate(data))
-            .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)))
-            .returning(),
-        ),
-      );
-    },
     async softDeleteOrganizationByCode(orgCode: string) {
       return firstRow(
         await db
@@ -418,52 +304,6 @@ export function createOrganizationRepository(db: DbClient) {
 }
 
 export type OrganizationRepository = ReturnType<typeof createOrganizationRepository>;
-
-async function attachOrganizationRelations(
-  rows: Organization[],
-  tx: DbClient,
-  options: {
-    activeChildrenOnly?: boolean;
-    organizationIds?: readonly number[];
-  } = {},
-): Promise<AdminOrganizationRecord[]> {
-  if (rows.length === 0) {
-    return [];
-  }
-
-  const parentIds = [...new Set(rows.map((row) => row.parentId).filter((id) => id > 0))];
-  const rowIds = rows.map((row) => row.id);
-
-  const [parents, children] = await Promise.all([
-    parentIds.length === 0
-      ? Promise.resolve([])
-      : tx.select().from(organizations).where(inArray(organizations.id, parentIds)),
-    tx
-      .select()
-      .from(organizations)
-      .where(
-        and(
-          inArray(organizations.parentId, rowIds),
-          options.activeChildrenOnly ? eq(organizations.isDelete, false) : undefined,
-          options.organizationIds ? inArray(organizations.id, options.organizationIds) : undefined,
-        ),
-      ),
-  ]);
-
-  const parentMap = new Map(parents.map((parent) => [parent.id, parent]));
-  const childrenMap = new Map<number, Organization[]>();
-  for (const child of children) {
-    const orgChildren = childrenMap.get(child.parentId) ?? [];
-    orgChildren.push(child);
-    childrenMap.set(child.parentId, orgChildren);
-  }
-
-  return rows.map((row) => ({
-    ...row,
-    parent: parentMap.get(row.parentId) ?? null,
-    children: childrenMap.get(row.id) ?? [],
-  }));
-}
 
 function toPathText(fullPath: OrganizationPathNode[]) {
   return fullPath.map((node) => node.orgName).join(" / ");

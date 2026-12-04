@@ -1,5 +1,6 @@
 import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
 import {
+  backendEnvFields,
   booleanString,
   intString,
   logFormatSchema,
@@ -12,7 +13,7 @@ import {
   postgresUrlString,
   rootRelativePathString,
 } from "@backend/platform/runtime/env-schema";
-import { type RedisConfig, redisUrlString } from "@backend/platform/runtime/redis/config";
+import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/definitions";
 import { z } from "zod";
 
@@ -64,11 +65,11 @@ function routePathString(defaultValue: string) {
 
 const RawWorkerEnvSchema = z
   .object({
-    IAM_WORKER_DATABASE_URL: postgresUrlString(),
-    IAM_WORKER_REDIS_URL: redisUrlString(),
-    NODE_ENV: nodeEnvSchema(),
-    IAM_WORKER_LOG_LEVEL: logLevelSchema(),
-    IAM_WORKER_LOG_FORMAT: logFormatSchema(),
+    IAM_WORKER_DATABASE_URL: backendEnvFields.databaseUrl,
+    IAM_WORKER_REDIS_URL: backendEnvFields.redisUrl,
+    NODE_ENV: backendEnvFields.nodeEnv,
+    IAM_WORKER_LOG_LEVEL: backendEnvFields.logLevel,
+    IAM_WORKER_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
     IAM_WORKER_HTTP_ENABLED: booleanString(true),
     IAM_WORKER_HTTP_HOSTNAME: optionalHostnameString(),

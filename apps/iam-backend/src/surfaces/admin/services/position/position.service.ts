@@ -5,10 +5,7 @@ import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/a
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
 import { buildPositionAudit } from "@backend/surfaces/admin/services/audit/events/position.audit";
-import type {
-  CustomAttributeDefinitionReader,
-  CustomAttributeValueWritePort,
-} from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.port";
+import type { CustomAttributeRepository } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.repository";
 import {
   prepareCustomAttributeWrite,
   readActiveCustomAttributes,
@@ -39,7 +36,7 @@ export interface AdminPositionTransactionPorts {
     | "countOpenEmploymentsByPosCode"
     | "softDeletePositionByCode"
   >;
-  customAttributeDefinitions: CustomAttributeValueWritePort;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "lockForValues">;
   auditService: AuditLogWriterPort;
   userDocumentInvalidation: {
     recordChanges: (changes: readonly AdminPositionProfileChange[]) => Promise<void>;
@@ -48,7 +45,7 @@ export interface AdminPositionTransactionPorts {
 
 export interface AdminPositionServiceDeps {
   positionRepository: Pick<PositionRepository, "getPositionDetailByCode" | "searchPositionsFuzzy">;
-  customAttributeDefinitions: CustomAttributeDefinitionReader;
+  customAttributeDefinitions: Pick<CustomAttributeRepository, "list">;
   uow: UnitOfWorkPort<AdminPositionTransactionPorts>;
 }
 

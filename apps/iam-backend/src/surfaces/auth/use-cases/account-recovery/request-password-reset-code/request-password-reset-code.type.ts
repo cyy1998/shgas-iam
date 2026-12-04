@@ -1,9 +1,9 @@
-import type { ApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export interface RequestPasswordResetCodeInput {
   username: string;
 }
 
 export interface RequestPasswordResetCodeOptions {
-  requestContext?: ApiRequestContext;
+  requestContext?: AuditRequestContext;
 }

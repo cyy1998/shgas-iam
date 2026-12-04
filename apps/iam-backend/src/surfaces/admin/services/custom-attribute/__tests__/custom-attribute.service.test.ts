@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createImmediateUnitOfWork } from "@backend/surfaces/admin/testing/fakes";
 import { captureRejection } from "@iam/test-support/assertions";
-import type { DefinitionChanges, DefinitionRecord } from "../custom-attribute.port";
+import type { DefinitionChanges, DefinitionRecord } from "../custom-attribute.repository";
 import { createCustomAttributeDefinitionService } from "../custom-attribute.service";
 
 const context = { actorType: "admin" } as const;

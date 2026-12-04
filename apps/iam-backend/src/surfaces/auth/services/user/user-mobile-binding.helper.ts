@@ -1,5 +1,5 @@
 import { InvalidMobileError, MobileAlreadyExistsError } from "@backend/directory/domain/user";
-import { withApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import { buildMobileBindInvalidCodeAudit } from "@backend/surfaces/auth/services/audit/events/self-user.audit";
 import { InvalidVerificationCodeError, SmsCooldownError, SmsUnavailableError } from "../mobile/mobile.error";
@@ -35,7 +35,7 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
 
     const result = await deps.smsChallenge.issue({ purpose: "bind_mobile", userId, phone });
     await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(options.requestContext, {
+      withAuditRequestContext(options.requestContext, {
         ...buildSmsCodeSendAudit({ phoneNumber: phone, usage: "bind_mobile" }),
         actorType: "user",
         actorUserId: userId,
@@ -56,7 +56,7 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
     const result = await deps.smsChallenge.consume({ purpose: "bind_mobile", userId, phone: phoneNumber }, code);
     if (result !== "verified") {
       await deps.auditLogWriter.recordAuditLog(
-        withApiRequestContext(options.requestContext, buildMobileBindInvalidCodeAudit(userId, phoneNumber)),
+        withAuditRequestContext(options.requestContext, buildMobileBindInvalidCodeAudit(userId, phoneNumber)),
       );
       throw new InvalidVerificationCodeError("验证码错误");
     }

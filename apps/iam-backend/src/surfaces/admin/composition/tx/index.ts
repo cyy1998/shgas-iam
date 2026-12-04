@@ -18,7 +18,7 @@ import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/
 import { createOrganizationResponsibilityParentLifecycleParticipant } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility-parent-lifecycle.participant";
 import type { AdminApiRepositories } from "../repositories";
 import { createAdminApiRepositories } from "../repositories";
-import type { ClockPort } from "../runtime";
+import type { ClockPort } from "../runtime/types";
 
 export interface AdminApiTxPorts {
   repositories: AdminApiRepositories;

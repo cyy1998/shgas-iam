@@ -1,10 +1,11 @@
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { ApiRequestContext, InternalAuditActor } from "@backend/surfaces/integration/services/audit/audit.context";
-import { withApiRequestContext } from "@backend/surfaces/integration/services/audit/audit.context";
+import type { InternalAuditActor } from "@backend/surfaces/integration/services/audit/audit.context";
 import { buildInternalPurveyorContactRegisterAudit } from "@backend/surfaces/integration/services/audit/events/internal.audit";
 import { UserType } from "@iam/contracts-core";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import type { RegisterPurveyorContactUseCaseDeps } from "./register-purveyor-contact.port";
 
 interface RegisterPurveyorContactInput {
@@ -16,7 +17,7 @@ interface RegisterPurveyorContactInput {
 
 export interface RegisterPurveyorContactOptions {
   actor: InternalAuditActor;
-  requestContext?: ApiRequestContext;
+  requestContext?: AuditRequestContext;
 }
 
 class ConcurrentContactAppearedError extends Error {}
@@ -134,7 +135,7 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
     }
 
     await deps.auditLogWriter.recordAuditLog(
-      withApiRequestContext(
+      withAuditRequestContext(
         options.requestContext,
         buildInternalPurveyorContactRegisterAudit(options.actor, {
           targetUserId: registration.targetUserId,

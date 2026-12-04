@@ -1,4 +1,5 @@
-import type { AdminAuditContext, AuditLogInput } from "./audit.context";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
+import type { AdminAuditContext } from "./audit.context";
 
 type AdminAuditTarget = {
   type: string;

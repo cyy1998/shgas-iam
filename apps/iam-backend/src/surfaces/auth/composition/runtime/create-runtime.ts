@@ -1,12 +1,12 @@
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
+import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
+import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import type { Env } from "@backend/surfaces/auth/env";
 import { createCapClient } from "@backend/surfaces/auth/lib/integrations/cap";
 import { createSmsClient } from "@backend/surfaces/auth/lib/integrations/sms";
 import { createWechatClient } from "@backend/surfaces/auth/lib/integrations/wechat";
 import type { Logger } from "pino";
-import { createApiPasswordHasher } from "./password-hasher";
 import type { ApiRuntimePorts } from "./types";
 
 export interface CreateApiRuntimeOptions {
@@ -26,19 +26,7 @@ export function createApiRuntime(options: CreateApiRuntimeOptions): ApiRuntimePo
       sourceApp: LoggerSourceApp.AuthApi,
     });
   const runtimeRedis = createOwnedRedisClient(runtimeEnv.redis);
-  const runtimeRandom: ApiRuntimePorts["random"] = {
-    uuid: randomUUID,
-    integer: randomInt,
-    bytes(size) {
-      return randomBytes(size);
-    },
-  };
-  const runtimeClock: ApiRuntimePorts["clock"] = {
-    now: Date.now,
-    nowDate() {
-      return new Date();
-    },
-  };
+  const runtimeClock = createRuntimeClock();
 
   return {
     logger: runtimeLogger,
@@ -51,8 +39,8 @@ export function createApiRuntime(options: CreateApiRuntimeOptions): ApiRuntimePo
       maxRetriesPerRequest: 0,
       commandTimeout: 3_000,
     }),
-    passwordHasher: createApiPasswordHasher(runtimeEnv.passwordHashRounds),
-    random: runtimeRandom,
+    passwordHasher: createPasswordHasher(runtimeEnv.passwordHashRounds),
+    random: createRuntimeRandom(),
     clock: runtimeClock,
     config: {
       env: runtimeEnv,

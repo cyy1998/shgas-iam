@@ -1,5 +1,5 @@
+import { readEmploymentInventory } from "@backend/directory/repositories/employment.repository";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
-import { createEmploymentRepository } from "@backend/surfaces/ops/commands/employment/employment.repository";
 import { createEmploymentVerifier } from "@backend/surfaces/ops/commands/employment/employment-verifier";
 import type { OpsLogger } from "./runtime";
 
@@ -10,7 +10,7 @@ export function createEmploymentCommandComposition(options: { databaseUrl: strin
     logger: options.logger,
     employment: {
       verifier: createEmploymentVerifier({
-        inventory: createEmploymentRepository(resources.db),
+        inventory: { readAll: () => readEmploymentInventory(resources.db) },
         clock: { nowDate: () => new Date() },
       }),
     },

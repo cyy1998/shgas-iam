@@ -1,9 +1,12 @@
-import { MobileAlreadyExistsError, normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
+import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
+import {
+  createUserRepository as createDirectoryUserRepository,
+  rethrowUserWriteError,
+} from "@backend/directory/repositories/user.repository";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import {
-  USER_MOBILE_UNIQUE_INDEX,
   USER_WECHAT_EXTERNAL_BINDING_UNIQUE_INDEX,
   USER_WX_ID_UNIQUE_INDEX,
   users,
@@ -34,7 +37,10 @@ export function createUserRepository(db: DbClient) {
     );
   }
 
+  const shared = createDirectoryUserRepository(db);
   return {
+    getUserByMobile: shared.getUserByMobile,
+    setPassword: shared.setPassword,
     findRegisteredWechatExternalIdentity,
     async isMobileRegisteredByOtherUser(mobile: string, userId: number) {
       return (
@@ -42,17 +48,6 @@ export function createUserRepository(db: DbClient) {
           columns: { id: true },
           where: { mobile, isDelete: false, id: { ne: userId } },
         })) !== undefined
-      );
-    },
-    async lockUserByUsername(username: string) {
-      return (
-        firstRow(
-          await db
-            .select({ id: users.id })
-            .from(users)
-            .where(and(eq(users.username, username), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
-            .for("update"),
-        ) ?? null
       );
     },
     async lockUserById(id: number) {
@@ -127,28 +122,6 @@ export function createUserRepository(db: DbClient) {
         })) ?? null
       );
     },
-    async getUserByMobile(mobile: string) {
-      const registeredMobile = normalizeRegisteredIdentifier(mobile);
-      if (registeredMobile === null) return null;
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            mobile: registeredMobile,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
-    },
-    async setPassword(userId: number, password: string) {
-      return firstRow(
-        await db
-          .update(users)
-          .set({ password })
-          .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
-          .returning(),
-      )!;
-    },
     async resetPasswordForBoundMobile(userId: number, mobile: string, password: string): Promise<boolean> {
       const activeBinding = and(
         eq(users.id, userId),
@@ -215,11 +188,7 @@ export function createUserRepository(db: DbClient) {
             .returning(),
         );
       } catch (error) {
-        const detail = extractPostgresError(error);
-        if (detail?.code === "23505" && detail.constraint === USER_MOBILE_UNIQUE_INDEX) {
-          throw new MobileAlreadyExistsError();
-        }
-        throw error;
+        rethrowUserWriteError(error, "mobile");
       }
     },
     async updateEnabledUserStatus(userId: number, status: UserStatus) {

@@ -1,5 +1,5 @@
 import { InvalidOldPasswordError, UserNotFoundError, UserPasswordUnchangedError } from "@backend/directory/domain/user";
-import { withApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
+import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import {
   buildMobileBindSuccessAudit,
   buildSelfPasswordChangeFailureAudit,
@@ -54,7 +54,7 @@ export function createUserService(deps: UserServiceDeps) {
         const isMatch = await deps.passwordHelper.verifyUserPassword(user, oldPassword);
         if (!isMatch) {
           await tx.auditLogWriter.recordAuditLog(
-            withApiRequestContext(options.requestContext, buildSelfPasswordChangeFailureAudit(user)),
+            withAuditRequestContext(options.requestContext, buildSelfPasswordChangeFailureAudit(user)),
           );
           throw new InvalidOldPasswordError("旧密码错误");
         }
@@ -62,7 +62,7 @@ export function createUserService(deps: UserServiceDeps) {
         const newPasswordHash = await deps.passwordHelper.hashUserPassword(newPassword);
         await tx.userRepository.setPassword(user.id, newPasswordHash);
         await tx.auditLogWriter.recordAuditLog(
-          withApiRequestContext(options.requestContext, buildSelfPasswordChangeSuccessAudit(user)),
+          withAuditRequestContext(options.requestContext, buildSelfPasswordChangeSuccessAudit(user)),
         );
         return true;
       },
@@ -143,7 +143,7 @@ export function createUserService(deps: UserServiceDeps) {
         const updated = await tx.userRepository.setMobile(userId, phoneNumber);
         if (updated === null) throw new UserNotFoundError("用户不存在或未启用");
         await tx.auditLogWriter.recordAuditLog(
-          withApiRequestContext(options.requestContext, buildMobileBindSuccessAudit(userId, phoneNumber)),
+          withAuditRequestContext(options.requestContext, buildMobileBindSuccessAudit(userId, phoneNumber)),
         );
         await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: updated.id }]);
       },

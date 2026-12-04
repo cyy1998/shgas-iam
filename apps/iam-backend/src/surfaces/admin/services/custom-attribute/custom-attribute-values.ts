@@ -9,10 +9,10 @@ import type {
   CustomAttributeValues,
 } from "@iam/contracts-core/custom-attributes";
 import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";
-import type { CustomAttributeDefinitionReader, CustomAttributeValueWritePort } from "./custom-attribute.port";
+import type { CustomAttributeRepository } from "./custom-attribute.repository";
 
 export async function readActiveCustomAttributes(
-  reader: CustomAttributeDefinitionReader,
+  reader: Pick<CustomAttributeRepository, "list">,
   entityType: CustomAttributeEntityType,
   current: CustomAttributeValues,
 ) {
@@ -24,7 +24,7 @@ export async function readActiveCustomAttributes(
 }
 
 export async function prepareCustomAttributeWrite(
-  repository: CustomAttributeValueWritePort,
+  repository: Pick<CustomAttributeRepository, "lockForValues">,
   entityType: CustomAttributeEntityType,
   current: CustomAttributeValues,
   patch?: CustomAttributePatch,

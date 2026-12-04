@@ -26,13 +26,6 @@ type IndexedFile = Readonly<{
   dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
 }>;
 type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
-type WorkspaceRule = Readonly<{
-  ruleId: string;
-  forbiddenPackages?: readonly string[];
-  forbiddenScopes?: readonly string[];
-  allowedPackages?: readonly string[];
-}>;
-
 const excludedDirs = new Set([
   "__generated__",
   "__mocks__",
@@ -52,28 +45,8 @@ const excludedDirs = new Set([
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
 const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions"];
-const workspaceDependencyRules = new Map<string, WorkspaceRule>([
-  [
-    "@iam/gateway-apisix",
-    {
-      ruleId: "gateway-dependency-boundary",
-      forbiddenScopes: ["@iam"],
-      allowedPackages: ["@iam/contracts-core"],
-    },
-  ],
-  ...["core", "auth", "directory"].map(
-    (domain) =>
-      [
-        `@iam/contracts-${domain}`,
-        {
-          ruleId: "contracts-dependency-boundary",
-          forbiddenPackages: ["hono", "drizzle-orm", "postgres", "ioredis"],
-          forbiddenScopes: ["@iam", "@hono", "@trpc"],
-          allowedPackages: domain === "core" ? [] : ["@iam/contracts-core"],
-        },
-      ] as const,
-  ),
-]);
+const contractWorkspaces = new Set(["@iam/contracts-core", "@iam/contracts-auth", "@iam/contracts-directory"]);
+const contractServerDependencies = new Set(["hono", "drizzle-orm", "postgres", "ioredis"]);
 
 const browserContracts = new Map<string, ReadonlySet<string>>([
   ["@iam/admin", new Set(["@iam/contracts-core", "@iam/contracts-directory"])],
@@ -138,10 +111,10 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
 }
 
 const isApp = ({ directory }: WorkspaceNode) => directory.startsWith("apps/");
-const isProtectedPackage = ({ directory, iamWorkspace }: WorkspaceNode) =>
-  directory.startsWith("packages/") && iamWorkspace?.kind !== "test-support";
 const hasProtectedSources = (workspace: WorkspaceNode) =>
-  workspace.iamWorkspace?.kind !== "e2e" && (isProtectedPackage(workspace) || isApp(workspace));
+  workspace.iamWorkspace?.kind !== "e2e" &&
+  (isApp(workspace) ||
+    (workspace.directory.startsWith("packages/") && workspace.iamWorkspace?.kind !== "test-support"));
 const isTestHelper = (file: string) => /(?:testing|-fixture)\.ts$/u.test(file);
 
 function readWorkspacePathAliases(repoRoot: string, workspace: WorkspaceNode): PathAlias[] {
@@ -645,7 +618,6 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: R
 
 function checkProductionDependencies(graph: WorkspaceGraph, workspaces: readonly WorkspaceNode[], report: Report) {
   for (const workspace of workspaces) {
-    const ownerRule = workspace.name ? workspaceDependencyRules.get(workspace.name) : undefined;
     for (const dep of workspace.productionDependencies) {
       const target = graph.byName.get(dep);
       const line = dependencyLine(workspace.manifestText, dep);
@@ -661,11 +633,19 @@ function checkProductionDependencies(graph: WorkspaceGraph, workspaces: readonly
       if (target && target !== workspace && isApp(target)) fail("app-dependency-boundary");
       const contracts = browserContracts.get(workspace.name ?? "");
       if (contracts && dep.startsWith("@iam/") && !contracts.has(dep)) fail("browser-dependency-boundary");
-      if (ownerRule && !ownerRule.allowedPackages?.includes(dep)) {
-        const forbidden =
-          ownerRule.forbiddenPackages?.includes(dep) ||
-          ownerRule.forbiddenScopes?.some((scope) => dep.startsWith(`${scope}/`));
-        if (forbidden) fail(ownerRule.ruleId);
+      const iamDependency = dep.startsWith("@iam/");
+      if (workspace.name === "@iam/gateway-apisix" && iamDependency && dep !== "@iam/contracts-core") {
+        fail("gateway-dependency-boundary");
+      }
+      if (!workspace.name || !contractWorkspaces.has(workspace.name)) continue;
+      if (workspace.name !== "@iam/contracts-core" && dep === "@iam/contracts-core") continue;
+      if (
+        iamDependency ||
+        contractServerDependencies.has(dep) ||
+        dep.startsWith("@hono/") ||
+        dep.startsWith("@trpc/")
+      ) {
+        fail("contracts-dependency-boundary");
       }
     }
   }

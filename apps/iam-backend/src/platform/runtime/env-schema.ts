@@ -1,5 +1,6 @@
 import { isRootRelativeNavigation } from "@iam/contracts-core";
 import { z } from "zod";
+import { redisUrlString } from "./redis/config";
 
 const envRules = {
   httpUrl: "must be an HTTP(S) URL with a hostname",
@@ -175,6 +176,16 @@ export function namespaceString(defaultValue: string) {
     .regex(/^[\w:-]+$/u, envRules.namespace)
     .prefault(defaultValue);
 }
+
+export const backendEnvFields = {
+  databaseUrl: postgresUrlString(),
+  redisUrl: redisUrlString(),
+  nodeEnv: nodeEnvSchema(),
+  logLevel: logLevelSchema(),
+  logFormat: logFormatSchema(),
+  sessionKernelNamespace: namespaceString("iam:session"),
+  sessionTtlSeconds: intString({ default: 86400, min: 1 }),
+};
 
 export class EnvConfigurationError extends Error {}
 

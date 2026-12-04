@@ -3,7 +3,6 @@ import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subj
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import type { OpenBindings } from "@backend/surfaces/auth/routes/open/open.type";
 import type { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
-import type { ApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import type {
   AuthorizedWechatQrBinding,
@@ -30,6 +29,7 @@ import {
 import { CommonErrorCode } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -99,7 +99,7 @@ export function createWechatQrDesktopRouter(options: {
       c: Context,
       continuation: WechatQrDesktopContinuation,
       requestId: string,
-      requestContext: ApiRequestContext,
+      requestContext: AuditRequestContext,
     ) => {
       const result = await subjectAccess.run(c, {}, () =>
         complete.execute(
@@ -138,7 +138,7 @@ export function createWechatQrDesktopRouter(options: {
         handle: (
           binding: AuthorizedWechatQrBinding,
           input: T & { imageCaptchaProof?: string },
-          context: ApiRequestContext,
+          context: AuditRequestContext,
         ) => Promise<{ decision: "ready" | "pending" | "restart" } | { decision: "sent"; retryAfterSeconds: number }>,
         completesLogin = true,
       ) => {

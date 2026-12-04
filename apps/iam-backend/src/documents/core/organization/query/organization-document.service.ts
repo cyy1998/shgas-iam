@@ -11,14 +11,14 @@ import {
   OrganizationDocumentRequestSchema,
   type ParsedOrganizationDocumentRequest,
 } from "./organization-document.filter";
+import { projectOrganizationFields } from "./organization-document.projection";
 import {
   ORGANIZATION_DOCUMENT_RESULT_LIMIT,
-  type OrganizationDocumentQueryRepositoryPort,
-} from "./organization-document.port";
-import { projectOrganizationFields } from "./organization-document.projection";
+  type OrganizationDocumentQueryRepository,
+} from "./organization-document.repository";
 
 export function createOrganizationDocumentQueryService(deps: {
-  readonly repository: OrganizationDocumentQueryRepositoryPort;
+  readonly repository: OrganizationDocumentQueryRepository;
 }) {
   async function searchParsed(request: ParsedOrganizationDocumentRequest, startQuery?: () => void) {
     const { filter, sort, select } = request;

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { ClockPort, RedisPort } from "@backend/surfaces/auth/composition/runtime";
+import type { ClockPort, RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import type { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
 import { AuthErrorCode, type ImageCaptchaAnswer } from "@iam/contracts-auth";
 import { BAD_REQUEST, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";

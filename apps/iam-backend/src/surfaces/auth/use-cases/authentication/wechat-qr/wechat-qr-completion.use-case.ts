@@ -1,9 +1,9 @@
 import { LoginRestrictionUnavailableError } from "@backend/identity/login-restriction/login-restriction";
 import type { UserSessionObservation } from "@backend/identity/session-kernel";
-import type { ApiRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
 import { buildWechatLoginSuccessAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import type { WechatQrBrowser, WechatQrState } from "@backend/surfaces/auth/services/authentication/wechat-qr.state";
 import { toSessionOrigin } from "@backend/surfaces/auth/services/session/session-origin";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { LoginFailedError } from "../login.error";
 import { LoginProtectionUnavailableError } from "../login-protection.error";
 import { formatTemporaryLoginRestrictionMessage } from "../login-restriction-message";
@@ -31,7 +31,7 @@ export function createWechatQrCompletionUseCase(
     async execute(
       continuation: WechatQrDesktopContinuation,
       requestId: string,
-      requestContext: ApiRequestContext,
+      requestContext: AuditRequestContext,
       prepareContinuation?: PrepareWechatQrContinuation,
     ) {
       if (continuation.root) {

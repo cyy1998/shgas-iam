@@ -1,4 +1,4 @@
-import type { LoggerPort, RedisPort } from "@backend/surfaces/auth/composition/runtime";
+import type { LoggerPort, RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import type { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
 import type { HumanVerificationContext } from "./human-verification.type";
 

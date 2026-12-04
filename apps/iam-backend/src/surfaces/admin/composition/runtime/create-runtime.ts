@@ -1,7 +1,7 @@
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { createGenericClientCacheInvalidation } from "@backend/identity/client-snapshot/generic-cache";
+import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
+import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import type { Env } from "@backend/surfaces/admin/env";
-import { hash as hashSecret } from "bcrypt-ts";
 import type { AdminApiRuntimePorts } from "./types";
 
 export interface CreateAdminApiRuntimeOptions {
@@ -25,27 +25,9 @@ export function createAdminApiRuntime(options: CreateAdminApiRuntimeOptions): Ad
     logger: runtimeLogger,
     afterCommitLogger: runtimeLogger,
     redis: runtimeRedis,
-    passwordHasher: {
-      async hashPassword(password) {
-        return await hashSecret(password, runtimeEnv.passwordHashRounds);
-      },
-    },
-    random: {
-      uuid: randomUUID,
-      password(length) {
-        return generateRandomPassword(length);
-      },
-      integer: randomInt,
-      bytes(size) {
-        return randomBytes(size);
-      },
-    },
-    clock: {
-      now: Date.now,
-      nowDate() {
-        return new Date();
-      },
-    },
+    passwordHasher: createPasswordHasher(runtimeEnv.passwordHashRounds),
+    random: { ...createRuntimeRandom(), password: generateRandomPassword },
+    clock: createRuntimeClock(),
     config: {
       env: runtimeEnv,
       auth: {

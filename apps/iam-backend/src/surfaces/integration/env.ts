@@ -1,33 +1,27 @@
 import {
-  intString,
-  logFormatSchema,
-  logLevelSchema,
-  namespaceString,
-  nodeEnvSchema,
+  backendEnvFields,
   optionalHostnameString,
   optionalHttpUrlString,
   optionalNonEmptyString,
   parseEnvSchema,
   portString,
-  postgresUrlString,
 } from "@backend/platform/runtime/env-schema";
-import { redisUrlString } from "@backend/platform/runtime/redis/config";
 import { z } from "zod";
 
 const productionSmsRule = "Required for production welcome SMS";
 
 const RawEnvSchema = z
   .object({
-    NODE_ENV: nodeEnvSchema(),
+    NODE_ENV: backendEnvFields.nodeEnv,
     IAM_INTEGRATION_API_PORT: portString(30005),
     IAM_INTEGRATION_API_HOSTNAME: optionalHostnameString(),
-    IAM_INTEGRATION_API_DATABASE_URL: postgresUrlString(),
-    IAM_INTEGRATION_API_REDIS_URL: redisUrlString(),
-    IAM_INTEGRATION_API_LOG_LEVEL: logLevelSchema(),
-    IAM_INTEGRATION_API_LOG_FORMAT: logFormatSchema(),
-    IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-    IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
-    IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+    IAM_INTEGRATION_API_DATABASE_URL: backendEnvFields.databaseUrl,
+    IAM_INTEGRATION_API_REDIS_URL: backendEnvFields.redisUrl,
+    IAM_INTEGRATION_API_LOG_LEVEL: backendEnvFields.logLevel,
+    IAM_INTEGRATION_API_LOG_FORMAT: backendEnvFields.logFormat,
+    IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
+    IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
+    IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
     IAM_INTEGRATION_API_SMS_URL: optionalHttpUrlString(),
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: optionalNonEmptyString(),
   })

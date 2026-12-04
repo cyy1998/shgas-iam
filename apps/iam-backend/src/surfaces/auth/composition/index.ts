@@ -8,7 +8,7 @@ import type { Logger } from "pino";
 import postgres from "postgres";
 import { createAuthApiRepositories } from "./repositories";
 import { createAuthApiRoutes } from "./routes";
-import { type CreateApiRuntimeOptions, createApiRuntime } from "./runtime";
+import { type CreateApiRuntimeOptions, createApiRuntime } from "./runtime/create-runtime";
 import { createAuthApiServices } from "./services";
 import { createAuthApiUnitOfWork } from "./tx";
 import { createApiUseCases } from "./use-cases";

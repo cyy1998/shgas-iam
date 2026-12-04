@@ -1,8 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import { UserNotFoundError, UserPasswordUnchangedError } from "@backend/directory/domain/user";
 import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
+import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
-import { createApiPasswordHasher } from "@backend/surfaces/auth/composition/runtime/password-hasher";
 import { createUserService, type UserServiceDeps } from "@backend/surfaces/auth/services/user/user.service";
 import { createUserPasswordHelper } from "@backend/surfaces/auth/services/user/user-password.helper";
 import { UserStatus, UserType } from "@iam/contracts-core";
@@ -117,7 +117,7 @@ describe("createUserService", () => {
   test("changes an existing bcrypt password through the production runtime hasher", async () => {
     const deps = createDeps();
     deps.user.password = EXISTING_BCRYPT_TS_8_HASH;
-    const passwordHelper = createUserPasswordHelper({ passwordHasher: createApiPasswordHasher(4) });
+    const passwordHelper = createUserPasswordHelper({ passwordHasher: createPasswordHasher(4) });
     deps.tx.userRepository.setPassword.mockImplementation(async (_userId: number, password: string) => {
       deps.user.password = password;
       return deps.user;

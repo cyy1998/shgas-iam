@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { RedisPort } from "@backend/surfaces/auth/composition/runtime";
+import type { RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import {
   type WechatQrIdentity,
   wechatOpenIdSchema,

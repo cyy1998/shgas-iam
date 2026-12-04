@@ -6,7 +6,9 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
+import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso";
 import {
   type CustomSsoAuthorizationOptions,
   type CustomSsoLoggerPort,
@@ -15,8 +17,8 @@ import {
   createCustomSsoOperations,
   createSsoRedirectUrlValidator,
 } from "@backend/protocols/custom-sso";
+import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
 import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
-import { createSsoPublicAuthenticationHandler } from "@backend/surfaces/sso/middlewares/public-authentication";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
 import { createCallbackHandler } from "@backend/surfaces/sso/routes/sso/callback.handler";
 import {
@@ -147,7 +149,8 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   deliveryRouter.use(
     routes.userInfo.path,
     sensitiveNoStore,
-    createSsoPublicAuthenticationHandler({
+    createPublicAuthenticationHandler<CustomSsoSubjectDeliveryCapability>({
+      shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {
           const session = clientCode === "iam" ? roots : customAccess;

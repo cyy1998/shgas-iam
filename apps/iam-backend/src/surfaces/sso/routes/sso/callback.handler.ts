@@ -1,6 +1,6 @@
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { customSsoLocalSessionCookieName, mapRetryableUnavailableError } from "@backend/platform/http/http";
-import { getAuditRequestContext } from "@backend/platform/http/http/audit-request-context";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import type { CustomSsoOperations } from "@backend/protocols/custom-sso";
 import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso";

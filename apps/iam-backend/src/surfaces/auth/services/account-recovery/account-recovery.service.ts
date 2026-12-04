@@ -1,9 +1,10 @@
-import type { AccountRecoveryServiceDeps } from "./account-recovery.port";
-import type { BoundRecoveryAccount } from "./account-recovery.type";
+import type { AccountRecoveryUser, BoundRecoveryAccount } from "./account-recovery.type";
 
-export function createAccountRecoveryService(deps: AccountRecoveryServiceDeps) {
+export function createAccountRecoveryService(
+  getActiveUserByUsername: (username: string) => Promise<AccountRecoveryUser | null>,
+) {
   async function resolveBoundAccount(username: string, phoneNumber?: string): Promise<BoundRecoveryAccount | null> {
-    const user = await deps.userLookup.getActiveUserByUsername(username);
+    const user = await getActiveUserByUsername(username);
     if (!user?.mobile) return null;
     if (phoneNumber !== undefined && phoneNumber !== user.mobile && phoneNumber !== maskBoundMobile(user.mobile)) {
       return null;

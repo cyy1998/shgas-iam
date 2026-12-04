@@ -1,21 +1,18 @@
 import {
+  backendEnvFields,
   booleanString,
   httpOriginString,
   httpUrlString,
   intString,
-  logFormatSchema,
-  logLevelSchema,
   namespaceString,
-  nodeEnvSchema,
   nonEmptyString,
   nonEmptyStringWithDefault,
   optionalHostnameString,
   optionalNonEmptyString,
   parseEnvSchema,
   portString,
-  postgresUrlString,
 } from "@backend/platform/runtime/env-schema";
-import { type RedisConfig, redisUrlString } from "@backend/platform/runtime/redis/config";
+import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { z } from "zod";
 import type { SmsChallengeConfig } from "./services/sms-challenge/sms-challenge.type";
 
@@ -77,7 +74,7 @@ const trustedProxyCidr = z
 
 const RawEnvSchema = z
   .object({
-    IAM_AUTH_API_DATABASE_URL: postgresUrlString(),
+    IAM_AUTH_API_DATABASE_URL: backendEnvFields.databaseUrl,
     IAM_AUTH_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
     IAM_AUTH_API_SMS_SIGNATURE_KEY: nonEmptyString(),
     IAM_AUTH_API_SMS_URL: httpUrlString(),
@@ -107,12 +104,12 @@ const RawEnvSchema = z
       .pipe(optionalNonEmptyString()),
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: optionalNonEmptyString(),
     IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: optionalNonEmptyString(),
-    NODE_ENV: nodeEnvSchema(),
-    IAM_AUTH_API_REDIS_URL: redisUrlString(),
+    NODE_ENV: backendEnvFields.nodeEnv,
+    IAM_AUTH_API_REDIS_URL: backendEnvFields.redisUrl,
     IAM_AUTH_API_SSO_ORIGIN: httpOriginString(),
     IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
-    IAM_AUTH_API_LOG_LEVEL: logLevelSchema(),
-    IAM_AUTH_API_LOG_FORMAT: logFormatSchema(),
+    IAM_AUTH_API_LOG_LEVEL: backendEnvFields.logLevel,
+    IAM_AUTH_API_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_AUTH_API_CAP_ENABLED: booleanString(false),
     IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED: booleanString(true),
     IAM_AUTH_API_CAP_SITE_KEY: nonEmptyStringWithDefault("iam-sso"),
@@ -126,9 +123,9 @@ const RawEnvSchema = z
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: jsonRecordString(),
     IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: intString({ default: 5 * 60 * 1000, min: 1 }),
     IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: intString({ default: 11 * 60, min: 1 }),
-    IAM_AUTH_API_SESSION_KERNEL_NAMESPACE: namespaceString("iam:session"),
-    IAM_AUTH_API_USER_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
-    IAM_AUTH_API_CLIENT_SESSION_TTL_SECONDS: intString({ default: 86400, min: 1 }),
+    IAM_AUTH_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
+    IAM_AUTH_API_USER_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
+    IAM_AUTH_API_CLIENT_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
     IAM_AUTH_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
   })
   .superRefine((raw, ctx) => {

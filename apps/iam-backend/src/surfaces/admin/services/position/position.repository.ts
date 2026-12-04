@@ -1,3 +1,4 @@
+import { createPositionRepository as createDirectoryPositionRepository } from "@backend/directory/repositories/position.repository";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
@@ -23,6 +24,7 @@ export function createPositionRepository(db: DbClient) {
     }
   }
   return {
+    ...createDirectoryPositionRepository(db),
     async lockPositionByCode(posCode: string) {
       return firstRow(
         await db
@@ -30,13 +32,6 @@ export function createPositionRepository(db: DbClient) {
           .from(positions)
           .where(and(eq(positions.posCode, posCode), eq(positions.isDelete, false)))
           .for("update"),
-      );
-    },
-    async getPositionByCode(posCode: string) {
-      return (
-        (await db.query.positions.findFirst({
-          where: { posCode, isDelete: false },
-        })) ?? null
       );
     },
     async getPositionDetailByCode(posCode: string) {

@@ -1,7 +1,7 @@
 import type { UserCreateDto } from "@backend/directory/domain/user";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import type { AuditLogWriterPort } from "@backend/surfaces/integration/services/audit/audit.context";
 
 export type RegisterPurveyorContactProfileChange =
   | {

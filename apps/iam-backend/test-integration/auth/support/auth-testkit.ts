@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { seedUser } from "@backend/platform/db/testing/seed";
-import { createApiPasswordHasher } from "@backend/surfaces/auth/composition/runtime/password-hasher";
+import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
 import { UserStatus } from "@iam/contracts-core";
 import { requireDedicatedRedisTestUrl, waitForCondition } from "@iam/test-support/external-test-resources";
@@ -41,7 +41,7 @@ export async function seedAuthUser(
   const user = await seedUser(db, {
     ...values,
     subjectIdentifier: values.subjectIdentifier ?? randomUUID(),
-    password: password === undefined ? undefined : await createApiPasswordHasher(4).hashPassword(password),
+    password: password === undefined ? undefined : await createPasswordHasher(4).hashPassword(password),
   });
   await publishUserDocument(db, user.id);
   await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(

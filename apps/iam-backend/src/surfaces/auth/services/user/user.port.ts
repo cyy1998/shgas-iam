@@ -1,12 +1,13 @@
 import type { PublishedUserLoginProfile, User } from "@backend/directory/domain/user";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import type { PasswordHasherPort, RedisPort } from "@backend/surfaces/auth/composition/runtime";
-import type { ApiRequestContext, AuditLogWriterPort } from "@backend/surfaces/auth/services/audit/audit.context";
+import type { PasswordHasherPort, RedisPort } from "@backend/surfaces/auth/composition/runtime/types";
 import type {
   SmsChallengeConsumeResult,
   SmsChallengeScope,
 } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.type";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export interface ApiUserDocumentChange {
   readonly kind: "user";
@@ -39,7 +40,7 @@ export interface UserMobileBindingDeps {
 }
 
 export interface UserRequestOptions {
-  requestContext?: ApiRequestContext;
+  requestContext?: AuditRequestContext;
 }
 
 export interface ApiSubjectAccessLifecyclePort {

@@ -1,6 +1,7 @@
 import { maskMobileForAudit } from "@backend/directory/domain/audit";
-import type { AdminAuditContext, AuditLogInput } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { UserStatus } from "@iam/contracts-core";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 
 type UserAuditTarget = {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getAuditRequestContext } from "@backend/platform/http/http/audit-request-context";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import type { BaseBindings } from "@backend/platform/http/types/lib";
 import { Hono } from "hono";
 

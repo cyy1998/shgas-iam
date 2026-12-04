@@ -1,3 +1,4 @@
+import { insertEmployment, openEmploymentRelationship } from "@backend/directory/repositories/employment.repository";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
@@ -6,7 +7,7 @@ import { employments, organizationClosures, organizations, positions, users } fr
 import { EmploymentAlreadyExistsError } from "@backend/surfaces/admin/services/employment/contracts";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
-import { and, asc, count, desc, eq, exists, inArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type {
   AdminEmploymentReadScope,
@@ -123,17 +124,18 @@ export function createEmploymentRepository(db: DbClient) {
       };
     },
     async getOpenEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number, exceptEmploymentId?: number) {
-      const row = await db.query.employments.findFirst({
-        where: {
-          userId,
-          orgId,
-          posId,
-          ...(exceptEmploymentId === undefined ? {} : { id: { ne: exceptEmploymentId } }),
-          status: { in: [...OPEN_EMPLOYMENT_STATUSES] },
-          isDelete: false,
-        },
-      });
-      return row ?? null;
+      return firstRow(
+        await db
+          .select()
+          .from(employments)
+          .where(
+            and(
+              openEmploymentRelationship(userId, orgId, posId),
+              exceptEmploymentId === undefined ? undefined : ne(employments.id, exceptEmploymentId),
+            ),
+          )
+          .limit(1),
+      );
     },
     async getEmploymentByIdForAdmin(id: number, scope?: AdminEmploymentReadScope) {
       const row = await db.query.employments.findFirst({
@@ -165,21 +167,16 @@ export function createEmploymentRepository(db: DbClient) {
     },
     async createEmploymentRecord(data: AdminEmploymentRecordCreate) {
       try {
-        const created = firstRow(
-          await db
-            .insert(employments)
-            .values({
-              userId: data.userId,
-              posId: data.posId,
-              orgId: data.orgId,
-              isPrimary: data.isPrimary,
-              startTime: data.startTime,
-              endTime: data.endTime,
-              description: data.description,
-              status: data.status,
-            })
-            .returning(),
-        );
+        const created = await insertEmployment(db, {
+          userId: data.userId,
+          posId: data.posId,
+          orgId: data.orgId,
+          isPrimary: data.isPrimary,
+          startTime: data.startTime,
+          endTime: data.endTime,
+          description: data.description,
+          status: data.status,
+        });
         if (created === null) throw new Error("Employment insert returned no row");
         return created;
       } catch (error) {

@@ -6,17 +6,18 @@ import { relations } from "@backend/platform/db/relations";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { logger } from "@backend/surfaces/admin/lib/logger";
+import { createTrpcMiddlewares } from "@backend/surfaces/admin/routes/trpc/_middleware";
 import env from "@backend/surfaces/admin/runtime-env";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
 import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { createAdminApiMiddlewares } from "./middlewares";
 import { createAdminApiRepositories } from "./repositories";
 import { createAdminApiRouteComposition } from "./routes";
-import { createAdminApiRuntime } from "./runtime";
+import { createAdminApiRuntime } from "./runtime/create-runtime";
 import { createAdminApiServices } from "./services";
 import { createAdminApiSession } from "./session";
 import { createAdminApiUnitOfWork } from "./tx";
@@ -154,7 +155,14 @@ export async function createAdminApiComposition(
       services,
       useCases,
       routes: routeComposition.routes,
-      middlewares: createAdminApiMiddlewares(services.rootSecurity.authentication, authorizationPolicy),
+      middlewares: {
+        "./src/routes/trpc/_middleware.ts": {
+          default: createTrpcMiddlewares(
+            services.rootSecurity.authentication,
+            createAdminAuthorizationContextHandler(authorizationPolicy),
+          ),
+        },
+      },
     };
   } catch (error) {
     try {

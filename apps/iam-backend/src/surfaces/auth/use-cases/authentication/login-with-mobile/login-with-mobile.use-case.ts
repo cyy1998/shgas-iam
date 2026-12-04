@@ -1,6 +1,6 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
+import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
-import type { AuditLogWriterPort } from "@backend/surfaces/auth/services/audit/audit.context";
 import {
   buildMobileLoginFailureAudit,
   buildMobileLoginSuccessAudit,
