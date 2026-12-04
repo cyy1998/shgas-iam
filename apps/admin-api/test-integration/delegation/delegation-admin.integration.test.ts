@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createAdminApiRouteComposition } from "@admin-api/composition/routes";
 import { createDelegationAdapter } from "@admin-api/routes/admin/delegation/delegation.adapter";
 import { createDelegationRoute } from "@admin-api/routes/admin/delegation/delegation.index";
@@ -9,29 +9,20 @@ import { createAdminAuditService } from "@admin-api/services/audit/audit.service
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/testing/admin-authorization";
 import { createRouter } from "@iam/api-core/core/create-router";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ClientStatus, OrganizationLevel, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
-import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
+import { ClientStatus, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
+import { clients, organizations, users } from "@iam/db/schema";
+import { seedClient, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization, seedUser } from "@iam/db/testing/seed";
 import { createDelegationService } from "@iam/delegation";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { z } from "zod";
 import { requestAdminJson } from "../support/admin-harness";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getPg = useDrizzlePostgresTestHarness();
 
 function app(roles = ["iam:admin"]) {
   const service = createDelegationService({
-    db: harness.db,
+    db: getPg().db,
     recordAudit: async (tx, event) =>
       createAdminAuditService({ auditRepository: createAuditRepository(tx) }).recordAuditLog(event),
   });
@@ -85,35 +76,28 @@ function app(roles = ["iam:admin"]) {
 }
 
 async function seed() {
-  await harness.db.insert(users).values([
-    { username: "alice", name: "Alice", password: "synthetic" },
-    { username: "bob", name: "Bob", password: "synthetic" },
-  ]);
-  const client = await seedClient(harness.db, {
+  await Promise.all(
+    [
+      { username: "alice", name: "Alice", password: "synthetic" },
+      { username: "bob", name: "Bob", password: "synthetic" },
+    ].map((values) => seedUser(getPg().db, values)),
+  );
+  const client = await seedClient(getPg().db, {
     clientCode: "expense",
     clientName: "报销",
     clientSecret: "secret-not-public",
     extAttributes: {},
   });
-  const [organization] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "ROOT",
-      orgName: "总部",
-      orgType: OrganizationType.Company,
-      level: OrganizationLevel.One,
-      path: "ROOT",
-    })
-    .returning();
-  if (!client || !organization) throw new Error("Delegation fixture seed returned no identity");
-  await harness.db
-    .insert(organizationClosures)
-    .values({ ancestorId: organization.id, descendantId: organization.id, depth: 0 });
+  const organization = await seedOrganization(getPg().db, {
+    orgCode: "ROOT",
+    orgName: "总部",
+    orgType: OrganizationType.Company,
+  });
   return {
     delegatorUsername: "alice",
     delegateeUsername: "bob",
     clientId: client.id,
-    orgCode: "ROOT",
+    orgCode: organization.orgCode,
     startTime: "2026-10-01T00:00:00Z",
     endTime: "2026-11-01T00:00:00Z",
     description: "代办",
@@ -128,8 +112,7 @@ describe("Admin Client delegation public requests", () => {
   test("HR cannot read, create, mutate or enumerate selectors, even with malformed input", async () => {
     const router = app(["iam:hr-admin"]);
     for (const path of ["/", "/search", "/selectors/users", "/selectors/clients", "/selectors/organizations"]) {
-      const response = await post(router, path, { privilegeCodes: ["legacy"] });
-      expect(response.status).toBe(403);
+      expect((await post(router, path, { privilegeCodes: ["legacy"] })).status).toBe(403);
     }
     const response = await router.request("http://localhost/admin/delegations/999", {
       method: "PATCH",
@@ -168,7 +151,7 @@ describe("Admin Client delegation public requests", () => {
     expect(body.data[0]?.delegateeUsername).toBe("bob");
     expect(JSON.stringify(body)).not.toMatch(/secret-not-public|synthetic|password|clientSecret/);
     const audit = await createAdminAuditService({
-      auditRepository: createAuditRepository(harness.db),
+      auditRepository: createAuditRepository(getPg().db),
     }).searchAuditLogsForAdmin({ pageNum: 1, pageSize: 20, conditions: { actions: ["admin.delegation.create"] } });
     expect(audit.result).toMatchObject([
       { actorType: "admin", actorUsername: "admin", sourceApp: "iam-admin", targetId: createdBody.data.result.id },
@@ -187,8 +170,7 @@ describe("Admin Client delegation public requests", () => {
     expect(forged.status).toBe(400);
     const paused = await update({ status: 2 });
     expect(paused.status).toBe(200);
-    const pausedBody = await paused.json();
-    expect(pausedBody).toMatchObject({
+    expect(await paused.json()).toMatchObject({
       result: {
         data: {
           changed: true,
@@ -205,15 +187,14 @@ describe("Admin Client delegation public requests", () => {
   test("selectors omit unavailable objects and REST rejects retired input fields", async () => {
     const input = await seed();
     const router = app();
-    await harness.db.insert(clients).values({
+    await seedClient(getPg().db, {
       clientCode: "paused",
       clientName: "暂停应用",
       clientSecret: "private",
       status: ClientStatus.Maintenance,
       extAttributes: {},
     });
-    const oldParameters = await post(router, "/", { ...input, privilegeCodes: ["legacy"] });
-    expect(oldParameters.status).toBe(422);
+    expect((await post(router, "/", { ...input, privilegeCodes: ["legacy"] })).status).toBe(422);
     const selected = await post(router, "/selectors/clients", { purpose: "create" });
     const selection = await selected.json();
     expect(selection).toMatchObject({ data: [{ id: input.clientId, clientCode: "expense", clientName: "报销" }] });
@@ -236,9 +217,9 @@ describe("Admin Client delegation public requests", () => {
         { method: "PATCH" },
       );
       const unavailable = variant === "deleted";
-      await harness.db.update(users).set({ status: UserStatus.Disable, isDelete: unavailable });
-      await harness.db.update(clients).set({ status: ClientStatus.Disable, isDelete: unavailable });
-      await harness.db.update(organizations).set({ status: OrganizationStatus.Disable, isDelete: unavailable });
+      await getPg().db.update(users).set({ status: UserStatus.Disable, isDelete: unavailable });
+      await getPg().db.update(clients).set({ status: ClientStatus.Disable, isDelete: unavailable });
+      await getPg().db.update(organizations).set({ status: OrganizationStatus.Disable, isDelete: unavailable });
       for (const [kind, expected] of [
         [
           "users",
@@ -252,8 +233,7 @@ describe("Admin Client delegation public requests", () => {
       ] as const) {
         const filters = await post(router, `/selectors/${kind}`, { purpose: "filter" });
         expect(filters.status).toBe(200);
-        const filterBody = await filters.json();
-        expect(filterBody).toMatchObject({ data: expected });
+        expect(await filters.json()).toMatchObject({ data: expected });
         const creation = await post(router, `/selectors/${kind}`, { purpose: "create" });
         expect(await creation.json()).toMatchObject({ data: [] });
       }
@@ -265,8 +245,7 @@ describe("Admin Client delegation public requests", () => {
         statuses: [3],
       });
       expect(await history.json()).toMatchObject({ data: [{ id: result.id }] });
-      const rejected = await post(router, "/", input);
-      expect(rejected.status).toBe(400);
+      expect((await post(router, "/", input)).status).toBe(400);
     },
   );
 });

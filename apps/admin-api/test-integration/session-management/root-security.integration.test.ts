@@ -35,7 +35,6 @@ import {
   EmploymentStatus,
   OidcClientType,
   OidcScope,
-  OrganizationLevel,
   OrganizationType,
   RoleStatus,
   UserStatus,
@@ -43,25 +42,15 @@ import {
 } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
-import {
-  auditLogs,
-  clientDelegations,
-  clients,
-  employments,
-  organizationClosures,
-  organizations,
-  positions,
-  roles,
-  userDocumentRebuildStates,
-  users,
-} from "@iam/db/schema";
+import { clientDelegations, users } from "@iam/db/schema";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization, seedPosition, seedRole } from "@iam/db/testing/seed";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createLoginRestriction } from "@iam/login-restriction";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
 import { SystemLogEvent } from "@iam/runtime/logger";
-import { type CapturedSession, SessionStorageError, type UserSession } from "@iam/session-kernel";
+import { type CapturedSession, type ClientSession, SessionStorageError, type UserSession } from "@iam/session-kernel";
 import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import {
@@ -117,15 +106,13 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
               };
             },
           };
-    const user = await seedUser(getPg().db, {
+    const account = await seedUser(getPg().db, {
       username: `root-${randomUUID()}`,
       name: "Root Security",
       userType: UserType.Formal,
       status: UserStatus.Enable,
       password: "old-hash",
     });
-    if (!user) throw new Error("User fixture missing");
-    const account = user;
     const repositories = createAdminApiRepositories(getPg().db);
     const auditService = createAdminAuditService({ auditRepository: repositories.audit });
     const errorLogs: Array<Record<string, unknown>> = [];
@@ -232,6 +219,11 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         async (operation) => (await kernel.forOperation(operation).resolveUserSession(token)).status,
       );
     }
+    function resolveChild({ clientSessionId, userSessionId, clientId }: ClientSession) {
+      return candidate.operations.run((operation) =>
+        kernel.forOperation(operation).resolveClientSessionForUse({ userSessionId, clientSessionId, clientId }),
+      );
+    }
     const useCases = createAdminApiUseCases({
       clock,
       sessionRevocation: candidate.lifecycleRevocation,
@@ -256,6 +248,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       account,
       create,
       status,
+      resolveChild,
       setFailAudit() {
         failAudit = true;
       },
@@ -306,6 +299,48 @@ function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, 
 
 const revokeSessionsPath = "/admin/session-management/sessions/revoke";
 
+type RootSecurityFixture = Awaited<ReturnType<typeof fixture>>;
+
+function clientSsoManagement(
+  f: RootSecurityFixture,
+  { db = getPg().db, clientCache = createGenericClientCacheInvalidation({ redis: f.redis }) } = {},
+) {
+  return createClientSsoSnapshotManagement({
+    db,
+    clientCache,
+    redis: f.redis,
+    logger: f.logger,
+    sessionTermination: f.lifecycleRevocation,
+  });
+}
+
+function authenticatedApp(f: RootSecurityFixture, roles = ["iam:admin"]) {
+  const app = new Hono();
+  app.onError(createErrorHandler(f.logger));
+  app.use("*", f.authentication.adminAuthenticationHandler);
+  addTestAdminAuthorizationMiddleware(app, roles);
+  return app;
+}
+
+function mountSessionRpc(app: Hono, f: RootSecurityFixture) {
+  app.all("/rpc/*", (c) =>
+    fetchRequestHandler({
+      endpoint: "/rpc",
+      req: c.req.raw,
+      router: f.sessionManagementAdapter.sessionManagementAdminRouter,
+      createContext: () => createTRPCContext({ honoCtx: c }),
+    }),
+  );
+}
+
+function adminHeaders(bearer: string) {
+  return { Client: "iam-admin", Cookie: `global_session=${bearer}` };
+}
+
+function actorFor(f: RootSecurityFixture, current: UserSession) {
+  return { actorUserId: f.account.id, principalSessionId: current.userSessionId };
+}
+
 function capturedRoot(root: UserSession): CapturedSession {
   return {
     kind: "userSession",
@@ -343,11 +378,7 @@ test("Admin restriction release audits the effective change and repeated intent 
       result: [{ user: { id: userId, username: f.account.username }, triggerMethod: "mobile" }],
     });
 
-    const audit = {
-      actorType: "admin" as const,
-      actorUserId: userId,
-      principalSessionId: current.root.userSessionId,
-    };
+    const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
     const released = await f.sessionManagement.releaseLoginRestriction({ userId }, { ...audit, requestId: "release" });
     expect(released).toEqual({ changed: true, result: { failureStateCleared: true } });
     const repeated = await f.sessionManagement.releaseLoginRestriction({ userId }, { ...audit, requestId: "repeat" });
@@ -357,7 +388,7 @@ test("Admin restriction release audits the effective change and repeated intent 
     expect(inventoryAfterRelease).toMatchObject({ total: 0, result: [] });
     const status = await f.status(current.bearer);
     expect(status).toBe("resolved");
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, userId));
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: userId } });
     const releases = audits.filter((row) => row.action === "admin.login_restriction.release");
     expect(releases).toHaveLength(2);
     expect(releases).toContainEqual(
@@ -389,14 +420,10 @@ test("formal self revoke and password reset preserve current root, terminate its
   await withFixture(async (f) => {
     const current = await f.create();
     const other = await f.create();
-    const audit = {
-      actorType: "admin" as const,
-      actorUserId: f.account.id,
-      principalSessionId: current.root.userSessionId,
-    };
+    const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
     const result = await f.sessionManagement.revokeSessions(
       { target: { type: "user", userId: f.account.id } },
-      { actorUserId: f.account.id, principalSessionId: current.root.userSessionId },
+      actorFor(f, current.root),
       audit,
     );
     expect(result).toMatchObject({
@@ -431,9 +458,9 @@ test("formal self revoke and password reset preserve current root, terminate its
     });
     const finalStatuses = [await f.status(current.bearer), await f.status(later.bearer)];
     expect(finalStatuses).toEqual(["resolved", "terminated"]);
-    const [updated] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+    const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(updated?.password).toBe("hash:New-Password-183");
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
     expect(audits.map((row) => row.action)).toContain("admin.user.reset_password");
     expect(audits.filter((row) => row.action === "admin.session.revoke_user")).toHaveLength(2);
   });
@@ -444,27 +471,18 @@ test.each(["revoke", "password"])(
   async (command) => {
     await withFixture(async (f) => {
       const current = await f.create();
-      const audit = {
-        actorType: "admin" as const,
-        actorUserId: f.account.id,
-        principalSessionId: current.root.userSessionId,
-      };
+      const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
       f.scope.failNext("revoke", true);
       f.setFailAudit();
-      let failure: unknown;
-      try {
-        if (command === "revoke") {
-          await f.sessionManagement.revokeSessions(
-            { target: { type: "user", userId: f.account.id } },
-            { actorUserId: f.account.id, principalSessionId: current.root.userSessionId },
-            audit,
-          );
-        } else {
-          await f.user.resetPasswordByUsername(f.account.username, audit);
-        }
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(
+        command === "revoke"
+          ? f.sessionManagement.revokeSessions(
+              { target: { type: "user", userId: f.account.id } },
+              actorFor(f, current.root),
+              audit,
+            )
+          : f.user.resetPasswordByUsername(f.account.username, audit),
+      );
       expect(failure).toBeInstanceOf(
         command === "revoke" ? AdminLoginStateAuditFailedAfterEffectError : AdminMutationCommittedError,
       );
@@ -481,18 +499,10 @@ test.each(["revoke", "password"])(
           },
         }),
       );
-      const rootStatus = await f.status(current.bearer);
-      expect(rootStatus).toBe("resolved");
-      const child = await f.operations.run(
-        async (operation) =>
-          await f.kernel.forOperation(operation).resolveClientSessionForUse({
-            userSessionId: current.root.userSessionId,
-            clientSessionId: current.child.clientSessionId,
-            clientId: current.child.clientId,
-          }),
-      );
+      expect(await f.status(current.bearer)).toBe("resolved");
+      const child = await f.resolveChild(current.child);
       expect(child.status).toBe("terminated");
-      const [account] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+      const account = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
       expect(account?.password).toBe(command === "password" ? "hash:New-Password-183" : "old-hash");
     });
   },
@@ -511,7 +521,7 @@ test("formal password reset reports committed failure when session after-effect 
       }),
     );
     expect(failure).toBeInstanceOf(AdminMutationCommittedError);
-    const [updated] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+    const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(updated?.password).toBe("hash:New-Password-183");
     const statuses = [await f.status(current.bearer), await f.status(other.bearer)];
     expect(statuses).toEqual(["resolved", "terminated"]);
@@ -525,7 +535,7 @@ test("formal Admin authentication accepts candidate roots and preserves Cookie o
     app.onError(createErrorHandler(f.logger));
     app.use("/protected", f.authentication.adminAuthenticationHandler);
     app.get("/protected", (c) => c.json({ allowed: true }));
-    const headers = { Client: "iam-admin", Cookie: `global_session=${root.bearer}` };
+    const headers = adminHeaders(root.bearer);
     const ok = await app.request("/protected", { headers });
     expect(ok.status).toBe(200);
     f.setUnavailable();
@@ -554,22 +564,16 @@ test("candidate formal REST serializes only unified counts after real root authe
   await withFixture(async (f) => {
     const root = await f.create();
     await f.create();
-    const app = new Hono();
-    app.onError(createErrorHandler(f.logger));
-    app.use("*", f.authentication.adminAuthenticationHandler);
-    addTestAdminAuthorizationMiddleware(app);
+    const app = authenticatedApp(f);
     app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
     app.route("/admin", createUserRoute(f.userAdapter));
-    const headers = {
-      Client: "iam-admin",
-      Cookie: `global_session=${root.bearer}`,
-      "Content-Type": "application/json",
-    };
-    const revoke = await app.request("/admin/session-management/sessions/revoke", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ target: { type: "user", userId: f.account.id } }),
-    });
+    const headers = adminHeaders(root.bearer);
+    const revoke = await requestAdminJson(
+      app,
+      revokeSessionsPath,
+      { target: { type: "user", userId: f.account.id } },
+      { headers },
+    );
     expect(revoke.status).toBe(200);
     const body = z.object({ data: AdminSessionRevokeResultSchema }).parse(await revoke.json());
     expect(body.data.result).toMatchObject({
@@ -589,8 +593,7 @@ test("candidate formal REST serializes only unified counts after real root authe
       headers,
     });
     expect(reset.status).toBe(200);
-    const resetBody = await reset.json();
-    expect(resetBody).toMatchObject({
+    expect(await reset.json()).toMatchObject({
       data: { changed: true, result: "New-Password-183", sessions: { excluded: 1 } },
     });
   });
@@ -605,9 +608,9 @@ test("self password reset without the current root rejects before changing Postg
       }),
     );
     expect(failure).toBeInstanceOf(Error);
-    const [account] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+    const account = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(account?.password).toBe("old-hash");
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
     expect(audits).toEqual([]);
   });
 });
@@ -621,34 +624,15 @@ test("lists both neutral record types and retries only original uncertain instan
       userType: UserType.Formal,
       status: UserStatus.Enable,
     });
-    if (!targetUser) throw new Error("Target missing");
     const original = await f.create(targetUser.subjectIdentifier);
     await getPg().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, targetUser.id));
-    const app = new Hono();
-    app.onError(createErrorHandler(f.logger));
-    app.use("*", f.authentication.adminAuthenticationHandler);
-    addTestAdminAuthorizationMiddleware(app);
+    const app = authenticatedApp(f);
     app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-    app.all("/rpc/*", (c) =>
-      fetchRequestHandler({
-        endpoint: "/rpc",
-        req: c.req.raw,
-        router: f.sessionManagementAdapter.sessionManagementAdminRouter,
-        createContext: () => createTRPCContext({ honoCtx: c }),
-      }),
-    );
-    const headers = {
-      Client: "iam-admin",
-      Cookie: `global_session=${current.bearer}`,
-      "Content-Type": "application/json",
-    };
+    mountSessionRpc(app, f);
+    const headers = adminHeaders(current.bearer);
     async function list(kind: "userSession" | "clientSession") {
       const input = { conditions: { userId: targetUser.id, kind }, pageNum: 1, pageSize: 1 };
-      const response = await app.request("/admin/session-management/sessions/search", {
-        method: "POST",
-        headers,
-        body: JSON.stringify(input),
-      });
+      const response = await requestAdminJson(app, "/admin/session-management/sessions/search", input, { headers });
       expect(response.status).toBe(200);
       const payload = z
         .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
@@ -667,14 +651,9 @@ test("lists both neutral record types and retries only original uncertain instan
       result: [{ record: { kind: "clientSession", clientId: "client", protocol: "oidc" } }],
     });
     expect(JSON.stringify(children)).not.toContain("subjectContext");
-    const untouched = await f.status(original.bearer);
-    expect(untouched).toBe("resolved");
+    expect(await f.status(original.bearer)).toBe("resolved");
     async function revoke(target: unknown) {
-      const response = await app.request("/admin/session-management/sessions/revoke", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ target }),
-      });
+      const response = await requestAdminJson(app, revokeSessionsPath, { target }, { headers });
       expect(response.status).toBe(200);
       const payload = z
         .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
@@ -710,16 +689,8 @@ test("lists both neutral record types and retries only original uncertain instan
         sessions: { unknown: 0 },
       },
     });
-    const laterState = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: later.userSessionId,
-          clientSessionId: later.clientSessionId,
-          clientId: "client",
-        }),
-    );
-    expect(laterState.status).toBe("resolved");
-    const auditRows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    expect((await f.resolveChild(later)).status).toBe("resolved");
+    const auditRows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
     expect(auditRows.length).toBeGreaterThanOrEqual(2);
     expect(auditRows.some((row) => row.targetType === "session_batch" && row.targetCode === null)).toBe(true);
     const storedDetails = JSON.stringify(
@@ -734,7 +705,7 @@ test("neutral inventory fails on damaged records and a missing inventory never r
   await withFixture(async (f) => {
     const current = await f.create();
     const other = await f.create();
-    const actor = { actorUserId: f.account.id, principalSessionId: current.root.userSessionId };
+    const actor = actorFor(f, current.root);
     const page = await f.sessionManagement.listSessions({ pageNum: 1, pageSize: 1 }, actor);
     expect(page.total).toBe(2);
     expect(page.result).toHaveLength(1);
@@ -764,18 +735,12 @@ test("delegation-blocked User deletion restores real access and preserves both s
       clientCode: f.clientCode("delegation-blocker"),
       clientName: "Delegation blocker",
       clientSecret: "test",
-      extAttributes: {},
     });
-    const [organization] = await getPg()
-      .db.insert(organizations)
-      .values({
-        orgCode: `delegation-${randomUUID()}`,
-        orgName: "Delegation scope",
-        path: "scope",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Company,
-      })
-      .returning();
+    const organization = await seedOrganization(getPg().db, {
+      orgCode: `delegation-${randomUUID()}`,
+      orgName: "Delegation scope",
+      orgType: OrganizationType.Company,
+    });
     const [delegation] = await getPg()
       .db.insert(clientDelegations)
       .values({
@@ -792,16 +757,13 @@ test("delegation-blocked User deletion restores real access and preserves both s
     const failure = await captureRejection(f.user.deleteUser(f.account.username));
     expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
     const barrierAfter = await f.barrier.read(f.account.subjectIdentifier);
-    const accountAfter = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+    const accountAfter = await getPg().db.query.users.findMany({ where: { id: f.account.id } });
     const delegationAfter = await getPg()
       .db.select()
       .from(clientDelegations)
       .where(eq(clientDelegations.id, delegation!.id));
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
-    const dirty = await getPg()
-      .db.select()
-      .from(userDocumentRebuildStates)
-      .where(eq(userDocumentRebuildStates.userId, f.account.id));
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
+    const dirty = await getPg().db.query.userDocumentRebuildStates.findMany({ where: { userId: f.account.id } });
     expect(barrierAfter).toEqual(barrierBefore);
     expect(accountAfter).toEqual([f.account]);
     expect(delegationAfter).toEqual([delegation!]);
@@ -843,11 +805,10 @@ test.each(["disable", "delete", "resign"])(
       } else {
         await f.useCases.employment.resignUser.execute({ username: f.account.username }, { auditContext: audit });
       }
-      const [committed] = await getPg().db.select().from(users).where(eq(users.id, f.account.id));
+      const committed = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
       expect(command === "delete" ? committed?.isDelete : committed?.status === UserStatus.Disable).toBe(true);
-      const rootStatus = await f.status(original.bearer);
-      expect(rootStatus).toBe("terminated");
-      const auditRows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+      expect(await f.status(original.bearer)).toBe("terminated");
+      const auditRows = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
       expect(auditRows.length).toBeGreaterThan(0);
       // Test-owned source restoration creates a fresh access generation; it is not a production restore workflow.
       await getPg()
@@ -859,8 +820,7 @@ test.each(["disable", "delete", "resign"])(
       await f.barrier.finalize(transition, "enabled");
       const newer = await f.create();
       await prepared.revoke({});
-      const newerStatus = await f.status(newer.bearer);
-      expect(newerStatus).toBe("resolved");
+      expect(await f.status(newer.bearer)).toBe("resolved");
     });
   },
 );
@@ -873,15 +833,13 @@ test("real resignation no-op retries original residual sessions after an unconfi
       { username: f.account.username },
       { auditContext: { actorType: "admin", actorUserId: f.account.id } },
     );
-    const firstStatus = await f.status(original.bearer);
-    expect(firstStatus).toBe("resolved");
+    expect(await f.status(original.bearer)).toBe("resolved");
     const retried = await f.useCases.employment.resignUser.execute(
       { username: f.account.username },
       { auditContext: { actorType: "admin", actorUserId: f.account.id } },
     );
     expect(retried.changed).toBe(false);
-    const finalStatus = await f.status(original.bearer);
-    expect(finalStatus).toBe("terminated");
+    expect(await f.status(original.bearer)).toBe("terminated");
   });
 });
 
@@ -892,22 +850,15 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
       clientCode: code,
       clientName: "Role blocked",
       clientSecret: "test-internal",
-      extAttributes: {},
     });
-    await getPg().db.insert(roles).values({
+    await seedRole(getPg().db, {
       clientId: client.id,
       roleCode: code,
       roleName: "Paused reader",
       status: RoleStatus.Pause,
     });
     const original = await f.create(f.account.subjectIdentifier, code);
-    const { management, snapshots } = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: getPg().db,
-      redis: f.redis,
-      logger: f.logger,
-      sessionTermination: f.lifecycleRevocation,
-    });
+    const { management, snapshots } = clientSsoManagement(f);
     const warm = await snapshots.client.acquire(code);
     const credential = await snapshots.credential.acquire(code);
     const source = createClientSnapshotRepository(getPg().db);
@@ -927,8 +878,8 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     });
     const failure = await captureRejection(management.service.deleteClient(code));
     expect(failure).toMatchObject({ code: ApiErrorCode.ClientHasRole, httpStatus: 409 });
-    const after = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
-    const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
+    const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code } });
     expect(after).toEqual([client]);
     expect(audits).toEqual([]);
     const observed = await probe.client.acquire(code);
@@ -936,14 +887,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     expect(observed).toEqual(warm);
     expect(observedCredential).toEqual(credential);
     expect(reads).toEqual({ client: 0, credential: 0 });
-    const session = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveClientSessionForUse({
-        userSessionId: original.root.userSessionId,
-        clientSessionId: original.child.clientSessionId,
-        clientId: code,
-      }),
-    );
-    expect(session.status).toBe("resolved");
+    expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
 });
 
@@ -952,20 +896,13 @@ test.each(["confirmed", "unknown"] as const)(
   async (commit) => {
     await withFixture(async (f) => {
       const code = f.clientCode("internal-credential");
-      await getPg().db.insert(clients).values({
+      await seedClient(getPg().db, {
         clientCode: code,
         clientName: "Independent credentials",
         clientSecret: "original-internal-secret",
-        extAttributes: {},
       });
       const clientCache = createGenericClientCacheInvalidation({ redis: f.redis });
-      const { management, snapshots } = createClientSsoSnapshotManagement({
-        clientCache,
-        db: getPg().db,
-        redis: f.redis,
-        logger: f.logger,
-        sessionTermination: f.lifecycleRevocation,
-      });
+      const { management, snapshots } = clientSsoManagement(f, { clientCache });
       await management.service.selectProtocol(code, {
         protocol: ClientSsoProtocol.Oidc,
         clientType: OidcClientType.Confidential,
@@ -974,7 +911,7 @@ test.each(["confirmed", "unknown"] as const)(
         allowedScopes: [OidcScope.OpenId],
       });
       await management.service.setEnabled(code, true);
-      const [before] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+      const before = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
       if (!before) throw new Error("Client fixture missing");
       const original = await f.create(f.account.subjectIdentifier, code);
       const credentialBefore = await snapshots.credential.acquire(code);
@@ -988,7 +925,7 @@ test.each(["confirmed", "unknown"] as const)(
             return row ? toGenericClientRuntimeDto(row) : null;
           },
           async getClientBySecret(secret) {
-            const [row] = await getPg().db.select().from(clients).where(eq(clients.clientSecret, secret));
+            const row = await getPg().db.query.clients.findFirst({ where: { clientSecret: secret } });
             return row ? toGenericClientRuntimeDto(row) : null;
           },
         },
@@ -1039,20 +976,14 @@ test.each(["confirmed", "unknown"] as const)(
       expect(invalidated).toEqual([null, null, null]);
       expect(oldSecret).toBeNull();
       expect(newSecret).toMatchObject({ clientCode: code });
-      const after = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+      const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
       expect(after).toEqual([{ ...before, clientSecret: "rotated-internal-secret", updateTime: expect.any(Date) }]);
       const credentialAfter = await snapshots.credential.acquire(code);
       expect(credentialAfter).toEqual(credentialBefore);
       const rootAfter = await f.operations.run((operation) =>
         f.kernel.forOperation(operation).resolveUserSession(original.bearer),
       );
-      const childAfter = await f.operations.run((operation) =>
-        f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: original.root.userSessionId,
-          clientSessionId: original.child.clientSessionId,
-          clientId: code,
-        }),
-      );
+      const childAfter = await f.resolveChild(original.child);
       expect(rootAfter).toMatchObject({ status: "resolved", value: { userSession: original.root } });
       expect(childAfter).toMatchObject({ status: "resolved", value: { clientSession: original.child } });
     });
@@ -1065,24 +996,16 @@ test.each(["disable", "delete"] as const)(
     await withFixture(async (f) => {
       const code = f.clientCode(operation);
       const secret = `internal-${code}`;
-      await getPg()
-        .db.insert(clients)
-        .values({ clientCode: code, clientName: code, clientSecret: secret, extAttributes: {} });
+      await seedClient(getPg().db, { clientCode: code, clientName: code, clientSecret: secret, extAttributes: {} });
       const keys = [`cache:client:code:${code}`, `cache:client:secret:${secret}`] as const;
       await f.redis.mset(keys[0], "old-code", keys[1], "old-secret");
-      const { management } = createClientSsoSnapshotManagement({
-        clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-        db: getPg().db,
-        redis: f.redis,
-        logger: f.logger,
-        sessionTermination: f.lifecycleRevocation,
-      });
+      const { management } = clientSsoManagement(f);
 
       const result = await (operation === "disable"
         ? management.service.save(code, { status: ClientStatus.Disable })
         : management.service.deleteClient(code));
       const values = await f.redisObserver.mget(...keys);
-      const [current] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+      const current = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
 
       expect(result.changed).toBe(true);
       expect(values).toEqual([null, null]);
@@ -1095,27 +1018,19 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
   "Employment %s preserves existing UserSession and ClientSession instances and deadlines",
   async (command) => {
     await withFixture(async (f) => {
-      const [organization] = await getPg()
-        .db.insert(organizations)
-        .values({
-          orgCode: f.clientCode("employment-org"),
-          orgName: "Employment organization",
-          path: "/employment",
-          level: OrganizationLevel.One,
-          orgType: OrganizationType.Department,
-        })
-        .returning();
-      const [position, destination] = await getPg()
-        .db.insert(positions)
-        .values([
-          { posCode: f.clientCode("employment-pos"), posName: "Original position" },
-          { posCode: f.clientCode("employment-dest"), posName: "Destination position" },
-        ])
-        .returning();
-      if (!organization || !position || !destination) throw new Error("Employment parents missing");
-      await getPg()
-        .db.insert(organizationClosures)
-        .values({ ancestorId: organization.id, descendantId: organization.id, depth: 0 });
+      const organization = await seedOrganization(getPg().db, {
+        orgCode: f.clientCode("employment-org"),
+        orgName: "Employment organization",
+        orgType: OrganizationType.Department,
+      });
+      const position = await seedPosition(getPg().db, {
+        posCode: f.clientCode("employment-pos"),
+        posName: "Original position",
+      });
+      const destination = await seedPosition(getPg().db, {
+        posCode: f.clientCode("employment-dest"),
+        posName: "Destination position",
+      });
       const employment = await seedEmployment(getPg().db, {
         userId: f.account.id,
         orgId: organization.id,
@@ -1124,7 +1039,6 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
         status: command === "resume" ? EmploymentStatus.Pause : EmploymentStatus.Enable,
         isPrimary: command === "clearPrimary",
       });
-      if (!employment) throw new Error("Employment fixture missing");
       const original = await f.create();
       async function observeSessions() {
         return await f.operations.run(async (operation) => {
@@ -1168,7 +1082,7 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
                 });
 
       expect(result.changed).toBe(true);
-      const persisted = await getPg().db.select().from(employments).where(eq(employments.userId, f.account.id));
+      const persisted = await getPg().db.query.employments.findMany({ where: { userId: f.account.id } });
       if (command === "transfer") {
         expect(result.result).toEqual({ id: expect.any(Number) });
         expect(persisted).toEqual(
@@ -1213,23 +1127,15 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
 test("Client ordinary edits preserve real sessions; formal deletion and explicit retry terminate only that Client", async () => {
   await withFixture(async (f) => {
     const code = f.clientCode("lifecycle");
-    await getPg().db.insert(clients).values({
+    await seedClient(getPg().db, {
       clientCode: code,
       clientName: "Lifecycle",
       clientSecret: "test-internal",
       status: ClientStatus.Enable,
-      extAttributes: {},
     });
     const original = await f.create(f.account.subjectIdentifier, code);
     const other = await f.create();
-    const { management } = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: getPg().db,
-      redis: f.redis,
-      logger: f.logger,
-
-      sessionTermination: f.lifecycleRevocation,
-    });
+    const { management } = clientSsoManagement(f);
     for (const patch of [
       { clientName: "Edited" },
       { status: ClientStatus.Maintenance },
@@ -1237,93 +1143,46 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
       { status: ClientStatus.Enable },
     ]) {
       await management.service.save(code, patch);
-      const before = await f.operations.run(
-        async (operation) =>
-          await f.kernel.forOperation(operation).resolveClientSessionForUse({
-            userSessionId: original.root.userSessionId,
-            clientSessionId: original.child.clientSessionId,
-            clientId: code,
-          }),
-      );
-      expect(before.status).toBe("resolved");
+      expect((await f.resolveChild(original.child)).status).toBe("resolved");
     }
-    const app = new Hono();
-    app.onError(createErrorHandler(f.logger));
-    app.use("*", f.authentication.adminAuthenticationHandler);
-    addTestAdminAuthorizationMiddleware(app);
+    const app = authenticatedApp(f);
     app.route("/admin", management.rest);
-    const headers = { Client: "iam-admin", Cookie: `global_session=${other.bearer}` };
+    const headers = adminHeaders(other.bearer);
     f.scope.failNext("revoke");
     const unknown = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
     expect(unknown.status).toBe(500);
-    const [deleted] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+    const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
     const retry = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
     expect(retry.status).toBe(200);
-    const retryBody = await retry.json();
-    expect(retryBody).toMatchObject({ data: { changed: false, result: null } });
-    const after = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: original.root.userSessionId,
-          clientSessionId: original.child.clientSessionId,
-          clientId: code,
-        }),
-    );
-    const otherAfter = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: other.root.userSessionId,
-          clientSessionId: other.child.clientSessionId,
-          clientId: "client",
-        }),
-    );
+    expect(await retry.json()).toMatchObject({ data: { changed: false, result: null } });
+    const after = await f.resolveChild(original.child);
+    const otherAfter = await f.resolveChild(other.child);
     expect(after.status).toBe("terminated");
     expect(otherAfter.status).toBe("resolved");
-    const rootAfter = await f.status(original.bearer);
-    expect(rootAfter).toBe("resolved");
+    expect(await f.status(original.bearer)).toBe("resolved");
   });
 });
 
 test("candidate REST and tRPC keep HR outside session management without changing real records", async () => {
   await withFixture(async (f) => {
     const root = await f.create();
-    const app = new Hono();
-    app.onError(createErrorHandler(f.logger));
-    app.use("*", f.authentication.adminAuthenticationHandler);
-    addTestAdminAuthorizationMiddleware(app, ["iam:hr-admin"]);
+    const app = authenticatedApp(f, ["iam:hr-admin"]);
     app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-    app.all("/rpc/*", (c) =>
-      fetchRequestHandler({
-        endpoint: "/rpc",
-        req: c.req.raw,
-        router: f.sessionManagementAdapter.sessionManagementAdminRouter,
-        createContext: () => createTRPCContext({ honoCtx: c }),
-      }),
-    );
-    const headers = {
-      Client: "iam-admin",
-      Cookie: `global_session=${root.bearer}`,
-      "Content-Type": "application/json",
-    };
+    mountSessionRpc(app, f);
+    const headers = adminHeaders(root.bearer);
     for (const path of ["/admin/session-management/sessions/revoke", "/rpc/revokeSessions"]) {
-      const response = await app.request(path, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ target: { type: "user", userId: f.account.id } }),
-      });
+      const response = await requestAdminJson(
+        app,
+        path,
+        { target: { type: "user", userId: f.account.id } },
+        { headers },
+      );
       expect(response.status).toBe(403);
     }
-    const status = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: root.root.userSessionId,
-          clientSessionId: root.child.clientSessionId,
-          clientId: "client",
-        }),
-    );
+    const status = await f.resolveChild(root.child);
     expect(status.status).toBe("resolved");
-    const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetId, f.account.id));
+    const rows = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
     expect(rows).toEqual([]);
   });
 });
@@ -1336,7 +1195,7 @@ test("captured revocation without a current principal session returns 409 and pe
 
     const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
     const body = await response.json();
-    const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+    const rows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
     const targetStatus = await f.status(original.bearer);
 
     expect(response.status).toBe(409);
@@ -1367,7 +1226,7 @@ test("captured revocation returns 503 when batch execution throws before reachin
 
       const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
       const body = await response.json();
-      const rows = await getPg().db.select().from(auditLogs).where(eq(auditLogs.action, "admin.session.revoke"));
+      const rows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
       const targetStatus = await f.status(original.bearer);
 
       expect(response.status).toBe(503);
@@ -1428,7 +1287,7 @@ test("captured batches distinguish missing, replaced, failed, terminated and cur
     const missing = await f.create();
     const replaced = await f.create();
     const broken = await f.create();
-    const actor = { actorUserId: f.account.id, principalSessionId: current.root.userSessionId };
+    const actor = actorFor(f, current.root);
     const children = await f.sessionManagement.listSessions({ pageNum: 1, pageSize: 20, kind: "clientSession" }, actor);
     const roots = await f.sessionManagement.listSessions({ pageNum: 1, pageSize: 20, kind: "userSession" }, actor);
     const identity = (id: string) => {
@@ -1482,30 +1341,21 @@ test("captured batches distinguish missing, replaced, failed, terminated and cur
       },
     });
     await restore();
-    const rootStatus = await f.status(current.bearer);
-    expect(rootStatus).toBe("resolved");
+    expect(await f.status(current.bearer)).toBe("resolved");
   });
 });
 
 test("Client deletion audit rollback and unknown COMMIT preserve their true PostgreSQL and Redis outcomes", async () => {
   await withFixture(async (f) => {
     const code = f.clientCode("commit");
-    await getPg().db.insert(clients).values({
+    await seedClient(getPg().db, {
       clientCode: code,
       clientName: "Commit",
       clientSecret: "test-internal",
       status: ClientStatus.Enable,
-      extAttributes: {},
     });
     const original = await f.create(f.account.subjectIdentifier, code);
-    const { snapshots } = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: getPg().db,
-      redis: f.redis,
-      logger: f.logger,
-
-      sessionTermination: f.lifecycleRevocation,
-    });
+    const { snapshots } = clientSsoManagement(f);
     const warm = await snapshots.client.acquire(code);
     expect(warm.kind).toBe("present");
     const auditFailure = new Error("Injected audit rejection");
@@ -1533,19 +1383,10 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
       },
       sessionTermination: f.lifecycleRevocation,
     });
-    const failed = await captureRejection(auditRejected.deleteClient(code));
-    expect(failed).toBe(auditFailure);
-    const [rolledBack] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+    expect(await captureRejection(auditRejected.deleteClient(code))).toBe(auditFailure);
+    const rolledBack = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(rolledBack?.isDelete).toBe(false);
-    const rollbackState = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: original.root.userSessionId,
-          clientSessionId: original.child.clientSessionId,
-          clientId: code,
-        }),
-    );
-    expect(rollbackState.status).toBe("resolved");
+    expect((await f.resolveChild(original.child)).status).toBe("resolved");
     const unknownCommit = new Error("Injected response loss after real PostgreSQL commit");
     const uncertainDb = new Proxy(getPg().db, {
       get(target, property, receiver) {
@@ -1561,30 +1402,15 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
         return Reflect.get(target, property, receiver);
       },
     });
-    const uncertain = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: f.redis }),
-      db: uncertainDb,
-      redis: f.redis,
-      logger: f.logger,
-
-      sessionTermination: f.lifecycleRevocation,
-    });
+    const uncertain = clientSsoManagement(f, { db: uncertainDb });
     const outcome = await captureRejection(uncertain.management.service.deleteClient(code));
     expect(outcome).toBe(unknownCommit);
     expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
-    const [committed] = await getPg().db.select().from(clients).where(eq(clients.clientCode, code));
+    const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(committed?.isDelete).toBe(true);
     const invalidated = await snapshots.client.acquire(code);
     expect(invalidated.kind).toBe("absent");
-    const state = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: original.root.userSessionId,
-          clientSessionId: original.child.clientSessionId,
-          clientId: code,
-        }),
-    );
-    expect(state.status).toBe("resolved");
+    expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
 });
 
@@ -1592,7 +1418,7 @@ test("an unfinished batch retries distinct captured sessions without expanding t
   await withFixture(async (f) => {
     const current = await f.create();
     const target = await f.create();
-    const actor = { actorUserId: f.account.id, principalSessionId: current.root.userSessionId };
+    const actor = actorFor(f, current.root);
     const audit = { actorType: "admin" as const, actorUserId: f.account.id };
     f.scope.failNext("revoke", false, 2);
     const uncertain = await f.sessionManagement.revokeSessions(

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { createClientSsoManagement } from "@admin-api/composition/services/client-sso-management";
 import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
@@ -18,9 +18,9 @@ import {
   OidcScope,
 } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { auditLogs, clientDelegations, clients, roles } from "@iam/db/schema";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
+import { clientDelegations, clients, roles } from "@iam/db/schema";
+import { seedClient, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedRole } from "@iam/db/testing/seed";
 import { toClientAdminDetailDto } from "@iam/domain/client";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createUnitOfWork } from "@iam/unit-of-work";
@@ -30,16 +30,7 @@ import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
 import { requestAdminJson } from "../support/admin-harness";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getPg = useDrizzlePostgresTestHarness();
 const logger = { error: mock(() => undefined), warn: mock(() => undefined) };
 const oidc = {
   protocol: ClientSsoProtocol.Oidc,
@@ -57,14 +48,14 @@ const custom = {
 } satisfies ClientSsoConfig;
 
 async function seed() {
-  const row = await seedClient(harness.db, {
+  const row = await seedClient(getPg().db, {
     clientCode: "portal",
     clientName: "Portal",
     clientSecret: "internal-stable",
     status: ClientStatus.Enable,
     extAttributes: {},
   });
-  await harness.db.insert(roles).values({
+  await seedRole(getPg().db, {
     clientId: row.id,
     roleCode: "portal:reader",
     roleName: "Reader",
@@ -73,8 +64,8 @@ async function seed() {
 }
 async function facts() {
   return {
-    clients: await harness.db.select().from(clients),
-    audits: await harness.db.select().from(auditLogs),
+    clients: await getPg().db.query.clients.findMany(),
+    audits: await getPg().db.query.auditLogs.findMany(),
   };
 }
 
@@ -82,7 +73,7 @@ function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
   return {
     ...createClientSsoManagement({
-      db: harness.db,
+      db: getPg().db,
       logger,
 
       invalidation: { invalidateClient },
@@ -98,8 +89,8 @@ test.each([
   [2, "2099-01-01", "2100-01-01"],
 ])("Client deletion refuses open Delegation status %s from %s until %s", async (status, start, end) => {
   const client = await seed();
-  const [delegation] = await harness.db
-    .insert(clientDelegations)
+  const [delegation] = await getPg()
+    .db.insert(clientDelegations)
     .values({
       delegatorUserId: 900,
       delegateeUserId: 901,
@@ -112,7 +103,7 @@ test.each([
     .returning();
   const revokeClientSessions = mock(async () => undefined);
   const command = createClientSsoManagement({
-    db: harness.db,
+    db: getPg().db,
     logger,
     invalidation: { invalidateClient: async () => undefined },
     sessionTermination: { revokeClientSessions },
@@ -122,14 +113,14 @@ test.each([
   expect(blocked).toMatchObject({ code: "CLIENT.HAS_OPEN_DELEGATION", httpStatus: 409 });
   expect(await facts()).toEqual(before);
   expect(revokeClientSessions).not.toHaveBeenCalled();
-  await harness.db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
-  const ended = await harness.db.select().from(clientDelegations);
+  await getPg().db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
+  const ended = await getPg().db.select().from(clientDelegations);
   const rolesStillBlock = await captureRejection(command.service.deleteClient("portal"));
   expect(rolesStillBlock).toMatchObject({ code: "CLIENT.HAS_ROLE" });
-  await harness.db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client!.id));
+  await getPg().db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client!.id));
   const removed = await command.service.deleteClient("portal");
   expect(removed).toEqual({ changed: true, result: null });
-  expect(await harness.db.select().from(clientDelegations)).toEqual(ended);
+  expect(await getPg().db.select().from(clientDelegations)).toEqual(ended);
   expect(revokeClientSessions).toHaveBeenCalledTimes(1);
 });
 function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActor = ["iam:admin"]) {
@@ -169,8 +160,7 @@ test("ordinary profile no-op omits audit but explicit same-status intent is audi
   const profile = await request(app, "save", { clientName: "Portal" });
   expect(profile.status).toBe(200);
   expect(JSON.stringify(profile.body)).toContain('"changed":false');
-  const afterProfile = await facts();
-  expect(afterProfile).toEqual(before);
+  expect(await facts()).toEqual(before);
 
   const status = await request(app, "save", { status: ClientStatus.Enable });
   expect(status.status).toBe(200);
@@ -220,7 +210,7 @@ test("candidate selects/enables/switches with PG transactions and preserves busi
   });
   expect(saved.status).toBe(200);
   const after = await facts();
-  const roleRows = await harness.db.select().from(roles);
+  const roleRows = await getPg().db.query.roles.findMany();
   expect(roleRows).toMatchObject([{ clientId: original.id, roleCode: "portal:reader" }]);
   expect(after.clients[0]).toMatchObject({
     id: original.id,
@@ -267,10 +257,8 @@ test("denies HR protocol changes before writing", async () => {
   await seed();
   const candidate = system();
   const before = await facts();
-  const denied = await request(http(candidate, ["iam:hr"]), "selectProtocol", { config: oidc });
-  expect(denied.status).toBe(403);
-  const after = await facts();
-  expect(after).toEqual(before);
+  expect((await request(http(candidate, ["iam:hr"]), "selectProtocol", { config: oidc })).status).toBe(403);
+  expect(await facts()).toEqual(before);
   expect(candidate.invalidateClient).not.toHaveBeenCalled();
 });
 
@@ -311,8 +299,13 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
     { ssoConfig: { ...custom, mode: "gateway" } },
     { ssoConfig: { ...custom, unexpectedConfiguration: { enabled: true } } },
   ]) {
-    const err = await captureRejection(harness.db.update(clients).set(patch as never));
-    expect(err).toBeDefined();
+    expect(
+      await captureRejection(
+        getPg()
+          .db.update(clients)
+          .set(patch as never),
+      ),
+    ).toBeDefined();
   }
   const after = await facts();
   expect(after.clients[0]!.ssoConfig).toBeNull();
@@ -323,7 +316,7 @@ function decoratedService(
   generatedSecret = "new-current-secret",
 ) {
   return createClientSsoService({
-    client: createClientSsoRepository(harness.db),
+    client: createClientSsoRepository(getPg().db),
     logger,
 
     invalidation: { invalidateClient: async () => undefined },
@@ -335,7 +328,7 @@ function decoratedService(
       }),
     },
     uow: createUnitOfWork({
-      db: harness.db,
+      db: getPg().db,
       logger,
       createTxPorts: (tx) =>
         decorate({
@@ -399,7 +392,7 @@ test("actual audit failure never delivers secret or its driver-error cause", asy
     ...tx,
     audit: {
       async recordAuditLog() {
-        await harness.sql`select cast(${secret} as integer)`;
+        await getPg().sql`select cast(${secret} as integer)`;
       },
     },
   }));
@@ -409,8 +402,7 @@ test("actual audit failure never delivers secret or its driver-error cause", asy
   expect(denied.text).toContain(ApiErrorCode.AdminClientSecretReadAuditFailed);
   expect(denied.text).not.toContain(secret);
   expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
-  const after = await facts();
-  expect(after).toEqual(before);
+  expect(await facts()).toEqual(before);
 });
 
 test("Secret rotation and profile save serialize on the same row without overwriting credentials; rotation audit rollback preserves old current", async () => {
@@ -462,10 +454,8 @@ test("Secret rotation and profile save serialize on the same row without overwri
     }),
     "must-roll-back",
   );
-  const error = await captureRejection(broken.rotateSecret("portal"));
-  expect(error).toBeInstanceOf(Error);
-  const after = await facts();
-  expect(after).toEqual(before);
+  expect(await captureRejection(broken.rotateSecret("portal"))).toBeInstanceOf(Error);
+  expect(await facts()).toEqual(before);
 });
 test("audit failure rolls configuration and initial secret back in the same transaction", async () => {
   await seed();
@@ -478,10 +468,8 @@ test("audit failure rolls configuration and initial secret back in the same tran
       },
     },
   }));
-  const error = await captureRejection(service.selectProtocol("portal", oidc));
-  expect(error).toBeInstanceOf(Error);
-  const after = await facts();
-  expect(after).toEqual(before);
+  expect(await captureRejection(service.selectProtocol("portal", oidc))).toBeInstanceOf(Error);
+  expect(await facts()).toEqual(before);
 });
 test("same-row lock serializes concurrent protocol selection and creates exactly one initial credential", async () => {
   await seed();
@@ -526,7 +514,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
   const originalError = new Error("commit acknowledgement lost");
   const invalidateClient = mock(async () => undefined);
   const service = createClientSsoService({
-    client: createClientSsoRepository(harness.db),
+    client: createClientSsoRepository(getPg().db),
     logger,
 
     invalidation: { invalidateClient },
@@ -540,7 +528,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
     uow: createUnitOfWork({
       db: {
         transaction: async <T>(command: (tx: DbClient) => Promise<T>): Promise<T> => {
-          await harness.db.transaction(command);
+          await getPg().db.transaction(command);
           throw originalError;
         },
       },
@@ -553,8 +541,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
       }),
     }),
   });
-  const error = await captureRejection(service.selectProtocol("portal", oidc));
-  expect(error).toBe(originalError);
+  expect(await captureRejection(service.selectProtocol("portal", oidc))).toBe(originalError);
   expect(invalidateClient).toHaveBeenCalledTimes(1);
   const after = await facts();
   expect(after.clients[0]!.ssoConfig).toEqual(oidc);

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
@@ -6,7 +6,6 @@ import { createEmploymentService } from "@admin-api/services/employment/employme
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
   EmploymentStatus,
-  OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
@@ -16,20 +15,11 @@ import {
   UserType,
 } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import {
-  auditLogs,
-  employments,
-  organizationClosures,
-  organizationResponsibilityAssignments,
-  organizations,
-  positions,
-  userDocumentRebuildStates,
-  users,
-} from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { organizationResponsibilityAssignments } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
 import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@iam/domain/employment";
 import { captureRejection } from "@iam/test-support/assertions";
-import { asc, eq } from "drizzle-orm";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
@@ -37,20 +27,11 @@ import {
   seedHrActor,
 } from "../support/admin-harness";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 let seeded: Awaited<ReturnType<typeof seedEmploymentGraph>>;
 
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-
+const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
-  await harness.reset();
-  seeded = await seedEmploymentGraph(harness.db);
-});
-
-afterAll(async () => {
-  await harness.close();
+  seeded = await seedEmploymentGraph(getPg().db);
 });
 
 describe("HR Employment administration scope", () => {
@@ -58,13 +39,10 @@ describe("HR Employment administration scope", () => {
     const { service } = createSubject();
     const authorization = await scopedAuthorization();
 
-    const [pending] = await harness.db
-      .insert(employments)
-      .values({
-        ...employment(seeded.candidateUserId, seeded.globalPositionId, seeded.inScopeOrgId, EmploymentStatus.Pending),
-        startTime: "2090-01-01",
-      })
-      .returning({ id: employments.id });
+    const pending = await seedEmployment(getPg().db, {
+      ...employment(seeded.candidateUserId, seeded.globalPositionId, seeded.inScopeOrgId, EmploymentStatus.Pending),
+      startTime: "2090-01-01",
+    });
     const firstPage = await service.searchEmploymentsFuzzyForAdmin(query(1, 1), authorization);
     const secondPage = await service.searchEmploymentsFuzzyForAdmin(query(2, 1), authorization);
     const thirdPage = await service.searchEmploymentsFuzzyForAdmin(query(3, 1), authorization);
@@ -74,7 +52,7 @@ describe("HR Employment administration scope", () => {
     expect(firstPage).toMatchObject({ total: 3, pages: 3, pageNum: 1 });
     expect(secondPage).toMatchObject({ total: 3, pages: 3, pageNum: 2 });
     expect([firstPage.result[0]?.id, secondPage.result[0]?.id, thirdPage.result[0]?.id].sort()).toEqual(
-      [seeded.inScopeEnabledId, seeded.inScopePausedId, pending!.id].sort(),
+      [seeded.inScopeEnabledId, seeded.inScopePausedId, pending.id].sort(),
     );
     expect(ended).toMatchObject({
       total: 1,
@@ -97,20 +75,20 @@ describe("HR Employment administration scope", () => {
       { authorization },
     );
     expect(updated).toEqual({ changed: true, result: null });
-    const updatedRows = await harness.db
-      .select({ description: employments.description })
-      .from(employments)
-      .where(eq(employments.id, seeded.inScopeEnabledId));
+    const updatedRows = await getPg().db.query.employments.findMany({
+      columns: { description: true },
+      where: { id: seeded.inScopeEnabledId },
+    });
     expect(updatedRows).toEqual([{ description: "HR approved" }]);
 
     const deniedUpdate = await captureRejection(
       updateEmployment.execute({ employmentId: seeded.outOfScopeId, description: "forbidden" }, { authorization }),
     );
     expect(deniedUpdate).toBeInstanceOf(EmploymentNotFoundError);
-    const outOfScopeRows = await harness.db
-      .select({ description: employments.description })
-      .from(employments)
-      .where(eq(employments.id, seeded.outOfScopeId));
+    const outOfScopeRows = await getPg().db.query.employments.findMany({
+      columns: { description: true },
+      where: { id: seeded.outOfScopeId },
+    });
     expect(outOfScopeRows).toEqual([{ description: "outside" }]);
 
     const created = await createEmployment.execute(
@@ -122,10 +100,10 @@ describe("HR Employment administration scope", () => {
       },
       { authorization },
     );
-    const createdRows = await harness.db
-      .select({ orgId: employments.orgId, description: employments.description })
-      .from(employments)
-      .where(eq(employments.id, created.result.id));
+    const createdRows = await getPg().db.query.employments.findMany({
+      columns: { orgId: true, description: true },
+      where: { id: created.result.id },
+    });
     expect(createdRows).toEqual([
       {
         orgId: seeded.inScopeOrgId,
@@ -144,10 +122,10 @@ describe("HR Employment administration scope", () => {
       ),
     );
     expect(deniedCreate).toBeInstanceOf(EmploymentNotFoundError);
-    const deniedCreateRows = await harness.db
-      .select({ id: employments.id })
-      .from(employments)
-      .where(eq(employments.userId, seeded.outsideCandidateUserId));
+    const deniedCreateRows = await getPg().db.query.employments.findMany({
+      columns: { id: true },
+      where: { userId: seeded.outsideCandidateUserId },
+    });
     expect(deniedCreateRows).toEqual([]);
 
     const duplicate = await captureRejection(
@@ -161,10 +139,10 @@ describe("HR Employment administration scope", () => {
       ),
     );
     expect(duplicate).toBeInstanceOf(EmploymentAlreadyExistsError);
-    const candidateRows = await harness.db
-      .select({ id: employments.id })
-      .from(employments)
-      .where(eq(employments.userId, seeded.candidateUserId));
+    const candidateRows = await getPg().db.query.employments.findMany({
+      columns: { id: true },
+      where: { userId: seeded.candidateUserId },
+    });
     expect(candidateRows).toHaveLength(1);
   });
 
@@ -174,29 +152,31 @@ describe("HR Employment administration scope", () => {
       throw new EmploymentNotFoundError();
     });
     const authorization = await scopedAuthorization(denyMutation);
-    await harness.db.insert(organizationResponsibilityAssignments).values([
-      {
-        employmentId: seeded.inScopeEnabledId,
-        targetOrganizationId: seeded.outOfScopeOrgId,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-        status: OrganizationResponsibilityAssignmentStatus.Enable,
-        startTime: new Date("2026-01-01T00:00:00Z"),
-      },
-      {
-        employmentId: seeded.inScopePausedId,
-        targetOrganizationId: seeded.outOfScopeOrgId,
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
-        status: OrganizationResponsibilityAssignmentStatus.Pause,
-        startTime: new Date("2026-01-01T00:00:00Z"),
-      },
-      {
-        employmentId: seeded.outOfScopeId,
-        targetOrganizationId: seeded.inScopeOrgId,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-        status: OrganizationResponsibilityAssignmentStatus.Enable,
-        startTime: new Date("2026-01-01T00:00:00Z"),
-      },
-    ]);
+    await getPg()
+      .db.insert(organizationResponsibilityAssignments)
+      .values([
+        {
+          employmentId: seeded.inScopeEnabledId,
+          targetOrganizationId: seeded.outOfScopeOrgId,
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+          status: OrganizationResponsibilityAssignmentStatus.Enable,
+          startTime: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          employmentId: seeded.inScopePausedId,
+          targetOrganizationId: seeded.outOfScopeOrgId,
+          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          status: OrganizationResponsibilityAssignmentStatus.Pause,
+          startTime: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          employmentId: seeded.outOfScopeId,
+          targetOrganizationId: seeded.inScopeOrgId,
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+          status: OrganizationResponsibilityAssignmentStatus.Enable,
+          startTime: new Date("2026-01-01T00:00:00Z"),
+        },
+      ]);
 
     for (const [callIndex, employmentId] of [
       [1, seeded.outOfScopeId],
@@ -234,10 +214,10 @@ describe("HR Employment administration scope", () => {
     const ended = await endEmployment.execute({ employmentId: seeded.inScopePausedId }, { authorization });
     expect(ended).toEqual({ changed: true, result: null });
 
-    const employmentRows = await harness.db
-      .select({ id: employments.id, status: employments.status })
-      .from(employments)
-      .where(eq(employments.orgId, seeded.inScopeOrgId));
+    const employmentRows = await getPg().db.query.employments.findMany({
+      columns: { id: true, status: true },
+      where: { orgId: seeded.inScopeOrgId },
+    });
     expect(employmentRows).toEqual(
       expect.arrayContaining([
         { id: seeded.inScopeEnabledId, status: EmploymentStatus.Enable },
@@ -245,18 +225,11 @@ describe("HR Employment administration scope", () => {
       ]),
     );
     expect(
-      await harness.db
-        .select({ status: employments.status })
-        .from(employments)
-        .where(eq(employments.id, seeded.outOfScopeId)),
+      await getPg().db.query.employments.findMany({ columns: { status: true }, where: { id: seeded.outOfScopeId } }),
     ).toEqual([{ status: EmploymentStatus.Enable }]);
-    const assignmentRows = await harness.db
-      .select({
-        employmentId: organizationResponsibilityAssignments.employmentId,
-        status: organizationResponsibilityAssignments.status,
-        targetOrganizationId: organizationResponsibilityAssignments.targetOrganizationId,
-      })
-      .from(organizationResponsibilityAssignments);
+    const assignmentRows = await getPg().db.query.organizationResponsibilityAssignments.findMany({
+      columns: { employmentId: true, status: true, targetOrganizationId: true },
+    });
     expect(assignmentRows).toEqual(
       expect.arrayContaining([
         {
@@ -276,7 +249,7 @@ describe("HR Employment administration scope", () => {
         },
       ]),
     );
-    expect(await harness.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual(
+    expect(await getPg().db.query.auditLogs.findMany({ columns: { action: true } })).toEqual(
       expect.arrayContaining([
         { action: "admin.organization_responsibility_assignment.pause" },
         { action: "admin.employment.pause" },
@@ -285,41 +258,35 @@ describe("HR Employment administration scope", () => {
         { action: "admin.employment.end" },
       ]),
     );
-    expect(
-      await harness.db.select({ userId: userDocumentRebuildStates.userId }).from(userDocumentRebuildStates),
-    ).toEqual(
+    expect(await getPg().db.query.userDocumentRebuildStates.findMany({ columns: { userId: true } })).toEqual(
       expect.arrayContaining([{ userId: seeded.inScopeEnabledUserId }, { userId: seeded.inScopePausedUserId }]),
     );
     expect(
-      await harness.db
-        .select({ userId: userDocumentRebuildStates.userId })
-        .from(userDocumentRebuildStates)
-        .where(eq(userDocumentRebuildStates.userId, seeded.outOfScopeUserId)),
+      await getPg().db.query.userDocumentRebuildStates.findMany({
+        columns: { userId: true },
+        where: { userId: seeded.outOfScopeUserId },
+      }),
     ).toEqual([]);
   });
 
   test("transfers across authorized roots while both out-of-scope directions remain no-write", async () => {
     const { transferEmployment } = createSubject();
-    const { db } = harness;
+    const { db } = getPg();
     const actor = await seedHrActor(db, [seeded.inScopeOrgId, seeded.secondScopeOrgId]);
     const authorization = await createTestAdminPolicy(db).getEmploymentAuthorization(actor);
-    await harness.db.insert(organizationResponsibilityAssignments).values({
-      employmentId: seeded.inScopeEnabledId,
-      targetOrganizationId: seeded.outOfScopeOrgId,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
-      status: OrganizationResponsibilityAssignmentStatus.Enable,
-      startTime: new Date("2026-01-01T00:00:00Z"),
+    await getPg()
+      .db.insert(organizationResponsibilityAssignments)
+      .values({
+        employmentId: seeded.inScopeEnabledId,
+        targetOrganizationId: seeded.outOfScopeOrgId,
+        typeCode: OrganizationResponsibilityTypeCode.Head,
+        status: OrganizationResponsibilityAssignmentStatus.Enable,
+        startTime: new Date("2026-01-01T00:00:00Z"),
+      });
+    const employmentFactsBeforeDenials = await getPg().db.query.employments.findMany({
+      columns: { id: true, orgId: true, status: true, isPrimary: true, endTime: true },
+      orderBy: { id: "asc" },
     });
-    const employmentFactsBeforeDenials = await harness.db
-      .select({
-        id: employments.id,
-        orgId: employments.orgId,
-        status: employments.status,
-        isPrimary: employments.isPrimary,
-        endTime: employments.endTime,
-      })
-      .from(employments)
-      .orderBy(asc(employments.id));
 
     const destinationFailure = await captureRejection(
       transferEmployment.execute(
@@ -348,26 +315,18 @@ describe("HR Employment administration scope", () => {
       ),
     );
     expect(sourceFailure).toBeInstanceOf(EmploymentNotFoundError);
-    const employmentFactsAfterDenials = await harness.db
-      .select({
-        id: employments.id,
-        orgId: employments.orgId,
-        status: employments.status,
-        isPrimary: employments.isPrimary,
-        endTime: employments.endTime,
-      })
-      .from(employments)
-      .orderBy(asc(employments.id));
+    const employmentFactsAfterDenials = await getPg().db.query.employments.findMany({
+      columns: { id: true, orgId: true, status: true, isPrimary: true, endTime: true },
+      orderBy: { id: "asc" },
+    });
     expect(employmentFactsAfterDenials).toEqual(employmentFactsBeforeDenials);
-    expect(await harness.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual([]);
+    expect(await getPg().db.query.auditLogs.findMany({ columns: { action: true } })).toEqual([]);
+    expect(await getPg().db.query.userDocumentRebuildStates.findMany({ columns: { userId: true } })).toEqual([]);
     expect(
-      await harness.db.select({ userId: userDocumentRebuildStates.userId }).from(userDocumentRebuildStates),
-    ).toEqual([]);
-    expect(
-      await harness.db
-        .select({ status: organizationResponsibilityAssignments.status })
-        .from(organizationResponsibilityAssignments)
-        .where(eq(organizationResponsibilityAssignments.employmentId, seeded.inScopeEnabledId)),
+      await getPg().db.query.organizationResponsibilityAssignments.findMany({
+        columns: { status: true },
+        where: { employmentId: seeded.inScopeEnabledId },
+      }),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Enable }]);
 
     const sameRootTransfer = await transferEmployment.execute(
@@ -381,14 +340,10 @@ describe("HR Employment administration scope", () => {
       { authorization },
     );
     expect(
-      await harness.db
-        .select({
-          id: employments.id,
-          orgId: employments.orgId,
-          status: employments.status,
-        })
-        .from(employments)
-        .where(eq(employments.id, sameRootTransfer.result.id)),
+      await getPg().db.query.employments.findMany({
+        columns: { id: true, orgId: true, status: true },
+        where: { id: sameRootTransfer.result.id },
+      }),
     ).toEqual([
       {
         id: sameRootTransfer.result.id,
@@ -410,16 +365,10 @@ describe("HR Employment administration scope", () => {
     );
 
     expect(
-      await harness.db
-        .select({
-          id: employments.id,
-          orgId: employments.orgId,
-          status: employments.status,
-          isPrimary: employments.isPrimary,
-          description: employments.description,
-        })
-        .from(employments)
-        .where(eq(employments.id, seeded.inScopeEnabledId)),
+      await getPg().db.query.employments.findMany({
+        columns: { id: true, orgId: true, status: true, isPrimary: true, description: true },
+        where: { id: seeded.inScopeEnabledId },
+      }),
     ).toEqual([
       {
         id: seeded.inScopeEnabledId,
@@ -430,17 +379,10 @@ describe("HR Employment administration scope", () => {
       },
     ]);
     expect(
-      await harness.db
-        .select({
-          id: employments.id,
-          orgId: employments.orgId,
-          posId: employments.posId,
-          status: employments.status,
-          isPrimary: employments.isPrimary,
-          description: employments.description,
-        })
-        .from(employments)
-        .where(eq(employments.id, transferred.result.id)),
+      await getPg().db.query.employments.findMany({
+        columns: { id: true, orgId: true, posId: true, status: true, isPrimary: true, description: true },
+        where: { id: transferred.result.id },
+      }),
     ).toEqual([
       {
         id: transferred.result.id,
@@ -452,22 +394,22 @@ describe("HR Employment administration scope", () => {
       },
     ]);
     expect(
-      await harness.db
-        .select({ status: organizationResponsibilityAssignments.status })
-        .from(organizationResponsibilityAssignments)
-        .where(eq(organizationResponsibilityAssignments.employmentId, seeded.inScopeEnabledId)),
+      await getPg().db.query.organizationResponsibilityAssignments.findMany({
+        columns: { status: true },
+        where: { employmentId: seeded.inScopeEnabledId },
+      }),
     ).toEqual([{ status: OrganizationResponsibilityAssignmentStatus.Disable }]);
-    expect(await harness.db.select({ action: auditLogs.action }).from(auditLogs)).toEqual(
+    expect(await getPg().db.query.auditLogs.findMany({ columns: { action: true } })).toEqual(
       expect.arrayContaining([
         { action: "admin.organization_responsibility_assignment.end" },
         { action: "admin.employment.transfer" },
       ]),
     );
     expect(
-      await harness.db
-        .select({ userId: userDocumentRebuildStates.userId })
-        .from(userDocumentRebuildStates)
-        .where(eq(userDocumentRebuildStates.userId, seeded.inScopeEnabledUserId)),
+      await getPg().db.query.userDocumentRebuildStates.findMany({
+        columns: { userId: true },
+        where: { userId: seeded.inScopeEnabledUserId },
+      }),
     ).toEqual([{ userId: seeded.inScopeEnabledUserId }]);
   });
 
@@ -492,10 +434,10 @@ describe("HR Employment administration scope", () => {
     );
     expect(repeatedSet).toEqual({ changed: false, result: null });
     expect(
-      await harness.db
-        .select({ id: employments.id, isPrimary: employments.isPrimary })
-        .from(employments)
-        .where(eq(employments.userId, seeded.inScopeEnabledUserId)),
+      await getPg().db.query.employments.findMany({
+        columns: { id: true, isPrimary: true },
+        where: { userId: seeded.inScopeEnabledUserId },
+      }),
     ).toEqual(
       expect.arrayContaining([
         { id: seeded.inScopeEnabledId, isPrimary: true },
@@ -531,10 +473,10 @@ describe("HR Employment administration scope", () => {
     );
     expect(repeatedClear).toEqual({ changed: false, result: null });
     expect(
-      await harness.db
-        .select({ id: employments.id, isPrimary: employments.isPrimary })
-        .from(employments)
-        .where(eq(employments.userId, seeded.inScopeEnabledUserId)),
+      await getPg().db.query.employments.findMany({
+        columns: { id: true, isPrimary: true },
+        where: { userId: seeded.inScopeEnabledUserId },
+      }),
     ).toEqual(
       expect.arrayContaining([
         { id: seeded.inScopeEnabledId, isPrimary: false },
@@ -545,16 +487,16 @@ describe("HR Employment administration scope", () => {
 });
 
 function createSubject() {
-  const repositories = createAdminApiRepositories(harness.db);
+  const repositories = createAdminApiRepositories(getPg().db);
   const clock = { nowDate: () => new Date("2026-08-24T00:00:00Z") };
   const unitOfWork = createDocumentCommandUnitOfWork({
-    sourceDb: harness.db,
+    sourceDb: getPg().db,
     clock,
     enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
   });
   const service = createEmploymentService({
     employmentRepository: repositories.employment,
-    roleAssignmentResolver: createRoleAssignmentResolver(harness.db),
+    roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
     roleRepository: repositories.role,
   });
   const { employment } = createAdminApiUseCases({
@@ -587,7 +529,7 @@ function query(pageNum: number, pageSize: number, statuses?: EmploymentStatus[])
 }
 
 async function scopedAuthorization(denyMutation?: AdminEmploymentAuthorization["denyMutation"]) {
-  const { db } = harness;
+  const { db } = getPg();
   await grantAdminRoleToEmployment(db, seeded.inScopeEnabledId, "iam:hr-admin");
   const authorization = await createTestAdminPolicy(db).getEmploymentAuthorization({
     userId: seeded.inScopeEnabledUserId,
@@ -598,48 +540,21 @@ async function scopedAuthorization(denyMutation?: AdminEmploymentAuthorization["
 }
 
 async function seedEmploymentGraph(db: DbClient) {
-  const [inScopeOrg, secondScopeOrg, outOfScopeOrg] = await db
-    .insert(organizations)
-    .values([
-      organization("IN", "In Scope"),
-      organization("IN_TWO", "Second Scope Root"),
-      organization("OUT", "Out of Scope"),
-    ])
-    .returning({ id: organizations.id });
-  const [inScopeChildOrg] = await db
-    .insert(organizations)
-    .values({
-      ...organization("IN_CHILD", "In Scope Child"),
-      parentId: inScopeOrg!.id,
-      businessParentId: inScopeOrg!.id,
-      path: "",
-      level: OrganizationLevel.Two,
-    })
-    .returning({ id: organizations.id });
-  for (const node of [inScopeOrg, secondScopeOrg, outOfScopeOrg]) {
-    await db
-      .update(organizations)
-      .set({ path: `/${node!.id}` })
-      .where(eq(organizations.id, node!.id));
-  }
-  await db
-    .update(organizations)
-    .set({ path: `/${inScopeOrg!.id}/${inScopeChildOrg!.id}` })
-    .where(eq(organizations.id, inScopeChildOrg!.id));
-  await db.insert(organizationClosures).values([
-    { ancestorId: inScopeOrg!.id, descendantId: inScopeOrg!.id, depth: 0 },
-    { ancestorId: inScopeChildOrg!.id, descendantId: inScopeChildOrg!.id, depth: 0 },
-    { ancestorId: inScopeOrg!.id, descendantId: inScopeChildOrg!.id, depth: 1 },
-    { ancestorId: secondScopeOrg!.id, descendantId: secondScopeOrg!.id, depth: 0 },
-    { ancestorId: outOfScopeOrg!.id, descendantId: outOfScopeOrg!.id, depth: 0 },
-  ]);
-  const [globalPosition] = await db
-    .insert(positions)
-    .values({ posCode: "GLOBAL", posName: "Global Position", status: PositionStatus.Enable })
-    .returning({ id: positions.id });
-  const seededUsers = await db
-    .insert(users)
-    .values([
+  const inScopeOrg = await seedOrganization(db, organization("IN", "In Scope"));
+  const secondScopeOrg = await seedOrganization(db, organization("IN_TWO", "Second Scope Root"));
+  const outOfScopeOrg = await seedOrganization(db, organization("OUT", "Out of Scope"));
+  const inScopeChildOrg = await seedOrganization(db, {
+    ...organization("IN_CHILD", "In Scope Child"),
+    parentId: inScopeOrg.id,
+    businessParentId: inScopeOrg.id,
+  });
+  const globalPosition = await seedPosition(db, {
+    posCode: "GLOBAL",
+    posName: "Global Position",
+    status: PositionStatus.Enable,
+  });
+  const seededUsers = await Promise.all(
+    [
       user("enabled"),
       user("paused"),
       user("ended"),
@@ -647,36 +562,35 @@ async function seedEmploymentGraph(db: DbClient) {
       user("tombstone"),
       user("candidate", UserStatus.Pause),
       user("outside-candidate", UserStatus.Disable),
-    ])
-    .returning({ id: users.id, username: users.username });
+    ].map((values) => seedUser(db, values)),
+  );
   const userId = (username: string) => seededUsers.find((item) => item.username === username)!.id;
-  const seededEmployments = await db
-    .insert(employments)
-    .values([
-      employment(userId("enabled"), globalPosition!.id, inScopeOrg!.id, EmploymentStatus.Enable),
-      employment(userId("paused"), globalPosition!.id, inScopeOrg!.id, EmploymentStatus.Pause),
-      employment(userId("ended"), globalPosition!.id, inScopeOrg!.id, EmploymentStatus.Disable),
+  const seededEmployments = await Promise.all(
+    [
+      employment(userId("enabled"), globalPosition.id, inScopeOrg.id, EmploymentStatus.Enable),
+      employment(userId("paused"), globalPosition.id, inScopeOrg.id, EmploymentStatus.Pause),
+      employment(userId("ended"), globalPosition.id, inScopeOrg.id, EmploymentStatus.Disable),
       {
-        ...employment(userId("outside"), globalPosition!.id, outOfScopeOrg!.id, EmploymentStatus.Enable),
+        ...employment(userId("outside"), globalPosition.id, outOfScopeOrg.id, EmploymentStatus.Enable),
         description: "outside",
       },
       {
-        ...employment(userId("tombstone"), globalPosition!.id, inScopeOrg!.id, EmploymentStatus.Enable),
+        ...employment(userId("tombstone"), globalPosition.id, inScopeOrg.id, EmploymentStatus.Enable),
         isDelete: true,
       },
       {
-        ...employment(userId("enabled"), globalPosition!.id, outOfScopeOrg!.id, EmploymentStatus.Enable),
+        ...employment(userId("enabled"), globalPosition.id, outOfScopeOrg.id, EmploymentStatus.Enable),
         isPrimary: true,
       },
-    ])
-    .returning({ id: employments.id, userId: employments.userId });
+    ].map((values) => seedEmployment(db, values)),
+  );
   const employmentId = (username: string) => seededEmployments.find((item) => item.userId === userId(username))!.id;
   return {
-    inScopeOrgId: inScopeOrg!.id,
-    inScopeChildOrgId: inScopeChildOrg!.id,
-    secondScopeOrgId: secondScopeOrg!.id,
-    outOfScopeOrgId: outOfScopeOrg!.id,
-    globalPositionId: globalPosition!.id,
+    inScopeOrgId: inScopeOrg.id,
+    inScopeChildOrgId: inScopeChildOrg.id,
+    secondScopeOrgId: secondScopeOrg.id,
+    outOfScopeOrgId: outOfScopeOrg.id,
+    globalPositionId: globalPosition.id,
     inScopeEnabledUserId: userId("enabled"),
     inScopePausedUserId: userId("paused"),
     outOfScopeUserId: userId("outside"),
@@ -697,8 +611,6 @@ function organization(orgCode: string, orgName: string) {
     orgName,
     parentId: -1,
     businessParentId: -1,
-    path: "",
-    level: OrganizationLevel.One,
     orgType: OrganizationType.Department,
     status: OrganizationStatus.Enable,
   };

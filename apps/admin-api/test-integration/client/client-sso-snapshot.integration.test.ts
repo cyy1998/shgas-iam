@@ -25,8 +25,9 @@ import {
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
-import { auditLogs, clients, users } from "@iam/db/schema";
+import { clients } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedUser } from "@iam/db/testing/seed";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { createSessionKernel } from "@iam/session-kernel";
@@ -39,7 +40,7 @@ import {
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { type OwnedTestResourceLifecycle, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -48,6 +49,36 @@ import { requestAdminJson } from "../support/admin-harness";
 
 const getPg = useDrizzlePostgresTestHarness();
 const getRedis = useExclusiveRedisTestHarness();
+
+function openSnapshotRedis() {
+  return getRedis().openScope("admin-api", ["redis", "observer"]);
+}
+
+async function withSnapshotRedis(
+  run: (scope: Awaited<ReturnType<typeof openSnapshotRedis>>, resources: OwnedTestResourceLifecycle) => Promise<void>,
+) {
+  await runWithOwnedTestResources(async (resources) => {
+    const scope = await openSnapshotRedis();
+    resources.registerCleanup(scope.close);
+    await run(scope, resources);
+  });
+}
+
+function snapshotManagement(
+  scope: Awaited<ReturnType<typeof openSnapshotRedis>>,
+  redis: Parameters<typeof createClientSsoSnapshotManagement>[0]["redis"] = scope.clients.redis,
+) {
+  return createClientSsoSnapshotManagement({
+    clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
+    db: getPg().db,
+    redis,
+    logger,
+  });
+}
+
+function readSnapshots(redis: Parameters<typeof createClientSnapshots>[0]["redis"]) {
+  return createClientSnapshots({ redis, source: createClientSnapshotRepository(getPg().db) });
+}
 
 const logger = { error() {}, warn() {} };
 const oidc = {
@@ -58,26 +89,14 @@ const oidc = {
   allowedScopes: [OidcScope.OpenId],
 } as const;
 async function seed(code: string) {
-  await getPg()
-    .db.insert(clients)
-    .values({
-      clientCode: code,
-      clientName: "Snapshot candidate",
-      clientSecret: `INTERNAL-SENTINEL-${code}`,
-      status: ClientStatus.Enable,
-      extAttributes: {},
-      ssoSecret: "SSO-SENTINEL",
-      ssoCredentialId: randomUUID(),
-      ssoSecretUpdatedAt: new Date().toISOString(),
-    });
-}
-
-function latch() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
+  await seedClient(getPg().db, {
+    clientCode: code,
+    clientName: "Snapshot candidate",
+    clientSecret: `INTERNAL-SENTINEL-${code}`,
+    ssoSecret: "SSO-SENTINEL",
+    ssoCredentialId: randomUUID(),
+    ssoSecretUpdatedAt: new Date().toISOString(),
   });
-  return { promise, release };
 }
 
 const managed = {
@@ -88,19 +107,12 @@ const managed = {
 } satisfies ClientSsoConfig;
 
 test("managed SSO configuration persists, rejects invalid changes, preserves credentials, and repairs its Snapshot", async () => {
-  await runWithOwnedTestResources(async (lifecycle) => {
-    const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-    lifecycle.registerCleanup(scope.close);
+  await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("managed");
     const { db } = getPg();
-    const { redis, observer } = scope.clients;
+    const { observer } = scope.clients;
     await seed(code);
-    const candidate = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis }),
-      db,
-      redis,
-      logger,
-    });
+    const candidate = snapshotManagement(scope);
     const app = new Hono();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
@@ -146,7 +158,7 @@ test("managed SSO configuration persists, rejects invalid changes, preserves cre
     expect((await stored())[0]?.ssoConfig).toEqual(managed);
 
     await candidate.snapshots.client.acquire(code);
-    await createClientSnapshotMaintenance(redis).repairClient(code);
+    await createClientSnapshotMaintenance(scope.clients.redis).repairClient(code);
     const source = createClientSnapshotRepository(db);
     let loads = 0;
     const fresh = createClientSnapshots({
@@ -162,15 +174,13 @@ test("managed SSO configuration persists, rejects invalid changes, preserves cre
     const acquired = await fresh.client.acquire(code);
     expect(loads).toBe(1);
     expect(acquired).toMatchObject({ kind: "present", value: { ssoConfig: managed } });
-    const audits = await db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
+    const audits = await db.query.auditLogs.findMany({ where: { targetCode: code } });
     expect(JSON.stringify(audits)).not.toContain("SENTINEL");
   });
 });
 
 test("rotation authentication uses cached current credentials, retains accepted in-flight authentication and failed propagation until repair", async () => {
-  const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
+  await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("secret");
     await seed(code);
     const sessions = createSessionKernel({
@@ -188,16 +198,10 @@ test("rotation authentication uses cached current credentials, retains accepted 
     const child = await sessions.openClientSession(root.observation, { clientId: code, protocol: "oidc" });
     if (!("value" in child)) throw new Error("Expected ClientSession");
     let unavailable = false;
-    const candidate = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
-      db: getPg().db,
-      logger,
-
-      redis: {
-        async eval(script, count, ...args) {
-          if (unavailable) throw new Error("invalidation unavailable");
-          return scope.clients.redis.eval(script, count, ...args);
-        },
+    const candidate = snapshotManagement(scope, {
+      async eval(script, count, ...args) {
+        if (unavailable) throw new Error("invalidation unavailable");
+        return scope.clients.redis.eval(script, count, ...args);
       },
     });
     const source = createClientSnapshotRepository(getPg().db);
@@ -222,34 +226,36 @@ test("rotation authentication uses cached current credentials, retains accepted 
     expect(wrong).toBeNull();
     await candidate.management.service.rotateSecret(code);
     const current = await candidate.management.service.readSecret(code);
+    if (!current) throw new Error("Expected the rotated SSO credential");
     const oldRejected = await authentication.authenticate(code, "SSO-SENTINEL");
     expect(oldRejected).toBeNull();
-    const newAccepted = await authentication.authenticate(code, current!.secret);
-    expect(newAccepted?.credentialId).toBe(current!.credentialId);
-    expect(accepted?.credentialId).not.toBe(current!.credentialId);
+    const newAccepted = await authentication.authenticate(code, current.secret);
+    expect(newAccepted?.credentialId).toBe(current.credentialId);
+    expect(accepted?.credentialId).not.toBe(current.credentialId);
     // Authentication already accepted by the caller remains usable without another acquisition.
     expect(accepted).toEqual(warm);
     unavailable = true;
     const error = await captureRejection(candidate.management.service.rotateSecret(code));
     expect(error).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
     const latest = await candidate.management.service.readSecret(code);
-    expect(latest?.secret).not.toBe(current!.secret);
-    const cachedOld = await authentication.authenticate(code, current!.secret);
-    const cachedNew = await authentication.authenticate(code, latest!.secret);
-    expect(cachedOld?.credentialId).toBe(current!.credentialId);
+    if (!latest) throw new Error("Expected the committed SSO credential");
+    expect(latest.secret).not.toBe(current.secret);
+    const cachedOld = await authentication.authenticate(code, current.secret);
+    const cachedNew = await authentication.authenticate(code, latest.secret);
+    expect(cachedOld?.credentialId).toBe(current.credentialId);
     expect(cachedNew).toBeNull();
     // Audited re-read does not invalidate or repair the still accepted cache.
     await candidate.management.service.readSecret(code);
-    const stillCached = await authentication.authenticate(code, current!.secret);
+    const stillCached = await authentication.authenticate(code, current.secret);
     expect(stillCached).toEqual(cachedOld);
     await createClientSnapshotMaintenance(scope.clients.redis).repairClient(code);
-    const repairedOld = await authentication.authenticate(code, current!.secret);
-    const repairedNew = await authentication.authenticate(code, latest!.secret);
+    const repairedOld = await authentication.authenticate(code, current.secret);
+    const repairedNew = await authentication.authenticate(code, latest.secret);
     expect(repairedOld).toBeNull();
-    expect(repairedNew?.credentialId).toBe(latest!.credentialId);
-    const audits = await getPg().db.select().from(auditLogs);
-    expect(JSON.stringify(audits)).not.toContain(latest!.secret);
-    expect(JSON.stringify(audits)).not.toContain(current!.secret);
+    expect(repairedNew?.credentialId).toBe(latest.credentialId);
+    const audits = await getPg().db.query.auditLogs.findMany();
+    expect(JSON.stringify(audits)).not.toContain(latest.secret);
+    expect(JSON.stringify(audits)).not.toContain(current.secret);
     const rootAfter = await sessions.resolveUserSession(root.bearer);
     const childAfter = await sessions.resolveClientSessionForUse({
       clientId: code,
@@ -264,17 +270,10 @@ test("rotation authentication uses cached current credentials, retains accepted 
 });
 
 test("actual PG projection and candidate Admin mutation invalidate ordinary and credential observations", async () => {
-  const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
+  await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("sso");
     await seed(code);
-    const candidate = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
-      db: getPg().db,
-      redis: scope.clients.redis,
-      logger,
-    });
+    const candidate = snapshotManagement(scope);
     const cold = await candidate.snapshots.client.acquire(code);
     const warm = await candidate.snapshots.client.acquire(code);
     const credential = await candidate.snapshots.credential.acquire(code);
@@ -359,49 +358,38 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
 });
 
 test("actual committed mutation with failed Redis propagation retains old value until explicit repair, no replay", async () => {
-  const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
+  await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("failure");
     await seed(code);
     let failInvalidation = false;
-    const candidate = createClientSsoSnapshotManagement({
-      clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
-      db: getPg().db,
-      logger,
-
-      redis: {
-        async eval(script, count, ...args) {
-          if (failInvalidation) throw new Error("Redis unavailable");
-          return scope.clients.redis.eval(script, count, ...args);
-        },
+    const candidate = snapshotManagement(scope, {
+      async eval(script, count, ...args) {
+        if (failInvalidation) throw new Error("Redis unavailable");
+        return scope.clients.redis.eval(script, count, ...args);
       },
     });
-    const observer = createClientSnapshots({
-      redis: scope.clients.observer,
-      source: createClientSnapshotRepository(getPg().db),
-    });
+    const observer = readSnapshots(scope.clients.observer);
     await observer.client.acquire(code);
     await observer.credential.acquire(code);
     failInvalidation = true;
-    const before = await getPg().db.select().from(auditLogs);
+    const before = await getPg().db.query.auditLogs.findMany();
     const error = await captureRejection(
       candidate.management.service.save(code, {
         status: ClientStatus.Maintenance,
       }),
     );
     expect(error).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
-    const committed = await getPg()
-      .db.select({ status: clients.status })
-      .from(clients)
-      .where(eq(clients.clientCode, code));
+    const committed = await getPg().db.query.clients.findMany({
+      columns: { status: true },
+      where: { clientCode: code },
+    });
     expect(committed[0]!.status).toBe(ClientStatus.Maintenance);
     const stillOld = await observer.client.acquire(code);
     expect(stillOld).toMatchObject({
       kind: "present",
       value: { status: ClientStatus.Enable },
     });
-    const after = await getPg().db.select().from(auditLogs);
+    const after = await getPg().db.query.auditLogs.findMany();
     expect(after.length).toBe(before.length + 1);
     await createClientSnapshotMaintenance(scope.clients.redis).repairClient(code);
     const repaired = await observer.client.acquire(code);
@@ -413,23 +401,17 @@ test("actual committed mutation with failed Redis propagation retains old value 
 });
 
 test("Custom SSO uses the observed admission policy through a committed failure and explicit repair", async () => {
-  const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-  await runWithOwnedTestResources(async (lifecycle) => {
-    lifecycle.registerCleanup(() => scope.close());
+  await withSnapshotRedis(async (scope, lifecycle) => {
     const code = scope.clientCode("admission");
     await seed(code);
     await getPg().db.update(clients).set({ ssoConfig: managed, ssoEnabled: true }).where(eq(clients.clientCode, code));
     const subjectIdentifier = randomUUID();
-    const [user] = await getPg()
-      .db.insert(users)
-      .values({
-        subjectIdentifier,
-        username: `snapshot-${subjectIdentifier}`,
-        name: "Snapshot admission",
-        userType: UserType.External,
-      })
-      .returning({ id: users.id });
-    if (!user) throw new Error("Missing admission subject");
+    const user = await seedUser(getPg().db, {
+      subjectIdentifier,
+      username: `snapshot-${subjectIdentifier}`,
+      name: "Snapshot admission",
+      userType: UserType.External,
+    });
     const clock = { nowDate: () => new Date() };
     const random = { uuid: randomUUID };
     const projection = createCurrentUserDocumentProjectionBundle();
@@ -479,8 +461,8 @@ test("Custom SSO uses the observed admission policy through a committed failure 
 
     const source = createClientSnapshotRepository(getPg().db);
     const observer = createClientSnapshots({ redis: scope.clients.observer, source });
-    const reached = latch();
-    const resume = latch();
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
     let pauseNext = false;
     const evaluator = createApplicationAdmissionEvaluator(getPg().db);
     const authorization = createCustomSsoAuthorization({
@@ -495,7 +477,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
         async evaluate(input) {
           if (pauseNext) {
             pauseNext = false;
-            reached.release();
+            reached.resolve();
             await resume.promise;
           }
           return evaluator.evaluate(input);
@@ -552,7 +534,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     const settled = Promise.allSettled([inFlight]);
     lifecycle.registerCleanup(
       getRedis().registerStopExecutor(async () => {
-        resume.release();
+        resume.resolve();
         await settled;
       }),
     );
@@ -577,13 +559,9 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     const repaired = await observer.client.acquire(code);
     expect(repaired).toMatchObject({ kind: "present", value: { admissionEnabled: false, admissionFilter: filter } });
     expect(await authorize("repaired")).toMatchObject({ kind: "granted", code: expect.any(String), state: "repaired" });
-    resume.release();
+    resume.resolve();
     expect(await inFlight).toEqual(denied);
-    const audits = await getPg()
-      .db.select()
-      .from(auditLogs)
-      .where(eq(auditLogs.targetCode, code))
-      .orderBy(auditLogs.id);
+    const audits = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code }, orderBy: { id: "asc" } });
     expect(audits.map(({ action, details }) => ({ action, details }))).toEqual([
       {
         action: "admin.client.admission.save",
@@ -603,15 +581,10 @@ test("Custom SSO uses the observed admission policy through a committed failure 
 
 for (const operation of ["save", "rotateSecret"] as const) {
   test(`Unknown COMMIT ${operation} keeps original error, actual mutation is not replayed and both caches invalidate`, async () => {
-    const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-    await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => scope.close());
+    await withSnapshotRedis(async (scope) => {
       const code = scope.clientCode("unknown");
       await seed(code);
-      const snapshots = createClientSnapshots({
-        redis: scope.clients.redis,
-        source: createClientSnapshotRepository(getPg().db),
-      });
+      const snapshots = readSnapshots(scope.clients.redis);
       await snapshots.client.acquire(code);
       await snapshots.credential.acquire(code);
       const original = new Error("commit acknowledgement lost");
@@ -669,7 +642,7 @@ for (const operation of ["save", "rotateSecret"] as const) {
           secret: operation === "save" ? "SSO-SENTINEL" : "unknown-commit-current",
         },
       });
-      const audits = await getPg().db.select().from(auditLogs).where(eq(auditLogs.targetCode, code));
+      const audits = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code } });
       expect(audits).toHaveLength(1);
     });
   });
@@ -677,11 +650,9 @@ for (const operation of ["save", "rotateSecret"] as const) {
 
 for (const kind of ["client", "credential"] as const) {
   test(`actual PG ${kind} late read cannot republish after successful Admin invalidation`, async () => {
-    const scope = await getRedis().openScope("admin-api", ["redis", "observer"]);
-    const reached = latch();
-    const resume = latch();
-    await runWithOwnedTestResources(async (lifecycle) => {
-      lifecycle.registerCleanup(() => scope.close());
+    await withSnapshotRedis(async (scope, lifecycle) => {
+      const reached = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
       const code = scope.clientCode("late");
       await seed(code);
       const source = createClientSnapshotRepository(getPg().db);
@@ -697,7 +668,7 @@ for (const kind of ["client", "credential"] as const) {
             const row = await source[method](value);
             if (once) {
               once = false;
-              reached.release();
+              reached.resolve();
               await resume.promise;
             }
             return row;
@@ -708,20 +679,15 @@ for (const kind of ["client", "credential"] as const) {
       const pendingSettled = Promise.allSettled([pending]);
       lifecycle.registerCleanup(
         getRedis().registerStopExecutor(async () => {
-          resume.release();
+          resume.resolve();
           await pendingSettled;
         }),
       );
       await reached.promise;
-      const admin = createClientSsoSnapshotManagement({
-        clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
-        db: getPg().db,
-        redis: scope.clients.observer,
-        logger,
-      });
+      const admin = snapshotManagement(scope, scope.clients.observer);
       if (kind === "credential") await admin.management.service.rotateSecret(code);
       else await admin.management.service.save(code, { status: ClientStatus.Maintenance });
-      resume.release();
+      resume.resolve();
       const observed = await pending;
       expect(observed.kind).toBe("present");
       expect(loads).toBe(2);
