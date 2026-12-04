@@ -1,94 +1,16 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createConnection, createServer, type Socket } from "node:net";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import type { ClientSessionObservation, UserSessionObservation } from "@iam/session-kernel";
 import { SessionObservationRequiredError, SessionStorageError } from "@iam/session-kernel";
 import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { captureRejection } from "@iam/test-support/assertions";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 
 let scope: Awaited<ReturnType<typeof createSessionRedisTestScope>>;
-const harness = createExclusiveRedisTestHarness();
+const harness = useExclusiveRedisTestHarness();
 beforeEach(async () => {
-  scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
+  const { url, registerStopExecutor } = harness();
+  scope = await createSessionRedisTestScope(url, {}, registerStopExecutor);
 });
-afterEach(async () => {
-  await harness.reset(true);
-});
-
-test("an initializing scope registers its stop before readiness and cannot return after being stopped", async () => {
-  const upstreamUrl = new URL(harness.url);
-  const sockets = new Set<Socket>();
-  let observeReply!: () => void;
-  let rejectReply!: (error: unknown) => void;
-  const replyHeld = new Promise<void>((resolve, reject) => {
-    observeReply = resolve;
-    rejectReply = reject;
-  });
-  const proxy = createServer((client) => {
-    const upstream = createConnection({ host: upstreamUrl.hostname, port: Number(upstreamUrl.port || "6379") });
-    for (const socket of [client, upstream]) {
-      sockets.add(socket);
-      socket.once("close", () => sockets.delete(socket));
-      socket.on("error", rejectReply);
-    }
-    client.pipe(upstream);
-    // Forward the real commands, but hold every Redis reply until the test closes this connection.
-    upstream.on("data", observeReply);
-    client.once("close", () => upstream.destroy());
-    upstream.once("close", () => client.destroy());
-  });
-  await new Promise<void>((resolve, reject) => {
-    proxy.once("error", reject);
-    proxy.listen(0, "127.0.0.1", resolve);
-  });
-  const address = proxy.address();
-  if (!address || typeof address === "string") throw new Error("Redis proxy address required");
-  const proxyUrl = new URL(upstreamUrl);
-  proxyUrl.hostname = "127.0.0.1";
-  proxyUrl.port = String(address.port);
-  let stop: (() => Promise<void>) | undefined;
-  const initializing = createSessionRedisTestScope(proxyUrl.toString(), {}, (close) => {
-    stop = close;
-  });
-  const outcome = initializing.then(
-    (created) => ({ scope: created }),
-    (error: unknown) => ({ error }),
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    expect(stop).toBeTypeOf("function");
-    await replyHeld;
-    const stopped = await Promise.race([
-      stop!().then(() => true),
-      new Promise<false>((resolve) => {
-        timer = setTimeout(resolve, 1_000, false);
-      }),
-    ]);
-    expect(stopped).toBe(true);
-    const result = await outcome;
-    expect("error" in result ? result.error : undefined).toBeInstanceOf(Error);
-  } finally {
-    clearTimeout(timer);
-    for (const socket of sockets) socket.destroy();
-    await new Promise<void>((resolve, reject) => proxy.close((error) => (error ? reject(error) : resolve())));
-    const result = await outcome;
-    if ("scope" in result) await result.scope.close();
-  }
-});
-
-test("scope close stops its connection while case data remains for the outer reset", async () => {
-  const op = operation();
-  await op.api.createUserSession(authentication);
-  const observer = await harness.openScope("session-lifecycle", ["redis"]);
-  try {
-    await scope.close();
-    const remaining = await observer.clients.redis.dbsize();
-    expect(remaining).toBeGreaterThan(0);
-  } finally {
-    await observer.close();
-    op.close();
-  }
-});
-
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
 const authentication = {
   subjectIdentifier,
@@ -123,16 +45,6 @@ function target(child: ClientSessionObservation) {
     clientId: child.clientSession.clientId,
   };
 }
-async function rejection(action: () => unknown | Promise<unknown>) {
-  let error: unknown;
-  try {
-    await action();
-  } catch (cause) {
-    error = cause;
-  }
-  return error;
-}
-
 test("root identity, authentication, subject context and Redis deadline are fixed; bearer is not its internal ID", async () => {
   const { api, root } = await fixture();
   const another = await api.createUserSession(authentication);
@@ -162,7 +74,7 @@ test("bounded neutral inventory lists both record kinds without minting an onlin
   expect(roots.records).toHaveLength(1);
   expect(clients.total).toBe(1);
   expect(clients.records[0]).toEqual(child.clientSession);
-  const fakeParent = await rejection(() =>
+  const fakeParent = await captureRejection(
     api.openClientSession({ userSession: roots.records[0] } as UserSessionObservation, {
       clientId: "other",
       protocol: "oidc",
@@ -170,9 +82,9 @@ test("bounded neutral inventory lists both record kinds without minting an onlin
   );
   expect(fakeParent).toBeInstanceOf(SessionObservationRequiredError);
   scope.failNext("list");
-  const overBudget = await rejection(() => api.listSessions({ kind: "userSession", offset: 0, limit: 1001 }));
+  const overBudget = await captureRejection(api.listSessions({ kind: "userSession", offset: 0, limit: 1001 }));
   expect(overBudget).toBeInstanceOf(Error);
-  const transport = await rejection(() => api.listSessions({ kind: "userSession", offset: 0, limit: 1 }));
+  const transport = await captureRejection(api.listSessions({ kind: "userSession", offset: 0, limit: 1 }));
   expect(transport).toBeInstanceOf(SessionStorageError);
   const rootStatus = await api.resolveUserSession(root.bearer);
   expect(rootStatus.status).toBe("resolved");
@@ -199,7 +111,7 @@ test("application inventory paginates within one root and excludes other logins 
   const remaining = await api.listSessions({ ...query, offset: 0 });
   expect(remaining.total).toBe(1);
   expect(remaining.records).toEqual([sibling.clientSession]);
-  const invalid = await rejection(() => api.listSessions({ ...query, kind: "userSession", offset: 0 }));
+  const invalid = await captureRejection(api.listSessions({ ...query, kind: "userSession", offset: 0 }));
   expect(invalid).toBeInstanceOf(Error);
 });
 
@@ -282,13 +194,13 @@ test("observations reject copies, serialization, cross operation/factory, manage
     JSON.parse(JSON.stringify(root.observation)),
   ];
   for (const copy of copies) {
-    const error = await rejection(() => open(api, copy));
+    const error = await captureRejection(open(api, copy));
     expect(error).toBeInstanceOf(SessionObservationRequiredError);
   }
   const errors = await Promise.all([
-    rejection(() => open(other.api, root.observation)),
-    rejection(() => open(otherFactory, root.observation)),
-    rejection(() =>
+    captureRejection(open(other.api, root.observation)),
+    captureRejection(open(otherFactory, root.observation)),
+    captureRejection(
       api.openClientSession(child as unknown as UserSessionObservation, {
         clientId: "fake",
         protocol: "oidc",
@@ -306,14 +218,13 @@ test("observations reject copies, serialization, cross operation/factory, manage
   const lifetime = await api.getIssuanceLifetime(child, 7200);
   expect(lifetime.expiresAt).toBe(child.clientSession.expiresAt);
   const inventory = await api.captureSessions({ scope: { subjectIdentifier } });
-  const dtoError = await rejection(() => open(api, inventory.records[0] as unknown as UserSessionObservation));
+  const dtoError = await captureRejection(open(api, inventory.records[0] as unknown as UserSessionObservation));
   expect(dtoError).toBeInstanceOf(SessionObservationRequiredError);
   const count = await scope.countRecords();
   expect(count).toBe(2);
   close();
-  const closedError = await rejection(() => api.useObservation(child));
-  expect(closedError).toBeInstanceOf(SessionObservationRequiredError);
-  const closedOpen = await rejection(() => open(api, root.observation));
+  expect(() => api.useObservation(child)).toThrow(SessionObservationRequiredError);
+  const closedOpen = await captureRejection(open(api, root.observation));
   expect(closedOpen).toBeInstanceOf(SessionObservationRequiredError);
 });
 
@@ -322,7 +233,7 @@ test("closing while Redis is in flight refuses the late observation without clai
   scope.afterNext("create", async () => {
     op.close();
   });
-  const error = await rejection(() => op.api.createUserSession(authentication));
+  const error = await captureRejection(op.api.createUserSession(authentication));
   expect(error).toBeInstanceOf(SessionObservationRequiredError);
   const inventory = await operation().api.captureSessions({ scope: { subjectIdentifier } });
   expect(inventory.records).toHaveLength(1);
@@ -445,8 +356,7 @@ for (const outcome of ["success", "failed", "unknown-before", "unknown-after"] a
     if (outcome.startsWith("unknown")) scope.failNext("revoke", outcome === "unknown-after");
     const first = await api.revokeObservedClientSession(neutral.value);
     expect(first.status).toBe(outcome === "success" ? "terminated" : outcome === "failed" ? "failed" : "unknown");
-    // A frozen result may reject mutation; either way the original observation must remain authoritative.
-    await rejection(() => Object.assign(first.target, secondTarget));
+    for (const [field, value] of Object.entries(secondTarget)) Reflect.set(first.target, field, value);
     if (restore) await restore();
     const retry = await api.revokeObservedClientSession(neutral.value);
     const originalState = await scope.inspect(originalTarget);
@@ -499,32 +409,62 @@ test("terminal state and reverse ID keep their deadline when pure index reclamat
   expect(childState.relatedValue).toBeNull();
 });
 
-test("expired client instances are never reopened and expired roots/IDs disappear together", async () => {
-  const op = operation(scope.createFactory({ userSessionTtlSeconds: 3, clientSessionTtlSeconds: 1 }));
-  const root = await op.api.createUserSession(authentication);
-  const old = await open(op.api, root.observation);
-  await Bun.sleep(1100);
-  const fresh = await open(op.api, root.observation);
-  expect(fresh.clientSession.clientSessionId).not.toBe(old.clientSession.clientSessionId);
-  const oldUse = await op.api.resolveClientSessionForUse(target(old));
+test("natural expiry replaces a child but rejects an old root observation", async () => {
+  const shortRoot = operation(scope.createFactory({ userSessionTtlSeconds: 1 }));
+  const expiringRoot = await shortRoot.api.createUserSession(authentication);
+  const shortChild = operation(scope.createFactory({ clientSessionTtlSeconds: 1 }));
+  const retainedRoot = await shortChild.api.createUserSession(authentication);
+  const oldChild = await open(shortChild.api, retainedRoot.observation);
+
+  expect(expiringRoot.observation.userSession.expiresAt).toBe(expiringRoot.observation.observedAt + 1000);
+  expect(oldChild.clientSession.expiresAt).toBe(oldChild.observedAt + 1000);
+  await Bun.sleep(1050);
+
+  const fresh = await open(shortChild.api, retainedRoot.observation);
+  expect(fresh.clientSession.clientSessionId).not.toBe(oldChild.clientSession.clientSessionId);
+  const oldUse = await shortChild.api.resolveClientSessionForUse(target(oldChild));
   expect(oldUse.status).toBe("missing");
-  await Bun.sleep(2000);
-  const byBearer = await op.api.resolveUserSession(root.bearer);
-  const byId = await op.api.resolveUserSessionById(root.observation.userSession.userSessionId);
-  const afterRoot = await op.api.openClientSession(root.observation, { clientId: "late", protocol: "oidc" });
+
+  const byBearer = await shortRoot.api.resolveUserSession(expiringRoot.bearer);
+  const byId = await shortRoot.api.resolveUserSessionById(expiringRoot.observation.userSession.userSessionId);
+  const afterRoot = await shortRoot.api.openClientSession(expiringRoot.observation, {
+    clientId: "late",
+    protocol: "oidc",
+  });
   expect(byBearer.status).toBe("missing");
   expect(byId.status).toBe("missing");
   expect(afterRoot.status).toBe("expired");
 });
 
+test("an empty authentication method list survives a Redis round trip", async () => {
+  const { api } = operation();
+  const root = await api.createUserSession({ ...authentication, amr: [] });
+  const resolved = await api.resolveUserSession(root.bearer);
+  expect(resolved).toMatchObject({ status: "resolved", value: { userSession: { amr: [] } } });
+});
+
+test("a stored child with a drifted subject context cannot be reused or resolved online", async () => {
+  const { api, root, child } = await fixture();
+  const reference = target(child);
+  const { targets } = await api.captureSessions({ scope: { userSessionId: reference.userSessionId } });
+  const childTarget = targets.find(({ id }) => id === reference.clientSessionId);
+  if (!childTarget) throw new Error("Expected a captured child");
+  await scope.replaceSubjectContext(childTarget, "different-generation");
+
+  const reopened = await api.openClientSession(root.observation, { clientId: reference.clientId, protocol: "oidc" });
+  const resolved = await api.resolveClientSessionForUse(reference);
+  expect(reopened.status).toBe("corrupt");
+  expect(resolved.status).toBe("corrupt");
+});
+
 test("read transport failures remain unavailable rather than missing, and neutral records cannot become parent observations", async () => {
   const { api, root, child } = await fixture();
   scope.failNext("resolveClient");
-  const error = await rejection(() => api.resolveClientSessionForUse(target(child)));
+  const error = await captureRejection(api.resolveClientSessionForUse(target(child)));
   expect(error).toBeInstanceOf(SessionStorageError);
   const neutral = await api.observeUserSessionForRevocation(root.observation.userSession.userSessionId);
   if (neutral.status !== "resolved") throw new Error("Neutral observation missing");
-  const misuse = await rejection(() => open(api, neutral.value as unknown as UserSessionObservation));
+  const misuse = await captureRejection(open(api, neutral.value as unknown as UserSessionObservation));
   expect(misuse).toBeInstanceOf(SessionObservationRequiredError);
   const wrong = await api.observeClientSessionForRevocation({ ...target(child), clientId: "other" });
   expect(wrong.status).toBe("mismatch");

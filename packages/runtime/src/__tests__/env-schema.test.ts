@@ -89,12 +89,13 @@ describe("environment value schemas", () => {
     }
   });
 
-  test("omits absent or blank optional strings and trims configured values", () => {
-    const schema = optionalNonEmptyString();
-    expect(schema.parse(undefined)).toBeUndefined();
-    expect(schema.parse("")).toBeUndefined();
-    expect(schema.parse("  \t ")).toBeUndefined();
-    expect(schema.parse("  configured-value  ")).toBe("configured-value");
+  test.each([
+    { input: undefined, expected: undefined },
+    { input: "", expected: undefined },
+    { input: "  \t ", expected: undefined },
+    { input: "  configured-value  ", expected: "configured-value" },
+  ])("parses optional string $input as $expected", ({ input, expected }) => {
+    expect(optionalNonEmptyString().parse(input)).toBe(expected);
   });
 
   test.each([

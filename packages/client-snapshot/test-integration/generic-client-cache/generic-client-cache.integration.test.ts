@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { createGenericClientCache, createGenericClientCacheInvalidation } from "@iam/client-snapshot/generic-cache";
 import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { createDeferredLatch } from "@iam/test-support/assertions";
+import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import type Redis from "ioredis";
 import { z } from "zod";
 
@@ -20,22 +21,13 @@ const client = {
 const codeKey = "cache:client:code:portal";
 const secretKey = "cache:client:secret:internal-secret";
 
-let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
+const harness = useExclusiveRedisTestHarness();
 let readerRedis: Redis;
 let adminRedis: Redis;
 
-beforeAll(() => {
-  harness = createExclusiveRedisTestHarness();
-});
 beforeEach(async () => {
-  const scope = await harness.openScope("generic-client-cache", ["readerRedis", "adminRedis"]);
+  const scope = await harness().openScope("generic-client-cache", ["readerRedis", "adminRedis"]);
   ({ readerRedis, adminRedis } = scope.clients);
-});
-afterEach(async () => {
-  await harness?.reset(true);
-});
-afterAll(async () => {
-  await harness.close();
 });
 
 test("restore verification finds generic Client keys and repair makes a rotated secret unusable", async () => {
@@ -73,14 +65,14 @@ test("restore verification finds generic Client keys and repair makes a rotated 
 test.each(["code", "secret"] as const)(
   "a suspended %s lookup cannot restore either key after rotation",
   async (kind) => {
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
+    const entered = createDeferredLatch();
+    const release = createDeferredLatch();
     const rotated = { ...client, clientSecret: "rotated-secret" };
     let current = client;
     async function getByCode() {
       const observed = current;
-      entered.resolve();
-      await release.promise;
+      entered.release();
+      await release.wait();
       return observed;
     }
     const cache = createGenericClientCache({
@@ -97,11 +89,11 @@ test.each(["code", "secret"] as const)(
     const pending =
       kind === "code" ? cache.getClientByCode(client.clientCode) : cache.getClientBySecret(client.clientSecret);
     try {
-      await Promise.race([entered.promise, pending]);
+      await Promise.race([entered.wait(), pending]);
       current = rotated;
       await createGenericClientCacheInvalidation({ redis: adminRedis }).invalidateUpdatedClient(client, rotated);
     } finally {
-      release.resolve();
+      release.release();
       await Promise.allSettled([pending]);
     }
     const observed = await pending;
