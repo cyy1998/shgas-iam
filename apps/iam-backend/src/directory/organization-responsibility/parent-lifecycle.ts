@@ -1,3 +1,4 @@
+import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/directory/admin/audit";
 import {
   buildResponsibilityAssignmentCascadeAuditDetails,
   endLockedResponsibilityAssignments,
@@ -6,9 +7,7 @@ import {
   type ResponsibilityAssignmentCascadeCause,
 } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import { createOrganizationResponsibilityParentLifecycleGuard } from "@backend/directory/assignment-resolution/organization-responsibility/parent-lifecycle";
-import { buildAdminResourceAudit } from "@backend/surfaces/admin/services/audit/admin-resource-audit";
-import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 
@@ -29,51 +28,38 @@ export interface CreateOrganizationResponsibilityParentLifecycleParticipantDeps 
     }) => Promise<OrganizationResponsibilityAssignmentLifecycleChange>;
     hasOpenAssignmentTargetingOrganizationSubtree: (organizationId: number) => Promise<boolean>;
   };
-  auditLogWriter: Pick<AuditLogWriterPort, "recordAuditLog">;
+  auditLogWriter: AuditLogWriter;
 }
 
-export function createOrganizationResponsibilityParentLifecycleParticipant(
-  deps: CreateOrganizationResponsibilityParentLifecycleParticipantDeps,
+async function recordCascade(
+  auditLogWriter: AuditLogWriter,
+  changes: readonly OrganizationResponsibilityAssignmentLifecycleChange[],
+  action: (typeof ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS)["pause" | "end"],
+  cause: ResponsibilityAssignmentCascadeCause,
+  auditContext?: AdminAuditContext,
+  eventTime?: Date,
 ) {
-  const organizationGuard = createOrganizationResponsibilityParentLifecycleGuard(deps.assignmentStore);
-  async function recordCascade(
-    changes: readonly OrganizationResponsibilityAssignmentLifecycleChange[],
-    action: (typeof ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS)["pause" | "end"],
-    cause: ResponsibilityAssignmentCascadeCause,
-    auditContext?: AdminAuditContext,
-    eventTime?: Date,
-  ) {
-    for (const change of changes) {
-      await deps.auditLogWriter.recordAuditLog(
-        buildAdminResourceAudit(
-          action,
-          { type: "organization_responsibility_assignment", id: change.id },
-          buildResponsibilityAssignmentCascadeAuditDetails(change, cause),
-          auditContext,
-          eventTime,
-        ),
-      );
-    }
-    return changes.length > 0;
-  }
-
-  async function pauseEnabledAssignmentsForEmployment(input: {
-    action?: "editPeriod";
-    employmentId: number;
-    selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
-    auditContext?: AdminAuditContext;
-    eventTime?: Date;
-  }) {
-    const changes = await pauseSelectedAssignments(input.selectedAssignments, input.employmentId);
-    return await recordCascade(
-      changes,
-      ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.pause,
-      { kind: "employment", action: input.action ?? "pause", employmentId: input.employmentId },
-      input.auditContext,
-      input.eventTime,
+  for (const change of changes) {
+    await auditLogWriter.recordAuditLog(
+      buildAdminResourceAudit(
+        action,
+        { type: "organization_responsibility_assignment", id: change.id },
+        buildResponsibilityAssignmentCascadeAuditDetails(change, cause),
+        auditContext,
+        eventTime,
+      ),
     );
   }
+  return changes.length > 0;
+}
 
+export function createEmploymentAssignmentEndParticipant(deps: {
+  assignmentStore: Pick<
+    CreateOrganizationResponsibilityParentLifecycleParticipantDeps["assignmentStore"],
+    "lockAssignmentsForEmployment" | "updateLockedAssignmentLifecycle"
+  >;
+  auditLogWriter: AuditLogWriter;
+}) {
   async function endOpenAssignmentsForEmployment(input: {
     action: "end" | "transfer" | "resume" | "editPeriod";
     employmentId: number;
@@ -83,11 +69,39 @@ export function createOrganizationResponsibilityParentLifecycleParticipant(
   }) {
     const changes = await endLockedResponsibilityAssignments(deps.assignmentStore, input);
     return await recordCascade(
+      deps.auditLogWriter,
       changes,
       ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.end,
       { kind: "employment", action: input.action, employmentId: input.employmentId },
       input.auditContext,
       input.endTime,
+    );
+  }
+  return {
+    lockAssignmentsForEmployment: deps.assignmentStore.lockAssignmentsForEmployment,
+    endOpenAssignmentsForEmployment,
+  };
+}
+
+export function createOrganizationResponsibilityParentLifecycleParticipant(
+  deps: CreateOrganizationResponsibilityParentLifecycleParticipantDeps,
+) {
+  const organizationGuard = createOrganizationResponsibilityParentLifecycleGuard(deps.assignmentStore);
+  async function pauseEnabledAssignmentsForEmployment(input: {
+    action?: "editPeriod";
+    employmentId: number;
+    selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    auditContext?: AdminAuditContext;
+    eventTime?: Date;
+  }) {
+    const changes = await pauseSelectedAssignments(input.selectedAssignments, input.employmentId);
+    return await recordCascade(
+      deps.auditLogWriter,
+      changes,
+      ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.pause,
+      { kind: "employment", action: input.action ?? "pause", employmentId: input.employmentId },
+      input.auditContext,
+      input.eventTime,
     );
   }
 
@@ -99,6 +113,7 @@ export function createOrganizationResponsibilityParentLifecycleParticipant(
   }) {
     const changes = await endLockedResponsibilityAssignments(deps.assignmentStore, input);
     return await recordCascade(
+      deps.auditLogWriter,
       changes,
       ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.end,
       { kind: "user", action: "resignation", userId: input.userId },
@@ -128,11 +143,10 @@ export function createOrganizationResponsibilityParentLifecycleParticipant(
   }
 
   return {
-    lockAssignmentsForEmployment: deps.assignmentStore.lockAssignmentsForEmployment,
+    ...createEmploymentAssignmentEndParticipant(deps),
     lockAssignmentsForEmployments: deps.assignmentStore.lockAssignmentsForEmployments,
     assertNoOpenAssignmentsTargetingOrganizationSubtree:
       organizationGuard.assertNoOpenAssignmentsTargetingOrganizationSubtree,
-    endOpenAssignmentsForEmployment,
     endOpenAssignmentsForUserResignation,
     pauseEnabledAssignmentsForEmployment,
   };

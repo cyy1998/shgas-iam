@@ -1,7 +1,7 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import { ClientNotFoundError } from "@backend/directory/domain/client";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import { createAdminMutation } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";

@@ -1,4 +1,3 @@
-import type { SubjectAccessLifecycleRunInput } from "@backend/identity/subject-access/lifecycle";
 import { CustomError } from "@backend/platform/runtime/errors";
 import type { TransactionContext, UnitOfWorkPort, UnitOfWorkTransactionOptions } from "@backend/platform/unit-of-work";
 import { AfterCommitRequiredTaskError } from "@backend/platform/unit-of-work";
@@ -50,25 +49,4 @@ export function createAdminMutation<Ports extends object>(uow: UnitOfWorkPort<Po
       }, options);
     },
   };
-}
-
-/** Preserve rollback error identity until the source UoW confirms commit. */
-export async function runAdminSubjectAccessMutation<T>(
-  lifecycle: { run: <Result>(input: SubjectAccessLifecycleRunInput<Result>) => Promise<Result> },
-  input: SubjectAccessLifecycleRunInput<T>,
-): Promise<T> {
-  let committed = false;
-  try {
-    return await lifecycle.run({
-      ...input,
-      mutate: async (receipt) => {
-        const result = await input.mutate(receipt);
-        committed = true;
-        return result;
-      },
-    });
-  } catch (error) {
-    if (committed) throw new AdminMutationCommittedError();
-    throw error;
-  }
 }

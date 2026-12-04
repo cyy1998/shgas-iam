@@ -1,11 +1,11 @@
 import type { AuditDetails, AuditLogInput, AuditLogWrite } from "@iam/contracts-directory/audit";
 import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts-directory/audit";
 
-function enrichAuditDetails(input: AuditLogInput): AuditDetails {
+function enrichAuditDetails(input: AuditLogInput, selfTargetActorType: "user" | "admin"): AuditDetails {
   const details = { ...(input.details ?? {}) };
   const actorName =
     input.actorName ??
-    (input.actorType === "user" &&
+    (input.actorType === selfTargetActorType &&
     input.targetType === "user" &&
     input.actorUserId !== undefined &&
     input.actorUserId !== null &&
@@ -24,6 +24,7 @@ function enrichAuditDetails(input: AuditLogInput): AuditDetails {
 export interface CreateAuditLogWriterDeps {
   auditRepository: { createAuditLog: (input: AuditLogWrite) => Promise<void> };
   sourceApp: string;
+  selfTargetActorType?: "user" | "admin";
 }
 
 export function createAuditLogWriter(deps: CreateAuditLogWriterDeps) {
@@ -47,7 +48,7 @@ export function createAuditLogWriter(deps: CreateAuditLogWriterDeps) {
       userAgent: input.userAgent ?? null,
       route: input.route ?? null,
       method: input.method ?? null,
-      details: redactAuditDetails(enrichAuditDetails(input)),
+      details: redactAuditDetails(enrichAuditDetails(input, deps.selfTargetActorType ?? "user")),
     });
     await deps.auditRepository.createAuditLog(auditLog);
   }

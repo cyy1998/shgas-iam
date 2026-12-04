@@ -1,3 +1,4 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import {
   assertValidEmploymentPeriod,
   getEmploymentDate,
@@ -9,7 +10,6 @@ import type { User } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
-import { createAdminMutation } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";

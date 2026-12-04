@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { AdminMutationCommittedError, createAdminMutation } from "@backend/directory/admin/mutation";
 import { AfterCommitRequiredTaskError, createUnitOfWork } from "@backend/platform/unit-of-work";
-import {
-  AdminMutationCommittedError,
-  createAdminMutation,
-} from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import { captureRejection } from "@iam/test-support/assertions";
 
 describe("Admin mutation failure boundary", () => {

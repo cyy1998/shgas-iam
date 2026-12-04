@@ -1,7 +1,8 @@
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import { createEndEmployment } from "@backend/directory/employment/admin-commands";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import type { DbClient } from "@backend/platform/db";
+import type { Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -22,6 +23,7 @@ import { createAdminApiServices } from "./services";
 import { createAdminApiSession } from "./session";
 import { createAdminApiUnitOfWork } from "./tx";
 import { createAdminApiUseCases } from "./use-cases";
+import { createEndEmploymentDependencies } from "./use-cases/end-employment";
 
 export interface AdminApiComposition {
   env: typeof env;
@@ -44,7 +46,7 @@ export interface AdminApiComposition {
 }
 
 export interface CreateAdminApiCompositionOptions {
-  db?: DbClient;
+  db?: Database;
   env?: typeof env;
   logger?: typeof logger;
 }
@@ -124,6 +126,14 @@ export async function createAdminApiComposition(
     });
     const useCases = createAdminApiUseCases({
       clock: runtime.clock,
+      endEmployment: createEndEmployment(
+        createEndEmploymentDependencies({
+          db: compositionDb,
+          logger: runtime.afterCommitLogger,
+          jobProducer: userDocumentJobProducer,
+          clock: runtime.clock,
+        }),
+      ),
       sessionRevocation: session.revocation,
       subjectAccessLifecycle: session.subjectAccessLifecycle,
       unitOfWork,

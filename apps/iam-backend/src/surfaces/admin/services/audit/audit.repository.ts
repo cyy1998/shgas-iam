@@ -1,39 +1,13 @@
 import type { DbClient } from "@backend/platform/db";
+import { createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit/audit.repository";
 import { firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
 import { auditLogs } from "@backend/platform/db/schema/public";
-import type { AuditLogWrite } from "@iam/contracts-directory/audit";
-import type { Json } from "drizzle-orm";
 import { and, count, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
 import type { AuditLogPaginationQueryDto } from "./audit.type";
 
 export function createAuditRepository(db: DbClient) {
   return {
-    async createAuditLog(input: AuditLogWrite) {
-      const values: typeof auditLogs.$inferInsert = {
-        action: input.action,
-        outcome: input.outcome,
-        actorType: input.actorType,
-        actorUserId: input.actorUserId,
-        actorUsername: input.actorUsername,
-        actorClientCode: input.actorClientCode,
-        actorSystemKey: input.actorSystemKey,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        targetCode: input.targetCode,
-        sourceApp: input.sourceApp,
-        requestId: input.requestId,
-        traceId: input.traceId,
-        ip: input.ip,
-        userAgent: input.userAgent,
-        route: input.route,
-        method: input.method,
-        details: (input.details ?? {}) as Json,
-      };
-      if (input.eventTime !== undefined) {
-        values.eventTime = input.eventTime;
-      }
-      await db.insert(auditLogs).values(values);
-    },
+    ...createAuditWriterRepository(db),
     async searchAuditLogsPaged(query: AuditLogPaginationQueryDto) {
       const where = auditLogWhere(query);
       const [rows, totalRows] = await Promise.all([

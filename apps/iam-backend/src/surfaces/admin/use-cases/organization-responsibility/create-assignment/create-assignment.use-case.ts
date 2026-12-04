@@ -1,3 +1,4 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import {
   assertOrganizationResponsibilityAssignmentSlotAvailable,
@@ -8,7 +9,6 @@ import {
 } from "@backend/directory/domain/organization-responsibility";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
-import { createAdminMutation } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";

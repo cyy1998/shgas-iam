@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
+import { createEndEmployment } from "@backend/directory/employment/admin-commands";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import {
   createGenericClientCache,
@@ -41,13 +43,13 @@ import { createRootSecurityComposition } from "@backend/surfaces/admin/compositi
 import { createClientSsoSnapshotManagement } from "@backend/surfaces/admin/composition/services/client-sso-snapshots";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createEndEmploymentDependencies } from "@backend/surfaces/admin/composition/use-cases/end-employment";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import {
   SessionManagementRevokeSessionsInputSchema,
   SessionManagementSessionListResultVoSchema,
 } from "@backend/surfaces/admin/routes/admin/session-management/session-management.schema";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createClientRepository } from "@backend/surfaces/admin/services/client/client.repository";
@@ -139,6 +141,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       },
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
+    const userDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) };
     const unitOfWork = createAdminApiUnitOfWork({
       db: getPg().db,
       logger,
@@ -148,7 +151,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
           return { enqueued: 0 };
         },
       },
-      userDocumentJobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) },
+      userDocumentJobProducer,
     });
     let failAudit = false;
     let unavailable = false;
@@ -240,6 +243,14 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       );
     }
     const useCases = createAdminApiUseCases({
+      endEmployment: createEndEmployment(
+        createEndEmploymentDependencies({
+          db: getPg().db,
+          clock,
+          logger,
+          jobProducer: userDocumentJobProducer,
+        }),
+      ),
       clock,
       sessionRevocation: candidate.lifecycleRevocation,
       subjectAccessLifecycle,

@@ -1,3 +1,4 @@
+import { createOrganizationResponsibilityParentLifecycleParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import {
   type CreateOrganizationDocumentInvalidationInput,
   createOrganizationDocumentInvalidation,
@@ -15,7 +16,6 @@ import type { AfterCommitLoggerPort, UnitOfWorkPort } from "@backend/platform/un
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
-import { createOrganizationResponsibilityParentLifecycleParticipant } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility-parent-lifecycle.participant";
 import type { AdminApiRepositories } from "../repositories";
 import { createAdminApiRepositories } from "../repositories";
 import type { ClockPort } from "../runtime/types";

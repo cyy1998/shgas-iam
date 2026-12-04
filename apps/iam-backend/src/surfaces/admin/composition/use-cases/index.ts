@@ -1,8 +1,7 @@
+import type { EndEmployment } from "@backend/directory/employment/admin-commands";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createChangeEmploymentAvailabilityUseCase } from "@backend/surfaces/admin/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
 import { createCreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
-import type { EndEmploymentClockPort } from "@backend/surfaces/admin/use-cases/employment/end-employment/end-employment.port";
-import { createEndEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/end-employment/end-employment.use-case";
 import { createManagePrimaryEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
 import type {
   ResignUserSessionRevocationPort,
@@ -18,7 +17,8 @@ import type { createAdminApiUnitOfWork } from "../tx";
 type AdminApiUnitOfWork = ReturnType<typeof createAdminApiUnitOfWork>;
 
 export interface CreateAdminApiUseCasesOptions {
-  clock: EndEmploymentClockPort;
+  clock: { nowDate: () => Date };
+  endEmployment: EndEmployment;
   sessionRevocation: ResignUserSessionRevocationPort;
   subjectAccessLifecycle: ResignUserUseCaseDeps["subjectAccessLifecycle"];
   unitOfWork: AdminApiUnitOfWork;
@@ -45,16 +45,6 @@ export function createAdminApiUseCases(options: CreateAdminApiUseCasesOptions) {
       positionReader: tx.repositories.position,
       userReader: tx.repositories.user,
       auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const endEmployment = createEndEmploymentUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
       userDocumentInvalidation: tx.userDocumentInvalidation,
     })),
   });
@@ -129,7 +119,7 @@ export function createAdminApiUseCases(options: CreateAdminApiUseCasesOptions) {
     employment: {
       changeEmploymentAvailability,
       createEmployment,
-      endEmployment,
+      endEmployment: options.endEmployment,
       managePrimaryEmployment,
       resignUser,
       transferEmployment,

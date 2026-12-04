@@ -1,8 +1,8 @@
 import { expect, mock, test } from "bun:test";
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import { mountAdminRpc, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { ClientStatus } from "@iam/contracts-core";

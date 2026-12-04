@@ -22,13 +22,7 @@ export interface AdminEmploymentRecordCreate {
   status: EmploymentStatus;
 }
 
-export type AdminEmploymentRecordUpdate = {
-  isPrimary?: boolean;
-  startTime?: string | null;
-  endTime?: string | null;
-  description?: string | null;
-  status?: EmploymentStatus;
-};
+export type { AdminEmploymentRecordUpdate } from "@backend/directory/employment/internal/postgres";
 
 export interface AdminEmploymentReadScope {
   organizationIds: readonly number[];

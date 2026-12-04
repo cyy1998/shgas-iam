@@ -1,28 +1,7 @@
-import type { AuditDetails, AuditLogInput } from "@iam/contracts-directory/audit";
-import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts-directory/audit";
+import { createAdminAuditWriter } from "@backend/directory/admin/audit";
 import type { AuditRepository } from "./audit.repository";
 import type { AuditLogPaginationQueryDto } from "./audit.type";
 import { AuditLogDtoSchema } from "./audit-log.schema";
-
-function enrichAuditDetails(input: AuditLogInput): AuditDetails {
-  const details = { ...(input.details ?? {}) };
-  const actorName =
-    input.actorName ??
-    (input.actorType === "admin" &&
-    input.targetType === "user" &&
-    input.actorUserId !== undefined &&
-    input.actorUserId !== null &&
-    input.actorUserId === input.targetId
-      ? input.targetName
-      : null);
-  if (actorName) {
-    details.actorName = actorName;
-  }
-  if (input.targetName) {
-    details.targetName = input.targetName;
-  }
-  return details;
-}
 
 function normalizeAuditLogQueryActions(query: AuditLogPaginationQueryDto): AuditLogPaginationQueryDto {
   const { action, actions, ...conditions } = query.conditions;
@@ -46,30 +25,7 @@ export interface CreateAdminAuditServiceDeps {
 }
 
 export function createAdminAuditService(deps: CreateAdminAuditServiceDeps) {
-  async function recordAuditLog(input: AuditLogInput) {
-    const actor = normalizeAuditActor({
-      actorType: input.actorType,
-      actorUserId: input.actorUserId ?? null,
-      actorUsername: input.actorUsername ?? null,
-      actorClientCode: input.actorClientCode ?? null,
-      actorSystemKey: input.actorSystemKey ?? null,
-    });
-    const auditLog = AuditLogWriteSchema.parse({
-      ...input,
-      ...actor,
-      sourceApp: input.sourceApp ?? "iam-admin",
-      targetId: input.targetId ?? null,
-      targetCode: input.targetCode ?? null,
-      requestId: input.requestId ?? null,
-      traceId: input.traceId ?? null,
-      ip: input.ip ?? null,
-      userAgent: input.userAgent ?? null,
-      route: input.route ?? null,
-      method: input.method ?? null,
-      details: redactAuditDetails(enrichAuditDetails(input)),
-    });
-    await deps.auditRepository.createAuditLog(auditLog);
-  }
+  const { recordAuditLog } = createAdminAuditWriter(deps.auditRepository);
 
   async function searchAuditLogsForAdmin(query: AuditLogPaginationQueryDto) {
     const { rows, total } = await deps.auditRepository.searchAuditLogsPaged(normalizeAuditLogQueryActions(query));

@@ -1,3 +1,4 @@
+import type { EndEmployment } from "@backend/directory/employment/admin-commands";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -20,7 +21,6 @@ import {
 import type { EmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
 import type { ChangeEmploymentAvailabilityUseCase } from "@backend/surfaces/admin/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
 import type { CreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
-import type { EndEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/end-employment/end-employment.use-case";
 import type { ManagePrimaryEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
 import type { ResignUserUseCase } from "@backend/surfaces/admin/use-cases/employment/resign-user/resign-user.use-case";
 import type { TransferEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/transfer-employment/transfer-employment.use-case";
@@ -33,7 +33,7 @@ const idInput = z.object({ id: z.coerce.number().int().positive() });
 export interface CreateEmploymentAdapterDeps {
   changeEmploymentAvailability: Pick<ChangeEmploymentAvailabilityUseCase, "execute">;
   createEmployment: Pick<CreateEmploymentUseCase, "execute">;
-  endEmployment: Pick<EndEmploymentUseCase, "execute">;
+  endEmployment: Pick<EndEmployment, "execute">;
   employmentService: Pick<EmploymentService, "getEmploymentDetailByIdForAdmin" | "searchEmploymentsFuzzyForAdmin">;
   managePrimaryEmployment: Pick<ManagePrimaryEmploymentUseCase, "execute">;
   resignUser: Pick<ResignUserUseCase, "execute">;

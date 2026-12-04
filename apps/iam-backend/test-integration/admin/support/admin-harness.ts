@@ -1,6 +1,7 @@
 import { mock } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import { createEndEmployment } from "@backend/directory/employment/admin-commands";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -23,12 +24,32 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { type CreateAdminApiUnitOfWorkOptions, createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createEndEmploymentDependencies } from "@backend/surfaces/admin/composition/use-cases/end-employment";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createUserDocumentSourceConsumer } from "./user-document-workflow";
+
+export function createTestEndEmploymentDependencies(options: {
+  sourceDb: Parameters<typeof createUserDocumentSourceConsumer>[0];
+  clock: CreateAdminApiUnitOfWorkOptions["clock"];
+  enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
+  warn?: CreateAdminApiUnitOfWorkOptions["logger"]["warn"];
+}) {
+  const { sourceDb, clock, enqueueRebuildJobs, warn = mock(() => undefined) } = options;
+  return createEndEmploymentDependencies({
+    db: sourceDb,
+    clock,
+    logger: { error: mock(() => undefined), warn },
+    jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
+  });
+}
+
+export function createTestEndEmployment(options: Parameters<typeof createTestEndEmploymentDependencies>[0]) {
+  return createEndEmployment(createTestEndEmploymentDependencies(options));
+}
 
 export function createDocumentCommandUnitOfWork({
   sourceDb,

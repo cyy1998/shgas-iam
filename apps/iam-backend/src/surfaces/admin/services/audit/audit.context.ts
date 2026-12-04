@@ -1,20 +1,10 @@
+import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { pickObservabilityContext } from "@backend/platform/runtime/observability";
-import type { UnitOfWorkTransactionOptions } from "@backend/platform/unit-of-work";
-import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { normalizeAuditActor } from "@iam/contracts-directory/audit";
 import type { Context } from "hono";
 
-export type AdminAuditContext = Pick<AuditLogInput, "actorType"> &
-  Partial<AuditLogInput> & {
-    principalSessionId?: string | null;
-  };
-
-export function adminAuditTransactionOptions(auditContext?: AdminAuditContext): UnitOfWorkTransactionOptions {
-  return {
-    observability: pickObservabilityContext(auditContext),
-  };
-}
+export { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 
 function getContextUserName(c: Context): string | null {
   const user = c.get("userDetailDto") as { name?: unknown } | undefined;

@@ -1,6 +1,6 @@
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import type { TransactionContext, UnitOfWorkPort, UnitOfWorkTransactionOptions } from "@backend/platform/unit-of-work";
 import { AfterCommitRequiredTaskError, consumeTransactionRollbackConfirmation } from "@backend/platform/unit-of-work";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminClientMutationLoggerPort, AdminClientRuntimeInvalidationPort } from "./client.port";
 
 const CLIENT_RUNTIME_INVALIDATION_TASK = "admin.client.runtime_snapshot.invalidate";

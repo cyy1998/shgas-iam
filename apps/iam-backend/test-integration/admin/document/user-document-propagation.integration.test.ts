@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from "bun:test";
+import { createEndEmployment } from "@backend/directory/employment/admin-commands";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import {
   createSubjectFactsReader,
@@ -21,6 +22,7 @@ import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createEndEmploymentDependencies } from "@backend/surfaces/admin/composition/use-cases/end-employment";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
@@ -134,6 +136,14 @@ function runtime(
     })),
   });
   const { employment, organizationResponsibility } = createAdminApiUseCases({
+    endEmployment: createEndEmployment(
+      createEndEmploymentDependencies({
+        db: getPg().db,
+        clock: runtimeClock,
+        logger,
+        jobProducer,
+      }),
+    ),
     clock: runtimeClock,
     unitOfWork: uow,
     userReader: repositories.user,

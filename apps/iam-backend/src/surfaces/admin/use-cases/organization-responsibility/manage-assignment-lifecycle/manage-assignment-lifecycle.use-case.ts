@@ -1,3 +1,4 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import {
   assertOrganizationResponsibilityAssignmentResumeAvailable,
   assertOrganizationResponsibilityAssignmentSlotAvailable,
@@ -9,7 +10,6 @@ import {
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
-import { createAdminMutation } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";

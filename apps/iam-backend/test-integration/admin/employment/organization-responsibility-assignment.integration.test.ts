@@ -62,6 +62,7 @@ import { and, eq, inArray, type SQL } from "drizzle-orm";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestEndEmployment,
   failAfter,
   grantAdminRole,
   runInRollback,
@@ -1904,13 +1905,11 @@ function createUnitOfWork(
   warn = mock(() => undefined),
   db: DbClient = getHarness().db,
 ) {
-  return createDocumentCommandUnitOfWork({
-    sourceDb: getHarness().db,
-    db,
-    clock: { nowDate: () => now },
-    enqueueRebuildJobs,
-    warn,
-  });
+  const options = { sourceDb: getHarness().db, clock: { nowDate: () => now }, enqueueRebuildJobs, warn };
+  return {
+    ...createDocumentCommandUnitOfWork({ ...options, db }),
+    endEmployment: createTestEndEmployment(options),
+  };
 }
 
 type UnitOfWorkPorts<Uow> = Uow extends UnitOfWorkPort<infer Ports> ? Ports : never;
@@ -1931,6 +1930,7 @@ function directoryCommands(
   } = {},
 ) {
   return createAdminApiUseCases({
+    endEmployment: uow.endEmployment,
     clock: { nowDate: () => now },
     unitOfWork: mapUnitOfWork(uow, (tx) => ({ ...tx, ...overrides(tx) })),
     userReader: createAdminApiRepositories(getHarness().db).user,

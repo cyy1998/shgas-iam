@@ -26,6 +26,7 @@ import { captureRejection } from "@iam/test-support/assertions";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestEndEmployment,
   grantAdminRoleToEmployment,
   seedHrActor,
 } from "../support/admin-harness";
@@ -504,6 +505,11 @@ function createSubject() {
   });
   const { employment } = createAdminApiUseCases({
     clock,
+    endEmployment: createTestEndEmployment({
+      sourceDb: getPg().db,
+      clock,
+      enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
+    }),
     unitOfWork,
     userReader: repositories.user,
     sessionRevocation: {

@@ -1,3 +1,4 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { selectActiveCustomAttributeValues } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import {
@@ -17,10 +18,6 @@ import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { PasswordHasherPort, RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
 import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
-import {
-  createAdminMutation,
-  runAdminSubjectAccessMutation,
-} from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
@@ -33,6 +30,7 @@ import {
   toEmploymentDto,
 } from "@backend/surfaces/admin/services/employment/employment.schema";
 import type { SessionEffectSchema } from "@backend/surfaces/admin/services/session-management/session-management.schema";
+import { runAdminSubjectAccessMutation } from "@backend/surfaces/admin/services/user/subject-access-mutation";
 import { UserDtoSchema, UserProfileDetailSchema } from "@backend/surfaces/admin/services/user/user.schema";
 import { CommonErrorCode, EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";

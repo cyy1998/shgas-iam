@@ -1,5 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
+import { createEndEmployment } from "@backend/directory/employment/admin-commands";
+import { bindEndEmploymentParticipants } from "@backend/directory/employment/internal/end";
 import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
@@ -27,7 +30,6 @@ import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";
 import type { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import {
   EmploymentAlreadyExistsError,
   EmploymentNotEditableError,
@@ -57,6 +59,7 @@ import { Hono } from "hono";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestEndEmploymentDependencies,
   failAfter,
   hrFixtureUsernamePrefix,
   seedHrActor,
@@ -130,11 +133,15 @@ function commands(
     prepareRepairError,
     revocationError,
     subjectIdentifier,
+    bindEnd,
+    afterEndDocumentChange,
     clock = { nowDate: () => now },
   }: {
     prepareRepairError?: Error;
     revocationError?: Error;
     subjectIdentifier?: string;
+    bindEnd?: typeof bindEndEmploymentParticipants;
+    afterEndDocumentChange?: () => void;
     clock?: { nowDate: () => Date };
   } = {},
 ) {
@@ -162,8 +169,19 @@ function commands(
   const revokeUserSessions = mock(async () => {
     if (revocationError) throw revocationError;
   });
+  const endDependencies = createTestEndEmploymentDependencies({ sourceDb: getHarness().db, clock, enqueueRebuildJobs });
   const useCases = createAdminApiUseCases({
     clock,
+    endEmployment: createEndEmployment(
+      {
+        ...endDependencies,
+        async recordUserDocumentChange(...args) {
+          await endDependencies.recordUserDocumentChange(...args);
+          afterEndDocumentChange?.();
+        },
+      },
+      bindEnd,
+    ),
     unitOfWork: uow,
     userReader: repositories.user,
     sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
@@ -667,12 +685,24 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       await seedAssignments(id, fixture.org.id);
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const first = commands((tx) =>
-        beforeAudit(tx, async () => {
-          entered.resolve();
-          await release.promise;
-        }),
-      );
+      const wait = async () => {
+        entered.resolve();
+        await release.promise;
+      };
+      const first = commands((tx) => beforeAudit(tx, wait), {
+        bindEnd(tx) {
+          const participants = bindEndEmploymentParticipants(tx);
+          return {
+            ...participants,
+            auditLogWriter: {
+              async recordAuditLog(input) {
+                await wait();
+                await participants.auditLogWriter.recordAuditLog(input);
+              },
+            },
+          };
+        },
+      });
       const firstPending =
         command === "pause"
           ? first.availability.execute({ employmentId: id, command: "pause" })
@@ -1625,20 +1655,34 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     await seedAssignments(fixture.employmentId, fixture.org.id);
     for (const stage of ["cascade", "audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage}`);
-      const subject = commands((tx) => {
-        if (stage === "cascade") {
-          return {
-            ...tx,
-            responsibilityParentLifecycle: {
-              ...tx.responsibilityParentLifecycle,
-              endOpenAssignmentsForEmployment: async (input) => {
-                await tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment(input);
-                throw sentinel;
+      const subject = commands(undefined, {
+        bindEnd(tx) {
+          const participants = bindEndEmploymentParticipants(tx);
+          if (stage === "cascade") {
+            return {
+              ...participants,
+              responsibilityParentLifecycle: {
+                ...participants.responsibilityParentLifecycle,
+                endOpenAssignmentsForEmployment: failAfter(
+                  participants.responsibilityParentLifecycle.endOpenAssignmentsForEmployment,
+                  sentinel,
+                ),
               },
-            },
-          };
-        }
-        return stage === "audit" ? auditFailure(tx, sentinel) : invalidationFailure(tx, sentinel);
+            };
+          }
+          if (stage === "audit") {
+            return {
+              ...participants,
+              auditLogWriter: {
+                recordAuditLog: failAfter(participants.auditLogWriter.recordAuditLog, sentinel),
+              },
+            };
+          }
+          return participants;
+        },
+        afterEndDocumentChange() {
+          if (stage === "dirty") throw sentinel;
+        },
       });
       const before = await facts();
       expect(await captureRejection(subject.end.execute({ employmentId: fixture.employmentId }))).toBe(sentinel);
@@ -1672,19 +1716,36 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const directPending = direct.assignment.execute({ command: "end", id: children[1]!.id });
       await Promise.race([entered.promise, directPending]);
       let parentWriteEntered = false;
-      const parent = commands((tx) => ({
-        ...tx,
-        repositories: {
-          ...tx.repositories,
-          employment: {
-            ...tx.repositories.employment,
-            updateEmploymentRecord: async (...args) => {
-              parentWriteEntered = true;
-              return await tx.repositories.employment.updateEmploymentRecord(...args);
+      const parent = commands(
+        (tx) => ({
+          ...tx,
+          repositories: {
+            ...tx.repositories,
+            employment: {
+              ...tx.repositories.employment,
+              updateEmploymentRecord: async (...args) => {
+                parentWriteEntered = true;
+                return await tx.repositories.employment.updateEmploymentRecord(...args);
+              },
             },
           },
+        }),
+        {
+          bindEnd(tx) {
+            const participants = bindEndEmploymentParticipants(tx);
+            return {
+              ...participants,
+              employmentStore: {
+                ...participants.employmentStore,
+                async updateEmploymentRecord(...args) {
+                  parentWriteEntered = true;
+                  return await participants.employmentStore.updateEmploymentRecord(...args);
+                },
+              },
+            };
+          },
         },
-      }));
+      );
       await seedDestination();
       const parentPending =
         parentCommand === "resign"

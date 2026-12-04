@@ -1,14 +1,12 @@
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
-import {
-  createAdminMutation,
-  runAdminSubjectAccessMutation,
-} from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import { buildEmploymentResignUserAudit } from "@backend/surfaces/admin/services/audit/events/employment.audit";
+import { runAdminSubjectAccessMutation } from "@backend/surfaces/admin/services/user/subject-access-mutation";
 import { UserStatus } from "@iam/contracts-core";
 import type { ResignUserEligibilityReaderPort, ResignUserTarget, ResignUserUseCaseDeps } from "./resign-user.port";
 

@@ -1,7 +1,10 @@
+import {
+  createEmploymentWriteStore,
+  isEmploymentActiveRelationshipUniqueViolation,
+} from "@backend/directory/employment/internal/postgres";
 import { insertEmployment, openEmploymentRelationship } from "@backend/directory/repositories/employment.repository";
 import type { DbClient } from "@backend/platform/db";
-import { extractPostgresError } from "@backend/platform/db/postgres-error";
-import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
+import { firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import type { Employment, Organization, User } from "@backend/platform/db/schema/public";
 import { employments, organizationClosures, organizations, positions, users } from "@backend/platform/db/schema/public";
 import { EmploymentAlreadyExistsError } from "@backend/surfaces/admin/services/employment/contracts";
@@ -12,13 +15,11 @@ import { alias } from "drizzle-orm/pg-core";
 import type {
   AdminEmploymentReadScope,
   AdminEmploymentRecordCreate,
-  AdminEmploymentRecordUpdate,
   EmploymentAdminPaginationQueryDto,
 } from "./employment.type";
 
-const EMPLOYMENT_ACTIVE_RELATIONSHIP_UNIQUE_INDEX = "employment_active_relationship_unique_idx";
-
 export function createEmploymentRepository(db: DbClient) {
+  const writes = createEmploymentWriteStore(db);
   async function lockEmploymentsByIds(ids: readonly number[]) {
     if (ids.length === 0) return [];
     const rows = await db
@@ -62,23 +63,11 @@ export function createEmploymentRepository(db: DbClient) {
       ).map((row) => row.id);
     },
     async lockEmploymentByIdForAdmin(id: number) {
-      const row = firstRow(
-        await db
-          .select()
-          .from(employments)
-          .where(and(eq(employments.id, id), eq(employments.isDelete, false)))
-          .for("update"),
-      );
+      const row = await writes.lockEmploymentById(id);
       return (await attachEmploymentRelations(row === null ? [] : [row], db))[0] ?? null;
     },
     async lockEmploymentLifecycleContextById(id: number) {
-      const employment = firstRow(
-        await db
-          .select()
-          .from(employments)
-          .where(and(eq(employments.id, id), eq(employments.isDelete, false)))
-          .for("update"),
-      );
+      const employment = await writes.lockEmploymentById(id);
       if (employment === null) return null;
       const [organization, position] = await Promise.all([
         db.query.organizations.findFirst({ where: { id: employment.orgId } }),
@@ -185,32 +174,11 @@ export function createEmploymentRepository(db: DbClient) {
         throw error;
       }
     },
-    async updateEmploymentRecord(id: number, data: AdminEmploymentRecordUpdate) {
-      try {
-        const updated = firstRow(
-          await db
-            .update(employments)
-            .set(compactUpdate(data))
-            .where(and(eq(employments.id, id), eq(employments.isDelete, false)))
-            .returning(),
-        );
-        if (updated === null) throw new Error("Employment update returned no row");
-        return updated;
-      } catch (error) {
-        if (isEmploymentActiveRelationshipUniqueViolation(error))
-          throw new EmploymentAlreadyExistsError("相同任职关系已存在");
-        throw error;
-      }
-    },
+    updateEmploymentRecord: writes.updateEmploymentRecord,
   };
 }
 
 export type EmploymentRepository = ReturnType<typeof createEmploymentRepository>;
-
-function isEmploymentActiveRelationshipUniqueViolation(error: unknown) {
-  const detail = extractPostgresError(error);
-  return detail?.code === "23505" && detail.constraint === EMPLOYMENT_ACTIVE_RELATIONSHIP_UNIQUE_INDEX;
-}
 
 type Position = typeof positions.$inferSelect;
 type EmploymentWithRelations = Employment & {

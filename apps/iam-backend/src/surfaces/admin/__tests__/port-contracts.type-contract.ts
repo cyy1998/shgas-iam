@@ -1,4 +1,3 @@
-import type { LockedEmploymentEndStorePort } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import type { LockedAssignmentEndStorePort } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { createAdminLifecycleRevocation } from "@backend/surfaces/admin/composition/session/session-lifecycle";
@@ -35,7 +34,6 @@ type _UpdateEmploymentStorePort = AssertAssignable<
   UpdateEmploymentTransactionPorts["employmentStore"],
   EmploymentRepository
 >;
-type _LockedEmploymentEndStorePort = AssertAssignable<LockedEmploymentEndStorePort, EmploymentRepository>;
 type _LockedAssignmentEndStorePort = AssertAssignable<
   LockedAssignmentEndStorePort,
   OrganizationResponsibilityRepository
@@ -59,6 +57,10 @@ type _ManageOrganizationResponsibilityAssignmentLifecycleTransactionPortsassignm
 >;
 
 type _ResignUserReaderPort = AssertAssignable<ResignUserReaderPort, UserRepository>;
+type _ResignUserTransactionPortsEmploymentStore = AssertAssignable<
+  ResignUserTransactionPorts["employmentStore"],
+  EmploymentRepository
+>;
 type _ResignUserTransactionPortsuserStore = AssertAssignable<ResignUserTransactionPorts["userStore"], UserRepository>;
 
 type _AdminLoginRestrictionPort = AssertAssignable<AdminLoginRestrictionPort, LoginRestriction>;
