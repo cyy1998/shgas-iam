@@ -27,7 +27,7 @@ function fill(input: HTMLElement, value: string) {
 function openRow(user: User) {
   return screen.findByRole("row", { name: /张三/ }, { timeout: 3000 }).then(async (row) => {
     const view = within(row);
-    expect(view.queryByRole("button", { name: /转\s*岗/ })).not.toBeInTheDocument();
+    expect(view.queryByRole("button", { name: /转\s*岗|暂\s*停/ })).not.toBeInTheDocument();
     await user.click(view.getByText("查看"));
     const basic = await screen.findByRole("region", { name: "基本信息" });
     const drawer = basic.closest<HTMLElement>('[role="dialog"]');
@@ -144,6 +144,7 @@ it("transfers across granted roots and leaves the global Position catalog read-o
   };
   const rpc = mockScopedManagement({
     "admin.employment.detail": () => (transferred ? ended : hrAdminEmploymentDetail),
+    "admin.employment.search": () => (transferred ? { result: [ended], total: 1 } : adminEmploymentSearchResult),
     "admin.employment.transfer": () => {
       transferred = true;
       return { changed: true, result: { id: 100 } };
@@ -180,6 +181,10 @@ it("transfers across granted roots and leaves the global Position catalog read-o
       },
     },
   ]);
+  await user.click(drawer.getByRole("button", { name: "关闭" }));
+  const endedRow = within(await screen.findByRole("row", { name: /张三/ }));
+  expect(endedRow.getByRole("button", { name: "查看" })).toBeEnabled();
+  expect(endedRow.queryByRole("button", { name: /转\s*岗|暂\s*停/ })).not.toBeInTheDocument();
   await act(async () => router.navigate("/positions"));
   const row = within(await screen.findByRole("row", { name: /财务经理/ }));
   expect(row.getByRole("cell", { name: "2" })).toBeVisible();
@@ -220,7 +225,7 @@ it("loads scoped audit history on demand and keeps the description draft through
   expect(rpc.collectMutationRequests()).toEqual([]);
   fill(note(), "  更新任职备注  ");
   await user.click(drawer.getByRole("button", { name: /^保\s*存$/ }));
-  expect(await drawer.findByText("更新任职备注")).toBeVisible();
+  await waitFor(() => expect(drawer.getByText("更新任职备注", { selector: ":not(textarea)" })).toBeVisible());
   expect(rpc.collectMutationRequests()).toMatchObject([
     { procedure: "admin.employment.update", input: { id: 42, data: { description: "  更新任职备注  " } } },
   ]);
@@ -228,7 +233,7 @@ it("loads scoped audit history on demand and keeps the description draft through
 
 it.each([false, true])("refreshes authoritative dates after an edit (committed failure %s)", async (committed) => {
   let changed = false;
-  const old = { ...hrAdminEmploymentDetail, startTime: "2026-01-05", endTime: committed ? "2026-02-01" : null };
+  const old = { ...hrAdminEmploymentDetail, startTime: "2026-01-05", endTime: "2026-02-01" };
   const latest = {
     ...old,
     status: EmploymentStatus.Disable,
@@ -257,23 +262,18 @@ it.each([false, true])("refreshes authoritative dates after an edit (committed f
   const end = drawer.getByPlaceholderText("截止日");
   expect(start).toHaveValue(old.startTime);
   expect(end).toHaveValue(old.endTime ?? "");
-  if (committed) {
-    await user.click(start);
-    await user.click(await screen.findByText("清空开始日"));
-    expect(start).toHaveValue("");
-  } else {
-    await user.click(end);
-    await pickDay(user, "2026-01-25");
-    await user.click(drawer.getByRole("heading", { name: "基本信息" }));
-    expect(end).toHaveValue("2026-01-25");
-  }
+  const date = committed ? start : end;
+  await user.click(date);
+  await user.click(await screen.findByText(committed ? "清空开始日" : "清空截止日"));
+  expect(date).toHaveValue("");
   await save();
+  await waitFor(() => expect(rpc.collectMutationRequests()).toHaveLength(1));
   expect(await drawer.findByText(latest.endTime)).toBeVisible();
   expect(drawer.queryByRole("button", { name: /^编\s*辑$/ })?.matches(":enabled") ?? false).toBe(false);
   if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("后续处理失败");
   await waitFor(() => expect(screen.queryByRole("row", { name: /张三.*查看/ })).not.toBeInTheDocument());
   expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
-    { id: 42, data: committed ? { startTime: null } : { endTime: "2026-01-25" } },
+    { id: 42, data: committed ? { startTime: null } : { endTime: null } },
   ]);
 });
 

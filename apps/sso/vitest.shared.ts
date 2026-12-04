@@ -31,6 +31,7 @@ export default defineConfig({
   test: {
     exclude: ["dist/**", "node_modules/**"],
     maxWorkers: defaultMaxWorkers,
+    pool: "threads",
     testTimeout: process.env.CI ? 20_000 : 10_000,
     coverage: {
       provider: "v8",

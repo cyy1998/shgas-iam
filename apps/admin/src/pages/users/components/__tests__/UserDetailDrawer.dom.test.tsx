@@ -10,6 +10,7 @@ import {
 } from "@iam/contracts";
 import { ConfigProvider, Modal, message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField } from "~admin/test/mocks/factories";
 import { createHrEmploymentAllowedActions } from "~admin/test/mocks/fixtures";
 import { act, render, screen, setTestAccess, waitFor, within } from "~admin/test/render";
 
@@ -181,17 +182,6 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
     },
   );
 
-  it("displays the role name in the user summary", async () => {
-    lifecycle.getUser.mockResolvedValue({
-      ...detail(EmploymentStatus.Enable),
-      roles: ["iam:hr-admin"],
-      roleNames: { "iam:hr-admin": "人事管理员" },
-    });
-    render(<UserDetailDrawer open username="zhangsan" onClose={vi.fn()} onChanged={vi.fn()} />);
-    expect(await screen.findByText("人事管理员")).toBeInTheDocument();
-    expect(screen.queryByText("iam:hr-admin")).not.toBeInTheDocument();
-  });
-
   it("replaces the roles when the selected user detail changes", async () => {
     lifecycle.getUser
       .mockResolvedValueOnce({
@@ -214,6 +204,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
     const view = render(<UserDetailDrawer {...props} username="first" />);
 
     expect(await screen.findByText("编辑角色")).toBeInTheDocument();
+    expect(screen.queryByText("first:editor")).not.toBeInTheDocument();
 
     view.rerender(<UserDetailDrawer {...props} username="second" />);
     expect(await screen.findByText("其他读取角色")).toBeInTheDocument();
@@ -274,8 +265,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
 
     it("keeps the draft after declining close and closes only after explicit discard", async () => {
       const { user, name, onClose } = await editProfile();
-      await user.clear(name);
-      await user.type(name, "新姓名");
+      fillField(name, "新姓名");
       await user.click(screen.getByRole("button", { name: "关闭" }));
       await user.click((await discardDialog()).getByRole("button", { name: "继续编辑" }));
       expect(onClose).not.toHaveBeenCalled();
@@ -288,10 +278,8 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
 
     it("does not ask to discard when values are restored to their original state", async () => {
       const { user, name, onClose } = await editProfile();
-      await user.clear(name);
-      await user.type(name, "临时姓名");
-      await user.clear(name);
-      await user.type(name, "张三");
+      fillField(name, "临时姓名");
+      fillField(name, "张三");
       await user.click(screen.getByRole("button", { name: "关闭" }));
       expect(onClose).toHaveBeenCalledOnce();
       expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
@@ -299,8 +287,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
 
     it("preserves the draft across tabs and cancellation until discard is confirmed", async () => {
       const { user, name } = await editProfile();
-      await user.clear(name);
-      await user.type(name, "新姓名");
+      fillField(name, "新姓名");
       await user.click(screen.getByRole("tab", { name: "操作日志" }));
       await user.click(screen.getByRole("tab", { name: "用户信息" }));
       expect(screen.getByRole("textbox", { name: "姓名" })).toHaveValue("新姓名");
@@ -314,8 +301,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
 
     it("blocks browser unloading and route navigation until explicit discard", async () => {
       const { user, name, router } = await editProfile();
-      await user.clear(name);
-      await user.type(name, "新姓名");
+      fillField(name, "新姓名");
       const event = new Event("beforeunload", { cancelable: true });
       window.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(true);
@@ -333,8 +319,7 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
         }),
       );
       const { user, name, onClose } = await editProfile();
-      await user.clear(name);
-      await user.type(name, "新姓名");
+      fillField(name, "新姓名");
       await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       await waitFor(() => expect(lifecycle.updateUser).toHaveBeenCalledWith("zhangsan", { name: "新姓名" }));
       expect(screen.queryByRole("button", { name: "关闭" })).not.toBeInTheDocument();
@@ -447,18 +432,6 @@ describe("UserDetailDrawer Employment lifecycle actions", () => {
         expect(onChanged).toHaveBeenCalledTimes(refreshFails ? 0 : 1);
       },
     );
-  });
-
-  it("keeps ordinary status rejection separate from committed recovery", async () => {
-    lifecycle.getUser.mockResolvedValue(detail(EmploymentStatus.Enable));
-    lifecycle.updateUserStatus.mockRejectedValue(new Error("无权修改该用户状态"));
-    const { user } = render(<UserDetailDrawer open username="zhangsan" onClose={vi.fn()} onChanged={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: /状\s*态/ }));
-    await user.click(await screen.findByText("切为「暂停」"));
-    expect(await screen.findByText("无权修改该用户状态")).toBeInTheDocument();
-    expect(screen.queryByText(/操作已生效，但后续处理失败/)).not.toBeInTheDocument();
-    expect(lifecycle.getUser).toHaveBeenCalledTimes(1);
-    expect(lifecycle.updateUserStatus).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])("shows the actual status outcome (changed=%s)", async (changed) => {

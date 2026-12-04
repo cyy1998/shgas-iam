@@ -8,7 +8,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ok } from "~sso/test/mocks/auth";
 import { server } from "~sso/test/mocks/server";
-import { fireEvent, render, screen, waitFor } from "~sso/test/render";
+import { act, fireEvent, render, screen, waitFor } from "~sso/test/render";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
 
 registerMswLifecycle();
@@ -20,6 +20,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -145,12 +146,14 @@ it.each([
       HttpResponse.json({ code, message: feedback, data: null }, { status: 429, headers: { "Retry-After": delay } }),
     ),
   );
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   await openPage(page);
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: `${delay} s` })).toBeDisabled();
   expect(showError).toHaveBeenCalledWith(feedback);
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + (Number(delay) + 1) * 1000);
-  expect(await screen.findByRole("button", { name: "获取验证码" }, { timeout: 2000 })).toBeEnabled();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();
 });
 
 it("supports a six-digit numeric OTP and preserves its leading zeros", () => {

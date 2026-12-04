@@ -1,5 +1,5 @@
 import type { RouteObject } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import access from "../access";
 import {
@@ -9,6 +9,8 @@ import {
   HR_MANUAL_PATH,
 } from "../admin-route-registry";
 import { adminRoutes } from "../routes";
+
+vi.mock("../AdminLayout", () => ({ default: () => null }));
 
 function flatten(routes: RouteObject[]): RouteObject[] {
   return routes.flatMap((route) => [route, ...flatten(route.children ?? [])]);

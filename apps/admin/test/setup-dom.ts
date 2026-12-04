@@ -1,11 +1,19 @@
 /// <reference types="vitest/jsdom" />
+import "./disable-motion";
 
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup } from "@testing-library/react";
-import { afterAll, afterEach, vi } from "vitest";
+import { ConfigProvider, Modal, message } from "antd";
+import { createElement } from "react";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
+import { domConfig } from "./dom-config";
 import { resetTestAccess } from "./render";
 
 const nativeSetImmediate = globalThis.setImmediate;
+
+beforeEach(() => {
+  ConfigProvider.config({ holderRender: (children) => createElement(ConfigProvider, domConfig, children) });
+});
 
 class ResizeObserverMock {
   observe = vi.fn();
@@ -120,19 +128,19 @@ Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
   value: vi.fn(),
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  resetTestAccess();
-  vi.clearAllMocks();
-});
-
-afterAll(async () => {
   if (document.querySelector(".ant-message, .ant-modal-root")) {
-    const { Modal, message } = await import("antd");
     await act(async () => {
       Modal.destroyAll();
       message.destroy();
     });
   }
+  ConfigProvider.config({ holderRender: undefined });
+  resetTestAccess();
+  vi.clearAllMocks();
+});
+
+afterAll(async () => {
   await new Promise<void>((resolve) => nativeSetImmediate(resolve));
 });

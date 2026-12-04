@@ -1,14 +1,18 @@
+import UsersPage from "@admin/pages/users";
 import type { UserSearchParams } from "@admin/services/user";
 import * as auth from "@admin/utils/auth";
 import { UserStatus } from "@iam/contracts";
-import { expect, it, vi } from "vitest";
-import { adminUserSearchResult, hrAdminUserDetail } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it, vi } from "vitest";
+import { confirmModal, fillField, findModal } from "~admin/test/mocks/factories";
+import { adminUserDetail, adminUserSearchResult, hrAdminUserDetail } from "~admin/test/mocks/fixtures";
+import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
+import { locationAttribute, mutation, openEdit, registerUserMutations, renderPage } from "./user-journey";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
@@ -18,7 +22,6 @@ const entry = "/iam-admin/users";
 it("paginates, trims the server search keyword and resets exact filters and pagination", async () => {
   const inputs: UserSearchParams[] = [];
   server.use(
-    mockCurrentAdminUser(),
     mockAdminRpc({
       "admin.user.search": (input) => {
         inputs.push(input);
@@ -26,7 +29,7 @@ it("paginates, trims the server search keyword and resets exact filters and pagi
       },
     }).handler,
   );
-  const { user } = renderAdminApp(entry);
+  const { user } = render(<UsersPage />);
   await screen.findByRole("row", { name: /张三/ }, { timeout: 3000 });
   await user.click(screen.getByRole("button", { name: "下一页" }));
   await waitFor(() => expect(inputs.at(-1)?.pageNum).toBe(2));
@@ -56,12 +59,11 @@ it("paginates, trims the server search keyword and resets exact filters and pagi
 it("shows an unavailable list as an error and reloads it on explicit retry", async () => {
   let reads = 0;
   server.use(
-    mockCurrentAdminUser(),
     mockAdminRpc({
       "admin.user.search": () => (++reads === 1 ? rpcFailure(503) : adminUserSearchResult),
     }).handler,
   );
-  const { user } = renderAdminApp(entry);
+  const { user } = render(<UsersPage />);
   expect(await screen.findByRole("alert")).toHaveTextContent("用户列表加载失败");
   expect(screen.queryByText("暂无用户")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /重\s*试/ }));
@@ -167,4 +169,180 @@ it("only enables rehire after refreshing a disabled User to Pause and defaults t
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("User mutations", () => {
+  registerUserMutations();
+  it("opens the created user, delivers the generated password and clears the configured attribute", async () => {
+    const createRequests = mutation("create", {
+      changed: true,
+      result: {
+        username: "created-user",
+        user: { username: "created-user" },
+        generatedPassword: "Initial123!",
+      },
+    });
+    const updateRequests = mutation("update", { changed: true, result: null });
+    server.use(
+      http.get("*/rpc/admin.customAttribute.list", () =>
+        HttpResponse.json([{ result: { data: [locationAttribute] } }]),
+      ),
+    );
+    const { user, details } = renderPage({
+      ...adminUserDetail,
+      username: "created-user",
+      customAttributeDefinitions: [{ ...locationAttribute, options: [] }],
+      customAttributes: { office_location: "总部" },
+    });
+    await screen.findByText(adminUserSearchResult.result[0].name);
+    await user.click(await screen.findByRole("button", { name: "新建用户" }));
+    const form = await findModal("新建用户");
+    fillField(form.getByRole("textbox", { name: "用户名" }), "submitted-user");
+    fillField(form.getByRole("textbox", { name: "姓名" }), "新用户");
+    await user.click(form.getAllByRole("combobox")[0]);
+    await user.click(await screen.findByText("正式员工", { selector: ".ant-select-item-option-content" }));
+    fillField(await form.findByRole("textbox", { name: "办公地点" }), "总部");
+    await user.click(form.getByRole("button", { name: "确 定" }));
+    expect(await screen.findByText("Initial123!")).toBeVisible();
+    await waitFor(() => expect(details).toHaveBeenCalledTimes(1));
+    expect(decodeURIComponent(details.mock.calls[0][0].request.url)).toContain("created-user");
+    await user.click(screen.getByRole("button", { name: "复制密码" }));
+    expect(await navigator.clipboard.readText()).toBe("Initial123!");
+    await user.click(screen.getByRole("button", { name: "我已复制" }));
+    await waitFor(() => expect(screen.queryByText("Initial123!")).not.toBeInTheDocument());
+    const detail = within(await screen.findByRole("region", { name: "基本信息" }));
+    expect(await detail.findByText("总部")).toBeVisible();
+    expect(createRequests).toMatchObject([{ "0": { customAttributes: { office_location: "总部" } } }]);
+    await user.click(await screen.findByRole("button", { name: /编\s*辑/ }));
+    const profile = within(screen.getByRole("region", { name: "基本信息" }));
+    const location = await profile.findByRole("textbox", { name: "办公地点" });
+    expect(location).toHaveValue("总部");
+    await user.clear(location);
+    await user.click(profile.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() =>
+      expect(updateRequests).toEqual([
+        {
+          "0": { username: "created-user", data: { customAttributes: { office_location: null } } },
+        },
+      ]),
+    );
+  });
+
+  it("saves only edited fields in the detail and refreshes the detail and list", async () => {
+    const requests = mutation("update", { changed: true, result: null });
+    const { user, searches, details } = renderPage();
+    const form = await openEdit(user);
+    const searchesBeforeSubmit = searches.mock.calls.length;
+    fillField(form.getByRole("textbox", { name: "姓名" }), "  新姓名  ");
+    await user.click(form.getByRole("button", { name: /保\s*存/ }));
+    expect(await screen.findByText("更新成功")).toBeInTheDocument();
+    expect(requests).toEqual([{ "0": { username: adminUserDetail.username, data: { name: "新姓名" } } }]);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await waitFor(() => expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument());
+    await waitFor(() => expect(details).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(searches.mock.calls.length).toBeGreaterThan(searchesBeforeSubmit));
+  });
+
+  it.each([false, true])(
+    "refreshes committed creation with explicit password=%s and explains missing generated credentials",
+    async (explicitPassword) => {
+      const requests = mutation("create", null, true);
+      const { user, details } = renderPage();
+      await user.click(await screen.findByRole("button", { name: "新建用户" }));
+      const form = await findModal("新建用户");
+      fillField(form.getByRole("textbox", { name: "用户名" }), "new-user");
+      fillField(form.getByRole("textbox", { name: "姓名" }), "新用户");
+      if (explicitPassword) fillField(form.getByLabelText("初始密码"), "Explicit123!");
+      await user.click(form.getAllByRole("combobox")[0]);
+      await user.click(
+        await screen.findByText("正式员工", {
+          selector: ".ant-select-item-option-content",
+        }),
+      );
+      await user.click(form.getByRole("button", { name: "确 定" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("操作已生效，但后续处理失败");
+      await waitFor(() => expect(details).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("alert")).toHaveTextContent("修复");
+      if (explicitPassword) {
+        expect(screen.getByRole("alert")).not.toHaveTextContent("初始密码未能交付");
+      } else {
+        expect(screen.getByRole("alert")).toHaveTextContent("初始密码未能交付");
+        expect(screen.getByRole("alert")).toHaveTextContent("请先修复，再主动重置密码");
+      }
+      expect(requests).toHaveLength(1);
+      expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
+    },
+  );
+  it.each(["update", "resetPassword"])(
+    "refreshes %s committed failure and retains its warning without replay",
+    async (procedure) => {
+      const requests = mutation(procedure, null, true);
+      const { user, details } = renderPage();
+      if (procedure === "update") {
+        const form = await openEdit(user);
+        fillField(form.getByRole("textbox", { name: "姓名" }), `${adminUserDetail.name}更新`);
+        await user.click(form.getByRole("button", { name: /保\s*存/ }));
+      } else {
+        await user.click((await screen.findAllByText("查看"))[0]);
+        await user.click(await screen.findByRole("button", { name: "重置密码" }));
+        await confirmModal(`重置 ${adminUserDetail.name} 的密码？`, /重\s*置/);
+      }
+      expect(await screen.findByRole("alert")).toHaveTextContent("操作已生效，但后续处理失败");
+      await waitFor(() => expect(details).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole("alert")).toHaveTextContent("修复");
+      expect(requests).toHaveLength(1);
+      expect(screen.queryByText("新密码已生成")).not.toBeInTheDocument();
+    },
+  );
+  it("delivers the reset result password and refreshes the detail", async () => {
+    const requests = mutation("resetPassword", {
+      changed: true,
+      result: "Reset123!",
+    });
+    const { user, details } = renderPage();
+    await user.click((await screen.findAllByText("查看"))[0]);
+    await user.click(await screen.findByRole("button", { name: "重置密码" }));
+    await confirmModal(`重置 ${adminUserDetail.name} 的密码？`, /重\s*置/);
+    expect(await screen.findByText("Reset123!")).toBeInTheDocument();
+    await waitFor(() => expect(details).toHaveBeenCalledTimes(2));
+    expect(requests).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "复制密码" }));
+    const copiedPassword = await navigator.clipboard.readText();
+    expect(copiedPassword).toBe("Reset123!");
+    await user.click(screen.getByRole("button", { name: "我已复制" }));
+    await waitFor(() => expect(screen.queryByText("Reset123!")).not.toBeInTheDocument());
+  });
+});
+
+it("keeps the user visible after a rejected status update and deletion", async () => {
+  const statusError = "用户状态已变化，请刷新后重试";
+  const deleteError = "当前用户无法删除";
+  const rpc = mockAdminRpc({
+    "admin.user.updateStatus": () => rpcFailure(409, undefined, statusError),
+    "admin.user.delete": () => rpcFailure(409, undefined, deleteError),
+  });
+  server.use(rpc.handler);
+  const { user } = render(<UsersPage />);
+  const row = within(await screen.findByRole("row", { name: /张三/ }));
+  await user.click(row.getByRole("button", { name: "查看" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const writes = () => rpc.collectMutationRequests().map(({ procedure }) => procedure);
+  const expectUnchangedDrawer = () => {
+    expect(drawer.getByRole("region", { name: "基本信息" })).toBeVisible();
+    expect(screen.queryByText(/操作已生效，但后续处理失败/)).not.toBeInTheDocument();
+    expect(rpc.requests.filter(({ procedure }) => procedure === "admin.user.detail")).toHaveLength(1);
+  };
+
+  await user.click(await drawer.findByRole("button", { name: /状\s*态/ }));
+  await user.click(await screen.findByText("切为「暂停」"));
+  expect(await screen.findByText(statusError)).toBeVisible();
+  expectUnchangedDrawer();
+  expect(writes()).toEqual(["admin.user.updateStatus"]);
+
+  await user.click(await drawer.findByRole("button", { name: /删\s*除/ }));
+  expect(writes()).toEqual(["admin.user.updateStatus"]);
+  await confirmModal(`删除用户 ${adminUserDetail.name}？`);
+  expect(await screen.findByText(deleteError)).toBeVisible();
+  expectUnchangedDrawer();
+  expect(writes()).toEqual(["admin.user.updateStatus", "admin.user.delete"]);
 });

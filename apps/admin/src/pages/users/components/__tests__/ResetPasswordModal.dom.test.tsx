@@ -1,7 +1,8 @@
 import { confirmResetPassword } from "@admin/pages/users/components/ResetPasswordModal";
+import userEvent from "@testing-library/user-event";
 import { Modal } from "antd";
 import { afterEach, expect, it, vi } from "vitest";
-import { act, screen, userEvent } from "~admin/test/render";
+import { act, screen } from "~admin/test/render";
 
 const reset = vi.hoisted(() => vi.fn());
 vi.mock("@admin/services/user", () => ({ resetUserPassword: reset }));
@@ -29,7 +30,8 @@ it("shows confirmed session effects separately from unknown results", async () =
       onCommitted: async () => {},
     });
   });
-  await userEvent.click(await screen.findByRole("button", { name: /^重\s*置$/ }));
+  const user = userEvent.setup({ delay: null });
+  await user.click(await screen.findByRole("button", { name: /^重\s*置$/ }));
   expect(await screen.findByText("NewPassword")).toBeInTheDocument();
   expect(await screen.findByText(/已终止 1 个根会话、2 个应用会话/)).toBeInTheDocument();
   expect(screen.getByText(/结果未知 1 项/)).toBeInTheDocument();
