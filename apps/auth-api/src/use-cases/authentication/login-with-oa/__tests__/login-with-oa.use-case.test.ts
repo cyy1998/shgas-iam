@@ -3,6 +3,7 @@ import { LoginFailedError } from "@auth-api/use-cases/authentication/login.error
 import { createLoginWithOaUseCase } from "@auth-api/use-cases/authentication/login-with-oa/login-with-oa.use-case";
 import { UserType } from "@iam/contracts";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import { sm3 } from "sm-crypto";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
@@ -43,7 +44,7 @@ function fixture({
   });
   const useCase = createLoginWithOaUseCase({
     auditLogWriter: { recordAuditLog },
-    clients: { getClientByCode: mock(async () => ({ clientSecret })) },
+    clients: { getClientByCode: async () => ({ clientSecret }) },
     clock: { now: () => now },
     config: { nodeEnv },
     principalSessions: { createPrincipalSession },
@@ -53,17 +54,37 @@ function fixture({
   return { useCase, events, recordAuditLog, createPrincipalSession, getActiveUserByUsername, getLoginProfileById };
 }
 
-async function captureRejection(operation: Promise<unknown>) {
-  try {
-    await operation;
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected OA login to reject");
+for (const nodeEnv of ["development", "production"]) {
+  test.each(["NaN", "1700000000000junk", "0x18bcb4e0a00", "99999999999999999999999", "", "-1", " ", "1700000000000 "])(
+    `rejects malformed timestamp %j in ${nodeEnv} before user lookup`,
+    async (timestamp) => {
+      const { useCase, getActiveUserByUsername } = fixture({ nodeEnv });
+      const digest = sm3(`${validInput.loginId}|${timestamp}|${clientSecret}${clientSecret}`);
+      const token = Buffer.from(digest, "hex").toBase64();
+
+      const failure = await captureRejection(useCase.execute({ ...validInput, timestamp, token }));
+
+      expect(failure).toBeInstanceOf(AuthzUnauthorizedError);
+      expect(getActiveUserByUsername).not.toHaveBeenCalled();
+    },
+  );
 }
 
-test("creates an OA PrincipalSession and audits the active Formal user", async () => {
-  const { useCase, events, recordAuditLog, createPrincipalSession } = fixture();
+test("rejects a timestamp exactly five minutes old in production before user lookup", async () => {
+  const { useCase, getActiveUserByUsername } = fixture({ now: 1_700_000_300_000 });
+
+  const failure = await captureRejection(useCase.execute(validInput));
+
+  expect(failure).toBeInstanceOf(AuthzUnauthorizedError);
+  expect(failure).toMatchObject({ message: "token过期" });
+  expect(getActiveUserByUsername).not.toHaveBeenCalled();
+});
+
+test("accepts a five-minute-old signed timestamp in development and audits the new session", async () => {
+  const { useCase, events, recordAuditLog, createPrincipalSession } = fixture({
+    nodeEnv: "development",
+    now: 1_700_000_300_000,
+  });
   const longUserAgent = `oa-browser/${"x".repeat(600)}`;
 
   const result = await useCase.execute(validInput, {
@@ -99,40 +120,6 @@ test("creates an OA PrincipalSession and audits the active Formal user", async (
       targetId: 1001,
     }),
   );
-});
-
-for (const nodeEnv of ["development", "production"]) {
-  test.each(["NaN", "1700000000000junk", "0x18bcb4e0a00", "99999999999999999999999", "", "-1", " ", "1700000000000 "])(
-    `rejects malformed timestamp %j in ${nodeEnv} before user lookup`,
-    async (timestamp) => {
-      const { useCase, getActiveUserByUsername } = fixture({ nodeEnv });
-      const digest = sm3(`${validInput.loginId}|${timestamp}|${clientSecret}${clientSecret}`);
-      const token = Buffer.from(digest, "hex").toBase64();
-
-      const failure = await captureRejection(useCase.execute({ ...validInput, timestamp, token }));
-
-      expect(failure).toBeInstanceOf(AuthzUnauthorizedError);
-      expect(getActiveUserByUsername).not.toHaveBeenCalled();
-    },
-  );
-}
-
-test("rejects a timestamp exactly five minutes old in production before user lookup", async () => {
-  const { useCase, getActiveUserByUsername } = fixture({ now: 1_700_000_300_000 });
-
-  const failure = await captureRejection(useCase.execute(validInput));
-
-  expect(failure).toBeInstanceOf(AuthzUnauthorizedError);
-  expect(failure).toMatchObject({ message: "token过期" });
-  expect(getActiveUserByUsername).not.toHaveBeenCalled();
-});
-
-test("accepts a signed timestamp five minutes old in development", async () => {
-  const { useCase } = fixture({ nodeEnv: "development", now: 1_700_000_300_000 });
-
-  const result = await useCase.execute(validInput);
-
-  expect(result).toEqual({ kind: "authenticated", token: "oa-session", isMobileSet: true });
 });
 
 test("rejects an invalid OA signature before user lookup", async () => {

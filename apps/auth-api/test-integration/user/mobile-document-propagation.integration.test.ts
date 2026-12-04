@@ -7,8 +7,9 @@ import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
 import { ApiErrorCode, UserStatus } from "@iam/contracts";
 import { createAuditLogWriter } from "@iam/db/audit";
-import { auditLogs, userDocumentOutboxEntries, users } from "@iam/db/schema";
+import { auditLogs, userDocumentOutboxEntries } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedUser } from "@iam/db/testing/seed";
 import { UserNotFoundError } from "@iam/domain/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import Redis from "ioredis";
@@ -23,11 +24,7 @@ function unused(): never {
 
 test("a failed mobile write leaves the code spent and keeps the sending cooldown", async () => {
   const pg = getDatabase();
-  const [user] = await pg.db
-    .insert(users)
-    .values({ username: "holder", name: "Holder", mobile: "13800000000" })
-    .returning();
-  if (!user) throw new Error("User fixture was not inserted");
+  const user = await seedUser(pg.db, { mobile: "13800000000" });
   const consumed = Promise.withResolvers<void>();
   const continueWrite = Promise.withResolvers<void>();
   const phone = "13900000000";

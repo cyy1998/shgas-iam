@@ -51,7 +51,7 @@ export async function seedAuthUser(
   return user;
 }
 
-export async function shortenRedisExpiry(redis: Redis, key: string, expectedMaxMs: number, expiryMs = 50) {
+export async function shortenRedisExpiry(redis: Redis, key: string, expectedMaxMs: number, expiryMs: number) {
   const remaining = await redis.pttl(key);
   expect(remaining).toBeGreaterThan(0);
   expect(remaining).toBeLessThanOrEqual(expectedMaxMs);
@@ -59,6 +59,6 @@ export async function shortenRedisExpiry(redis: Redis, key: string, expectedMaxM
 }
 
 export async function expireRedisKey(redis: Redis, key: string, expectedMaxMs: number) {
-  await shortenRedisExpiry(redis, key, expectedMaxMs);
+  await shortenRedisExpiry(redis, key, expectedMaxMs, 5);
   await waitForCondition(async () => (await redis.pttl(key)) === -2, { description: `Redis expiry of ${key}` });
 }

@@ -1,10 +1,32 @@
+import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { buildWechatLoginSuccessAudit } from "@auth-api/services/audit/events/auth.audit";
 import { toSessionOrigin } from "@auth-api/services/session/session-origin";
+import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import { normalizeRegisteredIdentifier } from "@iam/domain/user";
 import { z } from "zod";
 import { LoginFailedError } from "../login.error";
-import type { LoginWithWechatDeps } from "./login-with-wechat.port";
-import type { LoginWithWechatInput, LoginWithWechatOptions } from "./login-with-wechat.type";
+import type { LoginPrincipalSessionPort } from "../login.port";
+import type { LoginWithWechatInput, LoginWithWechatOptions, WechatLoginUser } from "./login-with-wechat.type";
+
+export interface LoginWithWechatDeps {
+  auditLogWriter: AuditLogWriterPort;
+  cache: {
+    del: (key: string) => Promise<unknown>;
+    get: (key: string) => Promise<string | null>;
+    set: (key: string, value: string, mode: "EX", ttlSeconds: number) => Promise<unknown>;
+  };
+  delay: {
+    wait: (milliseconds: number) => Promise<void>;
+  };
+  principalSessions: LoginPrincipalSessionPort;
+  users: {
+    getActiveUserByWxId: (wxId: string) => Promise<WechatLoginUser | null>;
+    getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
+  };
+  wechat: {
+    getWxUserId: (code: string) => Promise<string>;
+  };
+}
 
 const CachedWechatLoginUserSchema = z.object({
   userId: z.number().int().positive(),

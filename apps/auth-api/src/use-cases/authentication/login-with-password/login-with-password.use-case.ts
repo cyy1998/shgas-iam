@@ -1,18 +1,35 @@
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
+import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import {
   buildPasswordLoginFailureAudit,
   buildPasswordLoginSuccessAudit,
 } from "@auth-api/services/audit/events/auth.audit";
+import type { CapService } from "@auth-api/services/human-verification/cap.service";
+import type { HumanRiskService } from "@auth-api/services/human-verification/human-risk.service";
 import { isHumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
 import { createHumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
 import { toSessionOrigin } from "@auth-api/services/session/session-origin";
+import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import { UserNotFoundError } from "@iam/domain/user";
 import { LoginFailedError } from "../login.error";
+import type { LoginPrincipalSessionPort, LoginRestrictionPort } from "../login.port";
 import { runLoginProtectionOperation } from "../login-protection.helper";
 import type { AuthenticationLoginFailureStatus, AuthenticationLoginRestrictionStatus } from "../login-restriction.type";
 import { formatLoginFailureMessage, formatTemporaryLoginRestrictionMessage } from "../login-restriction-message";
-import type { LoginWithPasswordDeps } from "./login-with-password.port";
-import type { LoginWithPasswordInput, LoginWithPasswordOptions } from "./login-with-password.type";
+import type { LoginWithPasswordInput, LoginWithPasswordOptions, PasswordLoginUser } from "./login-with-password.type";
+
+export interface LoginWithPasswordDeps {
+  auditLogWriter: AuditLogWriterPort;
+  humanRisk: Pick<HumanRiskService, "recordLoginFailure">;
+  humanVerification: Pick<CapService, "ensureActionAllowed">;
+  loginRestriction: LoginRestrictionPort;
+  principalSessions: LoginPrincipalSessionPort;
+  users: {
+    checkPassword: (username: string, password: string) => Promise<boolean>;
+    getActiveUserByUsername: (username: string) => Promise<PasswordLoginUser | null>;
+    getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
+  };
+}
 
 export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
   async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}) {

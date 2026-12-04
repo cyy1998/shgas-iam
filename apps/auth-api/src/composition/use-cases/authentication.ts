@@ -1,38 +1,20 @@
-import type { LoginWithMobileDeps } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.port";
+import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
+import type { LoginPrincipalSessionPort } from "@auth-api/use-cases/authentication/login.port";
 import { createLoginWithMobileUseCase } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
-import type { LoginWithOaDeps } from "@auth-api/use-cases/authentication/login-with-oa/login-with-oa.port";
+import type { LoginWithOaDeps } from "@auth-api/use-cases/authentication/login-with-oa/login-with-oa.use-case";
 import { createLoginWithOaUseCase } from "@auth-api/use-cases/authentication/login-with-oa/login-with-oa.use-case";
-import type { LoginWithPasswordDeps } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.port";
 import { createLoginWithPasswordUseCase } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
-import type { LoginWithWechatDeps } from "@auth-api/use-cases/authentication/login-with-wechat/login-with-wechat.port";
 import { createLoginWithWechatUseCase } from "@auth-api/use-cases/authentication/login-with-wechat/login-with-wechat.use-case";
 import { sleep } from "bun";
+import type { ApiRuntimePorts } from "../runtime";
+import type { ApiServices } from "../services";
 
 interface AuthenticationCompositionOptions {
-  auditLogWriter: LoginWithPasswordDeps["auditLogWriter"];
-  runtime: {
-    clock: LoginWithOaDeps["clock"];
-    config: {
-      env: LoginWithOaDeps["config"];
-    };
-    redis: LoginWithWechatDeps["cache"];
-    integrations: { wechat: LoginWithWechatDeps["wechat"] };
-  };
-  services: {
-    cap: LoginWithPasswordDeps["humanVerification"] & LoginWithMobileDeps["humanVerification"];
-    client: LoginWithOaDeps["clients"];
+  auditLogWriter: AuditLogWriterPort;
+  runtime: ApiRuntimePorts;
+  services: Pick<ApiServices, "cap" | "client" | "humanRisk" | "loginRestriction" | "smsChallenge" | "user"> & {
+    principalSessions: LoginPrincipalSessionPort;
     oaCurrentSessions: LoginWithOaDeps["currentSessions"];
-    humanRisk: LoginWithPasswordDeps["humanRisk"] & LoginWithMobileDeps["humanRisk"];
-    loginRestriction: LoginWithPasswordDeps["loginRestriction"] & LoginWithMobileDeps["loginRestriction"];
-    smsChallenge: LoginWithMobileDeps["smsChallenge"];
-    principalSessions: LoginWithPasswordDeps["principalSessions"] &
-      LoginWithMobileDeps["principalSessions"] &
-      LoginWithOaDeps["principalSessions"] &
-      LoginWithWechatDeps["principalSessions"];
-    user: LoginWithPasswordDeps["users"] &
-      LoginWithMobileDeps["users"] &
-      LoginWithOaDeps["users"] &
-      LoginWithWechatDeps["users"];
   };
 }
 

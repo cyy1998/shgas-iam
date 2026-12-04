@@ -19,7 +19,6 @@ import {
   IMAGE_CAPTCHA_TICKET_HEADER,
   SubjectClaim,
   UserStatus,
-  UserType,
 } from "@iam/contracts";
 import {
   createCustomSsoAuthorization,
@@ -27,8 +26,9 @@ import {
   createSsoRedirectUrlValidator,
 } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
-import { auditLogs, clients, userDocumentOutboxEntries, users } from "@iam/db/schema";
+import { auditLogs, userDocumentOutboxEntries, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient } from "@iam/db/testing/seed";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createLoginCredential } from "@iam/login-credential";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
@@ -127,30 +127,22 @@ async function fixture(
   getRedis().registerStopExecutor(auth.close);
   const redis = new Redis(env.redis);
   getRedis().registerClient(redis);
-  const { id: userId, subjectIdentifier } = await seedAuthUser(pg.db, redis, {
-    username,
-    name: "Fixture User",
-    status: UserStatus.Enable,
-    userType: UserType.Formal,
-    password,
-    mobile,
-    wxId: "fixture-member",
-  });
-  await pg.db.insert(clients).values(
-    ["iam", "app"].map<typeof clients.$inferInsert>((clientCode) => ({
+  const seedSsoClient = (clientCode: string) =>
+    seedClient(pg.db, {
       clientCode,
-      clientName: clientCode,
       clientSecret: internalSecret,
       ssoEnabled: true,
-      extAttributes: {},
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
         callbackType: ClientSsoCallbackType.Managed,
         validRedirectUrls: [redirect],
         subjectClaims: [SubjectClaim.SubjectIdentifier],
       },
-    })),
-  );
+    });
+  const [{ id: userId, subjectIdentifier }] = await Promise.all([
+    seedAuthUser(pg.db, redis, { username, name: "Fixture User", password, mobile, wxId: "fixture-member" }),
+    seedSsoClient("iam"),
+  ]);
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
@@ -187,7 +179,13 @@ async function fixture(
     );
   }
 
-  function passwordLogin(input = password) {
+  const sendLoginCode = (phoneNumber = mobile) => post("/auth/sms/send", { usage: "login", phoneNumber });
+  const resetPassword = (code: string) => post("/auth/recovery/password-reset", { username, code, newPassword });
+  const sendBindingCode = (phoneNumber: string, headers: Record<string, string>) =>
+    post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  const accountHeaders = (root: string) => ({ Client: "iam", Cookie: `global_session=${root}` });
+
+  function passwordLogin(input = password, headers?: Record<string, string>) {
     const credential = createLoginCredential({
       username,
       password: input,
@@ -196,28 +194,16 @@ async function fixture(
       now: Date.now(),
       nonce: randomUUID(),
     });
-    return post("/auth/login/password", { credential });
+    return post("/auth/login/password", { credential }, headers);
   }
 
-  async function createOtherAccount({
-    mobile,
-    status = UserStatus.Enable,
-  }: {
-    mobile?: string;
-    status?: UserStatus;
-  } = {}) {
-    const accountName = "second-auth-fixture-user";
-    const user = await seedAuthUser(pg.db, redis, {
-      username: accountName,
-      name: "Second Fixture User",
-      status,
-      userType: UserType.Formal,
-      mobile,
-    });
+  async function createOtherAccount(values: { mobile?: string; status?: UserStatus } = {}) {
+    const user = await seedAuthUser(pg.db, redis, { username: "second-auth-fixture-user", ...values });
     return { id: user.id, issueRoot: () => issueRoot(user.subjectIdentifier) };
   }
 
   async function issueLocalSession(root: string) {
+    await seedSsoClient("app");
     const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) });
     const shared = { redis, namespace: env.sessionKernel.namespace, kernel, clients: snapshots.client };
     const authorization = createCustomSsoAuthorization({
@@ -263,7 +249,11 @@ async function fixture(
     userId,
     subjectIdentifier,
     post,
+    accountHeaders,
     passwordLogin,
+    sendLoginCode,
+    resetPassword,
+    sendBindingCode,
     createOtherAccount,
     sms,
     issueRoot,
@@ -293,9 +283,11 @@ async function loginToken(response: Response) {
   return String(data.token);
 }
 
-function bindingCode(sms: { message: string } | undefined) {
+function deliveredCode(sms: { message: string } | undefined, prefix = "") {
   const code = sms?.message.match(/验证码：([0-9]{6})。/u)?.[1];
-  if (!code) throw new Error("Expected a six-digit code in the SMS provider request");
+  if (!code || !sms?.message.includes(`${prefix}验证码：${code}。`)) {
+    throw new Error("Expected a six-digit code in the SMS provider request");
+  }
   return code;
 }
 
@@ -307,52 +299,58 @@ async function invalidSmsLogin(response: Response) {
   expect(body).toEqual({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误", data: null });
 }
 
-function deliveredLoginCode(sms: { message: string } | undefined) {
-  const code = sms?.message.match(/短信登录，验证码：([0-9]{6})。/u)?.[1];
-  if (!code) throw new Error("Expected a six-digit login code in the SMS provider request");
-  return code;
-}
-
 function wrongCode(code: string) {
   return code === "000000" ? "000001" : "000000";
 }
 
 test("account password changes work with a root Cookie and keep that session usable", async () => {
   const f = await fixture();
-  const root = await loginToken(await f.passwordLogin());
+  const userAgent = "password-browser";
+  const root = await loginToken(await f.passwordLogin(password, { "User-Agent": userAgent }));
   const changed = await f.post(
     "/auth/account/password",
     { oldPassword: password, newPassword },
-    {
-      Client: "iam",
-      Cookie: `global_session=${root}`,
-      Authorization: "ignored-because-cookie-wins",
-    },
+    { ...f.accountHeaders(root), Authorization: "ignored-because-cookie-wins", "X-Request-ID": "self-password-change" },
   );
   expect(changed.status).toBe(200);
   expect(await changed.json()).toMatchObject({ data: true });
   const session = await f.resolveRoot(root);
-  expect(session.status).toBe("resolved");
+  expect(session).toMatchObject({
+    status: "resolved",
+    value: { userSession: { amr: ["pwd"], origin: { userAgent } } },
+  });
   const oldLogin = await f.passwordLogin();
   expect(oldLogin.status).toBe(400);
   await loginToken(await f.passwordLogin(newPassword));
   const audits = await f.pg.db.select().from(auditLogs);
-  expect(audits.some((audit) => audit.action === "self.password.change" && audit.sourceApp === "auth-api")).toBe(true);
+  expect(audits.find(({ action }) => action === "self.password.change")).toMatchObject({
+    sourceApp: "auth-api",
+    outcome: "success",
+    requestId: "self-password-change",
+  });
+  expect(audits.find(({ action, outcome }) => action === "auth.login.password" && outcome === "success")).toMatchObject(
+    {
+      actorUserId: f.userId,
+      actorUsername: username,
+      targetId: f.userId,
+      details: { targetName: "Fixture User" },
+    },
+  );
 });
 
 test("only the issuing root account can spend a binding code for its phone, once", async () => {
   const f = await fixture();
   const root = await f.issueRoot();
   const other = await f.createOtherAccount();
-  const headers = { Client: "iam", Cookie: `global_session=${root}` };
+  const headers = f.accountHeaders(root);
   const otherHeaders = { Client: "iam", Authorization: await other.issueRoot() };
   const phoneNumber = "17721462866";
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: ` ${phoneNumber} ` }, headers);
+  const sent = await f.sendBindingCode(` ${phoneNumber} `, headers);
   expect(sent.status).toBe(200);
   const { data } = await sent.json();
   expect(data.retryAfterSeconds).toBeGreaterThan(0);
   expect(data.retryAfterSeconds).toBeLessThanOrEqual(60);
-  const code = bindingCode(f.sms[0]);
+  const code = deliveredCode(f.sms[0]);
   expect(f.sms[0]?.mobile).toBe(phoneNumber);
 
   const bind = (phoneNumber: string, code: string, auth: Record<string, string> = headers) =>
@@ -391,7 +389,7 @@ test("rejects anonymous and application sessions at both binding endpoints and p
     { Client: "app", Cookie: `global_session=${root}` },
   ];
   for (const headers of unauthorizedHeaders) {
-    const send = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+    const send = await f.sendBindingCode(phoneNumber, headers);
     const bind = await f.post("/auth/account/mobile", { phoneNumber, code: "004217" }, headers);
     expect(send.status).toBe(401);
     expect(bind.status).toBe(401);
@@ -406,9 +404,9 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
   const phoneNumber = "17721462866";
   const other = await f.createOtherAccount({ mobile: phoneNumber, status: UserStatus.Pause });
   const root = await f.issueRoot();
-  const headers = { Client: "iam", Cookie: `global_session=${root}` };
-  const invalid = await f.post("/auth/account/mobile/send-code", { phoneNumber: "1234" }, headers);
-  const occupied = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  const headers = f.accountHeaders(root);
+  const invalid = await f.sendBindingCode("1234", headers);
+  const occupied = await f.sendBindingCode(phoneNumber, headers);
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toMatchObject({ code: ApiErrorCode.InvalidMobile });
   expect(occupied.status).toBe(409);
@@ -416,7 +414,7 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
   expect(f.sms).toEqual([]);
 
   await f.pg.db.update(users).set({ isDelete: true }).where(eq(users.id, other.id));
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  const sent = await f.sendBindingCode(phoneNumber, headers);
   expect(sent.status).toBe(200);
   expect(f.sms).toHaveLength(1);
 });
@@ -427,14 +425,14 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
   const other = await f.createOtherAccount();
   const headersA = { Client: "iam", Authorization: await f.issueRoot() };
   const headersB = { Client: "iam", Authorization: await other.issueRoot() };
-  const sendA = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersA);
+  const sendA = await f.sendBindingCode(phoneNumber, headersA);
   expect(sendA.status).toBe(200);
   await expireRedisKey(f.redis, mobileCodeCooldownKey(phoneNumber), 1_000);
-  const sendB = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersB);
+  const sendB = await f.sendBindingCode(phoneNumber, headersB);
   expect(sendB.status).toBe(200);
   const results = await Promise.all([
-    f.post("/auth/account/mobile", { phoneNumber, code: bindingCode(f.sms[0]) }, headersA),
-    f.post("/auth/account/mobile", { phoneNumber, code: bindingCode(f.sms[1]) }, headersB),
+    f.post("/auth/account/mobile", { phoneNumber, code: deliveredCode(f.sms[0]) }, headersA),
+    f.post("/auth/account/mobile", { phoneNumber, code: deliveredCode(f.sms[1]) }, headersB),
   ]);
   expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
   const conflict = results.find((response) => response.status === 409);
@@ -455,9 +453,9 @@ test.each([
     IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
   });
   const headers = { Client: "iam", Authorization: await f.issueRoot() };
-  const send = () => f.post("/auth/account/mobile/send-code", { phoneNumber: mobile }, headers);
+  const send = () => f.sendBindingCode(mobile, headers);
   expect((await send()).status).toBe(200);
-  const loginSend = await f.post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
+  const loginSend = await f.sendLoginCode();
   expect(loginSend.status).toBe(200);
   expect(loginSend.headers.get("Retry-After")).toBeNull();
   expect(await loginSend.json()).toMatchObject({ data: { retryAfterSeconds: 1 } });
@@ -476,12 +474,12 @@ test("binding send is limited per user across phones and root sessions before re
   const f = await fixture();
   const headers = { Client: "iam", Authorization: await f.issueRoot() };
   for (let suffix = 100; suffix < 110; suffix++) {
-    const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: `17800000${suffix}` }, headers);
+    const sent = await f.sendBindingCode(`17800000${suffix}`, headers);
     expect(sent.status).toBe(200);
   }
   const phoneNumber = "17800000110";
   const secondSession = { Client: "iam", Authorization: await f.issueRoot() };
-  const limited = await f.post("/auth/account/mobile/send-code", { phoneNumber }, secondSession);
+  const limited = await f.sendBindingCode(phoneNumber, secondSession);
   expect(limited.status).toBe(429);
   expect(await limited.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
@@ -521,9 +519,9 @@ test("password and mobile failures count together while an existing session stay
   expect(restricted.headers.get("Retry-After")).toBeNull();
   expect(await restricted.json()).toEqual(invalidBody);
 
-  expect((await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile })).status).toBe(200);
+  expect((await f.sendLoginCode()).status).toBe(200);
   await invalidSmsLogin(
-    await f.post("/auth/login/mobile", { phoneNumber: mobile, code: deliveredLoginCode(f.sms[0]) }),
+    await f.post("/auth/login/mobile", { phoneNumber: mobile, code: deliveredCode(f.sms[0], "短信登录，") }),
   );
   const deniedPassword = await f.passwordLogin();
   expect(deniedPassword.status).toBe(400);
@@ -555,7 +553,10 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   expect(after.value.userSession).toEqual(before.value.userSession);
 
   oauth.set("code", "wechat-code");
-  const wx = await f.auth.app.request(`${ssoOrigin}/sso/third-party/wx?${oauth}`);
+  const userAgent = "wechat-browser";
+  const wx = await f.auth.app.request(`${ssoOrigin}/sso/third-party/wx?${oauth}`, {
+    headers: { "User-Agent": userAgent, "X-Request-ID": "wechat-callback" },
+  });
   expect(wx.status).toBe(302);
   const location = wx.headers.get("Location");
   if (!location) throw new Error("Expected a WeCom redirect");
@@ -563,9 +564,20 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   if (!issued) throw new Error("Expected a root token");
   expect(wx.headers.getSetCookie()[0]).toContain(`global_session=${issued};`);
   const rootFromWechat = await f.resolveRoot(issued);
-  expect(rootFromWechat.status).toBe("resolved");
+  expect(rootFromWechat).toMatchObject({
+    status: "resolved",
+    value: { userSession: { amr: ["wechat"], origin: { userAgent } } },
+  });
+  expect(await f.redis.get("wx-code:wechat-code")).toBe(JSON.stringify({ userId: f.userId, wxId: "fixture-member" }));
   const audits = await f.pg.db.select().from(auditLogs);
   expect(audits.filter((audit) => audit.action === "auth.login.oa")).toHaveLength(0);
+  expect(audits).toContainEqual(
+    expect.objectContaining({
+      action: "auth.login.wechat",
+      requestId: "wechat-callback",
+      targetId: f.userId,
+    }),
+  );
 });
 
 test.each([
@@ -580,8 +592,6 @@ test.each([
   await seedAuthUser(f.pg.db, f.redis, {
     username: nextUser,
     name: "Another OA user",
-    status: UserStatus.Enable,
-    userType: UserType.Formal,
   });
   expect((await f.listRoots()).total).toBe(1);
   fault.armed = true;
@@ -616,14 +626,7 @@ test("public Client status looks up dot, double dot and literal percent codes in
     { clientCode: "..", clientName: "Double dot", queryValue: ".." },
     { clientCode: "%2E", clientName: "Literal %2E", queryValue: "%252E" },
   ];
-  await f.pg.db.insert(clients).values(
-    cases.map(({ clientCode, clientName }) => ({
-      clientCode,
-      clientName,
-      clientSecret: internalSecret,
-      extAttributes: {},
-    })),
-  );
+  await Promise.all(cases.map(({ clientCode, clientName }) => seedClient(f.pg.db, { clientCode, clientName })));
 
   for (const { clientCode, clientName, queryValue } of cases) {
     const response = await f.auth.app.request(`/auth/client/status?clientCode=${queryValue}`);
@@ -648,9 +651,9 @@ test("production rejects the former bypass value for password and SMS login", as
 
 test("SMS login consumes a delivered code and keeps the same-phone cooldown", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const sent = await f.sendLoginCode();
   expect(sent.status).toBe(200);
-  const code = deliveredLoginCode(f.sms[0]);
+  const code = deliveredCode(f.sms[0], "短信登录，");
   const responses = await Promise.all([
     f.post("/auth/login/mobile", { phoneNumber: ` ${mobile} `, code }),
     f.post("/auth/login/mobile", { phoneNumber: mobile, code }),
@@ -661,8 +664,7 @@ test("SMS login consumes a delivered code and keeps the same-phone cooldown", as
   await invalidSmsLogin(replay);
   const session = await f.resolveRoot(token);
   expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
-  const cooldownKey = `mobile-code-cooldown:${mobile}`;
-  expect(await f.redis.pttl(cooldownKey)).toBeGreaterThan(0);
+  expect(await f.redis.pttl(mobileCodeCooldownKey(mobile))).toBeGreaterThan(0);
   for (const body of [
     { usage: "login", phoneNumber: mobile },
     { usage: "password_reset", username },
@@ -696,18 +698,17 @@ test("the login endpoint consumes the exact six-digit string with leading zeros"
 
 test("unknown and paused accounts share the invalid login response and do not receive SMS", async () => {
   const f = await fixture();
-  const send = (phoneNumber: string) => f.post("/auth/sms/send", { usage: "login", phoneNumber });
   const submit = (phoneNumber: string) => f.post("/auth/login/mobile", { phoneNumber, code: "123456" });
-  const accepted = await send(mobile);
+  const accepted = await f.sendLoginCode(mobile);
   const acceptedBody = await accepted.json();
   expect(accepted.status).toBe(200);
-  const code = deliveredLoginCode(f.sms[0]);
+  const code = deliveredCode(f.sms[0], "短信登录，");
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
 
   await f.pg.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, f.userId));
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
   for (const target of [mobile, "13800000000"]) {
-    const sent = await send(target);
+    const sent = await f.sendLoginCode(target);
     expect(sent.status).toBe(200);
     expect(sent.headers.get("Retry-After")).toBeNull();
     expect(await sent.json()).toEqual(acceptedBody);
@@ -718,17 +719,15 @@ test("unknown and paused accounts share the invalid login response and do not re
 
 test("reassigning a phone to another active account invalidates the old account's challenge", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const sent = await f.sendLoginCode();
   expect(sent.status).toBe(200);
-  const code = deliveredLoginCode(f.sms[0]);
+  const code = deliveredCode(f.sms[0], "短信登录，");
   const newPhone = "13800000001";
   await f.pg.db.update(users).set({ mobile: newPhone }).where(eq(users.id, f.userId));
   await seedAuthUser(f.pg.db, f.redis, {
     username: "new-mobile-owner",
     name: "New Mobile Owner",
     mobile,
-    status: UserStatus.Enable,
-    userType: UserType.Formal,
   });
   for (const phoneNumber of [mobile, newPhone]) {
     await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber, code }));
@@ -738,9 +737,9 @@ test("reassigning a phone to another active account invalidates the old account'
 
 test("the fifth failed attempt burns the delivered code independently of Temporary Login Restriction", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const sent = await f.sendLoginCode();
   expect(sent.status).toBe(200);
-  const code = deliveredLoginCode(f.sms[0]);
+  const code = deliveredCode(f.sms[0], "短信登录，");
   for (let attempt = 0; attempt < 5; attempt++) {
     await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
   }
@@ -753,16 +752,16 @@ test("the fifth failed attempt burns the delivered code independently of Tempora
 
 test("reissuing a code resets the challenge budget and preserves the account failure history", async () => {
   const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
-  const send = () => f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
+  const send = () => f.sendLoginCode();
   const submit = (code: string) => f.post("/auth/login/mobile", { phoneNumber: mobile, code });
   const first = await send();
   expect(first.status).toBe(200);
-  const oldCode = deliveredLoginCode(f.sms[0]);
+  const oldCode = deliveredCode(f.sms[0], "短信登录，");
   for (let attempt = 0; attempt < 4; attempt++) await invalidSmsLogin(await submit(wrongCode(oldCode)));
   await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 1_000);
   const resent = await send();
   expect(resent.status).toBe(200);
-  const freshCode = deliveredLoginCode(f.sms[1]);
+  const freshCode = deliveredCode(f.sms[1], "短信登录，");
   expect(freshCode).not.toBe(oldCode);
   await invalidSmsLogin(await submit(oldCode));
   await invalidSmsLogin(await submit(freshCode));
@@ -853,10 +852,7 @@ test("the public SMS verification route is absent for every legacy usage", async
 
 test("malformed codes and weak passwords leave the six-digit recovery challenge usable", async () => {
   const f = await fixture();
-  const sent = await f.post("/auth/sms/send", { usage: "password_reset", username });
-  expect(sent.status).toBe(200);
-  const code = f.sms[0]?.message.match(/验证码：([0-9]{6})。/u)?.[1];
-  if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
+  const code = await issueRecoveryCode(f);
   const submit = (body: object) => f.post("/auth/recovery/password-reset", { username, code, newPassword, ...body });
   for (let attempt = 0; attempt < 5; attempt++) {
     const malformed = await submit({ code: "1234" });
@@ -873,9 +869,8 @@ test("malformed codes and weak passwords leave the six-digit recovery challenge 
 test("reissuing a code preserves the recovery budget without restricting login", async () => {
   const f = await fixture();
   const first = await issueRecoveryCode(f);
-  const submit = (code: string) => f.post("/auth/recovery/password-reset", { username, code, newPassword });
   const invalid = async (code: string) => {
-    const response = await submit(code);
+    const response = await f.resetPassword(code);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
   };
@@ -885,7 +880,7 @@ test("reissuing a code preserves the recovery budget without restricting login",
   const code = await issueRecoveryCode(f);
   for (let attempt = 0; attempt < 4; attempt++) await invalid(wrongCode(code));
 
-  const limited = await submit(code);
+  const limited = await f.resetPassword(code);
   expect(limited.status).toBe(429);
   expect(await limited.json()).toMatchObject({ code: ApiErrorCode.RecoveryRateLimited });
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
@@ -928,9 +923,7 @@ test("password reset requires a one-use human-verification proof for the recover
 async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
   const sent = await f.post("/auth/sms/send", { usage: "password_reset", username });
   expect(sent.status).toBe(200);
-  const code = f.sms.at(-1)?.message.match(/验证码：([0-9]{6})。/u)?.[1];
-  if (!code) throw new Error("Expected a six-digit recovery code in the SMS provider request");
-  return code;
+  return deliveredCode(f.sms.at(-1));
 }
 
 test("a recovery code resets the password once and revokes all captured roots and ClientSessions", async () => {
@@ -1032,7 +1025,7 @@ test.each([
   const code = await issueRecoveryCode(f);
   const outcome = await f.pg.db.transaction(async (tx) => {
     await tx.update(users).set(patch).where(eq(users.id, f.userId));
-    const submission = f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    const submission = f.resetPassword(code);
     // The API can read the previous binding while this transaction holds its row lock.
     // Wait for the code to be spent, then publish the competing account change.
     await waitForCondition(async () => (await f.redis.keys("sms-challenge:*")).length === 0, {
@@ -1056,7 +1049,7 @@ test("a zero-row password update neither reports success nor writes a success au
   try {
     await f.pg.db.execute(sql`CREATE TRIGGER skip_recovery_password_update BEFORE UPDATE OF password ON ${users}
       FOR EACH ROW EXECUTE FUNCTION skip_recovery_password_update()`);
-    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    const reset = await f.resetPassword(code);
     expect(reset.status).toBe(400);
     expect(await reset.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
     await loginToken(await f.passwordLogin());
@@ -1067,30 +1060,27 @@ test("a zero-row password update neither reports success nor writes a success au
   }
 });
 
-async function rejectAuditInsert(f: Awaited<ReturnType<typeof fixture>>, action: string) {
-  await f.pg.db.execute(sql`CREATE FUNCTION reject_recovery_audit_insert() RETURNS trigger
-    LANGUAGE plpgsql AS $$
-    BEGIN
-      IF NEW.action = TG_ARGV[0] AND (TG_ARGV[1] <> 'success' OR NEW.outcome = 'success') THEN
-        RAISE EXCEPTION 'forced audit write failure';
-      END IF;
-      RETURN NEW;
-    END $$`);
-  try {
-    if (action === "auth.password.reset") {
-      await f.pg.db.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
-        FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert('auth.password.reset', 'success')`);
-    } else {
-      await f.pg.db.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
-        FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert('auth.password.reset.revoke_sessions', 'any')`);
-    }
-  } catch (error) {
-    await f.pg.db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
-    throw error;
-  }
-  return async () => {
-    await f.pg.db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
-  };
+async function rejectAuditInsert(
+  { pg: { db } }: Awaited<ReturnType<typeof fixture>>,
+  action: "auth.password.reset" | "auth.password.reset.revoke_sessions",
+) {
+  const args =
+    action === "auth.password.reset"
+      ? sql`'auth.password.reset', 'success'`
+      : sql`'auth.password.reset.revoke_sessions', 'any'`;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`CREATE FUNCTION reject_recovery_audit_insert() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = TG_ARGV[0] AND (TG_ARGV[1] <> 'success' OR NEW.outcome = 'success') THEN
+          RAISE EXCEPTION 'forced audit write failure';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await tx.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
+      FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert(${args})`);
+  });
+  return () => db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
 }
 
 test("a failed password audit rolls back the password and spends the challenge", async () => {
@@ -1101,7 +1091,7 @@ test("a failed password audit rolls back the password and spends the challenge",
   const code = await issueRecoveryCode(f);
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset");
   try {
-    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    const reset = await f.resetPassword(code);
     expect(reset.status).toBe(500);
     const failure = logs.find((line) => line.statusCode === 500 && line.path === "/auth/recovery/password-reset");
     expect(failure).toBeDefined();
@@ -1111,7 +1101,7 @@ test("a failed password audit rolls back the password and spends the challenge",
   } finally {
     await restoreAudit();
   }
-  const retry = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  const retry = await f.resetPassword(code);
   expect(retry.status).toBe(400);
   expect(await retry.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
   const resend = await f.post("/auth/sms/send", { usage: "password_reset", username });
@@ -1130,7 +1120,7 @@ test.each([
   const otherRoot = await f.issueRoot();
   const code = await issueRecoveryCode(f);
   fault.armed = true;
-  const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  const reset = await f.resetPassword(code);
   expect(reset.status).toBe(200);
   expect(await reset.json()).toMatchObject({
     data: { passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "recorded" },
@@ -1204,7 +1194,7 @@ test.each([
   fault.armed = expected.action === "capture" || expected.confirmedFailure || expected.after;
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset.revoke_sessions");
   try {
-    const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+    const reset = await f.resetPassword(code);
     expect(reset.status).toBe(200);
     expect(await reset.json()).toMatchObject({
       data: { passwordReset: true, sessionRevocation: expected.revocation, revocationAudit: expected.audit },

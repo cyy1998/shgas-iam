@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createUserRepository } from "@auth-api/services/user/user.repository";
 import { UserStatus } from "@iam/contracts";
-import { users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedUser } from "@iam/db/testing/seed";
 
 const getHarness = useDrizzlePostgresTestHarness();
 
@@ -10,29 +10,18 @@ describe("Account Recovery account existence", () => {
   test.each([UserStatus.Enable, UserStatus.Pause, UserStatus.Disable])(
     "recognizes an existing %s account even without a published Profile",
     async (status) => {
-      const [user] = await getHarness()
-        .db.insert(users)
-        .values({
-          subjectIdentifier: "20000000-0000-4000-8000-000000000001",
-          username: "recovery-user",
-          name: "恢复用户",
-          status,
-        })
-        .returning({ id: users.id });
-      const result = await createUserRepository(getHarness().db).findUserIdentityByUsername("recovery-user");
-      expect(result).toEqual({ id: user!.id });
+      const { db } = getHarness();
+      const { id, username } = await seedUser(db, { status });
+      const result = await createUserRepository(db).findUserIdentityByUsername(username);
+      expect(result).toEqual({ id });
     },
   );
 
   test("treats deleted and unknown accounts as absent", async () => {
-    await getHarness().db.insert(users).values({
-      subjectIdentifier: "20000000-0000-4000-8000-000000000001",
-      username: "deleted-user",
-      name: "已删除用户",
-      isDelete: true,
-    });
-    const repository = createUserRepository(getHarness().db);
-    const deleted = await repository.findUserIdentityByUsername("deleted-user");
+    const { db } = getHarness();
+    const { username } = await seedUser(db, { isDelete: true });
+    const repository = createUserRepository(db);
+    const deleted = await repository.findUserIdentityByUsername(username);
     const unknown = await repository.findUserIdentityByUsername("unknown");
     expect(deleted).toBeNull();
     expect(unknown).toBeNull();
