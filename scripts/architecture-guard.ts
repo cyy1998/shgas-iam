@@ -413,19 +413,72 @@ function checkAdminApiNoTrpcWrappers(repoRoot: string, report: Report) {
 const seededCoreTables = new Set(["users", "organizations", "positions", "employments", "roles", "clients"]);
 const rejectionWrappers = new Set(["captureRejection", "expectRejection"]);
 
-function isInsideRejectionWrapper(node: ts.Node) {
-  let current = node.parent;
-  while (current) {
-    if (
-      ts.isCallExpression(current) &&
-      ts.isIdentifier(current.expression) &&
-      rejectionWrappers.has(current.expression.text)
-    ) {
-      return true;
+function collectCoreTableImports(sourceFile: ts.SourceFile) {
+  const directAliases = new Map<string, string>();
+  const namespaceAliases = new Set<string>();
+  const rejectionAliases = new Set<string>();
+  for (const stmt of sourceFile.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.importClause) continue;
+    const spec = stmt.moduleSpecifier.text;
+    const bindings = stmt.importClause.namedBindings;
+    if (!bindings) continue;
+    if (spec === "@iam/db/schema" || spec.startsWith("@iam/db/schema/")) {
+      if (ts.isNamespaceImport(bindings)) {
+        namespaceAliases.add(bindings.name.text);
+      } else if (ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements) {
+          const orig = (el.propertyName ?? el.name).text;
+          if (seededCoreTables.has(orig)) directAliases.set(el.name.text, orig);
+        }
+      }
+    } else if (spec === "@iam/test-support/assertions" && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        const orig = (el.propertyName ?? el.name).text;
+        if (rejectionWrappers.has(orig)) rejectionAliases.add(el.name.text);
+      }
     }
-    current = current.parent;
+  }
+  return { directAliases, namespaceAliases, rejectionAliases };
+}
+
+function isDirectlyInsideRejectionWrapper(node: ts.Node, rejectionAliases: ReadonlySet<string>) {
+  let current: ts.Node = node;
+  while (current.parent) {
+    const parent = current.parent;
+    if (ts.isCallExpression(parent) && parent.arguments.includes(current as ts.Expression)) {
+      return ts.isIdentifier(parent.expression) && rejectionAliases.has(parent.expression.text);
+    }
+    if (
+      ts.isPropertyAccessExpression(parent) ||
+      (ts.isCallExpression(parent) && parent.expression === current) ||
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAwaitExpression(parent) ||
+      ts.isAsExpression(parent) ||
+      ts.isNonNullExpression(parent)
+    ) {
+      current = parent;
+      continue;
+    }
+    return false;
   }
   return false;
+}
+
+function resolveCoreTableArg(
+  arg: ts.Expression,
+  directAliases: ReadonlyMap<string, string>,
+  namespaceAliases: ReadonlySet<string>,
+) {
+  if (ts.isIdentifier(arg)) return directAliases.get(arg.text);
+  if (
+    ts.isPropertyAccessExpression(arg) &&
+    ts.isIdentifier(arg.expression) &&
+    namespaceAliases.has(arg.expression.text) &&
+    seededCoreTables.has(arg.name.text)
+  ) {
+    return arg.name.text;
+  }
+  return undefined;
 }
 
 function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
@@ -443,6 +496,8 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
       ts.ScriptTarget.Latest,
       true,
     );
+    const { directAliases, namespaceAliases, rejectionAliases } = collectCoreTableImports(sourceFile);
+    if (directAliases.size === 0 && namespaceAliases.size === 0) continue;
     const visit = (node: ts.Node) => {
       if (
         ts.isCallExpression(node) &&
@@ -450,17 +505,13 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
         node.expression.name.text === "insert"
       ) {
         const [tableArg] = node.arguments;
-        if (
-          tableArg &&
-          ts.isIdentifier(tableArg) &&
-          seededCoreTables.has(tableArg.text) &&
-          !isInsideRejectionWrapper(node)
-        ) {
+        const tableName = tableArg ? resolveCoreTableArg(tableArg, directAliases, namespaceAliases) : undefined;
+        if (tableName && !isDirectlyInsideRejectionWrapper(node, rejectionAliases)) {
           report(
             "integration-core-table-seeder",
             file,
             lineOf(sourceFile, node),
-            `Use @iam/db/testing/seed helpers instead of raw .insert(${tableArg.text}) outside captureRejection/expectRejection constraint checks.`,
+            `Use @iam/db/testing/seed helpers instead of raw .insert(${tableName}) outside captureRejection/expectRejection constraint checks.`,
           );
         }
       }

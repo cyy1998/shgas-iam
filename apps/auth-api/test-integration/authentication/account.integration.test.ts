@@ -569,6 +569,9 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
     value: { userSession: { amr: ["wechat"], origin: { userAgent } } },
   });
   expect(await f.redis.get("wx-code:wechat-code")).toBe(JSON.stringify({ userId: f.userId, wxId: "fixture-member" }));
+  const wxCodePttl = await f.redis.pttl("wx-code:wechat-code");
+  expect(wxCodePttl).toBeGreaterThan(590_000);
+  expect(wxCodePttl).toBeLessThanOrEqual(600_000);
   const audits = await f.pg.db.select().from(auditLogs);
   expect(audits.filter((audit) => audit.action === "auth.login.oa")).toHaveLength(0);
   expect(audits).toContainEqual(
