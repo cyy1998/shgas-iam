@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { USER_DOCUMENT_QUEUE_NAME } from "@iam/documents/user/worker";
+import { captureRejection } from "@iam/test-support/assertions";
 import { ZodError } from "zod";
 import {
   type CreateUserDocumentWorkerModuleInput,
@@ -153,19 +154,18 @@ describe("createUserDocumentJobProcessor", () => {
       },
     });
 
-    await expect(
-      processor({
-        id: "rebuild-user-document|123|42",
-        name: "rebuild-user-document",
-        data: {
-          userId: 123,
-          version: "42",
-          reason: "user-updated",
-          requestId: "request-42",
-          traceId: "trace-42",
-        },
-      }),
-    ).resolves.toEqual({ status: "rebuilt" });
+    const result = await processor({
+      id: "rebuild-user-document|123|42",
+      name: "rebuild-user-document",
+      data: {
+        userId: 123,
+        version: "42",
+        reason: "user-updated",
+        requestId: "request-42",
+        traceId: "trace-42",
+      },
+    });
+    expect(result).toEqual({ status: "rebuilt" });
 
     expect(process).toHaveBeenCalledWith(
       {
@@ -193,7 +193,7 @@ describe("createUserDocumentJobProcessor", () => {
       },
     });
 
-    await expect(
+    const unknownJob = await captureRejection(
       processor({
         id: "unknown|123|42",
         name: "unknown-job",
@@ -203,9 +203,10 @@ describe("createUserDocumentJobProcessor", () => {
           reason: "user-updated",
         },
       }),
-    ).rejects.toThrow("Unsupported user document job name: unknown-job");
+    );
+    expect(unknownJob).toMatchObject({ message: "Unsupported user document job name: unknown-job" });
 
-    await expect(
+    const malformed = await captureRejection(
       processor({
         id: "rebuild-user-document|0|invalid",
         name: "rebuild-user-document",
@@ -215,7 +216,8 @@ describe("createUserDocumentJobProcessor", () => {
           reason: "user-updated",
         },
       }),
-    ).rejects.toBeInstanceOf(ZodError);
+    );
+    expect(malformed).toBeInstanceOf(ZodError);
 
     expect(process).not.toHaveBeenCalled();
   });

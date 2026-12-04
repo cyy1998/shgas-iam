@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { repairSubjectAccess, repairUserDocument } from "@iam/documents/user/maintenance";
+import { captureRejection } from "@iam/test-support/assertions";
 
 describe("User Document complete maintenance round", () => {
   test("repair reports exhausted obligations and executes only an explicitly selected retry", async () => {
@@ -90,22 +91,21 @@ describe("User Document complete maintenance round", () => {
       .mockResolvedValueOnce({ count: 2, oldestAgeMs: 5_250 });
     const info = mock(() => {});
 
-    await expect(
-      repairUserDocument({
-        maintenance: { repairFailedOrStale },
-        subjectAccessRepairBacklog: { inspectRepairBacklog },
-        subjectAccessRepair: { repairPending },
-        subjectAccessTransitionReaper: { reapStalePending },
-        subjectAccessTransitionRecovery: { recoverPending },
-        clock: { nowDate: () => now },
-        logger: { info },
-        config: {
-          limit: 10,
-          repairStaleSeconds: 300,
-          transitionStaleSeconds: 600,
-        },
-      }),
-    ).resolves.toEqual({
+    const report = await repairUserDocument({
+      maintenance: { repairFailedOrStale },
+      subjectAccessRepairBacklog: { inspectRepairBacklog },
+      subjectAccessRepair: { repairPending },
+      subjectAccessTransitionReaper: { reapStalePending },
+      subjectAccessTransitionRecovery: { recoverPending },
+      clock: { nowDate: () => now },
+      logger: { info },
+      config: {
+        limit: 10,
+        repairStaleSeconds: 300,
+        transitionStaleSeconds: 600,
+      },
+    });
+    expect(report).toEqual({
       enqueued: 2,
       userIds: [1, 2],
       subjectAccess: {
@@ -308,19 +308,18 @@ describe("User Document complete maintenance round", () => {
         transitionId: "10000000-0000-4000-8000-000000000098",
       });
 
-    await expect(
-      repairSubjectAccess(
-        {
-          subjectAccessRepairBacklog: { inspectRepairBacklog },
-          subjectAccessRepair: { repairPending },
-          subjectAccessTransitionReaper: { reapStalePending },
-          subjectAccessTransitionRecovery: { recoverPending },
-          logger: { info },
-          config: { limit: 10, transitionStaleSeconds: 300 },
-        },
-        { limit: 7 },
-      ),
-    ).resolves.toEqual({
+    const report = await repairSubjectAccess(
+      {
+        subjectAccessRepairBacklog: { inspectRepairBacklog },
+        subjectAccessRepair: { repairPending },
+        subjectAccessTransitionReaper: { reapStalePending },
+        subjectAccessTransitionRecovery: { recoverPending },
+        logger: { info },
+        config: { limit: 10, transitionStaleSeconds: 300 },
+      },
+      { limit: 7 },
+    );
+    expect(report).toEqual({
       subjectAccess: {
         disabled: 1,
         enabled: 2,
@@ -430,16 +429,15 @@ describe("User Document complete maintenance round", () => {
     });
     const info = mock((_data: Record<string, unknown>, _message: string) => {});
 
-    await expect(
-      repairSubjectAccess({
-        subjectAccessRepairBacklog: { inspectRepairBacklog },
-        subjectAccessRepair: { repairPending },
-        subjectAccessTransitionReaper: { reapStalePending },
-        subjectAccessTransitionRecovery: { recoverPending },
-        logger: { info },
-        config: { limit: 10, transitionStaleSeconds: 300 },
-      }),
-    ).resolves.toMatchObject({
+    const report = await repairSubjectAccess({
+      subjectAccessRepairBacklog: { inspectRepairBacklog },
+      subjectAccessRepair: { repairPending },
+      subjectAccessTransitionReaper: { reapStalePending },
+      subjectAccessTransitionRecovery: { recoverPending },
+      logger: { info },
+      config: { limit: 10, transitionStaleSeconds: 300 },
+    });
+    expect(report).toMatchObject({
       subjectAccess: { enabled: 1 },
       transitionReap: { rolledBack: 1 },
       transitionRecovery: { prepared: 1 },
@@ -480,8 +478,10 @@ describe("User Document complete maintenance round", () => {
       config: { limit: 10, transitionStaleSeconds: 300 },
     };
 
-    await expect(repairSubjectAccess(deps)).rejects.toBe(crash);
-    await expect(repairSubjectAccess(deps)).resolves.toMatchObject({
+    const error = await captureRejection(repairSubjectAccess(deps));
+    expect(error).toBe(crash);
+    const report = await repairSubjectAccess(deps);
+    expect(report).toMatchObject({
       transitionReap: { rolledBack: 0 },
     });
 

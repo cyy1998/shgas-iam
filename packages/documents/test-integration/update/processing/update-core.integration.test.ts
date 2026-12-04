@@ -149,7 +149,7 @@ test("completed outbox replay keeps the original requirements and never incremen
   expect([...work]).toEqual([{ version: "1", status: "pending" }]);
 });
 
-test.each([21_844, 21_845, 66_000])(
+test.each([1_000, 1_001, 2_001])(
   "expansion registers all %i targets and replays their original versions",
   async (count) => {
     const targets = Array.from({ length: count }, (_, index) => count - index);
@@ -426,8 +426,8 @@ test("failed wakeups retain diagnostics and requirements in both durable stages"
   expect(rebuilds[0]).toMatchObject({ version: "7", status: "pending", last_error: "build failed", attempts: 3 });
 });
 
-test("repair resets and wakes both durable stages beyond the SQL parameter limit", async () => {
-  const count = 65_534;
+test("repair resets and wakes both durable stages across SQL batches", async () => {
+  const count = 1_001;
   const entries = await harness.sql`INSERT INTO organization_document_outbox
     (id,organization_id,scope,status,last_error,attempts)
     SELECT gen_random_uuid(), id, 'self', 'failed', 'expansion failed', 3

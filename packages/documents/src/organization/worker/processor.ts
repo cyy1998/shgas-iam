@@ -45,6 +45,7 @@ export interface CreateOrganizationDocumentProcessorInput {
   db: Database;
   jobProducer: OrganizationDocumentJobProducerPort;
   clock?: OrganizationDocumentClock;
+  lockTimeoutMs?: number;
 }
 export type OrganizationDocumentRepairOptions = DocumentRepairOptions;
 export type OrganizationDocumentRepairStageReport = DocumentRepairStageReport;
@@ -102,6 +103,7 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
   const processor = createDocumentUpdateProcessor<z.infer<typeof OrganizationDocumentOutboxSourceSchema>, Publication>({
     db: input.db,
     clock: input.clock,
+    lockTimeoutMs: input.lockTimeoutMs,
     tables: {
       outbox: organizationDocumentOutboxEntries,
       source: sql<z.infer<typeof OrganizationDocumentOutboxSourceSchema>>`CASE

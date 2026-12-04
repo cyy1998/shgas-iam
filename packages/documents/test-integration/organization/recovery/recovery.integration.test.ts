@@ -1,45 +1,27 @@
 import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema } from "@iam/contracts";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrgTree } from "@iam/db/testing/seed";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createOrganizationDocumentInvalidation } from "../../../src/organization/producer";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "../../../src/organization/query";
-import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/work.types";
-import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
+import { createOrganizationDocumentTestRuntime } from "../../support/documents-testkit";
 
 const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
-function work() {
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: getHarness().db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
-  return { processor, sourceJobs, rebuildJobs };
-}
-
 test("repair recovers a committed subtree change whose wakeup never reached the queue", async () => {
-  await getHarness().sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type)
-    VALUES (1,'ROOT','Root',-1,'/1',1,'部门'), (2,'CHILD','Child',1,'/1/2',2,'部门')`;
-  await getHarness()
-    .sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0)`;
-  const { processor, sourceJobs, rebuildJobs } = work();
+  await seedOrgTree(getHarness().db, {
+    id: 1,
+    orgCode: "ROOT",
+    orgName: "Root",
+    children: [{ id: 2, orgCode: "CHILD", orgName: "Child" }],
+  });
+  const { processor, sourceJobs, rebuildJobs, drain } = createOrganizationDocumentTestRuntime(getHarness().db);
   await processor.backfillAllOrganizations();
-  for (const payload of sourceJobs.splice(0)) await processor.processOutbox(payload);
-  for (const payload of rebuildJobs.splice(0)) await processor.processRebuild(payload);
+  await drain();
   const uow = createUnitOfWork({
     db: getHarness().db,
     logger: { warn() {}, error() {} },

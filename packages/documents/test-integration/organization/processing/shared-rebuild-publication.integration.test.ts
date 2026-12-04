@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { OrganizationType } from "@iam/contracts";
+import { extractPostgresError } from "@iam/db/postgres-error";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../../src/organization/producer";
-import { createOrganizationDocumentProcessor } from "../../../src/organization/worker";
+import { seedOrganization } from "@iam/db/testing/seed";
+import { createOrganizationDocumentTestRuntime } from "../../support/documents-testkit";
 
 const getHarness = useDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
 
 test("the shared publisher bounds an Organization row lock wait and leaves skipped locked work recoverable", async () => {
-  const { processor, request, rebuildJobs } = await readyWork();
+  const { processor, request, rebuildJobs } = await readyWork(200);
   const prepared = await processor.prepareRebuild(request);
   if (!prepared) throw new Error("The pending Organization rebuild could not be claimed");
   const blocker = await getHarness().sql.reserve();
@@ -17,9 +17,10 @@ test("the shared publisher bounds an Organization row lock wait and leaves skipp
     await blocker`SELECT organization_id FROM organization_document_rebuild_state WHERE organization_id=1 FOR UPDATE`;
     const started = performance.now();
     publication = observePublication(processor.publishPrepared(prepared));
-    const outcome = await within(publication, 6_500);
-    expect(outcome.error).toBeInstanceOf(Error);
-    expect(performance.now() - started).toBeLessThan(6_500);
+    const outcome = await within(publication, 900);
+    if (!(outcome.error instanceof AggregateError)) throw new Error("Expected a publication failure");
+    expect(extractPostgresError(outcome.error.errors[0])?.code).toBe("55P03");
+    expect(performance.now() - started).toBeLessThan(600);
     // The external owner still holds the row. Failure cleanup must skip it
     // instead of starting another unbounded wait after lock_timeout rolls back.
     const [held] = await getHarness().sql`SELECT version,status,processing_token
@@ -47,7 +48,7 @@ test("the shared publisher bounds an Organization row lock wait and leaves skipp
     status: "processed",
     processing_token: null,
   });
-}, 15_000);
+});
 
 test("a reclaimed Organization version rejects the former token without completing the new owner's work", async () => {
   const { processor, request } = await readyWork();
@@ -116,25 +117,9 @@ test("Organization Document and processed status roll back together when complet
   });
 });
 
-async function readyWork() {
-  await getHarness().sql`INSERT INTO organization (id,org_code,org_name,parent_id,path,level,org_type)
-    VALUES (1,'ROOT','Before',-1,'/1',1,${OrganizationType.Department})`;
-  await getHarness().sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0)`;
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: getHarness().db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
+async function readyWork(lockTimeoutMs?: number) {
+  await seedOrganization(getHarness().db, { id: 1, orgCode: "ROOT", orgName: "Before" });
+  const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(getHarness().db, lockTimeoutMs);
   await processor.backfillAllOrganizations();
   for (const payload of sourceJobs) await processor.processOutbox(payload);
   const request = rebuildJobs.shift();
