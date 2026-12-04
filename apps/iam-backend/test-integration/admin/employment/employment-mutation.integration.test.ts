@@ -1,11 +1,32 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
-import { createEndEmployment } from "@backend/directory/employment/admin-commands";
-import { bindEndEmploymentParticipants } from "@backend/directory/employment/internal/end";
+import type { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
+import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
+import {
+  bindChangeEmploymentAvailabilityParticipants,
+  bindCreateEmploymentParticipants,
+  bindEndEmploymentParticipants,
+  bindManagePrimaryEmploymentParticipants,
+  bindTransferEmploymentParticipants,
+  bindUpdateEmploymentParticipants,
+  createChangeEmploymentAvailabilityUseCase,
+  createCreateEmploymentUseCase,
+  createEndEmployment,
+  createManagePrimaryEmploymentUseCase,
+  createTransferEmploymentUseCase,
+  createUpdateEmploymentUseCase,
+} from "@backend/directory/employment/admin-commands";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { EmploymentAdminPaginationQueryDtoSchema } from "@backend/directory/employment/admin-schema";
+import {
+  bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
+  createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
+} from "@backend/directory/organization-responsibility/admin-commands";
 import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   organizationResponsibilityAssignments as assignments,
@@ -23,19 +44,12 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { TransactionContext } from "@backend/platform/unit-of-work";
+import type { SourceTx, TransactionContext } from "@backend/platform/unit-of-work";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";
-import type { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotEditableError,
-} from "@backend/surfaces/admin/services/employment/contracts";
-import { EmploymentAdminPaginationQueryDtoSchema } from "@backend/surfaces/admin/services/employment/employment.schema";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
 import { withTestFullOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -59,7 +73,7 @@ import { Hono } from "hono";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
-  createTestEndEmploymentDependencies,
+  createTestSourceCommandDependencies,
   failAfter,
   hrFixtureUsernamePrefix,
   seedHrActor,
@@ -103,16 +117,27 @@ function invalidationFailure(tx: EmploymentTx, error: Error) {
   };
 }
 
-function beforeAudit(tx: EmploymentTx, wait: () => Promise<void>) {
+function failAudit(writer: AuditLogWriter, error: Error, action?: string): AuditLogWriter {
   return {
-    ...tx,
-    auditService: {
-      ...tx.auditService,
-      async recordAuditLog(input: Parameters<EmploymentTx["auditService"]["recordAuditLog"]>[0]) {
-        await wait();
-        await tx.auditService.recordAuditLog(input);
+    recordAuditLog: failAfter(writer.recordAuditLog, error, (input) => action === undefined || input.action === action),
+  };
+}
+
+function beforeAudit<Participants extends { auditLogWriter: AuditLogWriter }>(
+  bind: (tx: SourceTx) => Participants,
+  wait: () => Promise<void>,
+) {
+  return (tx: SourceTx) => {
+    const participants = bind(tx);
+    return {
+      ...participants,
+      auditLogWriter: {
+        async recordAuditLog(input: Parameters<AuditLogWriter["recordAuditLog"]>[0]) {
+          await wait();
+          await participants.auditLogWriter.recordAuditLog(input);
+        },
       },
-    },
+    };
   };
 }
 
@@ -133,15 +158,27 @@ function commands(
     prepareRepairError,
     revocationError,
     subjectIdentifier,
+    bindAvailability,
+    bindCreate,
     bindEnd,
-    afterEndDocumentChange,
+    bindPrimary,
+    bindTransfer,
+    bindUpdate,
+    bindAssignment,
+    afterDocumentChange,
     clock = { nowDate: () => now },
   }: {
     prepareRepairError?: Error;
     revocationError?: Error;
     subjectIdentifier?: string;
+    bindAvailability?: typeof bindChangeEmploymentAvailabilityParticipants;
+    bindCreate?: typeof bindCreateEmploymentParticipants;
     bindEnd?: typeof bindEndEmploymentParticipants;
-    afterEndDocumentChange?: () => void;
+    bindPrimary?: typeof bindManagePrimaryEmploymentParticipants;
+    bindTransfer?: typeof bindTransferEmploymentParticipants;
+    bindUpdate?: typeof bindUpdateEmploymentParticipants;
+    bindAssignment?: typeof bindManageOrganizationResponsibilityAssignmentLifecycleParticipants;
+    afterDocumentChange?: () => void;
     clock?: { nowDate: () => Date };
   } = {},
 ) {
@@ -169,19 +206,21 @@ function commands(
   const revokeUserSessions = mock(async () => {
     if (revocationError) throw revocationError;
   });
-  const endDependencies = createTestEndEmploymentDependencies({ sourceDb: getHarness().db, clock, enqueueRebuildJobs });
+  const sourceDependencies = createTestSourceCommandDependencies({
+    sourceDb: getHarness().db,
+    clock,
+    enqueueRebuildJobs,
+  });
+  const source = {
+    ...sourceDependencies,
+    async recordUserDocumentChanges(...args: Parameters<typeof sourceDependencies.recordUserDocumentChanges>) {
+      await sourceDependencies.recordUserDocumentChanges(...args);
+      afterDocumentChange?.();
+    },
+  };
   const useCases = createAdminApiUseCases({
     clock,
-    endEmployment: createEndEmployment(
-      {
-        ...endDependencies,
-        async recordUserDocumentChange(...args) {
-          await endDependencies.recordUserDocumentChange(...args);
-          afterEndDocumentChange?.();
-        },
-      },
-      bindEnd,
-    ),
+    source,
     unitOfWork: uow,
     userReader: repositories.user,
     sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
@@ -199,25 +238,21 @@ function commands(
       transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
     }),
   });
-  const {
-    changeEmploymentAvailability: availability,
-    createEmployment: create,
-    endEmployment: end,
-    managePrimaryEmployment: primary,
-    resignUser: resign,
-    transferEmployment: transfer,
-    updateEmployment: update,
-  } = useCases.employment;
+  const { employment, organizationResponsibility } = useCases;
   return {
     revokeUserSessions,
     enqueueRebuildJobs,
-    availability,
-    create,
-    end,
-    primary,
-    resign,
-    transfer,
-    update,
+    availability: bindAvailability
+      ? createChangeEmploymentAvailabilityUseCase(source, bindAvailability)
+      : employment.changeEmploymentAvailability,
+    create: bindCreate ? createCreateEmploymentUseCase(source, bindCreate) : employment.createEmployment,
+    end: bindEnd ? createEndEmployment(source, bindEnd) : employment.endEmployment,
+    primary: bindPrimary
+      ? createManagePrimaryEmploymentUseCase(source, bindPrimary)
+      : employment.managePrimaryEmployment,
+    resign: employment.resignUser,
+    transfer: bindTransfer ? createTransferEmploymentUseCase(source, bindTransfer) : employment.transferEmployment,
+    update: bindUpdate ? createUpdateEmploymentUseCase(source, bindUpdate) : employment.updateEmployment,
     profile: createEmploymentService({
       employmentRepository: repositories.employment,
       roleRepository: repositories.role,
@@ -225,7 +260,9 @@ function commands(
       roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
     }),
     assignment: withTestFullOrganizationResponsibilityAuthorization(
-      useCases.organizationResponsibility.manageAssignmentLifecycle,
+      bindAssignment
+        ? createManageOrganizationResponsibilityAssignmentLifecycleUseCase(source, bindAssignment)
+        : organizationResponsibility.manageAssignmentLifecycle,
     ),
   };
 }
@@ -642,33 +679,32 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     const before = await facts();
     for (const stage of ["cascade", "audit", "outbox"] as const) {
       const sentinel = new Error(`period ${stage} failure`);
-      const subject = commands((tx) => ({
-        ...tx,
-        responsibilityParentLifecycle: {
-          ...tx.responsibilityParentLifecycle,
-          endOpenAssignmentsForEmployment: async (input) => {
-            if (stage !== "cascade")
-              return await tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment(input);
-            await tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment({
-              ...input,
-              selectedAssignments: input.selectedAssignments.filter(({ id }) => id === children[0]!.id),
-            });
-            throw sentinel;
-          },
+      const subject = commands(undefined, {
+        bindUpdate(tx) {
+          const participants = bindUpdateEmploymentParticipants(tx);
+          const { responsibilityParentLifecycle, auditLogWriter } = participants;
+          return {
+            ...participants,
+            responsibilityParentLifecycle: {
+              ...responsibilityParentLifecycle,
+              async endOpenAssignmentsForEmployment(input) {
+                if (stage !== "cascade")
+                  return await responsibilityParentLifecycle.endOpenAssignmentsForEmployment(input);
+                await responsibilityParentLifecycle.endOpenAssignmentsForEmployment({
+                  ...input,
+                  selectedAssignments: input.selectedAssignments.filter(({ id }) => id === children[0]!.id),
+                });
+                throw sentinel;
+              },
+            },
+            auditLogWriter:
+              stage === "audit" ? failAudit(auditLogWriter, sentinel, "admin.employment.update") : auditLogWriter,
+          };
         },
-        auditService: {
-          ...tx.auditService,
-          recordAuditLog: failAfter(
-            tx.auditService.recordAuditLog,
-            sentinel,
-            (input) => stage === "audit" && input.action === "admin.employment.update",
-          ),
+        afterDocumentChange() {
+          if (stage === "outbox") throw sentinel;
         },
-        userDocumentInvalidation: {
-          ...tx.userDocumentInvalidation,
-          recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel, () => stage === "outbox"),
-        },
-      }));
+      });
 
       expect(
         await captureRejection(subject.update.execute({ employmentId: id, endTime: today, description: "Abort" })),
@@ -689,19 +725,9 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         entered.resolve();
         await release.promise;
       };
-      const first = commands((tx) => beforeAudit(tx, wait), {
-        bindEnd(tx) {
-          const participants = bindEndEmploymentParticipants(tx);
-          return {
-            ...participants,
-            auditLogWriter: {
-              async recordAuditLog(input) {
-                await wait();
-                await participants.auditLogWriter.recordAuditLog(input);
-              },
-            },
-          };
-        },
+      const first = commands(undefined, {
+        bindAvailability: beforeAudit(bindChangeEmploymentAvailabilityParticipants, wait),
+        bindEnd: beforeAudit(bindEndEmploymentParticipants, wait),
       });
       const firstPending =
         command === "pause"
@@ -810,11 +836,13 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
   test("Period edit exposes required after-commit failure with the committed facts still readable", async () => {
     const fixture = await seed();
     const id = fixture.employmentId;
-    const subject = commands((tx) => {
-      tx.afterCommit.required("employment-edit-required", () => {
-        throw new Error("required propagation failure");
-      });
-      return tx;
+    const subject = commands(undefined, {
+      bindUpdate(tx) {
+        tx.afterCommit.required("employment-edit-required", () => {
+          throw new Error("required propagation failure");
+        });
+        return bindUpdateEmploymentParticipants(tx);
+      },
     });
     const app = await employmentApp(subject, fixture.user.id);
     const response = await updateEmploymentRequest(app, id, { startTime: "2026-09-09" });
@@ -1483,7 +1511,16 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const fixture = await seed();
     await seedPosition(getHarness().db, { posCode: "NEW", posName: "New position" });
     const sentinel = new Error("primary audit failure");
-    const subject = commands((tx) => auditFailure(tx, sentinel));
+    const subject = commands(undefined, {
+      bindCreate(tx) {
+        const participants = bindCreateEmploymentParticipants(tx);
+        return { ...participants, auditLogWriter: failAudit(participants.auditLogWriter, sentinel) };
+      },
+      bindPrimary(tx) {
+        const participants = bindManagePrimaryEmploymentParticipants(tx);
+        return { ...participants, auditLogWriter: failAudit(participants.auditLogWriter, sentinel) };
+      },
+    });
     const before = await facts();
     const employmentId = fixture.employmentId;
     for (const command of [
@@ -1506,24 +1543,32 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     for (const stage of ["audit", "dirty", "unique"] as const) {
       const sentinel = new Error(`transfer ${stage}`);
       let contenderId: number | undefined;
-      const subject = commands((tx) => {
-        if (stage === "audit") return auditFailure(tx, sentinel, "admin.employment.transfer");
-        if (stage === "dirty") return invalidationFailure(tx, sentinel);
-        return {
-          ...tx,
-          repositories: {
-            ...tx.repositories,
-            employment: {
-              ...tx.repositories.employment,
+      const subject = commands(undefined, {
+        bindTransfer(tx) {
+          const participants = bindTransferEmploymentParticipants(tx);
+          if (stage === "audit") {
+            return {
+              ...participants,
+              auditLogWriter: failAudit(participants.auditLogWriter, sentinel, "admin.employment.transfer"),
+            };
+          }
+          if (stage !== "unique") return participants;
+          return {
+            ...participants,
+            employmentStore: {
+              ...participants.employmentStore,
               async createEmploymentRecord(input) {
                 // The contender commits after the production duplicate precheck.
                 const contender = await seedEmployment(getHarness().db, { ...fixture.value, posId: destination.id });
                 contenderId = contender.id;
-                return await tx.repositories.employment.createEmploymentRecord(input);
+                return await participants.employmentStore.createEmploymentRecord(input);
               },
             },
-          },
-        };
+          };
+        },
+        afterDocumentChange() {
+          if (stage === "dirty") throw sentinel;
+        },
       });
       const before = await facts();
       const error = await captureRejection(subject.transfer.execute(transferInput(fixture.employmentId, true)));
@@ -1573,12 +1618,12 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const id = fixture.employmentId;
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const first = commands((tx) =>
-        beforeAudit(tx, async () => {
+      const first = commands(undefined, {
+        bindAvailability: beforeAudit(bindChangeEmploymentAvailabilityParticipants, async () => {
           entered.resolve();
           await release.promise;
         }),
-      );
+      });
       const firstPending = first.availability.execute({ employmentId: id, command: "pause" });
       await Promise.race([entered.promise, firstPending]);
       const second = commands();
@@ -1680,7 +1725,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           }
           return participants;
         },
-        afterEndDocumentChange() {
+        afterDocumentChange() {
           if (stage === "dirty") throw sentinel;
         },
       });
@@ -1707,12 +1752,12 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       }
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const direct = commands((tx) =>
-        beforeAudit(tx, async () => {
+      const direct = commands(undefined, {
+        bindAssignment: beforeAudit(bindManageOrganizationResponsibilityAssignmentLifecycleParticipants, async () => {
           entered.resolve();
           await release.promise;
         }),
-      );
+      });
       const directPending = direct.assignment.execute({ command: "end", id: children[1]!.id });
       await Promise.race([entered.promise, directPending]);
       let parentWriteEntered = false;
@@ -1731,6 +1776,19 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           },
         }),
         {
+          bindTransfer(tx) {
+            const participants = bindTransferEmploymentParticipants(tx);
+            return {
+              ...participants,
+              employmentStore: {
+                ...participants.employmentStore,
+                async updateEmploymentRecord(...args) {
+                  parentWriteEntered = true;
+                  return await participants.employmentStore.updateEmploymentRecord(...args);
+                },
+              },
+            };
+          },
           bindEnd(tx) {
             const participants = bindEndEmploymentParticipants(tx);
             return {
@@ -1979,21 +2037,23 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const fixture = await seedVacancy();
     let arrived = 0;
     const gate = Promise.withResolvers<void>();
-    const subject = commands((tx) => ({
-      ...tx,
-      repositories: {
-        ...tx.repositories,
-        employment: {
-          ...tx.repositories.employment,
-          getOpenEmploymentByUserOrgPosId: async (...args) => {
-            const found = await tx.repositories.employment.getOpenEmploymentByUserOrgPosId(...args);
-            if (++arrived === 2) gate.resolve();
-            await gate.promise;
-            return found;
+    const subject = commands(undefined, {
+      bindCreate(tx) {
+        const participants = bindCreateEmploymentParticipants(tx);
+        return {
+          ...participants,
+          employmentStore: {
+            ...participants.employmentStore,
+            async getOpenEmploymentByUserOrgPosId(...args) {
+              const found = await participants.employmentStore.getOpenEmploymentByUserOrgPosId(...args);
+              if (++arrived === 2) gate.resolve();
+              await gate.promise;
+              return found;
+            },
           },
-        },
+        };
       },
-    }));
+    });
     const input = { username: "holder", orgCode: "ORG", posCode: "POS", startTime: "2026-09-08" };
     const results = await Promise.allSettled([subject.create.execute(input), subject.create.execute(input)]);
     expect(results.filter((row) => row.status === "fulfilled")).toHaveLength(1);

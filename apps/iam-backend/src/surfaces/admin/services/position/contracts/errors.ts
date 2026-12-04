@@ -1,14 +1,7 @@
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 
-export class PositionNotFoundError extends DomainBusinessError {
-  constructor(message: string = "岗位不存在") {
-    super(message, {
-      code: DirectoryErrorCode.PositionNotFound,
-      httpStatus: DomainHttpStatus.NotFound,
-    });
-  }
-}
+export { PositionNotFoundError } from "@backend/directory/domain/employment/errors";
 
 export class PositionCodeExistsError extends DomainBusinessError {
   constructor(message: string = "岗位编码已存在") {

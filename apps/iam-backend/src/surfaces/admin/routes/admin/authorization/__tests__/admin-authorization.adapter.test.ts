@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 

@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
+import type { AdminOrganizationMutationDenial } from "@backend/directory/authorization/admin";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import type { AdminOrganizationMutationDenial } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-authorization.type";
-import { employmentOrganization } from "@backend/surfaces/admin/testing/employment";
+import { employmentOrganization } from "@backend/directory/employment/__tests__/fixture";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";

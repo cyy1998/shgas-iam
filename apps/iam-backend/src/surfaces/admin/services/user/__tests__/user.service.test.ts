@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";

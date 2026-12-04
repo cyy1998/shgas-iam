@@ -3,12 +3,12 @@ import type {
   LockedEmploymentEndStorePort,
 } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
+import type { Employment } from "@backend/directory/employment/admin-schema";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
 import type { SubjectAccessLifecycleRunInput } from "@backend/identity/subject-access/lifecycle";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
-import type { Employment } from "@backend/surfaces/admin/services/employment/contracts";
 import type { UserStatus } from "@iam/contracts-core";
 
 type ResignUserDocumentChange = EmploymentLifecycleDocumentChange | { readonly kind: "user"; readonly userId: number };

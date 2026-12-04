@@ -224,25 +224,6 @@ export function createOrganizationRepository(db: DbClient) {
 
       return await attachSelectorNodeContext(rows, query, db, scope);
     },
-    async isOrganizationDescendantOf(descendantOrgCode: string, ancestorOrgCode: string) {
-      const descendant = alias(organizations, "ancestor_check_descendant");
-      const ancestor = alias(organizations, "ancestor_check_ancestor");
-      const rows = await db
-        .select({ value: sql`1` })
-        .from(organizationClosures)
-        .innerJoin(descendant, eq(organizationClosures.descendantId, descendant.id))
-        .innerJoin(ancestor, eq(organizationClosures.ancestorId, ancestor.id))
-        .where(
-          and(
-            eq(descendant.orgCode, descendantOrgCode),
-            eq(descendant.isDelete, false),
-            eq(ancestor.orgCode, ancestorOrgCode),
-            eq(ancestor.isDelete, false),
-          ),
-        )
-        .limit(1);
-      return rows.length > 0;
-    },
     async softDeleteOrganizationByCode(orgCode: string) {
       return firstRow(
         await db

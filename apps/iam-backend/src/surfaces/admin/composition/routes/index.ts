@@ -1,5 +1,6 @@
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
+import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
 import { createAuditAdapter } from "@backend/surfaces/admin/routes/admin/audit/audit.adapter";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
 import { createClientAdapter } from "@backend/surfaces/admin/routes/admin/client/client.adapter";
@@ -15,7 +16,6 @@ import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/rol
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/services/admin-authorization/admin-trpc-operation.surface";
 import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createAdminRouter } from "@backend/surfaces/admin/trpc/routers/admin";
 import { createAppRouter } from "@backend/surfaces/admin/trpc/trpc.router";

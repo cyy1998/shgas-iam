@@ -4,14 +4,14 @@ import {
   createAdminAuditWriter,
 } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
+import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentNotEditableError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
 import { createEmploymentAssignmentEndParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
-import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
 import { createEmploymentWriteStore } from "./postgres";
@@ -34,16 +34,6 @@ interface EndEmploymentOptions {
   authorization?: EndEmploymentAuthorization;
 }
 
-interface EndEmploymentDeps {
-  clock: { nowDate: () => Date };
-  uow: SourceUnitOfWork;
-  recordUserDocumentChange: (
-    tx: SourceTx,
-    change: UserDocumentSourceChange,
-    ...relatedChanges: UserDocumentSourceChange[]
-  ) => Promise<void>;
-}
-
 export function bindEndEmploymentParticipants(tx: SourceTx) {
   const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
   return {
@@ -56,7 +46,7 @@ export function bindEndEmploymentParticipants(tx: SourceTx) {
   };
 }
 
-export function createEndEmployment(deps: EndEmploymentDeps, bind = bindEndEmploymentParticipants) {
+export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEndEmploymentParticipants) {
   const mutation = createAdminMutation(deps.uow);
   async function execute({ employmentId }: { employmentId: number }, options: EndEmploymentOptions = {}) {
     const { auditContext, authorization } = options;
@@ -102,7 +92,7 @@ export function createEndEmployment(deps: EndEmploymentDeps, bind = bindEndEmplo
       const transactionTime = deps.clock.nowDate();
       const operationDate = getEmploymentDate(transactionTime);
       const {
-        documentChanges: [firstChange, ...relatedChanges],
+        documentChanges,
         endedEmployments: [ended],
       } = await endLockedEmployments(employmentStore, {
         userId: employment.userId,
@@ -117,7 +107,8 @@ export function createEndEmployment(deps: EndEmploymentDeps, bind = bindEndEmplo
             endTime: transactionTime,
           }),
       });
-      if (!ended || !firstChange) throw new Error("Locked Employment end did not change the selected row");
+      if (!ended || documentChanges.length === 0)
+        throw new Error("Locked Employment end did not change the selected row");
       await auditLogWriter.recordAuditLog(
         buildEmploymentAudit(
           "admin.employment.end",
@@ -134,7 +125,7 @@ export function createEndEmployment(deps: EndEmploymentDeps, bind = bindEndEmplo
           transactionTime,
         ),
       );
-      await deps.recordUserDocumentChange(tx, firstChange, ...relatedChanges);
+      await deps.recordUserDocumentChanges(tx, documentChanges);
       return { changed: true, result: null };
     }, adminAuditTransactionOptions(auditContext));
   }

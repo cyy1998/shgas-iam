@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
+import { employmentPosition, employmentRecord } from "@backend/directory/employment/__tests__/fixture";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
 import { mountAdminRpc, readAdminResult, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
-import { employmentPosition, employmentRecord } from "@backend/surfaces/admin/testing/employment";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { PositionStatus } from "@iam/contracts-core";
 import { Context, Hono } from "hono";

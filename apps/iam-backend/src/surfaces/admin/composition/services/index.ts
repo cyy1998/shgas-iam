@@ -1,5 +1,7 @@
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { createDelegationService } from "@backend/directory/delegation";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
 import type { DbClient } from "@backend/platform/db";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
@@ -7,9 +9,7 @@ import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/a
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { createClientService } from "@backend/surfaces/admin/services/client/client.service";
 import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createOrganizationResponsibilityService } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility.service";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
 import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import type { AdminApiRepositories } from "../repositories";

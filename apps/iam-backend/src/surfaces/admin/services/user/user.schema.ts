@@ -6,6 +6,7 @@ import {
   UsernameWriteSchema,
   UserWxIdWriteSchema,
 } from "@backend/directory/domain/user";
+import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
 import { createPageQuerySchema } from "@backend/surfaces/admin/lib/pagination/schema";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import {
@@ -14,7 +15,6 @@ import {
   CustomAttributeValuesSchema,
 } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
-import { EmploymentDetailDtoSchema } from "../employment/employment.schema";
 
 export const UserProfileDetailSchema = UserDtoSchema.pick({
   id: true,

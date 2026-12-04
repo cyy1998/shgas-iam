@@ -5,7 +5,7 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
+import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { ClientAdmissionService } from "@backend/surfaces/admin/services/client-admission/client-admission.service";
 import { ClientCodeSchema } from "@iam/contracts-core";

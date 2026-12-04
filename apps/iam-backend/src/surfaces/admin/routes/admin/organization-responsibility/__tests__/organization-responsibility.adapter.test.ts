@@ -1,9 +1,9 @@
 import { expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { OrganizationResponsibilityAssignmentNotOpenError } from "@backend/directory/domain/organization-responsibility";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,

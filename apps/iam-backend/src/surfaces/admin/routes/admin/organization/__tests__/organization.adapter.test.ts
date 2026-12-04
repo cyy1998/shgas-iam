@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";

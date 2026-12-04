@@ -1,5 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import {
+  createAdminAuthorizationPolicy,
+  createHrAdministrationScopeResolver,
+} from "@backend/directory/authorization/admin";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -17,9 +22,6 @@ import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
 import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import type {
   AdminUserServiceDeps,

@@ -1,5 +1,6 @@
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { selectActiveCustomAttributeValues } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import {
   UserHasOpenClientDelegationError,
@@ -7,6 +8,8 @@ import {
   UserNotFoundError,
   UsernameAlreadyExistsError,
 } from "@backend/directory/domain/user";
+import type { EmploymentRepository } from "@backend/directory/employment/admin-queries";
+import { EmploymentDetailDtoSchema, toEmploymentDto } from "@backend/directory/employment/admin-schema";
 import type {
   SubjectAccessMutationReceipt,
   SubjectAccessOperation,
@@ -17,18 +20,12 @@ import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/li
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { PasswordHasherPort, RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
-import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";
 import { buildAdminUserAudit } from "@backend/surfaces/admin/services/audit/events/user.audit";
 import type { CustomAttributeRepository } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.repository";
 import { prepareCustomAttributeWrite } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute-values";
-import type { EmploymentRepository } from "@backend/surfaces/admin/services/employment/employment.repository";
-import {
-  EmploymentDetailDtoSchema,
-  toEmploymentDto,
-} from "@backend/surfaces/admin/services/employment/employment.schema";
 import type { SessionEffectSchema } from "@backend/surfaces/admin/services/session-management/session-management.schema";
 import { runAdminSubjectAccessMutation } from "@backend/surfaces/admin/services/user/subject-access-mutation";
 import { UserDtoSchema, UserProfileDetailSchema } from "@backend/surfaces/admin/services/user/user.schema";

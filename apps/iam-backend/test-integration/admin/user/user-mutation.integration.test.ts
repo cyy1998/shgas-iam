@@ -27,9 +27,9 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
 import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
 import type { AdminUserTransactionPorts } from "@backend/surfaces/admin/services/user/user.service";
 import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
@@ -51,7 +51,7 @@ import { Hono } from "hono";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
-  createTestEndEmployment,
+  createTestSourceCommandDependencies,
   failAfter,
   hrFixtureUsernamePrefix,
   seedHrActor,
@@ -121,7 +121,7 @@ function createCommand({
   });
   const { employment } = createAdminApiUseCases({
     clock,
-    endEmployment: createTestEndEmployment({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn }),
+    source: createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn }),
     unitOfWork: uow,
     userReader: repositories.user,
     sessionRevocation: {

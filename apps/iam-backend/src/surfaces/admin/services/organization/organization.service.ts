@@ -1,4 +1,5 @@
 import { createAdminMutation } from "@backend/directory/admin/mutation";
+import type { AdminOrganizationAuthorization } from "@backend/directory/authorization/admin";
 import {
   OrganizationCodeExistsError,
   OrganizationHasChildrenError,
@@ -9,7 +10,6 @@ import {
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { paginate } from "@backend/surfaces/admin/lib/pagination/paginate";
-import type { AdminOrganizationAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-authorization.type";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@backend/surfaces/admin/services/audit/audit.service";

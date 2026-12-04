@@ -48,3 +48,12 @@ export class EmploymentUserDisabledError extends DomainBusinessError {
 }
 
 export { EmploymentInvalidPeriodError } from "@backend/directory/domain/employment/employment-date";
+
+export class PositionNotFoundError extends DomainBusinessError {
+  constructor(message: string = "岗位不存在") {
+    super(message, {
+      code: DirectoryErrorCode.PositionNotFound,
+      httpStatus: DomainHttpStatus.NotFound,
+    });
+  }
+}

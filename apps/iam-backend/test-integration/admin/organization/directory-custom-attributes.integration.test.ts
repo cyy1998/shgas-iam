@@ -21,10 +21,10 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
 import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";

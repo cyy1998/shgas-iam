@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
+import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
@@ -9,8 +10,8 @@ import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testin
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createCreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
 import { OrganizationType } from "@iam/contracts-core";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
@@ -73,17 +74,14 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
       },
     })),
   });
-  const employment = createCreateEmploymentUseCase({
-    clock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+  const employment = createCreateEmploymentUseCase(
+    createAdminSourceCommandDependencies({
+      db: getHarness().db,
+      clock,
+      logger,
+      jobProducer,
+    }),
+  );
   let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
   const worker = createUserDocumentWorkerModule({
     db: getHarness().db,

@@ -8,7 +8,7 @@ import {
   authorizeAdminOperationForContext,
   getAdminAuthorizationContext,
   resolveAdminUserAuthorizationForContext,
-} from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
+} from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import {
   UserAdminCreateDtoSchema,

@@ -1,8 +1,8 @@
 import { expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { defineAdminApiOperation } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import { NOT_FOUND } from "@iam/contracts-core/http";
 import { captureRejection } from "@iam/test-support/assertions";
 import { type inferRouterOutputs, TRPCError } from "@trpc/server";

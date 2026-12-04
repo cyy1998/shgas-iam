@@ -1,5 +1,8 @@
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
-import { createEndEmployment } from "@backend/directory/employment/admin-commands";
+import {
+  createAdminAuthorizationPolicy,
+  createHrAdministrationScopeResolver,
+} from "@backend/directory/authorization/admin";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import type { Database } from "@backend/platform/db";
@@ -7,11 +10,9 @@ import { relations } from "@backend/platform/db/relations";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { logger } from "@backend/surfaces/admin/lib/logger";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createTrpcMiddlewares } from "@backend/surfaces/admin/routes/trpc/_middleware";
 import env from "@backend/surfaces/admin/runtime-env";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
 import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -23,7 +24,7 @@ import { createAdminApiServices } from "./services";
 import { createAdminApiSession } from "./session";
 import { createAdminApiUnitOfWork } from "./tx";
 import { createAdminApiUseCases } from "./use-cases";
-import { createEndEmploymentDependencies } from "./use-cases/end-employment";
+import { createAdminSourceCommandDependencies } from "./use-cases/source-commands";
 
 export interface AdminApiComposition {
   env: typeof env;
@@ -126,14 +127,12 @@ export async function createAdminApiComposition(
     });
     const useCases = createAdminApiUseCases({
       clock: runtime.clock,
-      endEmployment: createEndEmployment(
-        createEndEmploymentDependencies({
-          db: compositionDb,
-          logger: runtime.afterCommitLogger,
-          jobProducer: userDocumentJobProducer,
-          clock: runtime.clock,
-        }),
-      ),
+      source: createAdminSourceCommandDependencies({
+        db: compositionDb,
+        logger: runtime.afterCommitLogger,
+        jobProducer: userDocumentJobProducer,
+        clock: runtime.clock,
+      }),
       sessionRevocation: session.revocation,
       subjectAccessLifecycle: session.subjectAccessLifecycle,
       unitOfWork,

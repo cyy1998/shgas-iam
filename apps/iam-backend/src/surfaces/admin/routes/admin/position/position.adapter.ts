@@ -4,7 +4,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { paginate } from "@backend/surfaces/admin/lib/pagination/paginate";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
+import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import {
   PositionCreateDtoSchema,

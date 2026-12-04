@@ -1,6 +1,6 @@
+import type { AdminOperationId } from "@backend/directory/authorization/admin";
 import { mapCustomErrorToTRPCError, publicProcedure } from "@backend/surfaces/admin/lib/trpc";
-import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import type { AdminOperationId } from "@backend/surfaces/admin/services/admin-authorization/admin-operation.registry";
+import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import type { Context } from "hono";
 import type { z } from "zod";
 

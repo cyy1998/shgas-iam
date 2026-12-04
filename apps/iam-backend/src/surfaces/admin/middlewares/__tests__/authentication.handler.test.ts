@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { UserSession } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
@@ -8,10 +9,9 @@ import {
   SubjectAccessDisabledError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createAdminRootAuthenticationHandlers } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
 import type { UserDetailDto } from "@backend/surfaces/admin/services/user/user.type";
 import { mountAdminRpc, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import { UserStatus, UserType } from "@iam/contracts-core";

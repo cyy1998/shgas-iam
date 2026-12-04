@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
 import type { DbClient } from "@backend/platform/db";
 import { auditLogs, users } from "@backend/platform/db/schema/public";
@@ -8,7 +9,6 @@ import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import type { createAdminLifecycleRevocation } from "@backend/surfaces/admin/composition/session/session-lifecycle";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
 import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";

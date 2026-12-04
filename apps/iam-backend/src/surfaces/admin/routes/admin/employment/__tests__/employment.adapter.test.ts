@@ -1,11 +1,11 @@
 import { expect, mock, test } from "bun:test";
-import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   EmploymentAlreadyExistsError,
   EmploymentNotEditableError,
   EmploymentNotFoundError,
-} from "@backend/surfaces/admin/services/employment/contracts";
+} from "@backend/directory/domain/employment/errors";
+import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   mountAdminRpc,
   readAdminError,

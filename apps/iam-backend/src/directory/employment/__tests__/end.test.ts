@@ -60,9 +60,9 @@ function setup(
     {
       clock: { nowDate: () => now },
       uow,
-      async recordUserDocumentChange(tx, change, ...relatedChanges) {
+      async recordUserDocumentChanges(tx, sourceChanges) {
         expect(tx.db).toBe(db);
-        changes.push(change, ...relatedChanges);
+        changes.push(...sourceChanges);
         events.push("outbox");
         options.afterCommit?.(tx);
         if (options.failAfterRecording) throw options.failAfterRecording;

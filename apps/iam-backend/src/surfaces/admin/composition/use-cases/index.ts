@@ -1,24 +1,29 @@
-import type { EndEmployment } from "@backend/directory/employment/admin-commands";
+import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
+import {
+  createChangeEmploymentAvailabilityUseCase,
+  createCreateEmploymentUseCase,
+  createEndEmployment,
+  createManagePrimaryEmploymentUseCase,
+  createTransferEmploymentUseCase,
+  createUpdateEmploymentUseCase,
+} from "@backend/directory/employment/admin-commands";
+import {
+  createCreateOrganizationResponsibilityAssignmentUseCase,
+  createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
+} from "@backend/directory/organization-responsibility/admin-commands";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createChangeEmploymentAvailabilityUseCase } from "@backend/surfaces/admin/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import { createCreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
-import { createManagePrimaryEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
 import type {
   ResignUserSessionRevocationPort,
   ResignUserUseCaseDeps,
 } from "@backend/surfaces/admin/use-cases/employment/resign-user/resign-user.port";
 import { createResignUserUseCase } from "@backend/surfaces/admin/use-cases/employment/resign-user/resign-user.use-case";
-import { createTransferEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/transfer-employment/transfer-employment.use-case";
-import { createUpdateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/update-employment/update-employment.use-case";
-import { createCreateOrganizationResponsibilityAssignmentUseCase } from "@backend/surfaces/admin/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
-import { createManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@backend/surfaces/admin/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import type { createAdminApiUnitOfWork } from "../tx";
 
 type AdminApiUnitOfWork = ReturnType<typeof createAdminApiUnitOfWork>;
 
 export interface CreateAdminApiUseCasesOptions {
   clock: { nowDate: () => Date };
-  endEmployment: EndEmployment;
+  source: AdminSourceCommandDeps;
   sessionRevocation: ResignUserSessionRevocationPort;
   subjectAccessLifecycle: ResignUserUseCaseDeps["subjectAccessLifecycle"];
   unitOfWork: AdminApiUnitOfWork;
@@ -26,60 +31,6 @@ export interface CreateAdminApiUseCasesOptions {
 }
 
 export function createAdminApiUseCases(options: CreateAdminApiUseCasesOptions) {
-  const changeEmploymentAvailability = createChangeEmploymentAvailabilityUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const createEmployment = createCreateEmploymentUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const managePrimaryEmployment = createManagePrimaryEmploymentUseCase({
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const transferEmployment = createTransferEmploymentUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
-  const updateEmployment = createUpdateEmploymentUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-
   const resignUser = createResignUserUseCase({
     clock: options.clock,
     sessionRevocation: options.sessionRevocation,
@@ -95,39 +46,19 @@ export function createAdminApiUseCases(options: CreateAdminApiUseCasesOptions) {
     userReader: options.userReader,
   });
 
-  const createOrganizationResponsibilityAssignment = createCreateOrganizationResponsibilityAssignmentUseCase({
-    clock: options.clock,
-    uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-      assignmentStore: tx.repositories.organizationResponsibility,
-      auditLogWriter: tx.auditService,
-      employmentReader: tx.repositories.organizationResponsibility,
-      organizationReader: tx.repositories.organizationResponsibility,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const manageOrganizationResponsibilityAssignmentLifecycle =
-    createManageOrganizationResponsibilityAssignmentLifecycleUseCase({
-      clock: options.clock,
-      uow: mapUnitOfWork(options.unitOfWork, (tx) => ({
-        assignmentStore: tx.repositories.organizationResponsibility,
-        auditLogWriter: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    });
-
   return {
     employment: {
-      changeEmploymentAvailability,
-      createEmployment,
-      endEmployment: options.endEmployment,
-      managePrimaryEmployment,
+      changeEmploymentAvailability: createChangeEmploymentAvailabilityUseCase(options.source),
+      createEmployment: createCreateEmploymentUseCase(options.source),
+      endEmployment: createEndEmployment(options.source),
+      managePrimaryEmployment: createManagePrimaryEmploymentUseCase(options.source),
       resignUser,
-      transferEmployment,
-      updateEmployment,
+      transferEmployment: createTransferEmploymentUseCase(options.source),
+      updateEmployment: createUpdateEmploymentUseCase(options.source),
     },
     organizationResponsibility: {
-      createAssignment: createOrganizationResponsibilityAssignment,
-      manageAssignmentLifecycle: manageOrganizationResponsibilityAssignmentLifecycle,
+      createAssignment: createCreateOrganizationResponsibilityAssignmentUseCase(options.source),
+      manageAssignmentLifecycle: createManageOrganizationResponsibilityAssignmentLifecycleUseCase(options.source),
     },
   };
 }

@@ -1,6 +1,6 @@
+import { EmploymentSchema } from "@backend/directory/employment/admin-schema";
 import { insertPositionSchema, updatePositionSchema } from "@backend/platform/db/schema/public";
 import { createPageQuerySchema } from "@backend/surfaces/admin/lib/pagination/schema";
-import { EmploymentSchema } from "@backend/surfaces/admin/services/employment/employment.schema";
 import { PositionDtoSchema } from "@backend/surfaces/admin/services/position/contracts";
 import { PositionStatus } from "@iam/contracts-core";
 import {

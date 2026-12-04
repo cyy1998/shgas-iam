@@ -1,8 +1,8 @@
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
+import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { AdminUserAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-user-authorization.type";
 import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@backend/surfaces/admin/services/audit/audit.context";
 import { buildEmploymentResignUserAudit } from "@backend/surfaces/admin/services/audit/events/employment.audit";

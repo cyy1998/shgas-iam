@@ -1,5 +1,5 @@
-import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
-import { EmploymentDetailDtoSchema } from "@backend/surfaces/admin/services/employment/employment.schema";
+import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
+import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
 import {
   UserDetailDtoSchema,
   UserDtoSchema,

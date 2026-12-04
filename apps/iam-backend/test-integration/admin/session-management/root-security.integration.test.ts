@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
-import { createEndEmployment } from "@backend/directory/employment/admin-commands";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import {
   createGenericClientCache,
@@ -43,7 +42,7 @@ import { createRootSecurityComposition } from "@backend/surfaces/admin/compositi
 import { createClientSsoSnapshotManagement } from "@backend/surfaces/admin/composition/services/client-sso-snapshots";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import { createEndEmploymentDependencies } from "@backend/surfaces/admin/composition/use-cases/end-employment";
+import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import {
   SessionManagementRevokeSessionsInputSchema,
@@ -243,14 +242,12 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       );
     }
     const useCases = createAdminApiUseCases({
-      endEmployment: createEndEmployment(
-        createEndEmploymentDependencies({
-          db: getPg().db,
-          clock,
-          logger,
-          jobProducer: userDocumentJobProducer,
-        }),
-      ),
+      source: createAdminSourceCommandDependencies({
+        db: getPg().db,
+        clock,
+        logger,
+        jobProducer: userDocumentJobProducer,
+      }),
       clock,
       sessionRevocation: candidate.lifecycleRevocation,
       subjectAccessLifecycle,

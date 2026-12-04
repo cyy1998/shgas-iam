@@ -83,10 +83,9 @@ export function createEmploymentAssignmentEndParticipant(deps: {
   };
 }
 
-export function createOrganizationResponsibilityParentLifecycleParticipant(
-  deps: CreateOrganizationResponsibilityParentLifecycleParticipantDeps,
+export function createEmploymentAssignmentLifecycleParticipant(
+  deps: Parameters<typeof createEmploymentAssignmentEndParticipant>[0],
 ) {
-  const organizationGuard = createOrganizationResponsibilityParentLifecycleGuard(deps.assignmentStore);
   async function pauseEnabledAssignmentsForEmployment(input: {
     action?: "editPeriod";
     employmentId: number;
@@ -102,23 +101,6 @@ export function createOrganizationResponsibilityParentLifecycleParticipant(
       { kind: "employment", action: input.action ?? "pause", employmentId: input.employmentId },
       input.auditContext,
       input.eventTime,
-    );
-  }
-
-  async function endOpenAssignmentsForUserResignation(input: {
-    userId: number;
-    selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
-    endTime: Date;
-    auditContext?: AdminAuditContext;
-  }) {
-    const changes = await endLockedResponsibilityAssignments(deps.assignmentStore, input);
-    return await recordCascade(
-      deps.auditLogWriter,
-      changes,
-      ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.end,
-      { kind: "user", action: "resignation", userId: input.userId },
-      input.auditContext,
-      input.endTime,
     );
   }
 
@@ -144,11 +126,37 @@ export function createOrganizationResponsibilityParentLifecycleParticipant(
 
   return {
     ...createEmploymentAssignmentEndParticipant(deps),
+    pauseEnabledAssignmentsForEmployment,
+  };
+}
+
+export function createOrganizationResponsibilityParentLifecycleParticipant(
+  deps: CreateOrganizationResponsibilityParentLifecycleParticipantDeps,
+) {
+  const organizationGuard = createOrganizationResponsibilityParentLifecycleGuard(deps.assignmentStore);
+  async function endOpenAssignmentsForUserResignation(input: {
+    userId: number;
+    selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    endTime: Date;
+    auditContext?: AdminAuditContext;
+  }) {
+    const changes = await endLockedResponsibilityAssignments(deps.assignmentStore, input);
+    return await recordCascade(
+      deps.auditLogWriter,
+      changes,
+      ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.end,
+      { kind: "user", action: "resignation", userId: input.userId },
+      input.auditContext,
+      input.endTime,
+    );
+  }
+
+  return {
+    ...createEmploymentAssignmentLifecycleParticipant(deps),
     lockAssignmentsForEmployments: deps.assignmentStore.lockAssignmentsForEmployments,
     assertNoOpenAssignmentsTargetingOrganizationSubtree:
       organizationGuard.assertNoOpenAssignmentsTargetingOrganizationSubtree,
     endOpenAssignmentsForUserResignation,
-    pauseEnabledAssignmentsForEmployment,
   };
 }
 

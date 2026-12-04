@@ -1,21 +1,23 @@
+import type { AdminOperationId } from "@backend/directory/authorization/admin";
+import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/directory/authorization/admin";
+import type {
+  CreateOrganizationResponsibilityAssignmentUseCase,
+  ManageOrganizationResponsibilityAssignmentLifecycleUseCase,
+} from "@backend/directory/organization-responsibility/admin-commands";
+import type { OrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
+import {
+  OrganizationResponsibilityAssignmentCreateDtoSchema,
+  OrganizationResponsibilityAssignmentListQuerySchema,
+  OrganizationResponsibilityAssignmentSearchQuerySchema,
+} from "@backend/directory/organization-responsibility/admin-schema";
 import type { AdminApiOperationContext } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminOrganizationResponsibilityAuthorizationForContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import type { AdminOperationId } from "@backend/surfaces/admin/services/admin-authorization/admin-operation.registry";
-import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
+import { resolveAdminOrganizationResponsibilityAuthorizationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  OrganizationResponsibilityAssignmentCreateDtoSchema,
-  OrganizationResponsibilityAssignmentListQuerySchema,
-  OrganizationResponsibilityAssignmentSearchQuerySchema,
-} from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility.schema";
-import type { OrganizationResponsibilityService } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility.service";
-import type { CreateOrganizationResponsibilityAssignmentUseCase } from "@backend/surfaces/admin/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
-import type { ManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@backend/surfaces/admin/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";

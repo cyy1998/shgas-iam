@@ -1,17 +1,14 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
+import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
 import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotFoundError,
-} from "@backend/surfaces/admin/services/employment/contracts";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
@@ -26,7 +23,7 @@ import { captureRejection } from "@iam/test-support/assertions";
 import {
   createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
-  createTestEndEmployment,
+  createTestSourceCommandDependencies,
   grantAdminRoleToEmployment,
   seedHrActor,
 } from "../support/admin-harness";
@@ -505,7 +502,7 @@ function createSubject() {
   });
   const { employment } = createAdminApiUseCases({
     clock,
-    endEmployment: createTestEndEmployment({
+    source: createTestSourceCommandDependencies({
       sourceDb: getPg().db,
       clock,
       enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
