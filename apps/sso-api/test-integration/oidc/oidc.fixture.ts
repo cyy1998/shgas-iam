@@ -8,7 +8,7 @@ import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam
 import { createCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
 import type { OidcAuthorizationOptions } from "@iam/oidc";
 import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@iam/oidc";
-import { createOidcRedisTestScope } from "@iam/oidc/testing";
+import { createOidcRedisTestScope, signingKeys } from "@iam/oidc/testing";
 import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
 import {
   requireSubjectAccessOperation,
@@ -22,11 +22,10 @@ import { createCustomSsoComposition } from "@sso-api/composition/custom-sso";
 import { createOidcComposition, type OidcCompositionOptions } from "@sso-api/composition/oidc";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { createCustomSsoClientAuthRateLimiter } from "@sso-api/services/sso/client-auth-rate-limit";
-import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
 import { Hono } from "hono";
 import { createTestUserSession } from "../support/test-user-session.fixture";
 
-export { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
+export { signingKeys } from "@iam/oidc/testing";
 
 import { apiRedis } from "../support/fixture-lifecycle";
 

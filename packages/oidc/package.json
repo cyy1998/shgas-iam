@@ -11,6 +11,8 @@
     "./testing": "./src/testing.ts"
   },
   "scripts": {
+    "test": "pnpm test:unit",
+    "test:unit": "bun test --max-concurrency=2 src",
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
     "lint:fix": "biome check --formatter-enabled=false --write . && stylelint \"**/*.less\" --allow-empty-input",
     "typecheck": "pnpm exec tsc --noEmit",

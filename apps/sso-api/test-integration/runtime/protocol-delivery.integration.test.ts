@@ -4,6 +4,7 @@ import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/con
 import { auditLogs, clients, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
+import { signingKeys } from "@iam/oidc/testing";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -14,7 +15,6 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ia
 import { createSsoApiApp } from "@sso-api/app";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { parseSsoApiEnv } from "@sso-api/env";
-import { signingKeys } from "@sso-api/testing/oidc-signing.fixture";
 import { eq } from "drizzle-orm";
 import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
 import { createTestUserSession } from "../support/test-user-session.fixture";

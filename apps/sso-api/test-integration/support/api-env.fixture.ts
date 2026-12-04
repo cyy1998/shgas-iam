@@ -1,6 +1,6 @@
+import { signingKeys } from "@iam/oidc/testing";
 import type { ProcessContext } from "@iam/test-support/process-smoke-harness";
 import { createProcessSmokeEnvironment } from "@iam/test-support/process-smoke-harness";
-import { signingKeys } from "../../src/testing/oidc-signing.fixture";
 
 const current = signingKeys("sso-process");
 const previous = signingKeys("sso-previous");
