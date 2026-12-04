@@ -23,6 +23,7 @@ import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin-commands";
+import { bindResignationParticipants } from "@backend/identity/account-lifecycle/admin-commands";
 import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
@@ -44,11 +45,9 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx, TransactionContext } from "@backend/platform/unit-of-work";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";
 import { withTestFullOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
@@ -71,7 +70,6 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { eq, like, notInArray, notLike } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
   failAfter,
@@ -94,9 +92,9 @@ function seedDestination() {
   return seedPosition(getHarness().db, { posCode: "DEST", posName: "Destination" });
 }
 
-type EmploymentTx = TransactionContext<AdminApiTxPorts>;
+type ResignationTx = ReturnType<typeof bindResignationParticipants> & Pick<SourceTx, "afterCommit">;
 
-function auditFailure(tx: EmploymentTx, error: Error, action?: string) {
+function auditFailure(tx: ResignationTx, error: Error, action?: string) {
   return {
     ...tx,
     auditService: {
@@ -110,7 +108,7 @@ function auditFailure(tx: EmploymentTx, error: Error, action?: string) {
   };
 }
 
-function invalidationFailure(tx: EmploymentTx, error: Error) {
+function invalidationFailure(tx: ResignationTx, error: Error) {
   return {
     ...tx,
     userDocumentInvalidation: { recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, error) },
@@ -153,7 +151,7 @@ function holdEmploymentLock(employmentId: number) {
 }
 
 function commands(
-  decorate: (tx: EmploymentTx) => AdminApiTxPorts = (tx) => tx,
+  decorate: (tx: ResignationTx) => ReturnType<typeof bindResignationParticipants> = (tx) => tx,
   {
     prepareRepairError,
     revocationError,
@@ -183,10 +181,6 @@ function commands(
   } = {},
 ) {
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["employment-job"] }));
-  const uow = mapUnitOfWork(
-    createDocumentCommandUnitOfWork({ sourceDb: getHarness().db, clock, enqueueRebuildJobs }),
-    decorate,
-  );
   const repositories = createAdminApiRepositories(getHarness().db);
   const store = createInMemorySubjectAccessStore(
     subjectIdentifier
@@ -218,26 +212,31 @@ function commands(
       afterDocumentChange?.();
     },
   };
-  const useCases = createAdminApiUseCases({
-    clock,
-    source,
-    unitOfWork: uow,
-    userReader: repositories.user,
-    sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
-    subjectAccessLifecycle: createSubjectAccessLifecycle({
-      barrier: prepareRepairError
-        ? {
-            ...barrier,
-            prepareRepair: async () => {
-              throw prepareRepairError;
-            },
-          }
-        : barrier,
-      logger: { warn: mock(() => undefined) },
-      random,
-      transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
-    }),
-  });
+  const useCases = createAdminApiCommands(
+    {
+      source,
+      userReader: repositories.user,
+      sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
+      subjectAccessLifecycle: createSubjectAccessLifecycle({
+        barrier: prepareRepairError
+          ? {
+              ...barrier,
+              prepareRepair: async () => {
+                throw prepareRepairError;
+              },
+            }
+          : barrier,
+        logger: { warn: mock(() => undefined) },
+        random,
+        transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
+      }),
+    },
+    (tx, recordUserDocumentChanges) =>
+      decorate({
+        ...bindResignationParticipants(tx, recordUserDocumentChanges),
+        afterCommit: tx.afterCommit,
+      }),
+  );
   const { employment, organizationResponsibility } = useCases;
   return {
     revokeUserSessions,
@@ -1764,14 +1763,11 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const parent = commands(
         (tx) => ({
           ...tx,
-          repositories: {
-            ...tx.repositories,
-            employment: {
-              ...tx.repositories.employment,
-              updateEmploymentRecord: async (...args) => {
-                parentWriteEntered = true;
-                return await tx.repositories.employment.updateEmploymentRecord(...args);
-              },
+          employmentStore: {
+            ...tx.employmentStore,
+            updateEmploymentRecord: async (...args) => {
+              parentWriteEntered = true;
+              return await tx.employmentStore.updateEmploymentRecord(...args);
             },
           },
         }),

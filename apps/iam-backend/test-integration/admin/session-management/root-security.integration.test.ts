@@ -35,14 +35,15 @@ import { createRouter } from "@backend/platform/http/core/create-router";
 import type { TierMiddleware } from "@backend/platform/http/core/define-config";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
-import { createUnitOfWork, mapUnitOfWork } from "@backend/platform/unit-of-work";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import appConfig from "@backend/surfaces/admin/app.config";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import { createRootSecurityComposition } from "@backend/surfaces/admin/composition/root-security";
 import { createClientSsoSnapshotManagement } from "@backend/surfaces/admin/composition/services/client-sso-snapshots";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
+import {
+  createAdminApiCommands,
+  createAdminSourceCommandDependencies,
+} from "@backend/surfaces/admin/composition/source-commands";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import {
   SessionManagementRevokeSessionsInputSchema,
@@ -141,17 +142,6 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
     const userDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) };
-    const unitOfWork = createAdminApiUnitOfWork({
-      db: getPg().db,
-      logger,
-      clock: { nowDate: () => new Date() },
-      organizationDocumentJobProducer: {
-        async enqueueOutboxEntries() {
-          return { enqueued: 0 };
-        },
-      },
-      userDocumentJobProducer,
-    });
     let failAudit = false;
     let unavailable = false;
     const barrierScope = await getRedis().openScope("admin-api", ["redis", "observer"]);
@@ -176,6 +166,12 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       random,
       store: createRedisLoginRestrictionStore({ redis: barrierScope.clients.redis }),
     });
+    const source = createAdminSourceCommandDependencies({
+      db: getPg().db,
+      clock,
+      logger,
+      jobProducer: userDocumentJobProducer,
+    });
     const candidate = createRootSecurityComposition({
       kernel: compositionKernel,
       barrier: {
@@ -195,13 +191,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         passwordHasher: { hashPassword: async (value) => `hash:${value}` },
         random: { uuid: randomUUID, password: () => "New-Password-183" },
         subjectAccessLifecycle,
-        uow: mapUnitOfWork(unitOfWork, (tx) => ({
-          userRepository: tx.repositories.user,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          subjectAccessMutation: tx.subjectAccessMutation,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        })),
+        ...source,
       },
       sessions: {
         users: repositories.user,
@@ -241,17 +231,10 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         kernel.forOperation(operation).resolveClientSessionForUse({ userSessionId, clientSessionId, clientId }),
       );
     }
-    const useCases = createAdminApiUseCases({
-      source: createAdminSourceCommandDependencies({
-        db: getPg().db,
-        clock,
-        logger,
-        jobProducer: userDocumentJobProducer,
-      }),
-      clock,
+    const useCases = createAdminApiCommands({
+      source,
       sessionRevocation: candidate.lifecycleRevocation,
       subjectAccessLifecycle,
-      unitOfWork,
       userReader: repositories.user,
     });
     return {

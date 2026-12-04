@@ -1,3 +1,7 @@
+import { type AdminUserQueryDeps, createAdminUserQueries } from "@backend/directory/user/admin-queries";
+import type { UserFacts } from "@backend/directory/user/facts";
+import { type AdminUserCommandDeps, createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
+import { createAdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type {
@@ -13,14 +17,15 @@ import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/a
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import type { AdminSessionManagementServiceDeps } from "@backend/surfaces/admin/services/session-management/session-management.port";
 import { createSessionManagementService } from "@backend/surfaces/admin/services/session-management/session-management.service";
-import type { AdminUserServiceDeps } from "@backend/surfaces/admin/services/user/user.service";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
 import { createAdminLifecycleRevocation } from "./session/session-lifecycle";
 
 export interface RootSecurityCompositionOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   barrier: SubjectAccessOperationBarrierPort;
-  user: Omit<AdminUserServiceDeps, "sessionRevocation" | "resetPasswordSessionEffect">;
+  user: Omit<AdminUserCommandDeps, "sessionRevocation" | "resetPasswordSessionEffect"> &
+    AdminUserQueryDeps & {
+      userRepository: Pick<UserFacts, "getUserBySubjectIdentifierForPermittedAdmin">;
+    };
   sessions: Omit<AdminSessionManagementServiceDeps, "control" | "userControl" | "inventory">;
   config: CreateAdminRootAuthenticationHandlersDeps["config"];
 }
@@ -85,7 +90,7 @@ export function createRootSecurityComposition(options: RootSecurityCompositionOp
         ),
     },
   });
-  const user = createUserService({
+  const userCommands = createAdminUserCommands({
     ...options.user,
     sessionRevocation: lifecycleRevocation,
     async resetPasswordSessionEffect(input) {
@@ -103,9 +108,16 @@ export function createRootSecurityComposition(options: RootSecurityCompositionOp
       return effect.result.sessions;
     },
   });
+  const userQueries = createAdminUserQueries(options.user);
+  const accountQueries = createAdminAccountQueries({
+    getUserDetailForAdmin: userQueries.getUserDetailForAdmin,
+    getUserBySubjectIdentifierForPermittedAdmin:
+      options.user.userRepository.getUserBySubjectIdentifierForPermittedAdmin,
+  });
+  const user = { ...userQueries, ...userCommands };
   const authentication = createAdminRootAuthenticationHandlers({
     subjectAccess: operations,
-    userService: user,
+    userService: accountQueries,
     config: options.config,
     async resolveRoot(token, operation) {
       try {

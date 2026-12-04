@@ -1,25 +1,45 @@
+import { applyCustomAttributePatch } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
+import type { UserCreateDto } from "@backend/directory/domain/user";
 import {
   createUserRepository as createDirectoryUserRepository,
   rethrowUserWriteError,
 } from "@backend/directory/repositories/user.repository";
 import type { DbClient } from "@backend/platform/db";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
-import { clientDelegations, employments, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
-import type {
-  UserCreateDto,
-  UserPaginationQueryDto,
-  UserUpdateDto,
-} from "@backend/surfaces/admin/services/user/user.type";
+import {
+  clientDelegations,
+  customAttributeDefinitions,
+  employments,
+  users,
+  userWechatExternalBindings,
+} from "@backend/platform/db/schema/public";
+import { BadRequestError } from "@backend/platform/runtime/errors";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import type { UserPaginationQueryDto, UserUpdateDto } from "./admin-schema";
 
-export function createUserRepository(db: DbClient) {
-  const shared = createDirectoryUserRepository(db);
+export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selectDistinct" | "update" | "insert">) {
+  // The shared repository still accepts DbClient. Its user helpers only use this SQL session.
+  const shared = createDirectoryUserRepository(db as DbClient);
   return {
     getAnyUserByUsername: shared.getAnyUserByUsername,
     lockUserByUsername: shared.lockUserByUsername,
     setPassword: shared.setPassword,
+    async prepareCustomAttributeWrite(current: CustomAttributeValues, patch?: CustomAttributePatch) {
+      if (patch === undefined || Object.keys(patch).length === 0) return { values: current, changes: [] };
+      const { code, entityType } = customAttributeDefinitions;
+      const definitions = await db
+        .select()
+        .from(customAttributeDefinitions)
+        .where(and(eq(entityType, "user"), inArray(code, Object.keys(patch))))
+        .orderBy(code)
+        .for("share");
+      const result = applyCustomAttributePatch(current, patch, definitions);
+      if (!result.valid) throw new BadRequestError(`自定义属性 ${result.code} 不可填写或取值无效`);
+      return result;
+    },
     async getSessionManagementUserSummaries(userIds: readonly number[]) {
       if (userIds.length === 0) return [];
       return await db
@@ -108,7 +128,6 @@ export function createUserRepository(db: DbClient) {
         })) ?? null
       );
     },
-    getUserByUsernameIncludingDeletedForAuthorization: shared.getAnyUserByUsername,
     async getOpenEmploymentOrganizationIdsByUserId(userId: number) {
       const rows = await db
         .selectDistinct({ organizationId: employments.orgId })
@@ -136,16 +155,6 @@ export function createUserRepository(db: DbClient) {
         )
         .orderBy(employments.orgId);
       return rows.map((row) => row.organizationId);
-    },
-    async getUserByIdForAdmin(id: number) {
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            id,
-            isDelete: false,
-          },
-        })) ?? null
-      );
     },
     async getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier: string) {
       return (await db.query.users.findFirst({ where: { subjectIdentifier } })) ?? null;
@@ -235,7 +244,7 @@ export function createUserRepository(db: DbClient) {
   };
 }
 
-export type UserRepository = ReturnType<typeof createUserRepository>;
+export type UserFacts = ReturnType<typeof createUserFacts>;
 
 function usersFuzzyWhere(userPaginationQueryDto: UserPaginationQueryDto) {
   const text = userPaginationQueryDto.conditions.fuzzyConditions.text;

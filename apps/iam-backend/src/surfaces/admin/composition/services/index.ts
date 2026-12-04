@@ -1,3 +1,4 @@
+import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { createDelegationService } from "@backend/directory/delegation";
 import { createEmploymentService } from "@backend/directory/employment/admin-queries";
@@ -32,6 +33,7 @@ export interface CreateAdminApiServicesOptions {
     AdminApiSession,
     "kernel" | "loginRestriction" | "revocation" | "subjectAccessLifecycle" | "subjectAccess"
   >;
+  source: AdminSourceCommandDeps;
   unitOfWork: AdminApiUnitOfWork;
 }
 
@@ -56,13 +58,8 @@ export function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       passwordHasher: runtime.passwordHasher,
       random: runtime.random,
       subjectAccessLifecycle: session.subjectAccessLifecycle,
-      uow: mapUnitOfWork(unitOfWork, (tx) => ({
-        userRepository: tx.repositories.user,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        subjectAccessMutation: tx.subjectAccessMutation,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
+      uow: options.source.uow,
+      recordUserDocumentChanges: options.source.recordUserDocumentChanges,
     },
   });
 

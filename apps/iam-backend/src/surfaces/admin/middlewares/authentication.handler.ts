@@ -1,8 +1,8 @@
 import { UserNotFoundError } from "@backend/directory/domain/user";
+import type { AdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { AuthzForbiddenError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import type { UserService } from "@backend/surfaces/admin/services/user/user.service";
 import type { Context, Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 
@@ -23,7 +23,7 @@ export type AdminAuthenticationHandlers = ReturnType<typeof createAdminRootAuthe
 
 export interface CreateAdminRootAuthenticationHandlersDeps {
   subjectAccess: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">;
-  userService: Pick<UserService, "getUserDetailForPermittedAdmin">;
+  userService: AdminAccountQueries;
   config: { allowedClientCodes: string[] };
   resolveRoot: (
     token: string,

@@ -8,7 +8,7 @@ import { organizationResponsibilityAssignments } from "@backend/platform/db/sche
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
@@ -21,7 +21,6 @@ import {
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
   grantAdminRoleToEmployment,
@@ -490,24 +489,17 @@ describe("HR Employment administration scope", () => {
 function createSubject() {
   const repositories = createAdminApiRepositories(getPg().db);
   const clock = { nowDate: () => new Date("2026-08-24T00:00:00Z") };
-  const unitOfWork = createDocumentCommandUnitOfWork({
-    sourceDb: getPg().db,
-    clock,
-    enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
-  });
   const service = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
     roleRepository: repositories.role,
   });
-  const { employment } = createAdminApiUseCases({
-    clock,
+  const { employment } = createAdminApiCommands({
     source: createTestSourceCommandDependencies({
       sourceDb: getPg().db,
       clock,
       enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
     }),
-    unitOfWork,
     userReader: repositories.user,
     sessionRevocation: {
       prepareUserSessionRevocation: async () => {

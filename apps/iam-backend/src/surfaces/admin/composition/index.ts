@@ -22,9 +22,8 @@ import { createAdminApiRouteComposition } from "./routes";
 import { createAdminApiRuntime } from "./runtime/create-runtime";
 import { createAdminApiServices } from "./services";
 import { createAdminApiSession } from "./session";
+import { createAdminApiCommands, createAdminSourceCommandDependencies } from "./source-commands";
 import { createAdminApiUnitOfWork } from "./tx";
-import { createAdminApiUseCases } from "./use-cases";
-import { createAdminSourceCommandDependencies } from "./use-cases/source-commands";
 
 export interface AdminApiComposition {
   env: typeof env;
@@ -40,7 +39,7 @@ export interface AdminApiComposition {
   organizationDocumentWrites: ReturnType<typeof createOrganizationDocumentWriteResources>;
   unitOfWork: ReturnType<typeof createAdminApiUnitOfWork>;
   services: ReturnType<typeof createAdminApiServices>;
-  useCases: ReturnType<typeof createAdminApiUseCases>;
+  useCases: ReturnType<typeof createAdminApiCommands>;
   routes: CreateAppOptions["routes"];
   middlewares: CreateAppOptions["middlewares"];
   close: () => Promise<void>;
@@ -116,6 +115,12 @@ export async function createAdminApiComposition(
       organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
       clock: runtime.clock,
     });
+    const source = createAdminSourceCommandDependencies({
+      db: compositionDb,
+      logger: runtime.afterCommitLogger,
+      jobProducer: userDocumentJobProducer,
+      clock: runtime.clock,
+    });
     const services = createAdminApiServices({
       db: compositionDb,
       auditService,
@@ -123,19 +128,13 @@ export async function createAdminApiComposition(
       repositories,
       runtime,
       session,
+      source,
       unitOfWork,
     });
-    const useCases = createAdminApiUseCases({
-      clock: runtime.clock,
-      source: createAdminSourceCommandDependencies({
-        db: compositionDb,
-        logger: runtime.afterCommitLogger,
-        jobProducer: userDocumentJobProducer,
-        clock: runtime.clock,
-      }),
+    const useCases = createAdminApiCommands({
+      source,
       sessionRevocation: session.revocation,
       subjectAccessLifecycle: session.subjectAccessLifecycle,
-      unitOfWork,
       userReader: repositories.user,
     });
     const db = compositionDb;

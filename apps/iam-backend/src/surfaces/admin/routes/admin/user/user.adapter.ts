@@ -1,3 +1,11 @@
+import type { AdminUserQueries } from "@backend/directory/user/admin-queries";
+import {
+  UserAdminCreateDtoSchema,
+  UserPaginationQueryDtoSchema,
+  UserUpdateDtoSchema,
+  UserWecomExternalBindingSchema,
+} from "@backend/directory/user/admin-queries";
+import type { AdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import type { RandomPort } from "@backend/surfaces/admin/composition/runtime/types";
 import {
   defineAdminApiMutationOperation,
@@ -10,13 +18,7 @@ import {
   resolveAdminUserAuthorizationForContext,
 } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  UserAdminCreateDtoSchema,
-  UserPaginationQueryDtoSchema,
-  UserUpdateDtoSchema,
-  UserWecomExternalBindingSchema,
-} from "@backend/surfaces/admin/services/user/user.schema";
-import type { UserService } from "@backend/surfaces/admin/services/user/user.service";
+import type { SessionEffectSchema } from "@backend/surfaces/admin/services/session-management/session-management.schema";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -27,7 +29,7 @@ const openEmploymentStatuses: readonly EmploymentStatus[] = OPEN_EMPLOYMENT_STAT
 export interface CreateUserAdapterDeps {
   random: Pick<RandomPort, "password">;
   userService: Pick<
-    UserService,
+    AdminUserCommands<z.infer<typeof SessionEffectSchema>> & AdminUserQueries,
     | "deleteUser"
     | "getUserDetailByUsernameForAdmin"
     | "listWecomExternalBindings"

@@ -26,8 +26,8 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
+import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { type CreateAdminApiUnitOfWorkOptions, createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";

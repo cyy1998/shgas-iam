@@ -9,8 +9,8 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { OrganizationType } from "@iam/contracts-core";
 

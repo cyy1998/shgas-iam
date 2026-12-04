@@ -20,6 +20,10 @@ import {
 } from "@backend/directory/organization-responsibility/admin-commands";
 import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
 import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/directory/organization-responsibility/admin-schema";
+import {
+  bindResignationParticipants,
+  createAdminUserCommands,
+} from "@backend/identity/account-lifecycle/admin-commands";
 import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
@@ -48,11 +52,10 @@ import {
 } from "@backend/platform/db/testing/seed";
 import { mapUnitOfWork, type TransactionContext, type UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminApiCommands } from "@backend/surfaces/admin/composition/source-commands";
 import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
@@ -1942,7 +1945,8 @@ function createUnitOfWork(
 
 type UnitOfWorkPorts<Uow> = Uow extends UnitOfWorkPort<infer Ports> ? Ports : never;
 
-type TxOverrides = (tx: TransactionContext<AdminApiTxPorts>) => Partial<AdminApiTxPorts>;
+type ResignationParticipants = ReturnType<typeof bindResignationParticipants>;
+type TxOverrides = (tx: ResignationParticipants) => Partial<ResignationParticipants>;
 
 function directoryCommands(
   now: Date,
@@ -1957,14 +1961,18 @@ function directoryCommands(
     overrides?: TxOverrides;
   } = {},
 ) {
-  return createAdminApiUseCases({
-    source: uow.source,
-    clock: { nowDate: () => now },
-    unitOfWork: mapUnitOfWork(uow, (tx) => ({ ...tx, ...overrides(tx) })),
-    userReader: createAdminApiRepositories(getHarness().db).user,
-    subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(subjectIdentifier, now),
-    sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke }) },
-  });
+  return createAdminApiCommands(
+    {
+      source: uow.source,
+      userReader: createAdminApiRepositories(getHarness().db).user,
+      subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(subjectIdentifier, now),
+      sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke }) },
+    },
+    (tx, recordUserDocumentChanges) => {
+      const participants = bindResignationParticipants(tx, recordUserDocumentChanges);
+      return { ...participants, ...overrides(participants) };
+    },
+  );
 }
 
 function availabilityCommand(
@@ -2216,24 +2224,13 @@ function createHistoryParentCommands(
         userDocumentInvalidation: tx.userDocumentInvalidation,
       })),
     }),
-    user: createUserService({
+    user: createAdminUserCommands({
+      ...uow.source,
       userRepository: repositories.user,
-      customAttributeDefinitions: repositories.customAttribute,
-      employmentRepository: repositories.employment,
-      roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
-      roleRepository: repositories.role,
-
       passwordHasher: { hashPassword: async (password) => `hash:${password}` },
       random: { uuid: randomUUID, password: () => "Random123!" },
       sessionRevocation: { revokeUserSessions: async () => undefined },
       subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(fixture.subjectIdentifier, now),
-      uow: mapUnitOfWork(uow, (tx) => ({
-        userRepository: tx.repositories.user,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        subjectAccessMutation: tx.subjectAccessMutation,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
     }),
   };
 }

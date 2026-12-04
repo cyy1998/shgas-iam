@@ -1,11 +1,11 @@
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
+import type { UserWecomExternalBinding } from "@backend/directory/user/admin-queries";
 import {
   UserDetailDtoSchema,
   UserDtoSchema,
   UserWecomExternalBindingSchema,
-} from "@backend/surfaces/admin/services/user/user.schema";
-import type { UserWecomExternalBinding } from "@backend/surfaces/admin/services/user/user.type";
+} from "@backend/directory/user/admin-queries";
 import { EmploymentStatus, userStatusToString } from "@iam/contracts-core";
 import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
 import { AdminEmploymentAllowedActionsSchema, AdminUserAllowedActionsSchema } from "@iam/contracts-directory";

@@ -15,6 +15,7 @@ import {
   EmploymentTransferDtoSchema,
   EmploymentUpdateDtoSchema,
 } from "@backend/directory/employment/admin-schema";
+import type { ResignUser } from "@backend/identity/account-lifecycle/admin-commands";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -26,7 +27,6 @@ import {
   resolveAdminUserAuthorizationForContext,
 } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import type { ResignUserUseCase } from "@backend/surfaces/admin/use-cases/employment/resign-user/resign-user.use-case";
 import { z } from "zod";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";
 
@@ -38,7 +38,7 @@ export interface CreateEmploymentAdapterDeps {
   endEmployment: Pick<EndEmployment, "execute">;
   employmentService: Pick<EmploymentService, "getEmploymentDetailByIdForAdmin" | "searchEmploymentsFuzzyForAdmin">;
   managePrimaryEmployment: Pick<ManagePrimaryEmploymentUseCase, "execute">;
-  resignUser: Pick<ResignUserUseCase, "execute">;
+  resignUser: Pick<ResignUser, "execute">;
   transferEmployment: Pick<TransferEmploymentUseCase, "execute">;
   updateEmployment: Pick<UpdateEmploymentUseCase, "execute">;
 }

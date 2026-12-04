@@ -10,8 +10,6 @@ import type {
 } from "@backend/documents/core/user/producer";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import type { DbClient } from "@backend/platform/db";
-import type { SubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import type { AfterCommitLoggerPort, UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
@@ -24,7 +22,6 @@ export interface AdminApiTxPorts {
   repositories: AdminApiRepositories;
   auditService: AdminAuditService;
   responsibilityParentLifecycle: ReturnType<typeof createOrganizationResponsibilityParentLifecycleParticipant>;
-  subjectAccessMutation: Pick<SubjectAccessTransitionRepository, "runMutation">;
   userDocumentInvalidation: UserDocumentInvalidation;
   organizationDocumentInvalidation: OrganizationDocumentInvalidation;
 }
@@ -48,7 +45,6 @@ export function createAdminApiUnitOfWork(options: CreateAdminApiUnitOfWorkOption
         assignmentStore: repositories.organizationResponsibility,
         auditLogWriter: auditService,
       });
-      const subjectAccessMutation = createSubjectAccessTransitionRepository(tx);
       const userDocumentInvalidation = createUserDocumentInvalidation({
         db: tx,
         jobProducer: options.userDocumentJobProducer,
@@ -59,7 +55,6 @@ export function createAdminApiUnitOfWork(options: CreateAdminApiUnitOfWorkOption
         repositories,
         auditService,
         responsibilityParentLifecycle,
-        subjectAccessMutation,
         userDocumentInvalidation,
         organizationDocumentInvalidation: createOrganizationDocumentInvalidation({
           db: tx,

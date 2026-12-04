@@ -1,15 +1,15 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
+import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
+import { bindAdminUserParticipants } from "@backend/identity/account-lifecycle/internal/admin-user-participants";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
 import type { DbClient } from "@backend/platform/db";
 import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
 import type { createAdminLifecycleRevocation } from "@backend/surfaces/admin/composition/session/session-lifecycle";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
+import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/source-commands";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { asc, eq } from "drizzle-orm";
@@ -227,17 +227,10 @@ describe("User administration PostgreSQL authorization", () => {
 
 function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUserSessions"]) {
   const repositories = createAdminApiRepositories(getHarness().db);
-  const unitOfWork = createAdminApiUnitOfWork({
+  const source = createAdminSourceCommandDependencies({
     db: getHarness().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    userDocumentJobProducer: {
-      enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })),
-    } as never,
+    jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
     clock: { nowDate: () => new Date("2026-08-24T00:00:00Z") },
   });
   const random = {
@@ -261,25 +254,19 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
       },
     ),
   };
-  const service = createUserService({
-    userRepository: repositories.user,
-    customAttributeDefinitions: repositories.customAttribute,
-    employmentRepository: repositories.employment,
-    roleAssignmentResolver: {
-      resolveEffectiveRoles: mock(async () => new Map()),
+  const service = createAdminUserCommands(
+    {
+      ...source,
+      userRepository: repositories.user,
+      passwordHasher: {
+        hashPassword: mock(async (password: string) => `hashed:${password}`),
+      },
+      random,
+      sessionRevocation: { revokeUserSessions },
+      subjectAccessLifecycle: subjectAccessLifecycle as never,
     },
-    roleRepository: repositories.role,
-
-    passwordHasher: {
-      hashPassword: mock(async (password: string) => `hashed:${password}`),
-    },
-    random,
-    sessionRevocation: { revokeUserSessions },
-    subjectAccessLifecycle: subjectAccessLifecycle as never,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      userRepository: tx.repositories.user,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
+    (tx, recordUserDocumentChanges) => ({
+      ...bindAdminUserParticipants(tx, recordUserDocumentChanges),
       subjectAccessMutation: {
         async runMutation<T>(
           _receipt: SubjectAccessMutationReceipt,
@@ -289,9 +276,8 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
           return await mutation();
         },
       },
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+    }),
+  );
   return { random, service, subjectAccessLifecycle };
 }
 

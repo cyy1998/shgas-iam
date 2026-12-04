@@ -22,13 +22,13 @@ import { createAppRouter } from "@backend/surfaces/admin/trpc/trpc.router";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { AdminApiRuntimePorts } from "../runtime/types";
 import type { AdminApiServices } from "../services";
-import type { AdminApiUseCases } from "../use-cases";
+import type { AdminApiCommands } from "../source-commands";
 
 export interface CreateAdminApiRoutesOptions {
   auditService: AdminAuditService;
   runtime: AdminApiRuntimePorts;
   services: AdminApiServices;
-  useCases: AdminApiUseCases;
+  useCases: AdminApiCommands;
   verifyDatabase: () => Promise<unknown>;
 }
 

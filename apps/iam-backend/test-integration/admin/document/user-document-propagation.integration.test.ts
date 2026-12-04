@@ -19,9 +19,11 @@ import {
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import {
+  createAdminApiCommands,
+  createAdminSourceCommandDependencies,
+} from "@backend/surfaces/admin/composition/source-commands";
 import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/composition/use-cases/source-commands";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
 import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
@@ -134,15 +136,13 @@ function runtime(
       },
     })),
   });
-  const { employment, organizationResponsibility } = createAdminApiUseCases({
+  const { employment, organizationResponsibility } = createAdminApiCommands({
     source: createAdminSourceCommandDependencies({
       db: getPg().db,
       clock: runtimeClock,
       logger,
       jobProducer,
     }),
-    clock: runtimeClock,
-    unitOfWork: uow,
     userReader: repositories.user,
     sessionRevocation: {
       prepareUserSessionRevocation: async () => {

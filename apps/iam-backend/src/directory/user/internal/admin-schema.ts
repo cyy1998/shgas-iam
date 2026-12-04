@@ -7,7 +7,6 @@ import {
   UserWxIdWriteSchema,
 } from "@backend/directory/domain/user";
 import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
-import { createPageQuerySchema } from "@backend/surfaces/admin/lib/pagination/schema";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,
@@ -45,14 +44,14 @@ export const UserWecomExternalBindingSchema = z.object({
   createTime: z.date(),
 });
 
-export {
-  UserCreateDtoSchema,
-  UserDtoSchema,
-  UserSchema,
-} from "@backend/directory/domain/user";
+export type UserDetailDto = z.infer<typeof UserDetailDtoSchema>;
+export type UserWecomExternalBinding = z.infer<typeof UserWecomExternalBindingSchema>;
+export type UserPaginationQueryDto = z.infer<typeof UserPaginationQueryDtoSchema>;
+export type UserAdminCreateDto = z.infer<typeof UserAdminCreateDtoSchema>;
+export type UserUpdateDto = z.infer<typeof UserUpdateDtoSchema>;
 
-export const UserPaginationQueryDtoSchema = createPageQuerySchema(
-  z.object({
+export const UserPaginationQueryDtoSchema = z.object({
+  conditions: z.object({
     fuzzyConditions: z.object({
       text: z.string().optional(),
     }),
@@ -65,7 +64,9 @@ export const UserPaginationQueryDtoSchema = createPageQuerySchema(
       statuses: z.array(z.enum(UserStatus)).optional(),
     }),
   }),
-);
+  pageNum: z.int().positive().default(1),
+  pageSize: z.int().positive().default(10),
+});
 
 export const UserAdminCreateDtoSchema = SharedUserSchema.pick({
   username: true,
@@ -106,7 +107,3 @@ export const UserUpdateDtoSchema = SharedUserSchema.partial()
     customAttributes: CustomAttributePatchSchema.optional(),
     mobile: UserMobileWriteSchema.optional(),
   });
-
-export const UserStatusUpdateDtoSchema = z.object({
-  status: z.enum(UserStatus),
-});

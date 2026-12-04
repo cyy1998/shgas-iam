@@ -1,20 +1,21 @@
 import { expect, mock, test } from "bun:test";
+import { unexpectedTestCall } from "@backend/directory/admin/__tests__/source-command-fixture";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createResignUserUseCase } from "../resign-user.use-case";
+import { createResignUser } from "../admin-commands";
 
 test("a missing target stops resignation before Subject Access or transaction work", async () => {
   const run = mock(unexpectedTestCall);
   const transaction = mock(unexpectedTestCall);
-  const useCase = createResignUserUseCase({
+  const useCase = createResignUser({
     clock: { nowDate: unexpectedTestCall },
     sessionRevocation: { prepareUserSessionRevocation: unexpectedTestCall },
     subjectAccessLifecycle: { run },
     uow: { transaction },
+    recordUserDocumentChanges: unexpectedTestCall,
     userReader: {
       getUserByUsernameForAdmin: async () => null,
-      getUserByUsernameIncludingDeletedForAuthorization: unexpectedTestCall,
+      getAnyUserByUsername: unexpectedTestCall,
       getOpenEmploymentOrganizationIdsByUserId: unexpectedTestCall,
       getEndedEmploymentOrganizationIdsByUserId: unexpectedTestCall,
     },
