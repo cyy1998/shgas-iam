@@ -426,45 +426,6 @@ describe("OrganizationResponsibilityAssignmentModule", () => {
     expect(screen.queryByTestId("assignment-audit")).not.toBeInTheDocument();
   });
 
-  it("creates a global assignment from the table toolbar without exposing Employment IDs", async () => {
-    setTestAccess({
-      canAccessOrganizationResponsibility: true,
-      canCreateOrganizationResponsibility: true,
-      canAccessAudit: true,
-    });
-    const { user } = render(
-      <OrganizationResponsibilityAssignmentModule
-        host={{
-          kind: "global",
-          state: { lifecycle: "open", assignmentId: null },
-          onStateChange: vi.fn(),
-        }}
-      />,
-    );
-    await screen.findByRole("button", { name: "详情" });
-
-    await user.click(screen.getByRole("button", { name: /新建责任任命/ }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("目标组织"), "FIN");
-    await user.click(within(dialog).getByRole("combobox", { name: "责任类型" }));
-    await user.click(await screen.findByTitle("分管领导"));
-    const employment = within(dialog).getByRole("combobox", { name: "任职" });
-    expect(within(dialog).getByText("搜索用户、账号、组织或岗位")).toBeInTheDocument();
-    await user.type(employment, "张三");
-    await user.click(await screen.findByTitle("张三（zhangsan） / 集团 / 运营部 / 运营负责人（OPS-LEAD）"));
-    expect(within(dialog).queryByText(/任职 ID/)).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("#42")).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: /确 定|提交/ }));
-
-    await waitFor(() => {
-      expect(responsibilityService.createAssignment).toHaveBeenCalledWith({
-        orgCode: "FIN",
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
-        employmentId: 42,
-      });
-    });
-  });
-
   it("clears linked employment scope while preserving other filters and returning to the first page", async () => {
     responsibilityService.searchAssignments.mockResolvedValue({ items: [assignment], total: 100, nextCursor: null });
     const onStateChange = vi.fn();

@@ -82,7 +82,7 @@ it("retains the draft on rejected, unavailable and uncertain saves and locks con
     await user.click(saveButton());
     expect(await screen.findByText(notice)).toBeVisible();
     expect(conditionValue()).toHaveValue("draft");
-    expect(saveButton()).toBeEnabled();
+    await waitFor(() => expect(saveButton()).toBeEnabled());
   }
   try {
     await user.click(saveButton());

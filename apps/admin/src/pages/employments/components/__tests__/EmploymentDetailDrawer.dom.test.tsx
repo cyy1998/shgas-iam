@@ -9,6 +9,7 @@ import {
 } from "@iam/contracts";
 import { ConfigProvider, Modal, message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField } from "~admin/test/mocks/factories";
 import { createHrEmploymentAllowedActions } from "~admin/test/mocks/fixtures";
 import { act, cleanup, render, screen, waitFor, within } from "~admin/test/render";
 
@@ -188,7 +189,7 @@ describe("EmploymentDetailDrawer responsibility wayfinding", () => {
       ).toBeEnabled();
     }
     await user.click(edit);
-    await user.type(screen.getByRole("textbox", { name: "备注" }), "HR note");
+    fillField(screen.getByRole("textbox", { name: "备注" }), "HR note");
     await user.click(screen.getByRole("button", { name: /保\s*存/ }));
 
     expect(services.updateEmployment).toHaveBeenCalledWith(42, {
@@ -307,7 +308,7 @@ describe("Employment mutation outcomes", () => {
       await screen.findByRole("button", { name: /^编\s*辑$/ });
       if (command === "update") {
         await user.click(screen.getByRole("button", { name: /^编\s*辑$/ }));
-        await user.type(screen.getByRole("textbox", { name: "备注" }), "更新备注");
+        fillField(screen.getByRole("textbox", { name: "备注" }), "更新备注");
         await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       } else if (command === "resume") {
         await user.click(screen.getByRole("button", { name: /恢\s*复/ }));
@@ -344,7 +345,7 @@ describe("Employment mutation outcomes", () => {
       await screen.findByRole("button", { name: /^编\s*辑$/ });
       if (command === "update") {
         await user.click(screen.getByRole("button", { name: /^编\s*辑$/ }));
-        await user.type(screen.getByRole("textbox", { name: "备注" }), "更新备注");
+        fillField(screen.getByRole("textbox", { name: "备注" }), "更新备注");
         await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       } else if (command === "resume") {
         await user.click(screen.getByRole("button", { name: /恢\s*复/ }));
@@ -376,7 +377,7 @@ describe("Employment inline editing", () => {
     const basic = within(screen.getByRole("region", { name: "基本信息" }));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     await user.clear(basic.getByRole("textbox", { name: "备注" }));
-    await user.type(basic.getByRole("textbox", { name: "备注" }), "未保存的备注");
+    fillField(basic.getByRole("textbox", { name: "备注" }), "未保存的备注");
     await user.click(screen.getByRole("tab", { name: "操作日志" }));
     await user.click(screen.getByRole("tab", { name: "任职信息" }));
     expect(basic.getByRole("textbox", { name: "备注" })).toHaveValue("未保存的备注");
@@ -393,7 +394,7 @@ describe("Employment inline editing", () => {
     const onChanged = vi.fn();
     const { user } = render(<EmploymentDetailDrawer open employmentId={42} onClose={vi.fn()} onChanged={onChanged} />);
     await user.click(await screen.findByRole("button", { name: /^编\s*辑$/ }));
-    await user.type(screen.getByRole("textbox", { name: "备注" }), "保留草稿");
+    fillField(screen.getByRole("textbox", { name: "备注" }), "保留草稿");
     await user.click(screen.getByRole("button", { name: /保\s*存/ }));
     expect(await screen.findByText("备注修改被拒绝")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "备注" })).toHaveValue("保留草稿");
@@ -431,7 +432,7 @@ describe("Employment inline editing", () => {
         <EmploymentDetailDrawer open employmentId={42} onClose={vi.fn()} onChanged={onChanged} />,
       );
       await user.click(await screen.findByRole("button", { name: /^编\s*辑$/ }));
-      await user.type(screen.getByRole("textbox", { name: "备注" }), "已保存的备注");
+      fillField(screen.getByRole("textbox", { name: "备注" }), "已保存的备注");
       await user.click(screen.getByRole("button", { name: /保\s*存/ }));
       expect(await screen.findByText(/任职已保存，但详情刷新失败/)).toBeInTheDocument();
       expect(screen.queryByRole("textbox", { name: "备注" })).not.toBeInTheDocument();
@@ -451,7 +452,7 @@ describe("Employment inline editing", () => {
     const props = { open: true, onClose: vi.fn() };
     const view = render(<EmploymentDetailDrawer {...props} employmentId={42} />);
     await view.user.click(await screen.findByRole("button", { name: /^编\s*辑$/ }));
-    await view.user.type(screen.getByRole("textbox", { name: "备注" }), "未保存内容");
+    fillField(screen.getByRole("textbox", { name: "备注" }), "未保存内容");
     view.rerender(<EmploymentDetailDrawer {...props} employmentId={43} />);
     await view.user.click(await screen.findByRole("button", { name: /^编\s*辑$/ }));
     expect(screen.getByRole("textbox", { name: "备注" })).toHaveValue("第二段任职备注");

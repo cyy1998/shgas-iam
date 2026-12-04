@@ -1,14 +1,13 @@
 import DelegationsPage from "@admin/pages/delegations";
 import type { DelegationVo } from "@admin/services/delegation";
-import { ConfigProvider, Modal, message } from "antd";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField } from "~admin/test/mocks/factories";
 import { server } from "~admin/test/mocks/server";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
-vi.mock("@admin/constants/config", () => ({ API_PREFIX: "http://localhost", SSO_CLIENT_CODE: "iam-admin" }));
 
 const allowed = { allowed: true, reason: null } as const;
 const denied = { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" } as const;
@@ -77,20 +76,10 @@ beforeEach(() => {
     ),
   );
 });
-afterEach(async () => {
-  vi.restoreAllMocks();
-  cleanup();
-  message.destroy();
-  Modal.destroyAll();
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-});
+afterEach(() => vi.restoreAllMocks());
 
 async function page() {
-  const view = render(
-    <ConfigProvider theme={{ token: { motion: false } }}>
-      <DelegationsPage />
-    </ConfigProvider>,
-  );
+  const view = render(<DelegationsPage />);
   await screen.findByText("出差代办");
   return view;
 }
@@ -108,8 +97,7 @@ describe("Admin delegation management", () => {
     const { user } = await page();
     await user.click(screen.getByRole("button", { name: "编辑" }));
     const dialog = within(await screen.findByRole("dialog"));
-    await user.clear(dialog.getByLabelText("说明"));
-    await user.type(dialog.getByLabelText("说明"), "仅改说明");
+    fillField(dialog.getByLabelText("说明"), "仅改说明");
     await user.click(dialog.getByRole("button", { name: /确\s*定/ }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes).toEqual([
@@ -155,7 +143,7 @@ describe("Admin delegation management", () => {
       fireEvent.change(input, { target: { value } });
       await user.keyboard("{Enter}");
     }
-    await user.type(dialog.getByLabelText("说明"), "明日代办");
+    fillField(dialog.getByLabelText("说明"), "明日代办");
     await user.click(dialog.getByRole("button", { name: /确\s*定/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(writes).toMatchObject([

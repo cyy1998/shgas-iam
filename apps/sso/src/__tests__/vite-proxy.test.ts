@@ -1,57 +1,28 @@
-import { once } from "node:events";
-import { createServer } from "node:http";
-import { fileURLToPath } from "node:url";
-import { createServer as createViteServer } from "vite";
+import { resolveConfig } from "vite";
 import { expect, test } from "vitest";
 
-test("the development proxy routes fixed callbacks to Auth API and SSO protocol requests to SSO API", async () => {
-  const upstreams = ["auth", "sso"].map((service) =>
-    createServer((req, res) => res.end(JSON.stringify({ service, url: req.url }))),
-  );
-  for (const upstream of upstreams) upstream.listen(0, "127.0.0.1");
-  try {
-    await Promise.all(upstreams.map((upstream) => once(upstream, "listening")));
-    const targets = upstreams.map((upstream) => {
-      const address = upstream.address();
-      if (!address || typeof address === "string") throw new Error("Expected a loopback listener");
-      return `http://127.0.0.1:${address.port}`;
-    });
-    const server = await createViteServer({
-      configFile: fileURLToPath(new URL("../../vite.config.ts", import.meta.url)),
-      server: { port: 0, host: "127.0.0.1", ws: false, watch: null },
-      plugins: [
-        {
-          name: "loopback-test-upstreams",
-          configResolved(config) {
-            for (const proxy of Object.values(config.server.proxy ?? {})) {
-              if (typeof proxy !== "object") continue;
-              if (proxy.target === "http://localhost:30000") proxy.target = targets[0];
-              if (proxy.target === "http://localhost:30002") proxy.target = targets[1];
-            }
-          },
-        },
-      ],
-    });
-    try {
-      await server.listen();
-      const origin = server.resolvedUrls?.local[0];
-      if (!origin) throw new Error("Expected a Vite listener");
-      for (const [path, service] of [
-        ["/sso/thirdparty/oa?state=fixture", "auth"],
-        ["/sso/third-party/wx?state=fixture", "auth"],
-        ["/sso/wechat-qr/mobile/callback?state=fixture", "auth"],
-        ["/sso/wechat-qr/mobile/confirm/fixture", "auth"],
-        ["/sso/authorize?client=fixture", "sso"],
-      ] as const) {
-        const response = await fetch(new URL(path, origin));
-        const result: unknown = await response.json();
-        expect(response.status).toBe(200);
-        expect(result).toEqual({ service, url: path });
-      }
-    } finally {
-      await server.close();
-    }
-  } finally {
-    await Promise.all(upstreams.map((upstream) => new Promise<void>((resolve) => upstream.close(() => resolve()))));
+test("routes development requests to the first matching proxy and preserves callback URLs", async () => {
+  const { server } = await resolveConfig({ configFile: `${import.meta.dirname}/../../vite.config.ts` }, "serve");
+  const routes = Object.entries(server.proxy ?? {});
+
+  for (const [url, port, forwarded] of [
+    ["/sso/thirdparty/oa?state=fixture", 30000],
+    ["/sso/third-party/wx?state=fixture", 30000],
+    ["/sso/third-party/wx/extra", 30002],
+    ["/sso/wechat-qr/mobile/callback?state=fixture", 30000],
+    ["/sso/wechat-qr/mobile/confirm/fixture", 30000],
+    ["/sso/authorize?client=fixture", 30002],
+    ["/oidc/authorize?client=fixture", 30002],
+    ["/api/iam/auth/capabilities", 30000, "/auth/capabilities"],
+    ["/api/iam/sso/user-info", 30002, "/sso/user-info"],
+    ["/api/iam/delegations/search", 30005, "/delegations/search"],
+  ] as const) {
+    const match = routes.find(([context]) =>
+      context.startsWith("^") ? new RegExp(context).test(url) : url.startsWith(context),
+    );
+    const proxy = match?.[1];
+    expect(proxy, url).toMatchObject({ target: `http://localhost:${port}`, changeOrigin: true });
+    if (typeof proxy !== "object") throw new Error(`Missing proxy options for ${url}`);
+    expect(proxy.rewrite?.(url) ?? url).toBe(forwarded ?? url);
   }
 });

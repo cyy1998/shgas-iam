@@ -213,3 +213,137 @@ it.each([
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("button", { name: `${wait} s` })).toBeDisabled();
 });
+
+const login = `/portal/login?ssoReturn=${"b".repeat(43)}`;
+const resumed = `/sso/resume?ssoReturn=${"b".repeat(43)}`;
+
+function scan(id = requestId) {
+  return ok({
+    decision: "scan",
+    requestId: id,
+    expiresAt: Date.now() + 300_000,
+    mobileUrl: `https://wecom.example.test/scan/${id}`,
+  });
+}
+
+async function startQr() {
+  const sources = stubEventSource();
+  server.use(http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })));
+  const view = renderSsoApp(login);
+  fireEvent.click(await screen.findByRole("button", qrSwitch));
+  return { ...view, sources };
+}
+
+it("retries a failed QR start, replaces a restarted stream, and completes a consumed scan once", async () => {
+  const nextId = "e".repeat(48);
+  const start = vi
+    .fn()
+    .mockReturnValueOnce(new HttpResponse(null, { status: 503 }))
+    .mockImplementationOnce(() => scan())
+    .mockImplementationOnce(() => scan(nextId));
+  const complete = vi.fn(() => ok({ decision: "continue" }));
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(http.post(`*${basePath}`, start), http.post(`*${basePath}/${nextId}/complete`, complete));
+  const { sources } = await startQr();
+
+  expect(await screen.findByText("无法生成二维码，请重试")).toBeVisible();
+  expect(sources).toHaveLength(0);
+  const retry = screen.getByRole("button", { name: "重新生成二维码" });
+  fireEvent.click(retry);
+  const first = await screen.findByRole("link", { name: "企业微信扫码链接" });
+  expect(first).toHaveAttribute("href", `https://wecom.example.test/scan/${requestId}`);
+  const [source] = sources;
+  await act(async () => source.emit({ status: "unrecognized" }));
+  expect(first).toBeVisible();
+  await act(async () => source.emit({ status: "restart" }));
+  expect(screen.getByRole("status")).toHaveTextContent("请重新扫码");
+  expect(first).not.toBeInTheDocument();
+  expect(source.readyState).toBe(2);
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(sources).toHaveLength(2));
+  await act(async () => {
+    source.emit({ status: "confirmed" });
+    sources[1].emit({ status: "consumed" });
+    sources[1].emit({ status: "consumed" });
+  });
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
+  expect(sources[1].readyState).toBe(2);
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledTimes(3);
+});
+
+it("requires explicit retry after a completion rejection and prompts for a fresh QR when instructed", async () => {
+  const complete = vi
+    .fn()
+    .mockReturnValueOnce(HttpResponse.json({}, { status: 503 }))
+    .mockImplementationOnce(() => ok({ decision: "restart" }));
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/complete`, complete),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+
+  await act(async () => sources[0].emit({ status: "confirmed" }));
+  const retry = await screen.findByRole("button", { name: "重试登录" });
+  await act(async () => sources[0].emit({ status: "confirmed" }));
+  expect(complete).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  expect(await screen.findByText("请重新扫码")).toBeVisible();
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("resumes an existing QR session without opening an event stream", async () => {
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(http.post(`*${basePath}`, () => ok({ decision: "continue" })));
+  const { sources } = await startQr();
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
+  expect(sources).toHaveLength(0);
+});
+
+it("recovers an uncertain password binding through completion without repeating the binding", async () => {
+  const bind = vi.fn(async ({ request }: { request: Request }) => {
+    const { credential }: { credential: string } = await request.json();
+    expect(credential).toBeTruthy();
+    return HttpResponse.error();
+  });
+  const complete = vi.fn(() => ok({ decision: "continue" }));
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/bind/password`, bind),
+    http.post(`*${basePath}/${requestId}/complete`, complete),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+  await act(async () => sources[0].emit({ status: "binding_required" }));
+  fireEvent.change(screen.getByLabelText("工号 / 账号"), { target: { value: "zhangsan" } });
+  fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "secret123" } });
+  fireEvent.click(screen.getByRole("button", { name: "验证并绑定企业微信" }));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
+  expect(bind).toHaveBeenCalledTimes(1);
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+it("checks a lost completion response once and keeps a pending scan on the same page", async () => {
+  const complete = vi
+    .fn()
+    .mockImplementationOnce(() => HttpResponse.error())
+    .mockImplementationOnce(() => ok({ decision: "pending" }));
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/complete`, complete),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+  await act(async () => sources[0].emit({ status: "confirmed" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("手机已确认"));
+  await act(async () => sources[0].emit({ status: "consumed" }));
+  expect(sources[0].readyState).toBe(2);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(replace).not.toHaveBeenCalled();
+});

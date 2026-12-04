@@ -8,6 +8,7 @@ import { registerMswLifecycle } from "~sso/test/setup-msw";
 vi.mock("@sso/constants/config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sso/constants/config")>()),
   SSO_CLIENT_CODE: "another-client",
+  API_PREFIX: "http://localhost/api/iam",
 }));
 
 registerMswLifecycle();

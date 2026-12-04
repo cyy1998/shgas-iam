@@ -67,7 +67,11 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
   await app.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
   expect(await screen.findByText(repair)).toBeVisible();
   expect(reads).toBe(0);
-  const read = async () => app.user.click(screen.getByRole("button", { name: "读取当前 Secret" }));
+  const read = async () => {
+    const button = screen.getByRole("button", { name: "读取当前 Secret" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await app.user.click(button);
+  };
   await read();
   expect(await screen.findByText(/当前 Secret 未取得，可能是响应丢失或权限不足/)).toBeVisible();
   expect(reads).toBe(1);
@@ -263,3 +267,33 @@ it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
     expect(rpc.collectMutationRequests()).toEqual([]);
   },
 );
+
+it("refreshes permissions after an unknown Secret rotation and never reads a forbidden Secret", async () => {
+  const current = { ...initial, allowedActions: { ...initial.allowedActions, readSecret: false } };
+  let rotations = 0;
+  const rpc = mockAdminRpc({ "admin.clientSso.detail": () => current });
+  server.use(
+    mockCurrentAdminUser(),
+    http.post("*/rpc/admin.clientSso.rotateSecret", () => {
+      rotations++;
+      current.allowedActions.rotateSecret = false;
+      return HttpResponse.error();
+    }),
+    rpc.handler,
+  );
+  const { user } = renderAdminApp(path);
+  const rotate = await screen.findByRole("button", { name: "轮换 SSO Secret" });
+  const read = screen.getByRole("button", { name: "读取当前 Secret" });
+  expect(read).toBeDisabled();
+  await user.click(rotate);
+  expect(await screen.findByText(/操作未确认成功，可能已经生效/)).toBeVisible();
+  await waitFor(() => expect(rotate).toBeDisabled());
+  await user.click(screen.getByRole("button", { name: "刷新详情" }));
+  await waitFor(() =>
+    expect(rpc.requests.filter(({ procedure }) => procedure === "admin.clientSso.detail")).toHaveLength(3),
+  );
+  expect(read).toBeDisabled();
+  expect(rotate).toBeDisabled();
+  expect(rotations).toBe(1);
+  expect(rpc.collectMutationRequests()).toEqual([]);
+});

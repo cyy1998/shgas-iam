@@ -10,6 +10,12 @@ export const domTestOptions = {
       client: {
         enabled: true,
         include: ["react", "react/jsx-runtime", "react-dom", "antd", "@ant-design/pro-components"],
+        rolldownOptions: {
+          output: {
+            // Pro Components and direct Ant imports need the same ConfigProvider and motion context.
+            codeSplitting: { groups: [{ name: "antd-runtime", test: /[/]antd[/]/ }] },
+          },
+        },
       },
     },
   },

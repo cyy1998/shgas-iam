@@ -1,11 +1,14 @@
+import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo, RoleSearchParams } from "@admin/services/role";
 import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
+import { editRole, mutation, page, profile, reads, registerRoleMutationFixture, role } from "./role-journey";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
@@ -83,7 +86,7 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   let role: RoleDetailVo | undefined;
   let tries = 0;
   const rpc = mockAdminRpc({
-    "admin.client.search": () => ({ result: [], total: 0 }),
+    "admin.client.search": () => ({ result: [client], total: 1 }),
     "admin.role.search": () => ({ result: role ? [role] : [], total: role ? 1 : 0 }),
     "admin.role.detail": () => role,
     "admin.role.assignments.search": () => ({ result: [], total: 0 }),
@@ -99,10 +102,13 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   const form = within(await screen.findByRole("dialog"));
   await user.click(await form.findByRole("combobox", { name: "角色形态" }));
   await user.click(await screen.findByTitle("组合角色", { exact: true }));
+  await selectAntdOption(form.getByRole("combobox", { name: "所属应用" }), "门户应用（portal）");
   await user.click(form.getByRole("combobox", { name: "角色归属" }));
   await user.click(await screen.findByTitle("全局角色", { exact: true }));
   const code = form.getByRole("textbox", { name: "角色编码" });
-  fill(code, "reviewer");
+  expect(form.queryByRole("combobox", { name: "所属应用" })).not.toBeInTheDocument();
+  await user.click(code);
+  await user.paste("global:reviewer");
   fill(form.getByRole("textbox", { name: "角色名称" }), "审核职责");
   const submit = form.getByRole("button", { name: /确\s*定/ });
   await user.click(submit);
@@ -116,11 +122,11 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   expect(detail.getByText("组合角色", { exact: true })).toBeVisible();
   expect(detail.getByText("全局角色", { exact: true })).toBeVisible();
   const writes = rpc.collectMutationRequests().map(({ input }) => input);
-  expect(writes).toMatchObject([
-    { roleCode: "global:reviewer", roleKind: "composite", roleType: "global" },
-    { roleCode: "global:review-duty", roleKind: "composite", roleType: "global" },
+  const globalInput = { roleKind: "composite", roleType: "global", roleName: "审核职责", status: 1, description: null };
+  expect(writes).toEqual([
+    { ...globalInput, roleCode: "global:reviewer" },
+    { ...globalInput, roleCode: "global:review-duty" },
   ]);
-  expect(writes[1]).not.toHaveProperty("clientCode");
 });
 
 it("adds a member from page two, retains the rejected cycle draft, then shows the reverse relation and removes it", {
@@ -153,8 +159,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
       queries.push(query);
       const { exactConditions, fuzzyConditions } = query.conditions;
       const text = fuzzyConditions.text ?? "";
-      const roles =
-        exactConditions.clientCode || text ? [container, ...earlier, member] : [container, member, ...earlier];
+      const roles = exactConditions.clientCode || text ? [container, ...earlier, member] : [container, member];
       const matches = roles.filter(
         (role) =>
           (!exactConditions.clientCode || role.client?.clientCode === exactConditions.clientCode) &&
@@ -180,7 +185,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  let app = renderAdminApp(path);
+  const app = render(<RolesPage />);
   const { user } = app;
   const editContainer = async () =>
     app.user.click(
@@ -194,7 +199,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     (await screen.findAllByText("门户应用（portal）", { exact: true })).at(-1) ??
       screen.getByRole("option", { name: /门户应用/ }),
   );
-  await user.type(direct.getByRole("combobox", { name: "添加直接成员" }), "工单审核");
+  fill(direct.getByRole("combobox", { name: "添加直接成员" }), "工单审核");
   const next = await direct.findByRole("button", { name: "成员结果下一页" });
   await waitFor(() => expect(next).toBeEnabled());
   await user.click(next);
@@ -216,14 +221,14 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
   const persisted = within(await drawer.findByRole("region", { name: "直接成员" }));
   expect(await persisted.findByText("工单审核", { exact: true })).toBeVisible();
 
-  app.unmount();
-  app = renderAdminApp(path);
+  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const memberRow = within(await screen.findByRole("row", { name: /portal:reviewer.*详情/ }));
   await app.user.click(memberRow.getByRole("button", { name: "详情" }));
   expect(within(await screen.findByRole("region", { name: "直接包含方" })).getByText(container.roleName)).toBeVisible();
 
-  app.unmount();
-  app = renderAdminApp(path);
+  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await editContainer();
   const reopened = within(await screen.findByRole("region", { name: "直接成员" }));
   await app.user.click(reopened.getByRole("button", { name: /移除.*工单审核/ }));
@@ -234,4 +239,98 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     { data: { inclusions: { addRoleIds: [member.id], removeRoleIds: [] } } },
     { data: { inclusions: { addRoleIds: [], removeRoleIds: [member.id] } } },
   ]);
+});
+
+describe("Role mutations", () => {
+  registerRoleMutationFixture();
+  it("lists Global Roles with no Client and filters by Role type", async () => {
+    const globalRole: RoleDetailVo = {
+      ...role,
+      id: 2,
+      roleCode: "global:reviewer",
+      roleName: "全局审核员",
+      roleType: RoleType.Global,
+      clientId: null,
+      client: null,
+    };
+    reads.search.mockImplementation((query: RoleSearchParams) =>
+      query.conditions.exactConditions.roleType === RoleType.Global ? [globalRole] : [role, globalRole],
+    );
+    reads.detail.mockImplementation(({ roleCode }: { roleCode: string }) =>
+      roleCode === globalRole.roleCode ? globalRole : role,
+    );
+    const { user } = await page();
+    const globalRow = await screen.findByRole("row", { name: /全局审核员/ });
+    expect(within(globalRow).getByRole("cell", { name: "全局角色" })).toBeVisible();
+    expect(within(globalRow).getByRole("cell", { name: "无" })).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "角色归属" }));
+    await user.click(await screen.findByText("全局角色", { selector: ".ant-select-item-option-content" }));
+    await waitFor(() => expect(screen.queryByText(role.roleName)).not.toBeInTheDocument());
+    expect(reads.search).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conditions: { fuzzyConditions: {}, exactConditions: { roleType: RoleType.Global } },
+      }),
+    );
+
+    await user.click(within(screen.getByRole("row", { name: /全局审核员/ })).getByRole("button", { name: "详情" }));
+    const currentProfile = within(await screen.findByRole("region", { name: "基本信息" }));
+    expect(currentProfile.getByText("全局角色")).toBeVisible();
+    expect(currentProfile.getByText("无")).toBeVisible();
+  });
+
+  it("completes an edit without stale status and refreshes the list", async () => {
+    const requests = mutation("update");
+    const { user } = await editRole();
+    const name = profile().getByRole("textbox", { name: "角色名称" });
+    fill(name, "更新角色");
+    const searchesBeforeSubmit = reads.search.mock.calls.length;
+    await user.click(profile().getByRole("button", { name: /保\s*存/ }));
+    expect(await screen.findByText("角色已更新")).toBeInTheDocument();
+    expect(requests).toEqual([{ "0": { roleCode: "reader", data: { roleName: "更新角色" } } }]);
+    await waitFor(() => expect(profile().queryByRole("textbox", { name: "角色名称" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(screen.getByRole("region", { name: "分配对象" })).toBeVisible();
+    await waitFor(() => expect(reads.search.mock.calls.length).toBeGreaterThan(searchesBeforeSubmit));
+  });
+
+  it("distinguishes a no-op status update from a change", async () => {
+    const { user } = await page();
+    for (const changed of [false, true]) {
+      const requests = mutation("updateStatus", changed);
+      await user.hover(screen.getByRole("button", { name: "状态" }));
+      await user.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeVisible();
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "切为「暂停」" })).not.toBeInTheDocument());
+      expect(requests).toHaveLength(1);
+    }
+  });
+
+  it("keeps a rejected role visible and confirms deletion again on retry", async () => {
+    const { user } = await page();
+    for (const rejected of [true, false]) {
+      const requests = mutation("delete", true, rejected ? 409 : undefined);
+      await user.click(screen.getByRole("button", { name: "删除" }));
+      expect(requests).toEqual([]);
+      await confirmModal("删除角色 阅读角色？");
+      expect(await screen.findByText(rejected ? "角色写入失败" : "角色已删除")).toBeVisible();
+      expect(requests).toEqual([{ "0": { roleCode: role.roleCode } }]);
+      if (rejected) expect(screen.getByText(role.roleName)).toBeVisible();
+    }
+  });
+
+  it("rereads committed role details without replay and retains the warning", async () => {
+    reads.detail.mockReturnValueOnce(role).mockReturnValue({ ...role, roleName: "阅读角色修订" });
+    const requests = mutation("update", false, 500, true);
+    const { user } = await editRole();
+    fill(profile().getByRole("textbox", { name: "角色名称" }), "阅读角色修订");
+    await user.click(profile().getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+    expect(
+      await within(screen.getByRole("dialog")).findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复"),
+    ).toBeVisible();
+    expect(await profile().findByText("阅读角色修订")).toBeVisible();
+    expect(profile().queryByRole("textbox", { name: "角色名称" })).not.toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+  });
 });

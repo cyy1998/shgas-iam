@@ -1,40 +1,21 @@
 import PositionsPage from "@admin/pages/positions";
 import PositionFormModal from "@admin/pages/positions/components/PositionFormModal";
-import { ConfigProvider, Modal, message } from "antd";
 import { HttpResponse, http } from "msw";
 import { type ComponentProps, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField, findModal } from "~admin/test/mocks/factories";
 import { adminPositionSearchResult } from "~admin/test/mocks/fixtures";
+import { mockAdminRpc } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { cleanup, render, screen, waitFor, within } from "~admin/test/render";
+import { render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
 
-vi.mock("@admin/constants/config", () => ({
-  API_PREFIX: "http://localhost",
-  SSO_CLIENT_CODE: "iam-admin",
-}));
-
-// jsdom does not finish CSS transitions; retain the real form and table behavior.
-vi.mock("@ant-design/pro-components", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@ant-design/pro-components")>();
-  const ModalForm = (props: ComponentProps<typeof actual.ModalForm>) => (
-    <actual.ModalForm
-      {...props}
-      modalProps={{
-        ...props.modalProps,
-        transitionName: "",
-        maskTransitionName: "",
-      }}
-    />
-  );
-  return { ...actual, ModalForm, default: { ...actual, ModalForm } };
+beforeEach(() => {
+  server.use(mockAdminRpc().handler);
 });
 
-ConfigProvider.config({
-  holderRender: (children) => <ConfigProvider theme={{ token: { motion: false } }}>{children}</ConfigProvider>,
-});
 function mutationResponse(procedure: string, changed: boolean) {
   const requests: unknown[] = [];
   server.use(
@@ -55,13 +36,6 @@ function mutationResponse(procedure: string, changed: boolean) {
   return requests;
 }
 
-afterEach(async () => {
-  cleanup();
-  message.destroy();
-  Modal.destroyAll();
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-});
-
 function Form({
   editing,
   onSuccess,
@@ -80,16 +54,12 @@ function Form({
 function renderForm(editing = false) {
   const onSuccess = vi.fn();
   return {
-    ...render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <Form editing={editing} onSuccess={onSuccess} />
-      </ConfigProvider>,
-    ),
+    ...render(<Form editing={editing} onSuccess={onSuccess} />),
     onSuccess,
   };
 }
 
-describe("PositionsPage mutation results through the position service", () => {
+describe("Position management", () => {
   const careerLevel = {
     entityType: "position",
     code: "career_level",
@@ -113,18 +83,14 @@ describe("PositionsPage mutation results through the position service", () => {
         return HttpResponse.json([{ result: { data: { changed: true, result: careerLevel } } }]);
       }),
     );
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     await screen.findByText(adminPositionSearchResult.result[0].posName);
     await user.click(screen.getByRole("button", { name: "自定义属性" }));
-    const drawer = within(await screen.findByRole("dialog", { name: "自定义属性定义" }));
+    const drawer = await findModal("自定义属性定义");
     await drawer.findByText("暂无自定义属性定义");
     await user.click(drawer.getByRole("button", { name: "新建属性定义" }));
-    await user.type(drawer.getByRole("textbox", { name: /属性编码/ }), "career_level");
-    await user.type(drawer.getByRole("textbox", { name: /显示名称/ }), "岗位职级");
+    fillField(drawer.getByRole("textbox", { name: /属性编码/ }), "career_level");
+    fillField(drawer.getByRole("textbox", { name: /显示名称/ }), "岗位职级");
     await user.click(drawer.getByRole("button", { name: "保存定义" }));
     expect(await drawer.findByText("岗位职级")).toBeInTheDocument();
     expect(definitionRequests).toMatchObject([{ "0": { entityType: "position", code: "career_level" } }]);
@@ -132,9 +98,9 @@ describe("PositionsPage mutation results through the position service", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "新建岗位" }));
     const form = within(await screen.findByRole("dialog"));
-    await user.type(form.getByRole("textbox", { name: "岗位编码" }), "POS-2");
-    await user.type(form.getByRole("textbox", { name: "岗位名称" }), "新岗位");
-    await user.type(await form.findByRole("textbox", { name: "岗位职级" }), "P5");
+    fillField(form.getByRole("textbox", { name: "岗位编码" }), "POS-2");
+    fillField(form.getByRole("textbox", { name: "岗位名称" }), "新岗位");
+    fillField(await form.findByRole("textbox", { name: "岗位职级" }), "P5");
     await user.click(form.getByRole("button", { name: "确 定" }));
     expect(await screen.findByText("创建成功")).toBeInTheDocument();
     expect(requests).toMatchObject([{ "0": { customAttributes: { career_level: "P5" } } }]);
@@ -157,14 +123,10 @@ describe("PositionsPage mutation results through the position service", () => {
         ]),
       ),
     );
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     const details = await screen.findAllByRole("button", { name: "详情" });
     await user.click(details[0]);
-    const drawer = within(await screen.findByRole("dialog", { name: "岗位详情" }));
+    const drawer = await findModal("岗位详情");
     expect(await drawer.findByText("P5")).toBeInTheDocument();
     await user.click(drawer.getByRole("button", { name: "关闭" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -181,16 +143,12 @@ describe("PositionsPage mutation results through the position service", () => {
     const requests = mutationResponse("create", true);
     const searches = vi.fn(() => HttpResponse.json([{ result: { data: adminPositionSearchResult } }]));
     server.use(http.get("*/rpc/admin.position.search", searches));
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     await screen.findByText(adminPositionSearchResult.result[0].posName);
     await user.click(screen.getByRole("button", { name: "新建岗位" }));
     const dialog = within(await screen.findByRole("dialog"));
-    await user.type(dialog.getAllByRole("textbox")[0], "  NEW  ");
-    await user.type(dialog.getAllByRole("textbox")[1], "  新岗位  ");
+    fillField(dialog.getAllByRole("textbox")[0], "  NEW  ");
+    fillField(dialog.getAllByRole("textbox")[1], "  新岗位  ");
     await user.click(dialog.getByRole("button", { name: "确 定" }));
     expect(await screen.findByText("创建成功")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -200,11 +158,7 @@ describe("PositionsPage mutation results through the position service", () => {
 
   it.each([true, false])("reports status changed=%s", async (changed) => {
     const requests = mutationResponse("updateStatus", changed);
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     await screen.findAllByText("编辑");
     const statusButtons = screen.getAllByRole("button", { name: "状态" });
     await user.hover(statusButtons[0]);
@@ -217,15 +171,10 @@ describe("PositionsPage mutation results through the position service", () => {
     const requests = mutationResponse("update", true);
     const searches = vi.fn(() => HttpResponse.json([{ result: { data: adminPositionSearchResult } }]));
     server.use(http.get("*/rpc/admin.position.search", searches));
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     await user.click((await screen.findAllByText("编辑"))[0]);
     const dialog = within(await screen.findByRole("dialog"));
-    await user.clear(dialog.getAllByRole("textbox")[1]);
-    await user.type(dialog.getAllByRole("textbox")[1], "  修改后的岗位  ");
+    fillField(dialog.getAllByRole("textbox")[1], "  修改后的岗位  ");
     const searchesBeforeSubmit = searches.mock.calls.length;
     await user.click(dialog.getByRole("button", { name: "确 定" }));
     expect(await screen.findByText("更新成功")).toBeInTheDocument();
@@ -246,11 +195,7 @@ describe("PositionsPage mutation results through the position service", () => {
 
   it("confirms deletion and reports a committed change", async () => {
     const requests = mutationResponse("delete", true);
-    const { user } = render(
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <PositionsPage />
-      </ConfigProvider>,
-    );
+    const { user } = render(<PositionsPage />);
     await user.click((await screen.findAllByText("删除"))[0]);
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: "确 定" }));
