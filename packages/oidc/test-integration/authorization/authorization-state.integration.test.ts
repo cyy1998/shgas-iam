@@ -1,19 +1,12 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts";
-import { createOidcAuthorization } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
-import { createOidcRedisTestScope } from "@iam/oidc/testing";
-import { createSessionRedisTestScope } from "@iam/session-kernel/testing";
-import type { SubjectAccessOperation } from "@iam/subject-access";
-import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@iam/subject-access";
-import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
+import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
 
 async function fixture() {
   const harness = createExclusiveRedisTestHarness();
-  const { url, registerStopExecutor } = harness;
+  const { url } = harness;
   let closePromise: Promise<void> | undefined;
   function trackConnection(redis: Redis) {
     harness.registerClient(redis);
@@ -24,92 +17,7 @@ async function fixture() {
     return closePromise;
   }
   try {
-    const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
-    const state = await createOidcRedisTestScope(url, registerStopExecutor);
-    const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-    const generation = randomUUID();
-    let operations: ReturnType<typeof createSubjectAccessOperations>;
-    const revocation = createSubjectAccessSessionRevocation(kernel, {
-      run: (callback) => operations.run(callback),
-    });
-    operations = createSubjectAccessOperations({
-      barrier: {
-        async readCommittedTransitionId() {
-          return generation;
-        },
-      },
-      revocation,
-    });
-    const root = await operations.run(async (operation) => {
-      const subjectIdentifier = randomUUID();
-      const permission = await operation.acquireForAuthentication(subjectIdentifier);
-      return await kernel.forOperation(operation).createUserSession({
-        subjectIdentifier,
-        subjectContext: operation.getSubjectContext(permission),
-        amr: ["pwd"],
-      });
-    });
-    const oidc = createOidcAuthorization({
-      kernel,
-      redis: state.redis,
-      namespace: state.namespace,
-      codeTtlSeconds: 30,
-      continuationTtlSeconds: 60,
-      admission: {
-        evaluate() {
-          throw new Error("Disabled admission must skip document evaluation");
-        },
-      },
-      clients: {
-        async acquire(clientCode) {
-          return {
-            kind: "present",
-            value: {
-              clientCode,
-              clientName: "OIDC application",
-              status: ClientStatus.Enable,
-              ssoEnabled: true,
-              admissionEnabled: false,
-              admissionFilter: null,
-              ssoConfig: {
-                protocol: ClientSsoProtocol.Oidc,
-                clientType: OidcClientType.Public,
-                redirectUris: ["https://rp.example/cb"],
-                postLogoutRedirectUris: [],
-                allowedScopes: [OidcScope.OpenId],
-              },
-            },
-          };
-        },
-      },
-    });
-    async function authorize(clientId: string, loggedIn = true) {
-      return await operations.run((operation) =>
-        oidc.forOperation(operation, "https://iam.example/oidc").authorize(
-          new URLSearchParams({
-            client_id: clientId,
-            redirect_uri: "https://rp.example/cb",
-            response_type: "code",
-            scope: "openid",
-            state: "state",
-            code_challenge: "a".repeat(43),
-            code_challenge_method: "S256",
-          }),
-          loggedIn ? { globalSessionToken: root.bearer } : {},
-        ),
-      );
-    }
-    return {
-      scope,
-      state,
-      kernel,
-      operations,
-      root,
-      authorize,
-      url,
-      trackConnection,
-      close,
-    };
+    return { ...(await createOidcProtocolFixture(harness)), url, trackConnection, close };
   } catch (error) {
     return await runWithOwnedTestResources<never>(async ({ registerCleanup }) => {
       registerCleanup(close);

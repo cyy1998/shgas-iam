@@ -188,112 +188,45 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
       },
       position: { code: "position-a", name: "甲岗位" },
     };
-    const invalidWires = [
-      {
-        version: 5,
-        subjectIdentifier,
-        profile: { employments: [baseEmployment] },
-      },
-      {
-        version: 5,
-        subjectIdentifier,
-        profile: {
-          employments: [
-            {
-              ...baseEmployment,
-              responsibilities: [
-                {
-                  type: {
-                    code: OrganizationResponsibilityTypeCode.Head,
-                    name: "WRONG",
-                  },
-                  targetOrganization: {
-                    code: "target-a",
-                    name: "目标甲",
-                    type: OrganizationType.Department,
-                    path: [
-                      {
-                        level: 1,
-                        distanceToTarget: 0,
-                        code: "different-target",
-                        name: "另一组织",
-                        type: OrganizationType.Department,
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        version: 5,
-        subjectIdentifier,
-        profile: {
-          employments: [
-            {
-              ...baseEmployment,
-              responsibilities: [
-                {
-                  type: {
-                    code: OrganizationResponsibilityTypeCode.Head,
-                    name: "负责人",
-                    unknown: true,
-                  },
-                  targetOrganization: {
-                    code: "target-a",
-                    name: "目标甲",
-                    type: OrganizationType.Department,
-                    path: [
-                      {
-                        level: 1,
-                        distanceToTarget: 0,
-                        code: "target-a",
-                        name: "目标甲",
-                        type: OrganizationType.Department,
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        version: 5,
-        subjectIdentifier,
-        profile: {
-          employments: [
-            {
-              ...baseEmployment,
-              responsibilities: [
-                {
-                  type: { code: "owner", name: "负责人" },
-                  targetOrganization: {
-                    code: "target-a",
-                    name: "目标甲",
-                    type: OrganizationType.Department,
-                    path: [
-                      {
-                        level: 1,
-                        distanceToTarget: 0,
-                        code: "target-a",
-                        name: "目标甲",
-                        type: OrganizationType.Department,
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      },
-    ];
+    const targetOrganization = {
+      code: "target-a",
+      name: "目标甲",
+      type: OrganizationType.Department,
+      path: [{ level: 1, distanceToTarget: 0, code: "target-a", name: "目标甲", type: OrganizationType.Department }],
+    };
+    const type = { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" };
+    const validResponsibility = { type, targetOrganization };
+    const wire = (employment: unknown) => ({
+      version: 5,
+      subjectIdentifier,
+      profile: { employments: [employment] },
+    });
+    expect(
+      CustomSsoSubjectProjectionSchema.safeParse(wire({ ...baseEmployment, responsibilities: [validResponsibility] }))
+        .success,
+    ).toBe(true);
 
-    for (const wire of invalidWires) expect(CustomSsoSubjectProjectionSchema.safeParse(wire).success).toBe(false);
+    for (const employment of [
+      baseEmployment,
+      {
+        ...baseEmployment,
+        responsibilities: [
+          {
+            type,
+            targetOrganization: { ...targetOrganization, path: baseEmployment.organization.path },
+          },
+        ],
+      },
+      ...[
+        { ...type, unknown: true },
+        { ...type, code: "owner" },
+      ].map((invalidType) => ({
+        ...baseEmployment,
+        responsibilities: [{ ...validResponsibility, type: invalidType }],
+      })),
+    ]) {
+      expect(CustomSsoSubjectProjectionSchema.safeParse(wire(employment)).success).toBe(false);
+    }
 
     const invalidProjection = {
       subjectIdentifier,

@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import Redis from "ioredis";
 import { createCustomSsoInventory, createCustomSsoMaintenance } from "./maintenance";
-import { createCustomSsoState } from "./protocol/state";
+import { createCustomSsoState, randomHandle } from "./protocol/state";
 import { createCustomSsoTokenState, tokenDigest } from "./protocol/token-state";
 
-export { createCustomSsoMaintenanceTestFixture } from "./grant/online-maintenance-fixture";
 export * from "./internal/audit";
 export * from "./internal/redirect-url.validator";
 
@@ -137,5 +136,86 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
       await redis.set(key, JSON.stringify({ ...record, ...patch }), "KEEPTTL");
     },
     close,
+  };
+}
+
+export function createCustomSsoMaintenanceTestFixture(redis: Redis, namespace: string) {
+  const prefix = `${namespace}:custom-sso:v1:`;
+  const state = createCustomSsoState(redis, namespace);
+  const tokens = createCustomSsoTokenState(redis, namespace);
+  async function seedContinuation(clientCode: string) {
+    const handle = await state.saveContinuation(
+      {
+        clientCode,
+        callbackEndpoint: "https://client.example/callback",
+        redirectUrl: "https://client.example/",
+        redeemer: "business",
+      },
+      "browser",
+      120,
+    );
+    return `${prefix}continuation:${tokenDigest(handle)}`;
+  }
+  return {
+    async seedVersionedKeys() {
+      const legacy = `${namespace}:custom-sso:v0:legacy:${randomUUID()}`;
+      const future = `${namespace}:custom-sso:v2:future:${randomUUID()}`;
+      const unversioned = `${namespace}:custom-sso:unversioned:${randomUUID()}`;
+      const queue = `${namespace}:custom-sso:v9:queue:${randomUUID()}`;
+      const members = `${namespace}:custom-sso:v3:members:${randomUUID()}`;
+      const events = `${namespace}:custom-sso:v4:events:${randomUUID()}`;
+      await redis.set(legacy, "{malformed");
+      await redis.hset(future, "field", "arbitrary");
+      await redis.zadd(unversioned, 1, "non-uuid");
+      await redis.rpush(queue, "arbitrary");
+      await redis.sadd(members, "arbitrary");
+      await redis.xadd(events, "*", "field", "arbitrary");
+      return [legacy, future, unversioned, queue, members, events];
+    },
+    async seedUnified(clientCode = "alpha") {
+      const identity = {
+        userSessionId: randomUUID(),
+        clientSessionId: randomUUID(),
+        userSessionInstance: randomUUID(),
+        clientSessionInstance: randomUUID(),
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 120000,
+      };
+      const bearer = randomHandle();
+      const token = {
+        ...identity,
+        version: 1 as const,
+        protocol: "custom_sso" as const,
+        purpose: "business" as const,
+        tokenId: randomUUID(),
+        clientCode,
+      };
+      await tokens.save(bearer, token);
+      await redis.set(`${prefix}token-id:${randomUUID()}`, tokenDigest(randomHandle()));
+      await state.saveCode({
+        ...identity,
+        version: 1,
+        protocol: "custom_sso",
+        codeId: randomHandle(),
+        clientCode,
+        callbackEndpoint: "https://client.example/callback",
+        redirectUrl: "https://client.example/",
+        redeemer: "business",
+      });
+      await seedContinuation(clientCode);
+      const keys = await redis.keys(`${prefix}*`);
+      for (const key of keys) await redis.persist(key);
+      return keys;
+    },
+    async seedCorruptUnified() {
+      const key = `${prefix}code:${tokenDigest(randomHandle())}`;
+      await redis.set(key, JSON.stringify({ version: 99, sensitive: "sensitive-fixture" }), "PX", 120000);
+      return key;
+    },
+    async seedUnknownUnifiedFamily() {
+      const key = `${prefix}unknown:${randomUUID()}`;
+      await redis.set(key, "unknown owner record", "PX", 120000);
+      return key;
+    },
   };
 }

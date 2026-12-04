@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { signingKeys } from "@iam/oidc/testing";
 import { requireExternalTestUrl } from "@iam/test-support/external-test-resources";
 import {
   runCommand,
@@ -8,7 +9,6 @@ import {
   withOwnedTemporaryDirectory,
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
-import { signingKeys } from "../../src/testing/oidc-signing.fixture";
 import { createEntryEnvironment } from "../support/api-env.fixture";
 
 const getDatabase = useDrizzlePostgresTestHarness();
