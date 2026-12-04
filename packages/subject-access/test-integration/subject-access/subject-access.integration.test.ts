@@ -519,7 +519,7 @@ describe("Subject Access transition recovery in Redis", () => {
     const expired = await writerBacklog.claimTransitionRecovery({ leaseDurationMs: 10, leaseToken: "old" });
     if (!expired) throw new Error("Expected an initial transition recovery lease");
     const resolution = { status: "rolled_back" } as const;
-    await Bun.sleep(10);
+    await Bun.sleep(25);
 
     expect(await writerBacklog.reconcileTransitionRecovery({ lease: expired, resolution })).toBe("lease_expired");
     expect(await writerBacklog.rescheduleTransitionRecovery({ lease: expired, retryDelayMs: 60_000 })).toBe(
