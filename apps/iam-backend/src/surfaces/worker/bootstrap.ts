@@ -11,6 +11,7 @@ import {
   createSubjectAccessTransitionRecovery,
 } from "@backend/identity/subject-access/recovery";
 import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
+import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
 import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
@@ -186,6 +187,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
         entryPath: options.entryPath,
         enabledModuleKeys,
         logger: runtime.logger,
+        closePostgresInvocation: closeMaintenancePostgresInvocation,
       });
       scheduleCleanups.push(() => schedule.close());
     }

@@ -37,8 +37,11 @@ beforeEach(async () => {
     VALUES ('00000000-0000-4000-8000-000000000101','{"change":{"kind":"user","userId":1}}')`;
 });
 afterAll(async () => {
-  await resetRedisTestDatabase([]);
-  await harness?.close();
+  try {
+    await resetRedisTestDatabase([]);
+  } finally {
+    await harness?.close();
+  }
 });
 
 test("the actual User Document verification deadline cancels only its owned blocked read and never reports partial success", async () => {

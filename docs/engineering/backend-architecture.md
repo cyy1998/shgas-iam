@@ -6,13 +6,13 @@
 
 `apps/iam-backend/src` 采用模块化单体。五个核心模块各自持有一类业务事实或基础设施。
 
-| 模块        | 职责                                                                 | 允许依赖的核心模块                  |
-| ----------- | -------------------------------------------------------------------- | ----------------------------------- |
-| `directory` | 持有目录源事实及其写入规则，涵盖组织、用户、任职、Client、角色与委托 | `platform`                          |
-| `identity`  | 持有认证与访问状态，执行账号生命周期、Subject Access 和会话管理      | `directory`、`platform`             |
-| `documents` | 从源事实构建、发布和恢复目录文档，对外提供查询与主体 Facts           | `directory`、`identity`、`platform` |
-| `protocols` | 实现 OIDC 与 Custom SSO 各自的协议状态机                             | `directory`、`identity`、`platform` |
-| `platform`  | 封装 PostgreSQL、Redis、事务、HTTP 和进程资源等基础设施              | 无                                  |
+| 模块        | 职责                                                                 | 允许依赖的核心模块                                |
+| ----------- | -------------------------------------------------------------------- | ------------------------------------------------- |
+| `directory` | 持有目录源事实及其写入规则，涵盖组织、用户、任职、Client、角色与委托 | `platform`                                        |
+| `identity`  | 持有认证与访问状态，执行账号生命周期、Subject Access 和会话管理      | `directory`、`platform`                           |
+| `documents` | 从源事实构建、发布和恢复目录文档，对外提供查询与主体 Facts           | `directory`、`identity`、`platform`               |
+| `protocols` | 实现 OIDC 与 Custom SSO 各自的协议状态机                             | `directory/domain/client`、`identity`、`platform` |
+| `platform`  | 封装 PostgreSQL、Redis、事务、HTTP 和进程资源等基础设施              | 无                                                |
 
 依赖表是核心模块的有向无环图。OIDC 与 Custom SSO 互不依赖，通过目录规则、身份能力和注入的投影依赖完成协议操作。四个业务模块通过框架中性的接口协作，禁止直接依赖 `platform/http`、Hono 和 tRPC。
 
@@ -48,7 +48,7 @@
 ### Transactions 与 afterCommit
 
 - 同生共死的数据库写入共用一个 `SourceUnitOfWork`。命令将当前 `SourceTx` 传给数据库、审计和文档 Outbox 等参与者，共用 SQL 会话、可观测上下文和 `afterCommit` 注册口。`SourceTx.db` 的类型为 `SqlSession = Omit<DbTransaction, "transaction">`，事务内参与者通过该类型取得 SQL 能力。
-- **禁止嵌套 UnitOfWork**。`AsyncLocalStorage` 在数据库事务回调内记录当前事务。在此期间进入任何 UnitOfWork 会抛出 `NestedUnitOfWorkError`，避免内层提交后任务提前执行。事务回调结束即退出该上下文，随后在提交成功后运行 `afterCommit`。
+- **禁止嵌套 UnitOfWork**。`AsyncLocalStorage` 在数据库事务运行期间标记活动状态，在此期间进入任何 UnitOfWork 都会抛出 `NestedUnitOfWorkError`，避免内层提交后任务提前执行。数据库事务结束时即清除该活动标记，提交后的 `afterCommit` 或异步续接均可正常开启新事务。
 - 事务内只做可回滚写入；网络、Redis、会话撤销、通知与缓存失效放在事务外或 `afterCommit`。提交后按注册顺序尝试全部任务：`required` 失败记错并在全部尝试后报错，`bestEffort` 记告警并保留业务成功。
 - 事务适配器原样抛回 callback 错误时，UnitOfWork 按错误对象身份记录一次回滚确认，供 Subject Access 决定是否恢复前一屏障；COMMIT 结果未知时交由各 owner 对照持久事实恢复。
 

@@ -83,6 +83,7 @@ const backendDependencies = new Map<string, readonly string[]>([
   ["directory", ["platform"]],
   ["platform", []],
 ]);
+const protocolDirectoryNamedInterfaces = new Set([`${backendSource}/directory/domain/client/index.ts`]);
 const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
 const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
 const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
@@ -943,7 +944,7 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
           isAtOrBelow(target, `${dbPath}/relations`) ||
           target === `${dbPath}/sql` ||
           target === `${dbPath}/query-utils` ||
-          (!bootstrap && target === dbPath))
+          (!bootstrap && isAtOrBelow(target, dbPath)))
       ) {
         report("surface-adapter-purity", file, line, `Use the owning module's operation: "${moduleSpecifier}".`);
       }
@@ -951,8 +952,8 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
 
       const [targetOwner = "", targetRole] = target.slice(backendSource.length + 1).split("/");
       const sameOwner = owner === targetOwner && (owner !== "surfaces" || role === targetRole);
+      const targetFile = resolved === undefined ? undefined : resolveBackendSourceFile(resolved, sourceFiles);
       if (!sameOwner && resolved !== undefined) {
-        const targetFile = resolveBackendSourceFile(resolved, sourceFiles);
         if (!targetFile || targetFile.split("/").includes("internal") || !namedInterfaceFiles.has(targetFile)) {
           report(
             "named-interface-privacy",
@@ -965,7 +966,9 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
       const allowed =
         owner === "entry"
           ? targetOwner === "surfaces" && targetRole === stripExt(role)
-          : sameOwner || allowedOwners.includes(targetOwner);
+          : owner === "protocols" && targetOwner === "directory"
+            ? targetFile !== undefined && protocolDirectoryNamedInterfaces.has(targetFile)
+            : sameOwner || allowedOwners.includes(targetOwner);
       if (!allowed) {
         report("backend-module-matrix", file, line, `Invalid backend dependency: "${moduleSpecifier}".`);
       }
@@ -989,6 +992,18 @@ function resolveBackendSourceFile(target: string, sourceFiles: ReadonlySet<strin
 
 function checkBackendSourceSyntax(file: string, sourceFile: ts.SourceFile, report: Report) {
   const explicitExports = namedInterfaceFiles.has(file) && !wildcardExportExceptions.has(file);
+  const namespaceImports = new Set<string>();
+  if (explicitExports) {
+    for (const statement of sourceFile.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        statement.importClause?.namedBindings &&
+        ts.isNamespaceImport(statement.importClause.namedBindings)
+      ) {
+        namespaceImports.add(statement.importClause.namedBindings.name.text);
+      }
+    }
+  }
   const visit = (node: ts.Node) => {
     if (isModuleLoad(node)) {
       const [specifier] = node.arguments;
@@ -1001,17 +1016,52 @@ function checkBackendSourceSyntax(file: string, sourceFile: ts.SourceFile, repor
         );
       }
     }
+    if (explicitExports && ts.isExportDeclaration(node)) {
+      const reexportsNamespace =
+        !node.exportClause ||
+        ts.isNamespaceExport(node.exportClause) ||
+        (!node.moduleSpecifier &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.some((element) =>
+            namespaceImports.has((element.propertyName ?? element.name).text),
+          ));
+      if (reexportsNamespace) {
+        report(
+          "named-interface-exports",
+          file,
+          lineOf(sourceFile, node),
+          "List the Named Interface's exports explicitly.",
+        );
+      }
+    }
+    if (explicitExports && ts.isExportAssignment(node)) {
+      const exported = unwrapExpression(node.expression);
+      if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+        report(
+          "named-interface-exports",
+          file,
+          lineOf(sourceFile, node),
+          "List the Named Interface's exports explicitly.",
+        );
+      }
+    }
     if (
       explicitExports &&
-      ts.isExportDeclaration(node) &&
-      (!node.exportClause || ts.isNamespaceExport(node.exportClause))
+      ts.isVariableStatement(node) &&
+      node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
     ) {
-      report(
-        "named-interface-exports",
-        file,
-        lineOf(sourceFile, node),
-        "List the Named Interface's exports explicitly.",
-      );
+      for (const declaration of node.declarationList.declarations) {
+        if (!declaration.initializer) continue;
+        const exported = unwrapExpression(declaration.initializer);
+        if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+          report(
+            "named-interface-exports",
+            file,
+            lineOf(sourceFile, declaration),
+            "List the Named Interface's exports explicitly.",
+          );
+        }
+      }
     }
     if (ts.isIdentifier(node) && node.text === "mapUnitOfWork") {
       report("backend-port-hygiene", file, lineOf(sourceFile, node), "Pass the shared SourceTx directly.");

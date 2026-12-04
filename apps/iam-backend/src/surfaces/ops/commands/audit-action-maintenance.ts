@@ -1,6 +1,5 @@
 import process from "node:process";
-import type { AuditActionMaintenanceMode } from "@backend/platform/db/audit";
-import { runAuditActionMaintenanceCommand } from "@backend/surfaces/ops/bootstrap";
+import { type AuditActionMaintenanceMode, runAuditActionMaintenanceCommand } from "@backend/surfaces/ops/bootstrap";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
 import { parseAuditActionMaintenanceCommandEnv } from "@backend/surfaces/ops/env";
 

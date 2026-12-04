@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
-import { verifyEmployments } from "@backend/directory/employment/verify";
-import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
 import { closeMaintenanceResources } from "@backend/platform/runtime/maintenance";
+import { createEmploymentVerifyCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
 
 async function main(args: string[], context: CommandContext) {
@@ -15,17 +14,16 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  // Keep the diagnostic's existing disabled statement deadline.
-  const resources = createMaintenancePostgresResources({ databaseUrl: env.databaseUrl, deadlineMs: 0 });
+  const command = createEmploymentVerifyCommandComposition(env.databaseUrl);
   try {
     logger.info({}, "Employment verification started");
-    const report = await verifyEmployments(resources.db);
+    const report = await command.verify();
     logger.info({ ...report }, "Employment verification completed");
     if (report.status === "failed") context.exitCode = 1;
   } catch (error) {
-    await closeMaintenanceResources([Promise.reject(error), resources.close("command-completed")]);
+    await closeMaintenanceResources([Promise.reject(error), command.close("command-completed")]);
   }
-  await resources.close("command-completed");
+  await command.close("command-completed");
 }
 
 export async function run(args: string[], context: CommandContext = process) {

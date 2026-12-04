@@ -99,6 +99,36 @@ describe("createUnitOfWork", () => {
     expect(events).toEqual(["commit", "new transaction", "commit"]);
   });
 
+  test("allows a continuation created inside a transaction to open a new transaction after commit", async () => {
+    const events: string[] = [];
+    const uow = createUnitOfWork({
+      db: {
+        async transaction<T>(callback: (tx: object) => Promise<T>) {
+          const result = await callback({});
+          events.push("commit");
+          return result;
+        },
+      },
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+    const releaseContinuation = Promise.withResolvers<void>();
+    let continuation: Promise<string> | undefined;
+
+    await uow.transaction(async () => {
+      continuation = releaseContinuation.promise.then(() =>
+        uow.transaction(async () => {
+          events.push("continuation transaction");
+          return "continuation";
+        }),
+      );
+    });
+
+    releaseContinuation.resolve();
+    expect(await continuation).toBe("continuation");
+    expect(events).toEqual(["commit", "continuation transaction", "commit"]);
+  });
+
   test("marks only the callback error rethrown after rollback as confirmed, once", async () => {
     const failure = new Error("callback failed");
     const uow = createUnitOfWork({

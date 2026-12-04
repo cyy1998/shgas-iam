@@ -1,4 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
+import { verifyEmployments } from "@backend/directory/employment/verify";
+import {
+  type InitializationInput,
+  type InitializationSecrets,
+  initializeSourceFacts,
+  verifyInitializationSource,
+} from "@backend/directory/initialization/source";
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/maintenance";
 import { createInternalUserDocumentQueryRepository, parsePublishedUserDocumentRow } from "@backend/documents/core/user";
 import {
@@ -21,6 +28,7 @@ import type { Logger } from "pino";
 import type { CommandContext } from "./command-context";
 import { loadOpsEnvironment } from "./env";
 
+export type { AuditActionMaintenanceMode };
 export { loadOpsEnvironment };
 
 const commands = {
@@ -166,6 +174,32 @@ export function createUserDocumentReadinessCommandComposition(options: {
       closing ??= closeMaintenanceResources([Promise.resolve().then(() => redis?.close()), postgres.close(reason)]);
       return closing;
     },
+  };
+}
+
+export function createEmploymentVerifyCommandComposition(databaseUrl: string) {
+  // Keep the diagnostic's existing disabled statement deadline.
+  const resources = createMaintenancePostgresResources({ databaseUrl, deadlineMs: 0 });
+  return {
+    verify: () => verifyEmployments(resources.db),
+    close: resources.close,
+  };
+}
+
+export function createInitializationCommandComposition(options: { databaseUrl: string; deadlineMs: number }) {
+  const postgres = createMaintenancePostgresResources({
+    databaseUrl: options.databaseUrl,
+    deadlineMs: options.deadlineMs,
+    scope: "user",
+  });
+  return {
+    initializeSource: (input: InitializationInput, secrets: InitializationSecrets) =>
+      initializeSourceFacts(postgres.db, input, secrets),
+    verifySource: (input: InitializationInput, secrets: InitializationSecrets) =>
+      verifyInitializationSource(postgres.db, input, secrets),
+    completePublishedAccess: (input: Omit<Parameters<typeof completePublishedInitializationAccess>[0], "db">) =>
+      completePublishedInitializationAccess({ ...input, db: postgres.db }),
+    close: postgres.close,
   };
 }
 

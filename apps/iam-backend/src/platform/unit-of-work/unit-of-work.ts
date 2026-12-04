@@ -11,7 +11,7 @@ import { createAfterCommitPort, runAfterCommitTasks } from "./after-commit";
 import { NestedUnitOfWorkError } from "./errors";
 
 const rollbackConfirmedErrors = new WeakSet<object>();
-const activeTransaction = new AsyncLocalStorage<boolean>();
+const activeTransaction = new AsyncLocalStorage<{ active: boolean }>();
 
 export interface TransactionalDbPort<Tx> {
   transaction: <T>(callback: (tx: Tx) => Promise<T>) => Promise<T>;
@@ -68,7 +68,7 @@ export function createUnitOfWork<Tx, TxPorts extends object>(
 ): UnitOfWorkPort<TxPorts> {
   return {
     async transaction(callback, transactionOptions) {
-      if (activeTransaction.getStore()) throw new NestedUnitOfWorkError();
+      if (activeTransaction.getStore()?.active) throw new NestedUnitOfWorkError();
 
       const afterCommitTasks: AfterCommitTask[] = [];
       const afterCommit = createAfterCommitPort(afterCommitTasks).afterCommit;
@@ -77,9 +77,10 @@ export function createUnitOfWork<Tx, TxPorts extends object>(
       let callbackFailure: unknown;
       let callbackRejected = false;
       let result: Awaited<ReturnType<typeof callback>>;
+      const state = { active: true };
       try {
         result = await options.db.transaction((tx) =>
-          activeTransaction.run(true, async () => {
+          activeTransaction.run(state, async () => {
             if (options.prepare) await options.prepare(tx);
             const txPorts = options.createTxPorts(tx, { afterCommit, observability });
             try {
@@ -97,6 +98,8 @@ export function createUnitOfWork<Tx, TxPorts extends object>(
       } catch (error) {
         if (callbackRejected && error === callbackFailure) markTransactionRollbackConfirmed(error);
         throw error;
+      } finally {
+        state.active = false;
       }
 
       await runAfterCommitTasks(afterCommitTasks, options.logger, observability);

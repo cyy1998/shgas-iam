@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
 import { spawnOwnedProcessTree, waitForOwnedProcessTree } from "@backend/platform/runtime/process/owned-process-tree";
 import { type DocumentRepairInvocation, documentRepairProcessEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { DOCUMENT_REPAIR_CLEANUP_FAILURE_EXIT_CODE } from "@backend/surfaces/worker/maintenance/document-repair-protocol";
@@ -19,12 +18,19 @@ export interface DocumentRepairRunResult {
   error?: unknown;
 }
 
+type CloseMaintenancePostgresInvocation = (options: {
+  databaseUrl: string;
+  scope: "user" | "organization";
+  invocationId: string;
+}) => Promise<void>;
+
 export function startDocumentRepairSchedule(options: {
   document: "user" | "organization";
   env: WorkerEnv;
   entryPath?: string;
   enabledModuleKeys: readonly string[];
   logger: Pick<WorkerLogger, "info" | "error">;
+  closePostgresInvocation?: CloseMaintenancePostgresInvocation;
   run?: (signal: AbortSignal) => Promise<DocumentRepairRunResult>;
 }) {
   const config = (options.document === "user" ? options.env.userDocument : options.env.organizationDocument).repair;
@@ -32,7 +38,16 @@ export function startDocumentRepairSchedule(options: {
   const eventPrefix = `${options.document === "user" ? "user_document" : "organization_document"}.repair`;
   const run =
     options.run ??
-    ((signal) => runRepairCommand(options.env, options.document, options.entryPath ?? sourceEntry, signal));
+    ((signal) => {
+      if (!options.closePostgresInvocation) throw new Error("closePostgresInvocation is required when run is omitted");
+      return runRepairCommand(
+        options.env,
+        options.document,
+        options.entryPath ?? sourceEntry,
+        options.closePostgresInvocation,
+        signal,
+      );
+    });
   let stopped = !config.enabled || !options.enabledModuleKeys.includes(`${options.document}-document`);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: Promise<void> | undefined;
@@ -101,6 +116,7 @@ async function runRepairCommand(
   env: WorkerEnv,
   document: "user" | "organization",
   entryPath: string,
+  closePostgresInvocation: CloseMaintenancePostgresInvocation,
   signal: AbortSignal,
 ): Promise<DocumentRepairRunResult> {
   signal.throwIfAborted();
@@ -141,7 +157,7 @@ async function runRepairCommand(
   let postgresCleanupFailure: unknown;
   if (!result.cleanupFailure) {
     try {
-      await closeMaintenancePostgresInvocation({
+      await closePostgresInvocation({
         databaseUrl: env.databaseUrl,
         scope: document,
         invocationId: invocation.postgresInvocationId,
