@@ -6,6 +6,9 @@ x-official-web-contexts: &official-web-contexts
   docker.xuanyuan.run/node:24.22.3-alpine: docker-image://docker.io/library/node:24.22.3-alpine
   docker.xuanyuan.run/nginx:1.31.9-alpine: docker-image://docker.io/library/nginx:1.31.9-alpine
 
+x-official-npm-args: &official-npm-args
+  NPM_REGISTRY: https://registry.npmjs.org
+
 services:
   apisix:
     build:
@@ -15,33 +18,41 @@ services:
       cache_from: ["type=gha,scope=e2e-e2e-stubs"]
   auth-api:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-auth-api"]
   sso-api:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-sso-api"]
   integration-api:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-integration-api"]
   admin-api:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-admin-api"]
   worker:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-worker"]
   gateway-api:
     build:
+      args: *official-npm-args
       additional_contexts: *official-bun-contexts
       cache_from: ["type=gha,scope=e2e-gateway-api"]
   admin:
     build:
+      args: *official-npm-args
       additional_contexts: *official-web-contexts
       cache_from: ["type=gha,scope=e2e-admin"]
   sso:
     build:
+      args: *official-npm-args
       additional_contexts: *official-web-contexts
       cache_from: ["type=gha,scope=e2e-sso"]
