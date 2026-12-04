@@ -1,6 +1,10 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import type { EmploymentRepository } from "@admin-api/services/employment/employment.repository";
 import { assertEmploymentOrganizationScope } from "@admin-api/services/employment/employment-organization-scope";
 import {
   EmploymentStatus,
@@ -19,11 +23,64 @@ import {
   getEmploymentDate,
   getEmploymentStatusForDate,
 } from "@iam/domain/employment/employment-date";
+import type { Organization } from "@iam/domain/organization";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
+import type { Position } from "@iam/domain/position";
 import { PositionNotFoundError } from "@iam/domain/position";
+import type { User } from "@iam/domain/user";
 import { UserNotFoundError } from "@iam/domain/user";
-import type { CreateEmploymentUseCaseDeps } from "./create-employment.port";
-import type { CreateEmploymentInput, CreateEmploymentOptions } from "./create-employment.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+interface CreateEmploymentInput {
+  username: string;
+  orgCode: string;
+  expectedAncestorOrgCode?: string;
+  posCode: string;
+  isPrimary?: boolean;
+  startTime?: string | null;
+  endTime?: string | null;
+  description?: string | null;
+}
+
+interface CreateEmploymentOptions {
+  authorization?: AdminEmploymentAuthorization;
+  auditContext?: AdminAuditContext;
+}
+
+export interface CreateEmploymentTransactionPorts {
+  employmentStore: Pick<
+    EmploymentRepository,
+    | "createEmploymentRecord"
+    | "getOpenEmploymentByUserOrgPosId"
+    | "getOpenPrimaryEmploymentIdsByUserId"
+    | "lockEmploymentsByIds"
+    | "updateEmploymentRecord"
+  >;
+  organizationReader: {
+    getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
+    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+  };
+  positionReader: {
+    getPositionByCode: (posCode: string) => Promise<Position | null>;
+  };
+  userReader: {
+    getUserByUsernameForAdmin: (username: string) => Promise<User | null>;
+  };
+  auditLogWriter: AuditLogWriterPort;
+  userDocumentInvalidation: {
+    recordChanges: (
+      changes: readonly {
+        readonly kind: "employment";
+        readonly userId: number;
+      }[],
+    ) => Promise<void>;
+  };
+}
+
+export interface CreateEmploymentUseCaseDeps {
+  clock: { nowDate: () => Date };
+  uow: UnitOfWorkPort<CreateEmploymentTransactionPorts>;
+}
 
 export function createCreateEmploymentUseCase(deps: CreateEmploymentUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

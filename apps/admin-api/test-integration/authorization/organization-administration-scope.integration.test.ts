@@ -1,30 +1,19 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { organizationClosures, organizations } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrgTree } from "@iam/db/testing/seed";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { and, eq } from "drizzle-orm";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-
+const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
-  await harness.reset();
-  await seedOrganizationForest(harness.db);
-});
-
-afterAll(async () => {
-  await harness.close();
+  await seedOrganizationForest(getPg().db);
 });
 
 describe("HR Organization administration scope", () => {
@@ -93,23 +82,16 @@ describe("HR Organization administration scope", () => {
     );
     expect(created).toMatchObject({ changed: true, result: { status: OrganizationStatus.Enable } });
 
-    const createdRows = await harness.db
-      .select({
-        id: organizations.id,
-        orgName: organizations.orgName,
-        parentId: organizations.parentId,
-      })
-      .from(organizations)
-      .where(eq(organizations.orgCode, "A-NEW"));
+    const createdRows = await getPg().db.query.organizations.findMany({
+      columns: { id: true, orgName: true, parentId: true },
+      where: { orgCode: "A-NEW" },
+    });
     expect(createdRows).toHaveLength(1);
     expect(createdRows[0]).toMatchObject({ orgName: "A New Child", parentId: 10 });
-    const closureRows = await harness.db
-      .select({
-        ancestorId: organizationClosures.ancestorId,
-        depth: organizationClosures.depth,
-      })
-      .from(organizationClosures)
-      .where(eq(organizationClosures.descendantId, createdRows[0]!.id));
+    const closureRows = await getPg().db.query.organizationClosures.findMany({
+      columns: { ancestorId: true, depth: true },
+      where: { descendantId: createdRows[0]!.id },
+    });
     expect(closureRows).toEqual([
       { ancestorId: 10, depth: 1 },
       { ancestorId: createdRows[0]!.id, depth: 0 },
@@ -131,10 +113,10 @@ describe("HR Organization administration scope", () => {
       ),
     );
     expect(createProbeFailure).toBeInstanceOf(OrganizationNotFoundError);
-    const outsideAfterProbe = await harness.db
-      .select({ orgName: organizations.orgName })
-      .from(organizations)
-      .where(eq(organizations.orgCode, "OUTSIDE"));
+    const outsideAfterProbe = await getPg().db.query.organizations.findMany({
+      columns: { orgName: true },
+      where: { orgCode: "OUTSIDE" },
+    });
     expect(outsideAfterProbe).toEqual([{ orgName: "Outside" }]);
 
     const updated = await service.updateOrganization(
@@ -147,10 +129,10 @@ describe("HR Organization administration scope", () => {
       authorization,
     );
     expect(updated).toEqual({ changed: true, result: null });
-    const renamedRows = await harness.db
-      .select({ orgName: organizations.orgName, orgType: organizations.orgType })
-      .from(organizations)
-      .where(eq(organizations.orgCode, "A-LEAF"));
+    const renamedRows = await getPg().db.query.organizations.findMany({
+      columns: { orgName: true, orgType: true },
+      where: { orgCode: "A-LEAF" },
+    });
     expect(renamedRows).toEqual([
       {
         orgName: "Renamed Leaf",
@@ -162,10 +144,10 @@ describe("HR Organization administration scope", () => {
       service.updateOrganization("OUTSIDE", { orgName: "Forbidden Rename" }, undefined, authorization),
     );
     expect(failure).toBeInstanceOf(OrganizationNotFoundError);
-    const outsideRows = await harness.db
-      .select({ orgName: organizations.orgName })
-      .from(organizations)
-      .where(and(eq(organizations.orgCode, "OUTSIDE"), eq(organizations.isDelete, false)));
+    const outsideRows = await getPg().db.query.organizations.findMany({
+      columns: { orgName: true },
+      where: { orgCode: "OUTSIDE", isDelete: false },
+    });
     expect(outsideRows).toEqual([{ orgName: "Outside" }]);
   });
 
@@ -194,13 +176,10 @@ describe("HR Organization administration scope", () => {
     expect(search.total).toBe(7);
     expect(outsideDetail.orgCode).toBe("OUTSIDE");
     expect(created).toMatchObject({ changed: true, result: { status: OrganizationStatus.Enable } });
-    const createdRows = await harness.db
-      .select({
-        parentId: organizations.parentId,
-        level: organizations.level,
-      })
-      .from(organizations)
-      .where(eq(organizations.orgCode, "NEW-ROOT"));
+    const createdRows = await getPg().db.query.organizations.findMany({
+      columns: { parentId: true, level: true },
+      where: { orgCode: "NEW-ROOT" },
+    });
     expect(createdRows).toEqual([
       {
         parentId: -1,
@@ -211,9 +190,9 @@ describe("HR Organization administration scope", () => {
 });
 
 function createService() {
-  const repositories = createAdminApiRepositories(harness.db);
+  const repositories = createAdminApiRepositories(getPg().db);
   const unitOfWork = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getPg().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries() {
@@ -241,62 +220,34 @@ function createService() {
 }
 
 async function scopedAuthorization() {
-  const { db } = harness;
+  const { db } = getPg();
   const actor = await seedHrActor(db, [10, 20]);
   return await createTestAdminPolicy(db).getOrganizationAuthorization(actor);
 }
 
 async function seedOrganizationForest(db: DbClient) {
-  await db
-    .insert(organizations)
-    .values([
-      organization(10, "ROOT-A", "Root A", -1, OrganizationLevel.One, 1),
-      organization(11, "A-BRANCH", "A Branch", 10, OrganizationLevel.Two, 1),
-      organization(12, "A-LEAF", "A Leaf", 10, OrganizationLevel.Two, 2),
-      organization(20, "ROOT-B", "Root B", -1, OrganizationLevel.One, 2),
-      organization(21, "B-LEAF", "B Leaf", 20, OrganizationLevel.Two, 1),
-      organization(30, "OUTSIDE", "Outside", -1, OrganizationLevel.One, 3),
-      organization(31, "OUT-LEAF", "Outside Leaf", 30, OrganizationLevel.Two, 1),
-    ]);
-  await db
-    .insert(organizationClosures)
-    .values([
-      closure(10, 10, 0),
-      closure(11, 11, 0),
-      closure(12, 12, 0),
-      closure(10, 11, 1),
-      closure(10, 12, 1),
-      closure(20, 20, 0),
-      closure(21, 21, 0),
-      closure(20, 21, 1),
-      closure(30, 30, 0),
-      closure(31, 31, 0),
-      closure(30, 31, 1),
-    ]);
-}
-
-function organization(
-  id: number,
-  orgCode: string,
-  orgName: string,
-  parentId: number,
-  level: OrganizationLevel,
-  orderNum: number,
-) {
-  return {
-    id,
-    orgCode,
-    orgName,
-    parentId,
-    businessParentId: parentId,
-    path: parentId === -1 ? `/${id}` : `/${parentId}/${id}`,
-    level,
-    orgType: OrganizationType.Department,
-    orderNum,
-    status: OrganizationStatus.Enable,
-  };
-}
-
-function closure(ancestorId: number, descendantId: number, depth: number) {
-  return { ancestorId, descendantId, depth };
+  await seedOrgTree(db, {
+    id: 10,
+    orgCode: "ROOT-A",
+    orgName: "Root A",
+    orderNum: 1,
+    children: [
+      { id: 11, orgCode: "A-BRANCH", orgName: "A Branch", businessParentId: 10, orderNum: 1 },
+      { id: 12, orgCode: "A-LEAF", orgName: "A Leaf", businessParentId: 10, orderNum: 2 },
+    ],
+  });
+  await seedOrgTree(db, {
+    id: 20,
+    orgCode: "ROOT-B",
+    orgName: "Root B",
+    orderNum: 2,
+    children: [{ id: 21, orgCode: "B-LEAF", orgName: "B Leaf", businessParentId: 20, orderNum: 1 }],
+  });
+  await seedOrgTree(db, {
+    id: 30,
+    orgCode: "OUTSIDE",
+    orgName: "Outside",
+    orderNum: 3,
+    children: [{ id: 31, orgCode: "OUT-LEAF", orgName: "Outside Leaf", businessParentId: 30, orderNum: 1 }],
+  });
 }

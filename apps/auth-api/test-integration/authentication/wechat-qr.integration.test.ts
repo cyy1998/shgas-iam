@@ -2,7 +2,6 @@ import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { createAuthApiApp } from "@auth-api/app";
 import { createAuthApiComposition } from "@auth-api/composition";
-import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
 import { getWechatLoginLogPath } from "@auth-api/routes/sso/wechat-login-log-path";
 import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import createApp from "@iam/api-core/core/create-app";
@@ -22,15 +21,9 @@ import {
 } from "@iam/contracts";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
-import {
-  auditLogs,
-  clients as clientTable,
-  userDocumentOutboxEntries,
-  users,
-  userWechatExternalBindings,
-} from "@iam/db/schema";
+import { auditLogs, userDocumentOutboxEntries, users, userWechatExternalBindings } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { publishUserDocument } from "@iam/documents/testing";
+import { seedClient, seedUser } from "@iam/db/testing/seed";
 import { createLoginCredential } from "@iam/login-credential";
 import { createOidcAuthorization, OidcProtocolError } from "@iam/oidc";
 import { createSessionKernel } from "@iam/session-kernel";
@@ -158,11 +151,10 @@ async function setup(
     password,
   });
   const clientCode = "qr-client";
-  await pg.db.insert(clientTable).values({
+  await seedClient(pg.db, {
     clientCode,
     clientName: "QR Application",
     clientSecret: "fixture",
-    extAttributes: {},
     status: ClientStatus.Enable,
     ssoEnabled: true,
     ssoConfig:
@@ -322,6 +314,12 @@ async function startQr(f: Fixture) {
   return qr;
 }
 
+function postDesktopJson(f: Fixture, suffix: string, body: object, peerIp?: string, headers?: HeadersInit) {
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set("Content-Type", "application/json");
+  return desktop(f, suffix, { method: "POST", headers: requestHeaders, body: JSON.stringify(body) }, peerIp);
+}
+
 function bindPassword(f: Fixture, requestId: string, username = "test-qr-user") {
   const credential = createLoginCredential({
     username,
@@ -332,19 +330,11 @@ function bindPassword(f: Fixture, requestId: string, username = "test-qr-user") 
     nonce: randomUUID(),
     wechatQrRequestId: requestId,
   });
-  return desktop(f, `/${requestId}/bind/password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ credential }),
-  });
+  return postDesktopJson(f, `/${requestId}/bind/password`, { credential });
 }
 
 async function bindSms(f: Fixture, requestId: string, code?: string, phoneNumber = mobile) {
-  return desktop(f, `/${requestId}/bind/sms${code === undefined ? "/send" : ""}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phoneNumber, code }),
-  });
+  return postDesktopJson(f, `/${requestId}/bind/sms${code === undefined ? "/send" : ""}`, { phoneNumber, code });
 }
 
 function deliveredWechatCode(message: string | undefined) {
@@ -469,11 +459,9 @@ test("WeCom codes are scoped to the QR request, the current account and its phon
   await db.update(users).set({ mobile: replacementPhone }).where(eq(users.id, f.userId));
   await expectCodeRejected(await bindSms(f, qr.requestId, code, replacementPhone));
 
-  const subjectIdentifier = randomUUID();
-  await db.insert(users).values({
+  const { id, subjectIdentifier } = await seedUser(db, {
     username: "new-phone-owner",
-    name: "New Phone Owner",
-    subjectIdentifier,
+    subjectIdentifier: randomUUID(),
     status: UserStatus.Enable,
     mobile,
   });
@@ -483,7 +471,7 @@ test("WeCom codes are scoped to the QR request, the current account and its phon
   );
   await expectCodeRejected(await bindSms(f, qr.requestId, code));
 
-  await db.update(users).set({ mobile: null }).where(eq(users.subjectIdentifier, subjectIdentifier));
+  await db.update(users).set({ mobile: null }).where(eq(users.id, id));
   await db.update(users).set({ mobile }).where(eq(users.id, f.userId));
   const attempts = await Promise.all([bindSms(f, qr.requestId, code), bindSms(f, qr.requestId, code)]);
   const delivered = attempts.filter((response) => response.headers.has("Set-Cookie"));
@@ -556,16 +544,7 @@ test("WeCom SMS source limits different target phones before gateway delivery or
     new Date(),
   );
   const send = (phoneNumber: string, peerIp: string, realIp: string) =>
-    desktop(
-      f,
-      `/${qr.requestId}/bind/sms/send`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Real-IP": realIp },
-        body: JSON.stringify({ phoneNumber }),
-      },
-      peerIp,
-    );
+    postDesktopJson(f, `/${qr.requestId}/bind/sms/send`, { phoneNumber }, peerIp, { "X-Real-IP": realIp });
 
   const [blockedTarget, ...allowed] = subjects;
   if (!blockedTarget) throw new Error("Expected a target outside the source quota");
@@ -658,7 +637,8 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       const qr = await startQr(f);
       const events = await desktop(f, `/${qr.requestId}/events`);
       expect(events.headers.get("Content-Type")).toStartWith("text/event-stream");
-      const reader = events.body!.getReader();
+      if (!events.body) throw new Error("Expected a WeCom event stream");
+      const reader = events.body.getReader();
       try {
         const firstEvent = await reader.read();
         expect(new TextDecoder().decode(firstEvent.value)).toContain('"status":"waiting"');
@@ -685,8 +665,10 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
         ]);
         const delivered = attempts.filter((attempt) => attempt.headers.has("Set-Cookie"));
         expect(delivered).toHaveLength(1);
-        completed = delivered[0]!;
-        const duplicate = attempts.find((attempt) => attempt !== completed)!;
+        const [winner] = delivered;
+        const duplicate = attempts.find((attempt) => attempt !== winner);
+        if (!winner || !duplicate) throw new Error("Expected one completion and one duplicate");
+        completed = winner;
         expect(await duplicate.json()).toMatchObject({ data: { decision: "restart" } });
       }
       expect(completed.status).toBe(200);
@@ -743,22 +725,7 @@ test("only one account can bind the same external WeCom identity across concurre
   if (first.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
   const second = { ...first, ...(await first.newCustomBrowser()) };
   const { db } = getDatabase();
-  const subjectIdentifier = randomUUID();
-  const [account] = await db
-    .insert(users)
-    .values({
-      username: "second-qr-user",
-      name: "Second QR User",
-      subjectIdentifier,
-      password: await createApiPasswordHasher(4).hashPassword(password),
-    })
-    .returning({ id: users.id });
-  if (!account) throw new Error("Expected second fixture account");
-  await publishUserDocument(db, account.id);
-  await createSubjectAccessBootstrap({ redis: first.redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
+  const account = await seedAuthUser(db, first.redis, { username: "second-qr-user", password });
   const [firstQr, secondQr] = await Promise.all([startQr(first), startQr(second)]);
   const openId = "external-same-identity";
   await Promise.all([

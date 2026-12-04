@@ -15,6 +15,7 @@ test.each(["create", "update", "delete"] as const)(
       posName: "Developer",
       status: PositionStatus.Enable,
       description: null,
+      customAttributes: {},
       isDelete: false,
       createTime: date,
       updateTime: date,

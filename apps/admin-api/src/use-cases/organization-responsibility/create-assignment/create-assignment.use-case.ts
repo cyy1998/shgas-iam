@@ -1,6 +1,11 @@
+import type { AdminOrganizationResponsibilityAuthorization } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildOrganizationResponsibilityAssignmentCreateAudit } from "@admin-api/services/audit/events/organization-responsibility-assignment.audit";
+import type { OrganizationResponsibilityRepository } from "@admin-api/services/organization-responsibility/organization-responsibility.repository";
+import type { EmploymentStatus, OrganizationResponsibilityTypeCode, OrganizationStatus } from "@iam/contracts";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts";
 import { EmploymentNotFoundError } from "@iam/domain/employment";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
@@ -11,11 +16,56 @@ import {
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTargetOrganizationUnavailableError,
 } from "@iam/domain/organization-responsibility";
-import type { CreateOrganizationResponsibilityAssignmentUseCaseDeps } from "./create-assignment.port";
-import type {
-  CreateOrganizationResponsibilityAssignmentInput,
-  CreateOrganizationResponsibilityAssignmentOptions,
-} from "./create-assignment.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+interface CreateOrganizationResponsibilityAssignmentInput {
+  employmentId: number;
+  targetOrganizationCode: string;
+  typeCode: OrganizationResponsibilityTypeCode;
+}
+
+interface CreateOrganizationResponsibilityAssignmentOptions {
+  auditContext?: AdminAuditContext;
+  authorization: AdminOrganizationResponsibilityAuthorization;
+}
+
+export interface CreateOrganizationResponsibilityAssignmentTransactionPorts {
+  assignmentStore: Pick<
+    OrganizationResponsibilityRepository,
+    "findOpenAssignmentForSlot" | "createAssignmentRecord" | "isEndpointPairWithinReadScope"
+  >;
+  auditLogWriter: AuditLogWriterPort;
+  employmentReader: {
+    getEmploymentForResponsibilityById: (id: number) => Promise<{
+      id: number;
+      userId: number;
+      organizationId: number;
+      status: EmploymentStatus;
+      isDelete: boolean;
+    } | null>;
+  };
+  organizationReader: {
+    getOrganizationForResponsibilityByCode: (orgCode: string) => Promise<{
+      id: number;
+      orgCode: string;
+      status: OrganizationStatus;
+      isDelete: boolean;
+    } | null>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (
+      changes: readonly {
+        readonly kind: "organization-responsibility-assignment";
+        readonly userId: number;
+      }[],
+    ) => Promise<void>;
+  };
+}
+
+export interface CreateOrganizationResponsibilityAssignmentUseCaseDeps {
+  clock: { nowDate: () => Date };
+  uow: UnitOfWorkPort<CreateOrganizationResponsibilityAssignmentTransactionPorts>;
+}
 
 export function createCreateOrganizationResponsibilityAssignmentUseCase(
   deps: CreateOrganizationResponsibilityAssignmentUseCaseDeps,

@@ -1,6 +1,11 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import type { AdminEmploymentRecordUpdate, EmploymentUpdateDto } from "@admin-api/services/employment/employment.type";
+import type { EmploymentLifecycleDocumentChange } from "@iam/assignment-resolution/employment-lifecycle";
 import {
   endLockedEmployments,
   mustPauseEmploymentAssignments,
@@ -16,8 +21,50 @@ import {
   getEmploymentStatusForDate,
 } from "@iam/domain/employment/employment-date";
 import { BadRequestError } from "@iam/runtime/errors";
-import type { UpdateEmploymentTransactionPorts, UpdateEmploymentUseCaseDeps } from "./update-employment.port";
-import type { UpdateEmploymentInput, UpdateEmploymentOptions } from "./update-employment.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+type UpdateEmploymentInput = EmploymentUpdateDto & { employmentId: number };
+
+interface UpdateEmploymentOptions {
+  authorization?: AdminEmploymentAuthorization;
+  auditContext?: AdminAuditContext;
+}
+
+export interface UpdateEmploymentTransactionPorts {
+  employmentStore: {
+    lockEmploymentByIdForAdmin: (id: number) => Promise<EmploymentDetail | null>;
+    updateEmploymentRecord: (id: number, patch: AdminEmploymentRecordUpdate) => Promise<{ id: number } | null>;
+  };
+  auditLogWriter: AuditLogWriterPort;
+  responsibilityParentLifecycle: {
+    lockAssignmentsForEmployment: (input: {
+      employmentId: number;
+      command: "end";
+    }) => Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
+    pauseEnabledAssignmentsForEmployment: (input: {
+      action: "editPeriod";
+      employmentId: number;
+      eventTime: Date;
+      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+      auditContext?: AdminAuditContext;
+    }) => Promise<boolean>;
+    endOpenAssignmentsForEmployment: (input: {
+      action: "editPeriod";
+      employmentId: number;
+      endTime: Date;
+      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+      auditContext?: AdminAuditContext;
+    }) => Promise<boolean>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly EmploymentLifecycleDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface UpdateEmploymentUseCaseDeps {
+  clock: { nowDate: () => Date };
+  uow: UnitOfWorkPort<UpdateEmploymentTransactionPorts>;
+}
 
 export function createUpdateEmploymentUseCase(deps: UpdateEmploymentUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

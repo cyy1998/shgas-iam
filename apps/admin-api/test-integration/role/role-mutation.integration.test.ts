@@ -1,14 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
 import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
-import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.port";
+import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
   EmploymentStatus,
-  OrganizationLevel,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleKind,
@@ -17,27 +16,21 @@ import {
 } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import {
-  auditLogs,
-  clients,
-  organizationClosures,
-  organizations,
-  roleInclusions,
   roles,
   UserDocumentRebuildReason,
   UserDocumentWorkStatus,
-  userDocumentOutboxEntries,
   userDocumentRebuildStates,
   userDocuments,
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
-  createDrizzlePostgresTestHarness,
   seedEmployment as seedEmploymentRow,
   seedPosition,
   seedRoleAssignment,
   seedUser,
+  useDrizzlePostgresTestHarness,
 } from "@iam/db/testing";
+import { seedClient, seedOrganization, seedRole as seedRoleRow } from "@iam/db/testing/seed";
 import { readPublishedUserDocument } from "@iam/documents/testing";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -62,39 +55,57 @@ import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-aut
 import { createDocumentCommandUnitOfWork, failAfter, requestAdminJson } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
 
-let harness: DrizzlePostgresTestHarness;
 const now = new Date("2026-09-07T00:00:00Z");
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getPg = useDrizzlePostgresTestHarness();
 
-function createCommand(decorate: (tx: AdminRoleTransactionPorts) => AdminRoleTransactionPorts = (tx) => tx) {
+type RolePortOverrides = {
+  [K in "roleRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<AdminRoleTransactionPorts[K]>;
+};
+
+function decorateRolePorts(ports: AdminRoleTransactionPorts, patch: RolePortOverrides) {
+  return {
+    ...ports,
+    roleRepository: { ...ports.roleRepository, ...patch.roleRepository },
+    auditService: { ...ports.auditService, ...patch.auditService },
+    userDocumentInvalidation: { ...ports.userDocumentInvalidation, ...patch.userDocumentInvalidation },
+  };
+}
+
+function pauseAfter<Args extends unknown[], Result>(
+  write: (...args: Args) => Promise<Result>,
+  reached: PromiseWithResolvers<void>,
+  release: Promise<void>,
+) {
+  return async (...args: Args) => {
+    const result = await write(...args);
+    reached.resolve();
+    await release;
+    return result;
+  };
+}
+
+function createCommand(decorate: (tx: AdminRoleTransactionPorts) => RolePortOverrides = () => ({})) {
   const enqueueRebuildJobs = mock(async () => ({
     enqueued: 1,
     jobIds: ["role-job"],
   }));
   const uow = createDocumentCommandUnitOfWork({
-    sourceDb: harness.db,
+    sourceDb: getPg().db,
     clock: { nowDate: () => now },
     enqueueRebuildJobs,
   });
   return {
     enqueueRebuildJobs,
     service: createRoleService({
-      roleRepository: createAdminApiRepositories(harness.db).role,
-      uow: mapUnitOfWork(uow, (tx) =>
-        decorate({
+      roleRepository: createAdminApiRepositories(getPg().db).role,
+      uow: mapUnitOfWork(uow, (tx) => {
+        const ports = {
           roleRepository: tx.repositories.role,
           auditService: tx.auditService,
           userDocumentInvalidation: tx.userDocumentInvalidation,
-        }),
-      ),
+        };
+        return decorateRolePorts(ports, decorate(ports));
+      }),
     }),
   };
 }
@@ -147,8 +158,7 @@ test("Admin role transports manage Global Roles with an explicit type and no Cli
     ["/admin/roles", { ...global, roleCode: "reviewer" }],
     ["/rpc/create", { ...global, roleCode: "global: " }],
   ] as const) {
-    const rejected = await request(path, body);
-    expect(rejected.status).toBe(path.startsWith("/rpc") ? 400 : 422);
+    expect((await request(path, body)).status).toBe(path.startsWith("/rpc") ? 400 : 422);
   }
 
   for (const [exactConditions, expected] of [
@@ -186,8 +196,7 @@ test("Admin role transports manage Global Roles with an explicit type and no Cli
   expect(await detail.json()).toMatchObject({ data: { roleName: "Reviewer", roleType: "global", client: null } });
   const deleted = await app.request("/admin/roles/global%3Areviewer", { method: "DELETE" });
   expect(deleted.status).toBe(200);
-  const occupied = await request("/rpc/create", global);
-  expect(occupied.status).toBe(409);
+  expect((await request("/rpc/create", global)).status).toBe(409);
 });
 
 test("Admin creates and reads Basic and explicit Composite Roles under either ownership", async () => {
@@ -341,7 +350,7 @@ test("Admin Role deletion removes both sides of the graph and keeps the emptied 
     employmentId: employment.id,
   });
   expect(assigned.status).toBe(200);
-  const effective = await createRoleAssignmentResolver(harness.db).resolveEffectiveRoles({
+  const effective = await createRoleAssignmentResolver(getPg().db).resolveEffectiveRoles({
     employmentIds: [employment.id],
   });
   expect(effective.get(employment.id)).toEqual([{ id: emptyAfterDeletion.id, roleCode: emptyAfterDeletion.roleCode }]);
@@ -360,51 +369,36 @@ test("PostgreSQL rejects invalid Role ownership and reserved codes", async () =>
     ["global", "global:\u00A0\uFEFF\u2028\u3000", null],
     ["unknown", "unknown-type", null],
   ] as const) {
-    const error = await captureRejection(harness.sql`
+    const error = await captureRejection(getPg().sql`
       INSERT INTO role (role_type, role_code, role_name, client_id)
       VALUES (${roleType}, ${roleCode}, 'Invalid role', ${clientId})`);
     expect(extractPostgresError(error)).toEqual({ code: "23514", constraint: "role_type_ownership_check" });
   }
-  const orphaned = await captureRejection(harness.sql`
+  const orphaned = await captureRejection(getPg().sql`
     INSERT INTO role (role_code, role_name, client_id)
     VALUES ('missing:role', 'Missing owner', 99999)`);
   expect(extractPostgresError(orphaned)).toEqual({ code: "23503", constraint: "role_client_id_fkey" });
 
   const roleCode = "global:\uFEFFreviewer\u00A0";
-  const valid = await harness.sql`INSERT INTO role (role_type, role_code, role_name)
+  const valid = await getPg().sql`INSERT INTO role (role_type, role_code, role_name)
     VALUES ('global', ${roleCode}, 'Reviewer') RETURNING role_code`;
   expect([...valid]).toEqual([{ role_code: roleCode }]);
 });
 
 async function seedRole(roleCode = "ROLE", roleKind = RoleKind.Basic, status = RoleStatus.Enable) {
-  let client = await harness.db.query.clients.findFirst({
-    where: { clientCode: "test-client" },
-  });
-  if (!client) {
-    [client] = await harness.db
-      .insert(clients)
-      .values({
-        clientCode: "test-client",
-        clientName: "Test",
-        clientSecret: "synthetic",
-        extAttributes: {},
-      })
-      .returning();
-  }
-  const [role] = await harness.db
-    .insert(roles)
-    .values({ roleCode, roleName: roleCode, clientId: client!.id, roleKind, status })
-    .returning();
-  return role!;
+  const client =
+    (await getPg().db.query.clients.findFirst({ where: { clientCode: "test-client" } })) ??
+    (await seedClient(getPg().db, { clientCode: "test-client", clientName: "Test", clientSecret: "synthetic" }));
+  return seedRoleRow(getPg().db, { roleCode, clientId: client.id, roleKind, status });
 }
 
 test("loads names only for the requested role identities, including duplicate names", async () => {
   const first = await seedRole("APP:ADMIN");
   const second = await seedRole("OTHER:ADMIN");
   await seedRole("UNRELATED");
-  await harness.db.update(roles).set({ roleName: "管理员" }).where(eq(roles.id, first.id));
-  await harness.db.update(roles).set({ roleName: "管理员" }).where(eq(roles.id, second.id));
-  const repository = createAdminApiRepositories(harness.db).role;
+  await getPg().db.update(roles).set({ roleName: "管理员" }).where(eq(roles.id, first.id));
+  await getPg().db.update(roles).set({ roleName: "管理员" }).where(eq(roles.id, second.id));
+  const repository = createAdminApiRepositories(getPg().db).role;
   const names = await repository.getRoleNamesByIds([first.id, second.id, first.id]);
   expect(names.sort((a, b) => a.roleCode.localeCompare(b.roleCode))).toEqual([
     { roleCode: "APP:ADMIN", roleName: "管理员" },
@@ -415,66 +409,47 @@ test("loads names only for the requested role identities, including duplicate na
 });
 
 async function seedEmployment() {
-  const user = await seedUser(harness.db, { username: "holder", name: "Holder", userType: UserType.Formal });
-  const [organization] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "ORG",
-      orgName: "Organization",
-      path: "/1",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-    })
-    .returning();
-  await harness.db.insert(organizationClosures).values({
-    ancestorId: organization!.id,
-    descendantId: organization!.id,
-    depth: 0,
+  const user = await seedUser(getPg().db, { username: "holder", name: "Holder", userType: UserType.Formal });
+  const organization = await seedOrganization(getPg().db, {
+    orgCode: "ORG",
+    orgName: "Organization",
+    orgType: OrganizationType.Department,
   });
-  const position = await seedPosition(harness.db, { posCode: "POSITION", posName: "Position" });
-  const employment = await seedEmploymentRow(harness.db, {
-    userId: user!.id,
-    orgId: organization!.id,
-    posId: position!.id,
+  const position = await seedPosition(getPg().db, { posCode: "POSITION", posName: "Position" });
+  const employment = await seedEmploymentRow(getPg().db, {
+    userId: user.id,
+    orgId: organization.id,
+    posId: position.id,
     status: EmploymentStatus.Enable,
     startTime: "2026-08-01",
   });
-  return { user: user, employment: employment, organization: organization!, position: position };
+  return { user, employment, organization, position };
 }
 
 async function seedHolder(roleId: number, targetType = RoleAssignmentTargetType.Employment) {
   const holder = await seedEmployment();
-  const assignment = await seedRoleAssignment(harness.db, {
+  const assignment = await seedRoleAssignment(getPg().db, {
     roleId,
     targetType,
     targetId: targetType === RoleAssignmentTargetType.Organization ? holder.organization.id : holder.employment.id,
     includeDescendants: false,
   });
-  return { ...holder, assignment: assignment };
+  return { ...holder, assignment };
 }
 
 test("assigns an empty Composite Role to an employment, a position and an organization with subtree scope", async () => {
   const { user, employment, position, organization } = await seedEmployment();
-  const [childOrganization] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "CHILD",
-      orgName: "Child",
-      parentId: organization.id,
-      path: `${organization.path}/2`,
-      level: OrganizationLevel.Two,
-      orgType: OrganizationType.Department,
-    })
-    .returning();
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: organization.id, descendantId: childOrganization!.id, depth: 1 },
-    { ancestorId: childOrganization!.id, descendantId: childOrganization!.id, depth: 0 },
-  ]);
-  const childPosition = await seedPosition(harness.db, { posCode: "CHILD", posName: "Child" });
-  const child = await seedEmploymentRow(harness.db, {
+  const childOrganization = await seedOrganization(getPg().db, {
+    orgCode: "CHILD",
+    orgName: "Child",
+    parentId: organization.id,
+    orgType: OrganizationType.Department,
+  });
+  const childPosition = await seedPosition(getPg().db, { posCode: "CHILD", posName: "Child" });
+  const child = await seedEmploymentRow(getPg().db, {
     userId: user.id,
-    orgId: childOrganization!.id,
-    posId: childPosition!.id,
+    orgId: childOrganization.id,
+    posId: childPosition.id,
     status: EmploymentStatus.Enable,
     startTime: employment.startTime,
   });
@@ -491,7 +466,7 @@ test("assigns an empty Composite Role to an employment, a position and an organi
   });
   expect(created.status).toBe(200);
 
-  const resolver = createRoleAssignmentResolver(harness.db);
+  const resolver = createRoleAssignmentResolver(getPg().db);
   const employmentIds = [employment.id, child.id];
   const effectiveCodes = async () => {
     const result = await resolver.resolveEffectiveRoles({ employmentIds });
@@ -519,8 +494,7 @@ test("assigns an empty Composite Role to an employment, a position and an organi
 
     const assignmentPath = `${assignmentUrl}/${data.result.id}`;
     if (input.targetType === "organization") {
-      const changed = await request(`${assignmentPath}/scope`, { includeDescendants: true }, "PATCH");
-      expect(changed.status).toBe(200);
+      expect((await request(`${assignmentPath}/scope`, { includeDescendants: true }, "PATCH")).status).toBe(200);
       const expandedPage = await request(`${assignmentUrl}/search`, searchBody);
       expect(await expandedPage.json()).toMatchObject({
         data: { total: 1, result: [{ ...expected, includeDescendants: true }] },
@@ -535,15 +509,14 @@ test("assigns an empty Composite Role to an employment, a position and an organi
 
 async function facts() {
   return {
-    roles: await harness.db.select().from(roles).orderBy(roles.id),
-    assignments: await harness.db.select().from(roleAssignments).orderBy(roleAssignments.id),
-    inclusions: await harness.db
-      .select()
-      .from(roleInclusions)
-      .orderBy(roleInclusions.containerRoleId, roleInclusions.memberRoleId),
-    outbox: await harness.db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
-    audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await harness.db.select().from(userDocumentRebuildStates),
+    roles: await getPg().db.query.roles.findMany({ orderBy: { id: "asc" } }),
+    assignments: await getPg().db.query.roleAssignments.findMany({ orderBy: { id: "asc" } }),
+    inclusions: await getPg().db.query.roleInclusions.findMany({
+      orderBy: { containerRoleId: "asc", memberRoleId: "asc" },
+    }),
+    outbox: await getPg().db.query.userDocumentOutboxEntries.findMany({ orderBy: { id: "asc" } }),
+    audits: await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } }),
+    dirty: await getPg().db.query.userDocumentRebuildStates.findMany(),
   };
 }
 
@@ -573,7 +546,7 @@ test("searches employment role assignments by the displayed organization and pos
 
 async function publish(userId: number, version: string) {
   const processor = createUserDocumentUpdateProcessor({
-    db: harness.db,
+    db: getPg().db,
     projection: createCurrentUserDocumentProjectionBundle(),
     clock: { nowDate: () => now },
     batchSize: 10,
@@ -591,7 +564,7 @@ async function publish(userId: number, version: string) {
     reason: UserDocumentRebuildReason.ManualRebuild,
   });
   expect(result.status).toBe("rebuilt");
-  const row = await readPublishedUserDocument(harness.db, userId);
+  const row = await readPublishedUserDocument(getPg().db, userId);
   if (!row?.document) throw new Error("Expected a live User Document");
   return { document: row.document };
 }
@@ -618,8 +591,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         RoleNotFoundError,
       ],
     ] as const) {
-      const rejected = await captureRejection(service.updateRole(roleCode, data));
-      expect(rejected).toBeInstanceOf(errorType);
+      expect(await captureRejection(service.updateRole(roleCode, data))).toBeInstanceOf(errorType);
     }
 
     const hr = createRoleSurface(["iam:hr-admin"]);
@@ -686,12 +658,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const member = await seedRole("member");
     const error = new Error("source invalidation failed");
     const { service } = createCommand((tx) => ({
-      ...tx,
       userDocumentInvalidation: {
-        async recordChanges(changes) {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          throw error;
-        },
+        recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, error),
       },
     }));
     const before = await facts();
@@ -724,8 +692,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     });
 
     const before = await facts();
-    const error = await captureRejection(service.deleteRole(removed.roleCode));
-    expect(error).toBeInstanceOf(RoleHasAssignmentError);
+    expect(await captureRejection(service.deleteRole(removed.roleCode))).toBeInstanceOf(RoleHasAssignmentError);
     expect(await facts()).toEqual(before);
   });
 
@@ -741,16 +708,11 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
 
     const error = new Error("deletion Outbox failed");
     const failing = createCommand((tx) => ({
-      ...tx,
       userDocumentInvalidation: {
-        async recordChanges(changes) {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          throw error;
-        },
+        recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, error),
       },
     }));
-    const rejected = await captureRejection(failing.service.deleteRole(removed.roleCode));
-    expect(rejected).toBe(error);
+    expect(await captureRejection(failing.service.deleteRole(removed.roleCode))).toBe(error);
     expect(await facts()).toEqual(before);
     expect(failing.enqueueRebuildJobs).not.toHaveBeenCalled();
   });
@@ -763,14 +725,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       const ready = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const paused = createCommand((tx) => ({
-        ...tx,
         auditService: {
-          ...tx.auditService,
-          async recordAuditLog(input) {
-            await tx.auditService.recordAuditLog(input);
-            ready.resolve();
-            await release.promise;
-          },
+          recordAuditLog: pauseAfter(tx.auditService.recordAuditLog, ready, release.promise),
         },
       })).service;
       const concurrent = createCommand().service;
@@ -784,7 +740,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         secondPending = (first === "delete" ? add : remove)(concurrent);
         const completed = Promise.allSettled([secondPending]);
         await Promise.race([
-          waitForPostgresLock(harness.sql, "role-inclusion-graph"),
+          waitForPostgresLock(getPg().sql, "role-inclusion-graph"),
           completed.then(() => {
             throw new Error("The second graph write settled before the first committed");
           }),
@@ -825,21 +781,15 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const audited = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const first = createCommand((tx) => ({
-      ...tx,
       auditService: {
-        ...tx.auditService,
-        async recordAuditLog(input) {
-          await tx.auditService.recordAuditLog(input);
-          audited.resolve();
-          await release.promise;
-        },
+        recordAuditLog: pauseAfter(tx.auditService.recordAuditLog, audited, release.promise),
       },
     })).service;
     const winner = first.updateRole(a.roleCode, include(b.id));
     await Promise.race([audited.promise, winner]);
     const contender = service.updateRole(c.roleCode, include(d.id)).catch((error: unknown) => error);
     try {
-      await waitForPostgresLock(harness.sql, "role-inclusion-graph");
+      await waitForPostgresLock(getPg().sql, "role-inclusion-graph");
     } finally {
       release.resolve();
     }
@@ -870,15 +820,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       const written = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const first = createCommand((tx) => ({
-        ...tx,
         roleRepository: {
-          ...tx.roleRepository,
-          updateRoleByCode: async (...args) => {
-            const row = await tx.roleRepository.updateRoleByCode(...args);
-            written.resolve();
-            await release.promise;
-            return row;
-          },
+          updateRoleByCode: pauseAfter(tx.roleRepository.updateRoleByCode, written, release.promise),
         },
       })).service;
       const pending = first.updateRoleStatus("ROLE", RoleStatus.Pause);
@@ -889,7 +832,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updateRoleStatus("ROLE", RoleStatus.Pause)
           : second.updateRole("ROLE", { roleName: "New name" });
       try {
-        await waitForPostgresLock(harness.sql, "role");
+        await waitForPostgresLock(getPg().sql, "role");
       } finally {
         release.resolve();
         await Promise.allSettled([pending, competing]);
@@ -913,7 +856,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const role = await seedRole();
     const { employment } = await seedHolder(role.id);
     const other = await seedRole("OTHER");
-    await harness.sql`create unique index assignment_test_target_unique on role_assignment(target_type, target_id)`;
+    await getPg().sql`create unique index assignment_test_target_unique on role_assignment(target_type, target_id)`;
     try {
       const before = await facts();
       const error = await captureRejection(
@@ -928,10 +871,9 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         code: "23505",
         constraint: "assignment_test_target_unique",
       });
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
     } finally {
-      await harness.sql`drop index assignment_test_target_unique`;
+      await getPg().sql`drop index assignment_test_target_unique`;
     }
   });
 
@@ -939,7 +881,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     test(`${entry} after a concurrent Pause registers the actual Enable change and invalidates published authorization`, async () => {
       const role = await seedRole();
       const { user, employment } = await seedHolder(role.id);
-      await harness.db.insert(userDocumentRebuildStates).values({
+      await getPg().db.insert(userDocumentRebuildStates).values({
         userId: user.id,
         version: "1",
         status: UserDocumentWorkStatus.Pending,
@@ -950,21 +892,12 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       const secondReady = Promise.withResolvers<void>();
       const releaseSecond = Promise.withResolvers<void>();
       const first = createCommand((tx) => ({
-        ...tx,
         roleRepository: {
-          ...tx.roleRepository,
-          updateRoleByCode: async (code, patch) => {
-            const row = await tx.roleRepository.updateRoleByCode(code, patch);
-            firstWritten.resolve();
-            await releaseFirst.promise;
-            return row;
-          },
+          updateRoleByCode: pauseAfter(tx.roleRepository.updateRoleByCode, firstWritten, releaseFirst.promise),
         },
       })).service;
       const second = createCommand((tx) => ({
-        ...tx,
         roleRepository: {
-          ...tx.roleRepository,
           updateRoleByCode: async (code, patch) => {
             secondReady.resolve();
             await releaseSecond.promise;
@@ -979,7 +912,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updateRoleStatus("ROLE", RoleStatus.Enable)
           : second.updateRole("ROLE", { status: RoleStatus.Enable });
       try {
-        await waitForPostgresLock(harness.sql, "role");
+        await waitForPostgresLock(getPg().sql, "role");
         releaseFirst.resolve();
         const firstResult = await firstPending;
         expect(firstResult).toEqual({ changed: true, result: null });
@@ -1006,9 +939,9 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           status: UserDocumentWorkStatus.Pending,
         },
       ]);
-      const [stalePublished] = await harness.db.select().from(userDocuments);
+      const [stalePublished] = await getPg().db.select().from(userDocuments);
       expect(stalePublished!.sourceVersion).toBe("2");
-      const resolver = createRoleAssignmentResolver(harness.db);
+      const resolver = createRoleAssignmentResolver(getPg().db);
       if (role.clientId === null) throw new Error("Expected a Client Role");
       const effective = await resolver.resolveEffectiveRoles({
         employmentIds: [employment.id],
@@ -1083,25 +1016,13 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     async (first) => {
       const role = await seedRole();
       const { employment, user } = await seedHolder(role.id);
-      await harness.db.delete(roleAssignments);
+      await getPg().db.delete(roleAssignments);
       const ready = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const firstService = createCommand((tx) => ({
-        ...tx,
         roleRepository: {
-          ...tx.roleRepository,
-          async countAssignmentsByRoleId(roleId) {
-            const count = await tx.roleRepository.countAssignmentsByRoleId(roleId);
-            ready.resolve();
-            await release.promise;
-            return count;
-          },
-          async createAssignment(input) {
-            const assignment = await tx.roleRepository.createAssignment(input);
-            ready.resolve();
-            await release.promise;
-            return assignment;
-          },
+          countAssignmentsByRoleId: pauseAfter(tx.roleRepository.countAssignmentsByRoleId, ready, release.promise),
+          createAssignment: pauseAfter(tx.roleRepository.createAssignment, ready, release.promise),
         },
       })).service;
       const secondService = createCommand().service;
@@ -1123,7 +1044,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
             : secondService.deleteRole(role.roleCode);
         const completed = Promise.allSettled([competing]);
         // The competing command either waits on the Role or settles while the first transaction is open.
-        await Promise.race([waitForPostgresLock(harness.sql, "role"), completed]);
+        await Promise.race([waitForPostgresLock(getPg().sql, "role"), completed]);
         release.resolve();
         await firstPending;
         [secondResult] = await completed;
@@ -1177,9 +1098,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const before = await facts();
     const failingCommand = (stage: "audit" | "outbox", failure: Error) =>
       createCommand((tx) => ({
-        ...tx,
         ...(stage === "audit"
-          ? { auditService: { ...tx.auditService, recordAuditLog: failAfter(tx.auditService.recordAuditLog, failure) } }
+          ? { auditService: { recordAuditLog: failAfter(tx.auditService.recordAuditLog, failure) } }
           : {
               userDocumentInvalidation: {
                 recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, failure),
@@ -1194,14 +1114,13 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         () => service.updateAssignmentScope("ROLE", assignment.id, true),
         () => service.deleteAssignment("ROLE", assignment.id),
       ]) {
-        const error = await captureRejection(run());
-        expect(error).toBe(sentinel);
+        expect(await captureRejection(run())).toBe(sentinel);
         expect(await facts()).toEqual(before);
         expect(enqueueRebuildJobs).not.toHaveBeenCalled();
       }
     }
 
-    await harness.db.delete(roleAssignments);
+    await getPg().db.delete(roleAssignments);
     const unassigned = await facts();
     for (const stage of ["audit", "outbox"] as const) {
       const sentinel = new Error(`injected ${stage}`);
@@ -1241,14 +1160,10 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     ] satisfies ReadonlyArray<
       readonly [keyof AdminRoleTransactionPorts["roleRepository"], (service: Command) => Promise<unknown>]
     >) {
-      if (method === "softDeleteRoleByCode") await harness.db.delete(roleAssignments);
-      const { service } = createCommand((tx) => ({
-        ...tx,
-        roleRepository: { ...tx.roleRepository, [method]: async () => null },
-      }));
+      if (method === "softDeleteRoleByCode") await getPg().db.delete(roleAssignments);
+      const { service } = createCommand(() => ({ roleRepository: { [method]: async () => null } }));
       const before = await facts();
-      const error = await captureRejection(run(service));
-      expect(error).toBeInstanceOf(Error);
+      expect(await captureRejection(run(service))).toBeInstanceOf(Error);
       expect(await facts()).toEqual(before);
     }
   });
@@ -1273,7 +1188,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     await seedRole();
     const { service } = createCommand();
     const raw = await captureRejection(
-      harness.db.insert(roles).values({ roleCode: "ROLE", roleName: "Duplicate", clientId: 1 }),
+      getPg().db.insert(roles).values({ roleCode: "ROLE", roleName: "Duplicate", clientId: 1 }),
     );
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)?.code).toBe("23505");
@@ -1288,7 +1203,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         }),
       ),
     ).toBeInstanceOf(RoleCodeExistsError);
-    await harness.sql`create unique index role_test_name_unique on role(role_name)`;
+    await getPg().sql`create unique index role_test_name_unique on role(role_name)`;
     try {
       const before = await facts();
       const error = await captureRejection(
@@ -1306,7 +1221,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       });
       expect(await facts()).toEqual(before);
     } finally {
-      await harness.sql`drop index role_test_name_unique`;
+      await getPg().sql`drop index role_test_name_unique`;
     }
   });
 
@@ -1315,9 +1230,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     let arrived = 0;
     const gate = Promise.withResolvers<void>();
     const { service } = createCommand((tx) => ({
-      ...tx,
       roleRepository: {
-        ...tx.roleRepository,
         createRole: async (input) => {
           if (++arrived === 2) gate.resolve();
           await gate.promise;
@@ -1349,13 +1262,11 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
   test("competing assignment creates retain unique constraint and exactly one audit/dirty", async () => {
     const role = await seedRole();
     const { user, employment } = await seedHolder(role.id);
-    await harness.db.delete(roleAssignments);
+    await getPg().db.delete(roleAssignments);
     let arrived = 0;
     const gate = Promise.withResolvers<void>();
     const { service } = createCommand((tx) => ({
-      ...tx,
       roleRepository: {
-        ...tx.roleRepository,
         createAssignment: async (input) => {
           if (++arrived === 2) gate.resolve();
           await gate.promise;
@@ -1390,9 +1301,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const removed = Promise.withResolvers<void>();
     const allowDeleteCommit = Promise.withResolvers<void>();
     const creating = createCommand((tx) => ({
-      ...tx,
       roleRepository: {
-        ...tx.roleRepository,
         createAssignment: async (input) => {
           createReady.resolve();
           await allowCreate.promise;
@@ -1406,24 +1315,17 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     });
     await Promise.race([createReady.promise, createPending]);
     const deleting = createCommand((tx) => ({
-      ...tx,
       roleRepository: {
-        ...tx.roleRepository,
-        deleteAssignment: async (...args) => {
-          const row = await tx.roleRepository.deleteAssignment(...args);
-          removed.resolve();
-          await allowDeleteCommit.promise;
-          return row;
-        },
+        deleteAssignment: pauseAfter(tx.roleRepository.deleteAssignment, removed, allowDeleteCommit.promise),
       },
     })).service;
     const deletePending = deleting.deleteAssignment("ROLE", assignment.id);
     await Promise.race([removed.promise, deletePending]);
     const repeatedPending = createCommand().service.deleteAssignment("ROLE", assignment.id);
     try {
-      await waitForPostgresLock(harness.sql, "role_assignment");
+      await waitForPostgresLock(getPg().sql, "role_assignment");
       allowCreate.resolve();
-      await waitForPostgresLock(harness.sql, "role_assignment", 2);
+      await waitForPostgresLock(getPg().sql, "role_assignment", 2);
     } finally {
       allowDeleteCommit.resolve();
       allowCreate.resolve();

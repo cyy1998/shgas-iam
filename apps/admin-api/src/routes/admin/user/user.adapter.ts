@@ -13,12 +13,13 @@ import {
   UserWecomExternalBindingSchema,
 } from "@admin-api/services/user/user.schema";
 import type { UserService } from "@admin-api/services/user/user.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts";
 import type { Context } from "hono";
 import { z } from "zod";
+import type * as routes from "./user.routes";
 import { toUserDetailVo, toUserVo } from "./user.schema";
-import type { UserRouteHandler } from "./user.type";
 
 const openEmploymentStatuses: readonly EmploymentStatus[] = OPEN_EMPLOYMENT_STATUSES;
 
@@ -207,17 +208,17 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
 
   return {
     userAdminRouter,
-    usersCreate: createUser.toHandler<UserRouteHandler<"usersCreate">>(),
-    usersDelete: deleteUser.toHandler<UserRouteHandler<"usersDelete">>(),
-    usersDetail: getUser.toHandler<UserRouteHandler<"usersDetail">>(),
-    usersGeneratePassword: generatePassword.toHandler<UserRouteHandler<"usersGeneratePassword">>(),
-    usersResetPassword: resetPassword.toHandler<UserRouteHandler<"usersResetPassword">>(),
-    usersSearch: searchUser.toHandler<UserRouteHandler<"usersSearch">>(),
-    usersStatusUpdate: updateUserStatus.toHandler<UserRouteHandler<"usersStatusUpdate">>(),
-    usersUnlinkWecom: unlinkWecom.toHandler<UserRouteHandler<"usersUnlinkWecom">>(),
+    usersCreate: createUser.toHandler<AdminRouteHandler<typeof routes.usersCreate>>(),
+    usersDelete: deleteUser.toHandler<AdminRouteHandler<typeof routes.usersDelete>>(),
+    usersDetail: getUser.toHandler<AdminRouteHandler<typeof routes.usersDetail>>(),
+    usersGeneratePassword: generatePassword.toHandler<AdminRouteHandler<typeof routes.usersGeneratePassword>>(),
+    usersResetPassword: resetPassword.toHandler<AdminRouteHandler<typeof routes.usersResetPassword>>(),
+    usersSearch: searchUser.toHandler<AdminRouteHandler<typeof routes.usersSearch>>(),
+    usersStatusUpdate: updateUserStatus.toHandler<AdminRouteHandler<typeof routes.usersStatusUpdate>>(),
+    usersUnlinkWecom: unlinkWecom.toHandler<AdminRouteHandler<typeof routes.usersUnlinkWecom>>(),
     usersUnlinkWecomExternalBinding:
-      unlinkWecomExternalBinding.toHandler<UserRouteHandler<"usersUnlinkWecomExternalBinding">>(),
-    usersUpdate: updateUser.toHandler<UserRouteHandler<"usersUpdate">>(),
+      unlinkWecomExternalBinding.toHandler<AdminRouteHandler<typeof routes.usersUnlinkWecomExternalBinding>>(),
+    usersUpdate: updateUser.toHandler<AdminRouteHandler<typeof routes.usersUpdate>>(),
   };
 }
 

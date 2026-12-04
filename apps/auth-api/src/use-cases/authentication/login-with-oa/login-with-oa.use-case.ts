@@ -1,12 +1,36 @@
+import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { buildOaLoginSuccessAudit } from "@auth-api/services/audit/events/auth.audit";
 import { toSessionOrigin } from "@auth-api/services/session/session-origin";
 import { UserType } from "@iam/contracts";
 import { InvalidSsoClientError } from "@iam/custom-sso";
+import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import { sm3 } from "sm-crypto";
 import { LoginFailedError } from "../login.error";
-import type { LoginWithOaDeps } from "./login-with-oa.port";
-import type { LoginWithOaInput, LoginWithOaOptions, LoginWithOaResult } from "./login-with-oa.type";
+import type { LoginPrincipalSessionPort } from "../login.port";
+import type { LoginWithOaInput, LoginWithOaOptions, LoginWithOaResult, OaLoginUser } from "./login-with-oa.type";
+
+export interface LoginWithOaDeps {
+  auditLogWriter: AuditLogWriterPort;
+  clients: {
+    getClientByCode: (clientCode: string) => Promise<{ clientSecret: string } | null>;
+  };
+  clock: {
+    now: () => number;
+  };
+  config: {
+    nodeEnv: string;
+  };
+  principalSessions: LoginPrincipalSessionPort;
+  currentSessions: {
+    resolve: (token: string) => Promise<{ subjectIdentifier: string; remainingSeconds: number } | null>;
+    logout: (token: string) => Promise<unknown>;
+  };
+  users: {
+    getActiveUserByUsername: (username: string) => Promise<OaLoginUser | null>;
+    getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
+  };
+}
 
 function parseOaTimestamp(raw: string): number | null {
   if (!/^\d+$/u.test(raw)) return null;

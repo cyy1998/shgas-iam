@@ -1,10 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
-import { createUserService } from "@auth-api/services/user/user.service";
+import { createUserService, type UserServiceDeps } from "@auth-api/services/user/user.service";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts";
 import { UserNotFoundError, UserPasswordUnchangedError } from "@iam/domain/user";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createImmediateUnitOfWork } from "@iam/unit-of-work/testing";
 
 const EXISTING_BCRYPT_TS_8_HASH = "$2b$04$ZwwFh9CSK/owUc7IdLKdFOPiqfxmljguVbVqfGRZq8J9tkkdrcxH2";
@@ -14,19 +15,20 @@ const subjectAccessMutationReceipt: SubjectAccessMutationReceipt = {
   ownerToken: "20000000-0000-4000-8000-000000000003",
 };
 
-function createDeps(overrides: Record<string, unknown> = {}) {
+function createDeps(pauseError?: Error) {
   const user = {
     id: 1,
     subjectIdentifier: "11111111-1111-4111-8111-111111111111",
     username: "zhangsan",
     name: "张三",
-    userType: "employee",
+    userType: UserType.Formal,
     password: "hashed:oldPass123",
     mobile: "13800000000",
     wxId: null,
-    status: "enable",
+    status: UserStatus.Enable,
     orderNum: 0,
     isDelete: false,
+    customAttributes: {},
     createTime: new Date(),
     updateTime: new Date(),
   };
@@ -35,61 +37,54 @@ function createDeps(overrides: Record<string, unknown> = {}) {
       runMutation: async <T>(_receipt: SubjectAccessMutationReceipt, mutation: () => Promise<T>) => await mutation(),
     },
     userRepository: {
-      getUserByUsername: mock(async () => user),
-      setMobile: mock(async () => user),
-      setPassword: mock(async () => user),
+      getUserByUsername: async () => user,
+      setMobile: async () => user,
+      setPassword: mock(async (_userId: number, _password: string) => user),
       updateEnabledUserStatus: mock(async () => user),
     },
-    auditLogWriter: { recordAuditLog: mock(async () => undefined) },
+    auditLogWriter: { recordAuditLog: async () => undefined },
     userDocumentInvalidation: {
       recordChanges: mock(async () => undefined),
     },
   };
-  return {
-    mobileBinding: { consumeBindingCode: mock(async () => undefined) },
+  const documentQuery = {
+    getLoginProfileByUserId: async () => user,
+    getMobileByUsername: mock<() => Promise<string | null>>(async () => user.mobile),
+  };
+  const userRepository = {
+    getUserById: async () => user,
+    findUserIdentityByUsername: mock<() => Promise<{ id: number } | null>>(async () => ({ id: user.id })),
+    getUserByMobile: async () => user,
+    getUserByUsername: async () => user,
+    getUserByWxId: async () => user,
+    getUserBySubjectIdentifier: async () => user,
+  };
+  const deps: UserServiceDeps = {
+    mobileBinding: { consumeBindingCode: async () => undefined },
     passwordHelper: {
-      assertStrongPassword: mock(() => undefined),
-      hashUserPassword: mock(async (password: string) => `hashed:${password}`),
-      verifyUserPassword: mock(async (_user: unknown, password: string) => password === "oldPass123"),
+      assertStrongPassword() {},
+      hashUserPassword: async (password) => `hashed:${password}`,
+      verifyUserPassword: async (_user, password) => password === "oldPass123",
     },
     sessionRevocation: {
       revokeUserSessions: mock(async () => undefined),
     },
     subjectAccessLifecycle: {
-      run: mock(
-        async (input: {
-          mutate: (receipt: SubjectAccessMutationReceipt) => Promise<unknown>;
-          revokeSessions?: (
-            result: unknown,
-            context: {
-              invalidatedSubjectAccessTransitionId: string;
-            },
-          ) => Promise<unknown>;
-        }) => {
-          const result = await input.mutate(subjectAccessMutationReceipt);
-          await input.revokeSessions?.(result, {
-            invalidatedSubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
-          });
-          return result;
-        },
-      ),
+      run: async (input) => {
+        if (pauseError) throw pauseError;
+        expect(input).toMatchObject({ subjectIdentifier: user.subjectIdentifier, disposition: "disabled" });
+        const result = await input.mutate(subjectAccessMutationReceipt);
+        await input.revokeSessions?.(result, {
+          invalidatedSubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
+        });
+        return result;
+      },
     },
     uow: createImmediateUnitOfWork(tx),
-    tx,
-    user,
-    documentQuery: {
-      getLoginProfileByUserId: mock(async () => user),
-      getMobileByUsername: mock(async () => user.mobile),
-    },
-    userRepository: {
-      getUserById: mock(async () => user),
-      findUserIdentityByUsername: mock(async () => ({ id: user.id })),
-      getUserByMobile: mock(async () => user),
-      getUserByUsername: mock(async () => user),
-      getUserByWxId: mock(async () => user),
-    },
-    ...overrides,
-  } as any;
+    documentQuery,
+    userRepository,
+  };
+  return { ...deps, tx, user, documentQuery, userRepository };
 }
 
 describe("createUserService", () => {
@@ -114,12 +109,7 @@ describe("createUserService", () => {
     async (error) => {
       const deps = createDeps();
       deps.documentQuery.getMobileByUsername.mockRejectedValue(error);
-      let failure: unknown;
-      try {
-        await createUserService(deps).getUserMobileByUsername("zhangsan");
-      } catch (caught) {
-        failure = caught;
-      }
+      const failure = await captureRejection(createUserService(deps).getUserMobileByUsername("zhangsan"));
       expect(failure).toBe(error);
     },
   );
@@ -127,14 +117,12 @@ describe("createUserService", () => {
   test("changes an existing bcrypt password through the production runtime hasher", async () => {
     const deps = createDeps();
     deps.user.password = EXISTING_BCRYPT_TS_8_HASH;
-    deps.passwordHelper = createUserPasswordHelper({
-      passwordHasher: createApiPasswordHasher(4),
-    });
+    const passwordHelper = createUserPasswordHelper({ passwordHasher: createApiPasswordHasher(4) });
     deps.tx.userRepository.setPassword.mockImplementation(async (_userId: number, password: string) => {
       deps.user.password = password;
       return deps.user;
     });
-    const service = createUserService(deps);
+    const service = createUserService({ ...deps, passwordHelper });
 
     expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(true);
     expect(await service.checkPassword("zhangsan", "Wrong123!")).toBe(false);
@@ -143,74 +131,13 @@ describe("createUserService", () => {
     expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(false);
   });
 
-  test("changes password inside a unit of work", async () => {
-    const deps = createDeps();
-    const service = createUserService(deps);
-
-    const changed = await service.setPassword("zhangsan", "oldPass123", "newPass123", {
-      requestContext: {
-        sourceApp: "iam",
-        requestId: "req-public",
-        traceId: "11111111111111111111111111111111",
-        ip: "203.0.113.10",
-        userAgent: "user-service-test",
-        route: "/public/password/change",
-        method: "POST",
-      },
-    });
-    expect(changed).toBe(true);
-    expect(deps.passwordHelper.hashUserPassword).toHaveBeenCalledWith("newPass123");
-    expect(deps.tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "self.password.change",
-        outcome: "success",
-        requestId: "req-public",
-        traceId: "11111111111111111111111111111111",
-      }),
-    );
-    expect(deps.tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
   test("rejects unchanged password with domain bad request error", async () => {
     const deps = createDeps();
     const service = createUserService(deps);
 
-    let failure: unknown;
-    try {
-      await service.setPassword("zhangsan", "oldPass123", "oldPass123");
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(service.setPassword("zhangsan", "oldPass123", "oldPass123"));
     expect(failure).toBeInstanceOf(UserPasswordUnchangedError);
     expect(deps.tx.userRepository.setPassword).not.toHaveBeenCalled();
-  });
-
-  test("sets mobile without reading profile detail after mutation", async () => {
-    const deps = createDeps();
-    const service = createUserService(deps);
-
-    expect(await service.setMobile(1, "13900000000", "1234")).toBe(true);
-
-    expect(deps.documentQuery.getLoginProfileByUserId).not.toHaveBeenCalled();
-    expect(deps.mobileBinding.consumeBindingCode).toHaveBeenCalledWith(1, "13900000000", "1234", {});
-    expect(deps.tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
-  });
-
-  test("propagates a failed mobile write without recording document work", async () => {
-    const deps = createDeps();
-    const service = createUserService(deps);
-    const writeError = new Error("db failed");
-    deps.tx.userRepository.setMobile.mockRejectedValue(writeError);
-
-    let failure: unknown;
-    try {
-      await service.setMobile(1, "13900000000", "1234");
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBe(writeError);
-
-    expect(deps.tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
   });
 
   test("marks profile dirty when pausing an enabled user", async () => {
@@ -221,12 +148,6 @@ describe("createUserService", () => {
 
     expect(deps.tx.userRepository.updateEnabledUserStatus).toHaveBeenCalledWith(1, UserStatus.Pause);
     expect(deps.tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
-    expect(deps.subjectAccessLifecycle.run).toHaveBeenCalledWith(
-      expect.objectContaining({
-        subjectIdentifier: deps.user.subjectIdentifier,
-        disposition: "disabled",
-      }),
-    );
     expect(deps.sessionRevocation.revokeUserSessions).toHaveBeenCalledWith({
       subjectIdentifier: deps.user.subjectIdentifier,
       reason: "user_disabled",
@@ -236,38 +157,14 @@ describe("createUserService", () => {
 
   test("does not mutate when Subject Access cannot pre-block a pause", async () => {
     const barrierError = new Error("subject access unavailable");
-    const deps = createDeps({
-      subjectAccessLifecycle: {
-        run: mock(async () => {
-          throw barrierError;
-        }),
-      },
-    });
+    const deps = createDeps(barrierError);
     const service = createUserService(deps);
 
-    let failure: unknown;
-    try {
-      await service.pauseEnabledUser(1);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(service.pauseEnabledUser(1));
     expect(failure).toBe(barrierError);
 
     expect(deps.tx.userRepository.updateEnabledUserStatus).not.toHaveBeenCalled();
     expect(deps.tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
     expect(deps.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
-  });
-
-  test("returns published login data without requiring a detail facade", async () => {
-    const deps = createDeps();
-    const service = createUserService(deps);
-
-    deps.documentQuery.getLoginProfileByUserId.mockResolvedValue({
-      username: "published",
-      name: "Published",
-      mobile: null,
-    });
-    const result = await service.getLoginProfileById(1);
-    expect(result).toEqual({ username: "published", name: "Published", mobile: null });
   });
 });

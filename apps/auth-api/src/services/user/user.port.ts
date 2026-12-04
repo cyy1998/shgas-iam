@@ -15,16 +15,6 @@ export interface UserDocumentReaderPort {
   getMobileByUsername: (username: string) => Promise<string | null>;
 }
 
-export interface UserStorePort {
-  findUserIdentityByUsername: (username: string) => Promise<{ id: number } | null>;
-  getUserById: (userId: number) => Promise<User | null>;
-  getUserBySubjectIdentifier: (subjectIdentifier: string) => Promise<User | null>;
-  getUserByUsername: (username: string) => Promise<User | null>;
-  getUserByWxId: (wxId: string) => Promise<User | null>;
-  getUserByMobile: (mobile: string) => Promise<User | null>;
-  updateEnabledUserStatus: (userId: number, status: User["status"]) => Promise<User | null>;
-}
-
 export interface UserTransactionStorePort {
   getUserByUsername: (username: string) => Promise<User | null>;
   setPassword: (userId: number, password: string) => Promise<unknown>;
@@ -95,24 +85,3 @@ export interface UserTransactionPorts {
 }
 
 export type UserUnitOfWorkPort = UnitOfWorkPort<UserTransactionPorts>;
-
-export interface UserServiceDeps {
-  userRepository: UserStorePort;
-  documentQuery: UserDocumentReaderPort;
-  mobileBinding: {
-    consumeBindingCode: (
-      userId: number,
-      phoneNumber: string,
-      code: string,
-      options?: UserRequestOptions,
-    ) => Promise<void>;
-  };
-  passwordHelper: {
-    assertStrongPassword: (password: string) => void;
-    hashUserPassword: (password: string) => Promise<string>;
-    verifyUserPassword: (user: { password: string | null }, inputPassword: string) => Promise<boolean>;
-  };
-  sessionRevocation: ApiUserSessionRevocationPort;
-  subjectAccessLifecycle: ApiSubjectAccessLifecyclePort;
-  uow: UserUnitOfWorkPort;
-}

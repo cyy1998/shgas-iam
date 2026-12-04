@@ -1,24 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import {
-  ApiErrorCode,
-  EmploymentStatus,
-  OrganizationLevel,
-  OrganizationType,
-  PositionStatus,
-  UserStatus,
-  UserType,
-} from "@iam/contracts";
+import { ApiErrorCode, EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts";
 import type { AuditLogInput } from "@iam/contracts/audit";
 import type { DbClient } from "@iam/db";
-import { employments, organizationClosures, organizations, positions, users } from "@iam/db/schema";
+import { employments, positions, users } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
 import { createEmploymentRepository } from "@integration-api/services/employment/employment.repository";
+import { createOrganizationRepository } from "@integration-api/services/organization/organization.repository";
 import { createPositionRepository } from "@integration-api/services/position/position.repository";
 import { createUserRepository } from "@integration-api/services/user/user.repository";
 import type { RegisterPurveyorContactTransactionPorts } from "@integration-api/use-cases/internal/register-purveyor-contact/register-purveyor-contact.port";
@@ -40,7 +34,7 @@ const subjectAccessMutationReceipts = [
   },
 ] satisfies readonly SubjectAccessMutationReceipt[];
 
-let harness: DrizzlePostgresTestHarness | undefined;
+let harness: DrizzlePostgresTestHarness;
 
 const contactOptions = {
   actor: {
@@ -57,30 +51,18 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await harness!.reset();
-  await harness!.db.insert(organizations).values({
-    id: 2,
-    orgCode: "SUP",
-    orgName: "Supplier",
-    path: "/2",
-    level: OrganizationLevel.One,
-    orgType: OrganizationType.Department,
-  });
-  await harness!.db.insert(organizationClosures).values({ ancestorId: 2, descendantId: 2, depth: 0 });
-  await harness!.db
-    .insert(positions)
-    .values({ id: 3, posCode: "P001", posName: "Supplier Contact", status: PositionStatus.Enable })
-    .onConflictDoUpdate({ target: positions.id, set: { status: PositionStatus.Enable } });
+  await harness.reset();
+  await seedOrganization(harness.db, { id: 2, orgCode: "SUP", orgName: "Supplier" });
+  await seedPosition(harness.db, { id: 3, posCode: "P001", posName: "Supplier Contact" });
 });
 
 afterAll(async () => {
   await harness?.close();
-  harness = undefined;
 });
 
 describe("Register Purveyor Contact PostgreSQL contract", () => {
   test("serializes same-mobile registrations to one user and one audit target", async () => {
-    const { auditEvents, useCase } = createUseCase();
+    const { auditEvents, useCase } = createUseCase({ delayLockedMobileMiss: true });
     const options = {
       actor: {
         actorType: "client" as const,
@@ -113,8 +95,8 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     ]);
     expect(results).toEqual([true, true]);
 
-    const persistedUsers = await harness!.db.select({ id: users.id }).from(users).where(eq(users.mobile, mobile));
-    const persistedEmployments = await harness!.db.select({ userId: employments.userId }).from(employments);
+    const persistedUsers = await harness.db.select({ id: users.id }).from(users).where(eq(users.mobile, mobile));
+    const persistedEmployments = await harness.db.select({ userId: employments.userId }).from(employments);
     expect(persistedUsers).toHaveLength(1);
     expect(persistedEmployments).toEqual([{ userId: persistedUsers[0]!.id }]);
     expect(auditEvents).toHaveLength(2);
@@ -130,18 +112,18 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
       const input = { mobile, name: "Contact", orgCode: "SUP", username: "supplier" };
       const created = await requestContact(app, input);
       expect(created.status).toBe(200);
-      await harness!.db.update(employments).set({ status, startTime: "2090-01-01" });
-      const before = await harness!.db.select().from(employments);
+      await harness.db.update(employments).set({ status, startTime: "2090-01-01" });
+      const before = await harness.db.select().from(employments);
       const repeated = await requestContact(app, input);
       expect(repeated.status).toBe(200);
-      const after = await harness!.db.select().from(employments);
+      const after = await harness.db.select().from(employments);
       expect(after).toEqual(before);
     },
   );
 
   test.each([false, true])("rejects a disabled contact Position for an existing User: %s", async (existing) => {
-    if (existing) await harness!.db.insert(users).values({ username: "existing", name: "Existing", mobile });
-    await harness!.db.update(positions).set({ status: PositionStatus.Disable }).where(eq(positions.posCode, "P001"));
+    if (existing) await seedUser(harness.db, { username: "existing", name: "Existing", mobile });
+    await harness.db.update(positions).set({ status: PositionStatus.Disable }).where(eq(positions.posCode, "P001"));
     const { useCase, auditEvents } = createUseCase({ readExistingContact: existing });
     const response = await requestContact(createContactApp(useCase), {
       mobile,
@@ -153,8 +135,8 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     expect(response.status).toBe(500);
     const body = await response.json();
     expect(body).toMatchObject({ message: "系统基本信息缺失" });
-    const persistedUsers = await harness!.db.select().from(users);
-    const persistedEmployments = await harness!.db.select().from(employments);
+    const persistedUsers = await harness.db.select().from(users);
+    const persistedEmployments = await harness.db.select().from(employments);
     expect(persistedUsers).toHaveLength(existing ? 1 : 0);
     expect(persistedEmployments).toEqual([]);
     expect(auditEvents).toEqual([]);
@@ -171,7 +153,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     });
     expect(response.status).toBe(200);
 
-    const persisted = await harness!.db.select().from(users);
+    const persisted = await harness.db.select().from(users);
     expect(persisted).toMatchObject([
       {
         mobile: "12345678",
@@ -180,7 +162,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
         userType: UserType.External,
       },
     ]);
-    const employmentsForContact = await harness!.db.select().from(employments);
+    const employmentsForContact = await harness.db.select().from(employments);
     expect(employmentsForContact).toMatchObject([
       { userId: persisted[0]!.id, status: EmploymentStatus.Enable, startTime: null, endTime: null },
     ]);
@@ -196,8 +178,8 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     const app = createContactApp(useCase);
     const response = await requestContact(app, input);
     expect(response.status).toBe(422);
-    const persistedUsers = await harness!.db.select().from(users);
-    const persistedEmployments = await harness!.db.select().from(employments);
+    const persistedUsers = await harness.db.select().from(users);
+    const persistedEmployments = await harness.db.select().from(employments);
     expect(persistedUsers).toEqual([]);
     expect(persistedEmployments).toEqual([]);
   });
@@ -215,7 +197,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     });
     expect(response.status).toBe(200);
 
-    const persisted = await harness!.db.select({ name: users.name, username: users.username }).from(users);
+    const persisted = await harness.db.select({ name: users.name, username: users.username }).from(users);
     expect(persisted).toEqual([{ name, username }]);
   });
 
@@ -235,7 +217,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
       expect(response.status).toBe(200);
     }
 
-    const persisted = await harness!.db.select({ name: users.name, username: users.username }).from(users);
+    const persisted = await harness.db.select({ name: users.name, username: users.username }).from(users);
     expect(persisted).toEqual([
       { name: "case-user", username: "case-user" },
       { name: "Case-User", username: "Case-User" },
@@ -258,7 +240,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
       expect(response.status).toBe(200);
     }
 
-    const persisted = await harness!.db.select({ name: users.name, username: users.username }).from(users);
+    const persisted = await harness.db.select({ name: users.name, username: users.username }).from(users);
     expect(persisted).toEqual([
       { name: "Same Name", username: "first-user" },
       { name: "Same Name", username: "second-user" },
@@ -267,7 +249,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
 
   for (const occupiedBy of ["active", "soft-deleted"] as const) {
     test(`maps a ${occupiedBy} username conflict and leaves no new contact facts`, async () => {
-      await harness!.db.insert(users).values({
+      await seedUser(harness.db, {
         username: "occupied",
         name: "Existing",
         isDelete: occupiedBy === "soft-deleted",
@@ -281,8 +263,8 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
       });
       expect(response.status).toBe(409);
       const body = await response.json();
-      const persistedUsers = await harness!.db.select().from(users);
-      const persistedEmployments = await harness!.db.select().from(employments);
+      const persistedUsers = await harness.db.select().from(users);
+      const persistedEmployments = await harness.db.select().from(employments);
       expect(body).toMatchObject({ code: ApiErrorCode.UsernameAlreadyExists });
       expect(persistedUsers).toHaveLength(1);
       expect(persistedEmployments).toEqual([]);
@@ -290,7 +272,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
   }
 
   test("a disabled contact retains the number and is not assigned a new Employment", async () => {
-    await harness!.db.insert(users).values({ username: "owner", name: "Owner", mobile, status: UserStatus.Disable });
+    await seedUser(harness.db, { username: "owner", name: "Owner", mobile, status: UserStatus.Disable });
     const { useCase, auditEvents } = createUseCase({ readExistingContact: true });
     const response = await requestContact(createContactApp(useCase), {
       mobile: " 13800000000 ",
@@ -301,8 +283,8 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
-    expect(await harness!.db.select().from(users)).toMatchObject([{ username: "owner", mobile }]);
-    expect(await harness!.db.select().from(employments)).toEqual([]);
+    expect(await harness.db.select().from(users)).toMatchObject([{ username: "owner", mobile }]);
+    expect(await harness.db.select().from(employments)).toEqual([]);
     expect(auditEvents).toEqual([]);
   });
 
@@ -315,21 +297,18 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     ] as const) {
       expect((await requestContact(app, { mobile, name: "Contact", orgCode: "SUP", username })).status).toBe(200);
     }
-    expect(await harness!.db.select().from(users).orderBy(users.id)).toMatchObject([
+    expect(await harness.db.select().from(users).orderBy(users.id)).toMatchObject([
       { username: "first", mobile: null },
       { username: "second", mobile: null },
     ]);
   });
 
   test("reuses a mobile-matched User without rewriting its identity", async () => {
-    const [existing] = await harness!.db
-      .insert(users)
-      .values({
-        username: "existing-user",
-        name: "Existing Name",
-        mobile: "13800000006",
-      })
-      .returning();
+    const existing = await seedUser(harness.db, {
+      username: "existing-user",
+      name: "Existing Name",
+      mobile: "13800000006",
+    });
     const { useCase } = createUseCase();
     const result = await useCase.execute(
       {
@@ -342,20 +321,20 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     );
     expect(result).toBe(true);
 
-    const persistedUsers = await harness!.db.select().from(users);
-    const persistedEmployments = await harness!.db.select().from(employments);
+    const persistedUsers = await harness.db.select().from(users);
+    const persistedEmployments = await harness.db.select().from(employments);
     expect(persistedUsers).toMatchObject([
       {
-        id: existing!.id,
+        id: existing.id,
         username: "existing-user",
         name: "Existing Name",
       },
     ]);
-    expect(persistedEmployments).toMatchObject([{ userId: existing!.id }]);
+    expect(persistedEmployments).toMatchObject([{ userId: existing.id }]);
   });
 });
 
-function createUseCase({ readExistingContact = false } = {}) {
+function createUseCase({ readExistingContact = false, delayLockedMobileMiss = false } = {}) {
   const auditEvents: AuditLogInput[] = [];
   const pendingSubjectAccessReceipts = [...subjectAccessMutationReceipts];
   const useCase = createRegisterPurveyorContactUseCase({
@@ -390,16 +369,16 @@ function createUseCase({ readExistingContact = false } = {}) {
       },
     },
     uow: createUnitOfWork<DbClient, RegisterPurveyorContactTransactionPorts>({
-      db: harness!.db,
+      db: harness.db,
       logger: {
         error: mock(() => undefined),
         warn: mock(() => undefined),
       },
-      createTxPorts: (tx) => createTransactionPorts(tx),
+      createTxPorts: (tx) => createTransactionPorts(tx, delayLockedMobileMiss),
     }),
     userReader: {
       getActiveUserByMobile: readExistingContact
-        ? createUserRepository(harness!.db).getUserByMobile
+        ? createUserRepository(harness.db).getUserByMobile
         : mock(async () => null),
     },
   });
@@ -431,13 +410,11 @@ async function requestContact(app: Hono, body: unknown) {
   });
 }
 
-function createTransactionPorts(tx: DbClient): RegisterPurveyorContactTransactionPorts {
+function createTransactionPorts(tx: DbClient, delayLockedMobileMiss: boolean): RegisterPurveyorContactTransactionPorts {
   const repository = createUserRepository(tx);
   return {
     employmentRepository: createEmploymentRepository(tx),
-    organizationRepository: {
-      getOrganizationByCode: mock(async () => ({ id: 2 })),
-    },
+    organizationRepository: createOrganizationRepository(tx),
     positionRepository: createPositionRepository(tx),
     subjectAccessMutation: {
       async runMutation(_receipt, mutation, resolveTarget) {
@@ -453,7 +430,7 @@ function createTransactionPorts(tx: DbClient): RegisterPurveyorContactTransactio
       ...repository,
       async getUserByMobile(currentMobile: string) {
         const user = await repository.getUserByMobile(currentMobile);
-        if (user === null) await tx.execute(sql`select pg_sleep(0.1)`);
+        if (delayLockedMobileMiss && user === null) await tx.execute(sql`select pg_sleep(0.1)`);
         return user;
       },
     },

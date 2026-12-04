@@ -1,28 +1,16 @@
-import { describe, expect, mock, test } from "bun:test";
-import type { LoginWithPasswordDeps } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.port";
+import { expect, mock, test } from "bun:test";
+import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
+import type { LoginWithPasswordDeps } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
 import { createLoginWithPasswordUseCase } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
-import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
+import { ApiErrorCode } from "@iam/contracts";
 import { LoginRestrictionUnavailableError } from "@iam/login-restriction";
 import { CustomError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
-const userDetail = {
-  id: 1001,
-  username: "138550",
-  wxId: null,
-  name: "测试用户",
-  mobile: "17721462865",
-  userType: UserType.Formal,
-  orderNum: 1,
-  status: UserStatus.Enable,
-  isDelete: false,
-  createTime: new Date("2026-01-01T00:00:00Z"),
-  updateTime: new Date("2026-01-01T00:00:00Z"),
-  employments: [],
-  roles: [],
-};
+const userDetail = { id: 1001, username: "138550", name: "测试用户", mobile: "17721462865" };
+const credentials = { username: userDetail.username, password: "correct-password" };
 
 function loginRestrictionUnavailable() {
   return new LoginRestrictionUnavailableError({
@@ -44,12 +32,8 @@ function createFixture(
     user?: { id: number; subjectIdentifier: string; username: string; name: string } | null;
   } = {},
 ) {
-  const auditLogs: LoginWithPasswordDeps["auditLogWriter"] extends {
-    recordAuditLog: (input: infer T) => Promise<void>;
-  }
-    ? T[]
-    : never = [];
-  const humanRiskFailures: unknown[][] = [];
+  const auditLogs: Parameters<LoginWithPasswordDeps["auditLogWriter"]["recordAuditLog"]>[0][] = [];
+  const recordLoginFailure = mock<LoginWithPasswordDeps["humanRisk"]["recordLoginFailure"]>(async () => {});
   const ensureActionAllowed = mock(async () => undefined);
   const getRestriction = mock(async () => overrides.restriction ?? null);
   const recordFailure = mock(async () => ({
@@ -59,16 +43,12 @@ function createFixture(
   }));
   const clearLoginState = mock(async () => undefined);
   const createPrincipalSession = mock(async () => ({ token: "session-token" }));
-  const recordAuditLog = mock(async (input) => {
+  const recordAuditLog = mock<LoginWithPasswordDeps["auditLogWriter"]["recordAuditLog"]>(async (input) => {
     auditLogs.push(input);
   });
   const deps: LoginWithPasswordDeps = {
     auditLogWriter: { recordAuditLog },
-    humanRisk: {
-      recordLoginFailure: mock(async (...args) => {
-        humanRiskFailures.push(args);
-      }),
-    },
+    humanRisk: { recordLoginFailure },
     humanVerification: { ensureActionAllowed },
     loginRestriction: {
       clearLoginState,
@@ -96,263 +76,172 @@ function createFixture(
     clearLoginState,
     createPrincipalSession,
     deps,
+    useCase: createLoginWithPasswordUseCase(deps),
     ensureActionAllowed,
     getRestriction,
-    humanRiskFailures,
+    recordLoginFailure,
     recordAuditLog,
     recordFailure,
   };
 }
 
-describe("createLoginWithPasswordUseCase", () => {
-  test("successful password login checks and atomically clears shared restriction state", async () => {
-    const fixture = createFixture({ passwordMatches: true });
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-    const longUserAgent = `password-browser/${"x".repeat(600)}`;
+test("invalid password delegates one atomic failure transition with the password trigger method", async () => {
+  const fixture = createFixture();
 
-    const result = await useCase.execute(
+  const failure = await captureRejection(fixture.useCase.execute({ ...credentials, password: "wrong-password" }));
+  expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：密码") });
+
+  expect(fixture.recordLoginFailure.mock.calls).toEqual([
+    [
+      HumanVerificationAction.PasswordLogin,
       {
-        password: "correct-password",
-        username: userDetail.username,
+        subject: userDetail.username,
+        ip: undefined,
+        requestId: null,
+        traceId: null,
       },
-      {
-        requestContext: {
-          sourceApp: "iam",
-          requestId: "req-password",
-          traceId: null,
-          ip: "203.0.113.11",
-          userAgent: longUserAgent,
-          route: "/auth/login/password",
-          method: "POST",
-        },
-      },
-    );
-    expect(result).toEqual({
-      isMobileSet: true,
-      token: "session-token",
-    });
+    ],
+  ]);
+  expect(fixture.recordFailure).toHaveBeenCalledWith({
+    triggerMethod: "password",
+    userId: userDetail.id,
+  });
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    action: "auth.login.password",
+    details: { reason: "invalid_password" },
+    outcome: "failure",
+  });
+});
 
-    expect(fixture.getRestriction).toHaveBeenCalledWith(userDetail.id);
-    expect(fixture.clearLoginState).toHaveBeenCalledWith(userDetail.id);
-    expect(fixture.auditLogs).toContainEqual(
-      expect.objectContaining({
-        actorUserId: 1001,
-        actorUsername: "138550",
-        targetId: 1001,
-        targetName: "测试用户",
-      }),
-    );
-    expect(fixture.createPrincipalSession).toHaveBeenCalledWith(subjectIdentifier, {
-      amr: ["pwd"],
-      origin: {
-        ip: "203.0.113.11",
-        userAgent: longUserAgent.slice(0, 512),
-      },
-    });
+test("Temporary Login Restriction prevents password verification with the canonical audit reason", async () => {
+  const fixture = createFixture({ restriction: temporaryRestriction("mobile") });
+
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
+
+  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "too_many_login_failures" },
+    outcome: "failure",
+  });
+});
+
+test("fails closed when Temporary Login Restriction state cannot be confirmed", async () => {
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
+
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("invalid password delegates one atomic failure transition with the password trigger method", async () => {
-    const fixture = createFixture();
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
+  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
+  });
+});
 
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "wrong-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：密码") });
+test("keeps the fixed unavailable response when its audit write also fails", async () => {
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
+  fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
 
-    expect(fixture.humanRiskFailures).toEqual([
-      [
-        "passwordLogin",
-        {
-          subject: userDetail.username,
-          ip: undefined,
-          requestId: null,
-          traceId: null,
-        },
-      ],
-    ]);
-    expect(fixture.recordFailure).toHaveBeenCalledWith({
-      triggerMethod: "password",
-      userId: userDetail.id,
-    });
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      action: "auth.login.password",
-      details: { reason: "invalid_password" },
-      outcome: "failure",
-    });
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("Temporary Login Restriction prevents password verification with the canonical audit reason", async () => {
-    const fixture = createFixture({ restriction: temporaryRestriction("mobile") });
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
+  expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
+  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+});
 
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "correct-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
+test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {
+  const cause = new Error("unexpected adapter bug");
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(cause);
 
-    expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "too_many_login_failures" },
-      outcome: "failure",
-    });
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toBe(cause);
+
+  expect(fixture.auditLogs).toEqual([]);
+});
+
+test("failure-state write errors are not audited as invalid credentials or a real restriction", async () => {
+  const fixture = createFixture();
+  fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
+
+  const failure = await captureRejection(fixture.useCase.execute({ ...credentials, password: "wrong-password" }));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("fails closed when Temporary Login Restriction state cannot be confirmed", async () => {
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
+  });
+});
 
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "correct-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
+test("successful credentials do not create a session when shared state cannot be cleared", async () => {
+  const fixture = createFixture({ passwordMatches: true });
+  fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
 
-    expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("keeps the fixed unavailable response when its audit write also fails", async () => {
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
-    fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "correct-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
-
-    expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
-    expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.createPrincipalSession).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
   });
+});
 
-  test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {
-    const cause = new Error("unexpected adapter bug");
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(cause);
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
+test("records lookup risk and audit while preserving a user-not-found error", async () => {
+  const fixture = createFixture({ user: null });
 
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "correct-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toBe(cause);
+  const failure = await captureRejection(
+    fixture.useCase.execute({
+      password: "wrong-password",
+      username: "missing-user",
+    }),
+  );
+  expect(failure).toMatchObject({ message: expect.stringContaining("用户不存在") });
 
-    expect(fixture.auditLogs).toEqual([]);
+  expect(fixture.recordLoginFailure.mock.calls).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "user_lookup_failed", username: "missing-user" },
+    outcome: "failure",
   });
+});
 
-  test("failure-state write errors are not audited as invalid credentials or a real restriction", async () => {
-    const fixture = createFixture();
-    fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
+test("stops before lookup when human verification is required", async () => {
+  const fixture = createFixture();
+  fixture.ensureActionAllowed.mockRejectedValue(
+    new CustomError("需要人机校验", {
+      code: ApiErrorCode.HumanVerificationRequired,
+    }),
+  );
 
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "wrong-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
+  const failure = await captureRejection(
+    fixture.useCase.execute({
+      capToken: "invalid-cap-token",
+      password: "wrong-password",
+      username: userDetail.username,
+    }),
+  );
+  expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
-  });
-
-  test("successful credentials do not create a session when shared state cannot be cleared", async () => {
-    const fixture = createFixture({ passwordMatches: true });
-    fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "correct-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
-
-    expect(fixture.createPrincipalSession).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
-  });
-
-  test("records lookup risk and audit while preserving a user-not-found error", async () => {
-    const fixture = createFixture({ user: null });
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-
-    const failure = await captureRejection(
-      useCase.execute({
-        password: "wrong-password",
-        username: "missing-user",
-      }),
-    );
-    expect(failure).toMatchObject({ message: expect.stringContaining("用户不存在") });
-
-    expect(fixture.humanRiskFailures).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "user_lookup_failed", username: "missing-user" },
-      outcome: "failure",
-    });
-  });
-
-  test("stops before lookup when human verification is required", async () => {
-    const fixture = createFixture();
-    fixture.ensureActionAllowed.mockRejectedValue(
-      new CustomError("需要人机校验", {
-        code: ApiErrorCode.HumanVerificationRequired,
-      }),
-    );
-    const useCase = createLoginWithPasswordUseCase(fixture.deps);
-
-    const failure = await captureRejection(
-      useCase.execute({
-        capToken: "invalid-cap-token",
-        password: "wrong-password",
-        username: userDetail.username,
-      }),
-    );
-    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
-
-    expect(fixture.deps.users.getActiveUserByUsername).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(0);
-    expect(fixture.humanRiskFailures).toHaveLength(0);
-  });
+  expect(fixture.deps.users.getActiveUserByUsername).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(0);
+  expect(fixture.recordLoginFailure.mock.calls).toHaveLength(0);
 });

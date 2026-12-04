@@ -5,7 +5,7 @@
 ## 运行时、分层与装配
 
 - **分层职责**：`route`（薄协议解析、认证上下文与响应映射）→ `use-case`（跨领域编排、多 repository 事务或提交后副作用，`use-cases/<scope>/<verb-noun>/<verb-noun>.use-case.ts`，导出 `create<VerbNoun>UseCase` / `execute(input, options)`）或 `service`（单领域 facade，`services/<domain>/<domain>.service.ts`）→ `domain` 纯规则（`*Policy` / `*Rules` / `*Specification`）→ `repository` / 外部 adapter。所有分层边界、公共三后端隔离与消费方窄 port 规则由 `pnpm check:architecture` 守卫。
-- **Composition 与消费方窄 Port**：各后端、Worker 与 Ops 在启动时经 `src/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。消费方在同目录声明 `*.port.ts` 与 `*.type.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；避免空转 adapter 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
+- **Composition 与消费方窄 Port**：各后端、Worker 与 Ops 在启动时经 `src/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。跨域依赖在消费方同目录声明窄 `*.port.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；同域单实现依赖可直接从具体 repository/service 派生类型，避免空转镜像 port 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
 - **资源与脚本约定**：全局 DB、Redis、logger 经 composition 与 `@iam/runtime` 显式子路径创建和关闭。`apps/integration-api` 为用户查询、组织搜索与委托解析装配独立连接池与语句超时（独立于 HTTP 超时）。App-local 非生产维护 scripts 从生产 tsconfig 排除，并纳入格式与 lint。
 
 ### 启动环境变量校验
@@ -18,7 +18,7 @@
 
 ### Route、Middleware 与上下文
 
-- REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`；Admin REST 与 tRPC 经 `*.adapter.ts` 共用同一管理操作，`*.trpc.ts` 仅做薄适配；Gateway `src/http/` 保持薄协议入口。公共会话与 Internal Client HTTP 认证由 `@iam/api-core` 子路径提供。
+- REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`；Admin REST 与 tRPC 经 `*.adapter.ts` 共用同一管理操作，tRPC router 直接从 `*.adapter.ts` 装配至 `src/composition/routes/index.ts`（禁止保留纯转发 `*.trpc.ts` 壳文件，由 `pnpm check:architecture` 守卫）；Gateway `src/http/` 保持薄协议入口。公共会话与 Internal Client HTTP 认证由 `@iam/api-core` 子路径提供。
 
 ### 请求、审计与可观测上下文
 

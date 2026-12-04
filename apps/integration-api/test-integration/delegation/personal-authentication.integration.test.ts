@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { ApiErrorCode, ClientStatus } from "@iam/contracts";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
-import { clients, users } from "@iam/db/schema";
+import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedUser } from "@iam/db/testing/seed";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createIntegrationApiApp } from "@integration-api/app";
 import { eq } from "drizzle-orm";
@@ -29,8 +30,8 @@ test("personal delegation accepts the root cookie and token while enforcing Clie
     // Reset after successful setup, with the API registered as the first executor to stop.
     disposeRedis = redisHarness.reset;
     const subjectIdentifier = randomUUID();
-    await pg.db.insert(clients).values(personalDelegationClient);
-    await pg.db.insert(users).values({ username: "root-owner", name: "Root Owner", subjectIdentifier });
+    await seedClient(pg.db, personalDelegationClient);
+    await seedUser(pg.db, { username: "root-owner", name: "Root Owner", subjectIdentifier });
     const sessions = createSessionFixture(redis, env);
     const root = await sessions.issueRoot(subjectIdentifier);
     const local = await sessions.openCustomSsoSession(root.observation);

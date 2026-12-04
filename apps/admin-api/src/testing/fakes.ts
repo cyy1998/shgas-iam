@@ -30,3 +30,7 @@ export function createFakeClock(now = new Date("2026-01-01T00:00:00Z").getTime()
     nowDate: mock(() => new Date(now)),
   };
 }
+
+export function unexpectedTestCall(): never {
+  throw new Error("Unexpected call to a test dependency");
+}

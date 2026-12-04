@@ -1,39 +1,28 @@
 import { createAuditAdapter } from "@admin-api/routes/admin/audit/audit.adapter";
 import { createAuditRoute } from "@admin-api/routes/admin/audit/audit.index";
-import { createAuditAdminRouter } from "@admin-api/routes/admin/audit/audit.trpc";
 import { createAdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import { createAdminAuthorizationRoute } from "@admin-api/routes/admin/authorization/authorization.index";
-import { createAdminAuthorizationAdminRouter } from "@admin-api/routes/admin/authorization/authorization.trpc";
 import { createClientAdapter } from "@admin-api/routes/admin/client/client.adapter";
 import { createClientRoute } from "@admin-api/routes/admin/client/client.index";
-import { createClientAdminRouter } from "@admin-api/routes/admin/client/client.trpc";
 import { createClientAdmissionAdapter } from "@admin-api/routes/admin/client-admission/client-admission.adapter";
 import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
 import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
 import { createDelegationAdapter } from "@admin-api/routes/admin/delegation/delegation.adapter";
 import { createDelegationRoute } from "@admin-api/routes/admin/delegation/delegation.index";
-import { createDelegationAdminRouter } from "@admin-api/routes/admin/delegation/delegation.trpc";
 import { createEmploymentAdapter } from "@admin-api/routes/admin/employment/employment.adapter";
 import { createEmploymentRoute } from "@admin-api/routes/admin/employment/employment.index";
-import { createEmploymentAdminRouter } from "@admin-api/routes/admin/employment/employment.trpc";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
 import { createOrganizationRoute } from "@admin-api/routes/admin/organization/organization.index";
-import { createOrganizationAdminRouter } from "@admin-api/routes/admin/organization/organization.trpc";
 import { createOrganizationResponsibilityAdapter } from "@admin-api/routes/admin/organization-responsibility/organization-responsibility.adapter";
 import { createOrganizationResponsibilityRoute } from "@admin-api/routes/admin/organization-responsibility/organization-responsibility.index";
-import { createOrganizationResponsibilityAdminRouter } from "@admin-api/routes/admin/organization-responsibility/organization-responsibility.trpc";
 import { createPositionAdapter } from "@admin-api/routes/admin/position/position.adapter";
 import { createPositionRoute } from "@admin-api/routes/admin/position/position.index";
-import { createPositionAdminRouter } from "@admin-api/routes/admin/position/position.trpc";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
 import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
-import { createRoleAdminRouter } from "@admin-api/routes/admin/role/role.trpc";
 import { createSessionManagementAdapter } from "@admin-api/routes/admin/session-management/session-management.adapter";
 import { createSessionManagementRoute } from "@admin-api/routes/admin/session-management/session-management.index";
-import { createSessionManagementAdminRouter } from "@admin-api/routes/admin/session-management/session-management.trpc";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
 import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
-import { createUserAdminRouter } from "@admin-api/routes/admin/user/user.trpc";
 import { createTrpcRoute } from "@admin-api/routes/trpc/trpc.index";
 import { createAdminRestOperationSurface } from "@admin-api/services/admin-authorization/admin-rest-operation.surface";
 import { createAdminTrpcOperationSurface } from "@admin-api/services/admin-authorization/admin-trpc-operation.surface";
@@ -94,20 +83,20 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
   const clientSsoAdapter = createClientSsoAdapter(services.clientSso.service);
   const customAttributeAdapter = createCustomAttributeAdapter(services.customAttribute);
   const adminRouter = createAdminRouter({
-    delegation: createDelegationAdminRouter(delegationAdapter),
+    delegation: delegationAdapter.delegationAdminRouter,
     clientAdmission: clientAdmissionAdapter.trpc,
     clientSso: clientSsoAdapter.trpc,
     customAttribute: customAttributeAdapter.trpc,
-    authorization: createAdminAuthorizationAdminRouter(authorizationAdapter),
-    audit: createAuditAdminRouter(auditAdapter),
-    client: createClientAdminRouter(clientAdapter),
-    employment: createEmploymentAdminRouter(employmentAdapter),
-    organization: createOrganizationAdminRouter(organizationAdapter),
-    organizationResponsibility: createOrganizationResponsibilityAdminRouter(organizationResponsibilityAdapter),
-    position: createPositionAdminRouter(positionAdapter),
-    role: createRoleAdminRouter(roleAdapter),
-    sessionManagement: createSessionManagementAdminRouter(sessionManagementAdapter),
-    user: createUserAdminRouter(userAdapter),
+    authorization: authorizationAdapter.authorizationAdminRouter,
+    audit: auditAdapter.auditAdminRouter,
+    client: clientAdapter.clientAdminRouter,
+    employment: employmentAdapter.employmentAdminRouter,
+    organization: organizationAdapter.organizationAdminRouter,
+    organizationResponsibility: organizationResponsibilityAdapter.organizationResponsibilityAdminRouter,
+    position: positionAdapter.positionAdminRouter,
+    role: roleAdapter.roleAdminRouter,
+    sessionManagement: sessionManagementAdapter.sessionManagementAdminRouter,
+    user: userAdapter.userAdminRouter,
   });
   const appRouter = createAppRouter(adminRouter);
   const adminTier = appConfig.tiers.find((tier) => tier.name === "admin");

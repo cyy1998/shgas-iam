@@ -1,11 +1,29 @@
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
+import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { buildMobileLoginFailureAudit, buildMobileLoginSuccessAudit } from "@auth-api/services/audit/events/auth.audit";
+import type { CapService } from "@auth-api/services/human-verification/cap.service";
+import type { HumanRiskService } from "@auth-api/services/human-verification/human-risk.service";
 import { createHumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
 import { InvalidVerificationCodeError } from "@auth-api/services/mobile/mobile.error";
 import { toSessionOrigin } from "@auth-api/services/session/session-origin";
+import type { SmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
+import type { PublishedUserLoginProfile } from "@iam/domain/user";
+import type { LoginPrincipalSessionPort, LoginRestrictionPort } from "../login.port";
 import { runLoginProtectionOperation } from "../login-protection.helper";
-import type { LoginWithMobileDeps } from "./login-with-mobile.port";
 import type { LoginWithMobileInput, LoginWithMobileOptions, MobileLoginUser } from "./login-with-mobile.type";
+
+export interface LoginWithMobileDeps {
+  auditLogWriter: AuditLogWriterPort;
+  humanRisk: Pick<HumanRiskService, "recordLoginFailure">;
+  humanVerification: Pick<CapService, "ensureActionAllowed">;
+  loginRestriction: LoginRestrictionPort;
+  principalSessions: LoginPrincipalSessionPort;
+  users: {
+    getActiveUserByMobile: (phoneNumber: string) => Promise<MobileLoginUser | null>;
+    getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
+  };
+  smsChallenge: Pick<SmsChallengeService, "consume">;
+}
 
 export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
   async function execute(input: LoginWithMobileInput, options: LoginWithMobileOptions = {}) {

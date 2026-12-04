@@ -1,18 +1,17 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createClientSsoManagement } from "@admin-api/composition/services/client-sso-management";
 import { createClientAdapter } from "@admin-api/routes/admin/client/client.adapter";
 import { createClientRoute } from "@admin-api/routes/admin/client/client.index";
-import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.port";
+import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.service";
 import { createClientService } from "@admin-api/services/client/client.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ApiErrorCode, ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import { auditLogs, clients, positions, roles, userDocumentRebuildStates } from "@iam/db/schema";
-import { roleAssignments } from "@iam/db/schema/role-assignments";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { clients } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient as seedClientRow, seedPosition, seedRole } from "@iam/db/testing/seed";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@iam/domain/client";
 import { RoleHasAssignmentError } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
@@ -23,16 +22,7 @@ import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
 import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-beforeEach(async () => {
-  await harness.reset();
-});
-afterAll(async () => {
-  await harness?.close();
-});
+const getPg = useDrizzlePostgresTestHarness();
 
 function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClientTransactionPorts = (tx) => tx) {
   const warn = mock(() => undefined);
@@ -46,19 +36,19 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
   }));
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 0, jobIds: [] }));
   const uow = createDocumentCommandUnitOfWork({
-    sourceDb: harness.db,
+    sourceDb: getPg().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
     enqueueRebuildJobs,
     warn,
   });
   const management = createClientSsoManagement({
-    db: harness.db,
+    db: getPg().db,
     logger: { warn, error: mock() },
     invalidation: { invalidateClient },
     sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
   });
   const roleService = createRoleService({
-    roleRepository: createAdminApiRepositories(harness.db).role,
+    roleRepository: createAdminApiRepositories(getPg().db).role,
     uow: mapUnitOfWork(uow, (tx) => ({
       roleRepository: tx.repositories.role,
       auditService: tx.auditService,
@@ -66,7 +56,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     })),
   });
   const service = createClientService({
-    clientRepository: createAdminApiRepositories(harness.db).client,
+    clientRepository: createAdminApiRepositories(getPg().db).client,
     clientCache: {
       invalidateClient: mock(async () => undefined),
       invalidateUpdatedClient: mock(async () => undefined),
@@ -94,16 +84,15 @@ function input(clientCode = "portal") {
   };
 }
 
-async function seedClient(clientCode = "portal") {
-  const [row] = await harness.db.insert(clients).values(input(clientCode)).returning();
-  return row!;
+function seedClient(clientCode = "portal") {
+  return seedClientRow(getPg().db, input(clientCode));
 }
 
 async function facts() {
   return {
-    clients: await harness.db.select().from(clients).orderBy(clients.id),
-    audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await harness.db.select().from(userDocumentRebuildStates),
+    clients: await getPg().db.query.clients.findMany({ orderBy: { id: "asc" } }),
+    audits: await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } }),
+    dirty: await getPg().db.query.userDocumentRebuildStates.findMany(),
   };
 }
 
@@ -116,23 +105,20 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     "an undeleted %s Role blocks Client deletion without changing facts or running follow-up effects",
     async (_name, status) => {
       const client = await seedClient();
-      const roleRows = await harness.db
-        .insert(roles)
-        .values({
-          clientId: client.id,
-          roleCode: "portal:reader",
-          roleName: "Reader",
-          status,
-        })
-        .returning();
+      const role = await seedRole(getPg().db, {
+        clientId: client.id,
+        roleCode: "portal:reader",
+        roleName: "Reader",
+        status,
+      });
       const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
       const before = await facts();
       const error = await captureRejection(service.deleteClient(client.clientCode));
       expect(error).toMatchObject({ code: ApiErrorCode.ClientHasRole, httpStatus: 409 });
       const after = await facts();
-      const remainingRoles = await harness.db.select().from(roles);
+      const remainingRoles = await getPg().db.query.roles.findMany();
       expect(after).toEqual(before);
-      expect(remainingRoles).toEqual(roleRows);
+      expect(remainingRoles).toEqual([role]);
       expect(invalidateClient).not.toHaveBeenCalled();
       expect(revokeClientAllProtocols).not.toHaveBeenCalled();
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
@@ -142,15 +128,12 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
   test("explicit Assignment and Role removal releases Client deletion while preserving Role history and independent Roles", async () => {
     await seedClient();
     const other = await seedClient("other");
-    const [otherRole] = await harness.db
-      .insert(roles)
-      .values({
-        clientId: other.id,
-        roleCode: "other:reader",
-        roleName: "Other reader",
-      })
-      .returning();
-    await harness.db.insert(positions).values({ posCode: "READER", posName: "Reader" });
+    const otherRole = await seedRole(getPg().db, {
+      clientId: other.id,
+      roleCode: "other:reader",
+      roleName: "Other reader",
+    });
+    await seedPosition(getPg().db, { posCode: "READER", posName: "Reader" });
     const { service, roleService, invalidateClient, revokeClientAllProtocols } = createCommand();
     await roleService.createRole({
       clientCode: "portal",
@@ -169,15 +152,15 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       posCode: "READER",
     });
     const before = await facts();
-    const rolesBefore = await harness.db.select().from(roles).orderBy(roles.id);
-    const assignmentsBefore = await harness.db.select().from(roleAssignments);
+    const rolesBefore = await getPg().db.query.roles.findMany({ orderBy: { id: "asc" } });
+    const assignmentsBefore = await getPg().db.query.roleAssignments.findMany();
     const clientError = await captureRejection(service.deleteClient("portal"));
     const roleError = await captureRejection(roleService.deleteRole("portal:reader"));
     expect(clientError).toMatchObject({ code: ApiErrorCode.ClientHasRole });
     expect(roleError).toBeInstanceOf(RoleHasAssignmentError);
     const afterRejection = await facts();
-    const rolesAfterRejection = await harness.db.select().from(roles).orderBy(roles.id);
-    const assignmentsAfterRejection = await harness.db.select().from(roleAssignments);
+    const rolesAfterRejection = await getPg().db.query.roles.findMany({ orderBy: { id: "asc" } });
+    const assignmentsAfterRejection = await getPg().db.query.roleAssignments.findMany();
     expect(afterRejection).toEqual(before);
     expect(rolesAfterRejection).toEqual(rolesBefore);
     expect(assignmentsAfterRejection).toEqual(assignmentsBefore);
@@ -189,8 +172,8 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     const result = await service.deleteClient("portal");
     expect(result).toEqual({ changed: true, result: null });
     const after = await facts();
-    const rolesAfter = await harness.db.select().from(roles).orderBy(roles.id);
-    const assignmentsAfter = await harness.db.select().from(roleAssignments);
+    const rolesAfter = await getPg().db.query.roles.findMany({ orderBy: { id: "asc" } });
+    const assignmentsAfter = await getPg().db.query.roleAssignments.findMany();
     expect(after.clients).toMatchObject([
       { clientCode: "portal", isDelete: true },
       { clientCode: "other", isDelete: false },
@@ -213,7 +196,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     for (const transport of ["rest", "trpc"] as const) {
       test(`${surface} ${transport} deletion returns the real Role conflict and succeeds after explicit Role deletion`, async () => {
         const client = await seedClient();
-        await harness.db.insert(roles).values({ clientId: client.id, roleCode: "portal:reader", roleName: "Reader" });
+        await seedRole(getPg().db, { clientId: client.id, roleCode: "portal:reader", roleName: "Reader" });
         const candidate = createCommand();
         const adapter = createClientAdapter({ clientService: candidate.service });
         const app = new Hono();
@@ -268,9 +251,8 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
   test("Client creation rejects the Global Role namespace without writing or invalidating", async () => {
     const { service, invalidateClient } = createCommand();
     for (const code of ["global", "global:reserved"]) {
-      const rejected = await captureRejection(service.createClient(input(code)));
-      expect(rejected).toBeInstanceOf(BadRequestError);
-      const bypass = await captureRejection(harness.db.insert(clients).values(input(code)));
+      expect(await captureRejection(service.createClient(input(code)))).toBeInstanceOf(BadRequestError);
+      const bypass = await captureRejection(getPg().db.insert(clients).values(input(code)));
       expect(extractPostgresError(bypass)).toEqual({ code: "23514", constraint: "client_role_namespace_check" });
     }
     expect(await facts()).toMatchObject({ clients: [], audits: [] });
@@ -289,8 +271,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       extAttributes: {},
     });
     expect(unchanged).toEqual({ changed: false, result: null });
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(await facts()).toEqual(before);
     const legacy = await service.updateClientById({
       id: before.clients[0]!.id,
       clientCode: "portal",
@@ -340,15 +321,13 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       () => service.updateClientById({ id: row.id }),
       () => service.updateClientById({ id: row.id, clientCode: "portal" }),
     ]) {
-      const error = await captureRejection(command());
-      expect(error).toBeInstanceOf(BadRequestError);
+      expect(await captureRejection(command())).toBeInstanceOf(BadRequestError);
     }
     const renamed = await captureRejection(
       service.updateClientById({ id: row.id, clientCode: "renamed", clientName: "Other" }),
     );
     expect(renamed).toBeInstanceOf(ClientCodeImmutableError);
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(await facts()).toEqual(before);
     expect(invalidateClient).not.toHaveBeenCalled();
   });
 
@@ -365,8 +344,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     const before = await facts();
     const error = await captureRejection(service.updateClient("portal", { clientSecret: "changed-internal-secret" }));
     expect(error).toBe(sentinel);
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(await facts()).toEqual(before);
     expect(invalidateClient).not.toHaveBeenCalled();
     expect(revokeClientAllProtocols).not.toHaveBeenCalled();
   });
@@ -397,8 +375,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       expect(error).toBeInstanceOf(ClientNotFoundError);
       expect(error).toMatchObject({ httpStatus: 404 });
     }
-    const after = await facts();
-    expect(after).toEqual({ clients: [], audits: [], dirty: [] });
+    expect(await facts()).toEqual({ clients: [], audits: [], dirty: [] });
     expect(invalidateClient).not.toHaveBeenCalled();
   });
 
@@ -449,7 +426,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
 
   test("unknown real unique constraints are not mapped to client code conflict", async () => {
     await seedClient();
-    await harness.sql`create unique index client_test_name_unique on client (client_name)`;
+    await getPg().sql`create unique index client_test_name_unique on client (client_name)`;
     try {
       const { service } = createCommand();
       const error = await captureRejection(service.createClient({ ...input("other"), clientName: "portal" }));
@@ -459,15 +436,17 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       expect(after.clients).toHaveLength(1);
       expect(after.audits).toEqual([]);
     } finally {
-      await harness.sql`drop index client_test_name_unique`;
+      await getPg().sql`drop index client_test_name_unique`;
     }
   });
 
   test("zero-row Client writes fail without successful audit or propagation", async () => {
     const row = await seedClient();
     const { service, invalidateClient } = createCommand();
-    await harness.sql`create function client_test_zero_row() returns trigger language plpgsql as $$ begin return null; end $$`;
-    await harness.sql`create trigger client_test_zero_row before insert or update on client for each row execute function client_test_zero_row()`;
+    await getPg()
+      .sql`create function client_test_zero_row() returns trigger language plpgsql as $$ begin return null; end $$`;
+    await getPg()
+      .sql`create trigger client_test_zero_row before insert or update on client for each row execute function client_test_zero_row()`;
     try {
       for (const operation of ["create", "code", "id", "credential", "disable", "delete"] as const) {
         const before = await facts();
@@ -486,13 +465,12 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
         );
         expect(error).toBeInstanceOf(Error);
         expect(error).not.toBeInstanceOf(ClientCodeExistsError);
-        const after = await facts();
-        expect(after).toEqual(before);
+        expect(await facts()).toEqual(before);
         expect(invalidateClient).not.toHaveBeenCalled();
       }
     } finally {
-      await harness.sql`drop trigger client_test_zero_row on client`;
-      await harness.sql`drop function client_test_zero_row()`;
+      await getPg().sql`drop trigger client_test_zero_row on client`;
+      await getPg().sql`drop function client_test_zero_row()`;
     }
   });
 });

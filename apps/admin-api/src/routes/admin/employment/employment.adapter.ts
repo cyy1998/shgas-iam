@@ -14,6 +14,7 @@ import {
   EmploymentUpdateDtoSchema,
 } from "@admin-api/services/employment/employment.schema";
 import type { EmploymentService } from "@admin-api/services/employment/employment.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { ChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
 import type { CreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
 import type { EndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";
@@ -23,8 +24,8 @@ import type { TransferEmploymentUseCase } from "@admin-api/use-cases/employment/
 import type { UpdateEmploymentUseCase } from "@admin-api/use-cases/employment/update-employment/update-employment.use-case";
 import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
+import type * as routes from "./employment.routes";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";
-import type { EmploymentRouteHandler } from "./employment.type";
 
 const idInput = z.object({ id: z.coerce.number().int().positive() });
 
@@ -291,17 +292,18 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
 
   return {
     employmentAdminRouter,
-    employmentsCreate: createEmployment.toHandler<EmploymentRouteHandler<"employmentsCreate">>(),
-    employmentsDetail: getEmployment.toHandler<EmploymentRouteHandler<"employmentsDetail">>(),
-    employmentsEnd: endEmployment.toHandler<EmploymentRouteHandler<"employmentsEnd">>(),
-    employmentsPause: pauseEmployment.toHandler<EmploymentRouteHandler<"employmentsPause">>(),
-    employmentsResume: resumeEmployment.toHandler<EmploymentRouteHandler<"employmentsResume">>(),
-    employmentsResignUser: resignUser.toHandler<EmploymentRouteHandler<"employmentsResignUser">>(),
-    employmentsSearch: searchEmployment.toHandler<EmploymentRouteHandler<"employmentsSearch">>(),
-    employmentsClearPrimary: clearPrimaryEmployment.toHandler<EmploymentRouteHandler<"employmentsClearPrimary">>(),
-    employmentsSetPrimary: setPrimaryEmployment.toHandler<EmploymentRouteHandler<"employmentsSetPrimary">>(),
-    employmentsTransfer: transferEmployment.toHandler<EmploymentRouteHandler<"employmentsTransfer">>(),
-    employmentsUpdate: updateEmployment.toHandler<EmploymentRouteHandler<"employmentsUpdate">>(),
+    employmentsCreate: createEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsCreate>>(),
+    employmentsDetail: getEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsDetail>>(),
+    employmentsEnd: endEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsEnd>>(),
+    employmentsPause: pauseEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsPause>>(),
+    employmentsResume: resumeEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsResume>>(),
+    employmentsResignUser: resignUser.toHandler<AdminRouteHandler<typeof routes.employmentsResignUser>>(),
+    employmentsSearch: searchEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsSearch>>(),
+    employmentsClearPrimary:
+      clearPrimaryEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsClearPrimary>>(),
+    employmentsSetPrimary: setPrimaryEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsSetPrimary>>(),
+    employmentsTransfer: transferEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsTransfer>>(),
+    employmentsUpdate: updateEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsUpdate>>(),
   };
 }
 

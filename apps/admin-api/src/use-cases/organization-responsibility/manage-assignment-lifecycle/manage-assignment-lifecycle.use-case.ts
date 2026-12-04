@@ -1,7 +1,12 @@
+import type { AdminOrganizationResponsibilityAuthorization } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildOrganizationResponsibilityAssignmentLifecycleAudit } from "@admin-api/services/audit/events/organization-responsibility-assignment.audit";
+import type { OrganizationResponsibilityRepository } from "@admin-api/services/organization-responsibility/organization-responsibility.repository";
+import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts";
 import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
@@ -14,15 +19,44 @@ import {
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   resolveOrganizationResponsibilityAssignmentTransition,
 } from "@iam/domain/organization-responsibility";
-import type {
-  ManageOrganizationResponsibilityAssignmentLifecycleTransactionPorts,
-  ManageOrganizationResponsibilityAssignmentLifecycleUseCaseDeps,
-  OrganizationResponsibilityAssignmentLifecycleContext,
-} from "./manage-assignment-lifecycle.port";
-import type {
-  ManageOrganizationResponsibilityAssignmentLifecycleInput,
-  ManageOrganizationResponsibilityAssignmentLifecycleOptions,
-} from "./manage-assignment-lifecycle.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+interface ManageOrganizationResponsibilityAssignmentLifecycleInput {
+  id: number;
+  command: OrganizationResponsibilityAssignmentLifecycleCommand;
+}
+
+interface ManageOrganizationResponsibilityAssignmentLifecycleOptions {
+  auditContext?: AdminAuditContext;
+  authorization: AdminOrganizationResponsibilityAuthorization;
+}
+
+export interface ManageOrganizationResponsibilityAssignmentLifecycleTransactionPorts {
+  assignmentStore: Pick<
+    OrganizationResponsibilityRepository,
+    | "isEndpointPairWithinReadScope"
+    | "findOpenAssignmentForSlot"
+    | "lockAssignmentLifecycleContextById"
+    | "updateLockedAssignmentLifecycle"
+  >;
+  auditLogWriter: AuditLogWriterPort;
+  userDocumentInvalidation: {
+    recordChanges: (
+      changes: readonly {
+        readonly kind: "organization-responsibility-assignment";
+        readonly userId: number;
+      }[],
+    ) => Promise<void>;
+  };
+}
+
+export interface ManageOrganizationResponsibilityAssignmentLifecycleUseCaseDeps {
+  clock: { nowDate: () => Date };
+  uow: UnitOfWorkPort<ManageOrganizationResponsibilityAssignmentLifecycleTransactionPorts>;
+}
+export type OrganizationResponsibilityAssignmentLifecycleContext = NonNullable<
+  Awaited<ReturnType<OrganizationResponsibilityRepository["lockAssignmentLifecycleContextById"]>>
+>;
 
 export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase(
   deps: ManageOrganizationResponsibilityAssignmentLifecycleUseCaseDeps,

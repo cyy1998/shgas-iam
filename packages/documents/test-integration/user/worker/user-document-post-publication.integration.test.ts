@@ -1,14 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
-import { userDocumentPublicationValues } from "@iam/documents/testing";
+import { userDocumentRebuildStates, users } from "@iam/db/schema";
 import { captureRejection } from "@iam/test-support/assertions";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
-import { asc, eq, lt } from "drizzle-orm";
+import { eq, lt } from "drizzle-orm";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import type { DocumentFactsCacheRecord } from "../../../src/user/document";
 import { createUserDocumentPostPublicationProcessor } from "../../../src/user/worker/user-document-post-publication.processor";
 import { createCurrentUserDocumentProjectionBundle } from "../../../src/user/worker/user-document-projection";
-import { resetUserDocuments } from "../../support/documents-testkit";
+import {
+  readUserRebuildStates,
+  resetUserDocuments,
+  seedProcessedUserRebuilds,
+  seedUserPublications,
+} from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
 
@@ -76,12 +80,12 @@ async function seed(count: number, version = "1", db = pg.db) {
       name: row.document.name,
     })),
   );
-  await db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
-  await db.insert(userDocumentRebuildStates).values(
+  await seedUserPublications(db, publications);
+  await seedProcessedUserRebuilds(
+    db,
     publications.map((row) => ({
       userId: row.userId,
       version: row.sourceVersion,
-      status: UserDocumentWorkStatus.Processed,
       processedAt: at,
       postPublicationVersion: row.sourceVersion,
       postPublicationStatus: "pending" as const,
@@ -115,7 +119,7 @@ test("batch post-publication keeps healthy work completed and repairs only a fai
   });
 
   const result = await context.processMany(requests);
-  const states = await pg.db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
+  const states = await readUserRebuildStates(pg.db);
   const healthy = await scope.readPublishedUserDocumentRecord(publication(1).subjectIdentifier);
   const failed = await scope.readPublishedUserDocumentRecord(publication(2).subjectIdentifier);
   expect(result).toEqual({ selected: 2, completed: 1, skipped: 0, failed: 1, exhausted: 0 });
@@ -169,7 +173,7 @@ test("exhausted low IDs release repair capacity and duplicate consumption cannot
   expect(calls.filter((id) => id === 1)).toHaveLength(2);
   const unchanged = await context.repairFailedOrStale({ staleBefore: at, limit: 1 });
   expect(unchanged).toEqual({ selected: 0, completed: 0, skipped: 0, failed: 0, exhausted: 2 });
-  const states = await pg.db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
+  const states = await readUserRebuildStates(pg.db);
   expect(states).toMatchObject([
     { status: "processed", postPublicationStatus: "failed", postPublicationAttempts: 5 },
     { status: "processed", postPublicationStatus: "failed", postPublicationAttempts: 5 },
@@ -208,7 +212,7 @@ test("forced repair resets only selected exhausted budgets and keeps other work 
   const context = processor(scope, { batchSize: 1 });
   const first = await context.repairFailedOrStale({ staleBefore: at, limit: 2, force: true });
   expect(first).toEqual({ selected: 2, completed: 2, skipped: 0, failed: 0, exhausted: 1 });
-  const states = await pg.db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
+  const states = await readUserRebuildStates(pg.db);
   expect(states).toMatchObject([
     { postPublicationStatus: "processed", postPublicationAttempts: 1 },
     { postPublicationStatus: "processed", postPublicationAttempts: 1 },
@@ -238,7 +242,7 @@ test("forced failures keep their renewed budget and are attempted only once per 
   });
   const report = await context.repairFailedOrStale({ staleBefore: at, limit: 10, force: true });
   expect(report).toEqual({ selected: 2, completed: 0, skipped: 0, failed: 2, exhausted: 0 });
-  const states = await pg.db.select().from(userDocumentRebuildStates);
+  const states = await readUserRebuildStates(pg.db);
   expect(states.every((row) => row.postPublicationStatus === "failed" && row.postPublicationAttempts === 1)).toBe(true);
 });
 
@@ -287,7 +291,7 @@ test.each(["automatic", "targeted", "force"] as const)(
       release.resolve();
       await original;
     }
-    const [state] = await pg.db.select().from(userDocumentRebuildStates);
+    const [state] = await readUserRebuildStates(pg.db);
     expect(state).toMatchObject({
       status: "processed",
       postPublicationStatus: "processed",
@@ -411,7 +415,7 @@ test("successful external effects remain repairable after a batch completion tra
     await pg.sql.unsafe("DROP FUNCTION fail_post_completion()");
   }
   expect(failure).toBeInstanceOf(Error);
-  const unfinished = await pg.db.select().from(userDocumentRebuildStates);
+  const unfinished = await readUserRebuildStates(pg.db);
   expect(unfinished).toHaveLength(3);
   expect(unfinished.every((row) => row.status === "processed" && row.postPublicationStatus === "failed")).toBe(true);
   const cached = await scope.factsInspector.inspectMany([1, 2, 3].map((id) => publication(id).subjectIdentifier));

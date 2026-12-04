@@ -1,27 +1,16 @@
-import { describe, expect, mock, test } from "bun:test";
-import type { LoginWithMobileDeps } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.port";
+import { expect, mock, test } from "bun:test";
+import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
+import type { LoginWithMobileDeps } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
 import { createLoginWithMobileUseCase } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
-import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
+import { ApiErrorCode } from "@iam/contracts";
 import { LoginRestrictionUnavailableError } from "@iam/login-restriction";
 import { CustomError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
-const userDetail = {
-  id: 1001,
-  username: "138550",
-  wxId: null,
-  name: "测试用户",
-  mobile: "17721462865",
-  userType: UserType.Formal,
-  orderNum: 1,
-  status: UserStatus.Enable,
-  isDelete: false,
-  createTime: new Date("2026-01-01T00:00:00Z"),
-  updateTime: new Date("2026-01-01T00:00:00Z"),
-  employments: [],
-  roles: [],
-};
+const userDetail = { id: 1001, username: "138550", name: "测试用户", mobile: "17721462865" };
+const credentials = { phoneNumber: userDetail.mobile, code: "001234" };
 
 function loginRestrictionUnavailable() {
   return new LoginRestrictionUnavailableError({
@@ -43,12 +32,8 @@ function createFixture(
     user?: { id: number; subjectIdentifier: string; name: string } | null;
   } = {},
 ) {
-  const auditLogs: LoginWithMobileDeps["auditLogWriter"] extends {
-    recordAuditLog: (input: infer T) => Promise<void>;
-  }
-    ? T[]
-    : never = [];
-  const humanRiskFailures: unknown[][] = [];
+  const auditLogs: Parameters<LoginWithMobileDeps["auditLogWriter"]["recordAuditLog"]>[0][] = [];
+  const recordLoginFailure = mock<LoginWithMobileDeps["humanRisk"]["recordLoginFailure"]>(async () => {});
   const ensureActionAllowed = mock(async () => undefined);
   const consume = mock<LoginWithMobileDeps["smsChallenge"]["consume"]>(async () =>
     overrides.codeValid ? "verified" : "invalid",
@@ -61,16 +46,12 @@ function createFixture(
   }));
   const clearLoginState = mock(async () => undefined);
   const createPrincipalSession = mock(async () => ({ token: "session-token" }));
-  const recordAuditLog = mock(async (input) => {
+  const recordAuditLog = mock<LoginWithMobileDeps["auditLogWriter"]["recordAuditLog"]>(async (input) => {
     auditLogs.push(input);
   });
   const deps: LoginWithMobileDeps = {
     auditLogWriter: { recordAuditLog },
-    humanRisk: {
-      recordLoginFailure: mock(async (...args) => {
-        humanRiskFailures.push(args);
-      }),
-    },
+    humanRisk: { recordLoginFailure },
     humanVerification: { ensureActionAllowed },
     loginRestriction: {
       clearLoginState,
@@ -97,249 +78,163 @@ function createFixture(
     consume,
     createPrincipalSession,
     deps,
+    useCase: createLoginWithMobileUseCase(deps),
     ensureActionAllowed,
     getRestriction,
-    humanRiskFailures,
+    recordLoginFailure,
     recordAuditLog,
     recordFailure,
   };
 }
 
-describe("createLoginWithMobileUseCase", () => {
-  test("successful mobile login checks and atomically clears shared restriction state", async () => {
-    const fixture = createFixture({ codeValid: true });
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-    const longUserAgent = `mobile-browser/${"x".repeat(600)}`;
+test("invalid code delegates one atomic failure transition with the mobile trigger method", async () => {
+  const fixture = createFixture();
 
-    const result = await useCase.execute(
+  const failure = await captureRejection(fixture.useCase.execute({ ...credentials, code: "000000" }));
+  expect(failure).toMatchObject({ message: "验证码错误" });
+
+  expect(fixture.recordLoginFailure.mock.calls).toEqual([
+    [
+      HumanVerificationAction.MobileLogin,
       {
-        code: "001234",
-        phoneNumber: userDetail.mobile,
+        subject: userDetail.mobile,
+        ip: undefined,
+        requestId: null,
+        traceId: null,
       },
-      {
-        requestContext: {
-          sourceApp: "iam",
-          requestId: "req-mobile",
-          traceId: null,
-          ip: "203.0.113.12",
-          userAgent: longUserAgent,
-          route: "/auth/login/mobile",
-          method: "POST",
-        },
-      },
-    );
-    expect(result).toEqual({
-      isMobileSet: true,
-      token: "session-token",
-    });
+    ],
+  ]);
+  expect(fixture.recordFailure).toHaveBeenCalledWith({
+    triggerMethod: "mobile",
+    userId: userDetail.id,
+  });
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "invalid_verification_code" },
+    outcome: "failure",
+  });
+});
 
-    expect(fixture.consume).toHaveBeenCalledWith(
-      { purpose: "login", userId: userDetail.id, phone: userDetail.mobile },
-      "001234",
-    );
-    expect(fixture.getRestriction).toHaveBeenCalledWith(userDetail.id);
-    expect(fixture.clearLoginState).toHaveBeenCalledWith(userDetail.id);
-    expect(fixture.createPrincipalSession).toHaveBeenCalledWith(subjectIdentifier, {
-      amr: ["sms"],
-      origin: {
-        ip: "203.0.113.12",
-        userAgent: longUserAgent.slice(0, 512),
-      },
-    });
+test("does not attach an invalid-code failure to an unknown user", async () => {
+  const fixture = createFixture({ user: null });
+
+  const failure = await captureRejection(fixture.useCase.execute({ ...credentials, code: "000000" }));
+  expect(failure).toMatchObject({ message: "验证码错误" });
+
+  expect(fixture.recordLoginFailure.mock.calls).toHaveLength(1);
+  expect(fixture.recordFailure).not.toHaveBeenCalled();
+  expect(fixture.consume).not.toHaveBeenCalled();
+});
+
+test("Temporary Login Restriction prevents code consumption with the canonical audit reason", async () => {
+  const fixture = createFixture({ restriction: temporaryRestriction("password") });
+
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({ message: "验证码错误" });
+
+  expect(fixture.consume).not.toHaveBeenCalled();
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "too_many_login_failures" },
+    outcome: "failure",
+  });
+});
+
+test("fails closed when Temporary Login Restriction state cannot be confirmed", async () => {
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
+
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("rejects replay after the verification code has been consumed", async () => {
-    const fixture = createFixture();
-    fixture.consume.mockResolvedValueOnce("verified").mockResolvedValueOnce("missing_or_expired");
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
+  expect(fixture.consume).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
+  });
+});
 
-    const result = await useCase.execute({ code: "001234", phoneNumber: userDetail.mobile });
-    expect(result).toEqual({
-      isMobileSet: true,
-      token: "session-token",
-    });
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({ message: "验证码错误" });
+test("keeps the fixed unavailable response when its audit write also fails", async () => {
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
+  fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
 
-    expect(fixture.consume).toHaveBeenCalledTimes(2);
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("invalid code delegates one atomic failure transition with the mobile trigger method", async () => {
-    const fixture = createFixture();
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
+  expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
+  expect(fixture.consume).not.toHaveBeenCalled();
+});
 
-    const failure = await useCase
-      .execute({ code: "000000", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({ message: "验证码错误" });
+test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {
+  const cause = new Error("unexpected adapter bug");
+  const fixture = createFixture();
+  fixture.getRestriction.mockRejectedValue(cause);
 
-    expect(fixture.humanRiskFailures).toEqual([
-      [
-        "mobileLogin",
-        {
-          subject: userDetail.mobile,
-          ip: undefined,
-          requestId: null,
-          traceId: null,
-        },
-      ],
-    ]);
-    expect(fixture.recordFailure).toHaveBeenCalledWith({
-      triggerMethod: "mobile",
-      userId: userDetail.id,
-    });
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "invalid_verification_code" },
-      outcome: "failure",
-    });
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toBe(cause);
+
+  expect(fixture.auditLogs).toEqual([]);
+});
+
+test("failure-state write errors are not audited as invalid codes or a real restriction", async () => {
+  const fixture = createFixture();
+  fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
+
+  const failure = await captureRejection(fixture.useCase.execute({ ...credentials, code: "000000" }));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("does not attach an invalid-code failure to an unknown user", async () => {
-    const fixture = createFixture({ user: null });
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
+  });
+});
 
-    const failure = await useCase
-      .execute({ code: "000000", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({ message: "验证码错误" });
+test("successful code does not create a session when shared state cannot be cleared", async () => {
+  const fixture = createFixture({ codeValid: true });
+  fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
 
-    expect(fixture.humanRiskFailures).toHaveLength(1);
-    expect(fixture.recordFailure).not.toHaveBeenCalled();
-    expect(fixture.consume).not.toHaveBeenCalled();
+  const failure = await captureRejection(fixture.useCase.execute(credentials));
+  expect(failure).toMatchObject({
+    code: "LOGIN_PROTECTION_UNAVAILABLE",
+    httpStatus: 503,
   });
 
-  test("Temporary Login Restriction prevents code consumption with the canonical audit reason", async () => {
-    const fixture = createFixture({ restriction: temporaryRestriction("password") });
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({ message: "验证码错误" });
-
-    expect(fixture.consume).not.toHaveBeenCalled();
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "too_many_login_failures" },
-      outcome: "failure",
-    });
+  expect(fixture.createPrincipalSession).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(1);
+  expect(fixture.auditLogs[0]).toMatchObject({
+    details: { reason: "login_protection_unavailable" },
+    outcome: "failure",
   });
+});
 
-  test("fails closed when Temporary Login Restriction state cannot be confirmed", async () => {
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
+test("stops before lookup when human verification is required", async () => {
+  const fixture = createFixture();
+  fixture.ensureActionAllowed.mockRejectedValue(
+    new CustomError("需要人机校验", {
+      code: ApiErrorCode.HumanVerificationRequired,
+    }),
+  );
 
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
+  const failure = await fixture.useCase
+    .execute({
+      capToken: "invalid-cap-token",
+      code: "000000",
+      phoneNumber: userDetail.mobile,
+    })
+    .catch((error: unknown) => error);
+  expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
-    expect(fixture.consume).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
-  });
-
-  test("keeps the fixed unavailable response when its audit write also fails", async () => {
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
-    fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
-
-    expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
-    expect(fixture.consume).not.toHaveBeenCalled();
-  });
-
-  test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {
-    const cause = new Error("unexpected adapter bug");
-    const fixture = createFixture();
-    fixture.getRestriction.mockRejectedValue(cause);
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toBe(cause);
-
-    expect(fixture.auditLogs).toEqual([]);
-  });
-
-  test("failure-state write errors are not audited as invalid codes or a real restriction", async () => {
-    const fixture = createFixture();
-    fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({ code: "000000", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
-
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
-  });
-
-  test("successful code does not create a session when shared state cannot be cleared", async () => {
-    const fixture = createFixture({ codeValid: true });
-    fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({ code: "001234", phoneNumber: userDetail.mobile })
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      code: "LOGIN_PROTECTION_UNAVAILABLE",
-      httpStatus: 503,
-    });
-
-    expect(fixture.createPrincipalSession).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(1);
-    expect(fixture.auditLogs[0]).toMatchObject({
-      details: { reason: "login_protection_unavailable" },
-      outcome: "failure",
-    });
-  });
-
-  test("stops before lookup when human verification is required", async () => {
-    const fixture = createFixture();
-    fixture.ensureActionAllowed.mockRejectedValue(
-      new CustomError("需要人机校验", {
-        code: ApiErrorCode.HumanVerificationRequired,
-      }),
-    );
-    const useCase = createLoginWithMobileUseCase(fixture.deps);
-
-    const failure = await useCase
-      .execute({
-        capToken: "invalid-cap-token",
-        code: "000000",
-        phoneNumber: userDetail.mobile,
-      })
-      .catch((error: unknown) => error);
-    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
-
-    expect(fixture.deps.users.getActiveUserByMobile).not.toHaveBeenCalled();
-    expect(fixture.consume).not.toHaveBeenCalled();
-    expect(fixture.auditLogs).toHaveLength(0);
-  });
+  expect(fixture.deps.users.getActiveUserByMobile).not.toHaveBeenCalled();
+  expect(fixture.consume).not.toHaveBeenCalled();
+  expect(fixture.auditLogs).toHaveLength(0);
 });

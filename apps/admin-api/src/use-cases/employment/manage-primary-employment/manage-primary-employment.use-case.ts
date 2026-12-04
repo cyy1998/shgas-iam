@@ -1,10 +1,26 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
 import { isOpenEmploymentStatus } from "@iam/contracts";
 import { EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
 import type { ManagePrimaryEmploymentUseCaseDeps } from "./manage-primary-employment.port";
-import type { ManagePrimaryEmploymentInput, ManagePrimaryEmploymentOptions } from "./manage-primary-employment.type";
+
+type ManagePrimaryEmploymentInput =
+  | {
+      command: "set";
+      employmentId: number;
+    }
+  | {
+      command: "clear";
+      employmentId: number;
+    };
+
+interface ManagePrimaryEmploymentOptions {
+  authorization?: AdminEmploymentAuthorization;
+  auditContext?: AdminAuditContext;
+}
 
 export function createManagePrimaryEmploymentUseCase(deps: ManagePrimaryEmploymentUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

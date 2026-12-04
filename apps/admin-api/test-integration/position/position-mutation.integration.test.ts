@@ -1,11 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.port";
+import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
-import { EmploymentStatus, OrganizationLevel, OrganizationType, PositionStatus, UserType } from "@iam/contracts";
+import { EmploymentStatus, PositionStatus, UserType } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import { auditLogs, employments, organizations, positions, userDocumentRebuildStates } from "@iam/db/schema";
-import { seedPosition as seedPositionRow, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { auditLogs, positions, userDocumentRebuildStates } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedEmployment, seedOrganization, seedPosition as seedPositionRow, seedUser } from "@iam/db/testing/seed";
 import { PositionCodeExistsError, PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -20,6 +21,7 @@ function createCommand(
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["position-job"] })),
 ) {
   const warn = mock(() => undefined);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const uow = createDocumentCommandUnitOfWork({
     sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
@@ -30,8 +32,8 @@ function createCommand(
     enqueueRebuildJobs,
     warn,
     service: createPositionService({
-      positionRepository: createAdminApiRepositories(getHarness().db).position,
-      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
+      positionRepository: repositories.position,
+      customAttributeDefinitions: repositories.customAttribute,
       uow: mapUnitOfWork(uow, (tx) =>
         decorate({
           positionRepository: tx.repositories.position,
@@ -44,30 +46,20 @@ function createCommand(
   };
 }
 
-async function seedPosition(posCode = "POSITION") {
-  const position = await seedPositionRow(getHarness().db, {
-    posCode,
-    posName: posCode,
-    status: PositionStatus.Enable,
-  });
-  return position;
+function enabledPosition(posCode: string, posName = posCode) {
+  return { posCode, posName, status: PositionStatus.Enable };
 }
 
-async function seedEmployment(positionId: number, status = EmploymentStatus.Enable) {
+function seedPosition(posCode = "POSITION") {
+  return seedPositionRow(getHarness().db, enabledPosition(posCode));
+}
+
+async function seedPositionHolder(positionId: number, status = EmploymentStatus.Enable) {
   const user = await seedUser(getHarness().db, { username: "holder", name: "Holder", userType: UserType.Formal });
-  const [organization] = await getHarness()
-    .db.insert(organizations)
-    .values({
-      orgCode: "ORG",
-      orgName: "Organization",
-      path: "/1",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-    })
-    .returning();
-  await getHarness().db.insert(employments).values({
+  const organization = await seedOrganization(getHarness().db, { orgCode: "ORG", orgName: "Organization" });
+  await seedEmployment(getHarness().db, {
     userId: user.id,
-    orgId: organization!.id,
+    orgId: organization.id,
     posId: positionId,
     status,
     startTime: "2026-08-01",
@@ -87,41 +79,18 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
   test("normalizes position identifiers and names before lookup and persistence", async () => {
     const { service } = createCommand();
 
-    const created = await service.setPosition({
-      posCode: "  MiXeD-Code  ",
-      posName: "  Platform Engineer  ",
-      status: PositionStatus.Enable,
-    });
-    const differentlyCased = await service.setPosition({
-      posCode: "mixed-code",
-      posName: "Platform Engineer",
-      status: PositionStatus.Enable,
-    });
+    const created = await service.setPosition(enabledPosition("  MiXeD-Code  ", "  Platform Engineer  "));
+    const differentlyCased = await service.setPosition(enabledPosition("mixed-code", "Platform Engineer"));
 
-    expect(created).toMatchObject({
-      changed: true,
-      result: {
-        posCode: "MiXeD-Code",
-        posName: "Platform Engineer",
-      },
-    });
+    expect(created).toMatchObject({ changed: true, result: { posCode: "MiXeD-Code", posName: "Platform Engineer" } });
     expect(differentlyCased).toMatchObject({
       changed: true,
-      result: {
-        posCode: "mixed-code",
-        posName: "Platform Engineer",
-      },
+      result: { posCode: "mixed-code", posName: "Platform Engineer" },
     });
     const after = await facts();
     expect(after.positions).toMatchObject([
-      {
-        posCode: "MiXeD-Code",
-        posName: "Platform Engineer",
-      },
-      {
-        posCode: "mixed-code",
-        posName: "Platform Engineer",
-      },
+      { posCode: "MiXeD-Code", posName: "Platform Engineer" },
+      { posCode: "mixed-code", posName: "Platform Engineer" },
     ]);
   });
 
@@ -130,10 +99,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     const { service } = createCommand();
     const before = await facts();
 
-    const result = await service.updatePosition("POSITION", {
-      posCode: "  POSITION  ",
-      posName: "  POSITION  ",
-    });
+    const result = await service.updatePosition("POSITION", { posCode: "  POSITION  ", posName: "  POSITION  " });
 
     expect(result).toEqual({ changed: false, result: null });
     expect(await facts()).toEqual(before);
@@ -188,15 +154,13 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("creates a DTO and atomically commits an edit, audit and dirty before waking the queue", async () => {
     const { service, enqueueRebuildJobs } = createCommand();
-    const created = await service.setPosition({
-      posCode: "POSITION",
-      posName: "POSITION",
-      status: PositionStatus.Enable,
+    expect(await service.setPosition(enabledPosition("POSITION"))).toMatchObject({
+      changed: true,
+      result: { posCode: "POSITION", posName: "POSITION" },
     });
-    expect(created).toMatchObject({ changed: true, result: { posCode: "POSITION", posName: "POSITION" } });
     const initial = await facts();
     expect(initial.audits).toMatchObject([{ action: "admin.position.create", details: { changed: true } }]);
-    const user = await seedEmployment(initial.positions[0]!.id);
+    const user = await seedPositionHolder(initial.positions[0]!.id);
     let observedAtWakeup: Awaited<ReturnType<typeof facts>> | undefined;
     enqueueRebuildJobs.mockImplementation(async () => {
       observedAtWakeup = await facts();
@@ -212,13 +176,14 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("profile no-op leaves facts unchanged; status no-op records intent without dirty", async () => {
     const position = await seedPosition();
-    await seedEmployment(position.id);
+    await seedPositionHolder(position.id);
     const { service, enqueueRebuildJobs } = createCommand();
     const before = await facts();
-    const edit = await service.updatePosition("POSITION", { posName: "POSITION", description: null });
-    expect(edit).toEqual({ changed: false, result: null });
-    const afterEdit = await facts();
-    expect(afterEdit).toEqual(before);
+    expect(await service.updatePosition("POSITION", { posName: "POSITION", description: null })).toEqual({
+      changed: false,
+      result: null,
+    });
+    expect(await facts()).toEqual(before);
     const status = await service.updatePositionStatus("POSITION", PositionStatus.Enable);
     expect(status).toEqual({ changed: false, result: null });
     const after = await facts();
@@ -226,11 +191,10 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     expect(after.audits).toMatchObject([{ action: "admin.position.status_update", details: { changed: false } }]);
     expect(after.dirty).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    const updateStatus = await service.updatePosition("POSITION", {
-      status: PositionStatus.Enable,
-      posName: "POSITION",
+    expect(await service.updatePosition("POSITION", { status: PositionStatus.Enable, posName: "POSITION" })).toEqual({
+      changed: false,
+      result: null,
     });
-    expect(updateStatus).toEqual({ changed: false, result: null });
     const afterStatusUpdate = await facts();
     expect(afterStatusUpdate.positions).toEqual(before.positions);
     expect(afterStatusUpdate.audits).toMatchObject([
@@ -243,22 +207,18 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("missing targets, repeated deletion and empty updates do not fabricate success", async () => {
     const { service } = createCommand();
-    const empty = await captureRejection(service.updatePosition("MISSING", {}));
-    expect(empty).toBeInstanceOf(BadRequestError);
+    expect(await captureRejection(service.updatePosition("MISSING", {}))).toBeInstanceOf(BadRequestError);
     for (const command of [
       () => service.updatePosition("MISSING", { posName: "Name" }),
       () => service.updatePositionStatus("MISSING", PositionStatus.Pause),
       () => service.deletePosition("MISSING"),
     ]) {
-      const error = await captureRejection(command());
-      expect(error).toBeInstanceOf(PositionNotFoundError);
+      expect(await captureRejection(command())).toBeInstanceOf(PositionNotFoundError);
     }
     await seedPosition();
-    const deleted = await service.deletePosition("POSITION");
-    expect(deleted).toEqual({ changed: true, result: null });
+    expect(await service.deletePosition("POSITION")).toEqual({ changed: true, result: null });
     const before = await facts();
-    const repeated = await captureRejection(service.deletePosition("POSITION"));
-    expect(repeated).toBeInstanceOf(PositionNotFoundError);
+    expect(await captureRejection(service.deletePosition("POSITION"))).toBeInstanceOf(PositionNotFoundError);
     const after = await facts();
     expect(after).toEqual(before);
     expect(after.positions[0]!.isDelete).toBe(true);
@@ -269,7 +229,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     test(`Open Employment ${status} blocks pause and deletion`, async () => {
       const position = await seedPosition();
       await seedPosition("OCCUPIED");
-      await seedEmployment(position.id, status);
+      await seedPositionHolder(position.id, status);
       const { service } = createCommand();
       const before = await facts();
       for (const command of [
@@ -277,17 +237,15 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
         () => service.deletePosition("POSITION"),
         () => service.updatePosition("POSITION", { posCode: "OCCUPIED", status: PositionStatus.Pause }),
       ]) {
-        const error = await captureRejection(command());
-        expect(error).toBeInstanceOf(PositionHasEmploymentError);
+        expect(await captureRejection(command())).toBeInstanceOf(PositionHasEmploymentError);
       }
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
     });
   }
 
   test("profile edits roll back all facts at each failure site", async () => {
     const position = await seedPosition();
-    await seedEmployment(position.id);
+    await seedPositionHolder(position.id);
     for (const stage of ["audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage} failure`);
       const { service, enqueueRebuildJobs } = createCommand((tx) => ({
@@ -306,17 +264,15 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
             }),
       }));
       const before = await facts();
-      const error = await captureRejection(service.updatePosition("POSITION", { posName: "Rolled back" }));
-      expect(error).toBe(sentinel);
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await captureRejection(service.updatePosition("POSITION", { posName: "Rolled back" }))).toBe(sentinel);
+      expect(await facts()).toEqual(before);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
   test("bestEffort queue failure preserves committed success and dirty recovery", async () => {
     const position = await seedPosition();
-    await seedEmployment(position.id);
+    await seedPositionHolder(position.id);
     const { service, warn } = createCommand(
       (tx) => tx,
       mock(async () => {
@@ -349,8 +305,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
       expect(error).toBeInstanceOf(PositionCodeExistsError);
       expect(error).toMatchObject({ httpStatus: 409, message });
     }
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(await facts()).toEqual(before);
   });
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {

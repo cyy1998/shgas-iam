@@ -1,10 +1,17 @@
+import type { PasswordHasherPort, RandomPort } from "@admin-api/composition/runtime";
 import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
 import { createAdminMutation, runAdminSubjectAccessMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildAdminUserAudit } from "@admin-api/services/audit/events/user.audit";
+import type {
+  CustomAttributeDefinitionReader,
+  CustomAttributeValueWritePort,
+} from "@admin-api/services/custom-attribute/custom-attribute.port";
 import { prepareCustomAttributeWrite } from "@admin-api/services/custom-attribute/custom-attribute-values";
 import { EmploymentDetailDtoSchema, toEmploymentDto } from "@admin-api/services/employment/employment.schema";
+import type { SessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
 import { UserDtoSchema, UserProfileDetailSchema } from "@admin-api/services/user/user.schema";
 import { ApiErrorCode, EmploymentStatus, UserStatus } from "@iam/contracts";
 import { CustomAttributeDefinitionSchema } from "@iam/contracts/custom-attributes";
@@ -17,10 +24,96 @@ import {
   UsernameAlreadyExistsError,
 } from "@iam/domain/user";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
-import type { SubjectAccessMutationReceipt, SubjectAccessOperation } from "@iam/subject-access";
+import type {
+  SubjectAccessMutationReceipt,
+  SubjectAccessOperation,
+  SubjectAccessTransitionTarget,
+} from "@iam/subject-access";
 import { requireSubjectAccessOperation } from "@iam/subject-access";
-import type { AdminUserServiceDeps, AdminUserTransactionStorePort } from "./user.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { z } from "zod";
+import type {
+  AdminSubjectAccessLifecyclePort,
+  AdminUserEffectiveRoleResolverPort,
+  AdminUserEmploymentReaderPort,
+} from "./user.port";
+import type { UserRepository } from "./user.repository";
 import type { User, UserAdminCreateDto, UserDetailDto, UserPaginationQueryDto, UserUpdateDto } from "./user.type";
+
+export interface AdminUserTransactionPorts {
+  userRepository: Pick<
+    UserRepository,
+    | "getAnyUserByUsername"
+    | "lockUserByUsername"
+    | "getUserByUsernameForAdmin"
+    | "getUserByUsernameIncludingDeletedForAuthorization"
+    | "getOpenEmploymentOrganizationIdsByUserId"
+    | "setUserForAdmin"
+    | "updateUserByUsername"
+    | "hasOpenClientDelegationsByUserId"
+    | "countOpenEmploymentsByUsername"
+    | "softDeleteUserByUsername"
+    | "setPassword"
+    | "unlinkWecom"
+    | "lockWecomExternalBinding"
+    | "revokeWecomExternalBinding"
+    | "revokeAllWecomExternalBindings"
+  >;
+  customAttributeDefinitions: CustomAttributeValueWritePort;
+  auditService: AuditLogWriterPort;
+  subjectAccessMutation: {
+    runMutation: <T>(
+      receipt: SubjectAccessMutationReceipt,
+      mutation: () => Promise<T>,
+      resolveTarget: (result: T) => SubjectAccessTransitionTarget,
+    ) => Promise<T>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly AdminUserDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface AdminUserServiceDeps {
+  userRepository: Pick<
+    UserRepository,
+    | "getAnyUserByUsername"
+    | "getOpenEmploymentOrganizationIdsByUserId"
+    | "getUserBySubjectIdentifierForPermittedAdmin"
+    | "getUserByUsernameForAdmin"
+    | "getUserByUsernameIncludingDeletedForAuthorization"
+    | "listWecomExternalBindings"
+    | "searchUsersFuzzyPaged"
+  >;
+  customAttributeDefinitions: CustomAttributeDefinitionReader;
+  employmentRepository: AdminUserEmploymentReaderPort;
+  roleAssignmentResolver: AdminUserEffectiveRoleResolverPort;
+  roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
+  passwordHasher: Pick<PasswordHasherPort, "hashPassword">;
+  random: Pick<RandomPort, "password" | "uuid">;
+  sessionRevocation: {
+    revokeUserSessions: (input: {
+      userId: number;
+      subjectIdentifier: string;
+      reason: "user_disabled" | "user_deleted" | "admin_revoke";
+      exceptPrincipalSessionId?: string;
+      onlySubjectAccessTransitionId?: string;
+      auditContext?: AdminAuditContext;
+    }) => Promise<unknown>;
+  };
+  resetPasswordSessionEffect?: (input: {
+    userId: number;
+    subjectIdentifier: string;
+    exceptPrincipalSessionId?: string;
+    auditContext?: AdminAuditContext;
+  }) => Promise<z.infer<typeof SessionEffectSchema>>;
+  subjectAccessLifecycle: AdminSubjectAccessLifecyclePort;
+  uow: UnitOfWorkPort<AdminUserTransactionPorts>;
+}
+
+export interface AdminUserDocumentChange {
+  readonly kind: "user";
+  readonly userId: number;
+}
 
 export function createUserService(deps: AdminUserServiceDeps) {
   const adminMutation = createAdminMutation(deps.uow);
@@ -40,7 +133,7 @@ export function createUserService(deps: AdminUserServiceDeps) {
   } as const;
 
   async function assertUserActionAllowed(
-    repository: Pick<AdminUserTransactionStorePort, "getOpenEmploymentOrganizationIdsByUserId">,
+    repository: Pick<UserRepository, "getOpenEmploymentOrganizationIdsByUserId">,
     user: User,
     authorization: AdminUserAuthorization | undefined,
     action: keyof typeof userMutationActions,

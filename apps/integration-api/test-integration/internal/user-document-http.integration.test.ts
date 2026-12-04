@@ -16,11 +16,6 @@ import {
 } from "@iam/contracts";
 import { createGenericClientRepository } from "@iam/db/client-snapshot";
 import {
-  clients,
-  employments,
-  organizationClosures,
-  organizations,
-  positions,
   roleInclusions,
   roles,
   UserDocumentWorkStatus,
@@ -30,7 +25,15 @@ import {
 } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { seedRole, seedRoleAssignment } from "@iam/db/testing/seed";
+import {
+  seedClient,
+  seedEmployment,
+  seedOrgTree,
+  seedPosition,
+  seedRole,
+  seedRoleAssignment,
+  seedUser,
+} from "@iam/db/testing/seed";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
 import {
   createInternalUserDocumentQueryRepository,
@@ -552,9 +555,7 @@ test("source commit, durable Outbox, formal processor, Redis Facts and authentic
   const subject = publication(1).subjectIdentifier;
   try {
     await uow.transaction(async (tx) => {
-      await tx.db
-        .insert(users)
-        .values({ id: 1, subjectIdentifier: subject, username: "user-1", name: "First published" });
+      await seedUser(tx.db, { id: 1, subjectIdentifier: subject, username: "user-1", name: "First published" });
       await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
     });
     const unpublished = await request("/user-1");
@@ -611,83 +612,44 @@ function createCompositeRolePublicationFixture() {
   }
 
   async function seed() {
-    const seededClients = await pg.db
-      .insert(clients)
-      .values(
-        ["alpha", "beta"].map((client) => ({
-          clientCode: client,
-          clientName: client,
-          clientSecret: client,
-          extAttributes: {},
-        })),
-      )
-      .returning({ id: clients.id, code: clients.clientCode });
-    const clientIds = new Map(seededClients.map(({ id, code }) => [code, id]));
-    function clientId(code: string) {
-      const id = clientIds.get(code);
-      if (id === undefined) throw new Error(`Missing fixture Client ${code}`);
-      return id;
-    }
-    await pg.db.insert(users).values({ id: 1, subjectIdentifier, username: "user-1", name: "Role holder" });
-    await pg.db.insert(organizations).values([
-      {
-        id: 1,
-        orgCode: "ORG",
-        orgName: "Organization",
-        path: "/1",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Department,
-      },
-      {
-        id: 2,
-        parentId: 1,
-        orgCode: "CHILD",
-        orgName: "Child",
-        path: "/1/2",
-        level: OrganizationLevel.Two,
-        orgType: OrganizationType.Department,
-      },
-    ]);
-    await pg.db.insert(organizationClosures).values([
-      { ancestorId: 1, descendantId: 1, depth: 0 },
-      { ancestorId: 1, descendantId: 2, depth: 1 },
-      { ancestorId: 2, descendantId: 2, depth: 0 },
-    ]);
-    await pg.db.insert(positions).values([
-      { id: 1, posCode: "PRIMARY", posName: "Primary" },
-      { id: 2, posCode: "SECONDARY", posName: "Secondary" },
-    ]);
+    const alpha = await seedClient(pg.db, { clientCode: "alpha", clientSecret: "alpha" });
+    const beta = await seedClient(pg.db, { clientCode: "beta", clientSecret: "beta" });
+    await seedUser(pg.db, { id: 1, subjectIdentifier, username: "user-1", name: "Role holder" });
+    await seedOrgTree(pg.db, {
+      id: 1,
+      orgCode: "ORG",
+      orgName: "Organization",
+      children: [{ id: 2, orgCode: "CHILD", orgName: "Child" }],
+    });
+    await seedPosition(pg.db, { id: 1, posCode: "PRIMARY", posName: "Primary" });
+    await seedPosition(pg.db, { id: 2, posCode: "SECONDARY", posName: "Secondary" });
     const startTime = "2026-10-01";
-    await pg.db.insert(employments).values([
-      { id: 1, userId: 1, orgId: 2, posId: 1, startTime, isPrimary: true },
-      { id: 2, userId: 1, orgId: 1, posId: 2, startTime },
-    ]);
+    await seedEmployment(pg.db, { id: 1, userId: 1, orgId: 2, posId: 1, startTime, isPrimary: true });
+    await seedEmployment(pg.db, { id: 2, userId: 1, orgId: 1, posId: 2, startTime });
 
     await fixture.uow.transaction(async ({ db, invalidation }) => {
-      const alpha = clientId("alpha");
-      const beta = clientId("beta");
-      const reader = await seedRole(db, { roleCode: "alpha:reader", roleType: RoleType.Client, clientId: alpha });
-      const editor = await seedRole(db, { roleCode: "beta:editor", roleType: RoleType.Client, clientId: beta });
+      const reader = await seedRole(db, { roleCode: "alpha:reader", roleType: RoleType.Client, clientId: alpha.id });
+      const editor = await seedRole(db, { roleCode: "beta:editor", roleType: RoleType.Client, clientId: beta.id });
       const root = await seedRole(db, {
         roleCode: "beta:root",
         roleType: RoleType.Client,
-        clientId: beta,
+        clientId: beta.id,
         roleKind: RoleKind.Composite,
       });
       const bridge = await seedRole(db, {
         roleCode: "beta:bridge",
         roleType: RoleType.Client,
-        clientId: beta,
+        clientId: beta.id,
         roleKind: RoleKind.Composite,
       });
       await seedRole(db, {
         roleCode: "beta:ancestor",
         roleType: RoleType.Client,
-        clientId: beta,
+        clientId: beta.id,
         roleKind: RoleKind.Composite,
       });
       await seedRole(db, { roleCode: globalRole });
-      await seedRole(db, { roleCode: "alpha:approver", roleType: RoleType.Client, clientId: alpha });
+      await seedRole(db, { roleCode: "alpha:approver", roleType: RoleType.Client, clientId: alpha.id });
       await db.insert(roleInclusions).values({ containerRoleId: root.id, memberRoleId: bridge.id });
       for (const [roleId, targetId] of [
         [reader.id, 1],

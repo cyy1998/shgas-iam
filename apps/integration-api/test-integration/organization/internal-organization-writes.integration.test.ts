@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import {
   ClientStatus,
   OrganizationDocumentSchema,
-  OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
@@ -14,17 +12,15 @@ import {
 import { createAuditLogWriter } from "@iam/db/audit";
 import {
   auditLogs,
-  employments,
   organizationClosures,
   organizationDocumentOutboxEntries,
   organizationResponsibilityAssignments,
   organizations,
-  positions,
   userDocumentOutboxEntries,
-  users,
 } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -35,15 +31,17 @@ import {
   type OrganizationRebuildJobPayload,
 } from "@iam/documents/organization/worker";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
+import { OrganizationCreateDtoSchema } from "@iam/domain/organization";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { createIntegrationRepositories } from "@integration-api/composition/repositories";
 import { createIntegrationUnitOfWork } from "@integration-api/composition/tx";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";
-import type { OrganizationTransactionPorts } from "@integration-api/services/organization/organization.port";
-import { OrganizationCreateDtoSchema } from "@integration-api/services/organization/organization.schema";
-import { createOrganizationService } from "@integration-api/services/organization/organization.service";
+import {
+  createOrganizationService,
+  type OrganizationTransactionPorts,
+} from "@integration-api/services/organization/organization.service";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq } from "drizzle-orm";
 import pino from "pino";
@@ -72,28 +70,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await harness.db.delete(organizationResponsibilityAssignments);
-  await harness.db.delete(positions);
   await harness.reset();
-  const [parent] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "GY",
-      orgName: "供应商根组织",
-      path: "",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Company,
-    })
-    .returning();
-  await harness.db
-    .update(organizations)
-    .set({ path: `/${parent!.id}` })
-    .where(eq(organizations.id, parent!.id));
-  await harness.db.insert(organizationClosures).values({
-    ancestorId: parent!.id,
-    descendantId: parent!.id,
-    depth: 0,
-  });
+  await seedOrganization(harness.db, { orgCode: "GY", orgName: "供应商根组织", orgType: OrganizationType.Company });
 });
 
 afterAll(async () => {
@@ -175,7 +153,7 @@ function createOrganizationApp(options?: OrganizationAppOptions) {
   });
 }
 
-async function request(method: "POST" | "PUT", path: string, body: unknown, options?: OrganizationAppOptions) {
+async function request(method: "GET" | "POST" | "PUT", path: string, body?: unknown, options?: OrganizationAppOptions) {
   const response = await (options ? createOrganizationApp(options) : app).request(`/internal/organizations${path}`, {
     method,
     headers: {
@@ -193,39 +171,21 @@ async function request(method: "POST" | "PUT", path: string, body: unknown, opti
 async function attachCrossTreeResponsibility(orgCode: string, status: OrganizationResponsibilityAssignmentStatus) {
   const [target] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, orgCode));
   if (!target) throw new Error("Missing responsibility target");
-  const [holderOrganization] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "HOLDER",
-      orgName: "Independent holder tree",
-      path: "",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Company,
-    })
-    .returning();
-  await harness.db
-    .update(organizations)
-    .set({ path: `/${holderOrganization!.id}` })
-    .where(eq(organizations.id, holderOrganization!.id));
-  await harness.db
-    .insert(organizationClosures)
-    .values({ ancestorId: holderOrganization!.id, descendantId: holderOrganization!.id, depth: 0 });
-  const [holder] = await harness.db.insert(users).values({ username: "holder", name: "Holder" }).returning();
-  const [position] = await harness.db
-    .insert(positions)
-    .values({ posCode: randomUUID(), posName: "Holder" })
-    .returning();
-  const [employment] = await harness.db
-    .insert(employments)
-    .values({
-      userId: holder!.id,
-      orgId: holderOrganization!.id,
-      posId: position!.id,
-      startTime: "2026-08-01",
-    })
-    .returning();
+  const holderOrganization = await seedOrganization(harness.db, {
+    orgCode: "HOLDER",
+    orgName: "Independent holder tree",
+    orgType: OrganizationType.Company,
+  });
+  const holder = await seedUser(harness.db, { username: "holder", name: "Holder" });
+  const position = await seedPosition(harness.db, { posName: "Holder" });
+  const employment = await seedEmployment(harness.db, {
+    userId: holder.id,
+    orgId: holderOrganization.id,
+    posId: position.id,
+    startTime: "2026-08-01",
+  });
   await harness.db.insert(organizationResponsibilityAssignments).values({
-    employmentId: employment!.id,
+    employmentId: employment.id,
     targetOrganizationId: target.id,
     typeCode: OrganizationResponsibilityTypeCode.Supervising,
     status,
@@ -575,46 +535,19 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     });
   });
   test("returns the same published Organization in detail and search without falling back to source-only facts", async () => {
-    await harness.db.insert(organizations).values([
-      {
-        orgCode: "PAUSED",
-        orgName: "Paused",
-        orgType: OrganizationType.Company,
-        status: OrganizationStatus.Pause,
-        path: "",
-        level: OrganizationLevel.One,
-      },
-      {
-        orgCode: "DISABLED",
-        orgName: "Disabled",
-        orgType: OrganizationType.Company,
-        status: OrganizationStatus.Disable,
-        path: "",
-        level: OrganizationLevel.One,
-      },
-      {
-        orgCode: "DELETED",
-        orgName: "Deleted",
-        orgType: OrganizationType.Company,
-        isDelete: true,
-        path: "",
-        level: OrganizationLevel.One,
-      },
-    ]);
+    await seedOrganization(harness.db, { orgCode: "PAUSED", status: OrganizationStatus.Pause });
+    await seedOrganization(harness.db, { orgCode: "DISABLED", status: OrganizationStatus.Disable });
+    await seedOrganization(harness.db, { orgCode: "DELETED", isDelete: true });
     const dsl = await request("POST", "/search-dsl", { filter: { field: "code", op: "eq", value: "GY" } });
     expect(dsl).toMatchObject({ status: 200, body: { data: { items: [] } } });
     for (const orgCode of ["GY", "PAUSED", "DISABLED", "DELETED"]) {
-      const response = await createOrganizationApp().request(`http://localhost/internal/organizations/${orgCode}`, {
-        headers: { apikey: internalClient.clientSecret, Client: internalClient.clientCode },
-      });
+      const response = await request("GET", `/${orgCode}`);
       expect(response.status).toBe(404);
     }
     await request("PUT", "/GY", { orgName: "Published root" });
     await publishOrganizationChanges();
-    const detail = await createOrganizationApp().request("http://localhost/internal/organizations/GY", {
-      headers: { apikey: internalClient.clientSecret, Client: internalClient.clientCode },
-    });
-    const published = await detail.json();
+    const detail = await request("GET", "/GY");
+    const published = detail.body;
     const search = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "eq", value: "GY" },
     });
@@ -622,10 +555,8 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     expect(published.data).toEqual(search.body.data.items[0]);
     expect(published.data).toMatchObject({ code: "GY", name: "Published root" });
     await request("PUT", "/GY", { orgName: "Unpublished root" });
-    const retained = await createOrganizationApp().request("http://localhost/internal/organizations/GY", {
-      headers: { apikey: internalClient.clientSecret, Client: internalClient.clientCode },
-    });
-    const retainedBody = await retained.json();
+    const retained = await request("GET", "/GY");
+    const retainedBody = retained.body;
     expect(retained.status).toBe(200);
     expect(retainedBody.data).toEqual(published.data);
   });
@@ -781,22 +712,12 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
 
   for (const occupiedBy of ["disabled", "soft-deleted"] as const) {
     test(`returns a stable conflict when a ${occupiedBy} organization occupies the normalized code`, async () => {
-      const [occupied] = await harness.db
-        .insert(organizations)
-        .values({
-          orgCode: "SUPPLIER",
-          orgName: "Existing supplier",
-          path: "",
-          level: OrganizationLevel.One,
-          orgType: OrganizationType.External,
-          status: occupiedBy === "disabled" ? OrganizationStatus.Disable : OrganizationStatus.Enable,
-          isDelete: occupiedBy === "soft-deleted",
-        })
-        .returning();
-      await harness.db.insert(organizationClosures).values({
-        ancestorId: occupied!.id,
-        descendantId: occupied!.id,
-        depth: 0,
+      await seedOrganization(harness.db, {
+        orgCode: "SUPPLIER",
+        orgName: "Existing supplier",
+        orgType: OrganizationType.External,
+        status: occupiedBy === "disabled" ? OrganizationStatus.Disable : OrganizationStatus.Enable,
+        isDelete: occupiedBy === "soft-deleted",
       });
 
       const conflict = await request("POST", "/purveyors", {
@@ -813,11 +734,9 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
   }
 
   test("maps a database-decided duplicate to the stable organization code conflict", async () => {
-    await harness.db.insert(organizations).values({
+    await seedOrganization(harness.db, {
       orgCode: "SUPPLIER",
       orgName: "Existing supplier",
-      path: "",
-      level: OrganizationLevel.One,
       orgType: OrganizationType.External,
       status: OrganizationStatus.Disable,
     });
@@ -860,11 +779,9 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       orgCode: "SUPPLIER",
       orgName: "Supplier",
     });
-    await harness.db.insert(organizations).values({
+    await seedOrganization(harness.db, {
       orgCode: "OCCUPIED",
       orgName: "Deleted",
-      path: "",
-      level: OrganizationLevel.One,
       orgType: OrganizationType.External,
       isDelete: true,
     });

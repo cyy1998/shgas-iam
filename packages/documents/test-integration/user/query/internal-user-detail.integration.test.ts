@@ -1,33 +1,66 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { ApiErrorCode } from "@iam/contracts";
+import { describe, expect, test } from "bun:test";
+import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
 import { relations } from "@iam/db/relations";
 import { userDocuments } from "@iam/db/schema";
-import { userDocumentPublicationValues } from "@iam/documents/testing";
+import { seedUser } from "@iam/db/testing/seed";
+import { publishUserDocument, userDocumentPublicationValues } from "@iam/documents/testing";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { createInternalUserDocumentQueryRepository } from "../../../src/user/query/internal-user-query.repository";
 import { createInternalUserDocumentQueryService } from "../../../src/user/query/internal-user-query.service";
 import { createUserDocumentQueryRepository } from "../../../src/user/query/user-document-query.repository";
 import { createUserDocumentQueryService } from "../../../src/user/query/user-document-query.service";
-import { resetUserDocuments } from "../../support/documents-testkit";
-import type { PostgresTestHarness } from "../support/postgres-test-harness";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import { resetUserDocuments, seedUserPublications, useDocumentsPostgres } from "../../support/documents-testkit";
 
-let harness: PostgresTestHarness;
-
-beforeAll(async () => {
-  harness = await createPostgresTestHarness();
-});
-
-beforeEach(async () => {
-  await resetUserDocuments(harness);
-});
-
-afterAll(async () => {
-  await harness?.close();
-});
+const harness = useDocumentsPostgres({ reset: resetUserDocuments });
+const subject = "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888";
 
 describe("Internal User Document Detail", () => {
+  test("directory and narrow login read the same published canonical document", async () => {
+    const document = {
+      subjectIdentifier: subject,
+      username: "alice",
+      name: "Published Alice",
+      mobile: null,
+      wxId: null,
+      userType: UserType.Formal,
+      status: UserStatus.Pause,
+      employments: [],
+    };
+    await seedUserPublications(harness.db, [
+      {
+        userId: 1,
+        subjectIdentifier: subject,
+        schemaVersion: 2,
+        sourceVersion: "8",
+        publishedAt: new Date(),
+        document,
+      },
+    ]);
+    const detail = createInternalUserDocumentQueryService({
+      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
+    });
+    const narrow = createUserDocumentQueryService({
+      documentRepository: createUserDocumentQueryRepository(harness.db),
+    });
+    const result = await detail.getDetailByUsername("alice", "internal-only");
+    const login = await narrow.getLoginProfileByUserId(1);
+    expect(result).toEqual(document);
+    expect(login).toEqual({ username: "alice", name: "Published Alice", mobile: null });
+  });
+
+  test("publishes a User Document from the current source facts", async () => {
+    const { db } = harness;
+    await seedUser(db, { id: 1, subjectIdentifier: subject, username: "alice", name: "Current Alice" });
+
+    const published = await publishUserDocument(db, 1);
+    const narrow = createUserDocumentQueryService({ documentRepository: createUserDocumentQueryRepository(db) });
+    const login = await narrow.getLoginProfileByUserId(1);
+
+    expect(published).toMatchObject({ userId: 1, subjectIdentifier: subject, sourceVersion: "1" });
+    expect(login).toEqual({ username: "alice", name: "Current Alice", mobile: null });
+  });
+
   test("login and contact reads consume their published scalar facts without reading the split JSON payload", async () => {
     await harness.db.insert(userDocuments).values([
       {

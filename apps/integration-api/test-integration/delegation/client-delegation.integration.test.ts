@@ -1,13 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
-import {
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  ClientDelegationStatus as Status,
-  UserStatus,
-} from "@iam/contracts";
+import { OrganizationStatus, OrganizationType, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import {
@@ -21,6 +15,7 @@ import {
 } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedOrganization, seedOrgTree, seedUser } from "@iam/db/testing/seed";
 import { createDelegationService } from "@iam/delegation";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
@@ -47,43 +42,17 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.db
-    .insert(users)
-    .values(["alice", "bob", "carol", "dave"].map((username) => ({ username, name: username })));
-  await harness.db.insert(clients).values(
-    ["one", "two"].map((clientCode) => ({
-      clientCode,
-      clientName: clientCode,
-      clientSecret: clientCode,
-      extAttributes: {},
-    })),
-  );
-  await harness.db.insert(organizations).values([
-    { orgCode: "ROOT", orgName: "ROOT", path: "ROOT", level: OrganizationLevel.One, orgType: OrganizationType.Company },
-    {
-      orgCode: "LEFT",
-      orgName: "LEFT",
-      path: "ROOT/LEFT",
-      parentId: 1,
-      level: OrganizationLevel.Two,
-      orgType: OrganizationType.Department,
-    },
-    {
-      orgCode: "RIGHT",
-      orgName: "RIGHT",
-      path: "ROOT/RIGHT",
-      parentId: 1,
-      level: OrganizationLevel.Two,
-      orgType: OrganizationType.Department,
-    },
-  ]);
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: 1, descendantId: 1, depth: 0 },
-    { ancestorId: 2, descendantId: 2, depth: 0 },
-    { ancestorId: 3, descendantId: 3, depth: 0 },
-    { ancestorId: 1, descendantId: 2, depth: 1 },
-    { ancestorId: 1, descendantId: 3, depth: 1 },
-  ]);
+  for (const username of ["alice", "bob", "carol", "dave"]) {
+    await seedUser(harness.db, { username });
+  }
+  for (const clientCode of ["one", "two"]) {
+    await seedClient(harness.db, { clientCode, clientSecret: clientCode });
+  }
+  await seedOrgTree(harness.db, {
+    orgCode: "ROOT",
+    orgType: OrganizationType.Company,
+    children: [{ orgCode: "LEFT" }, { orgCode: "RIGHT" }],
+  });
 });
 function service(db: DbClient) {
   return createDelegationService({
@@ -216,18 +185,7 @@ test("a selected descendant does not cover its ancestor or siblings, and a disab
 test("resolution follows current descendants, closed endpoints and direct cycles at one instant", async () => {
   await seed({ organizationScopeId: 1, startTime: observedAt });
   await seed({ delegatorUserId: 2, delegateeUserId: 1, organizationScopeId: 1, endTime: observedAt });
-  await harness.db.insert(organizations).values({
-    orgCode: "NEW",
-    orgName: "New",
-    path: "ROOT/NEW",
-    parentId: 1,
-    level: OrganizationLevel.Two,
-    orgType: OrganizationType.Department,
-  });
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: 4, descendantId: 4, depth: 0 },
-    { ancestorId: 1, descendantId: 4, depth: 1 },
-  ]);
+  await seedOrganization(harness.db, { orgCode: "NEW", orgName: "New", parentId: 1 });
   const result = await resolve(["dave", "bob", "alice"], "NEW");
   expect(result.body.data).toEqual([
     { username: "dave", delegateeUsername: null },
@@ -269,16 +227,9 @@ test.each([
       .set({ organizationScopeId: 9 })
       .where(eq(clientDelegations.id, first.id));
     await harness.db.insert(organizationClosures).values({ ancestorId: 9, descendantId: 2, depth: 1 });
-    if (variant === "deleted-org")
-      await harness.db.insert(organizations).values({
-        id: 9,
-        orgCode: "DELETED",
-        orgName: "Deleted",
-        path: "Deleted",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Company,
-        isDelete: true,
-      });
+    if (variant === "deleted-org") {
+      await seedOrganization(harness.db, { id: 9, orgCode: "DELETED", orgName: "Deleted", isDelete: true });
+    }
   }
   const result = await resolve(["alice", "dave"]);
   expect(result.status).toBe(503);

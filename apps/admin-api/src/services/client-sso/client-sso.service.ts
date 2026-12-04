@@ -1,6 +1,11 @@
 import { buildAdminResourceAudit } from "@admin-api/services/audit/admin-resource-audit";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
+import type {
+  AdminClientMutationLoggerPort,
+  AdminClientRuntimeInvalidationPort,
+} from "@admin-api/services/client/client.port";
 import { createAdminClientMutation } from "@admin-api/services/client/client-mutation";
 import type { ClientSsoConfig } from "@iam/contracts";
 import { ApiErrorCode, ClientSsoCallbackType, ClientSsoProtocol, OidcClientType } from "@iam/contracts";
@@ -13,9 +18,25 @@ import {
   toClientSsoAdminDto,
 } from "@iam/domain/client";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
-import type { ClientSsoServiceDeps } from "./client-sso.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { createClientSsoRepository } from "./client-sso.repository";
 import { ClientSsoSaveSchema, ClientSsoSelectSchema } from "./client-sso.schema";
 import type { ClientSsoRecord, ClientSsoSave, ClientSsoStorageUpdate } from "./client-sso.type";
+
+type ClientSsoRepository = ReturnType<typeof createClientSsoRepository>;
+
+export interface ClientSsoTransactionPorts {
+  client: ClientSsoRepository;
+  audit: AuditLogWriterPort;
+}
+export interface ClientSsoServiceDeps {
+  sessionTermination?: { revokeClientSessions: (clientCode: string) => Promise<unknown> };
+  client: Pick<ClientSsoRepository, "get" | "getDetail">;
+  uow: UnitOfWorkPort<ClientSsoTransactionPorts>;
+  invalidation: AdminClientRuntimeInvalidationPort;
+  logger: AdminClientMutationLoggerPort;
+  credentials: { create: () => { secret: string; id: string; updatedAt: string } };
+}
 
 export function createClientSsoService(deps: ClientSsoServiceDeps) {
   const mutation = createAdminClientMutation(deps);

@@ -1,4 +1,5 @@
-import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import type { UserStatus } from "@iam/contracts";
 import type { CapturedSession } from "@iam/session-kernel";
 import type { SubjectAccessRevocationSummary } from "@iam/subject-access";
@@ -88,16 +89,12 @@ export interface AdminSessionUserControlPort {
   }) => Promise<AdminSessionControlSummary>;
 }
 
-export interface AdminSessionAuditPort {
-  recordAuditLog: (input: AuditLogInput) => Promise<void>;
-}
-
 export interface AdminSessionManagementLoggerPort {
   error: (fields: Record<string, unknown>, message: string) => void;
 }
 
 export interface AdminSessionManagementServiceDeps {
-  audit: AdminSessionAuditPort;
+  audit: AuditLogWriterPort;
   control: AdminSessionControlPort;
   inventory: AdminSessionInventoryPort;
   loginRestrictions: AdminLoginRestrictionPort;

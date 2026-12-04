@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient } from "@iam/db/testing/seed";
 import { createIntegrationApiApp } from "../../src/app";
 import { testEnvironment } from "../support/resources.fixture";
 
@@ -26,11 +26,10 @@ test("Integration API test composition refuses to use the runtime Redis database
 test("the HTTP routes use independent pools and keep OpenAPI closed in production", async () => {
   const pg = await createDrizzlePostgresTestHarness();
   try {
-    await pg.db.insert(clients).values({
+    await seedClient(pg.db, {
       clientCode: "smoke-entry",
       clientName: "Smoke",
       clientSecret: "smoke-query-key",
-      extAttributes: {},
     });
     const { app, close } = await createIntegrationApiApp({
       env: testEnvironment(pg.databaseUrl, production),

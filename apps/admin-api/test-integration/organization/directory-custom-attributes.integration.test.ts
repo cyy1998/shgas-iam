@@ -7,7 +7,6 @@ import { createOrganizationRoute } from "@admin-api/routes/admin/organization/or
 import { createPositionAdapter } from "@admin-api/routes/admin/position/position.adapter";
 import { createPositionRoute } from "@admin-api/routes/admin/position/position.index";
 import { createAdminAuthorizationContextHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
-import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { createCustomAttributeDefinitionService } from "@admin-api/services/custom-attribute/custom-attribute.service";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
@@ -22,13 +21,12 @@ import {
 } from "@iam/contracts";
 import {
   auditLogs,
-  employments,
   organizationDocumentOutboxEntries,
   organizationResponsibilityAssignments,
   userDocumentOutboxEntries,
-  users,
 } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedEmployment, seedUser } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -45,7 +43,7 @@ import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createTestHrScopeResolver, requestAdminJson, seedHrActor } from "../support/admin-harness";
+import { createTestAdminPolicy, requestAdminJson, seedHrActor } from "../support/admin-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
@@ -54,20 +52,13 @@ const getHarness = useDrizzlePostgresTestHarness();
 function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const logger = { info() {}, warn() {}, error() {} };
+  const deferJobs = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) };
   const uow = createAdminApiUnitOfWork({
     db: getHarness().db,
     logger,
     clock: { nowDate: () => new Date("2026-11-22T00:00:00Z") },
-    userDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
+    userDocumentJobProducer: deferJobs,
+    organizationDocumentJobProducer: deferJobs,
   });
   const organization = createOrganizationService({
     organizationRepository: repositories.organization,
@@ -107,15 +98,7 @@ function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   app.onError(createErrorHandler(logger));
   addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);
   if (hrActor !== undefined) {
-    app.use(
-      "*",
-      createAdminAuthorizationContextHandler(
-        createAdminAuthorizationPolicy({
-          logger,
-          hrAdministrationScopeResolver: createTestHrScopeResolver(getHarness().db),
-        }),
-      ),
-    );
+    app.use("*", createAdminAuthorizationContextHandler(createTestAdminPolicy(getHarness().db)));
   }
   const organizationAdapter = createOrganizationAdapter({ organizationService: organization });
   const positionAdapter = createPositionAdapter({ positionService: position });
@@ -149,13 +132,7 @@ test("organization and position keep independent definitions and return their ow
     ["organization", "text"],
     ["position", "number"],
   ] as const) {
-    const defined = await write(app, "POST", "custom-attribute-definitions", {
-      entityType,
-      code: "grade",
-      displayName: "Grade",
-      valueType,
-    });
-    expect(defined.status).toBe(200);
+    await defineGrade(app, entityType, valueType);
   }
   const organization = await write(app, "POST", "organizations", {
     orgCode: "ORG",
@@ -198,12 +175,23 @@ const entries = [
   },
 ] as const;
 
-async function defineGrade(app: Hono, entityType: "organization" | "position") {
+type AttributeEntity = "organization" | "position";
+
+async function defineGrade(app: Hono, entityType: AttributeEntity, valueType: "text" | "number" = "text") {
   const response = await write(app, "POST", "custom-attribute-definitions", {
     entityType,
     code: "grade",
     displayName: "Grade",
-    valueType: "text",
+    valueType,
+  });
+  expect(response.status).toBe(200);
+}
+
+async function setGradeEnabled(app: Hono, entityType: AttributeEntity, enabled: boolean) {
+  const response = await write(app, "POST", "custom-attribute-definitions/enabled", {
+    entityType,
+    code: "grade",
+    enabled,
   });
   expect(response.status).toBe(200);
 }
@@ -260,20 +248,12 @@ test.each(entries)(
     expect(await same.json()).toMatchObject({ data: { changed: false } });
     expect(await committedChanges()).toEqual(changed);
 
-    async function setEnabled(enabled: boolean) {
-      const response = await write(app, "POST", "custom-attribute-definitions/enabled", {
-        entityType,
-        code: "grade",
-        enabled,
-      });
-      expect(response.status).toBe(200);
-    }
-    await setEnabled(false);
+    await setGradeEnabled(app, entityType, false);
     const disabled = await app.request(`/admin/${resource}`);
     expect(await disabled.json()).toMatchObject({ data: { customAttributes: {}, customAttributeDefinitions: [] } });
     expect((await write(app, "PUT", resource, { customAttributes: { grade: "replacement" } })).status).toBe(400);
     expect((await write(app, "PUT", resource, { [nameKey]: "Ordinary edit" })).status).toBe(200);
-    await setEnabled(true);
+    await setGradeEnabled(app, entityType, true);
     const enabled = await app.request(`/admin/${resource}`);
     expect(await enabled.json()).toMatchObject({
       data: { [nameKey]: "Ordinary edit", customAttributes: { grade: "private-grade" } },
@@ -343,38 +323,24 @@ test("republishes attributes for direct employments and responsibility holders a
   const pos = await getHarness().db.query.positions.findFirst({ where: { posCode: "POS" } });
   const otherPos = await getHarness().db.query.positions.findFirst({ where: { posCode: "OTHER" } });
   if (!root || !child || !pos || !otherPos) throw new Error("Missing directory fixtures");
-  const [direct, descendant, samePosition] = await getHarness()
-    .db.insert(users)
-    .values([
-      { username: "direct", name: "Direct" },
-      { username: "descendant", name: "Descendant" },
-      { username: "same-position", name: "Same position" },
-    ])
-    .returning({ id: users.id, subjectIdentifier: users.subjectIdentifier });
-  if (!direct || !descendant || !samePosition) throw new Error("Missing user fixtures");
-  const employmentRows = await getHarness()
-    .db.insert(employments)
-    .values([
-      { userId: direct.id, orgId: root.id, posId: pos.id, startTime: "2026-01-01", status: EmploymentStatus.Enable },
-      {
-        userId: samePosition.id,
-        orgId: child.id,
-        posId: pos.id,
-        startTime: "2026-01-01",
-        status: EmploymentStatus.Enable,
-      },
-      {
-        userId: descendant.id,
-        orgId: child.id,
-        posId: otherPos.id,
-        startTime: "2026-01-01",
-        status: EmploymentStatus.Enable,
-      },
-    ])
-    .returning({ id: employments.id, userId: employments.userId });
-  const responsibilityHolder = employmentRows.find(({ userId }) => userId === samePosition.id);
-  const descendantHolder = employmentRows.find(({ userId }) => userId === descendant.id);
-  if (!responsibilityHolder || !descendantHolder) throw new Error("Missing responsibility employments");
+  const { db } = getHarness();
+  const direct = await seedUser(db, { username: "direct", name: "Direct" });
+  const descendant = await seedUser(db, { username: "descendant", name: "Descendant" });
+  const samePosition = await seedUser(db, { username: "same-position", name: "Same position" });
+  const tenure = { startTime: "2026-01-01", status: EmploymentStatus.Enable };
+  await seedEmployment(db, { ...tenure, userId: direct.id, orgId: root.id, posId: pos.id });
+  const responsibilityHolder = await seedEmployment(db, {
+    ...tenure,
+    userId: samePosition.id,
+    orgId: child.id,
+    posId: pos.id,
+  });
+  const descendantHolder = await seedEmployment(db, {
+    ...tenure,
+    userId: descendant.id,
+    orgId: child.id,
+    posId: otherPos.id,
+  });
   await getHarness()
     .db.insert(organizationResponsibilityAssignments)
     .values([
@@ -461,10 +427,8 @@ test("republishes attributes for direct employments and responsibility holders a
   const organization = await write(app, "PUT", "organizations/ORG", { customAttributes: { grade: 0 } });
   expect(organization.status).toBe(200);
   const current = await app.request("/admin/organizations/ORG");
-  const adminDetail = await current.json();
-  expect(adminDetail).toMatchObject({ data: { customAttributes: { grade: 0 } } });
-  const prior = await readPublished();
-  expect(prior).toEqual(old);
+  expect(await current.json()).toMatchObject({ data: { customAttributes: { grade: 0 } } });
+  expect(await readPublished()).toEqual(old);
 
   const updatedOrganizations = await publishOrganizations();
   const updatedOrganizationHolders = await user.publishPending();
@@ -480,10 +444,8 @@ test("republishes attributes for direct employments and responsibility holders a
 
   const position = await write(app, "PUT", "positions/POS", { customAttributes: { grade: false } });
   expect(position.status).toBe(200);
-  const priorPosition = await readPublished();
-  expect(priorPosition).toEqual(updatedOrganization);
-  const updatedPositionHolders = await user.publishPending();
-  expect(updatedPositionHolders).toEqual([direct.id, samePosition.id]);
+  expect(await readPublished()).toEqual(updatedOrganization);
+  expect(await user.publishPending()).toEqual([direct.id, samePosition.id]);
   const updated = await readPublished();
   expect(updated).toEqual({ ...updatedOrganization, employmentPosition: { grade: false } });
   const publishedDirect = await user.get("direct");
@@ -494,57 +456,41 @@ test("republishes attributes for direct employments and responsibility holders a
   expect(secondHolder.employments?.[0]?.responsibilities?.[0]?.targetOrganization).not.toHaveProperty(
     "customAttributes",
   );
-  const publishedChild = await user.get("descendant");
-  expect(publishedChild).toEqual(oldChild);
+  expect(await user.get("descendant")).toEqual(oldChild);
 
-  async function setEnabled(entityType: "organization" | "position", enabled: boolean) {
-    const response = await write(app, "POST", "custom-attribute-definitions/enabled", {
-      entityType,
-      code: "grade",
-      enabled,
-    });
-    expect(response.status).toBe(200);
-  }
-  await setEnabled("organization", false);
-  const priorDisable = await readPublished();
-  expect(priorDisable).toEqual(updated);
+  await setGradeEnabled(app, "organization", false);
+  expect(await readPublished()).toEqual(updated);
   const disabledOrganizations = await publishOrganizations(1);
   const disabledOrganizationHolders = await user.publishPending();
   expect(disabledOrganizations).toEqual([root.id]);
   expect(disabledOrganizationHolders).toEqual([direct.id, samePosition.id]);
   expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
-  const disabledOrganization = await readPublished();
-  expect(disabledOrganization).toEqual({ ...old, employmentPosition: { grade: false } });
+  expect(await readPublished()).toEqual({ ...old, employmentPosition: { grade: false } });
 
-  await setEnabled("position", false);
-  const disabledPositionHolders = await user.publishPending();
-  expect(disabledPositionHolders).toEqual([direct.id, samePosition.id]);
-  const disabled = await readPublished();
-  expect(disabled).toEqual(old);
+  await setGradeEnabled(app, "position", false);
+  expect(await user.publishPending()).toEqual([direct.id, samePosition.id]);
+  expect(await readPublished()).toEqual(old);
 
-  await setEnabled("organization", true);
-  await setEnabled("position", true);
-  await setEnabled("organization", true);
+  await setGradeEnabled(app, "organization", true);
+  await setGradeEnabled(app, "position", true);
+  await setGradeEnabled(app, "organization", true);
   await publishOrganizations(1);
   await user.publishPending();
-  const restored = await readPublished();
-  expect(restored).toEqual(updated);
+  expect(await readPublished()).toEqual(updated);
   expect(readResponsibilityTarget().customAttributes).toEqual({ grade: 0 });
 
   const clearedOrganization = await write(app, "PUT", "organizations/ORG", { customAttributes: { grade: null } });
   const clearedPosition = await write(app, "PUT", "positions/POS", { customAttributes: { grade: null } });
   expect(clearedOrganization.status).toBe(200);
   expect(clearedPosition.status).toBe(200);
-  const priorClear = await readPublished();
-  expect(priorClear).toEqual(updated);
+  expect(await readPublished()).toEqual(updated);
   await publishOrganizations();
   await user.publishPending();
-  const cleared = await readPublished();
-  expect(cleared).toEqual(old);
+  expect(await readPublished()).toEqual(old);
   expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
 
   // A lifecycle event with no stored values is still a completed, verifiable receipt.
-  await setEnabled("organization", false);
+  await setGradeEnabled(app, "organization", false);
   const emptyOrganizations = await publishOrganizations(1);
   const emptyUsers = await user.publishPending();
   expect(emptyOrganizations).toEqual([]);
@@ -568,11 +514,9 @@ test("rolls back a definition change when either document source cannot be recor
     } finally {
       await getHarness().sql`ALTER TABLE ${getHarness().sql(table)} DROP CONSTRAINT fail_test_definition_work`;
     }
-    const afterFailure = await committedChanges();
-    expect(afterFailure).toEqual(before);
+    expect(await committedChanges()).toEqual(before);
     const listed = await app.request("/admin/custom-attribute-definitions/organization");
-    const detail = await listed.json();
-    expect(detail).toMatchObject({ data: [{ code: "grade", enabled: true }] });
+    expect(await listed.json()).toMatchObject({ data: [{ code: "grade", enabled: true }] });
   }
 });
 

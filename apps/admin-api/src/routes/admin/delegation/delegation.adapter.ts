@@ -1,8 +1,10 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@admin-api/services/audit/audit.context";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { DelegationSearchSchema, type DelegationService, DelegationUpdateSchema } from "@iam/delegation";
 import { z } from "zod";
+import type * as routes from "./delegation.routes";
 import {
   AdminDelegationCreateSchema,
   DelegationClientOptionSchema,
@@ -12,7 +14,6 @@ import {
   DelegationUserOptionSchema,
   toAdminDelegationVo,
 } from "./delegation.schema";
-import type { DelegationRouteHandler } from "./delegation.type";
 
 export function createDelegationAdapter(deps: { delegationService: DelegationService }) {
   const scope = { kind: "all" } as const;
@@ -83,12 +84,12 @@ export function createDelegationAdapter(deps: { delegationService: DelegationSer
       selectClients: clients.toTRPC(),
       selectOrganizations: organizations.toTRPC(),
     }),
-    search: search.toHandler<DelegationRouteHandler<"delegationSearch">>(),
-    create: create.toHandler<DelegationRouteHandler<"delegationCreate">>(),
-    update: update.toHandler<DelegationRouteHandler<"delegationUpdate">>(),
-    selectUsers: users.toHandler<DelegationRouteHandler<"delegationUsers">>(),
-    selectClients: clients.toHandler<DelegationRouteHandler<"delegationClients">>(),
-    selectOrganizations: organizations.toHandler<DelegationRouteHandler<"delegationOrganizations">>(),
+    search: search.toHandler<AdminRouteHandler<typeof routes.delegationSearch>>(),
+    create: create.toHandler<AdminRouteHandler<typeof routes.delegationCreate>>(),
+    update: update.toHandler<AdminRouteHandler<typeof routes.delegationUpdate>>(),
+    selectUsers: users.toHandler<AdminRouteHandler<typeof routes.delegationUsers>>(),
+    selectClients: clients.toHandler<AdminRouteHandler<typeof routes.delegationClients>>(),
+    selectOrganizations: organizations.toHandler<AdminRouteHandler<typeof routes.delegationOrganizations>>(),
   };
 }
 export type DelegationAdapter = ReturnType<typeof createDelegationAdapter>;

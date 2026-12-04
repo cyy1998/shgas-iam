@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { createAdminApiRouteComposition } from "@admin-api/composition/routes";
 import { createClientAdmissionManagement } from "@admin-api/composition/services/client-admission-management";
 import { createAdminRestAuthorizationHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
@@ -7,7 +7,6 @@ import { createRouter } from "@iam/api-core/core/create-router";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   ApiErrorCode,
-  OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
@@ -15,21 +14,16 @@ import {
   RoleType,
   UserType,
 } from "@iam/contracts";
+import { clients, organizationResponsibilityAssignments, organizations, userDocuments, users } from "@iam/db/schema";
+import { seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
-  auditLogs,
-  clients,
-  employments,
-  organizationClosures,
-  organizationResponsibilityAssignments,
-  organizations,
-  positions,
-  roles,
-  userDocuments,
-  users,
-} from "@iam/db/schema";
-import { roleAssignments } from "@iam/db/schema/role-assignments";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness, seedUser } from "@iam/db/testing";
+  seedClient,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedRole,
+  seedRoleAssignment,
+} from "@iam/db/testing/seed";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
@@ -37,20 +31,15 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { requestAdminJson } from "../support/admin-harness";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
+const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
-  await harness.reset();
-  await harness.db.insert(clients).values([
-    { clientCode: "expense", clientName: "报销", clientSecret: "synthetic", extAttributes: {} },
-    { clientCode: "admin-portal", clientName: "管理后台", clientSecret: "synthetic", extAttributes: {} },
-    { clientCode: "unrelated", clientName: "其他应用", clientSecret: "synthetic", extAttributes: {} },
-  ]);
-});
-afterAll(async () => {
-  await harness?.close();
+  await Promise.all(
+    [
+      { clientCode: "expense", clientName: "报销", clientSecret: "synthetic", extAttributes: {} },
+      { clientCode: "admin-portal", clientName: "管理后台", clientSecret: "synthetic", extAttributes: {} },
+      { clientCode: "unrelated", clientName: "其他应用", clientSecret: "synthetic", extAttributes: {} },
+    ].map((values) => seedClient(getPg().db, values)),
+  );
 });
 
 const logger = { bindings: () => ({}), error() {}, warn() {}, info() {} };
@@ -67,7 +56,7 @@ function app(
     services: {
       client: {},
       clientAdmission: createClientAdmissionManagement({
-        db: harness.db,
+        db: getPg().db,
         adminClientCodes: ["admin-portal"],
         invalidation: { invalidateClient },
         logger,
@@ -123,13 +112,13 @@ test("a rolled-back policy save hides database diagnostics from the response and
     },
   );
   const filter = { field: "username", op: "eq", value: "admission-private-rule" };
-  await harness.sql`
+  await getPg().sql`
     create function admission_test_write_failure() returns trigger language plpgsql as $$
     begin
       raise exception using errcode = '22000', message = new.admission_filter->>'value';
     end $$`;
   try {
-    await harness.sql`
+    await getPg().sql`
       create trigger admission_test_write_failure before update of admission_filter on client
       for each row execute function admission_test_write_failure()`;
     const failed = await requestAdminJson(application, path, { filter });
@@ -143,11 +132,11 @@ test("a rolled-back policy save hides database diagnostics from the response and
     expect(invalidations).toBe(0);
     const policy = await application.request(path);
     expect(await responseData(policy)).toEqual({ enabled: false, filter: null, allowedActions });
-    const audit = await harness.db.select().from(auditLogs).where(eq(auditLogs.targetCode, "expense"));
+    const audit = await getPg().db.query.auditLogs.findMany({ where: { targetCode: "expense" } });
     expect(audit).toEqual([]);
   } finally {
-    await harness.sql`drop trigger if exists admission_test_write_failure on client`;
-    await harness.sql`drop function admission_test_write_failure()`;
+    await getPg().sql`drop trigger if exists admission_test_write_failure on client`;
+    await getPg().sql`drop function admission_test_write_failure()`;
   }
 });
 
@@ -166,7 +155,7 @@ test("saving an application admission expression persists the policy while disab
   const reopened = await app().request(path);
   expect(await responseData(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
 
-  const audits = await harness.db.select().from(auditLogs);
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({
     action: "admin.client.admission.save",
@@ -180,12 +169,10 @@ test("saving an application admission expression persists the policy while disab
 test("full administrators can enable, disable and re-enable a saved condition for only the target application", async () => {
   const application = app();
   const enabledPath = `${path}/enabled`;
-  const withoutCondition = await requestAdminJson(application, enabledPath, { enabled: true });
-  expect(withoutCondition.status).toBe(400);
+  expect((await requestAdminJson(application, enabledPath, { enabled: true })).status).toBe(400);
 
   const filter = { field: "username", op: "eq", value: "admission-condition-sentinel" };
-  const saved = await requestAdminJson(application, path, { filter });
-  expect(saved.status).toBe(200);
+  expect((await requestAdminJson(application, path, { filter })).status).toBe(200);
   const before = await application.request(path);
   expect(await responseData(before)).toEqual({ enabled: false, filter, allowedActions });
 
@@ -206,7 +193,7 @@ test("full administrators can enable, disable and re-enable a saved condition fo
 
   const unrelated = await application.request("/admin/clients/unrelated/admission");
   expect(await responseData(unrelated)).toEqual({ enabled: false, filter: null, allowedActions });
-  const audits = await harness.db.select().from(auditLogs).orderBy(auditLogs.id);
+  const audits = await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } });
   expect(audits.map(({ action, targetCode }) => ({ action, targetCode }))).toEqual([
     { action: "admin.client.admission.save", targetCode: "expense" },
     ...Array.from({ length: 4 }, () => ({ action: "admin.client.admission.enabled", targetCode: "expense" })),
@@ -221,15 +208,14 @@ test("full administrators can enable, disable and re-enable a saved condition fo
 });
 
 test("a stored object without a valid condition cannot be enabled", async () => {
-  await harness.db
-    .update(clients)
+  await getPg()
+    .db.update(clients)
     .set({ admissionFilter: { and: [] } })
     .where(eq(clients.clientCode, "expense"));
-  const rejected = await requestAdminJson(app(), `${path}/enabled`, { enabled: true });
-  expect(rejected.status).toBe(400);
-  const [client] = await harness.db.select().from(clients).where(eq(clients.clientCode, "expense"));
+  expect((await requestAdminJson(app(), `${path}/enabled`, { enabled: true })).status).toBe(400);
+  const client = await getPg().db.query.clients.findFirst({ where: { clientCode: "expense" } });
   expect(client).toMatchObject({ admissionEnabled: false, admissionFilter: { and: [] } });
-  const audits = await harness.db.select().from(auditLogs);
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(0);
 });
 
@@ -244,19 +230,19 @@ test("tRPC returns only trial status for an unsaved condition", async () => {
 });
 
 test("trial evaluation uses published facts and leaves the saved policy and audit unchanged", async () => {
-  const user = await seedUser(harness.db, { username: "alice", name: "Alice", userType: UserType.Formal });
+  const user = await seedUser(getPg().db, { username: "alice", name: "Alice", userType: UserType.Formal });
   if (!user) throw new Error("User fixture unavailable");
   const projection = createCurrentUserDocumentProjectionBundle();
   const document = await projection
     .createBuilder({
-      db: harness.db,
+      db: getPg().db,
       clock: { nowDate: () => new Date("2026-11-01T00:00:00Z") },
       batchSize: 1,
     })
     .buildOne({ userId: user.id, sourceVersion: "1" });
   if (!document) throw new Error("User Document fixture unavailable");
-  await projection.createRowRepository(harness.db).upsert(document);
-  await harness.db.update(users).set({ userType: UserType.External }).where(eq(users.id, user.id));
+  await projection.createRowRepository(getPg().db).upsert(document);
+  await getPg().db.update(users).set({ userType: UserType.External }).where(eq(users.id, user.id));
 
   const application = app();
   const match = await requestAdminJson(application, `${path}/preview`, { userId: user.id, filter: formal });
@@ -269,96 +255,83 @@ test("trial evaluation uses published facts and leaves the saved policy and audi
 
   const unchanged = await application.request(path);
   expect(await responseData(unchanged)).toEqual({ enabled: false, filter: null, allowedActions });
-  const audits = await harness.db.select().from(auditLogs);
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(0);
 });
 
 test("trial evaluates independently scoped employments, role visibility, subtrees and nulls against published documents", async () => {
-  await harness.db.insert(clients).values({
+  await seedClient(getPg().db, {
     id: 10,
     clientCode: "other",
     clientName: "其他应用",
     clientSecret: "synthetic",
     extAttributes: {},
   });
-  await harness.db.insert(users).values([
-    { id: 10, username: "two-employments", name: "Two employments" },
-    { id: 11, username: "no-employments", name: "No employments" },
-  ]);
-  await harness.db.insert(organizations).values([
-    {
-      id: 10,
-      orgCode: "FIN",
-      orgName: "Finance",
-      orgType: OrganizationType.Company,
-      level: OrganizationLevel.One,
-      path: "/10",
-    },
-    {
-      id: 11,
-      orgCode: "PAY",
-      orgName: "Payroll",
-      orgType: OrganizationType.Department,
-      level: OrganizationLevel.Two,
-      path: "/10/11",
-      parentId: 10,
-    },
-    {
-      id: 12,
-      orgCode: "OPS",
-      orgName: "Operations",
-      orgType: OrganizationType.Company,
-      level: OrganizationLevel.One,
-      path: "/12",
-    },
-  ]);
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: 10, descendantId: 10, depth: 0 },
-    { ancestorId: 10, descendantId: 11, depth: 1 },
-    { ancestorId: 11, descendantId: 11, depth: 0 },
-    { ancestorId: 12, descendantId: 12, depth: 0 },
-  ]);
-  await harness.db.insert(positions).values([
-    { id: 10, posCode: "PAYROLL", posName: "Payroll" },
-    { id: 11, posCode: "APPROVER", posName: "Approver" },
-  ]);
-  await harness.db.insert(employments).values([
-    { id: 10, userId: 10, posId: 10, orgId: 11, isPrimary: true, startTime: "2026-10-01" },
-    { id: 11, userId: 10, posId: 11, orgId: 12, startTime: "2026-10-01" },
-  ]);
-  const [expense] = await harness.db.select({ id: clients.id }).from(clients).where(eq(clients.clientCode, "expense"));
+  await Promise.all(
+    [
+      { id: 10, username: "two-employments", name: "Two employments" },
+      { id: 11, username: "no-employments", name: "No employments" },
+    ].map((values) => seedUser(getPg().db, values)),
+  );
+  await seedOrganization(getPg().db, { id: 10, orgCode: "FIN", orgName: "Finance", orgType: OrganizationType.Company });
+  await seedOrganization(getPg().db, { id: 11, orgCode: "PAY", orgName: "Payroll", parentId: 10 });
+  await seedOrganization(getPg().db, {
+    id: 12,
+    orgCode: "OPS",
+    orgName: "Operations",
+    orgType: OrganizationType.Company,
+  });
+  await Promise.all(
+    [
+      { id: 10, posCode: "PAYROLL", posName: "Payroll" },
+      { id: 11, posCode: "APPROVER", posName: "Approver" },
+    ].map((values) => seedPosition(getPg().db, values)),
+  );
+  await Promise.all(
+    [
+      { id: 10, userId: 10, posId: 10, orgId: 11, isPrimary: true, startTime: "2026-10-01" },
+      { id: 11, userId: 10, posId: 11, orgId: 12, startTime: "2026-10-01" },
+    ].map((values) => seedEmployment(getPg().db, values)),
+  );
+  const expense = await getPg().db.query.clients.findFirst({ columns: { id: true }, where: { clientCode: "expense" } });
   if (!expense) throw new Error("Expense client fixture unavailable");
-  await harness.db.insert(roles).values([
-    { id: 10, roleCode: "expense:approve", roleName: "Expense approver", clientId: expense.id },
-    { id: 11, roleCode: "global:review", roleName: "Global reviewer", roleType: RoleType.Global },
-    { id: 12, roleCode: "other:private", roleName: "Other private role", clientId: 10 },
-  ]);
-  await harness.db
-    .insert(roleAssignments)
-    .values([10, 11, 12].map((roleId) => ({ roleId, targetType: RoleAssignmentTargetType.Employment, targetId: 11 })));
-  await harness.db.insert(organizationResponsibilityAssignments).values([
-    {
-      employmentId: 11,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
-      targetOrganizationId: 11,
-      status: OrganizationResponsibilityAssignmentStatus.Enable,
-      startTime: new Date("2026-10-01T00:00:00Z"),
-    },
-    {
-      employmentId: 11,
-      typeCode: OrganizationResponsibilityTypeCode.Supervising,
-      targetOrganizationId: 12,
-      status: OrganizationResponsibilityAssignmentStatus.Enable,
-      startTime: new Date("2026-10-01T00:00:00Z"),
-    },
-  ]);
+  await Promise.all(
+    [
+      { id: 10, roleCode: "expense:approve", roleName: "Expense approver", clientId: expense.id },
+      { id: 11, roleCode: "global:review", roleName: "Global reviewer", roleType: RoleType.Global as const },
+      { id: 12, roleCode: "other:private", roleName: "Other private role", clientId: 10 },
+    ].map((values) => seedRole(getPg().db, values)),
+  );
+  await Promise.all(
+    [10, 11, 12].map((roleId) =>
+      seedRoleAssignment(getPg().db, { roleId, targetType: RoleAssignmentTargetType.Employment, targetId: 11 }),
+    ),
+  );
+  await getPg()
+    .db.insert(organizationResponsibilityAssignments)
+    .values([
+      {
+        employmentId: 11,
+        typeCode: OrganizationResponsibilityTypeCode.Head,
+        targetOrganizationId: 11,
+        status: OrganizationResponsibilityAssignmentStatus.Enable,
+        startTime: new Date("2026-10-01T00:00:00Z"),
+      },
+      {
+        employmentId: 11,
+        typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        targetOrganizationId: 12,
+        status: OrganizationResponsibilityAssignmentStatus.Enable,
+        startTime: new Date("2026-10-01T00:00:00Z"),
+      },
+    ]);
   const projection = createCurrentUserDocumentProjectionBundle();
   const builder = projection.createBuilder({
-    db: harness.db,
+    db: getPg().db,
     clock: { nowDate: () => new Date("2026-11-01T00:00:00Z") },
     batchSize: 1,
   });
-  const publications = projection.createRowRepository(harness.db);
+  const publications = projection.createRowRepository(getPg().db);
   async function publish(userId: number, sourceVersion: string) {
     const document = await builder.buildOne({ userId, sourceVersion });
     if (!document) throw new Error("User Document fixture unavailable");
@@ -413,13 +386,12 @@ test("trial evaluates independently scoped employments, role visibility, subtree
     "no-match",
   );
 
-  const saved = await requestAdminJson(application, path, { filter: hasEmployment(finance) });
-  expect(saved.status).toBe(200);
-  await harness.db.update(organizations).set({ orgCode: "FIN-NEW" }).where(eq(organizations.id, 10));
+  expect((await requestAdminJson(application, path, { filter: hasEmployment(finance) })).status).toBe(200);
+  await getPg().db.update(organizations).set({ orgCode: "FIN-NEW" }).where(eq(organizations.id, 10));
   await preview(10, hasEmployment(finance), "match");
   await publish(10, "2");
   await preview(10, hasEmployment(finance), "no-match");
-  await harness.db.update(organizations).set({ orgCode: "FIN" }).where(eq(organizations.id, 12));
+  await getPg().db.update(organizations).set({ orgCode: "FIN" }).where(eq(organizations.id, 12));
   await publish(10, "3");
   const reopened = await application.request(path);
   expect(await responseData(reopened)).toEqual({ enabled: false, filter: hasEmployment(finance), allowedActions });
@@ -435,8 +407,7 @@ test("HR cannot manage admission and full administrators cannot configure a mana
   ] as const) {
     const detail = await application.request(target);
     expect(detail.status).toBe(status);
-    const saved = await requestAdminJson(application, target, { filter: formal });
-    expect(saved.status).toBe(status);
+    expect((await requestAdminJson(application, target, { filter: formal })).status).toBe(status);
     const trial = await requestAdminJson(application, `${target}/preview`, { userId: 1, filter: formal });
     expect(trial.status).toBe(status);
     const enabled = await requestAdminJson(application, `${target}/enabled`, { enabled: true });
@@ -447,12 +418,12 @@ test("HR cannot manage admission and full administrators cannot configure a mana
     data: { enabled: false },
   });
   expect(hrRpc.status).toBe(403);
-  const audits = await harness.db.select().from(auditLogs);
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(0);
 });
 
 test("an absent, tombstoned or invalid publication is temporarily unavailable, even if a condition could match", async () => {
-  const user = await seedUser(harness.db, { username: "alice", name: "Alice" });
+  const user = await seedUser(getPg().db, { username: "alice", name: "Alice" });
   if (!user) throw new Error("User fixture unavailable");
   const application = app();
   const input = { userId: user.id, filter: formal };
@@ -466,20 +437,22 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
     sourceVersion: "1",
     publishedAt: new Date("2026-11-01T00:00:00Z"),
   };
-  await harness.db.insert(userDocuments).values({ ...metadata, searchVisible: false });
+  await getPg()
+    .db.insert(userDocuments)
+    .values({ ...metadata, searchVisible: false });
   const tombstoned = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(tombstoned)).toEqual({ status: "unavailable" });
 
-  await publishUserDocument(harness.db, user.id);
-  await harness.db
-    .update(userDocuments)
+  await publishUserDocument(getPg().db, user.id);
+  await getPg()
+    .db.update(userDocuments)
     .set({ roleKeys: ["drift"] })
     .where(eq(userDocuments.userId, user.id));
   const drifted = await requestAdminJson(application, `${path}/preview`, input);
   expect(await responseData(drifted)).toEqual({ status: "match" });
 
-  await harness.db
-    .update(userDocuments)
+  await getPg()
+    .db.update(userDocuments)
     .set({ publicEmployments: [{}], employmentRoles: { global: [[]], clients: {} } })
     .where(eq(userDocuments.userId, user.id));
   const invalid = await requestAdminJson(application, `${path}/preview`, input);
@@ -499,7 +472,7 @@ test("a failure propagating a committed save reports the existing recovery resul
   expect(invalidations).toBe(1);
   const reopened = await application.request(path);
   expect(await responseData(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
-  const audits = await harness.db.select().from(auditLogs);
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(1);
   expect(audits[0]?.details).toMatchObject({ changed: true, enabled: false });
 });

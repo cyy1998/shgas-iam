@@ -1,39 +1,24 @@
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { beforeEach, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
+import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
 import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
-import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.port";
+import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
-import { createChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
-import { createEndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";
-import { createCreateOrganizationResponsibilityAssignmentUseCase } from "@admin-api/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
-import { createManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@admin-api/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   EmploymentStatus,
-  OrganizationLevel,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleStatus,
 } from "@iam/contracts";
-import {
-  auditLogs,
-  clients,
-  employments,
-  organizationClosures,
-  organizations,
-  positions,
-  roles,
-  userDocumentOutboxEntries,
-  userDocumentRebuildStates,
-  users,
-} from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { employments } from "@iam/db/schema";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient, seedEmployment, seedOrganization, seedPosition, seedRole, seedUser } from "@iam/db/testing/seed";
 import { readPublishedUserDocument } from "@iam/documents/testing";
 import {
   createSubjectFactsReader,
@@ -55,42 +40,32 @@ import {
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
-let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
-beforeAll(async () => {
-  pg = await createDrizzlePostgresTestHarness();
-});
+const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
-  await pg.reset();
-  await pg.db.insert(clients).values({
+  await seedClient(getPg().db, {
     id: 1,
     clientCode: "test-client",
     clientName: "Test client",
     clientSecret: "synthetic",
     extAttributes: {},
   });
-  await pg.db.insert(roles).values({ roleCode: "ROLE", roleName: "Role", clientId: 1 });
-  await pg.db.insert(users).values({ id: 1, username: "holder", name: "Holder" });
-  await pg.db.insert(organizations).values({
+  await seedRole(getPg().db, { roleCode: "ROLE", roleName: "Role", clientId: 1 });
+  await seedUser(getPg().db, { id: 1, username: "holder", name: "Holder" });
+  await seedOrganization(getPg().db, {
     id: 10,
     orgCode: "ROOT",
     orgName: "Root",
     orgType: OrganizationType.Company,
-    level: OrganizationLevel.One,
-    path: "/10",
   });
-  await pg.db.insert(organizationClosures).values({ ancestorId: 10, descendantId: 10, depth: 0 });
-  await pg.db.insert(positions).values({ id: 20, posCode: "POSITION", posName: "Position" });
-  await pg.db.insert(employments).values({
+  await seedPosition(getPg().db, { id: 20, posCode: "POSITION", posName: "Position" });
+  await seedEmployment(getPg().db, {
     id: 30,
     userId: 1,
     orgId: 10,
     posId: 20,
     startTime: "2026-10-01",
   });
-});
-afterAll(async () => {
-  await pg?.close();
 });
 
 function runtime(
@@ -114,7 +89,7 @@ function runtime(
   };
   const jobProducer = createUserDocumentJobProducer(queue);
   const uow = createAdminApiUnitOfWork({
-    db: pg.db,
+    db: getPg().db,
     logger,
     clock: runtimeClock,
     userDocumentJobProducer: jobProducer,
@@ -124,7 +99,7 @@ function runtime(
       },
     },
   });
-  const repositories = createAdminApiRepositories(pg.db);
+  const repositories = createAdminApiRepositories(getPg().db);
   const role = createRoleService({
     roleRepository: repositories.role,
     uow: mapUnitOfWork(uow, (tx) =>
@@ -151,26 +126,20 @@ function runtime(
       },
     })),
   });
-  const employment = createCreateEmploymentUseCase({
+  const { employment, organizationResponsibility } = createAdminApiUseCases({
     clock: runtimeClock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const availability = createChangeEmploymentAvailabilityUseCase({
-    clock: runtimeClock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
+    unitOfWork: uow,
+    userReader: repositories.user,
+    sessionRevocation: {
+      prepareUserSessionRevocation: async () => {
+        throw new Error("Unexpected session revocation");
+      },
+    },
+    subjectAccessLifecycle: {
+      run: async () => {
+        throw new Error("Unexpected Subject Access transition");
+      },
+    },
   });
   const organization = createOrganizationService({
     organizationRepository: repositories.organization,
@@ -191,36 +160,9 @@ function runtime(
       },
     })),
   });
-  const responsibility = createCreateOrganizationResponsibilityAssignmentUseCase({
-    clock: runtimeClock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      assignmentStore: tx.repositories.organizationResponsibility,
-      employmentReader: tx.repositories.organizationResponsibility,
-      organizationReader: tx.repositories.organizationResponsibility,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const responsibilityLifecycle = createManageOrganizationResponsibilityAssignmentLifecycleUseCase({
-    clock: runtimeClock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      assignmentStore: tx.repositories.organizationResponsibility,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const endEmployment = createEndEmploymentUseCase({
-    clock: runtimeClock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
   let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
   const worker = createUserDocumentWorkerModule({
-    db: pg.db,
+    db: getPg().db,
     redis: { host: "localhost", port: 6379, db: 0 },
     subjectFactsRedis: options.factsRedis ?? {
       async eval() {
@@ -244,7 +186,7 @@ function runtime(
     },
   });
   const factsReader = createSubjectFactsReader({
-    db: pg.db,
+    db: getPg().db,
     cache: options.factsRedis
       ? createSubjectFactsRedisCache(options.factsRedis)
       : {
@@ -257,7 +199,7 @@ function runtime(
         },
   });
   async function readFacts(username = "holder") {
-    const account = await pg.db.query.users.findFirst({ where: { username } });
+    const account = await getPg().db.query.users.findFirst({ where: { username } });
     if (!account) throw new Error("Expected a source identity for the published-facts read");
     const facts = await factsReader.read(account.subjectIdentifier);
     if (!facts) throw new Error("Expected published User Document facts");
@@ -266,12 +208,12 @@ function runtime(
   return {
     role,
     position,
-    employment,
-    availability,
+    employment: employment.createEmployment,
+    availability: employment.changeEmploymentAvailability,
     organization,
-    responsibility,
-    responsibilityLifecycle,
-    endEmployment,
+    responsibility: organizationResponsibility.createAssignment,
+    responsibilityLifecycle: organizationResponsibility.manageAssignmentLifecycle,
+    endEmployment: employment.endEmployment,
     worker,
     observeAt(value: Date) {
       currentTime = value;
@@ -298,23 +240,17 @@ function runtime(
 }
 
 async function seedDescendantHolder() {
-  await pg.db.insert(organizations).values({
+  await seedOrganization(getPg().db, {
     id: 11,
     parentId: 10,
     businessParentId: 10,
     orgCode: "CHILD",
     orgName: "Child",
     orgType: OrganizationType.Department,
-    level: OrganizationLevel.Two,
-    path: "/10/11",
   });
-  await pg.db.insert(organizationClosures).values([
-    { ancestorId: 10, descendantId: 11, depth: 1 },
-    { ancestorId: 11, descendantId: 11, depth: 0 },
-  ]);
-  await pg.db.update(employments).set({ orgId: 11 }).where(eq(employments.id, 30));
-  await pg.db.insert(users).values({ id: 2, username: "root-holder", name: "Root holder" });
-  await pg.db.insert(employments).values({
+  await getPg().db.update(employments).set({ orgId: 11 }).where(eq(employments.id, 30));
+  await seedUser(getPg().db, { id: 2, username: "root-holder", name: "Root holder" });
+  await seedEmployment(getPg().db, {
     id: 31,
     userId: 2,
     orgId: 10,
@@ -324,31 +260,19 @@ async function seedDescendantHolder() {
 }
 
 async function seedResponsibilityTarget() {
-  await pg.db.insert(organizations).values([
-    {
-      id: 40,
-      orgCode: "TARGET_ROOT",
-      orgName: "Target ancestor",
-      orgType: OrganizationType.Company,
-      level: OrganizationLevel.One,
-      path: "/40",
-    },
-    {
-      id: 41,
-      parentId: 40,
-      businessParentId: 40,
-      orgCode: "TARGET",
-      orgName: "Target",
-      orgType: OrganizationType.Department,
-      level: OrganizationLevel.Two,
-      path: "/40/41",
-    },
-  ]);
-  await pg.db.insert(organizationClosures).values([
-    { ancestorId: 40, descendantId: 40, depth: 0 },
-    { ancestorId: 40, descendantId: 41, depth: 1 },
-    { ancestorId: 41, descendantId: 41, depth: 0 },
-  ]);
+  await seedOrganization(getPg().db, {
+    id: 40,
+    orgCode: "TARGET_ROOT",
+    orgName: "Target ancestor",
+    orgType: OrganizationType.Company,
+  });
+  await seedOrganization(getPg().db, {
+    id: 41,
+    orgCode: "TARGET",
+    orgName: "Target",
+    parentId: 40,
+    businessParentId: 40,
+  });
 }
 
 test("an Organization change expands at processing time to a later cross-tree responsibility holder", async () => {
@@ -448,25 +372,17 @@ test.each([
       const remainingRootRoles = await context.readRoles("root-holder");
       expect(descendantRoles).toEqual([]);
       expect(remainingRootRoles).toEqual([...rootRoles]);
-      const settled = await pg.db
-        .select({
-          userId: userDocumentRebuildStates.userId,
-          version: userDocumentRebuildStates.version,
-          status: userDocumentRebuildStates.status,
-        })
-        .from(userDocumentRebuildStates)
-        .orderBy(userDocumentRebuildStates.userId);
+      const settled = await getPg().db.query.userDocumentRebuildStates.findMany({
+        columns: { userId: true, version: true, status: true },
+        orderBy: { userId: "asc" },
+      });
       expect(settled.every(({ status }) => status === "processed")).toBe(true);
       await context.replay(consumed);
       await context.flush();
-      const replayed = await pg.db
-        .select({
-          userId: userDocumentRebuildStates.userId,
-          version: userDocumentRebuildStates.version,
-          status: userDocumentRebuildStates.status,
-        })
-        .from(userDocumentRebuildStates)
-        .orderBy(userDocumentRebuildStates.userId);
+      const replayed = await getPg().db.query.userDocumentRebuildStates.findMany({
+        columns: { userId: true, version: true, status: true },
+        orderBy: { userId: "asc" },
+      });
       expect(replayed).toEqual(settled);
     } finally {
       await context.worker.close();
@@ -513,8 +429,8 @@ test.each([
 test.each(["create", "resume"] as const)(
   "a Position change catches a concurrent Employment %s after it published the old name",
   async (operation) => {
-    if (operation === "create") await pg.db.delete(employments);
-    else await pg.db.update(employments).set({ status: EmploymentStatus.Pause }).where(eq(employments.id, 30));
+    if (operation === "create") await getPg().db.delete(employments);
+    else await getPg().db.update(employments).set({ status: EmploymentStatus.Pause }).where(eq(employments.id, 30));
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const context = runtime(undefined, {
@@ -555,11 +471,10 @@ test("Role deletion rolls back its source fact and audit when Outbox registratio
       },
     },
   }));
-  const failure = await captureRejection(context.role.deleteRole("ROLE"));
-  expect(failure).toBe(sentinel);
+  expect(await captureRejection(context.role.deleteRole("ROLE"))).toBe(sentinel);
   const role = await context.role.getRoleDetailByCode("ROLE");
-  const work = await pg.db.select().from(userDocumentOutboxEntries);
-  const audits = await pg.db.select().from(auditLogs);
+  const work = await getPg().db.query.userDocumentOutboxEntries.findMany();
+  const audits = await getPg().db.query.auditLogs.findMany();
   expect(role.roleCode).toBe("ROLE");
   expect(work).toEqual([]);
   expect(audits).toEqual([]);
@@ -579,21 +494,20 @@ test.each([
     lifecycle.registerCleanup(() => context.worker.close());
     await context.worker.startConsumers();
 
-    await pg.db.insert(organizations).values({
+    await seedOrganization(getPg().db, {
       id: 11,
       orgCode: "OTHER",
       orgName: "Other",
-      path: "/11",
       orgType: OrganizationType.Company,
-      level: OrganizationLevel.One,
     });
-    await pg.db.insert(organizationClosures).values({ ancestorId: 11, descendantId: 11, depth: 0 });
-    await pg.db.insert(positions).values({ id: 21, posCode: "OTHER", posName: "Other position" });
-    await pg.db.insert(users).values({ id: 2, username: "unaffected", name: "Unaffected" });
-    await pg.db.insert(employments).values([
-      { id: 31, userId: 1, orgId: 11, posId: 21, startTime: "2026-10-01" },
-      { id: 32, userId: 2, orgId: 11, posId: 21, startTime: "2026-10-01" },
-    ]);
+    await seedPosition(getPg().db, { id: 21, posCode: "OTHER", posName: "Other position" });
+    await seedUser(getPg().db, { id: 2, username: "unaffected", name: "Unaffected" });
+    await Promise.all(
+      [
+        { id: 31, userId: 1, orgId: 11, posId: 21, startTime: "2026-10-01" },
+        { id: 32, userId: 2, orgId: 11, posId: 21, startTime: "2026-10-01" },
+      ].map((values) => seedEmployment(getPg().db, values)),
+    );
     const app = new Hono();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
@@ -611,11 +525,11 @@ test.each([
     });
     expect(appRole.status).toBe(200);
     await context.flush();
-    const subject = await pg.db.query.users.findFirst({ where: { id: 1 } });
+    const subject = await getPg().db.query.users.findFirst({ where: { id: 1 } });
     if (!subject) throw new Error("Expected a source user");
     const cache = createSubjectFactsRedisCache(scope.observer);
     async function readPublication(codes: string[], previousVersion?: string) {
-      const row = await readPublishedUserDocument(pg.db, 1);
+      const row = await readPublishedUserDocument(getPg().db, 1);
       if (!row?.document) throw new Error("Expected a published User Document");
       if (previousVersion !== undefined) expect(BigInt(row.sourceVersion)).toBeGreaterThan(BigInt(previousVersion));
       const { document } = row;
@@ -638,20 +552,18 @@ test.each([
         { position: "OTHER", global: [], client: [] },
         { position: "POSITION", global: codes, client: ["ROLE"] },
       ]);
-      const unaffected = await pg.db.query.userDocuments.findFirst({ where: { userId: 2 } });
+      const unaffected = await getPg().db.query.userDocuments.findFirst({ where: { userId: 2 } });
       expect(unaffected).toBeUndefined();
       return row.sourceVersion;
     }
 
     const original = await readPublication([]);
-    const legacy = await readPublishedUserDocument(pg.db, 1);
+    const legacy = await readPublishedUserDocument(getPg().db, 1);
     expect(legacy?.document?.employments[0]?.globalRoles).toEqual([]);
     const emptyCache = createSubjectFactsRedisCache(scope.redis, { keyPrefix: "test:global-role:fallback:" });
-    const cachedBeforeFallback = await emptyCache.read(subject.subjectIdentifier);
-    expect(cachedBeforeFallback).toBeNull();
-    const fallbackReader = createSubjectFactsReader({ db: pg.db, cache: emptyCache });
-    const fallback = await fallbackReader.read(subject.subjectIdentifier);
-    expect(fallback).toEqual(await context.readFacts());
+    expect(await emptyCache.read(subject.subjectIdentifier)).toBeNull();
+    const fallbackReader = createSubjectFactsReader({ db: getPg().db, cache: emptyCache });
+    expect(await fallbackReader.read(subject.subjectIdentifier)).toEqual(await context.readFacts());
     const cachedAfterFallback = await emptyCache.read(subject.subjectIdentifier);
     expect(JSON.parse(cachedAfterFallback ?? "null")).toMatchObject({ kind: "document", sourceVersion: original });
 
@@ -666,26 +578,21 @@ test.each([
     await context.flush();
     const assignedVersion = await readPublication(["global:reviewer"], original);
 
-    const blockedDelete = await request(codePath, undefined, "DELETE");
-    expect(blockedDelete.status).toBe(409);
+    expect((await request(codePath, undefined, "DELETE")).status).toBe(409);
 
-    const disabled = await request(`${codePath}/status`, { status: RoleStatus.Disable }, "PATCH");
-    expect(disabled.status).toBe(200);
+    expect((await request(`${codePath}/status`, { status: RoleStatus.Disable }, "PATCH")).status).toBe(200);
     await context.flush();
     const disabledVersion = await readPublication([], assignedVersion);
 
-    const enabled = await request(`${codePath}/status`, { status: RoleStatus.Enable }, "PATCH");
-    expect(enabled.status).toBe(200);
+    expect((await request(`${codePath}/status`, { status: RoleStatus.Enable }, "PATCH")).status).toBe(200);
     await context.flush();
     const enabledVersion = await readPublication(["global:reviewer"], disabledVersion);
 
-    const removed = await request(`${codePath}/assignments/${data.result.id}`, undefined, "DELETE");
-    expect(removed.status).toBe(200);
+    expect((await request(`${codePath}/assignments/${data.result.id}`, undefined, "DELETE")).status).toBe(200);
     await context.flush();
     await readPublication([], enabledVersion);
 
-    const deleted = await request(codePath, undefined, "DELETE");
-    expect(deleted.status).toBe(200);
+    expect((await request(codePath, undefined, "DELETE")).status).toBe(200);
     await context.flush();
     await readPublication([]);
   });

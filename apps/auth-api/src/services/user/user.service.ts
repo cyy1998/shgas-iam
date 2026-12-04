@@ -6,7 +6,34 @@ import {
 } from "@auth-api/services/audit/events/self-user.audit";
 import { UserStatus } from "@iam/contracts";
 import { InvalidOldPasswordError, UserNotFoundError, UserPasswordUnchangedError } from "@iam/domain/user";
-import type { UserRequestOptions, UserServiceDeps } from "./user.port";
+import type {
+  ApiSubjectAccessLifecyclePort,
+  ApiUserSessionRevocationPort,
+  UserDocumentReaderPort,
+  UserRequestOptions,
+  UserUnitOfWorkPort,
+} from "./user.port";
+import type { UserRepository } from "./user.repository";
+import type { UserMobileBinding } from "./user-mobile-binding.helper";
+import type { UserPasswordHelper } from "./user-password.helper";
+
+export interface UserServiceDeps {
+  userRepository: Pick<
+    UserRepository,
+    | "findUserIdentityByUsername"
+    | "getUserById"
+    | "getUserBySubjectIdentifier"
+    | "getUserByUsername"
+    | "getUserByWxId"
+    | "getUserByMobile"
+  >;
+  documentQuery: UserDocumentReaderPort;
+  mobileBinding: Pick<UserMobileBinding, "consumeBindingCode">;
+  passwordHelper: UserPasswordHelper;
+  sessionRevocation: ApiUserSessionRevocationPort;
+  subjectAccessLifecycle: ApiSubjectAccessLifecyclePort;
+  uow: UserUnitOfWorkPort;
+}
 
 export function createUserService(deps: UserServiceDeps) {
   async function setPassword(

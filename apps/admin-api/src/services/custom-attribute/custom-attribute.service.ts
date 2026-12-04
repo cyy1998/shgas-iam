@@ -1,6 +1,7 @@
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import { buildAdminResourceAudit } from "@admin-api/services/audit/admin-resource-audit";
 import { type AdminAuditContext, adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { ApiErrorCode } from "@iam/contracts";
 import {
   type CustomAttributeDefinition,
@@ -10,13 +11,9 @@ import {
 } from "@iam/contracts/custom-attributes";
 import { HttpStatusCodes } from "@iam/contracts/http";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
-import type { TransactionContext } from "@iam/unit-of-work";
-import type {
-  CustomAttributeDefinitionServiceDeps,
-  CustomAttributeDefinitionTransactionPorts,
-  DefinitionChanges,
-  DefinitionRecord,
-} from "./custom-attribute.port";
+import type { TransactionContext, UnitOfWorkPort } from "@iam/unit-of-work";
+import type { CustomAttributeDefinitionReader, DefinitionChanges, DefinitionRecord } from "./custom-attribute.port";
+import type { createCustomAttributeRepository } from "./custom-attribute.repository";
 import type {
   DefinitionCreateInput,
   DefinitionKey,
@@ -43,6 +40,29 @@ function buildDefinitionAudit(
     { entityType: definition.entityType, attributeCode: definition.code, ...details },
     context,
   );
+}
+
+type DefinitionDocumentChange = {
+  kind: "custom-attribute-definition";
+  attributeCode: string;
+};
+
+export interface CustomAttributeDefinitionTransactionPorts {
+  definitions: Pick<ReturnType<typeof createCustomAttributeRepository>, "insert" | "lock" | "update">;
+  audit: AuditLogWriterPort;
+  userDocumentInvalidation: {
+    recordChanges: (
+      changes: readonly (DefinitionDocumentChange & { entityType: CustomAttributeEntityType })[],
+    ) => Promise<void>;
+  };
+  organizationDocumentInvalidation: {
+    recordChanges: (changes: readonly DefinitionDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface CustomAttributeDefinitionServiceDeps {
+  reader: CustomAttributeDefinitionReader;
+  uow: UnitOfWorkPort<CustomAttributeDefinitionTransactionPorts>;
 }
 
 export function createCustomAttributeDefinitionService(deps: CustomAttributeDefinitionServiceDeps) {

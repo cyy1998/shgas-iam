@@ -7,12 +7,13 @@ import {
   PositionUpdateDtoSchema,
 } from "@admin-api/services/position/position.schema";
 import type { PositionService } from "@admin-api/services/position/position.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { paginate } from "@iam/api-core/core/pagination/paginate";
 import { router } from "@iam/api-core/trpc";
 import { PositionStatus } from "@iam/contracts";
 import { z } from "zod";
+import type * as routes from "./position.routes";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";
-import type { PositionRouteHandler } from "./position.type";
 
 export interface CreatePositionAdapterDeps {
   positionService: Pick<
@@ -106,12 +107,12 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
 
   return {
     positionAdminRouter,
-    positionCreate: createPosition.toHandler<PositionRouteHandler<"positionCreate">>(),
-    positionDelete: deletePosition.toHandler<PositionRouteHandler<"positionDelete">>(),
-    positionDetail: getPosition.toHandler<PositionRouteHandler<"positionDetail">>(),
-    positionsSearch: searchPosition.toHandler<PositionRouteHandler<"positionsSearch">>(),
-    positionStatusUpdate: updatePositionStatus.toHandler<PositionRouteHandler<"positionStatusUpdate">>(),
-    positionUpdate: updatePosition.toHandler<PositionRouteHandler<"positionUpdate">>(),
+    positionCreate: createPosition.toHandler<AdminRouteHandler<typeof routes.positionCreate>>(),
+    positionDelete: deletePosition.toHandler<AdminRouteHandler<typeof routes.positionDelete>>(),
+    positionDetail: getPosition.toHandler<AdminRouteHandler<typeof routes.positionDetail>>(),
+    positionsSearch: searchPosition.toHandler<AdminRouteHandler<typeof routes.positionsSearch>>(),
+    positionStatusUpdate: updatePositionStatus.toHandler<AdminRouteHandler<typeof routes.positionStatusUpdate>>(),
+    positionUpdate: updatePosition.toHandler<AdminRouteHandler<typeof routes.positionUpdate>>(),
   };
 }
 

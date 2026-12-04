@@ -1,4 +1,4 @@
-import type { AuditLogInput } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import type { Employment } from "@iam/domain/employment";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 
@@ -9,9 +9,7 @@ export interface ManagePrimaryEmploymentTransactionPorts {
     lockEmploymentsByIds: (ids: readonly number[]) => Promise<Employment[]>;
     updateEmploymentRecord: (id: number, patch: { isPrimary: boolean }) => Promise<Employment>;
   };
-  auditLogWriter: {
-    recordAuditLog: (input: AuditLogInput) => Promise<void>;
-  };
+  auditLogWriter: AuditLogWriterPort;
   userDocumentInvalidation: {
     recordChanges: (
       changes: readonly {

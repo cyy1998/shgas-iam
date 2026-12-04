@@ -1,25 +1,15 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import { UserDocumentRebuildReason, userDocumentOutboxEntries } from "@iam/db/schema";
+import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { createUserDocumentAffectedUserRepository } from "../../../src/user/invalidation/affected-user.repository";
 import type { RebuildUserDocumentJobPayload } from "../../../src/user/worker";
 import { createCurrentUserDocumentProjectionBundle, createUserDocumentUpdateProcessor } from "../../../src/user/worker";
-import { resetUserDocuments } from "../../support/documents-testkit";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import { resetUserDocuments, seedUserOutbox, useDocumentsPostgres } from "../../support/documents-testkit";
 
 const observedAt = new Date("2026-10-26T10:00:00Z");
-let pg: Awaited<ReturnType<typeof createPostgresTestHarness>>;
-beforeAll(async () => {
-  pg = await createPostgresTestHarness();
-});
-beforeEach(async () => {
-  await resetUserDocuments(pg);
-});
-afterAll(async () => {
-  await pg?.close();
-});
+const pg = useDocumentsPostgres({ reset: resetUserDocuments });
 
 function runtime() {
   const jobs: RebuildUserDocumentJobPayload[] = [];
@@ -59,9 +49,7 @@ test("a large completed receipt replays every target with its original version a
     SELECT id, 2, ${JSON.stringify([UserDocumentRebuildReason.OrganizationUpdated])}::jsonb,
       ${observedAt.toISOString()}, 'large-request', 'large-trace'
     FROM generate_series(1, ${count}) AS id`;
-  const id = randomUUID();
-  await pg.db.insert(userDocumentOutboxEntries).values({
-    id,
+  const id = await seedUserOutbox(pg.db, {
     source: { change: { kind: "user", userId: 1 } },
     status: "processed",
     rebuildRequests: Array.from({ length: count }, (_, index) => ({ targetId: index + 1, version: "1" })),
@@ -87,9 +75,7 @@ test("a large completed receipt replays every target with its original version a
 test("a large position expansion commits every requirement with its source metadata", async () => {
   const count = 1_002;
   await seedEmployments(count);
-  const id = randomUUID();
-  await pg.db.insert(userDocumentOutboxEntries).values({
-    id,
+  const id = await seedUserOutbox(pg.db, {
     source: {
       change: { kind: "position", positionId: 1 },
       requestId: "position-request",
@@ -124,9 +110,7 @@ test("a later registration metadata failure rolls back earlier batches and their
   await seedEmployments(count);
   await pg.sql`INSERT INTO user_document_rebuild_state (user_id, version, request_id)
     SELECT id, 7, 'original-request' FROM generate_series(1, ${count}) AS id`;
-  const id = randomUUID();
-  await pg.db.insert(userDocumentOutboxEntries).values({
-    id,
+  const id = await seedUserOutbox(pg.db, {
     source: { change: { kind: "position", positionId: 1 }, requestId: "rejected-request" },
   });
   const { processor, jobs } = runtime();

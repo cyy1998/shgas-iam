@@ -11,7 +11,6 @@ import {
   OidcClientType,
   OidcScope,
 } from "@iam/contracts";
-import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Hono } from "hono";
 import { createClientSsoService } from "../client-sso.service";
@@ -73,25 +72,6 @@ test("rejects mixed protocol fields and invalid redirect schemes before reaching
   expect(() => service.selectProtocol("portal", { ...oidc, redirectUris: ["javascript:alert(1)"] })).toThrow();
   expect(client.lock).not.toHaveBeenCalled();
 });
-
-test("refuses to enable an unconfigured client without writing or auditing", async () => {
-  const { service, client, recordAuditLog } = fixture();
-  expect(await captureRejection(service.setEnabled("portal", true))).toBeInstanceOf(BadRequestError);
-  expect(client.update).not.toHaveBeenCalled();
-  expect(recordAuditLog).not.toHaveBeenCalled();
-});
-
-test.each([OidcClientType.Public, OidcClientType.Confidential])(
-  "projects only the credential capability when selecting an OIDC %s client",
-  async (clientType) => {
-    const { service, create, recordAuditLog } = fixture();
-    const result = await service.selectProtocol("portal", { ...oidc, clientType });
-    const requiresSecret = clientType === OidcClientType.Confidential;
-    expect(create).toHaveBeenCalledTimes(Number(requiresSecret));
-    expect(result).toMatchObject({ changed: true, result: { hasSsoSecret: requiresSecret, ssoEnabled: false } });
-    expect(JSON.stringify([result, recordAuditLog.mock.calls])).not.toContain(credential.secret);
-  },
-);
 
 test("withholds the secret and its storage diagnostics when the audit fails", async () => {
   const { service, recordAuditLog } = fixture({

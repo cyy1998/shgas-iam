@@ -2,19 +2,18 @@ import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import type { createAdminLifecycleRevocation } from "@admin-api/composition/session/session-lifecycle";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
-import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
 import { createUserService } from "@admin-api/services/user/user.service";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { auditLogs, employments, positions, users } from "@iam/db/schema";
+import { auditLogs, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { seedOrganization } from "@iam/db/testing/seed";
+import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { asc, eq, inArray, notLike } from "drizzle-orm";
-import { createTestHrScopeResolver, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
+import { asc, eq } from "drizzle-orm";
+import { createTestAdminPolicy, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
 
 type AdminSessionRevocationPort = ReturnType<typeof createAdminLifecycleRevocation>;
 
@@ -52,20 +51,14 @@ describe("User administration PostgreSQL authorization", () => {
       authorization,
     );
     const newPassword = await fixture.service.resetPasswordByUsername("managed", undefined, authorization);
-    const [persistedUser] = await getHarness()
-      .db.select({
-        name: users.name,
-        mobile: users.mobile,
-        wxId: users.wxId,
-        userType: users.userType,
-        password: users.password,
-      })
-      .from(users)
-      .where(eq(users.username, "managed"));
-    const persistedAudits = await getHarness()
-      .db.select({ action: auditLogs.action })
-      .from(auditLogs)
-      .orderBy(asc(auditLogs.id));
+    const persistedUser = await getHarness().db.query.users.findFirst({
+      columns: { name: true, mobile: true, wxId: true, userType: true, password: true },
+      where: { username: "managed" },
+    });
+    const persistedAudits = await getHarness().db.query.auditLogs.findMany({
+      columns: { action: true },
+      orderBy: { id: "asc" },
+    });
 
     expect(profileUpdated).toEqual({ changed: true, result: null });
     expect(newPassword).toEqual({ changed: true, result: "Rand1234" });
@@ -115,14 +108,14 @@ describe("User administration PostgreSQL authorization", () => {
       },
       authorization,
     );
-    const [persistedUser] = await getHarness()
-      .db.select({ status: users.status })
-      .from(users)
-      .where(eq(users.username, "status-history"));
-    const persistedAudits = await getHarness()
-      .db.select({ action: auditLogs.action })
-      .from(auditLogs)
-      .orderBy(asc(auditLogs.id));
+    const persistedUser = await getHarness().db.query.users.findFirst({
+      columns: { status: true },
+      where: { username: "status-history" },
+    });
+    const persistedAudits = await getHarness().db.query.auditLogs.findMany({
+      columns: { action: true },
+      orderBy: { id: "asc" },
+    });
 
     expect(updated).toEqual({ changed: true, result: null });
     expect(persistedUser).toEqual({ status: UserStatus.Disable });
@@ -141,16 +134,16 @@ describe("User administration PostgreSQL authorization", () => {
     const fixture = createService(mock(async () => revokeSummary()));
     await fixture.service.updateUserStatus("mixed-paused", UserStatus.Disable);
     await fixture.service.updateUserStatus("mixed-paused", UserStatus.Pause);
-    const beforeUsers = await getHarness().db.select().from(users);
-    const beforeEmployments = await getHarness().db.select().from(employments);
-    const beforeAudits = await getHarness().db.select().from(auditLogs);
+    const beforeUsers = await getHarness().db.query.users.findMany();
+    const beforeEmployments = await getHarness().db.query.employments.findMany();
+    const beforeAudits = await getHarness().db.query.auditLogs.findMany();
     const failure = await captureRejection(
       fixture.service.updateUserStatus("mixed-paused", UserStatus.Enable, undefined, authorization),
     );
     expect(failure).toMatchObject({ httpStatus: 403 });
-    const afterUsers = await getHarness().db.select().from(users);
-    const afterEmployments = await getHarness().db.select().from(employments);
-    const afterAudits = await getHarness().db.select().from(auditLogs);
+    const afterUsers = await getHarness().db.query.users.findMany();
+    const afterEmployments = await getHarness().db.query.employments.findMany();
+    const afterAudits = await getHarness().db.query.auditLogs.findMany();
     expect(afterUsers).toEqual(beforeUsers);
     expect(afterEmployments).toEqual(beforeEmployments);
     expect(afterAudits).toEqual(beforeAudits);
@@ -161,29 +154,21 @@ describe("User administration PostgreSQL authorization", () => {
     const authorization = await scopedAuthorization(seed.inScopeOrganizationId);
     const sessionRevocation = mock(async () => revokeSummary());
     const fixture = createService(sessionRevocation);
-    const failures: unknown[] = [];
-
-    for (const username of ["managed", "mixed-paused", "ended"]) {
-      try {
-        await fixture.service.updateUserStatus(username, UserStatus.Disable, undefined, authorization);
-      } catch (error) {
-        failures.push(error);
-      }
+    const usernames = ["ended", "managed", "mixed-paused"];
+    for (const username of usernames) {
+      const error = await captureRejection(
+        fixture.service.updateUserStatus(username, UserStatus.Disable, undefined, authorization),
+      );
+      expect(error).toMatchObject({ httpStatus: 403 });
     }
-    const persistedUsers = await getHarness()
-      .db.select({ username: users.username, status: users.status })
-      .from(users)
-      .where(inArray(users.username, ["managed", "mixed-paused", "ended"]))
-      .orderBy(asc(users.username));
-    const persistedAudits = await getHarness().db.select().from(auditLogs);
+    const persistedUsers = await getHarness().db.query.users.findMany({
+      columns: { username: true, status: true },
+      where: { username: { in: usernames } },
+      orderBy: { username: "asc" },
+    });
+    const persistedAudits = await getHarness().db.query.auditLogs.findMany();
 
-    expect(failures).toHaveLength(3);
-    for (const failure of failures) expect(failure).toMatchObject({ httpStatus: 403 });
-    expect(persistedUsers).toEqual([
-      { username: "ended", status: UserStatus.Enable },
-      { username: "managed", status: UserStatus.Enable },
-      { username: "mixed-paused", status: UserStatus.Enable },
-    ]);
+    expect(persistedUsers).toEqual(usernames.map((username) => ({ username, status: UserStatus.Enable })));
     expect(persistedAudits).toEqual([]);
     expect(fixture.subjectAccessLifecycle.run).not.toHaveBeenCalled();
     expect(sessionRevocation).not.toHaveBeenCalled();
@@ -195,45 +180,27 @@ describe("User administration PostgreSQL authorization", () => {
     const sessionRevocation = mock(async () => revokeSummary());
     const fixture = createService(sessionRevocation);
 
-    const failures: unknown[] = [];
     for (const username of ["ended", "outside", "deleted"]) {
-      try {
-        await fixture.service.updateUser(username, { name: "Forbidden Update" }, undefined, authorization);
-      } catch (error) {
-        failures.push(error);
-      }
+      const error = await captureRejection(
+        fixture.service.updateUser(username, { name: "Forbidden Update" }, undefined, authorization),
+      );
+      expect(error).toMatchObject({ httpStatus: 403 });
     }
-    try {
-      await fixture.service.resetPasswordByUsername("paused-user", undefined, authorization);
-    } catch (error) {
-      failures.push(error);
-    }
-    const persistedUsers = await getHarness()
-      .db.select({ username: users.username, name: users.name, password: users.password })
-      .from(users)
-      .where(notLike(users.username, `${hrFixtureUsernamePrefix}%`))
-      .orderBy(asc(users.username));
-    const persistedAudits = await getHarness().db.select().from(auditLogs);
+    const passwordFailure = await captureRejection(
+      fixture.service.resetPasswordByUsername("paused-user", undefined, authorization),
+    );
+    expect(passwordFailure).toMatchObject({ httpStatus: 403 });
+    const persistedUsers = await getHarness().db.query.users.findMany({
+      columns: { username: true, name: true, password: true },
+      where: { username: { notLike: `${hrFixtureUsernamePrefix}%` } },
+      orderBy: { username: "asc" },
+    });
+    const persistedAudits = await getHarness().db.query.auditLogs.findMany();
 
-    expect(failures).toHaveLength(4);
-    for (const failure of failures) expect(failure).toMatchObject({ httpStatus: 403 });
-    expect(persistedUsers).toEqual([
-      { username: "deleted", name: "deleted", password: "old:deleted" },
-      { username: "ended", name: "ended", password: "old:ended" },
-      { username: "managed", name: "managed", password: "old:managed" },
-      {
-        username: "mixed-paused",
-        name: "mixed-paused",
-        password: "old:mixed-paused",
-      },
-      { username: "outside", name: "outside", password: "old:outside" },
-      { username: "paused-user", name: "paused-user", password: "old:paused-user" },
-      {
-        username: "status-history",
-        name: "status-history",
-        password: "old:status-history",
-      },
-    ]);
+    const usernames = ["deleted", "ended", "managed", "mixed-paused", "outside", "paused-user", "status-history"];
+    expect(persistedUsers).toEqual(
+      usernames.map((username) => ({ username, name: username, password: `old:${username}` })),
+    );
     expect(persistedAudits).toEqual([]);
     expect(fixture.random.password).not.toHaveBeenCalled();
     expect(sessionRevocation).not.toHaveBeenCalled();
@@ -244,17 +211,12 @@ describe("User administration PostgreSQL authorization", () => {
     const sessionRevocation = mock(async () => revokeSummary());
     const fixture = createService(sessionRevocation);
 
-    let failure: unknown;
-    try {
-      await fixture.service.resetPasswordByUsername("paused-user");
-    } catch (error) {
-      failure = error;
-    }
-    const [persistedUser] = await getHarness()
-      .db.select({ password: users.password })
-      .from(users)
-      .where(eq(users.username, "paused-user"));
-    const persistedAudits = await getHarness().db.select().from(auditLogs);
+    const failure = await captureRejection(fixture.service.resetPasswordByUsername("paused-user"));
+    const persistedUser = await getHarness().db.query.users.findFirst({
+      columns: { password: true },
+      where: { username: "paused-user" },
+    });
+    const persistedAudits = await getHarness().db.query.auditLogs.findMany();
 
     expect(failure).toBeInstanceOf(Error);
     expect(persistedUser).toEqual({ password: "old:paused-user" });
@@ -339,27 +301,20 @@ function revokeSummary() {
 
 async function scopedAuthorization(inScopeOrganizationId: number): Promise<AdminUserAuthorization> {
   const db = getHarness().db;
-  const policy = createAdminAuthorizationPolicy({
-    logger: { warn: mock() },
-    hrAdministrationScopeResolver: createTestHrScopeResolver(db),
-  });
+  const policy = createTestAdminPolicy(db);
   return await policy.getUserAuthorization(await seedHrActor(db, [inScopeOrganizationId]));
 }
 
 async function seedUserAdministrationGraph(db: DbClient) {
   const inScopeOrganization = await seedOrganization(db, { orgCode: "IN" });
   const outsideOrganization = await seedOrganization(db, { orgCode: "OUT" });
-  const [position] = await db
-    .insert(positions)
-    .values({
-      posCode: "GLOBAL",
-      posName: "Global Position",
-      status: PositionStatus.Enable,
-    })
-    .returning({ id: positions.id });
-  const seededUsers = await db
-    .insert(users)
-    .values([
+  const position = await seedPosition(db, {
+    posCode: "GLOBAL",
+    posName: "Global Position",
+    status: PositionStatus.Enable,
+  });
+  const seededUsers = await Promise.all(
+    [
       user("managed", UserStatus.Enable),
       user("mixed-paused", UserStatus.Enable),
       user("ended", UserStatus.Enable),
@@ -367,25 +322,25 @@ async function seedUserAdministrationGraph(db: DbClient) {
       user("paused-user", UserStatus.Pause),
       user("deleted", UserStatus.Enable, true),
       user("status-history", UserStatus.Enable),
-    ])
-    .returning({ id: users.id, username: users.username });
+    ].map((values) => seedUser(db, values)),
+  );
   const userId = (username: string) => seededUsers.find((item) => item.username === username)!.id;
-  await db
-    .insert(employments)
-    .values([
-      employment(userId("managed"), position!.id, inScopeOrganization!.id, EmploymentStatus.Pause),
-      employment(userId("managed"), position!.id, outsideOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("mixed-paused"), position!.id, inScopeOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("mixed-paused"), position!.id, outsideOrganization!.id, EmploymentStatus.Pause),
-      employment(userId("ended"), position!.id, inScopeOrganization!.id, EmploymentStatus.Disable),
-      employment(userId("outside"), position!.id, outsideOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("paused-user"), position!.id, inScopeOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("deleted"), position!.id, inScopeOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("status-history"), position!.id, inScopeOrganization!.id, EmploymentStatus.Enable),
-      employment(userId("status-history"), position!.id, outsideOrganization!.id, EmploymentStatus.Disable),
-    ]);
+  await Promise.all(
+    [
+      employment(userId("managed"), position.id, inScopeOrganization.id, EmploymentStatus.Pause),
+      employment(userId("managed"), position.id, outsideOrganization.id, EmploymentStatus.Enable),
+      employment(userId("mixed-paused"), position.id, inScopeOrganization.id, EmploymentStatus.Enable),
+      employment(userId("mixed-paused"), position.id, outsideOrganization.id, EmploymentStatus.Pause),
+      employment(userId("ended"), position.id, inScopeOrganization.id, EmploymentStatus.Disable),
+      employment(userId("outside"), position.id, outsideOrganization.id, EmploymentStatus.Enable),
+      employment(userId("paused-user"), position.id, inScopeOrganization.id, EmploymentStatus.Enable),
+      employment(userId("deleted"), position.id, inScopeOrganization.id, EmploymentStatus.Enable),
+      employment(userId("status-history"), position.id, inScopeOrganization.id, EmploymentStatus.Enable),
+      employment(userId("status-history"), position.id, outsideOrganization.id, EmploymentStatus.Disable),
+    ].map((values) => seedEmployment(db, values)),
+  );
   return {
-    inScopeOrganizationId: inScopeOrganization!.id,
+    inScopeOrganizationId: inScopeOrganization.id,
     statusHistoryUserId: userId("status-history"),
   };
 }

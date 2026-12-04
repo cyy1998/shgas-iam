@@ -8,8 +8,8 @@ import { EmploymentAlreadyExistsError } from "@iam/domain/employment";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { AdminEmploymentReadScope } from "./employment.port";
 import type {
+  AdminEmploymentReadScope,
   AdminEmploymentRecordCreate,
   AdminEmploymentRecordUpdate,
   EmploymentAdminPaginationQueryDto,

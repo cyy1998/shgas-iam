@@ -9,10 +9,11 @@ import {
   OrganizationUpdateDtoSchema,
 } from "@admin-api/services/organization/organization.schema";
 import type { OrganizationService } from "@admin-api/services/organization/organization.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { OrganizationStatus } from "@iam/contracts";
 import { z } from "zod";
-import type { OrganizationRouteHandler } from "./organization.type";
+import type * as routes from "./organization.routes";
 
 export interface CreateOrganizationAdapterDeps {
   organizationService: Pick<
@@ -168,15 +169,15 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
 
   return {
     organizationAdminRouter,
-    organizationCreate: createOrganization.toHandler<OrganizationRouteHandler<"organizationCreate">>(),
-    organizationDelete: deleteOrganization.toHandler<OrganizationRouteHandler<"organizationDelete">>(),
-    organizationDetail: getOrganization.toHandler<OrganizationRouteHandler<"organizationDetail">>(),
-    organizationsChildren: getOrganizationChildren.toHandler<OrganizationRouteHandler<"organizationsChildren">>(),
-    organizationsSearch: searchOrganization.toHandler<OrganizationRouteHandler<"organizationsSearch">>(),
-    organizationsSelector: getOrganizationSelector.toHandler<OrganizationRouteHandler<"organizationsSelector">>(),
+    organizationCreate: createOrganization.toHandler<AdminRouteHandler<typeof routes.organizationCreate>>(),
+    organizationDelete: deleteOrganization.toHandler<AdminRouteHandler<typeof routes.organizationDelete>>(),
+    organizationDetail: getOrganization.toHandler<AdminRouteHandler<typeof routes.organizationDetail>>(),
+    organizationsChildren: getOrganizationChildren.toHandler<AdminRouteHandler<typeof routes.organizationsChildren>>(),
+    organizationsSearch: searchOrganization.toHandler<AdminRouteHandler<typeof routes.organizationsSearch>>(),
+    organizationsSelector: getOrganizationSelector.toHandler<AdminRouteHandler<typeof routes.organizationsSelector>>(),
     organizationStatusUpdate:
-      updateOrganizationStatus.toHandler<OrganizationRouteHandler<"organizationStatusUpdate">>(),
-    organizationUpdate: updateOrganization.toHandler<OrganizationRouteHandler<"organizationUpdate">>(),
+      updateOrganizationStatus.toHandler<AdminRouteHandler<typeof routes.organizationStatusUpdate>>(),
+    organizationUpdate: updateOrganization.toHandler<AdminRouteHandler<typeof routes.organizationUpdate>>(),
   };
 }
 

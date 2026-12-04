@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
 import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts";
-import { clients, organizationDocuments, userDocuments } from "@iam/db/schema";
+import { organizationDocuments, userDocuments } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -26,11 +27,10 @@ test("organization search authenticates first and distinguishes missing, malform
     });
     const close = integrationRedis.registerStopExecutor(api.close);
     try {
-      await pg.db.insert(clients).values({
+      await seedClient(pg.db, {
         clientCode: "directory-governance",
         clientName: "Directory governance",
         clientSecret: "governance-key",
-        extAttributes: {},
       });
       const request = (body: string | undefined, authenticated = true) =>
         api.app.request("/internal/organizations/search-dsl", {
@@ -177,11 +177,10 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
     });
     const close = integrationRedis.registerStopExecutor(api.close);
     try {
-      await pg.db.insert(clients).values({
+      await seedClient(pg.db, {
         clientCode: "directory-governance",
         clientName: "Directory governance",
         clientSecret: "governance-key",
-        extAttributes: {},
       });
       await pg.db.insert(userDocuments).values({
         userId: 41,

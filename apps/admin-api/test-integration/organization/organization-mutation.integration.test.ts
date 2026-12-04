@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import type { AdminOrganizationTransactionPorts } from "@admin-api/services/organization/organization.port";
+import type { AdminOrganizationTransactionPorts } from "@admin-api/services/organization/organization.service";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import {
   EmploymentStatus,
@@ -24,8 +24,9 @@ import {
   organizations,
   userDocumentRebuildStates,
 } from "@iam/db/schema";
-import { seedPosition, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { seedOrganization as seedOrgChild } from "@iam/db/testing/seed";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedEmployment, seedOrganization as seedOrganizationRow, seedPosition, seedUser } from "@iam/db/testing/seed";
+
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -62,6 +63,7 @@ function createCommand(
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["organization-job"] })),
 ) {
   const warn = mock(() => undefined);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const uow = createDocumentCommandUnitOfWork({
     sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
@@ -72,9 +74,9 @@ function createCommand(
     enqueueRebuildJobs,
     warn,
     service: createOrganizationService({
-      organizationRepository: createAdminApiRepositories(getHarness().db).organization,
-      customAttributeDefinitions: createAdminApiRepositories(getHarness().db).customAttribute,
-      responsibilityReader: createAdminApiRepositories(getHarness().db).organizationResponsibility,
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
       uow: mapUnitOfWork(uow, (tx) =>
         decorate({
           organizationRepository: tx.repositories.organization,
@@ -89,29 +91,37 @@ function createCommand(
   };
 }
 
-async function seedOrganization(orgCode = "ORGANIZATION") {
-  const [organization] = await getHarness()
-    .db.insert(organizations)
-    .values({
-      orgCode,
-      orgName: orgCode,
-      status: OrganizationStatus.Enable,
-      path: "",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-    })
-    .returning();
-  await getHarness().db.insert(organizationClosures).values({
-    ancestorId: organization!.id,
-    descendantId: organization!.id,
-    depth: 0,
-  });
-  const [persisted] = await getHarness()
-    .db.update(organizations)
-    .set({ path: `/${organization!.id}` })
-    .where(eq(organizations.id, organization!.id))
-    .returning();
-  return persisted!;
+function afterWrite<Args extends unknown[], Result>(
+  write: (...args: Args) => Promise<Result>,
+  wait: () => Promise<void>,
+) {
+  return async (...args: Args) => {
+    const result = await write(...args);
+    await wait();
+    return result;
+  };
+}
+
+function departmentInput(
+  orgCode: string,
+  orgName: string,
+): Parameters<ReturnType<typeof createOrganizationService>["setOrganization"]>[0] {
+  return {
+    orgCode,
+    orgName,
+    path: "",
+    level: OrganizationLevel.One,
+    orgType: OrganizationType.Department,
+    status: OrganizationStatus.Enable,
+  };
+}
+
+function parseOrganization(orgCode: string, orgName: string, orgType: OrganizationType, parentCode?: string) {
+  return OrganizationCreateDtoSchema.parse({ orgCode, orgName, orgType, parentCode });
+}
+
+function seedOrganization(orgCode = "ORGANIZATION", parentId?: number) {
+  return seedOrganizationRow(getHarness().db, { orgCode, parentId });
 }
 
 test("an expired open direct Delegation blocks Organization deletion until explicitly ended", async () => {
@@ -128,20 +138,19 @@ test("an expired open direct Delegation blocks Organization deletion until expli
     })
     .returning();
   const command = createCommand();
-  const rejected = await captureRejection(command.service.deleteOrganization(organization.orgCode));
-  expect(rejected).toMatchObject({ code: "ORG.HAS_OPEN_DELEGATION", httpStatus: 409 });
+  expect(await captureRejection(command.service.deleteOrganization(organization.orgCode))).toMatchObject({
+    code: "ORG.HAS_OPEN_DELEGATION",
+    httpStatus: 409,
+  });
   await getHarness().db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const result = await command.service.deleteOrganization(organization.orgCode);
   expect(result).toEqual({ changed: true, result: null });
 });
 
-async function seedEmployment(organizationId: number, status = EmploymentStatus.Enable) {
+async function seedOrganizationHolder(organizationId: number, status = EmploymentStatus.Enable) {
   const user = await seedUser(getHarness().db, { username: "holder", name: "Holder", userType: UserType.Formal });
-  const position = await seedPosition(getHarness().db, {
-    posCode: "POSITION",
-    posName: "Position",
-  });
-  await getHarness().db.insert(employments).values({
+  const position = await seedPosition(getHarness().db, { posCode: "POSITION", posName: "Position" });
+  await seedEmployment(getHarness().db, {
     userId: user.id,
     orgId: organizationId,
     posId: position.id,
@@ -201,19 +210,13 @@ async function searchOrganizations(codes: string[]) {
 describe("Organization mutations through production PostgreSQL UnitOfWork", () => {
   test("publishes an Admin-created organization without members or roles after source commit", async () => {
     const { service } = createCommand();
-    const created = await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "NEW",
-        orgName: "New",
-        orgType: OrganizationType.Company,
-      }),
-    );
-    expect(created).toMatchObject({ changed: true, result: { orgCode: "NEW", status: OrganizationStatus.Enable } });
-    const before = await searchOrganizations(["NEW"]);
-    expect(before).toEqual([]);
+    expect(await service.setOrganization(parseOrganization("NEW", "New", OrganizationType.Company))).toMatchObject({
+      changed: true,
+      result: { orgCode: "NEW", status: OrganizationStatus.Enable },
+    });
+    expect(await searchOrganizations(["NEW"])).toEqual([]);
     await publishOrganizationChanges();
-    const published = await searchOrganizations(["NEW"]);
-    expect(published).toMatchObject([
+    expect(await searchOrganizations(["NEW"])).toMatchObject([
       {
         code: "NEW",
         name: "New",
@@ -227,24 +230,18 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("publishes Pause and Disable then removes an Admin-deleted organization without hiding its old document early", async () => {
     const { service } = createCommand();
-    await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({ orgCode: "NEW", orgName: "New", orgType: OrganizationType.Company }),
-    );
+    await service.setOrganization(parseOrganization("NEW", "New", OrganizationType.Company));
     await publishOrganizationChanges();
     for (const status of [OrganizationStatus.Pause, OrganizationStatus.Disable]) {
       const result = await service.updateOrganizationStatus("NEW", status);
       expect(result).toEqual({ changed: true, result: null });
       await publishOrganizationChanges();
-      const published = await searchOrganizations(["NEW"]);
-      expect(published).toMatchObject([{ code: "NEW", status }]);
+      expect(await searchOrganizations(["NEW"])).toMatchObject([{ code: "NEW", status }]);
     }
-    const deleted = await service.deleteOrganization("NEW");
-    expect(deleted).toEqual({ changed: true, result: null });
-    const beforePublication = await searchOrganizations(["NEW"]);
-    expect(beforePublication).toMatchObject([{ code: "NEW", status: OrganizationStatus.Disable }]);
+    expect(await service.deleteOrganization("NEW")).toEqual({ changed: true, result: null });
+    expect(await searchOrganizations(["NEW"])).toMatchObject([{ code: "NEW", status: OrganizationStatus.Disable }]);
     await publishOrganizationChanges();
-    const removed = await searchOrganizations(["NEW"]);
-    expect(removed).toEqual([]);
+    expect(await searchOrganizations(["NEW"])).toEqual([]);
     const persisted = await facts();
     expect(persisted.searchDirty).toMatchObject([{ version: "4", status: "processed" }]);
     expect(persisted.searchDocuments).toMatchObject([
@@ -269,17 +266,8 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("reports all real fields in a mixed Admin patch and keeps same-value ancestor fields at self scope", async () => {
     const { service } = createCommand();
-    await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({ orgCode: "ROOT", orgName: "Root", orgType: OrganizationType.Company }),
-    );
-    await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "CHILD",
-        orgName: "Child",
-        orgType: OrganizationType.Department,
-        parentCode: "ROOT",
-      }),
-    );
+    await service.setOrganization(parseOrganization("ROOT", "Root", OrganizationType.Company));
+    await service.setOrganization(parseOrganization("CHILD", "Child", OrganizationType.Department, "ROOT"));
     await publishOrganizationChanges();
     await service.updateOrganization("ROOT", {
       orgCode: "RENAMED",
@@ -288,8 +276,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       status: OrganizationStatus.Pause,
     });
     await publishOrganizationChanges();
-    const propagated = await searchOrganizations(["RENAMED", "CHILD"]);
-    expect(propagated).toMatchObject([
+    expect(await searchOrganizations(["RENAMED", "CHILD"])).toMatchObject([
       {
         code: "RENAMED",
         name: "Renamed root",
@@ -316,16 +303,12 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     expect(after.searchDocuments.find((row) => row.organizationId === 2)).toEqual(
       before.searchDocuments.find((row) => row.organizationId === 2),
     );
-    const current = await searchOrganizations(["RENAMED"]);
-    expect(current).toMatchObject([{ status: OrganizationStatus.Disable }]);
+    expect(await searchOrganizations(["RENAMED"])).toMatchObject([{ status: OrganizationStatus.Disable }]);
   });
   for (const actor of ["scoped-outside", "full-outside", "scoped-inside"] as const) {
     test(`${actor} classifies a real code race after rollback without leaking an outside organization`, async () => {
       const parent = await seedOrganization("PARENT");
-      const other =
-        actor === "scoped-inside"
-          ? await seedOrgChild(getHarness().db, { orgCode: "OTHER", parentId: parent.id })
-          : await seedOrganization("OTHER");
+      await seedOrganization("OTHER", actor === "scoped-inside" ? parent.id : undefined);
       const prechecked = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const service = createCommand((tx) => ({
@@ -358,12 +341,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
             };
       const pending = captureRejection(
         service.setOrganization(
-          OrganizationCreateDtoSchema.parse({
-            orgCode: "RACED",
-            orgName: "Losing request",
-            orgType: OrganizationType.Department,
-            parentCode: "PARENT",
-          }),
+          parseOrganization("RACED", "Losing request", OrganizationType.Department, "PARENT"),
           undefined,
           authorization,
         ),
@@ -375,19 +353,13 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           await createCommand().service.updateOrganization("OTHER", { orgCode: "RACED" });
         } else {
           await createCommand().service.setOrganization(
-            OrganizationCreateDtoSchema.parse({
-              orgCode: "RACED",
-              orgName: "Winner",
-              orgType: OrganizationType.Department,
-              parentCode: "OTHER",
-            }),
+            parseOrganization("RACED", "Winner", OrganizationType.Department, "OTHER"),
           );
         }
       } finally {
         release.resolve();
       }
-      const error = await pending;
-      expect(error).toBeInstanceOf(
+      expect(await pending).toBeInstanceOf(
         actor === "scoped-outside" ? OrganizationNotFoundError : OrganizationCodeExistsError,
       );
       if (actor === "scoped-outside") {
@@ -416,17 +388,12 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("default and explicit Enable creation build canonical paths and complete closure relations", async () => {
     const { service } = createCommand();
-    const root = await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "ROOT",
-        orgName: "Root",
-        orgType: OrganizationType.Department,
-      }),
+    expect(await service.setOrganization(parseOrganization("ROOT", "Root", OrganizationType.Department))).toMatchObject(
+      {
+        changed: true,
+        result: { status: OrganizationStatus.Enable, level: OrganizationLevel.One, parentCode: null },
+      },
     );
-    expect(root).toMatchObject({
-      changed: true,
-      result: { status: OrganizationStatus.Enable, level: OrganizationLevel.One, parentCode: null },
-    });
     const child = await service.setOrganization(
       OrganizationCreateDtoSchema.parse({
         orgCode: "CHILD",
@@ -460,11 +427,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     const orgName = `Organization-${"N".repeat(80)}`;
     for (const orgCode of ["CASE", "case"]) {
       const result = await service.setOrganization(
-        OrganizationCreateDtoSchema.parse({
-          orgCode: `  ${orgCode}  `,
-          orgName: `  ${orgName}  `,
-          orgType: OrganizationType.Department,
-        }),
+        parseOrganization(`  ${orgCode}  `, `  ${orgName}  `, OrganizationType.Department),
       );
       expect(result).toMatchObject({ changed: true, result: { orgCode, orgName } });
     }
@@ -478,24 +441,15 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("keeps normalized organization updates as no-ops without new audit or dirty facts", async () => {
     const { service } = createCommand();
-    await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "ORGANIZATION",
-        orgName: "Organization",
-        orgType: OrganizationType.Department,
-      }),
-    );
+    await service.setOrganization(parseOrganization("ORGANIZATION", "Organization", OrganizationType.Department));
     const before = await facts();
-    const unchanged = await service.updateOrganization(
-      "ORGANIZATION",
-      OrganizationUpdateDtoSchema.parse({
-        orgCode: "  ORGANIZATION  ",
-        orgName: "  Organization  ",
-      }),
-    );
-    expect(unchanged).toEqual({ changed: false, result: null });
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(
+      await service.updateOrganization(
+        "ORGANIZATION",
+        OrganizationUpdateDtoSchema.parse({ orgCode: "  ORGANIZATION  ", orgName: "  Organization  " }),
+      ),
+    ).toEqual({ changed: false, result: null });
+    expect(await facts()).toEqual(before);
   });
 
   for (const status of [OrganizationStatus.Pause, OrganizationStatus.Disable]) {
@@ -506,36 +460,24 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       const { service } = createCommand();
       const before = await facts();
       for (const command of [
-        () =>
-          service.setOrganization(
-            OrganizationCreateDtoSchema.parse({
-              orgCode: "OCCUPIED",
-              orgName: "New",
-              orgType: OrganizationType.Department,
-            }),
-          ),
+        () => service.setOrganization(parseOrganization("OCCUPIED", "New", OrganizationType.Department)),
         () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
       ]) {
-        const error = await captureRejection(command());
-        expect(error).toBeInstanceOf(OrganizationCodeExistsError);
+        expect(await captureRejection(command())).toBeInstanceOf(OrganizationCodeExistsError);
       }
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
     });
   }
 
   test("children and cross-tree Open Responsibility retain their lifecycle blockers", async () => {
     const target = await seedOrganization();
-    const child = await seedOrganization("CHILD");
-    await getHarness().db.update(organizations).set({ parentId: target.id }).where(eq(organizations.id, child.id));
-    await getHarness()
-      .db.insert(organizationClosures)
-      .values({ ancestorId: target.id, descendantId: child.id, depth: 1 });
+    const child = await seedOrganization("CHILD", target.id);
     const { service } = createCommand();
-    const childrenError = await captureRejection(service.deleteOrganization("ORGANIZATION"));
-    expect(childrenError).toBeInstanceOf(OrganizationHasChildrenError);
+    expect(await captureRejection(service.deleteOrganization("ORGANIZATION"))).toBeInstanceOf(
+      OrganizationHasChildrenError,
+    );
     const holder = await seedOrganization("HOLDER");
-    await seedEmployment(holder.id);
+    await seedOrganizationHolder(holder.id);
     const [employment] = await getHarness().db.select().from(employments);
     const openStatuses = [
       OrganizationResponsibilityAssignmentStatus.Enable,
@@ -556,11 +498,9 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         () => service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause),
         () => service.deleteOrganization("ORGANIZATION"),
       ]) {
-        const error = await captureRejection(command());
-        expect(error).toBeInstanceOf(OrganizationHasOpenResponsibilityAssignmentError);
+        expect(await captureRejection(command())).toBeInstanceOf(OrganizationHasOpenResponsibilityAssignmentError);
       }
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
       await getHarness().db.delete(organizationResponsibilityAssignments);
     }
   });
@@ -574,18 +514,14 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         ...tx,
         organizationRepository: {
           ...tx.organizationRepository,
-          updateOrganizationByCode: async (code, patch) => {
-            const row = await tx.organizationRepository.updateOrganizationByCode(code, patch);
+          updateOrganizationByCode: afterWrite(tx.organizationRepository.updateOrganizationByCode, async () => {
             written.resolve();
             await release.promise;
-            return row;
-          },
-          softDeleteOrganizationByCode: async (code) => {
-            const row = await tx.organizationRepository.softDeleteOrganizationByCode(code);
+          }),
+          softDeleteOrganizationByCode: afterWrite(tx.organizationRepository.softDeleteOrganizationByCode, async () => {
             written.resolve();
             await release.promise;
-            return row;
-          },
+          }),
         },
       })).service;
       const firstPending =
@@ -629,12 +565,10 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         ...tx,
         organizationRepository: {
           ...tx.organizationRepository,
-          updateOrganizationByCode: async (code, patch) => {
-            const result = await tx.organizationRepository.updateOrganizationByCode(code, patch);
+          updateOrganizationByCode: afterWrite(tx.organizationRepository.updateOrganizationByCode, async () => {
             written.resolve();
             await release.promise;
-            return result;
-          },
+          }),
         },
       })).service;
       const second = createCommand().service;
@@ -669,21 +603,13 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("creates a DTO and atomically commits an edit, audit and dirty before waking the queue", async () => {
     const { service, enqueueRebuildJobs } = createCommand();
-    const created = await service.setOrganization({
-      path: "",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-      orgCode: "ORGANIZATION",
-      orgName: "ORGANIZATION",
-      status: OrganizationStatus.Enable,
-    });
-    expect(created).toMatchObject({
+    expect(await service.setOrganization(departmentInput("ORGANIZATION", "ORGANIZATION"))).toMatchObject({
       changed: true,
       result: { orgCode: "ORGANIZATION", orgName: "ORGANIZATION" },
     });
     const initial = await facts();
     expect(initial.audits).toMatchObject([{ action: "admin.organization.create", details: { changed: true } }]);
-    const user = await seedEmployment(initial.organizations[0]!.id);
+    const user = await seedOrganizationHolder(initial.organizations[0]!.id);
     let observedAtWakeup: Awaited<ReturnType<typeof facts>> | undefined;
     enqueueRebuildJobs.mockImplementation(async () => {
       observedAtWakeup = await facts();
@@ -699,16 +625,16 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("profile no-op leaves facts unchanged; status no-op records intent without dirty", async () => {
     const organization = await seedOrganization();
-    await seedEmployment(organization.id);
+    await seedOrganizationHolder(organization.id);
     const { service, enqueueRebuildJobs } = createCommand();
     const before = await facts();
-    const edit = await service.updateOrganization("ORGANIZATION", {
-      orgName: "ORGANIZATION",
-      orgType: OrganizationType.Department,
-    });
-    expect(edit).toEqual({ changed: false, result: null });
-    const afterEdit = await facts();
-    expect(afterEdit).toEqual(before);
+    expect(
+      await service.updateOrganization("ORGANIZATION", {
+        orgName: "ORGANIZATION",
+        orgType: OrganizationType.Department,
+      }),
+    ).toEqual({ changed: false, result: null });
+    expect(await facts()).toEqual(before);
     const status = await service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Enable);
     expect(status).toEqual({ changed: false, result: null });
     const after = await facts();
@@ -716,11 +642,9 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     expect(after.audits).toMatchObject([{ action: "admin.organization.status_update", details: { changed: false } }]);
     expect(after.dirty).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    const updateStatus = await service.updateOrganization("ORGANIZATION", {
-      status: OrganizationStatus.Enable,
-      orgName: "ORGANIZATION",
-    });
-    expect(updateStatus).toEqual({ changed: false, result: null });
+    expect(
+      await service.updateOrganization("ORGANIZATION", { status: OrganizationStatus.Enable, orgName: "ORGANIZATION" }),
+    ).toEqual({ changed: false, result: null });
     const afterStatusUpdate = await facts();
     expect(afterStatusUpdate.organizations).toEqual(before.organizations);
     expect(afterStatusUpdate.audits).toMatchObject([
@@ -733,22 +657,20 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("missing targets, repeated deletion and empty updates do not fabricate success", async () => {
     const { service } = createCommand();
-    const empty = await captureRejection(service.updateOrganization("MISSING", {}));
-    expect(empty).toBeInstanceOf(BadRequestError);
+    expect(await captureRejection(service.updateOrganization("MISSING", {}))).toBeInstanceOf(BadRequestError);
     for (const command of [
       () => service.updateOrganization("MISSING", { orgName: "Name" }),
       () => service.updateOrganizationStatus("MISSING", OrganizationStatus.Pause),
       () => service.deleteOrganization("MISSING"),
     ]) {
-      const error = await captureRejection(command());
-      expect(error).toBeInstanceOf(OrganizationNotFoundError);
+      expect(await captureRejection(command())).toBeInstanceOf(OrganizationNotFoundError);
     }
     await seedOrganization();
-    const deleted = await service.deleteOrganization("ORGANIZATION");
-    expect(deleted).toEqual({ changed: true, result: null });
+    expect(await service.deleteOrganization("ORGANIZATION")).toEqual({ changed: true, result: null });
     const before = await facts();
-    const repeated = await captureRejection(service.deleteOrganization("ORGANIZATION"));
-    expect(repeated).toBeInstanceOf(OrganizationNotFoundError);
+    expect(await captureRejection(service.deleteOrganization("ORGANIZATION"))).toBeInstanceOf(
+      OrganizationNotFoundError,
+    );
     const after = await facts();
     expect(after).toEqual(before);
     expect(after.organizations[0]!.isDelete).toBe(true);
@@ -758,52 +680,41 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   for (const status of [EmploymentStatus.Enable, EmploymentStatus.Pause, EmploymentStatus.Pending]) {
     test(`Open Employment ${status} blocks pause and deletion`, async () => {
       const organization = await seedOrganization();
-      await seedEmployment(organization.id, status);
+      await seedOrganizationHolder(organization.id, status);
       const { service } = createCommand();
       const before = await facts();
       for (const command of [
         () => service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause),
         () => service.deleteOrganization("ORGANIZATION"),
       ]) {
-        const error = await captureRejection(command());
-        expect(error).toBeInstanceOf(OrganizationHasEmploymentError);
+        expect(await captureRejection(command())).toBeInstanceOf(OrganizationHasEmploymentError);
       }
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
     });
   }
 
   test("profile edits roll back all facts at each failure site", async () => {
     const organization = await seedOrganization();
-    await seedEmployment(organization.id);
+    await seedOrganizationHolder(organization.id);
     for (const stage of ["audit", "dirty", "search"] as const) {
       const sentinel = new Error(`injected ${stage} failure`);
-      const { service, enqueueRebuildJobs } = createCommand((tx) => ({
-        ...tx,
-        ...(stage === "audit"
-          ? {
-              auditService: {
-                ...tx.auditService,
-                recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
-              },
-            }
-          : stage === "dirty"
-            ? {
-                userDocumentInvalidation: {
-                  recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
-                },
-              }
-            : {
-                organizationDocumentInvalidation: {
-                  recordChanges: failAfter(tx.organizationDocumentInvalidation.recordChanges, sentinel),
-                },
-              }),
-      }));
+      const { service, enqueueRebuildJobs } = createCommand((tx) => {
+        if (stage === "audit") {
+          const recordAuditLog = failAfter(tx.auditService.recordAuditLog, sentinel);
+          return { ...tx, auditService: { ...tx.auditService, recordAuditLog } };
+        }
+        if (stage === "dirty") {
+          const recordChanges = failAfter(tx.userDocumentInvalidation.recordChanges, sentinel);
+          return { ...tx, userDocumentInvalidation: { recordChanges } };
+        }
+        const recordChanges = failAfter(tx.organizationDocumentInvalidation.recordChanges, sentinel);
+        return { ...tx, organizationDocumentInvalidation: { recordChanges } };
+      });
       const before = await facts();
-      const error = await captureRejection(service.updateOrganization("ORGANIZATION", { orgName: "Rolled back" }));
-      expect(error).toBe(sentinel);
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await captureRejection(service.updateOrganization("ORGANIZATION", { orgName: "Rolled back" }))).toBe(
+        sentinel,
+      );
+      expect(await facts()).toEqual(before);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
@@ -823,22 +734,20 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         },
       }));
       const before = await facts();
-      const error = await captureRejection(
-        operation === "create"
-          ? service.setOrganization(
-              OrganizationCreateDtoSchema.parse({ orgCode: "NEW", orgName: "New", orgType: OrganizationType.Company }),
-            )
-          : service.deleteOrganization("ORGANIZATION"),
-      );
-      expect(error).toBe(sentinel);
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(
+        await captureRejection(
+          operation === "create"
+            ? service.setOrganization(parseOrganization("NEW", "New", OrganizationType.Company))
+            : service.deleteOrganization("ORGANIZATION"),
+        ),
+      ).toBe(sentinel);
+      expect(await facts()).toEqual(before);
     },
   );
 
   test("bestEffort queue failure preserves committed success and dirty recovery", async () => {
     const organization = await seedOrganization();
-    await seedEmployment(organization.id);
+    await seedOrganizationHolder(organization.id);
     const { service, warn } = createCommand(
       (tx) => tx,
       mock(async () => {
@@ -864,22 +773,14 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       const before = await facts();
       const error = await captureRejection(
         method === "setOrganization"
-          ? service.setOrganization({
-              path: "",
-              level: OrganizationLevel.One,
-              orgType: OrganizationType.Department,
-              orgCode: "NEW",
-              orgName: "New",
-              status: OrganizationStatus.Enable,
-            })
+          ? service.setOrganization(departmentInput("NEW", "New"))
           : method === "updateOrganizationByCode"
             ? service.updateOrganization("ORGANIZATION", { orgName: "New" })
             : service.deleteOrganization("ORGANIZATION"),
       );
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(OrganizationCodeExistsError);
-      const after = await facts();
-      expect(after).toEqual(before);
+      expect(await facts()).toEqual(before);
     });
   }
 
@@ -890,22 +791,12 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     await service.deleteOrganization("OCCUPIED");
     const before = await facts();
     for (const command of [
-      () =>
-        service.setOrganization({
-          path: "",
-          level: OrganizationLevel.One,
-          orgType: OrganizationType.Department,
-          orgCode: "OCCUPIED",
-          orgName: "New",
-          status: OrganizationStatus.Enable,
-        }),
+      () => service.setOrganization(departmentInput("OCCUPIED", "New")),
       () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
     ]) {
-      const error = await captureRejection(command());
-      expect(error).toBeInstanceOf(OrganizationCodeExistsError);
+      expect(await captureRejection(command())).toBeInstanceOf(OrganizationCodeExistsError);
     }
-    const after = await facts();
-    expect(after).toEqual(before);
+    expect(await facts()).toEqual(before);
   });
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
@@ -924,21 +815,9 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     await getHarness().sql`create unique index organization_test_name_unique on organization (org_name)`;
     try {
       const { service } = createCommand();
-      const error = await captureRejection(
-        service.setOrganization({
-          path: "",
-          level: OrganizationLevel.One,
-          orgType: OrganizationType.Department,
-          orgCode: "OTHER",
-          orgName: "ORGANIZATION",
-          status: OrganizationStatus.Enable,
-        }),
-      );
+      const error = await captureRejection(service.setOrganization(departmentInput("OTHER", "ORGANIZATION")));
       expect(error).not.toBeInstanceOf(OrganizationCodeExistsError);
-      expect(extractPostgresError(error)).toEqual({
-        code: "23505",
-        constraint: "organization_test_name_unique",
-      });
+      expect(extractPostgresError(error)).toEqual({ code: "23505", constraint: "organization_test_name_unique" });
       const after = await facts();
       expect(after.organizations).toHaveLength(1);
       expect(after.audits).toEqual([]);
@@ -1000,9 +879,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
 test("an ancestor Delegation does not block deleting an indirectly covered descendant", async () => {
   const root = await seedOrganization("ROOT");
-  const child = await seedOrganization("CHILD");
-  await getHarness().db.update(organizations).set({ parentId: root.id }).where(eq(organizations.id, child.id));
-  await getHarness().db.insert(organizationClosures).values({ ancestorId: root.id, descendantId: child.id, depth: 1 });
+  await seedOrganization("CHILD", root.id);
   await getHarness()
     .db.insert(clientDelegations)
     .values({

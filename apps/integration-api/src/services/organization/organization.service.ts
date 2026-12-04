@@ -2,14 +2,21 @@ import { OrganizationStatus } from "@iam/contracts";
 import {
   OrganizationAlreadyExistsError,
   OrganizationCodeExistsError,
+  type OrganizationCreateDto,
   OrganizationNotFoundError,
+  type OrganizationUpdateDto,
+  toOrganizationDto,
 } from "@iam/domain/organization";
-import { toOrganizationDto } from "@integration-api/services/organization/organization.schema";
-import type {
-  OrganizationCreateDto,
-  OrganizationUpdateDto,
-} from "@integration-api/services/organization/organization.type";
-import type { ApiOrganizationDocumentChangedField, OrganizationServiceDeps } from "./organization.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { ApiOrganizationDocumentChangedField, OrganizationChangePorts } from "./organization.port";
+import type { OrganizationRepository } from "./organization.repository";
+
+export type OrganizationTransactionPorts = OrganizationChangePorts & { organizationRepository: OrganizationRepository };
+
+interface OrganizationServiceDeps {
+  organizationRepository: Pick<OrganizationRepository, "getOrganizationByCode">;
+  uow: UnitOfWorkPort<OrganizationTransactionPorts>;
+}
 
 export function createOrganizationService(deps: OrganizationServiceDeps) {
   async function findOrganizationByCode(orgCode: string) {

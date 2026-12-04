@@ -5,6 +5,7 @@ import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,
 } from "@iam/documents/organization";
+import { OrganizationCreateDtoSchema } from "@iam/domain/organization";
 import type { AuditLogWriterPort } from "@integration-api/services/audit/audit.context";
 import {
   getApiAuditRequestContext,
@@ -12,7 +13,6 @@ import {
   withApiRequestContext,
 } from "@integration-api/services/audit/audit.context";
 import { buildInternalPurveyorRegisterAudit } from "@integration-api/services/audit/events/internal.audit";
-import { OrganizationCreateDtoSchema } from "@integration-api/services/organization/organization.schema";
 import type { OrganizationService } from "@integration-api/services/organization/organization.service";
 import { createInternalHandlerBudget } from "../_handler-budget";
 import type { OrganizationRouteHandler } from "./organization.type";

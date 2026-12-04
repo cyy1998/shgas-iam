@@ -1,4 +1,6 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
 import { endLockedEmployments } from "@iam/assignment-resolution/employment-lifecycle";
@@ -6,7 +8,15 @@ import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts";
 import { EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
 import { getEmploymentDate } from "@iam/domain/employment/employment-date";
 import type { EndEmploymentUseCaseDeps } from "./end-employment.port";
-import type { EndEmploymentInput, EndEmploymentOptions } from "./end-employment.type";
+
+interface EndEmploymentInput {
+  employmentId: number;
+}
+
+interface EndEmploymentOptions {
+  auditContext?: AdminAuditContext;
+  authorization?: AdminEmploymentAuthorization;
+}
 
 export function createEndEmploymentUseCase(deps: EndEmploymentUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

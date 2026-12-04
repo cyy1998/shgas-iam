@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts";
-import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedClient } from "@iam/db/testing/seed";
 import { createIntegrationApiApp } from "@integration-api/app";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
@@ -18,23 +18,13 @@ test("checks the current Internal Client and rejects missing, unknown, disabled 
   });
   const close = integrationRedis.registerStopExecutor(api.close);
   try {
-    await pg.db.insert(clients).values([
-      { clientCode: "active", clientName: "Active", extAttributes: {}, clientSecret: "allowed-test-key" },
-      {
-        clientCode: "disabled",
-        clientName: "Disabled",
-        extAttributes: {},
-        clientSecret: "disabled-test-key",
-        status: ClientStatus.Disable,
-      },
-      {
-        clientCode: "deleted",
-        clientName: "Deleted",
-        extAttributes: {},
-        clientSecret: "deleted-test-key",
-        isDelete: true,
-      },
-    ]);
+    await seedClient(pg.db, { clientCode: "active", clientSecret: "allowed-test-key" });
+    await seedClient(pg.db, {
+      clientCode: "disabled",
+      clientSecret: "disabled-test-key",
+      status: ClientStatus.Disable,
+    });
+    await seedClient(pg.db, { clientCode: "deleted", clientSecret: "deleted-test-key", isDelete: true });
     const ok = await api.app.request("/internal/authz", {
       headers: { apikey: "allowed-test-key", "IP-Chain": "192.0.2.10" },
     });

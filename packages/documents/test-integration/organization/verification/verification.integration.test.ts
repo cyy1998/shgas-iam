@@ -1,28 +1,33 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrgTree } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "../../../src/organization/query";
 import { createOrganizationDocumentVerifier } from "../../../src/organization/worker";
-import { createOrganizationDocumentTestRuntime, snapshotOrganizationDocuments } from "../../support/documents-testkit";
+import {
+  createOrganizationDocumentTestRuntime,
+  snapshotOrganizationDocuments,
+  useDocumentsPostgres,
+} from "../../support/documents-testkit";
 
-let harness: DrizzlePostgresTestHarness;
 let restore: () => Promise<void>;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-  await harness.sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, status, is_delete)
-    VALUES (1, 'ROOT', 'Root', -1, '/1', 1, ${OrganizationType.Department}, ${OrganizationStatus.Pause}, false),
-      (2, 'CHILD', 'Child', 1, '/1/2', 2, ${OrganizationType.Department}, ${OrganizationStatus.Disable}, true)`;
-  await harness.sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth) VALUES (1,1,0), (1,2,1), (2,2,0)`;
-  await publishAll();
-  restore = await snapshotOrganizationDocuments(harness);
-});
-beforeEach(() => restore());
-afterAll(async () => {
-  await harness?.close();
+const harness = useDocumentsPostgres({
+  async prepare(harness) {
+    await seedOrgTree(harness.db, {
+      id: 1,
+      orgCode: "ROOT",
+      orgName: "Root",
+      orgType: OrganizationType.Department,
+      status: OrganizationStatus.Pause,
+      children: [{ id: 2, orgCode: "CHILD", orgName: "Child", status: OrganizationStatus.Disable, isDelete: true }],
+    });
+    await publishAll();
+    restore = await snapshotOrganizationDocuments(harness);
+  },
+  reset: () => restore(),
 });
 
 test("full verification rejects every missing publication and deletion tombstone before first build", async () => {

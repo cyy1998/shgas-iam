@@ -1,36 +1,25 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { describe, expect, mock, test } from "bun:test";
 import { UserStatus } from "@iam/contracts";
-import {
-  UserDocumentRebuildReason,
-  UserDocumentWorkStatus,
-  userDocumentOutboxEntries,
-  userDocuments,
-} from "@iam/db/schema";
+import { relations } from "@iam/db/relations";
+import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocumentOutboxEntries } from "@iam/db/schema";
+import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedUser } from "@iam/db/testing/seed";
-import { userDocumentPublicationValues } from "@iam/documents/testing";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { publication } from "../../../src/user/__tests__/document-fixture";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/worker";
-import { resetUserDocuments, seedPublishedUser } from "../../support/documents-testkit";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import {
+  resetUserDocuments,
+  seedPublishedUser,
+  seedUserOutbox,
+  seedUserPublications,
+  useDocumentsPostgres,
+} from "../../support/documents-testkit";
 
 const SUBJECT_IDENTIFIER = "e84250ac-69ec-4a6e-aa10-84cb1dc43ebb";
 const REBUILT_AT = new Date("2026-07-31T10:00:00.000Z");
 
 describe("Subject Access PostgreSQL authority", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
-
-  beforeAll(async () => {
-    harness = await createPostgresTestHarness();
-  });
-
-  beforeEach(async () => {
-    await resetUserDocuments(harness);
-  });
-
-  afterAll(async () => {
-    if (harness) await harness.close();
-  });
+  const harness = useDocumentsPostgres({ reset: resetUserDocuments });
 
   test("reports enabled/current only after publishing the matching processed Facts version", async () => {
     await seedAuthorityUser(harness, {
@@ -38,9 +27,15 @@ describe("Subject Access PostgreSQL authority", () => {
       isDelete: false,
     });
     await seedProfileAndDirty(harness, UserDocumentWorkStatus.Processed);
+    const queries: Array<{ query: string; params: unknown[] }> = [];
+    const db = drizzle({
+      client: harness.sql,
+      relations,
+      logger: { logQuery: (query, params) => queries.push({ query, params }) },
+    });
     const publish = mock(async () => ({ status: "published" as const }));
     const authority = createSubjectAccessAuthorityRepository({
-      db: harness.db,
+      db,
       subjectFactsPublisher: { publish },
     });
 
@@ -48,7 +43,17 @@ describe("Subject Access PostgreSQL authority", () => {
       accountState: "enabled",
       factsState: "current",
     });
+    expect(queries).toEqual([{ query: expect.stringMatching(/limit \$2$/u), params: [SUBJECT_IDENTIFIER, 1] }]);
     expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith({
+      kind: "document",
+      userId: 1,
+      subjectIdentifier: SUBJECT_IDENTIFIER,
+      schemaVersion: 2,
+      sourceVersion: "7",
+      publishedAt: publication().publishedAt.toISOString(),
+      facts: { profile: { username: "alice", name: "Alice", phone: null }, employments: [] },
+    });
   });
 
   test("keeps an enabled account not-current while its Dirty version is pending", async () => {
@@ -75,15 +80,13 @@ describe("Subject Access PostgreSQL authority", () => {
     const { id, subjectIdentifier } = await seedPublishedUser(db, {}, REBUILT_AT);
     const publish = mock(async () => ({ status: "published" as const }));
     const authority = createSubjectAccessAuthorityRepository({ db, subjectFactsPublisher: { publish } });
-    await db.insert(userDocumentOutboxEntries).values({
-      id: randomUUID(),
+    await seedUserOutbox(db, {
       source: { change: { kind: "user", userId: id + 1 } },
     });
     expect(await authority.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "current" });
     publish.mockClear();
 
-    await db.insert(userDocumentOutboxEntries).values({
-      id: randomUUID(),
+    await seedUserOutbox(db, {
       source: { change: { kind: "employment", userId: id } },
       status: "failed",
     });
@@ -115,7 +118,7 @@ describe("Subject Access PostgreSQL authority", () => {
 });
 
 async function seedAuthorityUser(
-  harness: Awaited<ReturnType<typeof createPostgresTestHarness>>,
+  harness: Pick<DrizzlePostgresTestHarness, "db" | "sql">,
   input: { status: UserStatus; isDelete: boolean },
 ) {
   await seedUser(harness.db, {
@@ -128,12 +131,12 @@ async function seedAuthorityUser(
 }
 
 async function seedProfileAndDirty(
-  harness: Awaited<ReturnType<typeof createPostgresTestHarness>>,
+  harness: Pick<DrizzlePostgresTestHarness, "db" | "sql">,
   dirtyStatus: UserDocumentWorkStatus,
 ) {
   const base = publication(1, "7");
-  await harness.db.insert(userDocuments).values(
-    userDocumentPublicationValues({
+  await seedUserPublications(harness.db, [
+    {
       ...base,
       subjectIdentifier: SUBJECT_IDENTIFIER,
       document: {
@@ -142,8 +145,8 @@ async function seedProfileAndDirty(
         username: "alice",
         name: "Alice",
       },
-    }),
-  );
+    },
+  ]);
   await harness.sql`
     INSERT INTO user_document_rebuild_state (
       user_id,

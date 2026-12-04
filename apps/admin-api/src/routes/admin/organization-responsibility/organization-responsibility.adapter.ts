@@ -10,6 +10,7 @@ import {
   OrganizationResponsibilityAssignmentSearchQuerySchema,
 } from "@admin-api/services/organization-responsibility/organization-responsibility.schema";
 import type { OrganizationResponsibilityService } from "@admin-api/services/organization-responsibility/organization-responsibility.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { CreateOrganizationResponsibilityAssignmentUseCase } from "@admin-api/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
 import type { ManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@admin-api/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import { router } from "@iam/api-core/trpc";
@@ -19,7 +20,7 @@ import {
   ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
 } from "@iam/contracts";
 import { z } from "zod";
-import type { OrganizationResponsibilityRouteHandler } from "./organization-responsibility.type";
+import type * as routes from "./organization-responsibility.routes";
 
 export interface CreateOrganizationResponsibilityAdapterDeps {
   createAssignment: CreateOrganizationResponsibilityAssignmentUseCase;
@@ -168,33 +169,23 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       endAssignment: endAssignment.toTRPC(),
     }),
     organizationResponsibilityAssignmentCreate:
-      createAssignment.toHandler<
-        OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentCreate">
-      >(),
+      createAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentCreate>>(),
     organizationResponsibilityAssignmentPause:
-      pauseAssignment.toHandler<OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentPause">>(),
+      pauseAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentPause>>(),
     organizationResponsibilityAssignmentResume:
-      resumeAssignment.toHandler<
-        OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentResume">
-      >(),
+      resumeAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentResume>>(),
     organizationResponsibilityAssignmentEnd:
-      endAssignment.toHandler<OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentEnd">>(),
+      endAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentEnd>>(),
     organizationResponsibilityAssignmentDetail:
-      scopedDetailAssignment.toHandler<
-        OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentDetail">
-      >(),
+      scopedDetailAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentDetail>>(),
     organizationResponsibilityGlobalAssignmentDetail:
-      detailAssignment.toHandler<
-        OrganizationResponsibilityRouteHandler<"organizationResponsibilityGlobalAssignmentDetail">
-      >(),
+      detailAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityGlobalAssignmentDetail>>(),
     organizationResponsibilityAssignmentsList:
-      listAssignments.toHandler<OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentsList">>(),
+      listAssignments.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentsList>>(),
     organizationResponsibilityAssignmentsSearch:
-      searchAssignments.toHandler<
-        OrganizationResponsibilityRouteHandler<"organizationResponsibilityAssignmentsSearch">
-      >(),
+      searchAssignments.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentsSearch>>(),
     organizationResponsibilityTypesList:
-      listTypes.toHandler<OrganizationResponsibilityRouteHandler<"organizationResponsibilityTypesList">>(),
+      listTypes.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityTypesList>>(),
   };
 }
 

@@ -1,6 +1,7 @@
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildRoleAssignmentAudit, buildRoleAudit } from "@admin-api/services/audit/events/role.audit";
 import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
 import { ClientNotFoundError } from "@iam/domain/client";
@@ -15,7 +16,8 @@ import {
   toRoleDto,
 } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
-import type { AdminRoleServiceDeps, AdminRoleTransactionPorts } from "./role.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { RoleRepository } from "./role.repository";
 import type {
   RoleAssignmentCreateDto,
   RoleAssignmentPaginationQueryDto,
@@ -24,6 +26,54 @@ import type {
   RolePaginationQueryDto,
   RoleUpdateDto,
 } from "./role.type";
+
+export interface AdminRoleTransactionPorts {
+  roleRepository: Pick<
+    RoleRepository,
+    | "countAssignmentsByRoleId"
+    | "createAssignment"
+    | "createRole"
+    | "deleteAssignment"
+    | "lockAssignmentByIdForRole"
+    | "getAssignableEmploymentById"
+    | "getAssignableOrganizationByCode"
+    | "getAssignablePositionByCode"
+    | "lockClientForRoleCreation"
+    | "lockRoleByCode"
+    | "getRoleByCode"
+    | "lockRoleInclusionGraph"
+    | "deleteRoleInclusions"
+    | "getUndeletedRoleIds"
+    | "wouldCreateRoleInclusionCycle"
+    | "applyRoleInclusionPatch"
+    | "softDeleteRoleByCode"
+    | "updateAssignmentScope"
+    | "updateRoleByCode"
+  >;
+  auditService: AuditLogWriterPort;
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly (AdminRoleProfileChange | AdminRoleAssignmentProfileChange)[]) => Promise<void>;
+  };
+}
+
+export interface AdminRoleServiceDeps {
+  roleRepository: Pick<
+    RoleRepository,
+    "getRoleInclusions" | "getRoleByCode" | "searchAssignmentsPaged" | "searchRolesPaged"
+  >;
+  uow: UnitOfWorkPort<AdminRoleTransactionPorts>;
+}
+
+export interface AdminRoleProfileChange {
+  readonly kind: "role";
+  readonly roleId: number;
+}
+
+export interface AdminRoleAssignmentProfileChange {
+  readonly kind: "role-assignment";
+  readonly targetType: RoleAssignmentTargetType;
+  readonly targetId: number;
+}
 
 export function createRoleService(deps: AdminRoleServiceDeps) {
   const mutation = createAdminMutation(deps.uow);

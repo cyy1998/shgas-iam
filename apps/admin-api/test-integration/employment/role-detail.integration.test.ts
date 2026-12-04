@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
@@ -9,41 +9,27 @@ import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-author
 import { createHrAdministrationScopeResolver } from "@admin-api/services/admin-authorization/hr-administration-scope.resolver";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
-import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api/services/user/user.port";
+import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
+import { EmploymentStatus, RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType, UserType } from "@iam/contracts";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
-  EmploymentStatus,
-  OrganizationLevel,
-  OrganizationType,
-  RoleAssignmentTargetType,
-  RoleKind,
-  RoleStatus,
-  RoleType,
-  UserType,
-} from "@iam/contracts";
-import { clients, employments, organizationClosures, organizations, roles, users } from "@iam/db/schema";
-import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { createDrizzlePostgresTestHarness, seedClient, seedEmployment, seedPosition, seedUser } from "@iam/db/testing";
+  seedClient,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedRole,
+  seedRoleAssignment,
+  seedUser,
+} from "@iam/db/testing/seed";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { Hono } from "hono";
 import { requestAdminJson } from "../support/admin-harness";
 
-let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
-
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness();
-});
-
-beforeEach(async () => {
-  await harness.reset();
-});
-
-afterAll(async () => {
-  await harness.close();
-});
+const getHarness = useDrizzlePostgresTestHarness();
 
 test("User and Employment details preserve effective roles with the current complete response shape", async () => {
   const seeded = await seedRoleDetailGraph();
@@ -102,57 +88,40 @@ test("User and Employment details preserve effective roles with the current comp
 
 test("inherited Admin roles change later requests and HR scope follows only the carrier employment", async () => {
   const { employmentId, organizationId, positionId, reviewerRoleId } = await seedRoleDetailGraph(false);
-  const [adminClient] = await harness.db
-    .insert(clients)
-    .values({
-      clientCode: "iam-admin",
-      clientName: "Admin",
-      clientSecret: "synthetic",
-      extAttributes: {},
-    })
-    .returning({ id: clients.id });
-  const [hr] = await harness.db.insert(users).values({ username: "hr", name: "HR" }).returning({ id: users.id });
-  const [hrEmployment] = await harness.db
-    .insert(employments)
-    .values({
-      userId: hr!.id,
-      orgId: organizationId,
-      posId: positionId,
-      startTime: "2026-01-01",
-    })
-    .returning({ id: employments.id });
-  const [otherOrg] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "OTHER",
-      orgName: "Other organization",
-      path: "/OTHER",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-    })
-    .returning({ id: organizations.id });
-  await harness.db.insert(organizationClosures).values({
-    ancestorId: otherOrg!.id,
-    descendantId: otherOrg!.id,
-    depth: 0,
+  const adminClient = await seedClient(getHarness().db, {
+    clientCode: "iam-admin",
+    clientName: "Admin",
+    clientSecret: "synthetic",
+    extAttributes: {},
   });
-  await harness.db.insert(employments).values({
-    userId: hr!.id,
-    orgId: otherOrg!.id,
+  const hr = await seedUser(getHarness().db, { username: "hr", name: "HR" });
+  const hrEmployment = await seedEmployment(getHarness().db, {
+    userId: hr.id,
+    orgId: organizationId,
     posId: positionId,
     startTime: "2026-01-01",
   });
-  const [hrRole, fullRole] = await harness.db
-    .insert(roles)
-    .values([
-      { roleCode: "iam:hr-admin", roleName: "HR administrator", clientId: adminClient!.id },
-      { roleCode: "iam:admin", roleName: "Full administrator", clientId: adminClient!.id },
-    ])
-    .returning({ id: roles.id });
-  const { employmentService, userService, roleService } = createSubjects();
-  await roleService.updateRole("ROLE:FIRST", {
-    inclusions: { addRoleIds: [reviewerRoleId], removeRoleIds: [] },
+  const otherOrg = await seedOrganization(getHarness().db, { orgCode: "OTHER", orgName: "Other organization" });
+  await seedEmployment(getHarness().db, {
+    userId: hr.id,
+    orgId: otherOrg.id,
+    posId: positionId,
+    startTime: "2026-01-01",
   });
+  const hrRole = await seedRole(getHarness().db, {
+    roleType: RoleType.Client,
+    roleCode: "iam:hr-admin",
+    roleName: "HR administrator",
+    clientId: adminClient.id,
+  });
+  const fullRole = await seedRole(getHarness().db, {
+    roleType: RoleType.Client,
+    roleCode: "iam:admin",
+    roleName: "Full administrator",
+    clientId: adminClient.id,
+  });
+  const { employmentService, userService, roleService } = createSubjects();
+  await roleService.updateRole("ROLE:FIRST", { inclusions: { addRoleIds: [reviewerRoleId], removeRoleIds: [] } });
   const duty = await roleService.createRole({
     roleCode: "role-detail:hr-duties",
     roleName: "HR duties",
@@ -160,15 +129,15 @@ test("inherited Admin roles change later requests and HR scope follows only the 
     clientCode: "role-detail",
     status: RoleStatus.Enable,
   });
-  await harness.db.insert(roleAssignments).values({
+  await seedRoleAssignment(getHarness().db, {
     roleId: duty.result.id,
     targetType: RoleAssignmentTargetType.Employment,
-    targetId: hrEmployment!.id,
+    targetId: hrEmployment.id,
   });
 
   const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
-    db: harness.db,
-    roleAssignmentResolver: createRoleAssignmentResolver(harness.db),
+    db: getHarness().db,
+    roleAssignmentResolver: createRoleAssignmentResolver(getHarness().db),
   });
   const policy = createAdminAuthorizationPolicy({ hrAdministrationScopeResolver, logger: { warn: mock() } });
   const actor = async () => {
@@ -206,26 +175,25 @@ test("inherited Admin roles change later requests and HR scope follows only the 
     roleService.updateRole(duty.result.roleCode, { inclusions: { addRoleIds, removeRoleIds } });
 
   expect((await userDetailRequest()).status).toBe(403);
-  await patchDuty([hrRole!.id]);
+  await patchDuty([hrRole.id]);
   const authorization = await policy.getEmploymentAuthorization(await actor());
   expect(authorization).toMatchObject({ kind: "scoped", organizationIds: [organizationId] });
   const employmentDetail = await employmentService.getEmploymentDetailByIdForAdmin(employmentId, authorization);
   expect(employmentDetail.roleNames).toHaveProperty("global:reviewer", "Reviewer");
   const user = await userDetailRequest();
   expect(user.status).toBe(200);
-  const userDetail = await user.json();
-  expect(userDetail).toMatchObject({
+  expect(await user.json()).toMatchObject({
     data: {
       roleNames: { "global:reviewer": "Reviewer" },
       employments: [expect.objectContaining({ id: employmentId, roles: expect.arrayContaining(["global:reviewer"]) })],
     },
   });
   expect((await updateAsActor()).status).toBe(403);
-  await patchDuty([fullRole!.id]);
+  await patchDuty([fullRole.id]);
   expect((await updateAsActor()).status).toBe(200);
-  await patchDuty([], [fullRole!.id]);
+  await patchDuty([], [fullRole.id]);
   expect((await updateAsActor()).status).toBe(403);
-  await patchDuty([], [hrRole!.id]);
+  await patchDuty([], [hrRole.id]);
   expect((await userDetailRequest()).status).toBe(403);
 
   const [ancestor, bridge] = await Promise.all(
@@ -244,7 +212,7 @@ test("inherited Admin roles change later requests and HR scope follows only the 
     inclusions: { addRoleIds: [bridge!.result.id], removeRoleIds: [] },
   });
   await roleService.updateRole(bridge!.result.roleCode, {
-    inclusions: { addRoleIds: [fullRole!.id], removeRoleIds: [] },
+    inclusions: { addRoleIds: [fullRole.id], removeRoleIds: [] },
   });
   expect((await updateAsActor()).status).toBe(200);
   await roleService.deleteRole(bridge!.result.roleCode);
@@ -252,10 +220,10 @@ test("inherited Admin roles change later requests and HR scope follows only the 
 });
 
 function createSubjects() {
-  const repositories = createAdminApiRepositories(harness.db);
-  const roleAssignmentResolver = createRoleAssignmentResolver(harness.db);
+  const repositories = createAdminApiRepositories(getHarness().db);
+  const roleAssignmentResolver = createRoleAssignmentResolver(getHarness().db);
   const unitOfWork = createAdminApiUnitOfWork({
-    db: harness.db,
+    db: getHarness().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries() {
@@ -323,67 +291,51 @@ function createSubjects() {
 }
 
 async function seedRoleDetailGraph(assignReviewer = true) {
-  const client = await seedClient(harness.db, {
+  const client = await seedClient(getHarness().db, {
     clientCode: "role-detail",
     clientName: "Role detail",
     clientSecret: "synthetic",
     extAttributes: {},
   });
-  const user = await seedUser(harness.db, {
+  const user = await seedUser(getHarness().db, {
     username: "role-holder",
     name: "Role Holder",
     userType: UserType.Formal,
   });
-  const [organization] = await harness.db
-    .insert(organizations)
-    .values({
-      orgCode: "ROLE",
-      orgName: "Role Organization",
-      parentId: -1,
-      businessParentId: -1,
-      path: "/ROLE",
-      level: OrganizationLevel.One,
-      orgType: OrganizationType.Department,
-    })
-    .returning();
-  await harness.db.insert(organizationClosures).values({
-    ancestorId: organization!.id,
-    descendantId: organization!.id,
-    depth: 0,
-  });
-  const position = await seedPosition(harness.db, {
-    posCode: "ROLE",
-    posName: "Role Position",
-  });
-  const employment = await seedEmployment(harness.db, {
-    userId: user!.id,
-    orgId: organization!.id,
-    posId: position!.id,
+  const organization = await seedOrganization(getHarness().db, { orgCode: "ROLE", orgName: "Role Organization" });
+  const position = await seedPosition(getHarness().db, { posCode: "ROLE", posName: "Role Position" });
+  const employment = await seedEmployment(getHarness().db, {
+    userId: user.id,
+    orgId: organization.id,
+    posId: position.id,
     status: EmploymentStatus.Enable,
     startTime: "2026-01-01",
   });
-  const seededRoles = await harness.db
-    .insert(roles)
-    .values([
-      { roleCode: "ROLE:FIRST", roleName: "First role", clientId: client.id, roleKind: RoleKind.Composite },
-      { roleCode: "ROLE:SECOND", roleName: "Second role", clientId: client.id },
-      { roleCode: "global:reviewer", roleName: "Reviewer", roleType: RoleType.Global },
-    ])
-    .returning();
-  await harness.db.insert(roleAssignments).values(
-    seededRoles
-      .filter((role) => assignReviewer || role.roleType !== RoleType.Global)
-      .map((role) => ({
-        roleId: role.id,
-        targetType: RoleAssignmentTargetType.Employment,
-        targetId: employment.id,
-        includeDescendants: false,
-      })),
-  );
+  const clientRole = { roleType: RoleType.Client, clientId: client.id } as const;
+  const first = await seedRole(getHarness().db, {
+    ...clientRole,
+    roleCode: "ROLE:FIRST",
+    roleName: "First role",
+    roleKind: RoleKind.Composite,
+  });
+  const second = await seedRole(getHarness().db, { ...clientRole, roleCode: "ROLE:SECOND", roleName: "Second role" });
+  const reviewer = await seedRole(getHarness().db, {
+    roleCode: "global:reviewer",
+    roleName: "Reviewer",
+    roleType: RoleType.Global,
+  });
+  for (const role of assignReviewer ? [first, second, reviewer] : [first, second]) {
+    await seedRoleAssignment(getHarness().db, {
+      roleId: role.id,
+      targetType: RoleAssignmentTargetType.Employment,
+      targetId: employment.id,
+      includeDescendants: false,
+    });
+  }
   return {
     employmentId: employment.id,
-    organizationId: organization!.id,
+    organizationId: organization.id,
     positionId: position.id,
-    reviewerRoleId: seededRoles.find((role) => role.roleCode === "global:reviewer")!.id,
+    reviewerRoleId: reviewer.id,
   };
 }

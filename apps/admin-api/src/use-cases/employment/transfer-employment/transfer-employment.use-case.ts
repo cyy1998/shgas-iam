@@ -1,8 +1,14 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import type { EmploymentRepository } from "@admin-api/services/employment/employment.repository";
 import { assertEmploymentOrganizationScope } from "@admin-api/services/employment/employment-organization-scope";
+import type { EmploymentLifecycleDocumentChange } from "@iam/assignment-resolution/employment-lifecycle";
 import { endLockedEmployments } from "@iam/assignment-resolution/employment-lifecycle";
+import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import {
   EmploymentStatus,
   isOpenEmploymentStatus,
@@ -17,11 +23,76 @@ import {
   EmploymentUserDisabledError,
 } from "@iam/domain/employment";
 import { assertValidEmploymentPeriod, getEmploymentDate } from "@iam/domain/employment/employment-date";
+import type { Organization } from "@iam/domain/organization";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
+import type { Position } from "@iam/domain/position";
 import { PositionNotFoundError } from "@iam/domain/position";
+import type { User } from "@iam/domain/user";
 import { UserNotFoundError } from "@iam/domain/user";
-import type { TransferEmploymentUseCaseDeps } from "./transfer-employment.port";
-import type { TransferEmploymentInput, TransferEmploymentOptions } from "./transfer-employment.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+interface TransferEmploymentInput {
+  employmentId: number;
+  newOrgCode: string;
+  expectedAncestorOrgCode?: string;
+  newPosCode: string;
+  isPrimary: boolean;
+  endTime?: string | null;
+  description?: string | null;
+}
+
+interface TransferEmploymentOptions {
+  authorization?: AdminEmploymentAuthorization;
+  auditContext?: AdminAuditContext;
+}
+
+export interface TransferEmploymentTransactionPorts {
+  employmentStore: Pick<
+    EmploymentRepository,
+    | "createEmploymentRecord"
+    | "getEmploymentLifecycleContextById"
+    | "getOpenEmploymentByUserOrgPosId"
+    | "getOpenPrimaryEmploymentIdsByUserId"
+    | "lockEmploymentsByIds"
+    | "updateEmploymentRecord"
+  >;
+  organizationReader: {
+    getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
+    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+  };
+  positionReader: {
+    getPositionByCode: (posCode: string) => Promise<Position | null>;
+  };
+  userReader: {
+    getUserByIdForAdmin: (id: number) => Promise<User | null>;
+  };
+  auditLogWriter: AuditLogWriterPort;
+  responsibilityParentLifecycle: {
+    lockAssignmentsForEmployment: (input: {
+      employmentId: number;
+      command: "pause" | "end";
+    }) => Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
+    endOpenAssignmentsForEmployment: (input: {
+      action: "transfer";
+      employmentId: number;
+      endTime: Date;
+      auditContext?: AdminAuditContext;
+      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    }) => Promise<boolean>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly EmploymentLifecycleDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface TransferEmploymentClockPort {
+  nowDate: () => Date;
+}
+
+export interface TransferEmploymentUseCaseDeps {
+  clock: TransferEmploymentClockPort;
+  uow: UnitOfWorkPort<TransferEmploymentTransactionPorts>;
+}
 
 export function createTransferEmploymentUseCase(deps: TransferEmploymentUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

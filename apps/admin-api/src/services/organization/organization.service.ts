@@ -2,7 +2,12 @@ import type { AdminOrganizationAuthorization } from "@admin-api/services/admin-a
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildOrganizationAudit } from "@admin-api/services/audit/events/organization.audit";
+import type {
+  CustomAttributeDefinitionReader,
+  CustomAttributeValueWritePort,
+} from "@admin-api/services/custom-attribute/custom-attribute.port";
 import {
   prepareCustomAttributeWrite,
   readActiveCustomAttributes,
@@ -26,11 +31,67 @@ import {
   OrganizationNotFoundError,
 } from "@iam/domain/organization";
 import { BadRequestError } from "@iam/runtime/errors";
-import type {
-  AdminOrganizationDocumentChangedField,
-  AdminOrganizationReadScope,
-  AdminOrganizationServiceDeps,
-} from "./organization.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { OrganizationRepository } from "./organization.repository";
+import type { AdminOrganizationReadScope } from "./organization.type";
+
+type AdminOrganizationDocumentChangedField = "code" | "name" | "type" | "status" | "customAttributes";
+type AdminOrganizationDocumentChange =
+  | { kind: "created" | "deleted"; organizationId: number }
+  | { kind: "updated"; organizationId: number; changedFields: readonly AdminOrganizationDocumentChangedField[] };
+
+export interface AdminOrganizationTransactionPorts {
+  organizationRepository: Pick<
+    OrganizationRepository,
+    | "lockOrganizationByCode"
+    | "getAnyOrganizationByCode"
+    | "getOrganizationByCode"
+    | "getOrganizationByCodeForAdmin"
+    | "setOrganization"
+    | "updateOrganizationByCode"
+    | "hasOpenDelegationsByOrganizationId"
+    | "countActiveChildrenByOrgCode"
+    | "countOpenEmploymentsByOrgCode"
+    | "softDeleteOrganizationByCode"
+  >;
+  customAttributeDefinitions: CustomAttributeValueWritePort;
+  auditService: AuditLogWriterPort;
+  responsibilityParentLifecycle: {
+    assertNoOpenAssignmentsTargetingOrganizationSubtree: (input: { organizationId: number }) => Promise<void>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly AdminOrganizationProfileChange[]) => Promise<void>;
+  };
+  organizationDocumentInvalidation: {
+    recordChanges: (changes: readonly AdminOrganizationDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface AdminOrganizationServiceDeps {
+  organizationRepository: Pick<
+    OrganizationRepository,
+    | "getAnyOrganizationByCode"
+    | "listOrgChildrenByParentCode"
+    | "getOrganizationByCodeForAdmin"
+    | "countOpenEmploymentsByOrgCode"
+    | "searchOrganizationsForAdmin"
+    | "getOrganizationSelectorNodesForAdmin"
+  >;
+  customAttributeDefinitions: CustomAttributeDefinitionReader;
+  responsibilityReader: {
+    hasOpenAssignmentTargetingOrganizationSubtree: (organizationId: number) => Promise<boolean>;
+    hasOpenAssignmentTargetingOrganizationSubtreeOutsideScope: (
+      organizationId: number,
+      organizationIds: readonly number[],
+    ) => Promise<boolean>;
+  };
+  uow: UnitOfWorkPort<AdminOrganizationTransactionPorts>;
+}
+
+export interface AdminOrganizationProfileChange {
+  readonly kind: "organization" | "organization-custom-attributes";
+  readonly organizationId: number;
+}
 
 export function createOrganizationService(deps: AdminOrganizationServiceDeps) {
   const mutation = createAdminMutation(deps.uow);
