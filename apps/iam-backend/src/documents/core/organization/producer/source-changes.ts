@@ -1,3 +1,7 @@
+import {
+  OrganizationDocumentChangedFieldSchema,
+  type OrganizationDocumentSourceChange,
+} from "@backend/directory/source-changes";
 import type { DbClient } from "@backend/platform/db";
 import type { OrganizationDocumentSourceScope } from "@backend/platform/db/schema/public";
 import { organizationDocumentOutboxEntries } from "@backend/platform/db/schema/public";
@@ -13,12 +17,10 @@ export const OrganizationDocumentOutboxSourceSchema = z.union([
 ]);
 type OrganizationDocumentOutboxSource = z.infer<typeof OrganizationDocumentOutboxSourceSchema>;
 
-const changedFieldSchema = z.enum(["code", "name", "type", "status", "isVirtual", "isEntity", "customAttributes"]);
-export type OrganizationDocumentChangedField = z.infer<typeof changedFieldSchema>;
-export type OrganizationDocumentSourceChange =
-  | { kind: "created" | "deleted"; organizationId: number }
-  | { kind: "custom-attribute-definition"; attributeCode: string }
-  | { kind: "updated"; organizationId: number; changedFields: readonly OrganizationDocumentChangedField[] };
+export type {
+  OrganizationDocumentChangedField,
+  OrganizationDocumentSourceChange,
+} from "@backend/directory/source-changes";
 
 export interface CreateOrganizationDocumentInvalidationInput {
   db: DbClient;
@@ -47,7 +49,7 @@ export function createOrganizationDocumentInvalidation(input: CreateOrganization
         organizationIdSchema.parse(change.organizationId);
         let scope: OrganizationDocumentSourceScope = "self";
         if (change.kind === "updated") {
-          const fields = z.array(changedFieldSchema).parse(change.changedFields);
+          const fields = z.array(OrganizationDocumentChangedFieldSchema).parse(change.changedFields);
           if (fields.length === 0) continue;
           if (fields.some((field) => field === "code" || field === "name" || field === "type")) scope = "subtree";
         }

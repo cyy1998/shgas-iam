@@ -69,3 +69,5 @@ export function createCustomSsoClientAuthRateLimiter(options: {
     },
   };
 }
+
+export type CustomSsoClientAuthRateLimiter = ReturnType<typeof createCustomSsoClientAuthRateLimiter>;

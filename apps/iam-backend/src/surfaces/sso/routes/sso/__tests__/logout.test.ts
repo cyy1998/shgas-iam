@@ -7,7 +7,7 @@ import {
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createLogger } from "@backend/platform/runtime/logger";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoCallbackType,

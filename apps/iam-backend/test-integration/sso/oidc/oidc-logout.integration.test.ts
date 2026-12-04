@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
-import { createOidcSigningKeys } from "@backend/protocols/oidc";
+import { createOidcSigningKeys } from "@backend/protocols/oidc/signing";
 import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";

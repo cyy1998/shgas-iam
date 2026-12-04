@@ -6,7 +6,7 @@ import {
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { CustomSsoRequestMismatchError } from "@backend/protocols/custom-sso";
+import { CustomSsoRequestMismatchError } from "@backend/protocols/custom-sso/protocol-validation.error";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";

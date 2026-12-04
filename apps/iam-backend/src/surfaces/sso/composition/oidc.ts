@@ -1,17 +1,14 @@
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import {
-  createOidcAuthorization,
-  createOidcLogout,
-  createOidcTokens,
-  createOidcUserInfo,
-  type OidcAuthorizationOptions,
-  type OidcClientAuthRateLimiter,
-  type OidcHintVerificationPort,
-  OidcProtocolError,
-  OidcStateUnavailableError,
-  type OidcTokenOptions,
-} from "@backend/protocols/oidc";
+import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
+import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
+import type { OidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
+import { OidcProtocolError, OidcStateUnavailableError } from "@backend/protocols/oidc/errors";
+import { createOidcLogout } from "@backend/protocols/oidc/logout";
+import type { OidcHintVerificationPort } from "@backend/protocols/oidc/signing";
+import type { OidcTokenOptions } from "@backend/protocols/oidc/tokens";
+import { createOidcTokens } from "@backend/protocols/oidc/tokens";
+import { createOidcUserInfo } from "@backend/protocols/oidc/userinfo";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
 

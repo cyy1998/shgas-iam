@@ -20,8 +20,10 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso";
-import { createOidcAuthorization, OidcProtocolError } from "@backend/protocols/oidc";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
+import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
+import { OidcProtocolError } from "@backend/protocols/oidc/errors";
 import { createAuthApiApp } from "@backend/surfaces/auth/app";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiComposition } from "@backend/surfaces/auth/composition";

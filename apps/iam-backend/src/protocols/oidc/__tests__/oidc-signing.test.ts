@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "../index";
+import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "../signing";
 import { signingKeys } from "../testing/signing";
 
 test("OIDC signing rejects public-only or duplicate-kid configuration and supports current-only", () => {

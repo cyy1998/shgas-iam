@@ -3,7 +3,7 @@ import { createSessionRedisTestScope } from "@backend/identity/session-kernel/te
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
-import { createOidcAuthorization } from "@backend/protocols/oidc";
+import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
 import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
 import { authorizationParameters, issuer, oidcClients } from "@backend/protocols/oidc/testing/authorization";
 import type { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";

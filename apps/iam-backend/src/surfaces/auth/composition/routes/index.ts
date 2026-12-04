@@ -15,8 +15,8 @@ import {
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso";
-import { createCustomSsoOperations } from "@backend/protocols/custom-sso";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/internal/subject-delivery";
+import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
 import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
 import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
 import { createRootAuthHandlers } from "@backend/surfaces/auth/routes/auth/auth.handlers";

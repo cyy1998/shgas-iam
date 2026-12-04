@@ -6,7 +6,8 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createOidcAuthorization, OidcProtocolError } from "../index";
+import { createOidcAuthorization } from "../authorization";
+import { OidcProtocolError } from "../errors";
 import { authorizationParameters, issuer, oidcClients, redirectUri } from "../testing/authorization";
 
 function unexpected(): never {

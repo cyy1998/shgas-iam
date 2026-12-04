@@ -14,6 +14,7 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { relations } from "@backend/platform/db/relations";
@@ -21,21 +22,17 @@ import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import {
-  createOidcClientAuthRateLimiter,
-  createOidcSigningKeys,
-  OidcSigningKeyConfigurationError,
-} from "@backend/protocols/oidc";
+import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
+import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
+import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@backend/protocols/oidc/signing";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type { Context } from "hono";
 import postgres from "postgres";
 import { type Env, parseSsoApiEnv } from "../env";
-import { createCustomSsoClientAuthRateLimiter } from "../services/sso/client-auth-rate-limit";
 import { createCustomSsoComposition } from "./custom-sso";
 import { createOidcComposition } from "./oidc";
-import { createProtocolOperations } from "./sessions";
 
 function createSsoApiSigning(config: Env["oidc"]) {
   try {
@@ -73,7 +70,7 @@ export async function createSsoApiComposition(options: { env?: Env; logger?: Ret
       ...env.sessionKernel,
       assertOperationActive: requireSubjectAccessOperation,
     });
-    const operations = createProtocolOperations(
+    const { operations } = createSubjectAccessRuntime(
       kernel,
       createSubjectAccessBarrier({
         clock: { nowDate: () => new Date() },

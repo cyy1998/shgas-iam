@@ -2,7 +2,7 @@ import {
   USER_DOCUMENT_QUEUE_NAME,
   type UserDocumentJobName,
   type UserDocumentJobPayload,
-} from "@backend/documents/core/user/worker";
+} from "@backend/documents/core/user/work.types";
 import { type BullMqRedisConfig, createJobProducerResources } from "../../index";
 import { createUserDocumentJobProducer } from "./job-producer";
 

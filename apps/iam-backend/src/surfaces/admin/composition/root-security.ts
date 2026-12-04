@@ -5,8 +5,8 @@ import type {
   SubjectAccessOperationBarrierPort,
   SubjectAccessRevocationSummary,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import type { CreateAdminRootAuthenticationHandlersDeps } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createAdminRootAuthenticationHandlers } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
@@ -27,11 +27,7 @@ export interface RootSecurityCompositionOptions {
 
 /** Candidate management consumers share the same root generation as authentication. */
 export function createRootSecurityComposition(options: RootSecurityCompositionOptions) {
-  let operations: ReturnType<typeof createSubjectAccessOperations>;
-  const revocation = createSubjectAccessSessionRevocation(options.kernel, {
-    run: (callback) => operations.run(callback),
-  });
-  operations = createSubjectAccessOperations({ barrier: options.barrier, revocation });
+  const { operations, revocation } = createSubjectAccessRuntime(options.kernel, options.barrier);
   const lifecycleRevocation = createAdminLifecycleRevocation(revocation, options.sessions.logger);
   function managementSummary(sessions: SubjectAccessRevocationSummary) {
     return { sessions };

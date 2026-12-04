@@ -2,10 +2,10 @@ import { createLoginRestriction } from "@backend/identity/login-restriction/logi
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createRedisSubjectAccessBarrier } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import type { DbClient } from "@backend/platform/db";
 import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import type { AdminApiRuntimePorts } from "../runtime/types";
@@ -30,14 +30,10 @@ export function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     ...options.runtime.config.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  let subjectAccessOperations: ReturnType<typeof createSubjectAccessOperations>;
-  const unifiedRevocation = createSubjectAccessSessionRevocation(sessionKernel, {
-    run: (callback) => subjectAccessOperations.run(callback),
-  });
-  subjectAccessOperations = createSubjectAccessOperations({
-    barrier: subjectAccess,
-    revocation: unifiedRevocation,
-  });
+  const { operations: subjectAccessOperations, revocation: unifiedRevocation } = createSubjectAccessRuntime(
+    sessionKernel,
+    subjectAccess,
+  );
   const revocation = createAdminLifecycleRevocation(unifiedRevocation, options.runtime.logger);
   const subjectAccessLifecycle = createSubjectAccessLifecycle({
     barrier: subjectAccess,

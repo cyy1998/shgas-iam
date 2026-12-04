@@ -14,16 +14,14 @@ import {
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createLogger } from "@backend/platform/runtime/logger";
-import {
-  CustomSsoExchangeFailure,
-  type CustomSsoExchangeResult,
-  InvalidSsoClientError,
-} from "@backend/protocols/custom-sso";
+import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
+import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
+import type { CustomSsoExchangeResult } from "@backend/protocols/custom-sso/protocol/operations";
+import { CustomSsoExchangeFailure } from "@backend/protocols/custom-sso/protocol/operations";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
 import { createCallbackHandler } from "@backend/surfaces/sso/routes/sso/callback.handler";
 import * as routes from "@backend/surfaces/sso/routes/sso/sso.routes";
 import { createTokenHandler } from "@backend/surfaces/sso/routes/sso/token.handler";
-import type { ClientAuthRateLimiter } from "@backend/surfaces/sso/routes/sso/token.port";
 import { AuthErrorCode, LoginPageGuardDecision } from "@iam/contracts-auth";
 import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-projection";
@@ -42,16 +40,16 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
   const consumed = new Set<string>();
   const failures = new Map<string, number>();
   const clientAuthRateLimiter = {
-    isBlocked: mock<ClientAuthRateLimiter["isBlocked"]>(async (clientCode, ip) =>
+    isBlocked: mock<CustomSsoClientAuthRateLimiter["isBlocked"]>(async (clientCode, ip) =>
       (failures.get(JSON.stringify([clientCode, ip])) ?? 0) >= 5
         ? { blocked: true, retryAfterSeconds: 37 }
         : { blocked: false },
     ),
-    recordFailure: mock<ClientAuthRateLimiter["recordFailure"]>(async (clientCode, ip) => {
+    recordFailure: mock<CustomSsoClientAuthRateLimiter["recordFailure"]>(async (clientCode, ip) => {
       const key = JSON.stringify([clientCode, ip]);
       failures.set(key, (failures.get(key) ?? 0) + 1);
     }),
-    clear: mock<ClientAuthRateLimiter["clear"]>(async (clientCode, ip) => {
+    clear: mock<CustomSsoClientAuthRateLimiter["clear"]>(async (clientCode, ip) => {
       failures.delete(JSON.stringify([clientCode, ip]));
     }),
   };

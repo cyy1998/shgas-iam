@@ -3,13 +3,12 @@ import { acquireIamRootClient, type ClientSnapshotReader } from "@backend/identi
 import { createSessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessBarrier,
-  createSubjectAccessOperations,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
@@ -33,13 +32,7 @@ export function createIntegrationSubjectAccess(
     ...sessionConfig,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const revocation = createSubjectAccessSessionRevocation(kernel, {
-    run: (callback) => operations.run(callback),
-  });
-  const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
-    barrier,
-    revocation,
-  });
+  const { operations } = createSubjectAccessRuntime(kernel, barrier);
 
   const authenticate = createPublicAuthenticationHandler<undefined>({
     async runWithAuthentication(token, clientCode, deliver) {

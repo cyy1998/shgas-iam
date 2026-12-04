@@ -9,10 +9,10 @@ import { createLoginRestriction } from "@backend/identity/login-restriction/logi
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createRedisSubjectAccessBarrier } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import type { DbClient } from "@backend/platform/db";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
@@ -61,14 +61,10 @@ export function createAuthApiServices(options: CreateAuthApiServicesOptions) {
     random: runtime.random,
     transitionIntent: createSubjectAccessTransitionRepository(db),
   });
-  let subjectAccessOperations: ReturnType<typeof createSubjectAccessOperations>;
-  const sessionRevocation = createSubjectAccessSessionRevocation(sessionKernel, {
-    run: (callback) => subjectAccessOperations.run(callback),
-  });
-  subjectAccessOperations = createSubjectAccessOperations({
-    barrier: subjectAccess,
-    revocation: sessionRevocation,
-  });
+  const { operations: subjectAccessOperations, revocation: sessionRevocation } = createSubjectAccessRuntime(
+    sessionKernel,
+    subjectAccess,
+  );
   const subjectFacts = createSubjectFactsReader({
     db,
     cache: createSubjectFactsRedisCache(runtime.redis),

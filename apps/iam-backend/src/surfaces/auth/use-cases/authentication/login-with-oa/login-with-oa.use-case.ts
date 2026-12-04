@@ -1,7 +1,7 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { InvalidSsoClientError } from "@backend/protocols/custom-sso";
+import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
 import { buildOaLoginSuccessAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import { toSessionOrigin } from "@backend/surfaces/auth/services/session/session-origin";
 import { UserType } from "@iam/contracts-core";

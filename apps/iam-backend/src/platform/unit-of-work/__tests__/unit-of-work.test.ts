@@ -4,6 +4,7 @@ import {
   consumeTransactionRollbackConfirmation,
   createUnitOfWork,
   mapUnitOfWork,
+  NestedUnitOfWorkError,
 } from "@backend/platform/unit-of-work";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
 import { CommonErrorCode } from "@iam/contracts-core";
@@ -26,6 +27,79 @@ function createTransactionalDb<Tx>(tx: Tx) {
 }
 
 describe("createUnitOfWork", () => {
+  test.each(["same factory", "different factory"] as const)(
+    "rejects a nested transaction from the %s",
+    async (factory) => {
+      const create = () =>
+        createUnitOfWork({
+          db: createTransactionalDb({}),
+          logger: createLogger(),
+          createTxPorts: () => ({}),
+        });
+      const outer = create();
+      const inner = factory === "same factory" ? outer : create();
+      const innerCallback = mock(async () => "nested");
+
+      const caught = await captureRejection(
+        outer.transaction(async () => {
+          await Promise.resolve();
+          return await inner.transaction(innerCallback);
+        }),
+      );
+
+      expect(caught).toBeInstanceOf(NestedUnitOfWorkError);
+      expect(innerCallback).not.toHaveBeenCalled();
+      expect(consumeTransactionRollbackConfirmation(caught)).toBe(true);
+      expect(consumeTransactionRollbackConfirmation(caught)).toBe(false);
+    },
+  );
+
+  test("allows independent transactions to overlap", async () => {
+    const uow = createUnitOfWork({
+      db: createTransactionalDb({}),
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+    const firstMayFinish = Promise.withResolvers<void>();
+    const first = uow.transaction(async () => {
+      await firstMayFinish.promise;
+      return "first";
+    });
+
+    try {
+      const second = await uow.transaction(async () => "second");
+      expect(second).toBe("second");
+    } finally {
+      firstMayFinish.resolve();
+      expect(await first).toBe("first");
+    }
+  });
+
+  test("allows a new transaction in an after-commit task", async () => {
+    const events: string[] = [];
+    const uow = createUnitOfWork({
+      db: {
+        async transaction<T>(callback: (tx: object) => Promise<T>) {
+          const result = await callback({});
+          events.push("commit");
+          return result;
+        },
+      },
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+
+    await uow.transaction(async ({ afterCommit }) => {
+      afterCommit.required("new transaction", () =>
+        uow.transaction(async () => {
+          events.push("new transaction");
+        }),
+      );
+    });
+
+    expect(events).toEqual(["commit", "new transaction", "commit"]);
+  });
+
   test("marks only the callback error rethrown after rollback as confirmed, once", async () => {
     const failure = new Error("callback failed");
     const uow = createUnitOfWork({

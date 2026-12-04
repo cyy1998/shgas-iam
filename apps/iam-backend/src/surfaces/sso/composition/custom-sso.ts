@@ -8,15 +8,14 @@ import {
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
-import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso";
-import {
-  type CustomSsoAuthorizationOptions,
-  type CustomSsoLoggerPort,
-  type CustomSsoOperationsOptions,
-  createCustomSsoAuthorization,
-  createCustomSsoOperations,
-  createSsoRedirectUrlValidator,
-} from "@backend/protocols/custom-sso";
+import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
+import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/internal/subject-delivery";
+import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/protocol/authorization";
+import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import type { CustomSsoOperationsOptions } from "@backend/protocols/custom-sso/protocol/operations";
+import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
 import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
 import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
@@ -33,7 +32,6 @@ import {
 import * as routes from "@backend/surfaces/sso/routes/sso/sso.routes";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@backend/surfaces/sso/routes/sso/sso.security";
 import { createTokenHandler } from "@backend/surfaces/sso/routes/sso/token.handler";
-import type { ClientAuthRateLimiter } from "@backend/surfaces/sso/routes/sso/token.port";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@backend/surfaces/sso/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
 import {
   createPermittedClientSubjectProjectionService,
@@ -51,7 +49,7 @@ export interface CustomSsoCompositionOptions {
   logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
   retryAfterSeconds: number;
-  clientAuthRateLimiter: ClientAuthRateLimiter;
+  clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   endpoints?: SsoEndpointsOptions["config"];

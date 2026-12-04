@@ -73,6 +73,20 @@ const roleAssignmentSchemaOwners = [
   `${backendSource}/surfaces/ops/commands/initialization`,
 ];
 
+const backendDependencies = new Map<string, readonly string[]>([
+  ["entry", []],
+  ["surfaces", ["directory", "documents", "identity", "platform", "protocols"]],
+  ["documents", ["directory", "identity", "platform"]],
+  ["protocols", ["directory", "identity", "platform"]],
+  ["identity", ["directory", "platform"]],
+  ["directory", ["platform"]],
+  ["platform", []],
+]);
+const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
+const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
+const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
+const convergedSurfaces = new Set<string>();
+
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);
   if (graph.invalidManifests.size > 0) {
@@ -100,6 +114,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
     if (sourceRoot === backendSource) {
       resolveBackendModule = createWorkspaceModuleResolver(workspace, aliases);
+      checkModularBackend(sources, resolveBackendModule, report);
       checkBackendModuleBoundaries(sources, resolveBackendModule, report);
     }
   }
@@ -653,6 +668,61 @@ function checkWorkspaceSourceDependencies(
           line,
           `Declare "${pkg}" as a production dependency in "${workspace.manifestPath}" to use "${moduleSpecifier}".`,
         );
+      }
+    }
+  }
+}
+
+function checkModularBackend(sources: readonly IndexedFile[], resolveModule: ModuleResolver, report: Report) {
+  const dbPath = `${backendSource}/platform/db`;
+  const httpPath = `${backendSource}/platform/http`;
+  for (const { file, sourceFile, dependencies } of sources) {
+    const [owner = "", role = "", ...surfacePath] = file.slice(backendSource.length + 1).split("/");
+    const allowedOwners = backendDependencies.get(owner);
+    if (!allowedOwners) {
+      report("backend-module-matrix", file, 1, "Unknown top-level backend owner.");
+      continue;
+    }
+
+    const businessModule = owner !== "entry" && owner !== "surfaces" && owner !== "platform";
+    const convergedSurface = owner === "surfaces" && convergedSurfaces.has(role);
+    const bootstrap = file === `${backendSource}/surfaces/${role}/bootstrap.ts`;
+    if (
+      convergedSurface &&
+      (surfacePath.slice(0, -1).some((part) => forbiddenSurfaceDirectories.has(part)) ||
+        /\.(?:port|repository|service|use-case)\.ts$/u.test(file))
+    ) {
+      report("surface-adapter-purity", file, 1, "Keep business logic and storage in their owning backend modules.");
+    }
+
+    for (const { declaration, moduleSpecifier } of dependencies) {
+      const line = lineOf(sourceFile, declaration);
+      const resolved = resolveModule(file, moduleSpecifier);
+      const target = resolved === undefined ? "" : normalizeModuleTarget(resolved);
+      const npmPackage = modulePackageName(moduleSpecifier);
+
+      if (businessModule && (backendHttpPackages.has(npmPackage) || isAtOrBelow(target, httpPath))) {
+        report("backend-http-boundary", file, line, `Use a framework-neutral interface: "${moduleSpecifier}".`);
+      }
+      if (
+        convergedSurface &&
+        (surfaceStoragePackages.has(npmPackage) ||
+          isAtOrBelow(target, `${dbPath}/schema`) ||
+          isAtOrBelow(target, `${dbPath}/relations`) ||
+          (!bootstrap && target === dbPath))
+      ) {
+        report("surface-adapter-purity", file, line, `Use the owning module's operation: "${moduleSpecifier}".`);
+      }
+      if (!isAtOrBelow(target, backendSource)) continue;
+
+      const [targetOwner = "", targetRole] = target.slice(backendSource.length + 1).split("/");
+      const sameOwner = owner === targetOwner && (owner !== "surfaces" || role === targetRole);
+      const allowed =
+        owner === "entry"
+          ? targetOwner === "surfaces" && targetRole === stripExt(role)
+          : sameOwner || allowedOwners.includes(targetOwner);
+      if (!allowed) {
+        report("backend-module-matrix", file, line, `Invalid backend dependency: "${moduleSpecifier}".`);
       }
     }
   }

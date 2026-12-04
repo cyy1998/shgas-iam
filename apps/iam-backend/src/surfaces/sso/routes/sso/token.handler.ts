@@ -2,8 +2,10 @@ import type { createSubjectAccessOperations } from "@backend/identity/subject-ac
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { CustomSsoOperations } from "@backend/protocols/custom-sso";
-import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@backend/protocols/custom-sso";
+import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
+import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
+import type { CustomSso, CustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
+import { CustomSsoExchangeFailure } from "@backend/protocols/custom-sso/protocol/operations";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
@@ -11,17 +13,14 @@ import type { Handler } from "hono";
 import { requireClientIp } from "../client-ip";
 import { parseBasicClientCredentials } from "./sso.handlers";
 import { SsoTokenResultSchema } from "./sso.schema";
-import type { ClientAuthRateLimiter } from "./token.port";
 
 export function createTokenHandler(deps: {
   custom: {
-    forOperation: (
-      operation: Parameters<CustomSsoOperations["forOperation"]>[0],
-    ) => Pick<ReturnType<CustomSsoOperations["forOperation"]>, "exchange">;
+    forOperation: (operation: Parameters<CustomSsoOperations["forOperation"]>[0]) => Pick<CustomSso, "exchange">;
   };
   operations: ReturnType<typeof createSubjectAccessOperations>;
   retryAfterSeconds: number;
-  clientAuthRateLimiter: ClientAuthRateLimiter;
+  clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
 }): Handler {
   const { clientAuthRateLimiter, retryAfterSeconds } = deps;
