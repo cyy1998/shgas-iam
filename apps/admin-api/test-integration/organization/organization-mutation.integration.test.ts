@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import type { AdminOrganizationTransactionPorts } from "@admin-api/services/organization/organization.port";
+import type { AdminOrganizationTransactionPorts } from "@admin-api/services/organization/organization.service";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import {
   EmploymentStatus,

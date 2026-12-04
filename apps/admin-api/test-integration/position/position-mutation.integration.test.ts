@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.port";
+import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
 import { EmploymentStatus, OrganizationLevel, OrganizationType, PositionStatus, UserType } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";

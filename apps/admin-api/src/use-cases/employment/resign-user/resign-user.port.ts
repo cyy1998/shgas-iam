@@ -1,15 +1,15 @@
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import type {
   EmploymentLifecycleDocumentChange,
   LockedEmploymentEndStorePort,
 } from "@iam/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import type { UserStatus } from "@iam/contracts";
-import type { AuditActorType, AuditDetails, AuditOutcome } from "@iam/contracts/audit";
 import type { Employment } from "@iam/domain/employment";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import type { SubjectAccessLifecycleRunInput } from "@iam/subject-access/lifecycle";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
-import type { ResignUserOptions } from "./resign-user.type";
 
 type ResignUserDocumentChange = EmploymentLifecycleDocumentChange | { readonly kind: "user"; readonly userId: number };
 
@@ -29,34 +29,8 @@ export interface ResignUserEligibilityReaderPort {
   getEndedEmploymentOrganizationIdsByUserId: (userId: number) => Promise<number[]>;
 }
 
-export interface ResignUserAuditInput {
-  eventTime?: Date;
-  action: string;
-  outcome: AuditOutcome;
-  actorType: AuditActorType;
-  actorUserId?: number | null;
-  actorName?: string | null;
-  actorUsername?: string | null;
-  actorClientCode?: string | null;
-  actorSystemKey?: string | null;
-  targetType: string;
-  targetId?: number | null;
-  targetCode?: string | null;
-  targetName?: string | null;
-  sourceApp?: string;
-  requestId?: string | null;
-  traceId?: string | null;
-  ip?: string | null;
-  userAgent?: string | null;
-  route?: string | null;
-  method?: string | null;
-  details?: AuditDetails;
-}
-
 export interface ResignUserTransactionPorts {
-  auditLogWriter: {
-    recordAuditLog: (input: ResignUserAuditInput) => Promise<void>;
-  };
+  auditLogWriter: AuditLogWriterPort;
   employmentStore: LockedEmploymentEndStorePort & {
     getOpenEmploymentIdsByUserId: (userId: number) => Promise<number[]>;
     lockEmploymentsByIds: (ids: readonly number[]) => Promise<Employment[]>;
@@ -70,7 +44,7 @@ export interface ResignUserTransactionPorts {
       userId: number;
       selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
       endTime: Date;
-      auditContext?: ResignUserOptions["auditContext"];
+      auditContext?: AdminAuditContext;
     }) => Promise<boolean>;
   };
   subjectAccessMutation: {
@@ -98,7 +72,7 @@ export interface ResignUserSessionRevocationPort {
     userId: number;
     subjectIdentifier: string;
     reason: "user_disabled";
-    auditContext?: ResignUserOptions["auditContext"];
+    auditContext?: AdminAuditContext;
   }) => Promise<{
     revoke: (input: { onlySubjectAccessTransitionId?: string }) => Promise<unknown>;
   }>;

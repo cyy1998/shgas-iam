@@ -1,8 +1,14 @@
+import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import type { EmploymentRepository } from "@admin-api/services/employment/employment.repository";
 import { assertEmploymentOrganizationScope } from "@admin-api/services/employment/employment-organization-scope";
+import type { EmploymentLifecycleDocumentChange } from "@iam/assignment-resolution/employment-lifecycle";
 import { endLockedEmployments, updateLockedEmployment } from "@iam/assignment-resolution/employment-lifecycle";
+import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import { EmploymentStatus, isOpenEmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
 import {
   EmploymentAlreadyExistsError,
@@ -12,14 +18,60 @@ import {
 import { getEmploymentDate, getEmploymentStatusForDate } from "@iam/domain/employment/employment-date";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { PositionNotFoundError } from "@iam/domain/position";
-import type {
-  ChangeEmploymentAvailabilityTransactionPorts,
-  ChangeEmploymentAvailabilityUseCaseDeps,
-} from "./change-employment-availability.port";
-import type {
-  ChangeEmploymentAvailabilityInput,
-  ChangeEmploymentAvailabilityOptions,
-} from "./change-employment-availability.type";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+
+type ChangeEmploymentAvailabilityInput =
+  | {
+      command: "pause";
+      employmentId: number;
+    }
+  | {
+      command: "resume";
+      employmentId: number;
+      expectedAncestorOrgCode: string;
+    };
+
+interface ChangeEmploymentAvailabilityOptions {
+  auditContext?: AdminAuditContext;
+  authorization?: AdminEmploymentAuthorization;
+}
+
+export interface ChangeEmploymentAvailabilityTransactionPorts {
+  employmentStore: Pick<
+    EmploymentRepository,
+    "lockEmploymentLifecycleContextById" | "getOpenEmploymentByUserOrgPosId" | "updateEmploymentRecord"
+  >;
+  organizationReader: {
+    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+  };
+  auditLogWriter: AuditLogWriterPort;
+  responsibilityParentLifecycle: {
+    lockAssignmentsForEmployment: (input: {
+      employmentId: number;
+      command: "pause" | "end";
+    }) => Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
+    endOpenAssignmentsForEmployment: (input: {
+      action: "resume";
+      employmentId: number;
+      endTime: Date;
+      auditContext?: AdminAuditContext;
+      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    }) => Promise<boolean>;
+    pauseEnabledAssignmentsForEmployment: (input: {
+      employmentId: number;
+      auditContext?: AdminAuditContext;
+      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    }) => Promise<boolean>;
+  };
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly EmploymentLifecycleDocumentChange[]) => Promise<void>;
+  };
+}
+
+export interface ChangeEmploymentAvailabilityUseCaseDeps {
+  clock: { nowDate: () => Date };
+  uow: UnitOfWorkPort<ChangeEmploymentAvailabilityTransactionPorts>;
+}
 
 export function createChangeEmploymentAvailabilityUseCase(deps: ChangeEmploymentAvailabilityUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

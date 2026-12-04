@@ -4,8 +4,8 @@ import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/clien
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
 import { toAdminClientRecord } from "@admin-api/services/client/client.schema";
-import type { ClientSsoTransactionPorts } from "@admin-api/services/client-sso/client-sso.port";
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
+import type { ClientSsoTransactionPorts } from "@admin-api/services/client-sso/client-sso.service";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import type { ClientSsoConfig } from "@iam/contracts";

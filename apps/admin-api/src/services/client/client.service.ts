@@ -1,6 +1,7 @@
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildAdminClientAudit } from "@admin-api/services/audit/events/client.audit";
 import { type ClientStatus, GLOBAL_ROLE_NAMESPACE, GLOBAL_ROLE_PREFIX } from "@iam/contracts";
 import {
@@ -12,7 +13,13 @@ import {
   toGenericClientRuntimeDto,
 } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
-import type { AdminClientServiceDeps, AdminClientTransactionPorts } from "./client.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type {
+  AdminClientCachePort,
+  AdminClientMutationLoggerPort,
+  AdminClientRuntimeInvalidationPort,
+} from "./client.port";
+import type { ClientRepository } from "./client.repository";
 import type {
   ClientAdminListDto,
   ClientCreateDto,
@@ -37,6 +44,30 @@ function assertClientCodeUnchanged(currentClientCode: string, nextClientCode: st
   if (nextClientCode !== undefined && nextClientCode !== currentClientCode) {
     throw new ClientCodeImmutableError();
   }
+}
+
+export interface AdminClientTransactionPorts {
+  clientRepository: Pick<
+    ClientRepository,
+    "getAnyClientByCode" | "getClientByCode" | "lockClientByCode" | "createClient" | "updateClientByCode"
+  >;
+  auditService: AuditLogWriterPort;
+}
+
+export interface AdminClientServiceDeps {
+  clientRepository: Pick<ClientRepository, "searchClientsPaged" | "getClientByCode" | "getClientById">;
+  clientCache: AdminClientCachePort;
+  clientRuntimeInvalidation: AdminClientRuntimeInvalidationPort;
+  clientMutationLogger: AdminClientMutationLoggerPort;
+  management: {
+    save: (
+      clientCode: string,
+      data: Pick<ClientUpdateDto, "clientName" | "url" | "status" | "description">,
+      auditContext?: AdminAuditContext,
+    ) => Promise<{ changed: boolean }>;
+    deleteClient: (clientCode: string, auditContext?: AdminAuditContext) => Promise<{ changed: boolean; result: null }>;
+  };
+  uow: UnitOfWorkPort<AdminClientTransactionPorts>;
 }
 
 export function createClientService(deps: AdminClientServiceDeps) {

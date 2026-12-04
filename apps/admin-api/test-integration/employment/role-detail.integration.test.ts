@@ -9,7 +9,7 @@ import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-author
 import { createHrAdministrationScopeResolver } from "@admin-api/services/admin-authorization/hr-administration-scope.resolver";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
-import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api/services/user/user.port";
+import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";

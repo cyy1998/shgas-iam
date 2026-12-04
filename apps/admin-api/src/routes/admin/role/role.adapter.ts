@@ -10,10 +10,11 @@ import {
   RoleUpdateDtoSchema,
 } from "@admin-api/services/role/role.schema";
 import type { RoleService } from "@admin-api/services/role/role.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
+import type * as routes from "./role.routes";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";
-import type { RoleRouteHandler } from "./role.type";
 
 export interface CreateRoleAdapterDeps {
   roleService: Pick<
@@ -179,16 +180,17 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
 
   return {
     roleAdminRouter,
-    roleAssignmentCreate: createAssignment.toHandler<RoleRouteHandler<"roleAssignmentCreate">>(),
-    roleAssignmentDelete: deleteAssignment.toHandler<RoleRouteHandler<"roleAssignmentDelete">>(),
-    roleAssignmentScopeUpdate: updateAssignmentScope.toHandler<RoleRouteHandler<"roleAssignmentScopeUpdate">>(),
-    roleAssignmentsSearch: searchAssignment.toHandler<RoleRouteHandler<"roleAssignmentsSearch">>(),
-    roleCreate: createRole.toHandler<RoleRouteHandler<"roleCreate">>(),
-    roleDelete: deleteRole.toHandler<RoleRouteHandler<"roleDelete">>(),
-    roleDetail: getRole.toHandler<RoleRouteHandler<"roleDetail">>(),
-    rolesSearch: searchRole.toHandler<RoleRouteHandler<"rolesSearch">>(),
-    roleStatusUpdate: updateRoleStatus.toHandler<RoleRouteHandler<"roleStatusUpdate">>(),
-    roleUpdate: updateRole.toHandler<RoleRouteHandler<"roleUpdate">>(),
+    roleAssignmentCreate: createAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentCreate>>(),
+    roleAssignmentDelete: deleteAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentDelete>>(),
+    roleAssignmentScopeUpdate:
+      updateAssignmentScope.toHandler<AdminRouteHandler<typeof routes.roleAssignmentScopeUpdate>>(),
+    roleAssignmentsSearch: searchAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentsSearch>>(),
+    roleCreate: createRole.toHandler<AdminRouteHandler<typeof routes.roleCreate>>(),
+    roleDelete: deleteRole.toHandler<AdminRouteHandler<typeof routes.roleDelete>>(),
+    roleDetail: getRole.toHandler<AdminRouteHandler<typeof routes.roleDetail>>(),
+    rolesSearch: searchRole.toHandler<AdminRouteHandler<typeof routes.rolesSearch>>(),
+    roleStatusUpdate: updateRoleStatus.toHandler<AdminRouteHandler<typeof routes.roleStatusUpdate>>(),
+    roleUpdate: updateRole.toHandler<AdminRouteHandler<typeof routes.roleUpdate>>(),
   };
 }
 

@@ -1,8 +1,9 @@
 import { defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
-import type { AuthorizationRouteHandler } from "./authorization.type";
+import type * as routes from "./authorization.routes";
 
 export function createAdminAuthorizationAdapter() {
   const capabilitySummary = defineAdminApiQueryOperation({
@@ -19,7 +20,7 @@ export function createAdminAuthorizationAdapter() {
     authorizationAdminRouter: router({
       capabilitySummary: capabilitySummary.toTRPC(),
     }),
-    capabilitySummary: capabilitySummary.toHandler<AuthorizationRouteHandler<"capabilitySummary">>(),
+    capabilitySummary: capabilitySummary.toHandler<AdminRouteHandler<typeof routes.capabilitySummary>>(),
   };
 }
 

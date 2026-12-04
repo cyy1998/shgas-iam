@@ -1,4 +1,6 @@
+import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
 import { createAdminMutation, runAdminSubjectAccessMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { buildEmploymentResignUserAudit } from "@admin-api/services/audit/events/employment.audit";
 import { endLockedEmployments } from "@iam/assignment-resolution/employment-lifecycle";
@@ -6,7 +8,15 @@ import { UserStatus } from "@iam/contracts";
 import { getEmploymentDate } from "@iam/domain/employment/employment-date";
 import { UserNotFoundError } from "@iam/domain/user";
 import type { ResignUserEligibilityReaderPort, ResignUserTarget, ResignUserUseCaseDeps } from "./resign-user.port";
-import type { ResignUserInput, ResignUserOptions } from "./resign-user.type";
+
+interface ResignUserInput {
+  username: string;
+}
+
+interface ResignUserOptions {
+  auditContext?: AdminAuditContext;
+  authorization?: AdminUserAuthorization;
+}
 
 export function createResignUserUseCase(deps: ResignUserUseCaseDeps) {
   const mutation = createAdminMutation(deps.uow);

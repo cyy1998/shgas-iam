@@ -4,7 +4,7 @@ import { createSessionManagementAdapter } from "@admin-api/routes/admin/session-
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
 import type { AdminSessionManagementServiceDeps } from "@admin-api/services/session-management/session-management.port";
 import { createSessionManagementService } from "@admin-api/services/session-management/session-management.service";
-import type { AdminUserServiceDeps } from "@admin-api/services/user/user.port";
+import type { AdminUserServiceDeps } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
 import type { SessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";

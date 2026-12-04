@@ -35,3 +35,8 @@ export type AdminOrganizationRecord = Organization & {
 export type AdminOrganizationChildRecord = Organization & {
   childCount: number;
 };
+
+export interface AdminOrganizationReadScope {
+  organizationIds: readonly number[];
+  rootOrganizationIds: readonly number[];
+}

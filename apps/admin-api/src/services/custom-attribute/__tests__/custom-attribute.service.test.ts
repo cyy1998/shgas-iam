@@ -7,7 +7,9 @@ import { createCustomAttributeDefinitionService } from "../custom-attribute.serv
 
 const context = { actorType: "admin" } as const;
 const option = { code: "west", displayName: "West", enabled: true };
-const definition: DefinitionRecord = {
+const definition = {
+  createTime: new Date(0),
+  updateTime: new Date(0),
   id: 1,
   entityType: "organization",
   code: "region",
@@ -17,7 +19,7 @@ const definition: DefinitionRecord = {
   description: null,
   orderNum: 0,
   options: [option],
-};
+} satisfies DefinitionRecord & { createTime: Date; updateTime: Date };
 
 function fixture() {
   const insert = mock(async () => definition);

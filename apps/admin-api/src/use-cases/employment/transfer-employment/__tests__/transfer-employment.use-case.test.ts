@@ -65,6 +65,7 @@ function createLifecycle() {
   };
   const organization = {
     id: 20,
+    customAttributes: {},
     orgCode: "TARGET_ORG",
     orgName: "Target Organization",
     parentId: -1,
@@ -82,6 +83,7 @@ function createLifecycle() {
   };
   const position = {
     id: 30,
+    customAttributes: {},
     posCode: "TARGET_POS",
     posName: "Target Position",
     status: PositionStatus.Enable,

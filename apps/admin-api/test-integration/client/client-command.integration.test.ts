@@ -3,7 +3,7 @@ import { createAdminApiRepositories } from "@admin-api/composition/repositories"
 import { createClientSsoManagement } from "@admin-api/composition/services/client-sso-management";
 import { createClientAdapter } from "@admin-api/routes/admin/client/client.adapter";
 import { createClientRoute } from "@admin-api/routes/admin/client/client.index";
-import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.port";
+import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.service";
 import { createClientService } from "@admin-api/services/client/client.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";

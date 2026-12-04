@@ -8,7 +8,7 @@ import { createAdminAuthorizationContextHandler } from "@admin-api/services/admi
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { createCustomAttributeDefinitionService } from "@admin-api/services/custom-attribute/custom-attribute.service";
-import type { AdminUserTransactionPorts } from "@admin-api/services/user/user.port";
+import type { AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
 import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
 import { createEndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";

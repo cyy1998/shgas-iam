@@ -42,6 +42,7 @@ function employment(overrides: Record<string, unknown> = {}) {
 function organization(overrides: Record<string, unknown> = {}) {
   return {
     id: 2,
+    customAttributes: {},
     orgCode: "ORG",
     orgName: "Organization",
     parentId: -1,
@@ -63,6 +64,7 @@ function organization(overrides: Record<string, unknown> = {}) {
 function position(overrides: Record<string, unknown> = {}) {
   return {
     id: 3,
+    customAttributes: {},
     posCode: "DEV",
     posName: "Developer",
     status: PositionStatus.Enable,

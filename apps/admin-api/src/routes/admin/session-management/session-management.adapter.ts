@@ -2,10 +2,12 @@ import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import type { SessionManagementService } from "@admin-api/services/session-management/session-management.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import type { Context } from "hono";
 import type { z } from "zod";
+import type * as routes from "./session-management.routes";
 import {
   SessionManagementListLoginRestrictionsInputSchema,
   SessionManagementListSessionsInputSchema,
@@ -17,7 +19,6 @@ import {
   toSessionManagementRevokeSessionsResultVo,
   toSessionManagementSessionListResultVo,
 } from "./session-management.schema";
-import type { SessionManagementRouteHandler } from "./session-management.type";
 
 export interface CreateSessionManagementAdapterDeps {
   sessionManagementService: Pick<
@@ -105,12 +106,12 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
 
   return {
     loginRestrictionRelease:
-      releaseLoginRestriction.toHandler<SessionManagementRouteHandler<"loginRestrictionRelease">>(),
+      releaseLoginRestriction.toHandler<AdminRouteHandler<typeof routes.loginRestrictionRelease>>(),
     loginRestrictionsSearch:
-      listLoginRestrictions.toHandler<SessionManagementRouteHandler<"loginRestrictionsSearch">>(),
+      listLoginRestrictions.toHandler<AdminRouteHandler<typeof routes.loginRestrictionsSearch>>(),
     sessionManagementAdminRouter,
-    sessionsRevoke: revokeSessions.toHandler<SessionManagementRouteHandler<"sessionsRevoke">>(),
-    sessionsSearch: listSessions.toHandler<SessionManagementRouteHandler<"sessionsSearch">>(),
+    sessionsRevoke: revokeSessions.toHandler<AdminRouteHandler<typeof routes.sessionsRevoke>>(),
+    sessionsSearch: listSessions.toHandler<AdminRouteHandler<typeof routes.sessionsSearch>>(),
   };
 }
 

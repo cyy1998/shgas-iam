@@ -29,3 +29,7 @@ export type AdminEmploymentRecordUpdate = {
   description?: string | null;
   status?: EmploymentStatus;
 };
+
+export interface AdminEmploymentReadScope {
+  organizationIds: readonly number[];
+}

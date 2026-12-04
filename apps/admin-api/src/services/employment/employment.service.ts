@@ -2,8 +2,15 @@ import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-aut
 import { EmploymentDetailDtoSchema, toEmploymentDto } from "@admin-api/services/employment/employment.schema";
 import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
 import { EmploymentNotFoundError } from "@iam/domain/employment";
-import type { AdminEmploymentServiceDeps } from "./employment.port";
+import type { AdminEmploymentEffectiveRoleResolverPort } from "./employment.port";
+import type { EmploymentRepository } from "./employment.repository";
 import type { EmploymentAdminPaginationQueryDto } from "./employment.type";
+
+export interface AdminEmploymentServiceDeps {
+  employmentRepository: Pick<EmploymentRepository, "getEmploymentByIdForAdmin" | "searchEmploymentsFuzzyForAdminPaged">;
+  roleAssignmentResolver: AdminEmploymentEffectiveRoleResolverPort;
+  roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
+}
 
 export function createEmploymentService(deps: AdminEmploymentServiceDeps) {
   function readScope(authorization?: AdminEmploymentAuthorization) {

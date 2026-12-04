@@ -1,7 +1,12 @@
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildPositionAudit } from "@admin-api/services/audit/events/position.audit";
+import type {
+  CustomAttributeDefinitionReader,
+  CustomAttributeValueWritePort,
+} from "@admin-api/services/custom-attribute/custom-attribute.port";
 import {
   prepareCustomAttributeWrite,
   readActiveCustomAttributes,
@@ -9,7 +14,8 @@ import {
 import { PositionStatus } from "@iam/contracts";
 import { PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
-import type { AdminPositionServiceDeps } from "./position.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { PositionRepository } from "./position.repository";
 import {
   PositionCreateDtoSchema,
   PositionDtoSchema,
@@ -23,6 +29,33 @@ import type {
   PositionUpdateDto,
   PositionUpdateValues,
 } from "./position.type";
+
+export interface AdminPositionTransactionPorts {
+  positionRepository: Pick<
+    PositionRepository,
+    | "lockPositionByCode"
+    | "setPosition"
+    | "updatePositionByCode"
+    | "countOpenEmploymentsByPosCode"
+    | "softDeletePositionByCode"
+  >;
+  customAttributeDefinitions: CustomAttributeValueWritePort;
+  auditService: AuditLogWriterPort;
+  userDocumentInvalidation: {
+    recordChanges: (changes: readonly AdminPositionProfileChange[]) => Promise<void>;
+  };
+}
+
+export interface AdminPositionServiceDeps {
+  positionRepository: Pick<PositionRepository, "getPositionDetailByCode" | "searchPositionsFuzzy">;
+  customAttributeDefinitions: CustomAttributeDefinitionReader;
+  uow: UnitOfWorkPort<AdminPositionTransactionPorts>;
+}
+
+export interface AdminPositionProfileChange {
+  readonly kind: "position";
+  readonly positionId: number;
+}
 
 export function createPositionService(deps: AdminPositionServiceDeps) {
   const mutation = createAdminMutation(deps.uow);

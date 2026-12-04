@@ -5,7 +5,7 @@ import { createPositionService } from "@admin-api/services/position/position.ser
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { PositionStatus } from "@iam/contracts";
-import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributeValues } from "@iam/contracts/custom-attributes";
 import type { Position } from "@iam/domain/position";
 import { PositionCodeExistsError } from "@iam/domain/position";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -18,13 +18,14 @@ import {
 
 function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[] = []) {
   const now = new Date("2026-09-07T00:00:00Z");
-  let row: Position | null = null;
+  let row: (Position & { customAttributes: CustomAttributeValues }) | null = null;
   const updatePositionByCode = mock(async (_code: string, data: object) => (row = row ? { ...row, ...data } : null));
   const repository = {
     lockPositionByCode: async (code: string) => (row?.posCode === code && !row.isDelete ? row : null),
     setPosition: async (data: { posCode: string; posName: string }) => {
       if (row?.posCode === data.posCode) throw new PositionCodeExistsError();
       row = {
+        customAttributes: {},
         ...data,
         id: 1,
         status: PositionStatus.Enable,

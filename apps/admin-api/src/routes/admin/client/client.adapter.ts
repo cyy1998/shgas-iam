@@ -8,10 +8,11 @@ import {
   ClientUpdateDtoSchema,
 } from "@admin-api/services/client/client.schema";
 import type { ClientService } from "@admin-api/services/client/client.service";
+import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { router } from "@iam/api-core/trpc";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { ClientRouteHandler } from "./client.type";
+import type * as routes from "./client.routes";
 
 export interface CreateClientAdapterDeps {
   clientService: Pick<
@@ -112,14 +113,14 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
 
   return {
     clientAdminRouter,
-    clientCreate: createClient.toHandler<ClientRouteHandler<"clientCreate">>(),
-    clientCreateLegacy: createClient.toHandler<ClientRouteHandler<"clientCreateLegacy">>(),
-    clientDelete: deleteClient.toHandler<ClientRouteHandler<"clientDelete">>(),
-    clientDetail: getClient.toHandler<ClientRouteHandler<"clientDetail">>(),
-    clientsSearch: searchClient.toHandler<ClientRouteHandler<"clientsSearch">>(),
-    clientStatusUpdate: updateClientStatus.toHandler<ClientRouteHandler<"clientStatusUpdate">>(),
-    clientUpdate: updateClient.toHandler<ClientRouteHandler<"clientUpdate">>(),
-    clientUpdateLegacy: updateClientById.toHandler<ClientRouteHandler<"clientUpdateLegacy">>(),
+    clientCreate: createClient.toHandler<AdminRouteHandler<typeof routes.clientCreate>>(),
+    clientCreateLegacy: createClient.toHandler<AdminRouteHandler<typeof routes.clientCreateLegacy>>(),
+    clientDelete: deleteClient.toHandler<AdminRouteHandler<typeof routes.clientDelete>>(),
+    clientDetail: getClient.toHandler<AdminRouteHandler<typeof routes.clientDetail>>(),
+    clientsSearch: searchClient.toHandler<AdminRouteHandler<typeof routes.clientsSearch>>(),
+    clientStatusUpdate: updateClientStatus.toHandler<AdminRouteHandler<typeof routes.clientStatusUpdate>>(),
+    clientUpdate: updateClient.toHandler<AdminRouteHandler<typeof routes.clientUpdate>>(),
+    clientUpdateLegacy: updateClientById.toHandler<AdminRouteHandler<typeof routes.clientUpdateLegacy>>(),
   };
 }
 

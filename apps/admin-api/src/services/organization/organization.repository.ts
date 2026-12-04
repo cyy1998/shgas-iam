@@ -1,5 +1,6 @@
-import type { AdminOrganizationReadScope } from "@admin-api/services/organization/organization.port";
 import type {
+  AdminOrganizationReadScope,
+  AdminOrganizationRecord,
   OrganizationCreateValues,
   OrganizationPaginationQueryDto,
   OrganizationPathNode,
@@ -413,11 +414,6 @@ export function createOrganizationRepository(db: DbClient) {
 
 export type OrganizationRepository = ReturnType<typeof createOrganizationRepository>;
 
-type OrganizationWithRelations = Organization & {
-  parent: Organization | null;
-  children: Organization[];
-};
-
 async function attachOrganizationRelations(
   rows: Organization[],
   tx: DbClient,
@@ -425,7 +421,7 @@ async function attachOrganizationRelations(
     activeChildrenOnly?: boolean;
     organizationIds?: readonly number[];
   } = {},
-): Promise<OrganizationWithRelations[]> {
+): Promise<AdminOrganizationRecord[]> {
   if (rows.length === 0) {
     return [];
   }

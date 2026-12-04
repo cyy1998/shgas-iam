@@ -5,7 +5,7 @@ import { createOrganizationService } from "@admin-api/services/organization/orga
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributeValues } from "@iam/contracts/custom-attributes";
 import type { Organization } from "@iam/domain/organization";
 import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
@@ -17,7 +17,7 @@ import {
 
 function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[] = []) {
   const now = new Date("2026-09-07T00:00:00Z");
-  let row: Organization | null = null;
+  let row: (Organization & { customAttributes: CustomAttributeValues }) | null = null;
   const updateOrganizationByCode = mock(
     async (_code: string, data: object) => (row = row ? { ...row, ...data } : null),
   );
@@ -26,6 +26,7 @@ function surface(roles = ["iam:admin"], definitions: CustomAttributeDefinition[]
     lockOrganizationByCode: async (code: string) => (row?.orgCode === code && !row.isDelete ? row : null),
     setOrganization: async (data: { orgCode: string; orgName: string }) => {
       row = {
+        customAttributes: {},
         ...data,
         id: 1,
         status: OrganizationStatus.Enable,

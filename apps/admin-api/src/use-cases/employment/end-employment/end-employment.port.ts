@@ -1,4 +1,5 @@
-import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
+import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import type {
   EmploymentLifecycleDocumentChange,
   LockedEmploymentEndStorePort,
@@ -15,9 +16,7 @@ export interface EndEmploymentTransactionPorts {
   employmentStore: LockedEmploymentEndStorePort & {
     lockEmploymentLifecycleContextById: (id: number) => Promise<{ employment: Employment } | null>;
   };
-  auditLogWriter: {
-    recordAuditLog: (input: AuditLogInput) => Promise<void>;
-  };
+  auditLogWriter: AuditLogWriterPort;
   responsibilityParentLifecycle: {
     lockAssignmentsForEmployment: (input: {
       employmentId: number;

@@ -1,16 +1,40 @@
 import { buildAdminResourceAudit } from "@admin-api/services/audit/admin-resource-audit";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
+import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
+import type {
+  AdminClientMutationLoggerPort,
+  AdminClientRuntimeInvalidationPort,
+} from "@admin-api/services/client/client.port";
 import { createAdminClientMutation } from "@admin-api/services/client/client-mutation";
 import { UserDocumentFilterSchema } from "@iam/documents/user/query";
 import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
-import type { ClientAdmissionServiceDeps } from "./client-admission.port";
+import type { UnitOfWorkPort } from "@iam/unit-of-work";
+import type { ClientAdmissionEvaluatorPort } from "./client-admission.port";
+import type { createClientAdmissionRepository } from "./client-admission.repository";
 
 function parseAdmissionFilter(filter: unknown) {
   const parsed = UserDocumentFilterSchema.safeParse(filter);
   if (!parsed.success) throw new BadRequestError("应用准入条件无效");
   return parsed.data;
+}
+
+type ClientAdmissionRepository = ReturnType<typeof createClientAdmissionRepository>;
+
+export interface ClientAdmissionTransactionPorts {
+  client: Pick<ClientAdmissionRepository, "lock" | "save" | "setEnabled">;
+  audit: AuditLogWriterPort;
+}
+
+export interface ClientAdmissionServiceDeps {
+  client: Pick<ClientAdmissionRepository, "get">;
+  users: Pick<ClientAdmissionRepository, "findSubjectIdentifier">;
+  evaluator: ClientAdmissionEvaluatorPort;
+  adminClientCodes: readonly string[];
+  invalidation: AdminClientRuntimeInvalidationPort;
+  logger: AdminClientMutationLoggerPort;
+  uow: UnitOfWorkPort<ClientAdmissionTransactionPorts>;
 }
 
 export function createClientAdmissionService(deps: ClientAdmissionServiceDeps) {

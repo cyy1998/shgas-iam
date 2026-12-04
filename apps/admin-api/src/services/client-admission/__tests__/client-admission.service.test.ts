@@ -4,11 +4,12 @@ import { UserType } from "@iam/contracts";
 import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
+import type { Json } from "drizzle-orm";
 import { createClientAdmissionService } from "../client-admission.service";
 
 const filter = { field: "userType", op: "eq", value: UserType.Formal } as const;
 
-function fixture(currentFilter: unknown = null) {
+function fixture(currentFilter: Json = null) {
   const record = { id: 1, clientCode: "expense", clientName: "Expense", enabled: false, filter: currentFilter };
   const get = mock(async () => record);
   const save = mock(async () => true);
