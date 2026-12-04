@@ -1,5 +1,6 @@
-import { OrganizationType, UserStatus } from "@iam/contracts";
+import { OrganizationType, UserStatus } from "@iam/contracts-core";
 import { expect } from "@playwright/test";
+import { callAdminTrpcMutation } from "../../src/admin-rpc";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
 
@@ -34,12 +35,11 @@ test("SSO rejects an existing Custom SSO session after Admin disables its subjec
     expect(allowed.status()).toBe(200);
     expect(await allowed.json()).toMatchObject({ data: { subjectIdentifier: delegateeSubjectIdentifier } });
 
-    const disabled = await page.request.patch(`/api/iam/admin/users/${delegateeUsername}/status`, {
-      headers: { Client: adminClientCode },
-      data: { status: UserStatus.Disable },
+    const disabled = await callAdminTrpcMutation(page.request, "admin.user.updateStatus", {
+      username: delegateeUsername,
+      status: UserStatus.Disable,
     });
-    expect(disabled.status()).toBe(200);
-    expect(await disabled.json()).toMatchObject({ data: { changed: true } });
+    expect(disabled).toMatchObject({ changed: true });
     expect((await userInfo()).status()).toBe(401);
   } finally {
     await subjectPage.close();
@@ -67,11 +67,12 @@ test("Worker publishes an Admin organization write to Internal organization sear
   };
   expect(await search()).toMatchObject({ total: 0 });
 
-  const created = await page.request.post("/api/iam/admin/organizations", {
-    headers: { Client: adminClientCode },
-    data: { orgCode: code, orgName: name, orgType: OrganizationType.Department, parentCode: organizationCode },
+  const created = await callAdminTrpcMutation(page.request, "admin.organization.create", {
+    orgCode: code,
+    orgName: name,
+    orgType: OrganizationType.Department,
+    parentCode: organizationCode,
   });
-  expect(created.status()).toBe(200);
-  expect(await created.json()).toMatchObject({ data: { changed: true } });
+  expect(created).toMatchObject({ changed: true });
   await expect.poll(search).toMatchObject({ total: 1, items: [expect.objectContaining({ code, name })] });
 });

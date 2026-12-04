@@ -1,10 +1,10 @@
 # 数据维护
 
-用于修复、全量重建与核验 schema 2 的 User Document 与 Organization Document，以及恢复 Subject Access。操作前阅读[运维通用约定](ops-conventions.md)，确认 Ops 制品与目标服务版本一致；完整参数选项与互斥约束直接查 `pnpm --filter @iam/ops iam-ops <group> --help`。
+用于修复、全量重建与核验 schema 2 的 User Document 与 Organization Document，以及恢复 Subject Access。操作前阅读[运维通用约定](ops-conventions.md)，使用目标服务的 `IAM_BACKEND_IMAGE` 运行一次性 [Ops 容器](deployment.md#一次性-ops-维护环境)。源码执行时用 `pnpm --filter @iam/backend iam-ops <group> --help`。
 
 ## 准备资源与选择操作
 
-命令读私有 `apps/ops/.env`（进程环境优先），显式使用 `IAM_OPS_DATABASE_URL`，涉及 Redis 或队列时再配 `IAM_OPS_REDIS_URL`（核对 DB、queue 与 prefix 与运行中服务一致）。Ops 不启动 consumer，重建须保持匹配模块的 Worker 运行。
+源码命令读私有 `apps/iam-backend/env/ops/.env`，进程环境优先。设置 `IAM_OPS_DATABASE_URL`。操作涉及 Redis 或队列时，再设置 `IAM_OPS_REDIS_URL` 并核对 DB、队列和前缀与运行中服务一致。Ops 不启动 consumer，重建须保持匹配模块的 Worker 运行。
 
 | 问题                                          | 操作入口                                          |
 | --------------------------------------------- | ------------------------------------------------- |
@@ -25,12 +25,12 @@
 日常 repair 可在线运行，先回收过期 transition intent 并处理 Subject Access，再修复 Outbox、Rebuild State、持久 post-publication 与 Barrier（保持 `user-document` consumer 运行）：
 
 ```bash
-pnpm --filter @iam/ops iam-ops user-document repair
+pnpm --filter @iam/backend iam-ops user-document repair
 ```
 
 - **后处理 5 次预算与 `exhausted`**：每个发布版本的后处理（Facts 缓存与 Barrier 更新）在普通消费与自动 repair 间共用最多 5 次自动尝试；超限任务进入 `exhausted` 并退出自动领取，依赖恢复后须人工显式触发（`failed` 或 `exhausted` 非零时命令非零退出；新版本发布才自动重置预算）：
-  - **批量重置超限任务**：确认根因已修复后运行 `pnpm --filter @iam/ops iam-ops user-document repair -- --force --limit 500`（为本轮选中超限项重给 5 次预算并消耗第 1 次；超量则按报告分批重复）。
-  - **精准重试单用户**：从日志或只读查询 `user_document_rebuild_state` 确认精确 `userId` 与 `version` 后运行 `pnpm --filter @iam/ops iam-ops user-document repair -- --retry-user-id 123 --retry-version 42`（目标须预算已耗尽且非活跃 processing）。
+  - **批量重置超限任务**：确认根因已修复后运行 `pnpm --filter @iam/backend iam-ops user-document repair --force --limit 500`（为本轮选中超限项重给 5 次预算并消耗第 1 次；超量则按报告分批重复）。
+  - **精准重试单用户**：从日志或只读查询 `user_document_rebuild_state` 确认精确 `userId` 与 `version` 后运行 `pnpm --filter @iam/backend iam-ops user-document repair --retry-user-id 123 --retry-version 42`（目标须预算已耗尽且非活跃 processing）。
 - 所有命令支持 `--deadline-ms <1..300000>`（默认 30000）；超时或中断不回滚已提交登记，按报告继续 repair。
 
 ## Subject Access 恢复
@@ -38,7 +38,7 @@ pnpm --filter @iam/ops iam-ops user-document repair
 仅处理账号访问屏障积压时在线执行（不创建 BullMQ 队列，不重投文档）：
 
 ```bash
-pnpm --filter @iam/ops iam-ops user-document repair -- --subject-access-only --limit 500
+pnpm --filter @iam/backend iam-ops user-document repair --subject-access-only --limit 500
 ```
 
 依次回收过期 pending intent、恢复 Redis transition 并修复 indexed Barrier backlog。数据库账号须具备 `subject_access_transition` 的 `SELECT`/`UPDATE` 及 authority 读权限且库中具备 stale scan partial index；`reaper` 失败立即退出并停止后续 Redis 恢复。`IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS` 默认 300s（`--stale-before` 不改变 intent 过期阈值）。持续失败时核对账号事实与 Facts 发布状态，禁止用请求回填替代恢复。
@@ -48,7 +48,7 @@ pnpm --filter @iam/ops iam-ops user-document repair -- --subject-access-only --l
 队列 prefix 固定为 `iam`（须有运行中的 `organization-document` consumer，不可用 dashboard 代替）：
 
 ```bash
-pnpm --filter @iam/ops iam-ops organization-document repair -- --limit 500
+pnpm --filter @iam/backend iam-ops organization-document repair --limit 500
 ```
 
 有界恢复 Outbox 与 Rebuild State 的 pending/failed/过期 processing（`IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS` 默认 300s，确认旧处理停止后才传 `--stale-before`）。重建期间合法旧文档仍可读。
@@ -57,12 +57,12 @@ pnpm --filter @iam/ops iam-ops organization-document repair -- --limit 500
 
 适用于首次构建、整体损坏或全量恢复。先准备匹配版本、可恢复备份与容量窗口，按差异表对目标类型执行同一 4 步 SOP：
 
-| 维度       | User Document                                                                                          | Organization Document                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| 停流与排空 | 停用户搜索/详情、Admin 用户与任职详情、消费 Facts/Barrier 的认证/SSO/OIDC/Gateway 及全部用户相关写入口 | 停组织搜索/详情、Integration/Admin 全部组织写入口与脚本                             |
-| 保留消费者 | 唯一匹配版本的 `user-document` Worker                                                                  | 唯一匹配版本的 `organization-document` Worker                                       |
-| 全量登记   | `pnpm --filter @iam/ops iam-ops user-document backfill`                                                | `pnpm --filter @iam/ops iam-ops organization-document backfill -- --batch-size 500` |
-| 完整核验   | 依次跑 `user-document verify-postgres -- --batch-size 500` 与 `verify-redis -- --batch-size 500`       | `pnpm --filter @iam/ops iam-ops organization-document verify`                       |
+| 维度       | User Document                                                                                            | Organization Document                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 停流与排空 | 停用户搜索/详情、Admin 用户与任职详情、消费 Facts/Barrier 的认证/SSO/OIDC/Gateway 及全部用户相关写入口   | 停组织搜索/详情、Integration/Admin 全部组织写入口与脚本                              |
+| 保留消费者 | 唯一匹配版本的 `user-document` Worker                                                                    | 唯一匹配版本的 `organization-document` Worker                                        |
+| 全量登记   | `pnpm --filter @iam/backend iam-ops user-document backfill`                                              | `pnpm --filter @iam/backend iam-ops organization-document backfill --batch-size 500` |
+| 完整核验   | 依次跑 `user-document verify-postgres --batch-size 500` 与 `user-document verify-redis --batch-size 500` | `pnpm --filter @iam/backend iam-ops organization-document verify`                    |
 
 1. **停流与排空**：按上表关闭读写、直连、重试与旧任务，确认在途源事务与旧队列排空，仅保留受控匹配 Worker。
 2. **全量登记并等待收敛**：执行对应 `backfill`（覆盖含停用、暂停、删除在内的全部源对象，已删除对象须发布带版本墓碑而非缺行）；若命令提前退出须重跑 `backfill`，唤醒失败走日常 `repair`，等待全部任务收敛。
@@ -74,7 +74,7 @@ pnpm --filter @iam/ops iam-ops organization-document repair -- --limit 500
 ### 停流迁移与放流门禁
 
 1. 按[全量重建](#document-全量重建)的停流范围关闭两类目录读写、直接访问、重试与调度，排空在途工作并停止全部旧版 API 和 Worker。记录放流前回退点，保留可恢复的 PostgreSQL 快照、匹配的 v1 制品和配置，以及独立的 v1 Subject Facts 自有键备份。记录实际 Redis 实例、DB、Facts 前缀及快照覆盖范围。
-2. 在停流期间用目标制品的正式迁移命令 `pnpm --filter @iam/db db:migrate` 应用 v2 DDL（连接与凭据用[部署手册](deployment.md)的私有配置）。迁移先移除旧 JSONB 约束、索引与组织可见性约束，再添加拆列。用户 `search_visible` 使用临时 `DEFAULT false` 加列，回填后移除默认值。全部旧物理行（包括旧布局中已标记为 `schema_version = 2` 的记录）置为不可见、标记为第 1 代，并保留主键等身份及 `source_version`。随后删除旧 `document` 列并安装 v2 `CHECK` 和索引。确认两类迁移均成功后才启动消费者。
+2. 在停流期间用目标制品的正式迁移命令 `pnpm --filter @iam/backend db:migrate` 应用 v2 DDL（连接与凭据用[部署手册](deployment.md)的私有配置）。迁移先移除旧 JSONB 约束、索引与组织可见性约束，再添加拆列。用户 `search_visible` 使用临时 `DEFAULT false` 加列，回填后移除默认值。全部旧物理行（包括旧布局中已标记为 `schema_version = 2` 的记录）置为不可见、标记为第 1 代，并保留主键等身份及 `source_version`。随后删除旧 `document` 列并安装 v2 `CHECK` 和索引。确认两类迁移均成功后才启动消费者。
 3. 只启动唯一受控的匹配 v2 Worker，启用两类 Document consumer 与用户后处理。执行[全量重建](#document-全量重建)表中的两种 `backfill`，为源库存中的活对象与已删除对象登记严格高于现有发布版本及 Rebuild State 版本的 `sourceVersion`。等待 Outbox、Rebuild State、活文档与墓碑发布以及 Redis Subject Facts 和 Subject Access Barrier 后处理全部收敛。登记成功与队列为空仅作为进度信号。
 4. 在独立进程运行 `user-document verify-postgres`、`user-document verify-redis`、`organization-document verify`，全部须返回 `status=passed` 且退出码为 `0`。核对两表无旧代行、v2 约束均已生效，PG 门禁按源事实核对全部拆列与衍生数组，Redis 门禁核对完整 Facts、墓碑及 Barrier。受控验收后等待测试数据清理与发布重新收敛，再过全部门禁，恢复匹配 v2 版本的读写与常态调度。
 
@@ -88,7 +88,7 @@ pnpm --filter @iam/ops iam-ops organization-document repair -- --limit 500
 
 两类文档均内置于对应 Worker 模块的周期 repair（仅对应 consumer 与开关同开时生效，dashboard-only 不启动；已有外部同类 cron 须停用；需停流切换时停 Worker 或关开关重启并等在途退出）：
 
-用户与组织分别通过 `IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED` 与 `IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED` 启停自动恢复。每组的 `INTERVAL_MS` 控制轮间间隔，`LIMIT` 限制单轮各阶段处理量，`DEADLINE_MS` 限制单轮预算。预算不得超过间隔。变量默认值与约束见 [Worker env](../../apps/worker/src/env.ts)，Compose 开关见[生产应用配置](../../docker/compose.prod.apps.yaml)与[开发配置](../../docker/compose.dev.yaml)。
+用户与组织分别通过 `IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED` 与 `IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED` 启停自动恢复。每组的 `INTERVAL_MS` 控制轮间间隔，`LIMIT` 限制单轮各阶段处理量，`DEADLINE_MS` 限制单轮预算。预算不得超过间隔。变量默认值与约束见 [Worker env](../../apps/iam-backend/src/surfaces/worker/env.ts)，Compose 开关见[生产应用配置](../../docker/compose.prod.apps.yaml)与[开发配置](../../docker/compose.dev.yaml)。
 
 普通失败留待下轮。清理失败会停止后续自动轮次，须排查后重启。自动轮次不使用 `--force`，`exhausted` 仍须人工处理。
 

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { SMS_CODE_REGEX } from "@iam/contracts";
+import { SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import Redis from "ioredis";
 import type { E2EScenarioReferences } from "../seed/seed.ts";

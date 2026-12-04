@@ -1,5 +1,5 @@
-import { OrganizationType } from "@iam/contracts";
-import type { CustomSsoEmployment } from "@iam/custom-sso/wire";
+import { OrganizationType } from "@iam/contracts-core";
+import type { CustomSsoEmployment } from "@iam/contracts-core/custom-sso-wire";
 
 type PresentationEmployment = Omit<CustomSsoEmployment, "organization"> & {
   readonly organization: Omit<CustomSsoEmployment["organization"], "path"> & {

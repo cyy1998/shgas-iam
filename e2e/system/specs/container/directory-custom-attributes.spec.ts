@@ -1,12 +1,13 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { UserDocumentSchema } from "@iam/contracts";
-import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
+import { UserDocumentSchema } from "@iam/contracts-core";
+import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { formatResourceFailure, runOwnedCommand } from "@iam/test-support/owned-command";
 import type { APIResponse } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { type AdminMutation, type AdminRpcInput, callAdminTrpcMutation } from "../../src/admin-rpc";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
 import { startE2EWorker, stopE2EWorker } from "../../src/runtime/e2e-context.ts";
@@ -14,7 +15,6 @@ import { test as gatewayTest } from "../../src/runtime/e2e-test.ts";
 
 const publicationTimeoutMs = 45_000;
 const workspaceRoot = fileURLToPath(new URL("../../", import.meta.url));
-const definitionPath = "/api/iam/admin/custom-attribute-definitions";
 const attributes = [
   { entityType: "user", code: "on_call", displayName: "On call", valueType: "boolean" },
   { entityType: "organization", code: "cost_center", displayName: "Cost center", valueType: "number" },
@@ -121,9 +121,9 @@ test("directory attributes follow Admin writes and Worker publication across Int
     };
   }
 
-  async function mutate(method: "POST" | "PUT", path: string, data: object) {
-    const response = await page.request.fetch(path, { method, headers: { Client: "iam-admin" }, data });
-    expect(await successfulJson(response)).toMatchObject({ code: 200, data: { changed: true } });
+  async function mutate<Path extends AdminMutation>(procedure: Path, input: AdminRpcInput<NoInfer<Path>>) {
+    const result: unknown = await callAdminTrpcMutation(page.request, procedure, input);
+    expect(result).toMatchObject({ changed: true });
   }
 
   async function readInternal() {
@@ -184,15 +184,18 @@ test("directory attributes follow Admin writes and Worker publication across Int
   expect(selectAttributes(previous)).toStrictEqual(omitted);
 
   await test.step("Save definitions and values through Admin and wait for Internal publication", async () => {
-    for (const definition of attributes) await mutate("POST", definitionPath, definition);
-    await mutate("PUT", `/api/iam/admin/users/${encodeURIComponent(adminUsername)}`, {
-      customAttributes: expectedAttributes.user,
+    for (const definition of attributes) await mutate("admin.customAttribute.create", definition);
+    await mutate("admin.user.update", {
+      username: adminUsername,
+      data: { customAttributes: expectedAttributes.user },
     });
-    await mutate("PUT", `/api/iam/admin/organizations/${encodeURIComponent(organizationCode)}`, {
-      customAttributes: expectedAttributes.organization,
+    await mutate("admin.organization.update", {
+      orgCode: organizationCode,
+      data: { customAttributes: expectedAttributes.organization },
     });
-    await mutate("PUT", `/api/iam/admin/positions/${encodeURIComponent(positionCode)}`, {
-      customAttributes: expectedAttributes.position,
+    await mutate("admin.position.update", {
+      posCode: positionCode,
+      data: { customAttributes: expectedAttributes.position },
     });
     await expect
       .poll(async () => selectAttributes(await readInternal()), { timeout: publicationTimeoutMs })
@@ -244,7 +247,7 @@ test("directory attributes follow Admin writes and Worker publication across Int
 
   await test.step("Disable the definitions and observe omission after Worker republishes", async () => {
     for (const { entityType, code } of attributes) {
-      await mutate("POST", `${definitionPath}/enabled`, { entityType, code, enabled: false });
+      await mutate("admin.customAttribute.setEnabled", { entityType, code, enabled: false });
     }
     await expect
       .poll(
@@ -267,7 +270,7 @@ test("directory attributes follow Admin writes and Worker publication across Int
   await test.step("Repair a missed wake and republish the retained user attribute", async () => {
     const { entityType, code } = attributes[0];
     await withStoppedWorker(async (dropWake) => {
-      await mutate("POST", `${definitionPath}/enabled`, { entityType, code, enabled: true });
+      await mutate("admin.customAttribute.setEnabled", { entityType, code, enabled: true });
       await dropWake(code);
       expect(selectAttributes(await readInternal())).toStrictEqual(omitted);
     });

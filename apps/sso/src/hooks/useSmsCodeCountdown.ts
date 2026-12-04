@@ -1,14 +1,17 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { ServiceError } from "@sso/lib/request";
 import { useCallback, useEffect, useState } from "react";
 
-const SMS_SOURCE_WAIT_CODES = new Set<string | number>([ApiErrorCode.SmsSourceLimit, ApiErrorCode.SmsSendRateLimited]);
+const SMS_SOURCE_WAIT_CODES = new Set<string | number>([
+  AuthErrorCode.SmsSourceLimit,
+  AuthErrorCode.SmsSendRateLimited,
+]);
 const SMS_TARGET_WAIT_CODES = new Set<string | number>([
-  ApiErrorCode.SmsCooldown,
-  ApiErrorCode.SmsSendFailed,
-  ApiErrorCode.SmsHourlyLimit,
-  ApiErrorCode.SmsDailyLimit,
-  ApiErrorCode.SmsActivationUnconfirmed,
+  AuthErrorCode.SmsCooldown,
+  AuthErrorCode.SmsSendFailed,
+  AuthErrorCode.SmsHourlyLimit,
+  AuthErrorCode.SmsDailyLimit,
+  AuthErrorCode.SmsActivationUnconfirmed,
 ]);
 
 export function useSmsCodeCountdown(target = "") {

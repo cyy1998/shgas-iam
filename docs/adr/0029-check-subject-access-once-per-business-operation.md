@@ -4,7 +4,7 @@ status: accepted
 
 # 每次业务操作只取得一次 Subject Access 许可
 
-每次独立业务操作在首次取得可信主体后，获取绑定该主体与访问代际的 Subject Access Permission 并固定为本次操作结果（由同操作的分支与主体投影共享）；下一次操作必须重新检查。实现与恢复见 [Subject Access README](../../packages/subject-access/README.md)。
+每次独立业务操作在首次取得可信主体后，获取绑定该主体与访问代际的 Subject Access Permission 并固定为本次操作结果（由同操作的分支与主体投影共享）；下一次操作必须重新检查。实现与恢复见 [Subject Access README](../../apps/iam-backend/src/identity/subject-access/README.md)。
 
 ## 理由与代价
 

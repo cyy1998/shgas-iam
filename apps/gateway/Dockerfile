@@ -29,7 +29,7 @@ FROM deps AS builder
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
-COPY packages/ ./packages/
+COPY packages/contracts-core/ ./packages/contracts-core/
 COPY apps/gateway/ ./apps/gateway/
 RUN pnpm install --offline --frozen-lockfile --filter @iam/gateway-apisix... --prod \
     && pnpm --config.inject-workspace-packages=true --filter @iam/gateway-apisix deploy --prod --offline /deploy/gateway

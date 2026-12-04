@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
 import { runAdminMutation } from "@admin/services/admin-mutation";
-import type { AppRouter } from "@iam/admin-api/trpc";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type AdminOrgInputs = inferRouterInputs<AppRouter>["admin"]["organization"];

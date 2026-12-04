@@ -2,8 +2,9 @@ import { apiClient } from "@admin/lib/api-client";
 import { getOrganization } from "@admin/services/organization";
 import { getPosition } from "@admin/services/position";
 import { getRole } from "@admin/services/role";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { ApiErrorCode, RoleType } from "@iam/contracts";
+import { RoleType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { runAdminMutation } from "./admin-mutation";
 
@@ -26,9 +27,9 @@ export const clientAdmissionService = {
 };
 
 const notFoundCodes = {
-  organization: ApiErrorCode.OrganizationNotFound,
-  position: ApiErrorCode.PositionNotFound,
-  role: ApiErrorCode.RoleNotFound,
+  organization: DirectoryErrorCode.OrganizationNotFound,
+  position: DirectoryErrorCode.PositionNotFound,
+  role: DirectoryErrorCode.RoleNotFound,
 };
 export type AdmissionReferenceKind = keyof typeof notFoundCodes;
 export type AdmissionReferenceStatus = "found" | "missing" | "unavailable";

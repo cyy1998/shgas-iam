@@ -5,7 +5,7 @@
 ## 逻辑拓扑
 
 - **入口与网关**：浏览器（`apps/admin`、`apps/sso` 静态资源）与第三方协议客户端经 **APISIX** 访问后端与业务 upstream；APISIX 通过 `forward-auth` 将用户会话鉴权转给 `sso-api`，将应用密钥鉴权转给 `integration-api`。配置调用方直连或经管理网访问 `apps/gateway`（`@iam/gateway-apisix`），后者只读认证 PostgreSQL Client 记录并调用 APISIX Admin API（底层存 etcd）。
-- **无同步 RPC 的运行时**：`apps/auth-api`（认证/能力发现/风控/企微扫码/短信/账号自助）、`apps/sso-api`（Custom SSO/OIDC/网关用户鉴权）、`apps/integration-api`（M2M 鉴权/目录查询/委托/历史集成写）、`apps/admin-api`（Admin REST/tRPC）、`apps/worker`（队列消费/周期 repair/任职日度任务）与 `apps/ops`（一次性人工维护 CLI）均为 Bun 进程，各自经共享 `packages/*` 直连 PostgreSQL 与 Redis，**三个公共后端之间无同步 HTTP RPC**。每个 `auth-api` 与 `sso-api` 容器实例绑定单一入口 origin（`IAM_AUTH_API_SSO_ORIGIN`、`IAM_SSO_API_SSO_ORIGIN`），应用代码不含内外网分支；多入口（如内网与公网）部署使用同一镜像按入口分别运行独立容器实例，由 APISIX 按 `http_host` 分发。
+- **独立后端进程**。Auth 处理认证与账号自助，SSO 处理 Custom SSO、OIDC 和网关用户鉴权，Integration 处理 M2M、目录与委托，Admin 提供管理 tRPC。Worker 常驻消费并执行周期任务，Ops 单次运行人工维护。六个角色在 `apps/iam-backend` 中装配，各自直连所需的 PostgreSQL 或 Redis，无服务间同步 HTTP RPC。每个 `auth-api` 和 `sso-api` 容器绑定单一 origin（`IAM_AUTH_API_SSO_ORIGIN`、`IAM_SSO_API_SSO_ORIGIN`）。多入口分别运行独立实例，由 APISIX 按 `http_host` 分发。
 - **外部出口**：`auth-api` 连接短信网关与企业微信，`integration-api` 按需连接短信网关；外部发送均不可随数据库事务回滚。
 
 ### 请求入口与后台任务
@@ -18,9 +18,12 @@
 | `/api/iam/auth/*`，以及固定的 `/sso/thirdparty/*`、`/sso/third-party/wx`、`/sso/wechat-qr/mobile/*` | Auth API            |
 | `/sso/*` 在线协议、`/oidc` 及子路径、`/api/iam/sso/authz`、`/api/iam/sso/user-info`                 | SSO API             |
 | `/api/iam/internal/*`、`/api/iam/delegations` 及子路径                                              | Integration API     |
-| `/api/iam/admin/*`、`/api/iam/rpc/*`                                                                | Admin API           |
+| `/api/iam/rpc/*`                                                                                    | Admin API           |
 
-- **仓库布局与禁改目录**：`pnpm` workspace 包含 `apps/*`、`packages/*` 与 `e2e/system`，仓库级部署配置位于工作区包之外的 `docker/`。**`apps/admin-api/static/` 与 `apps/sso/public/cap/` 为 vendored 静态资源，非任务明确要求禁止手改**（生成产物 `**/dist/`、`**/out/`、`**/coverage/`、`**/test-results/`、`**/node_modules/` 同理）。
+Admin 的业务入口仅使用 tRPC。容器在本地端口 30001 检查 `/ready`。
+
+- **生产工作区**。四个应用位于 `apps/{iam-backend,gateway,sso,admin}`，三个浏览器契约包位于 `packages/{contracts-core,contracts-auth,contracts-directory}`。部署配置在 `docker/`。
+- **禁改目录**。仅在任务明确要求时修改 vendored 静态资源 `apps/sso/public/cap/` 或生成产物。
 
 ## 信任边界
 
@@ -38,7 +41,7 @@
 | Organization Document                | PostgreSQL Outbox、Rebuild State、文档与墓碑               | 独立读模型与 Worker 恢复两阶段工作                      |
 | UserSession、ClientSession、登录限制 | Redis 实时状态                                             | Session Kernel / Login Restriction；丢失不可从审计重建  |
 | Subject Access                       | Redis 请求时屏障（恢复依据为 PG 账号与 transition intent） | 生命周期协调器与 Worker 对照当前 Facts 收敛             |
-| Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                               | `@iam/client-snapshot` 维护，Ops 执行修复与独立核验     |
+| Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                               | Client Snapshot 模块维护，Ops 执行修复与独立核验        |
 | 重建队列                             | PostgreSQL 持久待处理事实                                  | 队列仅负责唤醒，repair 补偿丢失唤醒                     |
 | 业务审计                             | PostgreSQL 审计表                                          | 各业务入口按审计契约写入                                |
 | 运行日志                             | 应用 stdout/stderr                                         | 外部统一监控平台负责采集、存储、展示与告警              |
@@ -48,17 +51,19 @@
 
 ## 一致性边界
 
-| 场景               | 必须理解的边界                                                 | 详细出处                                                                            |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入               | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)           |
-| 账号访问           | 单次业务操作固定一次许可，新操作重查；重启用不恢复旧代         | [Subject Access](../../packages/subject-access/README.md#单次操作许可)              |
-| Client 配置        | 一次获取固定一份快照；传播失败须显式修复                       | [Client Snapshot](../../packages/client-snapshot/README.md#读取与失效)              |
-| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                 | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                  |
-| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                   | [组织发布与核验](../../packages/documents/README.md#organization-search-发布与核验) |
-| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                   | [Session Kernel](../../packages/session-kernel/README.md#会话与可信观察)            |
-| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复 | [Gateway README](../../apps/gateway/README.md)                                      |
+| 场景               | 必须理解的边界                                                 | 详细出处                                                                                             |
+| ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入               | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)                            |
+| 账号访问           | 单次业务操作固定一次许可，新操作重查；重启用不恢复旧代         | [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md#单次操作许可)          |
+| Client 配置        | 一次获取固定一份快照；传播失败须显式修复                       | [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md#读取与失效)          |
+| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                 | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                                   |
+| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                   | [组织发布与核验](../../apps/iam-backend/src/documents/core/README.md#organization-search-发布与核验) |
+| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                   | [Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md#会话与可信观察)        |
+| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复 | [Gateway README](../../apps/gateway/README.md)                                                       |
 
 ## 部署与观测
+
+四份生产 Dockerfile 分别位于四个应用工作区。Auth、SSO API、Integration、Admin API、Worker 和 Ops 共享 `IAM_BACKEND_IMAGE`，各自启动 `dist/<role>/index.js`。
 
 生产 Compose 分为 `data`、`apps`、`gateway` 和一次性 `ops`。前三者共用 `iam-service-prod` project，队列巡检使用 `apps` 中 `ops` profile 的 `worker-dashboard`。参见[部署手册](../releases/deployment.md)。
 

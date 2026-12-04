@@ -1,0 +1,141 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
+import { backendEnvFields, intString, parseEnvSchema } from "@backend/platform/runtime/env-schema";
+import { z } from "zod";
+import type { CommandContext } from "./command-context";
+
+/** Only the Ops entrypoint loads its environment file; inherited process variables take precedence. */
+export function loadOpsEnvironment(file = new URL("../../../env/ops/.env", import.meta.url)) {
+  try {
+    const values = parseEnv(readFileSync(file, "utf8"));
+    for (const [key, value] of Object.entries(values)) {
+      if (process.env[key] === undefined) process.env[key] = value;
+    }
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+}
+
+const logging = {
+  NODE_ENV: backendEnvFields.nodeEnv,
+  IAM_OPS_LOG_LEVEL: backendEnvFields.logLevel,
+  IAM_OPS_LOG_FORMAT: backendEnvFields.logFormat,
+};
+const postgres = {
+  IAM_OPS_DATABASE_URL: backendEnvFields.databaseUrl,
+};
+const RawOpsEnvSchema = z.object({
+  ...postgres,
+  ...logging,
+});
+const redis = {
+  IAM_OPS_REDIS_URL: backendEnvFields.redisUrl,
+};
+const userDocument = {
+  IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: intString({ default: 100, min: 1 }),
+  IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
+};
+
+function parse<T extends z.ZodObject>(
+  schema: T,
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"],
+): z.output<T> {
+  return parseEnvSchema(schema, source, {
+    label: "Ops",
+    writeError: (message) => stderr.write(message),
+    includeRuleDescriptions: false,
+  });
+}
+
+function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {
+  return {
+    databaseUrl: raw.IAM_OPS_DATABASE_URL,
+    nodeEnv: raw.NODE_ENV,
+    log: { level: raw.IAM_OPS_LOG_LEVEL, format: raw.IAM_OPS_LOG_FORMAT },
+  };
+}
+
+export function parseOfflineMaintenanceEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  return parse(z.object(redis), source, stderr).IAM_OPS_REDIS_URL;
+}
+export function parseEmploymentCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  return toPostgresCommandEnv(parse(RawOpsEnvSchema, source, stderr));
+}
+export function parseAuditActionMaintenanceCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const raw = parse(z.object(postgres), source, stderr);
+  return { databaseUrl: raw.IAM_OPS_DATABASE_URL };
+}
+export function parseUserDocumentPostgresReadinessCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const raw = parse(RawOpsEnvSchema.extend(userDocument), source, stderr);
+  return {
+    ...toPostgresCommandEnv(raw),
+    userDocument: {
+      rebuildBatchSize: raw.IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE,
+      backfillBatchSize: raw.IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE,
+    },
+  };
+}
+export function parseUserDocumentCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const base = parseUserDocumentPostgresReadinessCommandEnv(source, stderr);
+  const raw = parse(
+    z.object({
+      IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
+    }),
+    source,
+    stderr,
+  );
+  return {
+    ...base,
+    redis: parseOfflineMaintenanceEnv(source, stderr),
+    userDocument: { ...base.userDocument, repairStaleSeconds: raw.IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS },
+  };
+}
+export type UserDocumentCommandEnv = ReturnType<typeof parseUserDocumentCommandEnv>;
+
+export function parseOrganizationDocumentVerifyCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  return parseEmploymentCommandEnv(source, stderr);
+}
+export function parseOrganizationDocumentBackfillCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const raw = parse(
+    z.object({
+      IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
+      IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
+      IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
+    }),
+    source,
+    stderr,
+  );
+  return {
+    ...parseEmploymentCommandEnv(source, stderr),
+    redis: parseOfflineMaintenanceEnv(source, stderr),
+    organizationDocument: {
+      backfillBatchSize: raw.IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE,
+      repairStaleSeconds: raw.IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS,
+    },
+  };
+}
+export type OrganizationDocumentBackfillCommandEnv = ReturnType<typeof parseOrganizationDocumentBackfillCommandEnv>;
+export type OrganizationDocumentVerifyCommandEnv = ReturnType<typeof parseOrganizationDocumentVerifyCommandEnv>;

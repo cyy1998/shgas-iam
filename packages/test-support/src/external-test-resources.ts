@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import { type RedisConfig, redisUrlString } from "@iam/runtime/redis/config";
 import Redis from "ioredis";
+import { type RedisConfig, redisUrlString } from "../../../apps/iam-backend/src/platform/runtime/redis/config.ts";
 
 export const TEST_REDIS_URL_ENV = "IAM_TEST_REDIS_URL";
 

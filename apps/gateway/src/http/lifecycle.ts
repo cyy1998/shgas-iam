@@ -1,4 +1,4 @@
-import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { GatewayError } from "../services/gateway/gateway.error";
 
 export function createGatewayLifecycle() {

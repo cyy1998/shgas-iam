@@ -1,4 +1,5 @@
-import { ApiErrorCode, OrganizationType } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { CommonErrorCode, OrganizationType } from "@iam/contracts-core";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ it("recovers mobile binding after a missing response and a spent SMS code", asyn
     http.post<never, { phoneNumber: string; code: string }>("*/api/iam/auth/account/mobile", async ({ request }) => {
       writes.push(await request.json());
       if (writes.length === 1) return HttpResponse.error();
-      if (writes.length === 2) return serviceFailure(400, ApiErrorCode.InvalidVerificationCode, "验证码错误");
+      if (writes.length === 2) return serviceFailure(400, AuthErrorCode.InvalidVerificationCode, "验证码错误");
       return ok(null);
     }),
   );
@@ -126,7 +127,7 @@ it("logs out through the discovered endpoint preserving the business destination
 
 it("starts first-party authorization for an anonymous profile request", async () => {
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  server.use(http.get(userInfoPath, () => serviceFailure(401, ApiErrorCode.Unauthorized, "未登录")));
+  server.use(http.get(userInfoPath, () => serviceFailure(401, CommonErrorCode.Unauthorized, "未登录")));
   renderSsoApp("/portal/userInfo");
 
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));

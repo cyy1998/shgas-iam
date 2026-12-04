@@ -1,4 +1,4 @@
-import { ClientCodeSchema } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import { clientStatus } from "@sso/services/open";
 import { Card, Typography } from "antd";
 import { useEffect, useState } from "react";

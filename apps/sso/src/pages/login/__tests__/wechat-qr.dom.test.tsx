@@ -1,4 +1,4 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -163,8 +163,8 @@ it("rejects malformed WeCom codes and submits a six-digit string with leading ze
 });
 
 it.each([
-  [ApiErrorCode.SmsHourlyLimit, "3599", "该手机号一小时内发送次数已达上限，请稍后重试"],
-  [ApiErrorCode.SmsDailyLimit, "86399", "该手机号一天内发送次数已达上限，请稍后重试"],
+  [AuthErrorCode.SmsHourlyLimit, "3599", "该手机号一小时内发送次数已达上限，请稍后重试"],
+  [AuthErrorCode.SmsDailyLimit, "86399", "该手机号一天内发送次数已达上限，请稍后重试"],
 ] as const)("shows the server wait for %s during WeCom binding", async (code, wait, message) => {
   server.use(
     http.post(`*${basePath}/${requestId}/bind/sms/send`, () =>

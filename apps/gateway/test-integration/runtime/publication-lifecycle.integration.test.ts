@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
 import { connect } from "node:net";
-import { ClientStatus } from "@iam/contracts";
-import { clients } from "@iam/db/schema";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { ClientStatus } from "@iam/contracts-core";
 import { bounded } from "../support/apisix.fixture";
+import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 import { withGatewayLifecycleFixture } from "../support/gateway-lifecycle.fixture";
 import { verifySevenKinds } from "../support/seven-kinds.fixture";
 
-const getDatabase = useDrizzlePostgresTestHarness();
+const getDatabase = useGatewayTestDatabase();
 
 test("a real TCP disconnect leaves the original publish running once and busy until completion", async () => {
   await withGatewayLifecycleFixture(
@@ -68,11 +67,10 @@ test("the service deadline blocks a disconnected publish even when its original 
 
 test("the Gateway publishes seven resource kinds and drains an in-flight apply before shutdown", async () => {
   await withGatewayLifecycleFixture(getDatabase(), async ({ proxy, remote, database, startGateway, body }) => {
-    await database.db.insert(clients).values({
+    await seedGatewayClient(database, {
       clientCode: "iam",
       clientName: "IAM",
       clientSecret: "lifecycle-client-key",
-      extAttributes: {},
       status: ClientStatus.Enable,
     });
     const gateway = await startGateway();

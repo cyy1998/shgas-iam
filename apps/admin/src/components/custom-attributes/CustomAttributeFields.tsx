@@ -1,5 +1,5 @@
 import { ProForm } from "@ant-design/pro-components";
-import type { CustomAttributeDefinition, CustomAttributeValue } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributeValue } from "@iam/contracts-core/custom-attributes";
 import { Button, Input, InputNumber, Select, Space } from "antd";
 import { useId } from "react";
 import styles from "./CustomAttributes.module.less";

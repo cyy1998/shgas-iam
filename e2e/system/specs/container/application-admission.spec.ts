@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { callAdminTrpcQuery } from "../../src/admin-rpc";
 import {
   expectRpcMutationResult,
   isSuccessfulRpcResponse,
@@ -154,11 +155,8 @@ async function setAdmission(page: Page, clientCode: string, enabled: boolean) {
 }
 
 async function expectPersistedAdmission(page: Page, clientCode: string, enabled: boolean, filter: unknown) {
-  const response = await page.request.get(`/api/iam/admin/clients/${encodeURIComponent(clientCode)}/admission`, {
-    headers: { Client: "iam-admin" },
-  });
-  expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject({ code: 200, data: { enabled, filter } });
+  const detail = await callAdminTrpcQuery(page.request, "admin.clientAdmission.detail", { clientCode });
+  expect(detail).toMatchObject({ enabled, filter });
 }
 
 function newCustomRequest(origin: string, clientCode: string) {

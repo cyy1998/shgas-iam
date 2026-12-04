@@ -1,0 +1,27 @@
+export const AuthErrorCode = {
+  InvalidLoginCredential: "LOGIN.INVALID_CREDENTIAL",
+  LoginFailed: "LOGIN.FAILED",
+  InvalidVerificationCode: "LOGIN.INVALID_VERIFICATION_CODE",
+  HumanVerificationRequired: "LOGIN.HUMAN_VERIFICATION_REQUIRED",
+  LoginProtectionUnavailable: "LOGIN_PROTECTION_UNAVAILABLE",
+  InvalidHumanVerificationSite: "HUMAN_VERIFICATION.INVALID_SITE",
+  ImageCaptchaCooldown: "HUMAN_VERIFICATION.IMAGE_COOLDOWN",
+  ImageCaptchaTicketExpired: "HUMAN_VERIFICATION.IMAGE_TICKET_EXPIRED",
+  RecoveryRateLimited: "RECOVERY.RATE_LIMITED",
+  RecoveryUnavailable: "RECOVERY.UNAVAILABLE",
+  SmsSourceLimit: "SMS.SOURCE_LIMIT",
+  SmsCooldown: "SMS.COOLDOWN",
+  SmsSendRateLimited: "SMS.SEND_RATE_LIMITED",
+  SmsHourlyLimit: "SMS.HOURLY_LIMIT",
+  SmsDailyLimit: "SMS.DAILY_LIMIT",
+  SmsActivationUnconfirmed: "SMS.ACTIVATION_UNCONFIRMED",
+  SmsChallengeExpired: "SMS.CHALLENGE_EXPIRED",
+  SmsSendFailed: "SMS.SEND_FAILED",
+  SmsUnavailable: "SMS.UNAVAILABLE",
+  InvalidSsoClient: "SSO.INVALID_CLIENT",
+  SsoClientAuthRateLimited: "SSO.CLIENT_AUTH_RATE_LIMITED",
+  InvalidRedirectUri: "SSO.INVALID_REDIRECT_URI",
+  InvalidAuthCode: "SSO.INVALID_AUTH_CODE",
+} as const;
+
+export type AuthErrorCode = (typeof AuthErrorCode)[keyof typeof AuthErrorCode];

@@ -1,5 +1,5 @@
 import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
-import type { AdminAuthorizationDecision } from "@iam/contracts";
+import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Button, Tooltip } from "antd";
 import type { ReactNode } from "react";

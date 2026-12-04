@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, globSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const ROOT_DOCUMENTATION_FILES = ["README.md", "AGENTS.md", "GLOSSARY.md"];
@@ -8,6 +8,7 @@ export const FORBIDDEN_SUB_ROUTERS = ["docs/features/README.md", "docs/guides/RE
 export const PROMPT_LINK_CHECK_DIR = ".sandcastle/prompts";
 
 function isWorkspaceReadme(path: string): boolean {
+  if (path.startsWith("apps/iam-backend/src/")) return path.endsWith("/README.md");
   const [root, workspace, file, ...rest] = path.split("/");
   return (
     root !== undefined &&
@@ -29,7 +30,7 @@ export function isDocumentationPath(path: string): boolean {
 }
 
 export function collectManagedWorkspaceReadmes(repoRoot: string): string[] {
-  const files = [...EXTRA_MANAGED_DOCS];
+  const files = [...EXTRA_MANAGED_DOCS, ...globSync("apps/iam-backend/src/**/README.md", { cwd: repoRoot })];
 
   for (const root of WORKSPACE_README_ROOTS) {
     const absoluteRoot = join(repoRoot, root);

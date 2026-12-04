@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { ApiErrorCode } from "@iam/contracts";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type SessionManagementInputs = inferRouterInputs<AppRouter>["admin"]["sessionManagement"];
@@ -101,7 +101,7 @@ export async function listSessions(input: SessionListInput) {
     return await apiClient.admin.sessionManagement.listSessions.query(input);
   } catch (error) {
     throw new SessionListError(
-      getServiceCode(error) === ApiErrorCode.AdminLoginStateUnavailable
+      getServiceCode(error) === DirectoryErrorCode.AdminLoginStateUnavailable
         ? SessionListErrorKind.LoginStateUnavailable
         : SessionListErrorKind.RequestFailed,
       error,
@@ -114,7 +114,7 @@ export async function listLoginRestrictions(input: LoginRestrictionListInput) {
     return await apiClient.admin.sessionManagement.listLoginRestrictions.query(input);
   } catch (error) {
     throw new LoginRestrictionListError(
-      getServiceCode(error) === ApiErrorCode.AdminLoginStateUnavailable
+      getServiceCode(error) === DirectoryErrorCode.AdminLoginStateUnavailable
         ? LoginRestrictionListErrorKind.LoginStateUnavailable
         : LoginRestrictionListErrorKind.RequestFailed,
       error,
@@ -144,17 +144,19 @@ function getServiceCode(error: unknown) {
 }
 
 function toSessionRevokeErrorKind(serviceCode: unknown): SessionRevokeErrorKindValue {
-  if (serviceCode === ApiErrorCode.AdminLoginStateAuditFailedAfterEffect)
+  if (serviceCode === DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect)
     return SessionRevokeErrorKind.AuditFailedAfterEffect;
-  if (serviceCode === ApiErrorCode.AdminSessionCurrentProtected) return SessionRevokeErrorKind.CurrentSessionProtected;
-  if (serviceCode === ApiErrorCode.AdminLoginStateUnavailable) return SessionRevokeErrorKind.LoginStateUnavailable;
+  if (serviceCode === DirectoryErrorCode.AdminSessionCurrentProtected)
+    return SessionRevokeErrorKind.CurrentSessionProtected;
+  if (serviceCode === DirectoryErrorCode.AdminLoginStateUnavailable)
+    return SessionRevokeErrorKind.LoginStateUnavailable;
   return SessionRevokeErrorKind.RequestFailed;
 }
 
 function toLoginRestrictionReleaseErrorKind(serviceCode: unknown): LoginRestrictionReleaseErrorKindValue {
-  if (serviceCode === ApiErrorCode.AdminLoginStateAuditFailedAfterEffect)
+  if (serviceCode === DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect)
     return LoginRestrictionReleaseErrorKind.AuditFailedAfterEffect;
-  if (serviceCode === ApiErrorCode.AdminLoginStateUnavailable)
+  if (serviceCode === DirectoryErrorCode.AdminLoginStateUnavailable)
     return LoginRestrictionReleaseErrorKind.LoginStateUnavailable;
   return LoginRestrictionReleaseErrorKind.RequestFailed;
 }

@@ -20,27 +20,7 @@ services:
     build:
       args: *official-npm-args
       additional_contexts: *official-bun-contexts
-      cache_from: ["type=gha,scope=e2e-auth-api"]
-  sso-api:
-    build:
-      args: *official-npm-args
-      additional_contexts: *official-bun-contexts
-      cache_from: ["type=gha,scope=e2e-sso-api"]
-  integration-api:
-    build:
-      args: *official-npm-args
-      additional_contexts: *official-bun-contexts
-      cache_from: ["type=gha,scope=e2e-integration-api"]
-  admin-api:
-    build:
-      args: *official-npm-args
-      additional_contexts: *official-bun-contexts
-      cache_from: ["type=gha,scope=e2e-admin-api"]
-  worker:
-    build:
-      args: *official-npm-args
-      additional_contexts: *official-bun-contexts
-      cache_from: ["type=gha,scope=e2e-worker"]
+      cache_from: ["type=gha,scope=e2e-backend"]
   gateway-api:
     build:
       args: *official-npm-args

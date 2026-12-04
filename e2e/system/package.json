@@ -7,17 +7,13 @@
     "kind": "e2e"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
-    "@iam/db": "workspace:*",
-    "@iam/documents": "workspace:*",
-    "@iam/domain": "workspace:*",
-    "@iam/jobs": "workspace:*",
-    "@iam/runtime": "workspace:*",
-    "@iam/subject-access": "workspace:*",
+    "@iam/contracts-auth": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "bcrypt-ts": "^9.0.3",
     "drizzle-orm": "1.0.0-rc.2",
-    "postgres": "^3.4.9",
-    "ioredis": "^6.0.0"
+    "ioredis": "^6.0.0",
+    "postgres": "^3.4.9"
   },
   "scripts": {
     "runtime:build-images": "bun src/runtime/cli.ts build-images",
@@ -33,6 +29,7 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "devDependencies": {
+    "@iam/backend": "workspace:*",
     "@iam/test-support": "workspace:*",
     "@playwright/test": "^1.65.1",
     "@types/bun": "latest",

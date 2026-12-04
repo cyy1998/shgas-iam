@@ -1,4 +1,4 @@
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { confirmModal, findModal } from "~admin/test/mocks/factories";

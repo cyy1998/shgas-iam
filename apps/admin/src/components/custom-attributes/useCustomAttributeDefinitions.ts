@@ -1,5 +1,5 @@
 import { listCustomAttributeDefinitions } from "@admin/services/custom-attribute";
-import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
 import { useEffect, useState } from "react";
 
 type State =

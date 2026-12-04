@@ -1,6 +1,6 @@
 # 登录与会话
 
-用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，CLI 环境变量规则见 [Ops README](../../apps/ops/README.md)。
+用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，生产维护从目标版本的 `IAM_BACKEND_IMAGE` 启动 [Ops](deployment.md#一次性-ops-维护环境)。源码执行与环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
 
 ## 密码登录配置
 
@@ -45,7 +45,7 @@
 
 ## OIDC 入口配置
 
-- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套同镜像容器，共享 PostgreSQL、Redis 与签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
+- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE` 并分别启动 `dist/auth/index.js` 或 `dist/sso/index.js`。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
 - **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
 
 ## OIDC 签名密钥轮换
@@ -109,21 +109,21 @@
 2. 同范围依次执行（单 owner 时三命令统一换目标 owner；`inventory`/`verify` 需 `SCAN`，`apply` 另需 `UNLINK`）：
 
    ```bash
-   pnpm --filter @iam/ops iam-ops session inventory -- --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
-   pnpm --filter @iam/ops iam-ops session apply -- --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
-   pnpm --filter @iam/ops iam-ops session verify -- --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session inventory --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session apply --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session verify --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
    ```
 
 3. `apply` 退出 0 且 `status=completed` 后，`verify` 须完整扫描退出 0 且 `matching=0` 方可放流。失败、超时或中断时（跨 owner 非原子）须重新 `inventory` 核对残留后再清理与 `verify`。IAM 清理不保证第三方本地会话或离线 ID Token 失效。
 
 ## Client Snapshot 修复
 
-- **定向修复**（已确认故障仅限单应用协议 Snapshot，可在线执行）：`pnpm --filter @iam/ops iam-ops client-snapshot repair -- --client-code alpha`，确认退出 0 且 `scope=client-protocol-snapshot` 后经协议入口核验。
+- **定向修复**（已确认故障仅限单应用协议 Snapshot，可在线执行）：`pnpm --filter @iam/backend iam-ops client-snapshot repair --client-code alpha`，确认退出 0 且 `scope=client-protocol-snapshot` 后经协议入口核验。
 - **全量恢复**（通用 Client 缓存失效失败、影响范围未知或 Redis 备份恢复；Internal API Secret 轮换失败时旧 Secret 键无 TTL 须立即关受影响入口）：停用相关认证/协议/集成/管理入口并冻结 Client 写入、排空在途请求后执行：
 
   ```bash
-  pnpm --filter @iam/ops iam-ops client-snapshot repair -- --all --writers-stopped --drained
-  pnpm --filter @iam/ops iam-ops client-snapshot verify -- --all --writers-stopped --drained
+  pnpm --filter @iam/backend iam-ops client-snapshot repair --all --writers-stopped --drained
+  pnpm --filter @iam/backend iam-ops client-snapshot verify --all --writers-stopped --drained
   ```
 
   确认 `repair` 返回 `scope=all-client-runtime-caches` 且在任何 reader 回源前 `verify` 完整扫描 `matching=0`；随后受限验证当前配置、新旧 Internal Secret 鉴权与 Admin 写后失效，通过再放流。

@@ -1,4 +1,4 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 
 export class AdminMutationCommittedError extends Error {
   constructor(cause: unknown) {
@@ -19,7 +19,7 @@ export async function runAdminMutation<T>(mutation: () => Promise<T>): Promise<T
       typeof error.data === "object" &&
       error.data !== null &&
       "serviceCode" in error.data &&
-      error.data.serviceCode === ApiErrorCode.AdminMutationCommitted
+      error.data.serviceCode === DirectoryErrorCode.AdminMutationCommitted
     ) {
       throw new AdminMutationCommittedError(error);
     }

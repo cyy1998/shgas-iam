@@ -11,7 +11,7 @@ import {
   type OrganizationTreeNode,
   updateOrganizationStatus,
 } from "@admin/services/organization";
-import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts";
+import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts-core";
 import { Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import styles from "../OrganizationsPage.module.less";

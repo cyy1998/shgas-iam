@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { ApiErrorCode, UserType } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { UserType } from "@iam/contracts-core";
 import { devices, expect, type Page } from "@playwright/test";
+import { callAdminTrpcMutation } from "../../src/admin-rpc";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { standInForWecomAuthorization } from "../../src/journeys/wecom-journey.ts";
 import { type E2ERunContext, readDeliveredSmsCode } from "../../src/runtime/e2e-context.ts";
@@ -94,12 +96,13 @@ test("WeCom password binding accepts a password with edge spaces and continues t
   const admin = await browser.newContext({ baseURL: adminOrigin });
   try {
     await loginToAdmin({ adminPassword, adminUsername, origin: adminOrigin, page: await admin.newPage() });
-    const created = await admin.request.post("/api/iam/admin/users", {
-      headers: { Client: "iam-admin" },
-      data: { username, password, name: "E2E WeCom Password User", userType: UserType.Formal },
+    const created = await callAdminTrpcMutation(admin.request, "admin.user.create", {
+      username,
+      password,
+      name: "E2E WeCom Password User",
+      userType: UserType.Formal,
     });
-    expect(created.status()).toBe(200);
-    expect(await created.json()).toMatchObject({ data: { result: { username, generatedPassword: null } } });
+    expect(created).toMatchObject({ result: { username, generatedPassword: null } });
     await expect
       .poll(async () => {
         const profile = await page.request.get(`${origin}/api/iam/internal/users/${username}`, {
@@ -112,7 +115,7 @@ test("WeCom password binding accepts a password with edge spaces and continues t
     await confirmWecom(page, await phone.newPage(), authorization.url, firstBindingMember, runtime);
     const rejected = await submitPassword(page, username, password.trim());
     expect(rejected.status()).toBe(400);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await rejected.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
     const bound = await submitPassword(page, ` ${username} `, password);
     expect(new URL(bound.url()).pathname).toBe(new URL(rejected.url()).pathname);
     expect(bound.status()).toBe(200);
@@ -158,7 +161,7 @@ test("WeCom SMS binding continues the original Custom SSO application after swit
     ]);
     expect(rejected.status()).toBe(400);
     expect(`${new URL(rejected.url()).pathname}/send`).toBe(new URL(sent.url()).pathname);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await rejected.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
     await codeField.fill(code);
     const [bound] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/bind/sms")),
@@ -188,23 +191,22 @@ test("application admission can reject a WeCom password binding login while pres
   const phone = await browser.newContext({ ...devices["Pixel 7"] });
   const nextDesktop = await browser.newContext();
   let policyEnabled = false;
-  const admission = `/api/iam/admin/clients/${encodeURIComponent(client)}/admission`;
-  const headers = { Client: "iam-admin" };
 
   async function setPolicy(enabled: boolean) {
-    const response = await admin.request.post(`${admission}/enabled`, { headers, data: { enabled } });
-    expect(response.status()).toBe(200);
-    expect(await response.json()).toMatchObject({ data: { changed: true, result: { enabled } } });
+    const result = await callAdminTrpcMutation(admin.request, "admin.clientAdmission.setEnabled", {
+      clientCode: client,
+      data: { enabled },
+    });
+    expect(result).toMatchObject({ changed: true, result: { enabled } });
     policyEnabled = enabled;
   }
 
   try {
     await loginToAdmin({ adminPassword, adminUsername, origin: adminOrigin, page: await admin.newPage() });
-    const saved = await admin.request.post(admission, {
-      headers,
+    await callAdminTrpcMutation(admin.request, "admin.clientAdmission.save", {
+      clientCode: client,
       data: { filter: { field: "username", op: "eq", value: adminUsername } },
     });
-    expect(saved.status()).toBe(200);
     await setPolicy(true);
 
     const denied = customAuthorization(origin, client);

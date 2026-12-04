@@ -1,4 +1,4 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
 import { expect, type Page } from "@playwright/test";
 import { type E2ERunContext, readDeliveredSmsCode } from "../../src/runtime/e2e-context.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
@@ -58,7 +58,7 @@ test("the post-login phone prompt sends and binds only through the IAM root sess
   expect(rejectedBinding.status()).toBe(401);
   const retired = await page.request.post(`${origin}/api/iam/auth/sms/send`, { data: { ...data, usage: "bindPhone" } });
   expect(retired.status()).toBe(422);
-  expect(await retired.json()).toMatchObject({ code: ApiErrorCode.ValidationFailed });
+  expect(await retired.json()).toMatchObject({ code: CommonErrorCode.ValidationFailed });
 
   await openLogin(page, runtime);
   await page.getByLabel("工号 / 账号").fill(runtime.references.adminUsername);

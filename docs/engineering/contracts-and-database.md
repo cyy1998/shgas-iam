@@ -1,33 +1,32 @@
 # 共享契约与数据库
 
-本文规定共享包选址、浏览器安全边界、DTO 演进与持久化约束。业务机制见[后端架构](backend-architecture.md)。
+工作区依赖按消费者和运行环境划分。后端领域逻辑、仓储与协议适配留在 `apps/iam-backend`。业务机制见[后端架构](backend-architecture.md)。
 
 ## 共享代码选址
 
-按实际消费者与运行环境选址；仅因文件名带 DTO 或“未来可能复用”不单设共享包（单 app 专属代码留在 app 内部）：
+| 浏览器契约包               | 职责                                                       |
+| -------------------------- | ---------------------------------------------------------- |
+| `@iam/contracts-core`      | 公共枚举、HTTP 响应与状态码、协议 wire、主体投影、文档结构 |
+| `@iam/contracts-auth`      | 登录、认证续接与登录凭证                                   |
+| `@iam/contracts-directory` | 目录、管理授权、审计与生成的 Admin tRPC 契约               |
 
-- **`@iam/contracts`**：跨端或跨应用稳定枚举、schema、类型与紧贴契约的 helper（`@iam/contracts/http` 导出数字字面量 HTTP 状态码）。
-- **`@iam/domain`**：同时包含纯业务规则（不依赖 DB/OpenAPI/网络/runtime，亦不反向依赖 DTO）与后端复用的 DB 派生 DTO/mapper/audit helper，**不能把整个包视为浏览器安全或纯模块**。
-- **专用业务能力包**：将跨应用共用的领域能力放入其所属模块，入口见[模块实现契约](../index.md#模块实现契约)。有浏览器消费者时仅通过显式 `/wire` 子路径暴露（如 `@iam/custom-sso/wire`、`@iam/delegation/wire`）或独立薄包（如 `@iam/login-credential`），隔离场景通过窄子路径解耦（如 `auth-api` 仅消费 `@iam/oidc/wechat-qr`）。
-- **基础设施包**：`db`（schema/relations/migrations/query helpers）、`api-core`（Hono/OpenAPI/tRPC 装配与认证中间件）、`jobs`（BullMQ 资源与队列接线）、`runtime`（日志/观测/Redis/进程/维护/通用错误）、`unit-of-work`（事务与 `afterCommit`）、`test-support`（仅开发与测试依赖）。
+三个契约包均可由浏览器直接消费。纯后端规则归所属领域模块。HTTP adapter 负责 OpenAPI 注解，`platform/db` 负责持久化。跨角色共用实现见[模块实现契约](../index.md#模块实现契约)。
 
 ## 公开接口与运行环境
 
-- **公开出口**：跨包只消费 `package.json` 声明的导出，禁跨包相对路径或未公开深路径。
-- **数据库入口**：`@iam/db` 根入口仅导出 `Database`、`DbTransaction` 和 `DbClient` 类型。生产模块通过公开子路径消费数据库运行时导出，由各应用的 composition 管理连接生命周期。
-- **生产依赖**：受保护工作区的 `dependencies` 中，`@iam/*` 依赖须由生产 `src/` 静态 import 或 re-export 使用。仅测试或构建期使用的依赖放入 `devDependencies`，无消费者的依赖直接移除。
-- **HTTP 边界**：`@iam/api-core` 通过共享契约识别 Subject Access 错误。`@iam/documents` 提供纯 Zod schema，HTTP 路由所属应用负责 OpenAPI 注解。
-- **浏览器安全陷阱**：浏览器代码仅 value-import `contracts`、`login-credential` 或显式浏览器子路径，禁 value-import `domain`、`db` 或服务端基础设施。**注意 `@iam/login-credential` 依赖密码库、时间、随机数与 Web API——公开导出与 type-only 兼容均不证明浏览器可加载，修改或跨环境使用前须核对实际执行分支。**
-- **类型派生**：Admin tRPC 类型通过后端公开出口 type-only 推断，不复制 DTO；有 runtime Zod schema 时用 `z.infer` 派生。
+- 跨包只消费 `package.json` 声明的出口。包内有实际消费者的 DTO 留在原模块。
+- 生产工作区的 `@iam/*` 依赖须由生产 `src/` 静态导入或重新导出。仅测试或构建期使用的依赖放入 `devDependencies`。
+- Admin 使用 core 和 directory，SSO 使用 core 和 auth，Gateway 的生产工作区依赖只有 core。
+- Admin 从 `@iam/contracts-directory/admin-router` 推断 tRPC 输入与输出。使用 `pnpm --filter @iam/backend contract:generate` 重生成 `./admin-router` 契约，后端 typecheck 校验生成文件和双向类型兼容。有运行时 Zod schema 时用 `z.infer` 派生类型。
 
 ## DTO 字段与兼容演进
 
-- 新增或修改跨边界 DTO 须用显式 `pick` 或 `z.object` 声明白名单字段；请求、普通响应与敏感记录分设，整表 `.omit(...)` 不足以阻止新增数据库列外溢。Schema 须在实际解析/输出边界生效。
-- 变更类型、必填/可空或未知字段策略前须检查消费者（strict parser 可能拒绝新增字段）；无法共存时走协调切换，不建通用双版本框架。
-- 既有 `packages/domain` 中仍存在直接从 `select*Schema` 整表或 `.omit(...)` 派生的 DTO（如 `OrganizationSchema`、`EmploymentSchema`、`DbUserSchema`、`DbClientSchema` 等）；修改其形状或来源字段时改为显式白名单，无关改动不触发批量迁移。
+- 用显式 `pick` 或 `z.object` 声明跨边界 DTO 的白名单。分别定义请求、普通响应与敏感记录，在实际解析或输出时应用 schema。
+- 变更类型、必填性、可空性或未知字段策略前检查消费者。无法兼容时协调切换。
 
 ## Repository 与数据库
 
-- Repository 经 factory 接收 root 或 transaction `DbClient`，事务由调用方 UnitOfWork 统一拥有；数据库约束守存储完整性，应用 schema 守输入输出。
-- 修改 PostgreSQL schema、索引、约束或 Drizzle 派生 schema 前必须阅读 [`db-schema` skill](../../.agents/skills/db-schema/SKILL.md)；涉及 Relations v2 或 RQB v2 时叠加阅读 [`drizzle-v1` skill](../../.agents/skills/drizzle-v1/SKILL.md)。
-- 关系定义沿用 `packages/db/src/relations/<domain>/`，同步维护领域与顶层导出。迁移目录以 [Drizzle 配置](../../packages/db/drizzle.config.ts)为准。
+- 后端 schema、关系、迁移和审计持久化位于 `apps/iam-backend/src/platform/db`。关系定义位于 `relations/<domain>/`，修改后同步领域与顶层导出。
+- 各角色的 composition 管理 DB 连接。Repository factory 接收根连接或事务的 `DbClient`，事务由调用方的 UnitOfWork 管理。用户、组织、岗位与任职共用 `directory/repositories` 中的仓储能力。
+- 修改 PostgreSQL schema、索引、约束或 Drizzle 派生 schema 前阅读 [db-schema skill](../../.agents/skills/db-schema/SKILL.md)。涉及 Relations v2 或 RQB v2 时同时阅读 [drizzle-v1 skill](../../.agents/skills/drizzle-v1/SKILL.md)。
+- 从仓库根目录运行 `pnpm --filter @iam/backend db:check`、`pnpm --filter @iam/backend db:generate` 或 `pnpm --filter @iam/backend db:migrate`。迁移目录与连接配置以 [Drizzle 配置](../../apps/iam-backend/drizzle.config.ts) 为准。

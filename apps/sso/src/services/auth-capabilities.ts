@@ -1,4 +1,4 @@
-import { type AuthCapabilities, AuthCapabilitiesSchema } from "@iam/contracts";
+import { type AuthCapabilities, AuthCapabilitiesSchema } from "@iam/contracts-auth";
 import { API_PREFIX } from "@sso/constants/config";
 
 export async function fetchAuthCapabilities(signal?: AbortSignal): Promise<AuthCapabilities> {

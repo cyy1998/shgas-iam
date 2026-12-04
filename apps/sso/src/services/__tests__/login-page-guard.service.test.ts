@@ -1,4 +1,4 @@
-import { LoginPageGuardDecision } from "@iam/contracts";
+import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import { checkLoginPageGuard } from "@sso/services/login-page-guard";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loginGuardResult } from "~sso/test/mocks/auth";

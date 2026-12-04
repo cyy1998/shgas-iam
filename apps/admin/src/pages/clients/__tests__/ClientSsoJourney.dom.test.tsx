@@ -1,6 +1,7 @@
 import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
-import { ApiErrorCode, ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
 import { adminClientDetail } from "~admin/test/mocks/fixtures";
@@ -53,7 +54,7 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
     "admin.clientSso.rotateSecret": () => mutationCommitted,
     "admin.clientSso.readSecret": () => {
       reads++;
-      if (reads === 3) return rpcFailure(500, ApiErrorCode.AdminClientSecretReadAuditFailed);
+      if (reads === 3) return rpcFailure(500, DirectoryErrorCode.AdminClientSecretReadAuditFailed);
       return { secret, credentialId: "credential-current", updatedAt: "2026-09-14T00:00:00Z" };
     },
   });

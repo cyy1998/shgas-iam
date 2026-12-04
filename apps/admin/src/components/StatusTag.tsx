@@ -5,7 +5,7 @@ import {
   getPositionStatusOptions,
   getRoleStatusOptions,
   getUserStatusOptions,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { Tag } from "antd";
 
 type Domain = "user" | "org" | "position" | "employment" | "client" | "role";

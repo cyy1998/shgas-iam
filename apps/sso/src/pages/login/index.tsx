@@ -7,7 +7,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import logo from "@sso/assets/logo.png";
 import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
@@ -106,7 +106,7 @@ export default function LoginPage() {
     } catch (e) {
       if (e instanceof HumanVerificationCancelled) return;
       if (!(e instanceof ServiceError)) throw e;
-      if (e.code === ApiErrorCode.LoginFailed || e.code === ApiErrorCode.InvalidLoginCredential) {
+      if (e.code === AuthErrorCode.LoginFailed || e.code === AuthErrorCode.InvalidLoginCredential) {
         showLoginFailureModal(e.message);
       } else {
         message.error(e.message);
@@ -131,9 +131,9 @@ export default function LoginPage() {
       if (e instanceof HumanVerificationCancelled) return;
       if (!(e instanceof ServiceError)) throw e;
       if (
-        e.code === ApiErrorCode.InvalidVerificationCode ||
-        e.code === ApiErrorCode.LoginFailed ||
-        e.code === ApiErrorCode.InvalidLoginCredential
+        e.code === AuthErrorCode.InvalidVerificationCode ||
+        e.code === AuthErrorCode.LoginFailed ||
+        e.code === AuthErrorCode.InvalidLoginCredential
       ) {
         showLoginFailureModal(e.message);
       } else {

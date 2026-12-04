@@ -1,5 +1,5 @@
 import { apiClient } from "@admin/lib/api-client";
-import { type AdminAuthorizationReasonCode, AdminCapabilitySummarySchema } from "@iam/contracts";
+import { type AdminAuthorizationReasonCode, AdminCapabilitySummarySchema } from "@iam/contracts-directory";
 
 const authorizationReasonText = {
   ACTION_NOT_GRANTED: "当前管理员角色未授予此操作",

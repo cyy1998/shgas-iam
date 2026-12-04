@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientStatus } from "@iam/contracts";
-import { clients } from "@iam/db/schema";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { ClientStatus } from "@iam/contracts-core";
 import { stringify } from "yaml";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
 import { createGatewayApp } from "../../src/http/app";
@@ -11,6 +9,7 @@ import { getResourceId, resourceDefinitions } from "../../src/resources";
 import { createGatewayService } from "../../src/services/gateway/gateway.service";
 import type { ManifestObject, ResourceKind } from "../../src/types";
 import { withApisixFixture } from "../support/apisix.fixture";
+import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 import { certificate, privateKey } from "../support/tls.fixture";
 
 function source(version: string) {
@@ -44,16 +43,15 @@ function comparable(state: Record<ResourceKind, ManifestObject[]>) {
   );
 }
 
-const getDatabase = useDrizzlePostgresTestHarness();
+const getDatabase = useGatewayTestDatabase();
 
 test("real APISIX restores seven writable pre-states after prune failure and preserves unrelated resources", async () => {
   await withApisixFixture(async (fixture) => {
     const database = getDatabase();
-    await database.db.insert(clients).values({
+    await seedGatewayClient(database, {
       clientCode: "iam",
       clientName: "IAM",
       clientSecret: "client-secret",
-      extAttributes: {},
       status: ClientStatus.Enable,
     });
     let rejectDelete = false;
@@ -90,7 +88,7 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
       },
     });
     const service = createGatewayService({
-      credentials: createClientCredentialReader(database.db),
+      credentials: createClientCredentialReader(database.sql),
       remote,
       writer: remote,
     });

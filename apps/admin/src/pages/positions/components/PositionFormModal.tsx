@@ -3,7 +3,7 @@ import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes
 import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
 import { createPosition, type PositionDetailVo, updatePosition } from "@admin/services/position";
 import { ModalForm, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
-import { getPositionStatusOptions } from "@iam/contracts";
+import { getPositionStatusOptions } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";
 
 type Props = {

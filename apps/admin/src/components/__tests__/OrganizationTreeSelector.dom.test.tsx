@@ -1,6 +1,6 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import type { OrganizationSelectorNode } from "@admin/services/organization";
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "~admin/test/render";

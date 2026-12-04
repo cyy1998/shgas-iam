@@ -6,10 +6,10 @@ name: iam-service-prod
 
 services:
   ops:
-    image: ${IAM_OPS_IMAGE:?set IAM_OPS_IMAGE to the same release as the target applications}
+    image: ${IAM_BACKEND_IMAGE:?set IAM_BACKEND_IMAGE to the same release as the target applications}
     build:
       context: ..
-      dockerfile: apps/ops/Dockerfile
+      dockerfile: apps/iam-backend/Dockerfile
       args:
         HTTP_PROXY: ${HTTP_PROXY:-}
         HTTPS_PROXY: ${HTTPS_PROXY:-}
@@ -17,6 +17,8 @@ services:
         http_proxy: ${http_proxy:-}
         https_proxy: ${https_proxy:-}
         no_proxy: ${no_proxy:-}
+    entrypoint: ["bun", "--no-env-file", "run", "dist/ops/index.js"]
+    command: ["--help"]
     restart: "no"
     environment:
       NODE_ENV: production

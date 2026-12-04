@@ -1,4 +1,4 @@
-import { ClientDelegationStatus } from "@iam/delegation/wire";
+import { ClientDelegationStatus } from "@iam/contracts-core/delegation";
 import { ServiceError } from "@sso/lib/request";
 import {
   type DelegationDetail,

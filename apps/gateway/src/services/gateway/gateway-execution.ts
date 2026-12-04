@@ -1,4 +1,4 @@
-import { CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { GatewayError } from "./gateway.error";
 
 /** A service instance owns one apply at a time, including all of its remote reads. */

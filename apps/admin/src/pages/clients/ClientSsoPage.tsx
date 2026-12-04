@@ -13,7 +13,7 @@ import {
   OidcClientType,
   OidcScope,
   SUBJECT_CLAIMS,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { Alert, Button, Card, Form, Input, Modal, message, Select, Space, Spin, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";

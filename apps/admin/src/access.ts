@@ -1,4 +1,4 @@
-import type { AdminCapabilitySummary, AdminModuleCode } from "@iam/contracts";
+import type { AdminCapabilitySummary, AdminModuleCode } from "@iam/contracts-directory";
 import { ADMIN_MODULE_ACCESS_KEYS } from "./admin-route-registry";
 
 export default function access(initialState: { capabilities?: AdminCapabilitySummary }) {

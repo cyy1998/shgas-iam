@@ -1,5 +1,5 @@
 import { ProFormSelect, ProFormText } from "@ant-design/pro-components";
-import { getUserTypeOptions } from "@iam/contracts";
+import { getUserTypeOptions } from "@iam/contracts-core";
 
 export default function UserProfileFields() {
   return (

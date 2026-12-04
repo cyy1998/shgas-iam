@@ -1,5 +1,5 @@
 import { searchOrganizationResponsibilityAssignments } from "@admin/services/organization-responsibility";
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { List, Skeleton, Space, Tag, Typography, theme } from "antd";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";

@@ -12,7 +12,6 @@
     "./bun-redis": "./src/bun-redis.ts",
     "./dedicated-postgres-test-url": "./src/dedicated-postgres-test-url.ts",
     "./external-test-resources": "./src/external-test-resources.ts",
-    "./fakes": "./src/fakes.ts",
     "./owned-command": "./src/owned-command.ts",
     "./postgres-test-harness": "./src/postgres-test-harness.ts",
     "./process-smoke-harness": "./src/process-smoke-harness.ts"
@@ -27,9 +26,7 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@iam/runtime": "workspace:*",
     "ioredis": "^6.0.0",
-    "pino": "^10.4.0",
     "postgres": "^3.4.9"
   },
   "devDependencies": {

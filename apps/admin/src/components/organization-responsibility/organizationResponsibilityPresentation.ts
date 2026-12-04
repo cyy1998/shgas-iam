@@ -2,7 +2,7 @@ import {
   ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationResponsibilityAssignmentStatus,
   type OrganizationResponsibilityTypeCode,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 
 const typeNames = new Map(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => [type.code, type.name]));
 const statusNames: Record<OrganizationResponsibilityAssignmentStatus, string> = {

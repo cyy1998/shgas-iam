@@ -1,4 +1,4 @@
-import type { CustomSsoSubjectProjection } from "@iam/custom-sso/wire";
+import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 
 export type CurrentAdminUser = {
   username: string;

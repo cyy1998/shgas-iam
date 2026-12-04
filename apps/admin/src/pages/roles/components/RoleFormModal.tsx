@@ -10,7 +10,7 @@ import {
   RoleType,
   roleKindOptions,
   roleTypeOptions,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { Form, message } from "antd";
 import { useEffect } from "react";
 

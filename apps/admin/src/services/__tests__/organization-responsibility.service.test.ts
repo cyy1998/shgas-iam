@@ -6,7 +6,8 @@ import {
   pauseOrganizationResponsibilityAssignment,
   resumeOrganizationResponsibilityAssignment,
 } from "@admin/services/organization-responsibility";
-import { ApiErrorCode, OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { CommonErrorCode, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -59,33 +60,39 @@ describe("Organization Responsibility mutation service", () => {
   });
 
   it.each([
-    [ApiErrorCode.ValidationFailed, OrganizationResponsibilityMutationErrorKind.Validation],
-    [ApiErrorCode.OrganizationResponsibilityAssignmentNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
-    [ApiErrorCode.EmploymentNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
-    [ApiErrorCode.OrganizationNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
+    [CommonErrorCode.ValidationFailed, OrganizationResponsibilityMutationErrorKind.Validation],
     [
-      ApiErrorCode.OrganizationResponsibilityHolderEmploymentUnavailable,
+      DirectoryErrorCode.OrganizationResponsibilityAssignmentNotFound,
+      OrganizationResponsibilityMutationErrorKind.NotFound,
+    ],
+    [DirectoryErrorCode.EmploymentNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
+    [DirectoryErrorCode.OrganizationNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
+    [
+      DirectoryErrorCode.OrganizationResponsibilityHolderEmploymentUnavailable,
       OrganizationResponsibilityMutationErrorKind.HolderUnavailable,
     ],
     [
-      ApiErrorCode.OrganizationResponsibilityTargetOrganizationUnavailable,
+      DirectoryErrorCode.OrganizationResponsibilityTargetOrganizationUnavailable,
       OrganizationResponsibilityMutationErrorKind.TargetUnavailable,
     ],
-    [ApiErrorCode.OrganizationResponsibilityAssignmentNotOpen, OrganizationResponsibilityMutationErrorKind.NotOpen],
     [
-      ApiErrorCode.OrganizationResponsibilityAssignmentDuplicateOpen,
+      DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen,
+      OrganizationResponsibilityMutationErrorKind.NotOpen,
+    ],
+    [
+      DirectoryErrorCode.OrganizationResponsibilityAssignmentDuplicateOpen,
       OrganizationResponsibilityMutationErrorKind.Duplicate,
     ],
     [
-      ApiErrorCode.OrganizationResponsibilityAssignmentCardinalityConflict,
+      DirectoryErrorCode.OrganizationResponsibilityAssignmentCardinalityConflict,
       OrganizationResponsibilityMutationErrorKind.Cardinality,
     ],
     [
-      ApiErrorCode.OrganizationResponsibilityAssignmentUnmanageableConflict,
+      DirectoryErrorCode.OrganizationResponsibilityAssignmentUnmanageableConflict,
       OrganizationResponsibilityMutationErrorKind.Unmanageable,
     ],
-    [ApiErrorCode.Forbidden, OrganizationResponsibilityMutationErrorKind.Forbidden],
-    [ApiErrorCode.InternalError, OrganizationResponsibilityMutationErrorKind.Internal],
+    [CommonErrorCode.Forbidden, OrganizationResponsibilityMutationErrorKind.Forbidden],
+    [CommonErrorCode.InternalError, OrganizationResponsibilityMutationErrorKind.Internal],
   ])("normalizes %s without exposing its transport message", async (serviceCode, kind) => {
     api.pause.mockRejectedValueOnce({
       message: "raw transport message must stay hidden",

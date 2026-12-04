@@ -23,7 +23,7 @@ import {
   updateUserStatus,
 } from "@admin/services/user";
 import { DeleteOutlined, DownOutlined, EditOutlined, KeyOutlined, LogoutOutlined } from "@ant-design/icons";
-import { EmploymentStatus, getUserStatusOptions, UserStatus } from "@iam/contracts";
+import { EmploymentStatus, getUserStatusOptions, UserStatus } from "@iam/contracts-core";
 import {
   Alert,
   Button,

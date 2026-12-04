@@ -1,6 +1,6 @@
 import type { OrganizationChildrenPage, OrganizationTreeNode } from "@admin/services/organization";
 import { adminTheme } from "@admin/theme";
-import { getOrganizationStatusOptions } from "@iam/contracts";
+import { getOrganizationStatusOptions } from "@iam/contracts-core";
 import { Badge, Empty, Spin, Tree } from "antd";
 import type { DataNode } from "antd/es/tree";
 import type { ReactNode } from "react";

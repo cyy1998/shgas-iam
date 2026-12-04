@@ -1,4 +1,4 @@
-import { EmploymentStatus, UserStatus } from "@iam/contracts";
+import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { expect, it } from "vitest";
 import { confirmModal, fillField } from "~admin/test/mocks/factories";
 import {

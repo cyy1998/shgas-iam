@@ -1,7 +1,7 @@
 import { API_PREFIX, SSO_CLIENT_CODE } from "@admin/constants/config";
 import { type CurrentAdminUser, mapCurrentAdminUser } from "@admin/utils/current-admin-user";
-import { UNAUTHORIZED } from "@iam/contracts/http";
-import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
+import { CustomSsoSubjectProjectionSchema } from "@iam/contracts-core/custom-sso-wire";
+import { UNAUTHORIZED } from "@iam/contracts-core/http";
 import { z } from "zod";
 
 const CurrentUserResponseSchema = z.object({ code: z.literal(200), data: CustomSsoSubjectProjectionSchema });

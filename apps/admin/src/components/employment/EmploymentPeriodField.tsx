@@ -1,5 +1,5 @@
 import "dayjs/locale/zh-cn";
-import { EmploymentDateSchema } from "@iam/contracts";
+import { EmploymentDateSchema } from "@iam/contracts-core";
 import { DatePicker, Form, type FormItemProps } from "antd";
 import type { RangePickerProps } from "antd/es/date-picker";
 import zhCN from "antd/es/date-picker/locale/zh_CN";

@@ -1,5 +1,5 @@
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
 
 type SelectRequestParams = {
   keyWords?: string;

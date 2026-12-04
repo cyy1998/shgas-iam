@@ -13,16 +13,19 @@ type AppEnvConfig = Readonly<{
 }>;
 
 const appEnvConfigs = new Map<string, AppEnvConfig>([
-  ["apps/auth-api", { kind: "backend", prefix: "IAM_AUTH_API_" }],
-  ["apps/sso-api", { kind: "backend", prefix: "IAM_SSO_API_" }],
-  ["apps/integration-api", { kind: "backend", prefix: "IAM_INTEGRATION_API_" }],
-  ["apps/admin-api", { kind: "backend", prefix: "IAM_ADMIN_API_" }],
-  ["apps/worker", { kind: "backend", prefix: "IAM_WORKER_" }],
-  ["apps/ops", { kind: "backend", prefix: "IAM_OPS_" }],
   ["apps/gateway", { kind: "backend", prefix: "IAM_GATEWAY_", allowedKeys: [] }],
   ["apps/admin", { kind: "frontend", prefix: "IAM_ADMIN_WEB_" }],
   ["apps/sso", { kind: "frontend", prefix: "IAM_SSO_WEB_" }],
 ]);
+
+const backendPrefixes = {
+  auth: "IAM_AUTH_API_",
+  sso: "IAM_SSO_API_",
+  integration: "IAM_INTEGRATION_API_",
+  admin: "IAM_ADMIN_API_",
+  worker: "IAM_WORKER_",
+  ops: "IAM_OPS_",
+};
 
 const viteBuiltInEnvKeys = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR"]);
 
@@ -37,6 +40,15 @@ export function analyzeRepositoryEnvNames(repoRoot: string): EnvNameViolation[] 
     const kind = iamWorkspace?.kind;
     if (!directory.startsWith("apps/") && kind !== "backend" && kind !== "cli" && kind !== "frontend") continue;
 
+    if (directory === "apps/iam-backend") {
+      for (const [role, prefix] of Object.entries(backendPrefixes)) {
+        const envFile = `${directory}/src/surfaces/${role}/env.ts`;
+        checkRawEnvSchema(root, envFile, prefix, add);
+        checkBackendProcessEnvBoundary(root, envFile, add);
+        checkEnvExample(root, `${directory}/env/${role}/.env.example`, prefix, ["NODE_ENV"], add);
+      }
+      continue;
+    }
     const config = appEnvConfigs.get(directory);
     if (!config) {
       add(manifestPath, 1, "application workspace is missing an env prefix registration");
@@ -123,11 +135,8 @@ function checkBackendProcessEnvBoundary(root: string, envFile: string, add: Repo
     if (file === envFile || file.includes("/__tests__/")) continue;
     const source = ts.createSourceFile(file, readFileSync(join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
     visit(source, (node) => {
-      if (
-        (isMemberAccess(node) && isProcessEnv(node.expression)) ||
-        (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && isProcessEnv(node.initializer))
-      ) {
-        add(file, lineOf(source, node), "backend process.env reads must stay inside src/env.ts");
+      if (isProcessEnv(node)) {
+        add(file, lineOf(source, node), `backend process.env reads must stay inside ${envFile}`);
       }
     });
   }

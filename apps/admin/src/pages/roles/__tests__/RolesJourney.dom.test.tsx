@@ -1,6 +1,6 @@
 import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo, RoleSearchParams } from "@admin/services/role";
-import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
+import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import { describe, expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";

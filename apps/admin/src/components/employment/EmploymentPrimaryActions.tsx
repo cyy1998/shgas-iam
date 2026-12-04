@@ -1,8 +1,8 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { clearPrimaryEmployment, type EmploymentVo, setPrimaryEmployment } from "@admin/services/employment";
-import type { AdminAuthorizationDecision } from "@iam/contracts";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
+import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Modal, message } from "antd";
 

@@ -6,7 +6,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts";
+import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";

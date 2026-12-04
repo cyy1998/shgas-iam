@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { stringify } from "yaml";
 import { createGatewayApp } from "../http/app";
 import { createGatewayLifecycle } from "../http/lifecycle";

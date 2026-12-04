@@ -18,6 +18,17 @@
 - **前端构建输入**：Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`（构建时写入静态资源，变更须重建对应镜像；代理构建按需传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，容器访问宿主代理用 `host.docker.internal`）。
 - **短信挑战配置**：首次部署和升级均须为全部 Auth API 副本预先配置同一份独立 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。策略参数、密钥轮换与 SSO 协同切换见[短信挑战配置](authentication-and-session.md#短信挑战配置)。
 
+### 生产镜像
+
+| 镜像变量            | Dockerfile                    | 运行入口                                                                                           |
+| ------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `IAM_BACKEND_IMAGE` | `apps/iam-backend/Dockerfile` | 各服务选择 `dist/<role>/index.js`，角色为 `auth`、`sso`、`integration`、`admin`、`worker` 或 `ops` |
+| `IAM_GATEWAY_IMAGE` | `apps/gateway/Dockerfile`     | Gateway API                                                                                        |
+| `IAM_SSO_IMAGE`     | `apps/sso/Dockerfile`         | SSO 静态站点                                                                                       |
+| `IAM_ADMIN_IMAGE`   | `apps/admin/Dockerfile`       | Admin 静态站点                                                                                     |
+
+同一版本的后端服务统一配置 `IAM_BACKEND_IMAGE`。每台宿主机只需拉取一次该镜像。源码发布时选择任一后端服务构建一次，其余后端服务直接使用同一镜像。各服务在启动时注入自身配置。
+
 ### Compose 覆盖配置
 
 为需显式传入容器的自定义配置建立部署专用的 Compose 覆盖文件，在目标服务的 `environment` 中声明变量。执行 `docker compose` 时按顺序用 `-f` 加载基础文件与覆盖文件，先运行 `config --quiet`，再重建目标服务。一次性 Ops 命令可用 `compose run -e` 传入变量。
@@ -30,7 +41,7 @@ IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/
 
 ## 一次性 Ops 维护环境
 
-从 [Ops 模板](../../docker/.env.ops.example) 准备私有 `docker/.env.ops`，将 `IAM_OPS_IMAGE` 设为与目标应用同版本镜像，仅填本次命令所需的 `IAM_OPS_*` 变量（不提交 Git 或打入镜像）：
+从 [Ops 模板](../../docker/.env.ops.example) 准备私有 `docker/.env.ops`，将 `IAM_BACKEND_IMAGE` 设为目标应用正在运行的发布镜像。仅填本次命令所需的 `IAM_OPS_*` 变量。Compose 启动 `dist/ops/index.js`。
 
 ```bash
 docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml config --quiet
@@ -38,7 +49,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml pull o
 docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --rm --no-deps -T ops --help
 ```
 
-源码构建时将 `pull ops` 替换为 `build ops`。仅通过 `run --rm --no-deps` 执行一次性任务，**严禁对局部 Ops Compose 执行 `down`**；跨主机维护须填实际可达的 PG/Redis 地址。`backfill` 与部分 `repair` 仅登记或唤醒，仍须等待匹配版本的 consumer 收敛并执行独立 `verify`。
+本机已有目标发布镜像时可直接运行。源码构建时用 `build ops` 替换 `pull ops`。仅通过 `run --rm --no-deps` 执行一次性任务，**严禁对局部 Ops Compose 执行 `down`**；跨主机维护须填实际可达的 PG/Redis 地址。`backfill` 与部分 `repair` 仅登记或唤醒，仍须等待匹配版本的 consumer 收敛并执行独立 `verify`。
 
 ## 首次部署
 
@@ -56,24 +67,25 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 2. **执行数据库迁移**：通过安全环境提供 `DATABASE_URL` 运行正式迁移（Compose 不自动迁移；失败须查明原因，禁 `db:push` 或删 migration journal）：
 
    ```bash
-   pnpm install --frozen-lockfile && pnpm --filter @iam/db db:migrate
+   pnpm install --frozen-lockfile && pnpm --filter @iam/backend db:migrate
    ```
 
-3. **启动应用与后台服务**（保持公共流量关闭）：
+3. **启动应用与后台服务**。保持公共流量关闭，按宿主机选择需运行的服务。使用发布镜像时拉取所需镜像，源码发布时改用 `build`。以下命令适用于运行全部应用的主机。
 
    ```bash
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml config --quiet
-   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d \
+   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml pull auth-api sso admin gateway-api
+   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --no-build \
      auth-api auth-api-internal sso-api sso-api-internal integration-api admin-api worker-user-document worker-organization-document sso admin gateway-api
    ```
 
 4. **空库首次初始化**：准备置于 Git 与镜像之外的私有 UTF-8 JSON（含 `admin`、`organization`、`position`、`adminRoleName` 及 `clients` [`iam`/`iam-admin`/`gds`]），并通过临时环境变量注入 `IAM_INITIAL_ADMIN_PASSWORD` 与三组 `IAM_INITIAL_{IAM,ADMIN,GDS}_{CLIENT,SSO}_SECRET`。保持公共流量关闭、允许匹配版本的两类 Worker 消费，按序执行：
 
    ```bash
-   pnpm --filter @iam/ops iam-ops initialize source --input "$IAM_INITIAL_INPUT_FILE"
+   pnpm --filter @iam/backend iam-ops initialize source --input "$IAM_INITIAL_INPUT_FILE"
    # 等待两类 Worker 发布完成
-   pnpm --filter @iam/ops iam-ops initialize access --input "$IAM_INITIAL_INPUT_FILE"
-   pnpm --filter @iam/ops iam-ops organization-document verify
+   pnpm --filter @iam/backend iam-ops initialize access --input "$IAM_INITIAL_INPUT_FILE"
+   pnpm --filter @iam/backend iam-ops organization-document verify
    ```
 
    使用一次性 Ops 容器时将 JSON 只读挂载并以 `compose run -e 变量名` 显式传入凭据。`initialize source` 在单事务创建初始对象并登记构建（相同输入可重跑且保留已有密码/凭据，事实冲突则报错）；`initialize access` 核对 PG Document 与 Redis Facts 后仅补齐缺失屏障（遇 `*-pending` 待 Worker 收敛后重试）。
@@ -85,18 +97,18 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 普通兼容更新不附带会话全清或全量重建；不兼容 schema、密钥轮换或读模型升级走各自专题手册。
 
 1. **备份与切流**：备好目标镜像与兼容回退镜像/配置（涉及持久数据先做可恢复备份）；经网关与调度切走受影响流量并排空在途请求。
-2. **拉取、停旧与迁移**：更新 `docker/.env` 中镜像标签，停旧副本后执行兼容迁移（以 `auth-api`、`admin-api` 为例；源码构建用 `build` 替 `pull`）：
+2. **拉取、停旧与迁移**：更新 `docker/.env` 中镜像标签，停旧副本后执行兼容迁移（以 `auth-api` 和 `admin-api` 为例。两者共用 `IAM_BACKEND_IMAGE`，拉取一份即可。源码构建用 `build` 替换 `pull`）：
 
    ```bash
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml config --quiet
-   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml pull auth-api admin-api
+   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml pull auth-api
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml stop auth-api admin-api
    ```
 
 3. **重建并核验**：
 
    ```bash
-   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --no-deps --force-recreate auth-api admin-api
+   docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --no-deps --no-build --force-recreate auth-api admin-api
    docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml ps auth-api admin-api
    ```
 
@@ -116,11 +128,11 @@ docker compose --env-file docker/.env -f docker/compose.prod.apps.yaml up -d --n
 
 ## 完成检查与回退
 
-| 检查       | 通过条件                                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 服务与依赖 | 目标副本镜像与配置匹配且稳定运行；三个公共后端 `/ready` 通过 PG/Redis 检查，Worker 健康检查正常（Gateway `/health` 仅查 HTTP） |
-| 受影响功能 | 经正式入口验证前端加载、路由抵达正确后端、有效登录/授权成功且无效身份被拒绝                                                    |
-| 专项核验   | 触及网关、密钥或数据时满足对应手册标准，日志接入按[日志与监控](#日志与监控)核验                                                |
+| 检查       | 通过条件                                                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 服务与依赖 | 目标副本镜像与配置匹配且稳定运行；Auth、SSO、Integration 与 Admin API 的 `/ready` 通过 PG/Redis 检查，Worker 健康检查正常。Gateway `/health` 检查 HTTP |
+| 受影响功能 | 经正式入口验证前端加载、路由抵达正确后端、有效登录/授权成功且无效身份被拒绝                                                                            |
+| 专项核验   | 触及网关、密钥或数据时满足对应手册标准，日志接入按[日志与监控](#日志与监控)核验                                                                        |
 
 **回退红线**：回退前先切流排空并确认旧版兼容当前 schema、读模型、协议状态与密钥集合。若新版已改写格式、写入旧版无法解析的数据或签发新 key Token，**禁止直接回退镜像**——优先在维护窗口修复新版，确需回退须整体恢复相互匹配的旧制品、配置与一致数据备份，并另行处理备份后的业务变更与撤销；**严禁通过恢复登录态备份重新启用已撤销会话**。
 

@@ -36,17 +36,7 @@ const localEndpoints = {
 
 const defaultTestTimeoutMs = process.env.CI ? 15_000 : 10_000;
 
-const taskPriority = [
-  "@iam/ops",
-  "@iam/admin-api",
-  "@iam/integration-api",
-  "@iam/auth-api",
-  "@iam/documents",
-  "@iam/sso-api",
-  "@iam/worker",
-  "@iam/gateway-apisix",
-  "@iam/db",
-];
+const taskPriority = ["@iam/backend", "@iam/gateway-apisix"];
 const priority = (task: IntegrationTask) => {
   const rank = taskPriority.indexOf(task.name);
   return rank === -1 ? taskPriority.length : rank;

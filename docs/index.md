@@ -7,7 +7,7 @@
 - 通用开发入口归根 `README.md`，Agent 任务路由归 `AGENTS.md`，领域术语归 `GLOSSARY.md`。决策与取舍归 `docs/adr/`，退役编号不复用、不重排。
 - 跨应用工程约定归 `docs/engineering/`，业务不变量归 `docs/features/`，管理员与第三方操作归 `docs/guides/`，运维步骤归 `docs/releases/`。
 - 模块的导出、实现约束和代码入口归对应模块的 README。字段定义、可用命令和默认配置以代码、配置及 OpenAPI 为准。
-- 本页统一登记 `docs/` 下的主题文档、应用与包 README 及系统测试资产 README。增删或移动这些文件时同步清单，调整引用后运行 `pnpm check:docs` 与 `git diff --check`。
+- 本页统一登记 `docs/` 下的主题文档、应用、包、后端模块及系统测试资产 README。增删或移动这些文件时同步清单，调整引用后运行 `pnpm check:docs` 与 `git diff --check`。
 - 历史版本可从 Git 按文件查阅。[固定快照 `73315e4c`](https://github.com/cyy1998/shgas-iam/tree/73315e4cef6f96dd79b29e18f74d68af30e559ec/docs)保存早期功能和 ADR 原文，[归档标签 `archive/openspec-and-scratch-2026-11`](https://github.com/cyy1998/shgas-iam/tree/archive/openspec-and-scratch-2026-11)保存旧 `openspec/` 与 `.scratch/`。
 
 ## 文档清单
@@ -32,7 +32,7 @@
 - [ADR-0049](adr/0049-compose-roles-across-clients.md) — 角色模型、全局与跨 Client 组合继承及集中解析
 - [ADR-0051](adr/0051-enforce-admission-before-issuing-application-login-grants.md) — 新应用授权前准入检查与协议拒绝行为
 - [ADR-0052](adr/0052-complete-wecom-qr-login-at-the-originating-browser.md) — 企微跨设备扫码登录、多身份绑定与旧接口兼容
-- [ADR-0057](adr/0057-split-public-api-by-trust-and-traffic-boundaries.md) — 按信任与流量边界拆分三大公共 API
+- [ADR-0057](adr/0057-split-public-api-by-trust-and-traffic-boundaries.md) — 公共 API 进程隔离与后端共享镜像
 - [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
@@ -40,10 +40,10 @@
 ### 工程文档
 
 - [系统架构视图](engineering/system-architecture.md) — 逻辑拓扑、请求入口、信任边界、数据权威与恢复责任
-- [后端架构与实现约定](engineering/backend-architecture.md) — 分层装配、事务与 Admin 写入恢复、协议与审计日志
+- [后端架构与实现约定](engineering/backend-architecture.md) — 后端模块、角色入口、事务、协议与审计日志
 - [前端架构](engineering/frontend-architecture.md) — Admin/SSO 页面、请求、权限 fail-closed 与登录守卫
-- [共享契约与数据库](engineering/contracts-and-database.md) — 共享包选址、浏览器安全边界、DTO 白名单与数据库约定
-- [测试与验证](engineering/testing.md) — 验证分层、Bun 异步断言、资源隔离、命令与 CI 关键约定
+- [共享契约与数据库](engineering/contracts-and-database.md) — 浏览器契约包、Admin tRPC 类型、仓储与迁移
+- [测试与验证](engineering/testing.md) — 验证分层、角色可达性、E2E 镜像与 CI
 
 ### 功能说明
 
@@ -72,13 +72,13 @@
 
 ### 模块实现契约
 
-- [Documents](../packages/documents/README.md) — 目录文档列布局、失效与发布、搜索和全列核验
-- [Subject Access](../packages/subject-access/README.md) — 单次操作许可、账号状态切换与恢复不变量
-- [Client Snapshot](../packages/client-snapshot/README.md) — 配置与凭据、读取一致性与缓存失效
-- [Session Kernel](../packages/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
-- [Assignment Resolution](../packages/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
-- [Worker](../apps/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
-- [Ops](../apps/ops/README.md) — 一次性命令入口与资源隔离
+- [Documents](../apps/iam-backend/src/documents/core/README.md) — 目录文档列布局、失效与发布、搜索和全列核验
+- [Subject Access](../apps/iam-backend/src/identity/subject-access/README.md) — 单次操作许可、账号状态切换与恢复不变量
+- [Client Snapshot](../apps/iam-backend/src/identity/client-snapshot/README.md) — 配置与凭据、读取一致性与缓存失效
+- [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
+- [Assignment Resolution](../apps/iam-backend/src/directory/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
+- [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
+- [Ops](../apps/iam-backend/src/surfaces/ops/README.md) — 一次性命令入口与资源隔离
 - [Gateway](../apps/gateway/README.md) — APISIX 发布服务的代码入口、串行执行与补偿
 - [系统测试资产](../e2e/system/test-assets/README.md) — 容器 E2E 夹具与初始化资产
 

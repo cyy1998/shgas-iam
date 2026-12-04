@@ -1,4 +1,4 @@
-import type { AdminModuleCode } from "@iam/contracts";
+import type { AdminModuleCode } from "@iam/contracts-directory";
 
 // 阅读帮助只沿用登录要求，不绑定任何管理模块 capability。
 export const HR_MANUAL_PATH = "/help/hr-admin";

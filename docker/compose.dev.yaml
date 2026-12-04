@@ -13,6 +13,13 @@ x-worker-env: &worker-env
   IAM_WORKER_LOG_LEVEL: ${IAM_LOG_LEVEL:-info}
   IAM_WORKER_LOG_FORMAT: ${IAM_LOG_FORMAT:-json}
 
+x-backend: &backend
+  image: iam-backend:dev
+  build:
+    context: ..
+    dockerfile: apps/iam-backend/Dockerfile
+    args: *build-proxy-args
+
 services:
   db:
     image: ${POSTGRES_IMAGE:-docker.xuanyuan.run/library/postgres:18.4}
@@ -151,10 +158,8 @@ services:
       - "${IAM_ADMIN_PUBLISHED_PORT:-30014}:80"
 
   auth-api:
-    build:
-      context: ..
-      dockerfile: apps/auth-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/auth/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30011}:30000"
@@ -208,10 +213,8 @@ services:
         condition: service_healthy
 
   sso-api:
-    build:
-      context: ..
-      dockerfile: apps/sso-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/sso/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30017}:30002"
@@ -242,10 +245,8 @@ services:
         condition: service_healthy
 
   integration-api:
-    build:
-      context: ..
-      dockerfile: apps/integration-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/integration/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_PORT:-30018}:30005"
@@ -276,10 +277,8 @@ services:
         condition: service_healthy
 
   admin-api:
-    build:
-      context: ..
-      dockerfile: apps/admin-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/admin/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_PORT:-30012}:30001"
@@ -293,6 +292,12 @@ services:
       IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: ${IAM_SESSION_KERNEL_NAMESPACE:-iam:session}
       IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: ${IAM_USER_SESSION_TTL_SECONDS:-86400}
       IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: ${IAM_CLIENT_SESSION_TTL_SECONDS:-86400}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (!(await fetch('http://127.0.0.1:30001/ready')).ok) process.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     depends_on:
       db:
         condition: service_healthy
@@ -300,10 +305,8 @@ services:
         condition: service_healthy
 
   worker-user-document:
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     environment:
       <<: *worker-env
@@ -317,10 +320,8 @@ services:
 
   # Consumes organization search changes and rebuilds independently from User Document.
   worker-organization-document:
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     environment:
       <<: *worker-env
@@ -334,10 +335,8 @@ services:
 
   # Dashboard-only service; it shows known queues and does not consume jobs.
   worker-dashboard:
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_WORKER_DASHBOARD_PUBLISHED_PORT:-30016}:30003"

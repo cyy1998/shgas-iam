@@ -1,4 +1,4 @@
-import { BAD_GATEWAY, CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { BAD_GATEWAY, CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { ApisixWriteError } from "../../apisix.error";
 import { serializeOwnershipEntries, serializePlan } from "../../output";
 import { sortChanges } from "../../planner";

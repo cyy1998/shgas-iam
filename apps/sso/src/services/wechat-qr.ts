@@ -1,5 +1,5 @@
 import {
-  ApiErrorCode,
+  AuthErrorCode,
   IMAGE_CAPTCHA_TICKET_HEADER,
   WechatQrCompleteResponseSchema,
   WechatQrEventSchema,
@@ -7,7 +7,7 @@ import {
   WechatQrSendSmsResponseSchema,
   WechatQrStartResponseSchema,
   type WechatQrStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-auth";
 import { API_PREFIX } from "@sso/constants/config";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
 import { readRetryAfter, ServiceError } from "@sso/lib/request";
@@ -111,7 +111,7 @@ async function postBinding(
       body?.message || fallback,
       code,
       readRetryAfter(response),
-      code === ApiErrorCode.HumanVerificationRequired ? ticket : undefined,
+      code === AuthErrorCode.HumanVerificationRequired ? ticket : undefined,
     );
   }
   return body;

@@ -1,13 +1,9 @@
-import {
-  EmploymentStatus,
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  PositionStatus,
-  RoleAssignmentTargetType,
-  RoleStatus,
-} from "@iam/contracts";
-import type { Database } from "@iam/db";
+import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/backend/documents/core/user";
+import { createSubjectFactsRedisInspector } from "@iam/backend/documents/core/user/subject-facts";
+import type { CreateUserDocumentWorkerModuleInput } from "@iam/backend/documents/jobs/documents/user";
+import { createUserDocumentWorkerModule } from "@iam/backend/documents/jobs/documents/user";
+import { createSubjectAccessBootstrap } from "@iam/backend/identity/subject-access/redis";
+import type { Database } from "@iam/backend/platform/db";
 import {
   clients,
   employments,
@@ -19,13 +15,17 @@ import {
   userDocumentRebuildStates,
   userDocuments,
   users,
-} from "@iam/db/schema";
-import { roleAssignments } from "@iam/db/schema/role-assignments";
-import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/documents/user";
-import { createSubjectFactsRedisInspector } from "@iam/documents/user/subject-facts";
-import type { CreateUserDocumentWorkerModuleInput } from "@iam/jobs/documents/user";
-import { createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
-import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+} from "@iam/backend/platform/db/schema/public";
+import { roleAssignments } from "@iam/backend/platform/db/schema/role-assignments";
+import {
+  EmploymentStatus,
+  OrganizationLevel,
+  OrganizationStatus,
+  OrganizationType,
+  PositionStatus,
+  RoleAssignmentTargetType,
+  RoleStatus,
+} from "@iam/contracts-core";
 import { hash as hashSecret } from "bcrypt-ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Redis } from "ioredis";

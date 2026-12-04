@@ -3,7 +3,7 @@ import {
   type CustomAttributeDefinition,
   type CustomAttributeValues,
   CustomAttributeValuesSchema,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import { expect, it } from "vitest";
 import { fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminUserDetail } from "~admin/test/mocks/fixtures";

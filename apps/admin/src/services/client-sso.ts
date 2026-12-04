@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { ApiErrorCode } from "@iam/contracts";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { runAdminMutation } from "./admin-mutation";
@@ -39,7 +39,8 @@ export const clientSsoService = {
       return await client.readSecret.mutate({ clientCode });
     } catch (error) {
       throw new ClientSsoSecretReadError(
-        error instanceof TRPCClientError && error.data?.serviceCode === ApiErrorCode.AdminClientSecretReadAuditFailed
+        error instanceof TRPCClientError &&
+          error.data?.serviceCode === DirectoryErrorCode.AdminClientSecretReadAuditFailed
           ? "读取审计未确认，未交付 Secret。可主动重新读取当前值。"
           : "当前 Secret 未取得，可能是响应丢失或权限不足。可核对权限后主动重新读取；不会自动轮换或重试。",
       );

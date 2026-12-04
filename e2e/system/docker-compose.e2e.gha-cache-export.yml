@@ -7,19 +7,7 @@ services:
       cache_to: ["type=gha,mode=max,scope=e2e-e2e-stubs"]
   auth-api:
     build:
-      cache_to: ["type=gha,mode=max,scope=e2e-auth-api"]
-  sso-api:
-    build:
-      cache_to: ["type=gha,mode=max,scope=e2e-sso-api"]
-  integration-api:
-    build:
-      cache_to: ["type=gha,mode=max,scope=e2e-integration-api"]
-  admin-api:
-    build:
-      cache_to: ["type=gha,mode=max,scope=e2e-admin-api"]
-  worker:
-    build:
-      cache_to: ["type=gha,mode=max,scope=e2e-worker"]
+      cache_to: ["type=gha,mode=max,scope=e2e-backend"]
   gateway-api:
     build:
       cache_to: ["type=gha,mode=max,scope=e2e-gateway-api"]

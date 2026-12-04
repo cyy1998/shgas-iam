@@ -1,5 +1,5 @@
 import { SSO_AUTHORIZE_URL, SSO_CLIENT_CODE, SSO_LOGOUT_URL } from "@admin/constants/config";
-import { restoreFirstPartySsoBrowserNavigation, splitFirstPartySsoNavigation } from "@iam/contracts";
+import { restoreFirstPartySsoBrowserNavigation, splitFirstPartySsoNavigation } from "@iam/contracts-core";
 
 type NavigationHistory = Pick<History, "state" | "replaceState">;
 type NavigationEventTarget = Pick<Window, "dispatchEvent">;

@@ -1,4 +1,4 @@
-import { relations } from "@iam/db/relations";
+import { relations } from "@iam/backend/platform/db/relations";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 

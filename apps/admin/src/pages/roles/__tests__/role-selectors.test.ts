@@ -1,4 +1,4 @@
-import { EmploymentStatus, PositionStatus, RoleAssignmentTargetType } from "@iam/contracts";
+import { EmploymentStatus, PositionStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   normalizeAssignmentCreateInput,

@@ -1,0 +1,22 @@
+import { describe, expect, test } from "bun:test";
+import * as contracts from "@iam/contracts-core";
+import { ClientCodeSchema } from "@iam/contracts-core";
+
+describe("ClientCodeSchema", () => {
+  test.each(["_legacy", "legacy:client", "中文客户端", "legacy/client", "😀".repeat(64)])(
+    "accepts the existing database Client Code %s",
+    (clientCode) => {
+      expect(ClientCodeSchema.safeParse(clientCode).success).toBe(true);
+    },
+  );
+
+  test.each(["", "a".repeat(65), "😀".repeat(65)])("rejects an out-of-range Client Code", (clientCode) => {
+    expect(ClientCodeSchema.safeParse(clientCode).success).toBe(false);
+  });
+});
+
+describe("Custom SSO Client public contract", () => {
+  test("publishes the canonical Subject Claim vocabulary", () => {
+    expect(contracts).toHaveProperty("SUBJECT_CLAIMS");
+  });
+});

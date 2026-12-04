@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { ApiErrorCode } from "@iam/contracts";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { runAdminMutation } from "./admin-mutation";
 
@@ -66,5 +66,5 @@ function isClientNotFoundTransportError(error: unknown) {
       data?: { httpStatus?: unknown; serviceCode?: unknown };
     }
   ).data;
-  return data?.serviceCode === ApiErrorCode.ClientNotFound || data?.httpStatus === 404;
+  return data?.serviceCode === DirectoryErrorCode.ClientNotFound || data?.httpStatus === 404;
 }

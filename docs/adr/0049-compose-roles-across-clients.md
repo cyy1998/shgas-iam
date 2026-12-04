@@ -21,5 +21,5 @@ IAM 交付 Role、Role Assignment 与 Effective Role 事实，接入应用自行
 
 ## 集中解析与保守反向失效
 
-- **独立解析包归属**：Effective Role 正反向解析集中在 `@iam/assignment-resolution/role-assignment`，避免把授权语义塞进 `@iam/db`、让纯 `@iam/domain` 依赖数据库或让 Admin 依赖 User Document 构建器；批量接口查询次数不随输入 ID 数量增长。
-- **宁可多建绝不漏撤**：反向失效用于定位受角色/岗位/组织/组合关系变更影响的 dirty users，即使目标已停用仍须展开——接受保守范围带来的额外重建，绝不接受漏撤旧授权。遵循 [ADR-0011](0011-model-employment-as-an-immutable-tenure-lifecycle.md)，任职自身岗位/组织的完整性由写入与 Document builder 负责，解析器仍校验角色分配目标与 Role 自身有效性，账号状态由调用方另行判断。实现见 [Assignment Resolution README](../../packages/assignment-resolution/README.md)。
+- **集中解析**：Effective Role 正反向解析集中在 `@backend/directory/assignment-resolution/role-assignment`，使持久化层、纯目录规则与 Admin 分别消费所需的接口，角色解析独立于 User Document 构建；批量接口查询次数不随输入 ID 数量增长。
+- **宁可多建绝不漏撤**：反向失效用于定位受角色/岗位/组织/组合关系变更影响的 dirty users，即使目标已停用仍须展开——接受保守范围带来的额外重建，绝不接受漏撤旧授权。遵循 [ADR-0011](0011-model-employment-as-an-immutable-tenure-lifecycle.md)，任职自身岗位/组织的完整性由写入与 Document builder 负责，解析器仍校验角色分配目标与 Role 自身有效性，账号状态由调用方另行判断。实现见 [Assignment Resolution README](../../apps/iam-backend/src/directory/assignment-resolution/README.md)。

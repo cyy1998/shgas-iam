@@ -3,11 +3,11 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
+import { analyzeEntrypointReachability, oidcContinuationModules } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
   expandWorkspaceClosure,
-  selectWorkspaces,
   type WorkspaceGraph,
   type WorkspaceNode,
 } from "./workspace-graph.ts";
@@ -19,21 +19,20 @@ export type ArchitectureViolation = Readonly<{
   message: string;
 }>;
 
-type DependencyDecl = ts.ImportDeclaration | ts.ExportDeclaration;
+type DependencyDecl =
+  | ts.ImportDeclaration
+  | ts.ExportDeclaration
+  | ts.ImportEqualsDeclaration
+  | ts.ImportTypeNode
+  | ts.CallExpression;
 type IndexedFile = Readonly<{
   file: string;
   sourceFile: ts.SourceFile;
   dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
-  typeReferences: readonly ts.TypeReferenceNode[];
 }>;
 type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
-type WorkspaceRule = Readonly<{
-  ruleId: string;
-  forbiddenPackages?: readonly string[];
-  forbiddenScopes?: readonly string[];
-  allowedPackages?: readonly string[];
-}>;
-
+type SelfPackageExport = Readonly<{ prefix: string; suffix: string; target: string; exact: boolean }>;
+type ModuleResolver = (file: string, specifier: string) => string | undefined;
 const excludedDirs = new Set([
   "__generated__",
   "__mocks__",
@@ -52,79 +51,26 @@ const excludedDirs = new Set([
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
 const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
-const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
-const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
-const publicApiForbiddenPackages = new Map<string, readonly string[]>([
-  ["@iam/auth-api", ["@iam/delegation"]],
-  ["@iam/sso-api", ["@iam/sms", "@iam/delegation", "@iam/jobs", "bullmq", ...loginIntegrationPackages]],
-  ["@iam/integration-api", ["@iam/oidc", "@iam/custom-sso", ...loginIntegrationPackages]],
+const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions"];
+const contractWorkspaces = new Set(["@iam/contracts-core", "@iam/contracts-auth", "@iam/contracts-directory"]);
+const contractServerDependencies = new Set(["hono", "drizzle-orm", "postgres", "ioredis"]);
+
+const browserContracts = new Map<string, ReadonlySet<string>>([
+  ["@iam/admin", new Set(["@iam/contracts-core", "@iam/contracts-directory"])],
+  ["@iam/sso", new Set(["@iam/contracts-core", "@iam/contracts-auth"])],
 ]);
 
-const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
-  ["@iam/api-core", { ruleId: "http-owner", forbiddenPackages: ["@iam/subject-access"] }],
-  ["@iam/documents", { ruleId: "documents-owner", forbiddenPackages: ["hono"], forbiddenScopes: ["@hono"] }],
-  [
-    "@iam/runtime",
-    {
-      ruleId: "runtime-owner",
-      forbiddenPackages: ["hono", "hono-pino", "@scalar/hono-api-reference"],
-      forbiddenScopes: ["@iam", "@hono", "@trpc"],
-      allowedPackages: ["@iam/contracts", "@iam/runtime"],
-    },
-  ],
-  [
-    "@iam/client-snapshot",
-    { ruleId: "client-snapshot-owner", forbiddenPackages: ["@iam/db", "hono"], forbiddenScopes: ["@hono"] },
-  ],
-  ["@iam/oidc", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/custom-sso", "@iam/db", "hono"] }],
-  [
-    "@iam/subject-access",
-    {
-      ruleId: "subject-access-owner",
-      forbiddenPackages: ["@iam/db", "@iam/documents", "hono"],
-      forbiddenScopes: ["@hono"],
-    },
-  ],
-  [
-    "@iam/session-kernel",
-    {
-      ruleId: "session-runtime-owner",
-      forbiddenPackages: ["@iam/subject-access", "@iam/client-snapshot", "@iam/custom-sso", "@iam/oidc"],
-    },
-  ],
-  [
-    "@iam/client-subject-projection",
-    {
-      ruleId: "client-subject-projection-owner",
-      forbiddenPackages: ["hono", "ioredis"],
-      forbiddenScopes: ["@iam", "@hono"],
-      allowedPackages: ["@iam/contracts", "@iam/client-subject-projection"],
-    },
-  ],
-  ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/oidc", "@iam/db", "hono"] }],
-]);
-
-const browserForbiddenPackages = new Set([
-  "@iam/db",
-  "@iam/domain",
-  "@iam/runtime",
-  "@iam/api-core",
-  "@iam/jobs",
-  "@iam/documents",
-  "@iam/subject-access",
-  "@iam/session-kernel",
-  "@iam/unit-of-work",
-]);
-const browserWirePackages = new Set(["@iam/custom-sso", "@iam/delegation", "@iam/oidc"]);
-
-const publicApiRuleId = "public-api-dependency-boundary";
-const oidcContinuationModules = new Set(["wechat-qr", "continuation", "errors", "state", "wire"]);
-const documentProducerEntries = new Set(["@iam/documents/user/producer", "@iam/documents/organization/producer"]);
-const roleAssignmentSchemaEntry = "@iam/db/schema/role-assignments";
+const backendSource = "apps/iam-backend/src";
+const authSource = `${backendSource}/surfaces/auth`;
+const authEntry = `${backendSource}/entry/auth.ts`;
+const oidcSource = `${backendSource}/protocols/oidc`;
+const oidcWechatQrModule = `${oidcSource}/wechat-qr`;
+const customSsoSource = `${backendSource}/protocols/custom-sso`;
+const roleAssignmentSchema = `${backendSource}/platform/db/schema`;
 const roleAssignmentSchemaOwners = [
-  "packages/assignment-resolution/src/role-assignment",
-  "apps/admin-api/src/services/role",
-  "apps/ops/src/commands/initialization",
+  `${backendSource}/directory/assignment-resolution/role-assignment`,
+  `${backendSource}/surfaces/admin/services/role`,
+  `${backendSource}/surfaces/ops/commands/initialization`,
 ];
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
@@ -133,52 +79,37 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     throw new Error(`Invalid workspace manifests: ${[...graph.invalidManifests].join(", ")}`);
   }
   const workspaces = [...graph.byManifestPath.values()];
-  const publicApiApps = selectWorkspaces(graph, "public-api").filter(isApp);
-  const layeredBackendRoots = new Set(
-    selectWorkspaces(graph, "layered-backend")
-      .filter(isApp)
-      .map(({ directory }) => `${directory}/src`),
-  );
-
   const violations: ArchitectureViolation[] = [];
   const report = (ruleId: string, file: string, line: number, message: string) =>
     violations.push({ ruleId, file, line, message });
+
+  let resolveBackendModule: ModuleResolver = (file, specifier) => {
+    if (specifier.startsWith("@backend/")) return posix.join(backendSource, specifier.slice("@backend/".length));
+    if (isRelative(specifier)) return posix.join(posix.dirname(file), specifier);
+  };
 
   for (const workspace of workspaces.filter(hasProtectedSources)) {
     const sourceRoot = `${workspace.directory}/src`;
     const aliases = readWorkspacePathAliases(repoRoot, workspace);
     const sources = loadWorkspaceSources(repoRoot, sourceRoot);
-    for (const source of sources) {
-      for (const { declaration, moduleSpecifier } of source.dependencies) {
-        if (moduleSpecifier !== "@iam/db" || !hasValueDependency(declaration)) continue;
-        report(
-          "dependency-direction",
-          source.file,
-          lineOf(source.sourceFile, declaration),
-          `Production modules must not value-${depOp(declaration)} "${moduleSpecifier}" because the root entry exports only types.`,
-        );
-      }
-    }
     checkUnusedWorkspaceDependencies(sources, workspace, report);
     if (workspace.iamWorkspace?.kind === "frontend") {
-      checkBrowserDependencies(sources, workspace, aliases, graph, report);
+      checkBrowserDependencies(sources, workspace, aliases, report);
       continue;
     }
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
-    checkConsumerOwnedPorts(sources, report);
-    if (layeredBackendRoots.has(sourceRoot) || sourceRoot === "apps/gateway/src") {
-      checkDependencyDirection(sources, sourceRoot, workspace, aliases, report);
+    if (sourceRoot === backendSource) {
+      resolveBackendModule = createWorkspaceModuleResolver(workspace, aliases);
+      checkBackendModuleBoundaries(sources, resolveBackendModule, report);
     }
-    checkCoreSubpaths(workspace, sourceRoot, sources, report);
   }
-  checkProductionDependencies(graph, workspaces, publicApiApps, report);
+  checkProductionDependencies(graph, workspaces, report);
   checkDockerBuildClosure(repoRoot, graph, report);
   checkRunnerAgnosticTestSupport(repoRoot, graph.byName.get("@iam/test-support"), report);
   checkBunAsyncAssertions(repoRoot, workspaces, report);
   checkE2ESourceUnitTests(repoRoot, report);
   checkAdminAntdMocks(repoRoot, report);
-  checkAdminApiNoTrpcWrappers(repoRoot, report);
-  checkIntegrationCoreTableSeeder(repoRoot, report);
+  checkIntegrationCoreTableSeeder(repoRoot, resolveBackendModule, report);
   for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
     try {
       validateIntegrationManifest(workspace);
@@ -192,14 +123,15 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     }
   }
 
+  violations.push(...analyzeEntrypointReachability(repoRoot, graph));
   return violations.sort(compareViolations);
 }
 
 const isApp = ({ directory }: WorkspaceNode) => directory.startsWith("apps/");
-const isProtectedPackage = ({ directory, iamWorkspace }: WorkspaceNode) =>
-  directory.startsWith("packages/") && iamWorkspace?.kind !== "test-support";
 const hasProtectedSources = (workspace: WorkspaceNode) =>
-  workspace.iamWorkspace?.kind !== "e2e" && (isProtectedPackage(workspace) || isApp(workspace));
+  workspace.iamWorkspace?.kind !== "e2e" &&
+  (isApp(workspace) ||
+    (workspace.directory.startsWith("packages/") && workspace.iamWorkspace?.kind !== "test-support"));
 const isTestHelper = (file: string) => /(?:testing|-fixture)\.ts$/u.test(file);
 
 function readWorkspacePathAliases(repoRoot: string, workspace: WorkspaceNode): PathAlias[] {
@@ -224,6 +156,64 @@ function resolveAliasTarget(workspace: WorkspaceNode, specifier: string, aliases
   }
 }
 
+function extractExportTarget(entry: unknown): string | undefined {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return undefined;
+  const record = entry as Record<string, unknown>;
+  for (const key of ["default", "import", "bun", "types"]) {
+    const resolved = extractExportTarget(record[key]);
+    if (resolved) return resolved;
+  }
+}
+
+function readWorkspaceSelfExports(workspace: WorkspaceNode): SelfPackageExport[] {
+  const packageName = workspace.name;
+  if (!packageName) return [];
+  const manifest = JSON.parse(workspace.manifestText) as { exports?: unknown };
+  const exportsField = manifest.exports;
+  if (typeof exportsField === "string") {
+    return [{ prefix: packageName, suffix: "", target: exportsField, exact: true }];
+  }
+  if (!exportsField || typeof exportsField !== "object") return [];
+  return Object.entries(exportsField).flatMap<SelfPackageExport>(([subpath, value]) => {
+    const target = extractExportTarget(value);
+    if (!target) return [];
+    const fullSpec = subpath === "." ? packageName : `${packageName}${subpath.replace(/^\.\//u, "/")}`;
+    const starIndex = fullSpec.indexOf("*");
+    if (starIndex === -1) return [{ prefix: fullSpec, suffix: "", target, exact: true }];
+    return [{ prefix: fullSpec.slice(0, starIndex), suffix: fullSpec.slice(starIndex + 1), target, exact: false }];
+  });
+}
+
+function resolveSelfExportTarget(
+  workspace: WorkspaceNode,
+  specifier: string,
+  selfExports: readonly SelfPackageExport[],
+) {
+  for (const { prefix, suffix, target, exact } of selfExports) {
+    if (exact) {
+      if (specifier === prefix) return posix.join(workspace.directory, target);
+      continue;
+    }
+    if (
+      specifier.startsWith(prefix) &&
+      specifier.endsWith(suffix) &&
+      specifier.length >= prefix.length + suffix.length
+    ) {
+      const matched = specifier.slice(prefix.length, suffix.length > 0 ? -suffix.length : undefined);
+      return posix.join(workspace.directory, target.replace("*", matched));
+    }
+  }
+}
+
+function createWorkspaceModuleResolver(workspace: WorkspaceNode, aliases: readonly PathAlias[]): ModuleResolver {
+  const selfExports = readWorkspaceSelfExports(workspace);
+  return (file, specifier) =>
+    resolveAliasTarget(workspace, specifier, aliases) ??
+    resolveSelfExportTarget(workspace, specifier, selfExports) ??
+    (isRelative(specifier) ? posix.join(posix.dirname(file), specifier) : undefined);
+}
+
 function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile[] {
   const root = join(repoRoot, sourceRoot);
   if (!existsSync(root)) return [];
@@ -244,7 +234,6 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
     const file = relative(repoRoot, absoluteFile).split(sep).join("/");
     const sourceFile = ts.createSourceFile(file, readFileSync(absoluteFile, "utf8"), ts.ScriptTarget.Latest, true);
     const dependencies: { declaration: DependencyDecl; moduleSpecifier: string }[] = [];
-    const typeReferences: ts.TypeReferenceNode[] = [];
     const visit = (node: ts.Node) => {
       if (
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -252,12 +241,32 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
         ts.isStringLiteral(node.moduleSpecifier)
       ) {
         dependencies.push({ declaration: node, moduleSpecifier: node.moduleSpecifier.text });
+      } else if (
+        ts.isImportEqualsDeclaration(node) &&
+        ts.isExternalModuleReference(node.moduleReference) &&
+        ts.isStringLiteralLike(node.moduleReference.expression)
+      ) {
+        dependencies.push({ declaration: node, moduleSpecifier: node.moduleReference.expression.text });
+      } else if (
+        ts.isImportTypeNode(node) &&
+        ts.isLiteralTypeNode(node.argument) &&
+        ts.isStringLiteralLike(node.argument.literal)
+      ) {
+        dependencies.push({ declaration: node, moduleSpecifier: node.argument.literal.text });
+      } else if (
+        ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+      ) {
+        const [specifier] = node.arguments;
+        if (specifier && ts.isStringLiteralLike(specifier)) {
+          dependencies.push({ declaration: node, moduleSpecifier: specifier.text });
+        }
       }
-      if (ts.isTypeReferenceNode(node)) typeReferences.push(node);
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
-    return { file, sourceFile, dependencies, typeReferences };
+    return { file, sourceFile, dependencies };
   });
 }
 
@@ -396,33 +405,31 @@ function checkAdminAntdMocks(repoRoot: string, report: Report) {
   }
 }
 
-function checkAdminApiNoTrpcWrappers(repoRoot: string, report: Report) {
-  for (const file of globSync("apps/admin-api/src/routes/admin/**/*.trpc.ts", {
-    cwd: repoRoot,
-    exclude: ["**/node_modules", "**/dist"],
-  })) {
-    report(
-      "admin-api-no-trpc-wrapper",
-      file,
-      1,
-      "Admin API tRPC routers mount directly from *.adapter.ts; do not add pass-through *.trpc.ts wrappers.",
-    );
-  }
-}
-
 const seededCoreTables = new Set(["users", "organizations", "positions", "employments", "roles", "clients"]);
 const rejectionWrappers = new Set(["captureRejection", "expectRejection"]);
 
-function collectCoreTableImports(sourceFile: ts.SourceFile) {
+function collectCoreTableImports(sourceFile: ts.SourceFile, resolveModule: ModuleResolver) {
   const directAliases = new Map<string, string>();
   const namespaceAliases = new Set<string>();
   const rejectionAliases = new Set<string>();
   for (const stmt of sourceFile.statements) {
+    if (
+      ts.isImportEqualsDeclaration(stmt) &&
+      ts.isExternalModuleReference(stmt.moduleReference) &&
+      ts.isStringLiteralLike(stmt.moduleReference.expression)
+    ) {
+      const target = resolveModule(sourceFile.fileName, stmt.moduleReference.expression.text);
+      if (target && isAtOrBelow(normalizeModuleTarget(target), `${backendSource}/platform/db/schema`)) {
+        namespaceAliases.add(stmt.name.text);
+      }
+      continue;
+    }
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.importClause) continue;
     const spec = stmt.moduleSpecifier.text;
     const bindings = stmt.importClause.namedBindings;
     if (!bindings) continue;
-    if (spec === "@iam/db/schema" || spec.startsWith("@iam/db/schema/")) {
+    const target = resolveModule(sourceFile.fileName, spec);
+    if (target && isAtOrBelow(normalizeModuleTarget(target), `${backendSource}/platform/db/schema`)) {
       if (ts.isNamespaceImport(bindings)) {
         namespaceAliases.add(bindings.name.text);
       } else if (ts.isNamedImports(bindings)) {
@@ -481,11 +488,11 @@ function resolveCoreTableArg(
   return undefined;
 }
 
-function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
+function checkIntegrationCoreTableSeeder(repoRoot: string, resolveModule: ModuleResolver, report: Report) {
   const files = globSync(
     [
-      "apps/admin-api/test-integration/**/*.integration.test.ts",
-      "apps/integration-api/test-integration/**/*.integration.test.ts",
+      "apps/iam-backend/test-integration/admin/**/*.integration.test.ts",
+      "apps/iam-backend/test-integration/integration/**/*.integration.test.ts",
     ],
     { cwd: repoRoot, exclude: ["**/node_modules", "**/dist"] },
   );
@@ -496,7 +503,7 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
       ts.ScriptTarget.Latest,
       true,
     );
-    const { directAliases, namespaceAliases, rejectionAliases } = collectCoreTableImports(sourceFile);
+    const { directAliases, namespaceAliases, rejectionAliases } = collectCoreTableImports(sourceFile, resolveModule);
     if (directAliases.size === 0 && namespaceAliases.size === 0) continue;
     const visit = (node: ts.Node) => {
       if (
@@ -511,7 +518,7 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
             "integration-core-table-seeder",
             file,
             lineOf(sourceFile, node),
-            `Use @iam/db/testing/seed helpers instead of raw .insert(${tableName}) outside captureRejection/expectRejection constraint checks.`,
+            `Use @backend/platform/db/testing/seed helpers instead of raw .insert(${tableName}) outside captureRejection/expectRejection constraint checks.`,
           );
         }
       }
@@ -574,31 +581,23 @@ function checkBrowserDependencies(
   sources: readonly IndexedFile[],
   workspace: WorkspaceNode,
   aliases: readonly PathAlias[],
-  graph: WorkspaceGraph,
   report: Report,
 ) {
+  const contracts = browserContracts.get(workspace.name ?? "");
   for (const source of sources) {
     if (isTestHelper(source.file)) continue;
     for (const { declaration, moduleSpecifier } of source.dependencies) {
-      if (!hasValueDependency(declaration)) continue;
       const pkg = modulePackageName(moduleSpecifier);
-      const target = graph.byName.get(pkg);
       const localTarget = isRelative(moduleSpecifier)
         ? posix.join(posix.dirname(source.file), moduleSpecifier)
-        : (resolveAliasTarget(workspace, moduleSpecifier, aliases) ?? moduleSpecifier);
-      const isAppSource = isAtOrBelow(localTarget, "apps") && !isAtOrBelow(localTarget, workspace.directory);
-      const reason =
-        browserForbiddenPackages.has(pkg) || (target && isApp(target)) || isAppSource
-          ? "it is a server-only dependency or another application"
-          : browserWirePackages.has(pkg) && moduleSpecifier !== `${pkg}/wire`
-            ? `use the browser entry "${pkg}/wire"`
-            : undefined;
-      if (!reason) continue;
+        : resolveAliasTarget(workspace, moduleSpecifier, aliases);
+      const isExternalSource = localTarget !== undefined && !isAtOrBelow(localTarget, workspace.directory);
+      if (!isExternalSource && (!pkg.startsWith("@iam/") || contracts?.has(pkg))) continue;
       report(
         "browser-dependency-boundary",
         source.file,
         lineOf(source.sourceFile, declaration),
-        `Browser modules must not value-${depOp(declaration)} "${moduleSpecifier}"; ${reason}.`,
+        `Browser modules may only ${depOp(declaration)} their own sources and assigned workspace contracts, received "${moduleSpecifier}".`,
       );
     }
   }
@@ -641,6 +640,12 @@ function checkWorkspaceSourceDependencies(
       }
       if (isTestHelper(source.file) || isBuiltin(moduleSpecifier) || moduleSpecifier === "bun") continue;
       const pkg = modulePackageName(moduleSpecifier);
+      if (
+        source.file === "packages/contracts-directory/src/admin-router.generated.ts" &&
+        pkg === "@trpc/server" &&
+        !hasValueDependency(declaration)
+      )
+        continue;
       if (pkg !== workspace.name && !prodDeps.has(pkg)) {
         report(
           "undeclared-production-dependency",
@@ -653,190 +658,80 @@ function checkWorkspaceSourceDependencies(
   }
 }
 
-function checkConsumerOwnedPorts(sources: readonly IndexedFile[], report: Report) {
-  for (const source of sources) {
-    if (!source.file.endsWith(".port.ts")) continue;
-    for (const { declaration, moduleSpecifier } of source.dependencies) {
+function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveModule: ModuleResolver, report: Report) {
+  for (const { file, sourceFile, dependencies } of sources) {
+    const auth = isAtOrBelow(file, authSource) || file === authEntry;
+    const oidc = isAtOrBelow(file, oidcSource);
+    const customSso = isAtOrBelow(file, customSsoSource);
+    const continuation = oidc && oidcContinuationModules.has(stripExt(file.slice(oidcSource.length + 1)));
+    const canReadRoleAssignments =
+      roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(file, dir)) ||
+      ["core/index.ts", "public.ts", "role-assignments.ts"].some(
+        (schemaFile) => file === `${roleAssignmentSchema}/${schemaFile}`,
+      );
+    const canReadAggregateSchema =
+      file === `${roleAssignmentSchema}/index.ts` ||
+      isAtOrBelow(file, `${backendSource}/platform/db/relations`) ||
+      file === `${backendSource}/platform/db/schema-export-contract.typecheck.ts`;
+    for (const { declaration, moduleSpecifier } of dependencies) {
+      const resolved = resolveModule(file, moduleSpecifier);
+      if (!resolved) continue;
+      const target = normalizeModuleTarget(resolved);
+      const line = lineOf(sourceFile, declaration);
+      if ((oidc && isAtOrBelow(target, customSsoSource)) || (customSso && isAtOrBelow(target, oidcSource))) {
+        report(
+          "protocol-dependency-boundary",
+          file,
+          line,
+          `OIDC and Custom SSO must remain independent: "${moduleSpecifier}".`,
+        );
+      }
+      if (auth && isAtOrBelow(target, oidcSource) && target !== oidcWechatQrModule) {
+        report(
+          "oidc-continuation-boundary",
+          file,
+          line,
+          `Auth may only ${depOp(declaration)} the OIDC WeChat QR continuation module ("protocols/oidc/wechat-qr"): "${moduleSpecifier}".`,
+        );
+      }
       if (
-        ts.isImportDeclaration(declaration) &&
-        (normalizeModule(moduleSpecifier).endsWith(".repository") ||
-          moduleSpecifier.split("/").includes("repositories"))
+        continuation &&
+        isAtOrBelow(target, oidcSource) &&
+        !oidcContinuationModules.has(target.slice(oidcSource.length + 1))
       ) {
         report(
-          "consumer-owned-port",
-          source.file,
-          lineOf(source.sourceFile, declaration),
-          `Consumer-owned ports must not import concrete repository module "${moduleSpecifier}"; declare the required protocol locally.`,
+          "oidc-continuation-boundary",
+          file,
+          line,
+          `OIDC continuation must remain independent of the full OIDC runtime: "${moduleSpecifier}".`,
         );
       }
-    }
-    for (const ref of source.typeReferences) {
-      if (ref.typeName.getText(source.sourceFile) !== "Pick") continue;
-      const provider = ref.typeArguments?.[0];
-      if (!provider) continue;
-      const name = ts.isTypeReferenceNode(provider)
-        ? provider.typeName.getText(source.sourceFile)
-        : provider.getText(source.sourceFile);
-      if (/(?:Repository|Service)$/u.test(name)) {
-        report(
-          "consumer-owned-port",
-          source.file,
-          lineOf(source.sourceFile, ref),
-          `Consumer-owned ports must not derive their interface from provider type "${name}" with Pick; declare the required members directly.`,
-        );
-      }
-    }
-  }
-}
-
-function checkDependencyDirection(
-  sources: readonly IndexedFile[],
-  sourceRoot: string,
-  workspace: WorkspaceNode,
-  aliases: readonly PathAlias[],
-  report: Report,
-) {
-  for (const source of sources) {
-    const isComposition = isAtOrBelow(source.file, `${sourceRoot}/composition`);
-    const isRoute = source.file.includes("/src/routes/") || source.file.startsWith("apps/gateway/src/http/");
-
-    for (const { declaration, moduleSpecifier } of source.dependencies) {
-      const line = lineOf(source.sourceFile, declaration);
-      const op = depOp(declaration);
-      const valOp = `value-${op}`;
-      const localTarget = isRelative(moduleSpecifier)
-        ? posix.join(posix.dirname(source.file), moduleSpecifier)
-        : resolveAliasTarget(workspace, moduleSpecifier, aliases);
-      const localPath =
-        localTarget && isAtOrBelow(localTarget, sourceRoot)
-          ? normalizeModule(posix.relative(sourceRoot, localTarget))
-          : undefined;
-
-      if (source.file.includes("/src/services/") && localPath && isAtOrBelow(localPath, "use-cases")) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Service modules must not ${op} application use case "${moduleSpecifier}"; use cases may depend on services, not the reverse.`,
-        );
-        continue;
-      }
-      if (isRoute && isAtOrBelow(moduleSpecifier, "@iam/unit-of-work")) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Route modules must not ${op} UnitOfWork from "${moduleSpecifier}"; delegate transaction workflows to an injected use case or service facade.`,
-        );
-        continue;
-      }
-      if (isRoute && localPath?.endsWith(".repository")) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Route modules must not ${op} app-local repository "${moduleSpecifier}"; depend on an injected use case or service facade.`,
-        );
-        continue;
-      }
-      if (!hasValueDependency(declaration) || !localPath) continue;
-
-      if (localPath === "lib/infra/redis" && !isComposition && !source.file.startsWith(`${sourceRoot}/lib/infra/`)) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Production modules must not ${valOp} app Redis singleton "${moduleSpecifier}"; only composition and Redis infrastructure owners may wire it.`,
-        );
-      } else if (
-        localPath === "lib/logger" &&
-        !isComposition &&
-        source.file !== `${sourceRoot}/app.ts` &&
-        source.file !== `${sourceRoot}/lib/logger.ts` &&
-        !isAtOrBelow(source.file, `${sourceRoot}/lib/logger`)
-      ) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Production modules must not ${valOp} app logger singleton "${moduleSpecifier}"; only composition, app assembly, and infrastructure owners may wire it.`,
-        );
-      } else if (/^(?:routes|services)\/.+\.(?:repository|service)$/u.test(localPath) && !isComposition) {
-        report(
-          "dependency-direction",
-          source.file,
-          line,
-          `Production modules must not ${valOp} concrete provider "${moduleSpecifier}"; only composition owners may wire concrete providers.`,
-        );
-      }
-    }
-  }
-}
-
-function checkCoreSubpaths(
-  workspace: WorkspaceNode,
-  sourceRoot: string,
-  sources: readonly IndexedFile[],
-  report: Report,
-) {
-  for (const source of sources) {
-    const isOidcContinuation =
-      workspace.name === "@iam/oidc" && oidcContinuationModules.has(stripExt(source.file.slice(sourceRoot.length + 1)));
-    const canReadRoleAssignments = roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(source.file, dir));
-
-    for (const { declaration, moduleSpecifier } of source.dependencies) {
-      const line = lineOf(source.sourceFile, declaration);
       if (
-        workspace.name === "@iam/auth-api" &&
-        isAtOrBelow(moduleSpecifier, "@iam/oidc") &&
-        moduleSpecifier !== "@iam/oidc/wechat-qr"
+        !canReadRoleAssignments &&
+        (target === `${roleAssignmentSchema}/role-assignments` ||
+          target === `${roleAssignmentSchema}/core/role-assignments`)
       ) {
-        report(
-          publicApiRuleId,
-          source.file,
-          line,
-          `Auth API may consume OIDC only through @iam/oidc/wechat-qr, received "${moduleSpecifier}".`,
-        );
-      } else if (isOidcContinuation && isRelative(moduleSpecifier)) {
-        const target = posix.join(posix.dirname(source.file), moduleSpecifier);
-        if (
-          isAtOrBelow(target, sourceRoot) &&
-          !oidcContinuationModules.has(stripExt(target.slice(sourceRoot.length + 1)))
-        ) {
-          report(
-            publicApiRuleId,
-            source.file,
-            line,
-            `The OIDC continuation surface must remain independent of the full OIDC runtime, received "${moduleSpecifier}".`,
-          );
-        }
-      } else if (workspace.name === "@iam/sso-api" && documentProducerEntries.has(moduleSpecifier)) {
-        report(publicApiRuleId, source.file, line, `SSO API must not depend on queue producers "${moduleSpecifier}".`);
-      } else if (!canReadRoleAssignments && moduleSpecifier === roleAssignmentSchemaEntry) {
         report(
           "role-resolution-owner",
-          source.file,
+          file,
           line,
-          `Only Role Assignment Resolver, Admin Role Management and formal initialization source owners may ${depOp(declaration)} dedicated Role Assignment schema entry "${moduleSpecifier}".`,
+          `Only Role Assignment Resolver, Admin Role Management and formal initialization source owners may ${depOp(declaration)} the dedicated Role Assignment schema: "${moduleSpecifier}".`,
+        );
+      }
+      if (!canReadAggregateSchema && (target === roleAssignmentSchema || target === `${roleAssignmentSchema}/core`)) {
+        report(
+          "role-resolution-owner",
+          file,
+          line,
+          `Use "@backend/platform/db/schema/public" instead of the aggregate database schema entry that re-exports Role Assignments: "${moduleSpecifier}".`,
         );
       }
     }
   }
 }
 
-function checkProductionDependencies(
-  graph: WorkspaceGraph,
-  workspaces: readonly WorkspaceNode[],
-  publicApiApps: readonly WorkspaceNode[],
-  report: Report,
-) {
+function checkProductionDependencies(graph: WorkspaceGraph, workspaces: readonly WorkspaceNode[], report: Report) {
   for (const workspace of workspaces) {
-    const ownerRule = workspace.name ? workspaceDependencyMatrix.get(workspace.name) : undefined;
-    const isNonHttp =
-      (workspace.directory.startsWith("packages/") && workspace.name !== "@iam/api-core") ||
-      workspace.name === "@iam/worker" ||
-      workspace.name === "@iam/ops";
-
     for (const dep of workspace.productionDependencies) {
       const target = graph.byName.get(dep);
       const line = dependencyLine(workspace.manifestText, dep);
@@ -850,40 +745,21 @@ function checkProductionDependencies(
 
       if (dep === "@iam/test-support" || target?.iamWorkspace?.kind === "test-support") fail("test-support-ownership");
       if (target && target !== workspace && isApp(target)) fail("app-dependency-boundary");
-      if (isNonHttp && dep === "@iam/api-core") fail("http-owner");
-      if (ownerRule && !ownerRule.allowedPackages?.includes(dep)) {
-        const forbidden =
-          ownerRule.forbiddenPackages?.includes(dep) ||
-          ownerRule.forbiddenScopes?.some((scope) => dep.startsWith(`${scope}/`));
-        if (forbidden) fail(ownerRule.ruleId);
+      const contracts = browserContracts.get(workspace.name ?? "");
+      if (contracts && dep.startsWith("@iam/") && !contracts.has(dep)) fail("browser-dependency-boundary");
+      const iamDependency = dep.startsWith("@iam/");
+      if (workspace.name === "@iam/gateway-apisix" && iamDependency && dep !== "@iam/contracts-core") {
+        fail("gateway-dependency-boundary");
       }
-    }
-  }
-
-  for (const app of publicApiApps) {
-    const forbidden = new Set(app.name ? publicApiForbiddenPackages.get(app.name) : undefined);
-    if (forbidden.size === 0) continue;
-    const visited = new Set([app]);
-    const pending = [{ workspace: app, path: [app.name ?? app.directory] }];
-    const reported = new Set<string>();
-    for (const { workspace, path } of pending) {
-      for (const dep of workspace.productionDependencies) {
-        if (forbidden.has(dep)) {
-          if (reported.has(dep)) continue;
-          reported.add(dep);
-          report(
-            publicApiRuleId,
-            workspace.manifestPath,
-            dependencyLine(workspace.manifestText, dep),
-            `Forbidden production dependency: ${[...path, dep].join(" -> ")}.`,
-          );
-          continue;
-        }
-        const target = graph.byName.get(dep);
-        if (target && !visited.has(target)) {
-          visited.add(target);
-          pending.push({ workspace: target, path: [...path, dep] });
-        }
+      if (!workspace.name || !contractWorkspaces.has(workspace.name)) continue;
+      if (workspace.name !== "@iam/contracts-core" && dep === "@iam/contracts-core") continue;
+      if (
+        iamDependency ||
+        contractServerDependencies.has(dep) ||
+        dep.startsWith("@hono/") ||
+        dep.startsWith("@trpc/")
+      ) {
+        fail("contracts-dependency-boundary");
       }
     }
   }
@@ -969,7 +845,7 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
     if (!existsSync(dockerFile)) continue;
 
     const runner = readDockerStages(readFileSync(dockerFile, "utf8"), testSupportDir);
-    const buildCopySources = new Set<string>();
+    const buildCopySources = new Set(runner?.contextSources);
     const reachable = new Set(runner?.dependencies);
     for (const stage of reachable) {
       for (const dependency of stage.dependencies) reachable.add(dependency);
@@ -984,13 +860,22 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
       report(ruleId, file, line, `Docker image ${imageName} ${transfer}.`);
     }
 
-    for (const manifestPath of expandWorkspaceClosure(graph, [app.manifestPath])) {
+    const mode = app.iamWorkspace?.kind === "frontend" ? "all" : "production";
+    const closure = expandWorkspaceClosure(graph, [app.manifestPath], mode);
+    for (const source of buildCopySources) {
+      const manifestPath = `${source}/package.json`;
+      if (source === "." || source === "packages" || source === "apps") {
+        report(ruleId, file, 1, `Docker image ${imageName} must COPY each required workspace explicitly.`);
+      } else if (graph.byManifestPath.has(manifestPath) && !closure.has(manifestPath)) {
+        report(ruleId, file, 1, `Docker image ${imageName} copies "${source}/" outside its workspace closure.`);
+      }
+    }
+    for (const manifestPath of closure) {
       const workspace = graph.byManifestPath.get(manifestPath);
-      if (!workspace || (!isApp(workspace) && !isProtectedPackage(workspace))) continue;
+      if (!workspace) continue;
       const directory = workspace.directory;
       if (
         buildCopySources.has(directory) ||
-        (isProtectedPackage(workspace) && buildCopySources.has("packages")) ||
         (workspace === app && buildCopySources.has(manifestPath) && buildCopySources.has(`${directory}/src`))
       )
         continue;
@@ -1005,12 +890,15 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
 }
 
 function hasValueDependency(declaration: DependencyDecl) {
+  if (ts.isImportTypeNode(declaration)) return false;
+  if (ts.isImportEqualsDeclaration(declaration)) return !declaration.isTypeOnly;
   if (ts.isExportDeclaration(declaration)) {
     if (declaration.isTypeOnly) return false;
     if (!declaration.exportClause || !ts.isNamedExports(declaration.exportClause)) return true;
     const { elements } = declaration.exportClause;
     return elements.length === 0 || elements.some((el) => !el.isTypeOnly);
   }
+  if (!ts.isImportDeclaration(declaration)) return true;
   const clause = declaration.importClause;
   if (!clause) return true;
   if (clause.isTypeOnly) return false;
@@ -1024,8 +912,8 @@ const dependencyLine = (manifestText: string, name: string) =>
 const depOp = (decl: DependencyDecl) => (ts.isExportDeclaration(decl) ? "re-export" : "import");
 const isRelative = (spec: string) => /^\.{1,2}(?:\/|$)/u.test(spec);
 const modulePackageName = (spec: string) => spec.split("/", spec.startsWith("@") ? 2 : 1).join("/");
-const stripExt = (path: string) => path.replace(/\.[jt]sx?$|\.mts$/u, "");
-const normalizeModule = (path: string) => stripExt(path).replace(/\/index$/u, "");
+const stripExt = (path: string) => path.replace(/\.[cm]?[jt]sx?$/u, "");
+const normalizeModuleTarget = (path: string) => stripExt(path.replace(/\/+$/u, "")).replace(/\/index$/u, "");
 const isAtOrBelow = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 const lineOf = (sf: ts.SourceFile, node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

@@ -1,4 +1,4 @@
-import type { CustomAttributeDefinition, CustomAttributePatch } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributePatch } from "@iam/contracts-core/custom-attributes";
 
 export function getCustomAttributeFormPatch(
   form: { isFieldTouched: (name: ["customAttributes", string]) => boolean },

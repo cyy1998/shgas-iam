@@ -1,3 +1,4 @@
+import type { clients } from "@iam/backend/platform/db/schema/public";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
@@ -6,8 +7,7 @@ import {
   OidcScope,
   SubjectClaim,
   UserStatus,
-} from "@iam/contracts";
-import type { clients } from "@iam/db/schema";
+} from "@iam/contracts-core";
 import { smsBindingMobile, smsBindingUsername } from "../stubs/sms-provider";
 import { wecomBoundMember, wecomUnlinkMember } from "../stubs/wecom-provider";
 import type { E2EScenarioOwner, E2EScenarioReferences } from "./seed.ts";

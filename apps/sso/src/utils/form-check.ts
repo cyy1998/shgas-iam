@@ -1,4 +1,4 @@
-import { SMS_CODE_REGEX } from "@iam/contracts";
+import { SMS_CODE_REGEX } from "@iam/contracts-auth";
 import type { Rule } from "antd/es/form";
 
 export const PHONE_REGEX = /^1\d{10}$/;

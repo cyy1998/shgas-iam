@@ -1,5 +1,3 @@
-import { relations } from "@iam/db/relations";
-import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { ApisixAdminClient } from "../apisix-admin-client";
 import type { GatewayEnv } from "../env";
@@ -19,14 +17,13 @@ export function createGatewayComposition(env: GatewayEnv) {
       statement_timeout: Math.min(env.operationTimeoutMs, 10_000),
     },
   });
-  const db = drizzle({ client: sql, relations });
   const remote = new ApisixAdminClient({
     adminUrl: env.apisixAdminUrl,
     adminKey: env.apisixAdminKey,
     requestTimeoutMs: env.apisixRequestTimeoutMs,
   });
   const service = createGatewayService({
-    credentials: createClientCredentialReader(db),
+    credentials: createClientCredentialReader(sql),
     operationTimeoutMs: env.operationTimeoutMs,
     remote,
     writer: remote,

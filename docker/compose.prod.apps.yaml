@@ -21,13 +21,17 @@ x-worker-environment: &worker-environment
   IAM_WORKER_LOG_LEVEL: ${IAM_LOG_LEVEL:-info}
   IAM_WORKER_LOG_FORMAT: ${IAM_LOG_FORMAT:-json}
 
+x-backend: &backend
+  image: ${IAM_BACKEND_IMAGE:-iam-backend:1.0.0}
+  build:
+    context: ..
+    dockerfile: apps/iam-backend/Dockerfile
+    args: *build-proxy-args
+
 services:
   auth-api: &auth-api
-    image: ${IAM_AUTH_API_IMAGE:-iam-auth-api:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/auth-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/auth/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30000}:30000"
@@ -87,11 +91,8 @@ services:
       IAM_AUTH_API_WECHAT_QR_CALLBACK_URL: ""
 
   sso-api: &sso-api
-    image: ${IAM_SSO_API_IMAGE:-iam-sso-api:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/sso-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/sso/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30002}:30002"
@@ -127,11 +128,8 @@ services:
       IAM_SSO_API_OIDC_COOKIE_SECURE: ${IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE:-${IAM_SSO_API_OIDC_COOKIE_SECURE:-true}}
 
   integration-api:
-    image: ${IAM_INTEGRATION_API_IMAGE:-iam-integration-api:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/integration-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/integration/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_PORT:-30005}:30005"
@@ -157,11 +155,8 @@ services:
       start_period: 10s
 
   admin-api:
-    image: ${IAM_ADMIN_API_IMAGE:-iam-admin-api:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/admin-api/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/admin/index.js"]
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_PORT:-30001}:30001"
@@ -175,14 +170,17 @@ services:
       IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: ${IAM_SESSION_KERNEL_NAMESPACE:-iam:session}
       IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: ${IAM_USER_SESSION_TTL_SECONDS:-86400}
       IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: ${IAM_CLIENT_SESSION_TTL_SECONDS:-86400}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (!(await fetch('http://127.0.0.1:30001/ready')).ok) process.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   # Consumes user-document rebuild jobs; dashboard is intentionally disabled here.
   worker-user-document:
-    image: ${IAM_WORKER_IMAGE:-iam-worker:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     environment:
       <<: *worker-environment
@@ -194,11 +192,8 @@ services:
 
   # Independent Organization Search consumer; no User Document publishing or dashboard.
   worker-organization-document:
-    image: ${IAM_WORKER_IMAGE:-iam-worker:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     environment:
       <<: *worker-environment
@@ -210,11 +205,8 @@ services:
 
   # Dashboard-only service; starts only with the ops profile and does not consume jobs.
   worker-dashboard:
-    image: ${IAM_WORKER_IMAGE:-iam-worker:1.0.0}
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-      args: *build-proxy-args
+    <<: *backend
+    command: ["dist/worker/index.js"]
     restart: unless-stopped
     profiles:
       - ops

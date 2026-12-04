@@ -15,13 +15,15 @@ import {
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ProColumns, ProTable } from "@ant-design/pro-components";
 import {
-  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
   OrganizationResponsibilityAssignmentStatus,
   type OrganizationResponsibilityTypeCode,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import {
+  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
+  type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
+} from "@iam/contracts-directory";
 import {
   Alert,
   Button,

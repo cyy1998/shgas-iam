@@ -1,4 +1,4 @@
-import { IMAGE_CAPTCHA_PROOF_HEADER, type ImageCaptchaAnswer, type ImageCaptchaChallenge } from "@iam/contracts";
+import { IMAGE_CAPTCHA_PROOF_HEADER, type ImageCaptchaAnswer, type ImageCaptchaChallenge } from "@iam/contracts-auth";
 import { request } from "@sso/lib/request";
 
 export function imageCaptchaProofOptions(proof?: string): RequestInit {

@@ -1,4 +1,4 @@
-import { isRootRelativeNavigation } from "@iam/contracts";
+import { isRootRelativeNavigation } from "@iam/contracts-core";
 import { WELL_KNOWN_URL } from "@sso/constants/config";
 import type { AuthConfig } from "@sso/types/api";
 

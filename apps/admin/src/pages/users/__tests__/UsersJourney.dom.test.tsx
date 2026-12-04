@@ -1,7 +1,7 @@
 import UsersPage from "@admin/pages/users";
 import type { UserSearchParams } from "@admin/services/user";
 import * as auth from "@admin/utils/auth";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminUserDetail, adminUserSearchResult, hrAdminUserDetail } from "~admin/test/mocks/fixtures";

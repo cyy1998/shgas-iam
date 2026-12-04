@@ -7,9 +7,8 @@ out/
 playwright-report/
 test-results/
 .agents/skills/
-packages/db/src/migrations/
+apps/iam-backend/src/platform/db/migrations/
 apps/sso/public/cap/
-apps/admin-api/static/
 **/generated/
 pnpm-lock.yaml
 package-lock.json

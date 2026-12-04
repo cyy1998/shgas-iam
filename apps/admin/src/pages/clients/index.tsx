@@ -3,7 +3,7 @@ import ClientFormModal from "@admin/pages/clients/components/ClientFormModal";
 import { type ClientSearchParams, type ClientVo, searchClients } from "@admin/services/client";
 import { PlusOutlined } from "@ant-design/icons";
 import { PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
-import { ClientSsoProtocol, type ClientStatus, getClientStatusOptions } from "@iam/contracts";
+import { ClientSsoProtocol, type ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Input, message, Select, Tag } from "antd";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";

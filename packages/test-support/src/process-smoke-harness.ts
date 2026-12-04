@@ -3,7 +3,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type OwnedProcessTree, spawnOwnedProcessTree, waitForOwnedProcessTree } from "@iam/runtime/process";
+import {
+  type OwnedProcessTree,
+  spawnOwnedProcessTree,
+  waitForOwnedProcessTree,
+} from "../../../apps/iam-backend/src/platform/runtime/process/owned-process-tree.ts";
 import { runWithOwnedTestResources } from "./external-test-resources";
 
 export { spawnOwnedProcessTree };

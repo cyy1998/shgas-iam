@@ -9,8 +9,8 @@ import type {
   CustomAttributeDefinition,
   CustomAttributeEntityType,
   CustomAttributeOption,
-} from "@iam/contracts/custom-attributes";
-import { CustomAttributeCodeSchema, CustomAttributeValueTypeSchema } from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
+import { CustomAttributeCodeSchema, CustomAttributeValueTypeSchema } from "@iam/contracts-core/custom-attributes";
 import {
   Alert,
   Button,

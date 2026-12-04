@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientStatus } from "@iam/contracts";
-import { clients } from "@iam/db/schema";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { ClientStatus } from "@iam/contracts-core";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { ApisixAdminClient, loadRemoteState } from "../../src/apisix-admin-client";
 import { createGatewayComposition } from "../../src/composition";
@@ -10,9 +8,10 @@ import { createGatewayApp } from "../../src/http/app";
 import { resourceDefinitions } from "../../src/resources";
 import { createGatewayService } from "../../src/services/gateway/gateway.service";
 import { withApisixFixture } from "../support/apisix.fixture";
+import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 import { certificate, privateKey } from "../support/tls.fixture";
 
-const getDatabase = useDrizzlePostgresTestHarness();
+const getDatabase = useGatewayTestDatabase();
 
 test("authenticated HTTP preview reads seven real APISIX resource kinds and leaves their values intact", async () => {
   await withApisixFixture(async (fixture) => {
@@ -27,11 +26,10 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
     const client = new ApisixAdminClient({ adminUrl: fixture.adminUrl, adminKey: fixture.adminKey });
     await runWithOwnedTestResources(async (lifecycle) => {
       lifecycle.registerCleanup(() => composition.close());
-      await database.db.insert(clients).values({
+      await seedGatewayClient(database, {
         clientCode: "tender",
         clientName: "Tender",
         clientSecret: "integration-client-key",
-        extAttributes: {},
         status: ClientStatus.Enable,
       });
       await client.upsert("upstreams", "tender.api.test", {

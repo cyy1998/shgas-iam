@@ -1,4 +1,4 @@
-import { APPLICATION_ACCESS_DENIED_ROUTE } from "@iam/contracts";
+import { APPLICATION_ACCESS_DENIED_ROUTE } from "@iam/contracts-auth";
 import { SsoProvider } from "@sso/models/sso";
 import { lazy, Suspense } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router";

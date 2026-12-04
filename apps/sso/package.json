@@ -22,10 +22,8 @@
   "dependencies": {
     "@ant-design/cssinjs": "^2.2.0",
     "@ant-design/icons": "^6.3.4",
-    "@iam/contracts": "workspace:*",
-    "@iam/custom-sso": "workspace:*",
-    "@iam/delegation": "workspace:*",
-    "@iam/login-credential": "workspace:*",
+    "@iam/contracts-auth": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "antd": "^6.7.1",
     "cap-widget": "^0.1.63",
     "dayjs": "1.11.23",

@@ -3,7 +3,7 @@ import OrganizationResponsibilityAssignmentModule, {
 } from "@admin/components/organization-responsibility/OrganizationResponsibilityAssignmentModule";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLES } from "@admin/services/organization-responsibility";
 import { PageContainer } from "@ant-design/pro-components";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG, type OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG, type OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { Alert } from "antd";
 import { useLocation, useNavigate } from "react-router";
 

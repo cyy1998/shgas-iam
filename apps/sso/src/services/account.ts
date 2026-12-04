@@ -1,4 +1,4 @@
-import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
+import { CustomSsoSubjectProjectionSchema } from "@iam/contracts-core/custom-sso-wire";
 import { request } from "@sso/lib/request";
 import { submitSmsCode } from "./submit-sms-code";
 

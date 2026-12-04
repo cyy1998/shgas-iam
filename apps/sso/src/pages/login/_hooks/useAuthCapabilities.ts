@@ -1,4 +1,4 @@
-import type { AuthCapabilities } from "@iam/contracts";
+import type { AuthCapabilities } from "@iam/contracts-auth";
 import { fetchAuthCapabilities } from "@sso/services/auth-capabilities";
 import { useEffect, useState } from "react";
 

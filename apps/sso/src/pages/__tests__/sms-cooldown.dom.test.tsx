@@ -1,4 +1,4 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import LoginPage from "@sso/pages/login";
 import ResetPasswordPage from "@sso/pages/reset-password";
@@ -65,11 +65,11 @@ async function openPage(page: Page) {
 }
 
 it.each([
-  ["login", ApiErrorCode.SmsSendFailed, 500],
-  ["login", ApiErrorCode.SmsCooldown, 429],
+  ["login", AuthErrorCode.SmsSendFailed, 500],
+  ["login", AuthErrorCode.SmsCooldown, 429],
   ...(["resetPassword", "bmn", "accountMobile"] as const).flatMap((page) => [
-    [page, ApiErrorCode.SmsSendFailed, 500] as const,
-    [page, ApiErrorCode.SmsCooldown, 429] as const,
+    [page, AuthErrorCode.SmsSendFailed, 500] as const,
+    [page, AuthErrorCode.SmsCooldown, 429] as const,
   ]),
 ] as const)("%s restores the server cooldown after %s", async (page, code, status) => {
   const send = vi.fn(() =>
@@ -98,7 +98,7 @@ it("uses the server cooldown after an accepted public login send", async () => {
 });
 
 it.each([
-  [ApiErrorCode.SmsUnavailable, 503],
+  [AuthErrorCode.SmsUnavailable, 503],
   ["GATEWAY_LIMIT", 429],
 ] as const)("does not invent a phone countdown for %s", async (code, status) => {
   server.use(
@@ -115,13 +115,13 @@ it.each([
 it.each([
   {
     page: "login" as const,
-    code: ApiErrorCode.SmsSendRateLimited,
+    code: AuthErrorCode.SmsSendRateLimited,
     delay: "22",
     feedback: "当前网络发码请求过于频繁，请稍后重试",
   },
   ...(["login", "bmn", "accountMobile"] as const).flatMap((page) => [
-    { page, code: ApiErrorCode.SmsHourlyLimit, delay: "3599", feedback: "一小时内发送次数已达上限" },
-    { page, code: ApiErrorCode.SmsDailyLimit, delay: "86399", feedback: "一天内发送次数已达上限" },
+    { page, code: AuthErrorCode.SmsHourlyLimit, delay: "3599", feedback: "一小时内发送次数已达上限" },
+    { page, code: AuthErrorCode.SmsDailyLimit, delay: "86399", feedback: "一天内发送次数已达上限" },
   ]),
 ])("$page shows the wait and feedback supplied for $code", async ({ page, code, delay, feedback }) => {
   server.use(

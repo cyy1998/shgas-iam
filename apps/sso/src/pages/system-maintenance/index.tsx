@@ -1,5 +1,5 @@
 import { ReloadOutlined, ToolOutlined } from "@ant-design/icons";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
 import { clientStatus } from "@sso/services/open";
 import { assignBrowserLocation } from "@sso/utils/navigation";
