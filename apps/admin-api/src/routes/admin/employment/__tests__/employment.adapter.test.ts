@@ -391,12 +391,9 @@ describe("admin employment adapter", () => {
       adapter.employmentsClearPrimary,
       adapter.employmentsTransfer,
     ]) {
-      let failure: unknown;
-      try {
-        await handler(context as unknown as Parameters<typeof handler>[0], async () => {});
-      } catch (cause) {
-        failure = cause;
-      }
+      const failure = await captureRejection(
+        Promise.resolve(handler(context as unknown as Parameters<typeof handler>[0], async () => {})),
+      );
       expect(failure).toBe(error);
     }
   });

@@ -5,6 +5,7 @@ import { createErrorHandler } from "@iam/api-core/middlewares";
 import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
 import { RoleCodeExistsError, RoleNotFoundError } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import {
@@ -244,12 +245,7 @@ describe("Role mutation public transports", () => {
         body: JSON.stringify({}),
       });
       expect(response.status).toBe(entry.status);
-      let failure: unknown;
-      try {
-        await caller.update({ roleCode: "portal-admin", data: {} });
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(caller.update({ roleCode: "portal-admin", data: {} }));
       expect(failure).toMatchObject({ code: entry.code });
     }
   });

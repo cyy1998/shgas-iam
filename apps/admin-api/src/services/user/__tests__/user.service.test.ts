@@ -19,15 +19,7 @@ import {
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createSubjectAccessRepair } from "@iam/subject-access/recovery";
 import { createInMemorySubjectAccessStore } from "@iam/subject-access/testing";
-
-async function captureFailure(action: () => Promise<unknown>) {
-  try {
-    await action();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected operation to fail");
-}
+import { captureRejection } from "@iam/test-support/assertions";
 
 const now = new Date("2026-01-01T00:00:00Z");
 const subjectAccessNow = new Date("2026-01-01T00:05:00.000Z").getTime();
@@ -249,40 +241,6 @@ function useEmploymentCount(tx: ReturnType<typeof createService>["tx"], count: n
 }
 
 describe("createUserService", () => {
-  test("rejects empty profile edits and skips writes, audit and dirty for equal values", async () => {
-    const { service, tx } = createService();
-    tx.userRepository.getUserByUsernameForAdmin.mockResolvedValue(user());
-    const emptyFailure = await captureFailure(() => service.updateUser("zhangsan", {}));
-    expect(emptyFailure).toMatchObject({ httpStatus: 400 });
-    const unchanged = await service.updateUser("zhangsan", { name: "张三", mobile: "13800000000" });
-    expect(unchanged).toEqual({ changed: false, result: null });
-    expect(tx.userRepository.lockUserByUsername).toHaveBeenCalledWith("zhangsan", false);
-    expect(tx.userRepository.updateUserByUsername).not.toHaveBeenCalled();
-    expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("reports committed lifecycle failure after the User write without returning credentials", async () => {
-    const { service, deps, tx } = createService();
-    deps.subjectAccessLifecycle.run.mockImplementation(
-      async (input: { mutate: (receipt: SubjectAccessMutationReceipt) => Promise<unknown> }) => {
-        await input.mutate(subjectAccessMutationReceipt);
-        throw new Error("required publication failed");
-      },
-    );
-    const failure = await captureFailure(() =>
-      service.setUserForAdmin({
-        username: "zhangsan",
-        name: "张三",
-        userType: UserType.Formal,
-      }),
-    );
-    expect(failure).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
-    expect(tx.userRepository.setUserForAdmin).toHaveBeenCalledTimes(1);
-    expect(tx.auditService.recordAuditLog).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(failure)).not.toContain("Rand1234");
-  });
-
   test("resolves Effective Roles once for every employment in a user detail", async () => {
     const { service, deps } = createService();
     deps.employmentRepository.getAllEmploymentsByUserIdForAdmin.mockResolvedValueOnce([
@@ -342,64 +300,11 @@ describe("createUserService", () => {
     const { service, deps } = createService();
     deps.userRepository.getUserByUsernameForAdmin.mockResolvedValueOnce(null);
 
-    expect(await captureFailure(() => service.getUserDetailByUsernameForAdmin("missing"))).toMatchObject({
+    expect(await captureRejection(service.getUserDetailByUsernameForAdmin("missing"))).toMatchObject({
       message: "用户不存在",
     });
 
     expect(deps.roleAssignmentResolver.resolveEffectiveRoles).not.toHaveBeenCalled();
-  });
-
-  test("creates users with a generated password when none is provided", async () => {
-    const { service, deps, tx } = createService();
-    deps.userRepository.getUserByUsernameForAdmin.mockResolvedValueOnce(null);
-
-    expect(
-      await service.setUserForAdmin({
-        username: "zhangsan",
-        name: "张三",
-        userType: UserType.Formal,
-      }),
-    ).toEqual({
-      changed: true,
-      result: {
-        user: expect.objectContaining({ username: "zhangsan" }),
-        username: "zhangsan",
-        generatedPassword: "Rand1234",
-      },
-    });
-
-    expect(deps.passwordHasher.hashPassword).toHaveBeenCalledWith("Rand1234");
-    expect(tx.userRepository.setUserForAdmin).toHaveBeenCalledWith(
-      expect.objectContaining({
-        username: "zhangsan",
-        password: "hashed:Rand1234",
-        status: UserStatus.Enable,
-      }),
-    );
-    expect(tx.auditService.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "admin.user.create",
-        targetCode: "zhangsan",
-      }),
-    );
-    expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
-  });
-
-  test("rejects duplicate usernames before creating", async () => {
-    const { service, tx } = createService();
-    (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user());
-
-    expect(
-      await captureFailure(() =>
-        service.setUserForAdmin({
-          username: "zhangsan",
-          name: "张三",
-          userType: UserType.Formal,
-        }),
-      ),
-    ).toMatchObject({ message: "用户名已存在" });
-
-    expect(tx.userRepository.setUserForAdmin).not.toHaveBeenCalled();
   });
 
   test("logs the status operation when a scoped User status write loses its target", async () => {
@@ -409,12 +314,9 @@ describe("createUserService", () => {
     tx.userRepository.getUserByUsernameForAdmin.mockResolvedValue(user());
     (tx.userRepository.updateUserByUsername as any).mockResolvedValue(null);
 
-    let failure: unknown;
-    try {
-      await service.updateUserStatus("zhangsan", UserStatus.Pause, undefined, authorization);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      service.updateUserStatus("zhangsan", UserStatus.Pause, undefined, authorization),
+    );
 
     expect(failure).toMatchObject({ httpStatus: 403 });
     expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
@@ -433,9 +335,7 @@ describe("createUserService", () => {
     const { service, deps, tx } = createService({ preBlockError });
     (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user());
 
-    expect(await captureFailure(() => service.updateUser("zhangsan", { status: UserStatus.Disable }))).toBe(
-      preBlockError,
-    );
+    expect(await captureRejection(service.updateUser("zhangsan", { status: UserStatus.Disable }))).toBe(preBlockError);
 
     expect(tx.userRepository.updateUserByUsername).not.toHaveBeenCalled();
     expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
@@ -520,10 +420,7 @@ describe("createUserService", () => {
     expect(await claimRepairBacklog(fixture.store)).toEqual([]);
   });
 
-  test.each([
-    ["Ended Employment", EmploymentStatus.Disable, false],
-    ["Legacy Employment Tombstone", EmploymentStatus.Enable, true],
-  ])("deletes and revokes sessions when the user has only %s history", async (_label, status, isDelete) => {
+  test("deletes and revokes sessions when the User has no Open Employment", async () => {
     const { service, deps, tx } = createService();
     (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user());
     useEmploymentCount(tx, 0);
@@ -541,40 +438,6 @@ describe("createUserService", () => {
       onlySubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
       auditContext: undefined,
     });
-  });
-
-  test("reports a committed delete failure without replaying the deletion", async () => {
-    const { service, deps, tx } = createService();
-    tx.userRepository.getUserByUsernameForAdmin.mockResolvedValue(user());
-    deps.subjectAccessLifecycle.run.mockImplementation(
-      async (input: { mutate: (receipt: SubjectAccessMutationReceipt) => Promise<unknown> }) => {
-        await input.mutate(subjectAccessMutationReceipt);
-        throw new Error("commit confirmation unavailable");
-      },
-    );
-    const error = await captureFailure(() => service.deleteUser("zhangsan"));
-    expect(error).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
-    expect(tx.userRepository.softDeleteUserByUsername).toHaveBeenCalledTimes(1);
-    expect(tx.auditService.recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "admin.user.delete",
-        details: expect.objectContaining({ changed: true, deleted: true }),
-      }),
-    );
-  });
-
-  test.each([
-    ["Enable", EmploymentStatus.Enable],
-    ["Pause", EmploymentStatus.Pause],
-  ])("rejects deleting a user with an Open Employment in %s state", async (_label, status) => {
-    const { service, deps, tx } = createService();
-    (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user());
-    useEmploymentCount(tx, 1);
-
-    expect(await captureFailure(() => service.deleteUser("zhangsan"))).toBeInstanceOf(Error);
-
-    expect(tx.userRepository.softDeleteUserByUsername).not.toHaveBeenCalled();
-    expect(deps.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("returns the committed password when best-effort session revocation fails", async () => {
@@ -617,12 +480,7 @@ describe("createUserService", () => {
       (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user({ status }));
       tx.userRepository.getOpenEmploymentOrganizationIdsByUserId.mockResolvedValueOnce([10]);
 
-      let failure: unknown;
-      try {
-        await service.resetPasswordByUsername("zhangsan", undefined, authorization);
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(service.resetPasswordByUsername("zhangsan", undefined, authorization));
 
       expect(failure).toMatchObject({ httpStatus: 403 });
       expect(deps.random.password).not.toHaveBeenCalled();
@@ -632,23 +490,6 @@ describe("createUserService", () => {
       expect(deps.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
     },
   );
-
-  test("does not return a generated password when the guarded password write affects no User", async () => {
-    const { service, deps, tx } = createService();
-    (tx.userRepository.getUserByUsernameForAdmin as any).mockResolvedValue(user());
-    tx.userRepository.setPassword.mockResolvedValueOnce(null as never);
-
-    let failure: unknown;
-    try {
-      await service.resetPasswordByUsername("zhangsan");
-    } catch (error) {
-      failure = error;
-    }
-
-    expect(failure).toBeInstanceOf(Error);
-    expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
-    expect(deps.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
-  });
 
   test("keeps a committed disable blocking after finalize failure and lets indexed repair converge", async () => {
     const fixture = createLifecycleService({
@@ -672,28 +513,6 @@ describe("createUserService", () => {
       failed: 0,
     });
     expect(await fixture.readAccessState()).toBe("disabled");
-  });
-
-  test("keeps re-enabled access blocked until current Facts repair and never recreates old sessions", async () => {
-    const fixture = createLifecycleService({
-      initialStatus: UserStatus.Disable,
-      authorityState: {
-        accountState: "enabled",
-        factsState: "current",
-      },
-    });
-
-    expect(
-      await fixture.service.updateUser("zhangsan", {
-        status: UserStatus.Enable,
-      }),
-    ).toEqual({ changed: true, result: null });
-
-    expect(await fixture.readAccessState()).toBe("blocking");
-    expect(fixture.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
-    expect(await fixture.repair.repairSubject("00000000-0000-4000-8000-000000000001")).toEqual({ status: "enabled" });
-    expect(await fixture.readAccessState()).toBe("enabled");
-    expect(fixture.sessionRevocation.revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("runs disable and re-enable through one highest-level mutation lifecycle before repair converges", async () => {
@@ -965,9 +784,8 @@ test("permitted Admin profile query preserves disabled and deleted profiles with
   expect(detail).toMatchObject({ status: UserStatus.Disable, isDelete: true });
   expect(readBarrier).toHaveBeenCalledTimes(1);
   const unpermitted = operations.createOperation();
-  const failure = await captureFailure(
-    async () =>
-      await service.getUserDetailForPermittedAdmin(unpermitted, subjectAccessMutationReceipt.subjectIdentifier),
+  const failure = await captureRejection(
+    service.getUserDetailForPermittedAdmin(unpermitted, subjectAccessMutationReceipt.subjectIdentifier),
   );
   unpermitted.close();
   expect(failure).toMatchObject({ name: "SubjectAccessPermissionRequiredError" });

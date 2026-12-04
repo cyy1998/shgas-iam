@@ -181,12 +181,7 @@ describe("Employment Lifecycle Primary", () => {
   test("rejects a target that disappeared after selection", async () => {
     const { tx, useCase } = createLifecycle();
     tx.employmentStore.lockEmploymentsByIds.mockResolvedValueOnce([]);
-    let failure: unknown;
-    try {
-      await useCase.execute({ command: "set", employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ command: "set", employmentId: 4 }));
 
     expect(failure).toBeInstanceOf(EmploymentNotFoundError);
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -200,12 +195,7 @@ describe("Employment Lifecycle Primary", () => {
       if (targetId === id) return undefined as any;
       return employment({ id: targetId, ...patch });
     });
-    let failure: unknown;
-    try {
-      await useCase.execute({ command: "set", employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ command: "set", employmentId: 4 }));
 
     expect(failure).toBeInstanceOf(Error);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();

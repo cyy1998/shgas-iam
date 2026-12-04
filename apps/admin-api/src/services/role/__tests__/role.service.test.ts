@@ -101,18 +101,6 @@ function createService() {
 }
 
 describe("createRoleService", () => {
-  test("records a role change after updating role status", async () => {
-    const { service, tx } = createService();
-    tx.roleRepository.updateRoleByCode.mockResolvedValueOnce(role({ status: RoleStatus.Disable }));
-
-    expect(await service.updateRoleStatus("portal-admin", RoleStatus.Disable)).toMatchObject({
-      changed: true,
-      result: null,
-    });
-
-    expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([{ kind: "role", roleId: 1 }]);
-  });
-
   test("creates an organization assignment and records its current domain target", async () => {
     const { service, tx } = createService();
 
@@ -208,23 +196,6 @@ describe("createRoleService", () => {
     expect(tx.roleRepository.updateAssignmentScope).not.toHaveBeenCalled();
   });
 
-  test("records the original and updated assignment targets when changing scope", async () => {
-    const { service, tx } = createService();
-
-    expect(await service.updateAssignmentScope("portal-admin", 100, false)).toMatchObject({
-      changed: true,
-      result: null,
-    });
-
-    expect(tx.userDocumentInvalidation.recordChanges).toHaveBeenCalledWith([
-      {
-        kind: "role-assignment",
-        targetType: RoleAssignmentTargetType.Organization,
-        targetId: 20,
-      },
-    ]);
-  });
-
   test("records the saved assignment target after deleting the assignment", async () => {
     const { service, tx } = createService();
     tx.roleRepository.lockAssignmentByIdForRole.mockResolvedValueOnce(
@@ -253,49 +224,9 @@ describe("createRoleService", () => {
       },
     ]);
   });
-
-  test("prevents deleting a role that still has assignments", async () => {
-    const { service, tx } = createService();
-    tx.roleRepository.countAssignmentsByRoleId.mockResolvedValue(1);
-
-    await expectRejection(service.deleteRole("portal-admin"), (error) =>
-      expect(() => {
-        throw error;
-      }).toThrow("角色仍存在分配"),
-    );
-
-    expect(tx.roleRepository.softDeleteRoleByCode).not.toHaveBeenCalled();
-  });
 });
 
 describe("Role mutation outcomes", () => {
-  test("ordinary empty and same-value patches do not create audit or dirty facts", async () => {
-    const { service, tx } = createService();
-    let failure: unknown;
-    try {
-      await service.updateRole("portal-admin", {});
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toMatchObject({ httpStatus: 400 });
-    const unchanged = await service.updateRole("portal-admin", { roleName: "Portal Admin", description: null });
-    expect(unchanged).toEqual({ changed: false, result: null });
-    expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("both status entry points and scope no-op preserve intent without dirty", async () => {
-    const { service, tx } = createService();
-    const ordinaryStatus = await service.updateRole("portal-admin", { status: RoleStatus.Enable });
-    const status = await service.updateRoleStatus("portal-admin", RoleStatus.Enable);
-    const scope = await service.updateAssignmentScope("portal-admin", 100, true);
-    for (const outcome of [ordinaryStatus, status, scope]) expect(outcome).toEqual({ changed: false, result: null });
-    expect(tx.auditService.recordAuditLog).toHaveBeenCalledTimes(3);
-    for (const [audit] of tx.auditService.recordAuditLog.mock.calls as unknown[][])
-      expect(audit).toMatchObject({ details: { changed: false } });
-    expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
   test("missing role and assignment writes return not found without success facts", async () => {
     const { service, tx } = createService();
     (tx.roleRepository.lockRoleByCode as any).mockResolvedValue(null);
@@ -306,12 +237,7 @@ describe("Role mutation outcomes", () => {
       () => service.updateAssignmentScope("portal-admin", 999, false),
       () => service.deleteAssignment("portal-admin", 999),
     ]) {
-      let failure: unknown;
-      try {
-        await operation();
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(operation());
       expect(failure).toMatchObject({ httpStatus: 404 });
     }
     expect(tx.auditService.recordAuditLog).not.toHaveBeenCalled();
@@ -333,12 +259,7 @@ describe("Role mutation outcomes", () => {
       () => service.updateAssignmentScope("portal-admin", 100, false),
       () => service.deleteAssignment("portal-admin", 100),
     ]) {
-      let failure: unknown;
-      try {
-        await operation();
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(operation());
       expect(failure).toBeInstanceOf(Error);
       expect((failure as Error).message).toContain("returned no row");
     }

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 
 const now = new Date("2026-01-01T00:00:00Z");
@@ -178,15 +179,12 @@ describe("admin Organization adapter", () => {
     } as never);
     const caller = adapter.organizationAdminRouter.createCaller({ hono: createContext() });
 
-    let failure: unknown;
-    try {
-      await caller.update({
+    const failure = await captureRejection(
+      caller.update({
         orgCode: "ROOT-A",
         data: { parentCode: "ROOT-B" },
-      } as never);
-    } catch (error) {
-      failure = error;
-    }
+      } as never),
+    );
 
     expect(failure).toBeDefined();
     expect(updateOrganization).not.toHaveBeenCalled();

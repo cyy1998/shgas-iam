@@ -185,12 +185,9 @@ describe("createEmploymentService", () => {
     const { update, tx } = createService();
     const authorization = await scopedAuthorization([99]);
 
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4, description: "forbidden" }, { authorization });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      update.execute({ employmentId: 4, description: "forbidden" }, { authorization }),
+    );
 
     expect(failure).toBeDefined();
     expect(authorization.denyMutation).toHaveBeenCalledWith({
@@ -273,12 +270,7 @@ describe("createEmploymentService", () => {
   });
   test("rejects an empty description update before audit or dirty", async () => {
     const { update, tx } = createService();
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(update.execute({ employmentId: 4 }));
     expect(failure).toBeInstanceOf(BadRequestError);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
@@ -296,12 +288,7 @@ describe("createEmploymentService", () => {
   test("fails closed when the locked update returns no row", async () => {
     const { update, tx } = createService();
     tx.employmentStore.updateEmploymentRecord.mockResolvedValueOnce(null);
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4, description: "changed" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(update.execute({ employmentId: 4, description: "changed" }));
     expect(failure).toBeInstanceOf(Error);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();

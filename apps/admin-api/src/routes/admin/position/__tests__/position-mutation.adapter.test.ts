@@ -8,6 +8,7 @@ import { PositionStatus } from "@iam/contracts";
 import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
 import type { Position } from "@iam/domain/position";
 import { PositionCodeExistsError } from "@iam/domain/position";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import {
@@ -143,12 +144,7 @@ describe("Position mutation public adapters", () => {
     expect(status).toEqual({ changed: false, result: null });
     const deleted = await caller.delete({ posCode: "DEV" });
     expect(deleted).toEqual({ changed: true, result: null });
-    let missing: unknown;
-    try {
-      await caller.delete({ posCode: "DEV" });
-    } catch (error) {
-      missing = error;
-    }
+    const missing = await captureRejection(caller.delete({ posCode: "DEV" }));
     expect(missing).toMatchObject({ code: "NOT_FOUND" });
   });
 

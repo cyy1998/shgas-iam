@@ -235,9 +235,8 @@ describe("Employment Lifecycle", () => {
       }) as never,
     };
 
-    let failure: unknown;
-    try {
-      await useCase.execute(
+    const failure = await captureRejection(
+      useCase.execute(
         {
           username: "zhangsan",
           orgCode: "ORG",
@@ -245,10 +244,8 @@ describe("Employment Lifecycle", () => {
           posCode: "DEV",
         },
         { authorization },
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
 
     expect(failure).toBeDefined();
     expect(authorization.denyMutation).toHaveBeenCalledWith({

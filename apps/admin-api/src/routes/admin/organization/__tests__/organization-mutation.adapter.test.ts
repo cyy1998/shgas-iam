@@ -7,6 +7,7 @@ import { createErrorHandler } from "@iam/api-core/middlewares";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
 import type { Organization } from "@iam/domain/organization";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import {
@@ -177,12 +178,7 @@ describe("Organization mutation public adapters", () => {
       const input = { orgCode: "BAD", orgName: "Bad", orgType: OrganizationType.Company, status };
       const rest = await request("POST", "", input);
       expect(rest.status).toBe(422);
-      let failure: unknown;
-      try {
-        await caller.create(input as never);
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(caller.create(input as never));
       expect(failure).toMatchObject({ code: "BAD_REQUEST" });
       expect(recordAuditLog).not.toHaveBeenCalled();
     },
@@ -203,12 +199,7 @@ describe("Organization mutation public adapters", () => {
     expect(status).toEqual({ changed: false, result: null });
     const deleted = await caller.delete({ orgCode: "DEV" });
     expect(deleted).toEqual({ changed: true, result: null });
-    let missing: unknown;
-    try {
-      await caller.delete({ orgCode: "DEV" });
-    } catch (error) {
-      missing = error;
-    }
+    const missing = await captureRejection(caller.delete({ orgCode: "DEV" }));
     expect(missing).toMatchObject({ code: "NOT_FOUND" });
   });
 

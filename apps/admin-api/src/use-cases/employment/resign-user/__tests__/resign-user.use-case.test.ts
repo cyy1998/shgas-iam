@@ -9,6 +9,7 @@ import { createResignUserUseCase } from "@admin-api/use-cases/employment/resign-
 import { UserStatus } from "@iam/contracts";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
 import type { SubjectAccessLifecycleRunInput } from "@iam/subject-access/lifecycle";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
 const previousSubjectAccessTransitionId = "20000000-0000-4000-8000-000000000001";
@@ -65,18 +66,18 @@ function createSubjectAccessLifecycle(preBlockError?: Error) {
   return { run, runSpy };
 }
 
+type UserReader = ResignUserUseCaseDeps["userReader"];
+
 function createUserReader(
-  value: ResignUserUseCaseDeps["userReader"] extends {
-    getUserByUsernameForAdmin: (...args: never[]) => Promise<infer T>;
-  }
-    ? T
-    : never = defaultTarget,
+  value: Awaited<ReturnType<UserReader["getUserByUsernameForAdmin"]>> = defaultTarget,
+  openOrganizationIds: number[] = [],
+  endedOrganizationIds: number[] = [],
 ) {
   return {
     getUserByUsernameForAdmin: mock(async () => value),
     getUserByUsernameIncludingDeletedForAuthorization: mock(async () => value),
-    getOpenEmploymentOrganizationIdsByUserId: mock(async () => []),
-    getEndedEmploymentOrganizationIdsByUserId: mock(async () => []),
+    getOpenEmploymentOrganizationIdsByUserId: mock(async () => openOrganizationIds),
+    getEndedEmploymentOrganizationIdsByUserId: mock(async () => endedOrganizationIds),
   };
 }
 
@@ -110,7 +111,7 @@ async function createScopedAuthorization(organizationIds = [10]) {
   });
 }
 
-function createTransaction(): ResignUserTransactionPorts {
+function createTransaction(userStore = createUserStore()): ResignUserTransactionPorts {
   return {
     auditLogWriter: { recordAuditLog: mock(async () => undefined) },
     subjectAccessMutation: createSubjectAccessMutation(),
@@ -123,8 +124,22 @@ function createTransaction(): ResignUserTransactionPorts {
     },
     responsibilityParentLifecycle: createResponsibilityParentLifecycle(),
     userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-    userStore: createUserStore(),
+    userStore,
   };
+}
+
+function fixture(overrides: Partial<ResignUserUseCaseDeps> = {}, tx = createTransaction()) {
+  const sessionRevocation = createSessionRevocation();
+  const lifecycle = createSubjectAccessLifecycle();
+  const useCase = createResignUserUseCase({
+    clock: createFakeClock(),
+    sessionRevocation,
+    subjectAccessLifecycle: lifecycle,
+    uow: createImmediateUnitOfWork(tx),
+    userReader: createUserReader(),
+    ...overrides,
+  });
+  return { useCase, tx, sessionRevocation, lifecycle };
 }
 
 describe("createResignUserUseCase", () => {
@@ -143,12 +158,7 @@ describe("createResignUserUseCase", () => {
         },
       },
     });
-    let failure: unknown;
-    try {
-      await useCase.execute({ username: "zhangsan" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ username: "zhangsan" }));
     expect(failure).toBe(sentinel);
   });
 
@@ -163,12 +173,7 @@ describe("createResignUserUseCase", () => {
       userReader: createUserReader(),
       uow: createImmediateUnitOfWork(tx),
     });
-    let failure: unknown;
-    try {
-      await useCase.execute({ username: "zhangsan" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ username: "zhangsan" }));
     expect(failure).toBe(sentinel);
     expect(tx.userStore.lockUserByUsername).not.toHaveBeenCalled();
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
@@ -184,203 +189,60 @@ describe("createResignUserUseCase", () => {
       userReader: createUserReader(null),
       uow: createImmediateUnitOfWork(createTransaction()),
     });
-    let failure: unknown;
-    try {
-      await useCase.execute({ username: "missing" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ username: "missing" }));
     expect(failure).toMatchObject({ httpStatus: 404 });
     expect(lifecycle.runSpy).not.toHaveBeenCalled();
   });
 
   test("rejects an HR target with any out-of-scope Open Employment before Subject Access starts", async () => {
-    const subjectAccessLifecycle = createSubjectAccessLifecycle();
-    const target = {
-      id: 1,
-      subjectIdentifier,
-      username: "zhangsan",
-      name: "张三",
-      status: UserStatus.Enable,
-      isDelete: false,
-    };
-    const userReader = {
-      getUserByUsernameForAdmin: mock(async () => target),
-      getUserByUsernameIncludingDeletedForAuthorization: mock(async () => target),
-      getOpenEmploymentOrganizationIdsByUserId: mock(async () => [10, 20]),
-      getEndedEmploymentOrganizationIdsByUserId: mock(async () => []),
-    };
     const authorization = await createScopedAuthorization();
-    const tx = {
-      auditLogWriter: { recordAuditLog: mock(async () => undefined) },
-      subjectAccessMutation: createSubjectAccessMutation(),
-      employmentStore: {
-        getOpenEmploymentIdsByUserId: mock(async () => []),
-        lockEmploymentsByIds: mock(async () => []),
-        updateEmploymentRecord: mock(async () => {
-          throw new Error("unexpected write");
-        }),
-      },
-      responsibilityParentLifecycle: createResponsibilityParentLifecycle(),
-      userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-      userStore: {
-        ...userReader,
-        lockUserByUsername: mock(async () => target),
-        updateUserByUsername: mock(async () => target),
-      },
-    };
-    const useCase = createResignUserUseCase({
-      clock: createFakeClock(),
-      sessionRevocation: createSessionRevocation(),
-      subjectAccessLifecycle,
-      uow: createImmediateUnitOfWork(tx),
-      userReader,
-    });
+    const { useCase, tx, lifecycle } = fixture({ userReader: createUserReader(defaultTarget, [10, 20]) });
 
-    let failure: unknown;
-    try {
-      await useCase.execute(
+    const failure = await captureRejection(
+      useCase.execute(
         { username: "zhangsan" },
         {
           authorization,
           auditContext: {
             actorType: "admin",
-            actorUserId: target.id,
+            actorUserId: defaultTarget.id,
           },
         },
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
 
     expect(failure).toMatchObject({ httpStatus: 403 });
-    expect(subjectAccessLifecycle.runSpy).not.toHaveBeenCalled();
+    expect(lifecycle.runSpy).not.toHaveBeenCalled();
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
 
-  test("rejects every zero-Open non-completed HR shape before Subject Access starts", async () => {
-    const cases = [
-      {
-        status: UserStatus.Enable,
-        isDelete: false,
-        endedEmploymentOrganizationIds: [10],
-      },
-      {
-        status: UserStatus.Pause,
-        isDelete: false,
-        endedEmploymentOrganizationIds: [10],
-      },
-      {
-        status: UserStatus.Disable,
-        isDelete: false,
-        endedEmploymentOrganizationIds: [],
-      },
-      {
-        status: UserStatus.Disable,
-        isDelete: false,
-        endedEmploymentOrganizationIds: [20],
-      },
-      {
-        status: UserStatus.Disable,
-        isDelete: true,
-        endedEmploymentOrganizationIds: [10],
-      },
-    ] as const;
-
-    for (const facts of cases) {
-      const target = { ...defaultTarget, status: facts.status, isDelete: facts.isDelete };
-      const subjectAccessLifecycle = createSubjectAccessLifecycle();
-      const userReader = {
-        lockUserByUsername: mock(async () => target),
-        getUserByUsernameForAdmin: mock(async () => target),
-        getUserByUsernameIncludingDeletedForAuthorization: mock(async () => target),
-        getOpenEmploymentOrganizationIdsByUserId: mock(async () => []),
-        getEndedEmploymentOrganizationIdsByUserId: mock(async () => [...facts.endedEmploymentOrganizationIds]),
-      };
-      const useCase = createResignUserUseCase({
-        clock: createFakeClock(),
-        sessionRevocation: createSessionRevocation(),
-        subjectAccessLifecycle,
-        uow: createImmediateUnitOfWork({
-          auditLogWriter: { recordAuditLog: mock(async () => undefined) },
-          subjectAccessMutation: createSubjectAccessMutation(),
-          employmentStore: {
-            getOpenEmploymentIdsByUserId: mock(async () => []),
-            lockEmploymentsByIds: mock(async () => []),
-            updateEmploymentRecord: mock(async () => {
-              throw new Error("unexpected write");
-            }),
-          },
-          responsibilityParentLifecycle: createResponsibilityParentLifecycle(),
-          userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-          userStore: createUserStore(),
-        }),
-        userReader,
-      });
-
-      let failure: unknown;
-      try {
-        await useCase.execute({ username: "zhangsan" }, { authorization: await createScopedAuthorization() });
-      } catch (error) {
-        failure = error;
-      }
+  test.each([
+    ["enabled", UserStatus.Enable, false, [10]],
+    ["paused", UserStatus.Pause, false, [10]],
+    ["disabled with no history", UserStatus.Disable, false, []],
+    ["disabled with outside history", UserStatus.Disable, false, [20]],
+    ["deleted", UserStatus.Disable, true, [10]],
+  ] as const)(
+    "rejects an HR resignation retry before Subject Access when the User is %s",
+    async (_, status, isDelete, ended) => {
+      const target = { ...defaultTarget, status, isDelete };
+      const { lifecycle, useCase } = fixture({ userReader: createUserReader(target, [], [...ended]) });
+      const authorization = await createScopedAuthorization();
+      const failure = await captureRejection(useCase.execute({ username: "zhangsan" }, { authorization }));
 
       expect(failure).toMatchObject({ httpStatus: 403 });
-      expect(subjectAccessLifecycle.runSpy).not.toHaveBeenCalled();
-    }
-  });
+      expect(lifecycle.runSpy).not.toHaveBeenCalled();
+    },
+  );
 
   test("rechecks HR resignation scope inside the transaction before any business write", async () => {
-    const target = {
-      id: 1,
-      subjectIdentifier,
-      username: "zhangsan",
-      name: "张三",
-      status: UserStatus.Enable,
-      isDelete: false,
-    };
-    const userReader = {
-      getUserByUsernameForAdmin: mock(async () => target),
-      getUserByUsernameIncludingDeletedForAuthorization: mock(async () => target),
-      getOpenEmploymentOrganizationIdsByUserId: mock(async () => [10]),
-      getEndedEmploymentOrganizationIdsByUserId: mock(async () => []),
-    };
-    const tx = {
-      auditLogWriter: { recordAuditLog: mock(async () => undefined) },
-      subjectAccessMutation: createSubjectAccessMutation(),
-      employmentStore: {
-        getOpenEmploymentIdsByUserId: mock(async () => []),
-        lockEmploymentsByIds: mock(async () => []),
-        updateEmploymentRecord: mock(async () => {
-          throw new Error("unexpected write");
-        }),
-      },
-      responsibilityParentLifecycle: createResponsibilityParentLifecycle(),
-      userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-      userStore: {
-        lockUserByUsername: mock(async () => target),
-        getUserByUsernameForAdmin: mock(async () => target),
-        getUserByUsernameIncludingDeletedForAuthorization: mock(async () => target),
-        getOpenEmploymentOrganizationIdsByUserId: mock(async () => [10, 20]),
-        getEndedEmploymentOrganizationIdsByUserId: mock(async () => []),
-        updateUserByUsername: mock(async () => target),
-      },
-    };
-    const sessionRevocation = createSessionRevocation();
-    const useCase = createResignUserUseCase({
-      clock: createFakeClock(),
-      sessionRevocation,
-      subjectAccessLifecycle: createSubjectAccessLifecycle(),
-      uow: createImmediateUnitOfWork(tx),
-      userReader,
-    });
+    const rootReader = createUserReader(defaultTarget, [10]);
+    const tx = createTransaction(createUserStore(createUserReader(defaultTarget, [10, 20])));
+    const { useCase, sessionRevocation } = fixture({ userReader: rootReader }, tx);
 
-    let failure: unknown;
-    try {
-      await useCase.execute({ username: "zhangsan" }, { authorization: await createScopedAuthorization() });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      useCase.execute({ username: "zhangsan" }, { authorization: await createScopedAuthorization() }),
+    );
 
     expect(failure).toMatchObject({ httpStatus: 403 });
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -398,23 +260,10 @@ describe("createResignUserUseCase", () => {
       locked = true;
       return [];
     });
-    const reader = {
-      ...createUserReader(),
-      getOpenEmploymentOrganizationIdsByUserId: mock(async () => [10]),
-    };
-    const useCase = createResignUserUseCase({
-      clock: createFakeClock(),
-      sessionRevocation: createSessionRevocation(),
-      subjectAccessLifecycle: createSubjectAccessLifecycle(),
-      userReader: reader,
-      uow: createImmediateUnitOfWork(tx),
-    });
-    let failure: unknown;
-    try {
-      await useCase.execute({ username: "zhangsan" }, { authorization: await createScopedAuthorization() });
-    } catch (error) {
-      failure = error;
-    }
+    const { useCase } = fixture({ userReader: createUserReader(defaultTarget, [10]) }, tx);
+    const authorization = await createScopedAuthorization();
+    const failure = await captureRejection(useCase.execute({ username: "zhangsan" }, { authorization }));
+
     expect(locked).toBe(true);
     expect(failure).toMatchObject({ httpStatus: 403 });
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -424,48 +273,16 @@ describe("createResignUserUseCase", () => {
   });
 
   test("treats only the scoped completed shape as a no-op retry and revokes Sessions again", async () => {
-    const target = {
-      id: 1,
-      subjectIdentifier,
-      username: "zhangsan",
-      name: "张三",
-      status: UserStatus.Disable,
-      isDelete: false,
-    };
-    const createEligibilityReader = () => ({
-      getUserByUsernameForAdmin: mock(async () => target),
-      getUserByUsernameIncludingDeletedForAuthorization: mock(async () => target),
-      getOpenEmploymentOrganizationIdsByUserId: mock(async () => []),
-      getEndedEmploymentOrganizationIdsByUserId: mock(async () => [10]),
-    });
-    const userReader = createEligibilityReader();
-    const tx = {
-      auditLogWriter: { recordAuditLog: mock(async () => undefined) },
-      subjectAccessMutation: createSubjectAccessMutation(),
-      employmentStore: {
-        getOpenEmploymentIdsByUserId: mock(async () => []),
-        lockEmploymentsByIds: mock(async () => []),
-        updateEmploymentRecord: mock(async () => {
-          throw new Error("unexpected write");
-        }),
-      },
-      responsibilityParentLifecycle: createResponsibilityParentLifecycle(),
-      userDocumentInvalidation: { recordChanges: mock(async () => undefined) },
-      userStore: {
-        ...createEligibilityReader(),
+    const target = { ...defaultTarget, status: UserStatus.Disable };
+    const userReader = createUserReader(target, [], [10]);
+    const tx = createTransaction(
+      createUserStore({
+        ...createUserReader(target, [], [10]),
         lockUserByUsername: mock(async () => target),
         updateUserByUsername: mock(async () => target),
-      },
-    };
-    const clock = createFakeClock();
-    const sessionRevocation = createSessionRevocation();
-    const useCase = createResignUserUseCase({
-      clock,
-      sessionRevocation,
-      subjectAccessLifecycle: createSubjectAccessLifecycle(),
-      uow: createImmediateUnitOfWork(tx),
-      userReader,
-    });
+      }),
+    );
+    const { useCase, sessionRevocation } = fixture({ userReader }, tx);
 
     const result = await useCase.execute(
       { username: "zhangsan" },

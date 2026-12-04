@@ -10,6 +10,7 @@ import type {
   AdminLoginRestrictionPort,
   AdminLoginRestrictionState,
   AdminSessionControlPort,
+  AdminSessionInventoryItem,
   AdminSessionManagementServiceDeps,
   AdminSessionUserControlPort,
   AdminSessionUserSummary,
@@ -29,37 +30,71 @@ function subjectIdentifierFor(userId: number) {
   return `00000000-0000-4000-8000-${String(userId).padStart(12, "0")}`;
 }
 
-function unusedMutationDeps() {
+const noRevocations = { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] };
+const emptyCounts = { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 0, failed: 0, unknown: 0 };
+const noCleanup = { attempted: 0, succeeded: 0, failed: 0 };
+const noRestriction = { changed: false, failureStateCleared: true, restriction: null } as const;
+const emptyPage = { items: [], total: 0 };
+const admin = { actorUserId: 99, principalSessionId: "ps-admin" };
+const firstPage = { pageNum: 1, pageSize: 20 };
+
+function account(id: number, username: string, name: string, overrides: Partial<AdminSessionUserSummary> = {}) {
   return {
-    audit: {
-      recordAuditLog: async (_input: unknown) => {},
-    },
-    control: {
-      revokePrincipalSession: async () => {
-        throw new Error("unexpected Session Revocation in list test");
-      },
-    },
-    logger: {
-      error: (_fields: Record<string, unknown>, _message: string) => {},
-    },
-    loginRestrictions: {
-      listRestrictions: async () => ({ items: [], total: 0 }),
-      clearLoginState: async () => ({
-        changed: false,
-        failureStateCleared: true as const,
-        restriction: null,
-      }),
-    },
-    userControl: {
-      revokeUserSessions: async () => {
-        throw new Error("unexpected user Session Revocation in list test");
-      },
-    },
+    id,
+    subjectIdentifier: subjectIdentifierFor(id),
+    username,
+    name,
+    status: UserStatus.Enable,
+    isDelete: false,
+    ...overrides,
   };
 }
 
+function session(principalSessionId: string, userId: number, data: Partial<AdminSessionInventoryItem> = {}) {
+  return {
+    principalSessionId,
+    principal: { subjectId: subjectIdentifierFor(userId) },
+    authTime: 1,
+    expiresAt: 2,
+    amr: ["pwd"],
+    ...data,
+  };
+}
+
+function createListing(
+  items: AdminSessionInventoryItem[] = [],
+  summaries: AdminSessionUserSummary[] = [],
+  total = items.length,
+) {
+  const inventory = { listPrincipalSessions: mock(async () => ({ items, total })) };
+  const users = {
+    getSessionManagementUserSummaries: mock(async () => summaries),
+    getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => summaries),
+  };
+  const service = createSessionManagementService({
+    inventory,
+    users,
+    audit: { recordAuditLog: async () => {} },
+    control: {
+      revokePrincipalSession: async () => {
+        throw new Error("unexpected session revocation");
+      },
+    },
+    userControl: {
+      revokeUserSessions: async () => {
+        throw new Error("unexpected user revocation");
+      },
+    },
+    loginRestrictions: {
+      listRestrictions: async () => emptyPage,
+      clearLoginState: async () => noRestriction,
+    },
+    logger: { error() {} },
+  });
+  return { inventory, users, service };
+}
+
 interface CreateLoginRestrictionHarnessOptions {
-  auditError?: unknown;
   clearError?: unknown;
   clearResult?: Awaited<ReturnType<AdminLoginRestrictionPort["clearLoginState"]>>;
   listError?: unknown;
@@ -113,7 +148,6 @@ function createLoginRestrictionHarness(options: CreateLoginRestrictionHarnessOpt
     throw new Error("Principal Session user control must not run");
   });
   const service = createSessionManagementService({
-    ...unusedMutationDeps(),
     inventory: {
       listPrincipalSessions,
     },
@@ -128,7 +162,6 @@ function createLoginRestrictionHarness(options: CreateLoginRestrictionHarnessOpt
     audit: {
       recordAuditLog: async (input) => {
         auditWrites.push(input);
-        if (options.auditError !== undefined) throw options.auditError;
       },
     },
     control: { revokePrincipalSession },
@@ -167,15 +200,10 @@ function expectNoPrincipalSessionEffects(harness: ReturnType<typeof createLoginR
 }
 
 test("application session queries preserve root scope and pagination at the inventory boundary", async () => {
-  const listPrincipalSessions = mock(async () => ({ items: [], total: 0 }));
-  const service = createSessionManagementService({
-    ...unusedMutationDeps(),
+  const {
     inventory: { listPrincipalSessions },
-    users: {
-      getSessionManagementUserSummaries: async () => [],
-      getSessionManagementUserSummariesBySubjectIdentifiers: async () => [],
-    },
-  });
+    service,
+  } = createListing();
   const userSessionId = "00000000-0000-4000-8000-000000000042";
   const result = await service.listSessions(
     { kind: "clientSession", userSessionId, pageNum: 2, pageSize: 20 },
@@ -206,7 +234,7 @@ type RevokeSummaryFixture =
   import("@admin-api/services/session-management/session-management.port").AdminSessionControlSummary;
 function revokeSummary(overrides: Partial<RevokeSummaryFixture> = {}): RevokeSummaryFixture {
   return {
-    sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
+    sessions: { ...noRevocations },
     ...overrides,
   };
 }
@@ -320,7 +348,6 @@ describe("captured session revocation", () => {
   } satisfies CapturedSession;
   const input: AdminSessionRevokeInput = { target: { type: "captured", targets: [target] } };
   const noSessionActor = { actorUserId: 7, principalSessionId: null };
-  const emptyCounts = { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 0, failed: 0, unknown: 0 };
   const protectedAudit = {
     action: "admin.session.revoke",
     actorType: "admin",
@@ -502,13 +529,7 @@ describe("createSessionManagementService", () => {
           changed: false,
           currentPrincipalSessionExcluded: false,
           currentPrincipalSessionProtected: true,
-          sessions: {
-            userSessionsTerminated: 0,
-            clientSessionsTerminated: 0,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
+          sessions: emptyCounts,
         },
       },
     ]);
@@ -612,7 +633,7 @@ describe("createSessionManagementService", () => {
       deps: {
         control: {
           revokePrincipalSession: mock(async () => ({
-            sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
+            sessions: { ...noRevocations },
           })),
         },
       },
@@ -626,15 +647,9 @@ describe("createSessionManagementService", () => {
         scope: "session",
         generation: "unified" as const,
         currentPrincipalSessionExcluded: false,
-        sessions: {
-          userSessionsTerminated: 0,
-          clientSessionsTerminated: 0,
-          excluded: 0,
-          failed: 0,
-          unknown: 0,
-        },
+        sessions: emptyCounts,
         batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+        artifactCleanup: noCleanup,
       },
     });
     expect(auditWrites).toEqual([
@@ -691,7 +706,7 @@ describe("createSessionManagementService", () => {
           unknown: 0,
         },
         batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+        artifactCleanup: noCleanup,
       },
     });
     expect(auditWrites).toEqual([
@@ -748,38 +763,16 @@ describe("createSessionManagementService", () => {
           changed: false,
           currentPrincipalSessionExcluded: false,
           currentPrincipalSessionProtected: true,
-          sessions: {
-            userSessionsTerminated: 0,
-            clientSessionsTerminated: 0,
-            excluded: 0,
-            failed: 0,
-            unknown: 0,
-          },
+          sessions: emptyCounts,
         },
       },
     ]);
   });
 
-  test.each([
-    {
-      name: "empty user index",
-      principalSessions: { revoked: 0, alreadyRevoked: 0, missing: 0, excluded: 0 },
-    },
-    {
-      name: "concurrent revocation already completed",
-      principalSessions: { revoked: 0, alreadyRevoked: 2, missing: 1, excluded: 0 },
-    },
-  ])("returns and audits changed false for $name", async ({ principalSessions }) => {
+  test("returns and audits an empty user revocation as unchanged", async () => {
     const { auditWrites, revoke, userControlCalls } = createRevokeHarness({
       input: userRevokeInput(),
-      userSummary: revokeSummary({
-        sessions: {
-          userSessionsTerminated: principalSessions.revoked,
-          clientSessionsTerminated: 0,
-          results: [],
-          unfinished: [],
-        },
-      }),
+      userSummary: revokeSummary(),
     });
 
     const result = await revoke();
@@ -791,15 +784,9 @@ describe("createSessionManagementService", () => {
         scope: "user",
         generation: "unified" as const,
         currentPrincipalSessionExcluded: false,
-        sessions: {
-          userSessionsTerminated: 0,
-          clientSessionsTerminated: 0,
-          excluded: 0,
-          failed: 0,
-          unknown: 0,
-        },
+        sessions: emptyCounts,
         batch: { results: [], unfinished: [] },
-        artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+        artifactCleanup: noCleanup,
       },
     });
     expect(auditWrites).toEqual([
@@ -817,56 +804,20 @@ describe("createSessionManagementService", () => {
   });
 
   test("lists valid sessions with safe user, authentication, origin, and current-session context", async () => {
-    const inventory = {
-      listPrincipalSessions: mock(async () => ({
-        items: [
-          {
-            principalSessionId: "ps-current",
-            sessionKind: "browser_user",
-            principal: { principalType: "user", subjectId: subjectIdentifierFor(7) },
-            authTime: 1_753_689_600_000,
-            expiresAt: 1_753_776_000_000,
-            amr: ["pwd", "sms", "custom-factor", "pwd"],
-            origin: {
-              ip: "203.0.113.7",
-              userAgent: "Mozilla/5.0 (iPhone) MicroMessenger/8.0.0",
-            },
-            lastActiveAt: 1_753_700_000_000,
-            externalTokenLookupHash: "must-not-leave-service",
-            metadata: { secret: true },
-            cleanupRefs: [{ ref: "must-not-leave-service" }],
-          },
-        ],
-        total: 30,
-      })),
+    const item = {
+      ...session("ps-current", 7, {
+        authTime: 1_753_689_600_000,
+        expiresAt: 1_753_776_000_000,
+        amr: ["pwd", "sms", "custom-factor", "pwd"],
+        origin: { ip: "203.0.113.7", userAgent: "Mozilla/5.0 (iPhone) MicroMessenger/8.0.0" },
+      }),
+      sessionKind: "browser_user",
+      lastActiveAt: 1_753_700_000_000,
+      externalTokenLookupHash: "must-not-leave-service",
+      metadata: { secret: true },
+      cleanupRefs: [{ ref: "must-not-leave-service" }],
     };
-    const users = {
-      getSessionManagementUserSummaries: mock(async () => [
-        {
-          id: 7,
-          subjectIdentifier: subjectIdentifierFor(7),
-          username: "alice",
-          name: "Alice",
-          status: UserStatus.Enable,
-          isDelete: false,
-        },
-      ]),
-      getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => [
-        {
-          id: 7,
-          subjectIdentifier: subjectIdentifierFor(7),
-          username: "alice",
-          name: "Alice",
-          status: UserStatus.Enable,
-          isDelete: false,
-        },
-      ]),
-    };
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory,
-      users,
-    });
+    const { inventory, users, service } = createListing([item], [account(7, "alice", "Alice")], 30);
 
     const result = await service.listSessions(
       { pageNum: 2, pageSize: 20, userId: 7 },
@@ -915,25 +866,10 @@ describe("createSessionManagementService", () => {
   });
 
   test("reports unavailable login state instead of an empty list when inventory cannot be read", async () => {
-    const users = {
-      getSessionManagementUserSummaries: mock(async () => []),
-      getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => []),
-    };
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory: {
-        listPrincipalSessions: mock(async () => {
-          throw new Error("redis unavailable");
-        }),
-      },
-      users,
-    });
+    const { inventory, users, service } = createListing();
+    inventory.listPrincipalSessions.mockRejectedValueOnce(new Error("redis unavailable"));
 
-    expect(
-      await captureRejection(
-        service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
-      ),
-    ).toMatchObject({
+    expect(await captureRejection(service.listSessions(firstPage, admin))).toMatchObject({
       code: "ADMIN_LOGIN_STATE_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -941,53 +877,13 @@ describe("createSessionManagementService", () => {
   });
 
   test("preserves the Kernel expiry order and stable order of equal-score sessions", async () => {
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory: {
-        listPrincipalSessions: mock(async () => ({
-          items: [
-            {
-              principalSessionId: "ps-latest",
-              principal: { subjectId: subjectIdentifierFor(1) },
-              authTime: 10,
-              expiresAt: 300,
-              amr: ["pwd"],
-            },
-            {
-              principalSessionId: "ps-tie-first",
-              principal: { subjectId: subjectIdentifierFor(2) },
-              authTime: 20,
-              expiresAt: 200,
-              amr: ["sms"],
-            },
-            {
-              principalSessionId: "ps-tie-second",
-              principal: { subjectId: subjectIdentifierFor(3) },
-              authTime: 30,
-              expiresAt: 200,
-              amr: ["oa"],
-            },
-            {
-              principalSessionId: "ps-oldest",
-              principal: { subjectId: subjectIdentifierFor(4) },
-              authTime: 40,
-              expiresAt: 100,
-              amr: ["wechat"],
-            },
-          ],
-          total: 4,
-        })),
-      },
-      users: {
-        getSessionManagementUserSummaries: mock(async () => []),
-        getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => []),
-      },
-    });
-
-    const result = await service.listSessions(
-      { pageNum: 1, pageSize: 20 },
-      { actorUserId: 99, principalSessionId: "ps-admin" },
-    );
+    const { service } = createListing([
+      session("ps-latest", 1, { authTime: 10, expiresAt: 300 }),
+      session("ps-tie-first", 2, { authTime: 20, expiresAt: 200, amr: ["sms"] }),
+      session("ps-tie-second", 3, { authTime: 30, expiresAt: 200, amr: ["oa"] }),
+      session("ps-oldest", 4, { authTime: 40, expiresAt: 100, amr: ["wechat"] }),
+    ]);
+    const result = await service.listSessions(firstPage, admin);
 
     expect(
       result.result.map((session) => ({
@@ -1003,89 +899,22 @@ describe("createSessionManagementService", () => {
   });
 
   test("keeps paused, ended, deleted, and missing users visible without inventing identity data", async () => {
-    const inventoryItems = [
-      { principalSessionId: "ps-paused", principal: { subjectId: subjectIdentifierFor(1) } },
-      { principalSessionId: "ps-ended", principal: { subjectId: subjectIdentifierFor(2) } },
-      { principalSessionId: "ps-deleted", principal: { subjectId: subjectIdentifierFor(3) } },
-      { principalSessionId: "ps-missing", principal: { subjectId: subjectIdentifierFor(4) } },
-      {
-        principalSessionId: "ps-unknown",
-        principal: {
-          subjectId: "00000000-0000-4000-8000-999999999999",
-        },
-      },
-    ].map((item) => ({
-      ...item,
-      authTime: 1,
-      expiresAt: 2,
-      amr: [],
-    }));
-    const users = {
-      getSessionManagementUserSummaries: mock(async () => [
-        {
-          id: 1,
-          subjectIdentifier: subjectIdentifierFor(1),
-          username: "paused",
-          name: "Paused",
-          status: UserStatus.Pause,
-          isDelete: false,
-        },
-        {
-          id: 2,
-          subjectIdentifier: subjectIdentifierFor(2),
-          username: "ended",
-          name: "Ended",
-          status: UserStatus.Disable,
-          isDelete: false,
-        },
-        {
-          id: 3,
-          subjectIdentifier: subjectIdentifierFor(3),
-          username: "deleted",
-          name: "Deleted",
-          status: UserStatus.Enable,
-          isDelete: true,
-        },
-      ]),
-      getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => [
-        {
-          id: 1,
-          subjectIdentifier: subjectIdentifierFor(1),
-          username: "paused",
-          name: "Paused",
-          status: UserStatus.Pause,
-          isDelete: false,
-        },
-        {
-          id: 2,
-          subjectIdentifier: subjectIdentifierFor(2),
-          username: "ended",
-          name: "Ended",
-          status: UserStatus.Disable,
-          isDelete: false,
-        },
-        {
-          id: 3,
-          subjectIdentifier: subjectIdentifierFor(3),
-          username: "deleted",
-          name: "Deleted",
-          status: UserStatus.Enable,
-          isDelete: true,
-        },
-      ]),
-    };
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory: {
-        listPrincipalSessions: mock(async () => ({ items: inventoryItems, total: inventoryItems.length })),
-      },
-      users,
-    });
-
-    const result = await service.listSessions(
-      { pageNum: 1, pageSize: 20 },
-      { actorUserId: 99, principalSessionId: "ps-admin" },
+    const unknown = "00000000-0000-4000-8000-999999999999";
+    const { users, service } = createListing(
+      [
+        session("ps-paused", 1, { amr: [] }),
+        session("ps-ended", 2, { amr: [] }),
+        session("ps-deleted", 3, { amr: [] }),
+        session("ps-missing", 4, { amr: [] }),
+        session("ps-unknown", 5, { principal: { subjectId: unknown }, amr: [] }),
+      ],
+      [
+        account(1, "paused", "Paused", { status: UserStatus.Pause }),
+        account(2, "ended", "Ended", { status: UserStatus.Disable }),
+        account(3, "deleted", "Deleted", { isDelete: true }),
+      ],
     );
+    const result = await service.listSessions(firstPage, admin);
 
     expect(users.getSessionManagementUserSummariesBySubjectIdentifiers).toHaveBeenCalledWith([
       subjectIdentifierFor(1),
@@ -1137,35 +966,10 @@ describe("createSessionManagementService", () => {
 
   test("does not disguise a user-summary infrastructure failure as unknown users", async () => {
     const databaseError = new Error("database unavailable");
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory: {
-        listPrincipalSessions: mock(async () => ({
-          items: [
-            {
-              principalSessionId: "ps-1",
-              principal: { subjectId: subjectIdentifierFor(1) },
-              authTime: 1,
-              expiresAt: 2,
-              amr: ["pwd"],
-            },
-          ],
-          total: 1,
-        })),
-      },
-      users: {
-        getSessionManagementUserSummaries: mock(async () => []),
-        getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => {
-          throw databaseError;
-        }),
-      },
-    });
+    const { users, service } = createListing([session("ps-1", 1)]);
+    users.getSessionManagementUserSummariesBySubjectIdentifiers.mockRejectedValueOnce(databaseError);
 
-    expect(
-      await captureRejection(
-        service.listSessions({ pageNum: 1, pageSize: 20 }, { actorUserId: 99, principalSessionId: "ps-admin" }),
-      ),
-    ).toBe(databaseError);
+    expect(await captureRejection(service.listSessions(firstPage, admin))).toBe(databaseError);
   });
 
   test("classifies only the agreed coarse device, operating-system, and browser families", async () => {
@@ -1177,31 +981,10 @@ describe("createSessionManagementService", () => {
       "Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0",
       "curl/8.8.0",
     ];
-    const service = createSessionManagementService({
-      ...unusedMutationDeps(),
-      inventory: {
-        listPrincipalSessions: mock(async () => ({
-          items: userAgents.map((userAgent, index) => ({
-            principalSessionId: `ps-${index}`,
-            principal: { subjectId: subjectIdentifierFor(1) },
-            authTime: 1,
-            expiresAt: 2,
-            amr: ["oa", "wechat"],
-            origin: { userAgent },
-          })),
-          total: userAgents.length,
-        })),
-      },
-      users: {
-        getSessionManagementUserSummaries: mock(async () => []),
-        getSessionManagementUserSummariesBySubjectIdentifiers: mock(async () => []),
-      },
-    });
-
-    const result = await service.listSessions(
-      { pageNum: 1, pageSize: 20 },
-      { actorUserId: 99, principalSessionId: "ps-admin" },
+    const { service } = createListing(
+      userAgents.map((userAgent, index) => session(`ps-${index}`, 1, { amr: ["oa", "wechat"], origin: { userAgent } })),
     );
+    const result = await service.listSessions(firstPage, admin);
 
     expect(result.result.map((session) => session.origin)).toEqual([
       { ip: null, deviceType: "desktop", operatingSystem: "windows", browser: "edge" },
@@ -1220,16 +1003,7 @@ describe("createSessionManagementService", () => {
         items: [loginRestrictionState()],
         total: 1,
       },
-      users: [
-        {
-          id: 7,
-          subjectIdentifier: subjectIdentifierFor(7),
-          username: "alice",
-          name: "Alice",
-          status: UserStatus.Pause,
-          isDelete: false,
-        },
-      ],
+      users: [account(7, "alice", "Alice", { status: UserStatus.Pause })],
     });
 
     const result = await list({
@@ -1284,16 +1058,7 @@ describe("createSessionManagementService", () => {
         ],
         total: 2,
       },
-      users: [
-        {
-          id: 7,
-          subjectIdentifier: subjectIdentifierFor(7),
-          username: "deleted-user",
-          name: "Deleted User",
-          status: UserStatus.Enable,
-          isDelete: true,
-        },
-      ],
+      users: [account(7, "deleted-user", "Deleted User", { isDelete: true })],
     });
 
     const result = await list({

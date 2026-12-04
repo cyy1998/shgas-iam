@@ -13,6 +13,7 @@ import type { ApiEnvelope } from "@iam/api-core/http";
 import { router } from "@iam/api-core/trpc";
 import { NOT_FOUND, OK } from "@iam/contracts/http";
 import { CustomError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -213,23 +214,13 @@ describe("defineAdminApiOperation", () => {
       handler,
     });
 
-    let restFailure: unknown;
-    try {
-      await operation.toHandler()(context);
-    } catch (error) {
-      restFailure = error;
-    }
+    const restFailure = await captureRejection(operation.toHandler()(context));
     expect(restFailure).toMatchObject({ httpStatus: 403 });
 
     const caller = router({ remove: operation.toTRPC() }).createCaller({
       hono: context,
     });
-    let trpcFailure: unknown;
-    try {
-      await caller.remove(trpcInput as never);
-    } catch (error) {
-      trpcFailure = error;
-    }
+    const trpcFailure = await captureRejection(caller.remove(trpcInput as never));
     expect(trpcFailure).toMatchObject({ code: "FORBIDDEN" });
     expect(handler).toHaveBeenCalledTimes(0);
     expect(warn.mock.calls.map(([fields]) => fields.resourceIdentifier)).toEqual(["zhangsan", trpcIdentifier]);
@@ -259,23 +250,13 @@ describe("defineAdminApiOperation", () => {
       handler,
     });
 
-    let restFailure: unknown;
-    try {
-      await operation.toHandler()(context);
-    } catch (error) {
-      restFailure = error;
-    }
+    const restFailure = await captureRejection(operation.toHandler()(context));
     expect(restFailure).toMatchObject({ httpStatus: 403 });
 
     const caller = router({ remove: operation.toTRPC() }).createCaller({
       hono: context,
     });
-    let trpcFailure: unknown;
-    try {
-      await caller.remove(deeplyNestedInput as never);
-    } catch (error) {
-      trpcFailure = error;
-    }
+    const trpcFailure = await captureRejection(caller.remove(deeplyNestedInput as never));
     expect(trpcFailure).toMatchObject({ code: "FORBIDDEN" });
     expect(handler).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(2);
@@ -317,23 +298,13 @@ describe("defineAdminApiOperation", () => {
       handler,
     });
 
-    let restFailure: unknown;
-    try {
-      await operation.toHandler()(context);
-    } catch (error) {
-      restFailure = error;
-    }
+    const restFailure = await captureRejection(operation.toHandler()(context));
     expect(restFailure).toMatchObject({ httpStatus: 403 });
 
     const caller = router({ remove: operation.toTRPC() }).createCaller({
       hono: context,
     });
-    let trpcFailure: unknown;
-    try {
-      await caller.remove({ username: oversizedUsername });
-    } catch (error) {
-      trpcFailure = error;
-    }
+    const trpcFailure = await captureRejection(caller.remove({ username: oversizedUsername }));
     expect(trpcFailure).toMatchObject({ code: "FORBIDDEN" });
     expect(handler).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(2);
@@ -519,12 +490,7 @@ describe("defineAdminApiOperation", () => {
     const caller = router({ create: operation.toTRPC() }).createCaller({
       hono: trpcContext,
     });
-    let trpcFailure: unknown;
-    try {
-      await caller.create(JSON.parse(createWideJson(10_000)) as never);
-    } catch (error) {
-      trpcFailure = error;
-    }
+    const trpcFailure = await captureRejection(caller.create(JSON.parse(createWideJson(10_000)) as never));
 
     expect(trpcFailure).toMatchObject({ code: "FORBIDDEN" });
     expect(handler).not.toHaveBeenCalled();

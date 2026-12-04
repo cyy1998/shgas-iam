@@ -6,6 +6,7 @@ import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-author
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { EmploymentStatus, OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
@@ -252,12 +253,7 @@ describe("admin User adapter authorization projection", () => {
     const caller = adapter.userAdminRouter.createCaller({ hono: createContext(["iam:admin"]) });
     const updated = await caller.update({ username: "target", data: { name: "Target User" } });
     expect(updated).toEqual({ changed: false, result: null });
-    let failure: unknown;
-    try {
-      await caller.resetPassword({ username: "target" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(caller.resetPassword({ username: "target" }));
     expect(failure).toMatchObject({
       code: "INTERNAL_SERVER_ERROR",
       cause: { code: "ADMIN_MUTATION_COMMITTED" },
@@ -321,12 +317,9 @@ describe("admin User adapter authorization projection", () => {
     const scoped = await hr.detail({ username: "target" });
     expect(scoped.externalWecomBindings).toBeUndefined();
     expect(listWecomExternalBindings).not.toHaveBeenCalled();
-    let failure: unknown;
-    try {
-      await hr.unlinkWecomExternalBinding({ username: "target", bindingId: binding.id });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      hr.unlinkWecomExternalBinding({ username: "target", bindingId: binding.id }),
+    );
     expect(failure).toMatchObject({ code: "FORBIDDEN" });
     expect(unlinkWecomExternalBinding).not.toHaveBeenCalled();
 
@@ -421,15 +414,11 @@ describe("admin User adapter authorization projection", () => {
       random: { password: mock(() => "unused") },
       userService: { updateUserStatus },
     } as never);
-    let failure: unknown;
-
-    try {
-      await adapter.userAdminRouter
+    const failure = await captureRejection(
+      adapter.userAdminRouter
         .createCaller({ hono: createContext(["iam:hr-admin"], undefined, warn) })
-        .updateStatus({ username: "target", status: UserStatus.Disable });
-    } catch (error) {
-      failure = error;
-    }
+        .updateStatus({ username: "target", status: UserStatus.Disable }),
+    );
 
     expect(failure).toMatchObject({ code: "FORBIDDEN" });
     expect(warn).toHaveBeenCalledWith(
@@ -451,14 +440,11 @@ describe("admin User adapter authorization projection", () => {
     } as never);
 
     for (const data of [{ status: UserStatus.Pause }, { orderNum: 3 }, { unexpected: true }]) {
-      let failure: unknown;
-      try {
-        await adapter.userAdminRouter
+      const failure = await captureRejection(
+        adapter.userAdminRouter
           .createCaller({ hono: createContext(["iam:hr-admin"]) })
-          .update({ username: "target", data } as never);
-      } catch (error) {
-        failure = error;
-      }
+          .update({ username: "target", data } as never),
+      );
       expect(failure).toMatchObject({ code: "FORBIDDEN" });
     }
     expect(updateUser).not.toHaveBeenCalled();
@@ -473,15 +459,12 @@ describe("admin User adapter authorization projection", () => {
     const caller = adapter.userAdminRouter.createCaller({ hono: createContext(["iam:hr-admin"]) });
 
     await caller.update({ username: "target", data: { name: "Allowed" } });
-    let failure: unknown;
-    try {
-      await caller.update({
+    const failure = await captureRejection(
+      caller.update({
         username: "target",
         data: { status: UserStatus.Pause },
-      } as never);
-    } catch (error) {
-      failure = error;
-    }
+      } as never),
+    );
 
     expect(failure).toMatchObject({ code: "FORBIDDEN" });
     expect(updateUser).toHaveBeenCalledTimes(1);

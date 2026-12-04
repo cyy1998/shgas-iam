@@ -4,6 +4,7 @@ import {
   ClientMutationTargetRequiredError,
   createAdminClientMutation,
 } from "@admin-api/services/client/client-mutation";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createImmediateUnitOfWork } from "@iam/unit-of-work/testing";
 
 function createLogger() {
@@ -49,13 +50,7 @@ describe("Admin Client target-bound mutation", () => {
       logger: createLogger(),
       uow: createImmediateUnitOfWork(transactionPorts()),
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(async () => "unbound");
-    } catch (error) {
-      rejected = error;
-    }
+    const rejected = await captureRejection(mutation.transaction(async () => "unbound"));
 
     expect(rejected).toBeInstanceOf(ClientMutationTargetRequiredError);
     expect(invalidateClient).not.toHaveBeenCalled();
@@ -69,18 +64,14 @@ describe("Admin Client target-bound mutation", () => {
       logger: createLogger(),
       uow: createImmediateUnitOfWork(transactionPorts()),
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(
+    const rejected = await captureRejection(
+      mutation.transaction(
         async (_tx, bindTarget) =>
           await bindTarget("portal", async () => {
             throw mutationFailure;
           }),
-      );
-    } catch (error) {
-      rejected = error;
-    }
+      ),
+    );
 
     expect(rejected).toBe(mutationFailure);
     expect(invalidateClient).not.toHaveBeenCalled();
@@ -105,13 +96,9 @@ describe("Admin Client target-bound mutation", () => {
         },
       },
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(async (_tx, bindTarget) => await bindTarget("portal", async () => "updated"));
-    } catch (error) {
-      rejected = error;
-    }
+    const rejected = await captureRejection(
+      mutation.transaction(async (_tx, bindTarget) => await bindTarget("portal", async () => "updated")),
+    );
 
     expect(rejected).toBe(databaseFailure);
     expect(invalidateClient).toHaveBeenCalledTimes(1);
@@ -144,13 +131,9 @@ describe("Admin Client target-bound mutation", () => {
         },
       },
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(async (_tx, bindTarget) => await bindTarget("canary-client", async () => "updated"));
-    } catch (error) {
-      rejected = error;
-    }
+    const rejected = await captureRejection(
+      mutation.transaction(async (_tx, bindTarget) => await bindTarget("canary-client", async () => "updated")),
+    );
 
     expect(rejected).toBe(databaseFailure);
     expect(logger.error).toHaveBeenCalledWith(
@@ -174,13 +157,9 @@ describe("Admin Client target-bound mutation", () => {
         logger: { error: () => undefined, warn: () => undefined },
       }),
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(async (_tx, bindTarget) => await bindTarget("portal", async () => "updated"));
-    } catch (error) {
-      rejected = error;
-    }
+    const rejected = await captureRejection(
+      mutation.transaction(async (_tx, bindTarget) => await bindTarget("portal", async () => "updated")),
+    );
 
     expect(rejected).toBeInstanceOf(AdminMutationCommittedError);
     expect(invalidateClient).toHaveBeenCalledTimes(1);
@@ -200,18 +179,14 @@ describe("Admin Client target-bound mutation", () => {
         logger: { error: () => undefined, warn: () => undefined },
       }),
     });
-    let rejected: unknown;
-
-    try {
-      await mutation.transaction(
+    const rejected = await captureRejection(
+      mutation.transaction(
         async (_tx, bindTarget) =>
           await bindTarget("portal", async () => {
             persistedName = "new-name";
           }),
-      );
-    } catch (error) {
-      rejected = error;
-    }
+      ),
+    );
 
     expect(rejected).toBeInstanceOf(AdminMutationCommittedError);
     expect(persistedName).toBe("new-name");
