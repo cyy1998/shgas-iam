@@ -112,7 +112,12 @@ jobs:
         run: pnpm build
       - name: Smoke-test the Ops image
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
-        run: docker build -f apps/ops/Dockerfile -t iam-ops:smoke . && docker run --rm iam-ops:smoke --help
+        run: |
+          docker build \
+            --build-context docker.xuanyuan.run/node:24.22.3-alpine=docker-image://docker.io/library/node:24.22.3-alpine \
+            --build-context docker.xuanyuan.run/oven/bun:1.4.4-alpine=docker-image://docker.io/oven/bun:1.4.4-alpine \
+            -f apps/ops/Dockerfile -t iam-ops:smoke .
+          docker run --rm iam-ops:smoke --help
       - name: Validate the production app Compose configuration
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         env:
