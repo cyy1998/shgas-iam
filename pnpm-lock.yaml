@@ -1357,6 +1357,9 @@ importers:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@10.2.2)
     devDependencies:
+      '@iam/test-support':
+        specifier: workspace:*
+        version: link:../test-support
       '@types/bun':
         specifier: latest
         version: 1.4.5

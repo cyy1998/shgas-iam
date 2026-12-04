@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { UserStatus } from "@iam/contracts";
 import type { Database } from "@iam/db";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus } from "@iam/db/schema";
+import { seedUser } from "@iam/db/testing/seed";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import {
   createCurrentUserDocumentPostgresReadiness,
@@ -9,6 +9,7 @@ import {
   createUserDocumentPostgresGate,
   createUserDocumentReadinessRepository,
 } from "../../../src/user/worker";
+import { publishReadyUser, seedPublishedUser } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const OBSERVED_AT = new Date("2026-08-22T06:00:00.000Z");
@@ -22,24 +23,12 @@ describe("User Document schema 2 PostgreSQL readiness", () => {
 
   beforeEach(async () => {
     await harness.reset();
-    await harness.sql`
-      INSERT INTO "user" (
-        id,
-        subject_identifier,
-        username,
-        name,
-        status,
-        is_delete
-      )
-      VALUES (
-        1,
-        '00000000-0000-4000-8000-000000000001',
-        'user-1',
-        'User 1',
-        ${UserStatus.Enable},
-        false
-      )
-    `;
+    await seedUser(harness.db, {
+      id: 1,
+      subjectIdentifier: "00000000-0000-4000-8000-000000000001",
+      username: "user-1",
+      name: "User 1",
+    });
   });
 
   afterAll(async () => {
@@ -47,20 +36,7 @@ describe("User Document schema 2 PostgreSQL readiness", () => {
   });
 
   test("a complete ordinary publication passes independently of the backfill reason marker", async () => {
-    const projection = createCurrentUserDocumentProjectionBundle();
-    const candidate = await projection
-      .createBuilder({
-        db: harness.db,
-        clock: { nowDate: () => OBSERVED_AT },
-        batchSize: 1,
-      })
-      .buildOne({ userId: 1, sourceVersion: "1" });
-    if (!candidate) throw new Error("Fixture user was not built");
-    await projection.createRowRepository(harness.db).upsert(candidate);
-    await harness.sql`INSERT INTO user_document_rebuild_state
-      (user_id,version,status,reason_codes,processed_at,post_publication_version,
-       post_publication_status,post_publication_completed_at)
-      VALUES (1,1,'processed','[]',NOW(),1,'processed',NOW())`;
+    await publishReadyUser(harness.db, 1, OBSERVED_AT);
     const gate = createCurrentUserDocumentPostgresReadiness({
       db: harness.db,
       clock: { nowDate: () => OBSERVED_AT },
@@ -120,6 +96,64 @@ describe("User Document schema 2 PostgreSQL readiness", () => {
         { code: "invalid-post-publication-receipt", count: 1, samples: ["user:1"] },
       ]),
     );
+  });
+
+  test("each durable stage independently blocks readiness for an otherwise current publication", async () => {
+    await publishReadyUser(harness.db, 1, OBSERVED_AT);
+    const gate = createCurrentUserDocumentPostgresReadiness({
+      db: harness.db,
+      clock: { nowDate: () => OBSERVED_AT },
+      config: { buildBatchSize: 1 },
+    });
+    const report = await gate.verify({ batchSize: 1 });
+    expect(report.status).toBe("passed");
+
+    await harness.sql`INSERT INTO user_document_outbox (id, source) VALUES
+      ('00000000-0000-4000-8000-000000000101', '{"change":{"kind":"user","userId":1}}')`;
+    expect(await gate.verify({ batchSize: 1 })).toMatchObject({
+      status: "failed",
+      failures: [{ code: "unprocessed-outbox", count: 1 }],
+    });
+    await harness.sql`UPDATE user_document_outbox SET status='processed', processed_at=NOW(),
+      rebuild_requests='[{"targetId":1,"version":"1"}]'`;
+
+    await harness.sql`UPDATE user_document_rebuild_state SET status='failed'`;
+    const rebuild = await gate.verify({ batchSize: 1 });
+    expect(rebuild.status).toBe("failed");
+    expect(rebuild.failures.map(({ code }) => code).sort()).toEqual([
+      "document-not-current",
+      "unprocessed-rebuild-state",
+    ]);
+    await harness.sql`UPDATE user_document_rebuild_state SET status='processed', post_publication_status='pending',
+      post_publication_completed_at=NULL`;
+
+    expect(await gate.verify({ batchSize: 1 })).toMatchObject({
+      status: "failed",
+      failures: [
+        { code: "post-publication-incomplete", count: 1, samples: ["user:1"] },
+        { code: "document-post-publication-incomplete", count: 1, samples: ["user:1"] },
+      ],
+    });
+  });
+
+  test("readiness requires the deletion tombstone even when the remaining live document is current", async () => {
+    await publishReadyUser(harness.db, 1, OBSERVED_AT);
+    const { id } = await seedPublishedUser(harness.db, { id: 2, isDelete: true }, OBSERVED_AT);
+    const gate = createCurrentUserDocumentPostgresReadiness({
+      db: harness.db,
+      clock: { nowDate: () => OBSERVED_AT },
+      config: { buildBatchSize: 1 },
+    });
+    const withTombstone = await gate.verify({ batchSize: 1 });
+    expect(withTombstone).toMatchObject({
+      status: "passed",
+      counts: { deletedUsers: 1, tombstones: 1, verifiedUsers: 2 },
+    });
+
+    await harness.sql`DELETE FROM user_document WHERE user_id=${id}`;
+    const missing = await gate.verify({ batchSize: 1 });
+    expect(missing.status).toBe("failed");
+    expect(missing.failures).toContainEqual({ code: "document-missing", count: 1, samples: ["user:2"] });
   });
 
   test("the complete gate shares one read-only snapshot across source, documents, work and authoritative rebuild", async () => {

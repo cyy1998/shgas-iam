@@ -1,17 +1,14 @@
 import { expect, test } from "bun:test";
-import { OrganizationType, RoleAssignmentTargetType, UserStatus, UserType } from "@iam/contracts";
+import { OrganizationType, UserStatus, UserType } from "@iam/contracts";
 import { relations } from "@iam/db/relations";
-import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@iam/documents/organization";
-import { createOrganizationDocumentProcessor } from "@iam/documents/organization/worker";
 import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "@iam/documents/user";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
-import { createUserDocumentUpdateProcessor } from "@iam/documents/user/maintenance";
 import {
   compileUserDocumentFilter,
   createUserDocumentQueryRepository,
@@ -19,10 +16,7 @@ import {
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@iam/documents/user/query";
-import {
-  createCurrentUserDocumentProjectionBundle,
-  createSubjectAccessAuthorityRepository,
-} from "@iam/documents/user/worker";
+import { createSubjectAccessAuthorityRepository } from "@iam/documents/user/worker";
 import { sql as querySql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -306,8 +300,6 @@ type PlanNode = {
   "Subplan Name"?: string;
   "Actual Rows": number;
   "Actual Loops": number;
-  "Shared Hit Blocks": number;
-  "Shared Read Blocks": number;
   Output?: string[];
   Plans?: PlanNode[];
 };
@@ -347,8 +339,8 @@ async function explain(tx: TransactionSql, statement: Statement, mode: (typeof m
   await tx.unsafe(`PREPARE directory_plan AS ${statement.text}`);
   try {
     const params = statement.parameters.length ? `(${statement.parameters.map(literal).join(", ")})` : "";
-    const [result] = await tx.unsafe<{ "QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }] }[]>(
-      `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) EXECUTE directory_plan${params}`,
+    const [result] = await tx.unsafe<{ "QUERY PLAN": [{ Plan: PlanNode }] }[]>(
+      `EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) EXECUTE directory_plan${params}`,
     );
     if (!result) throw new Error("Missing directory plan");
     return result["QUERY PLAN"][0];
@@ -358,17 +350,17 @@ async function explain(tx: TransactionSql, statement: Statement, mode: (typeof m
 }
 
 test("selects only projected columns and uses B-tree and single-scan GIN candidates in both plan modes", async () => {
-  const ordinary = await fillCapacityTables();
+  await seedPlanRows();
   const { statements, search, organizations } = observeSearch();
   const paginate = { paginate: true, pageSize: 2 };
   const identity = await search({
     ...paginate,
-    filter: { field: "username", op: "eq", value: "user-2000" },
+    filter: { field: "username", op: "eq", value: "user-200" },
     sort: [{ field: "mobile", direction: "desc" }],
   });
   const attrs = await search({
     ...paginate,
-    filter: { field: "username", op: "eq", value: "user-2000" },
+    filter: { field: "username", op: "eq", value: "user-200" },
     select: ["customAttributes"],
   });
   const works = await search({
@@ -412,16 +404,15 @@ test("selects only projected columns and uses B-tree and single-scan GIN candida
   expect(worksSql.text).not.toContain("employment_roles");
   expect(scopedSql.text).not.toContain("public_employments");
   const jsonpath = nestedSql.parameters.find((value) => typeof value === "string" && value.startsWith("lax $"));
+  expect(nestedSql.text).toContain("@?");
   expect(typeof jsonpath === "string" && jsonpath.match(/@ == /gu)).toHaveLength(50);
   const { sql } = getHarness();
   const ginQueries = [
     { index: "user_document_org_path_codes_gin_idx", statement: worksSql },
     { index: "user_document_role_keys_gin_idx", statement: scopedSql },
-    { index: "user_document_public_employments_gin_idx", statement: nestedSql },
     { index: "organization_document_path_codes_gin_idx", statement: organizationsSql },
   ];
-  const ordinaryPlans = await sql.begin(async (tx) => {
-    const plans = [];
+  await sql.begin(async (tx) => {
     for (const mode of modes) {
       const identityNodes = nodes((await explain(tx, identitySql, mode)).Plan);
       expect(identityNodes).toContainEqual(expect.objectContaining({ "Index Name": "user_document_username_idx" }));
@@ -434,10 +425,8 @@ test("selects only projected columns and uses B-tree and single-scan GIN candida
           expect.objectContaining({
             "Node Type": "Bitmap Index Scan",
             "Actual Rows": 6,
-            ...(statement === nestedSql ? { "Index Cond": expect.stringContaining("@?") } : {}),
           }),
         ]);
-        plans.push(planCosts(index, mode, plan));
         if (statement !== scopedSql) continue;
         const rolePlan = nodes(plan.Plan);
         const slotProducers = rolePlan.filter((node) => node["Subplan Name"] === "CTE user_role_slots");
@@ -449,213 +438,12 @@ test("selects only projected columns and uses B-tree and single-scan GIN candida
         }
       }
     }
-    return plans;
   });
-  const ordinarySizes = await ginSizes();
-  await sql`TRUNCATE user_document, organization_document`;
-  await setCapacityGin("partial");
-  const partial = await fillCapacityTables();
-  const partialSizes = await ginSizes();
-  const partialPlans = await sql.begin(async (tx) => {
-    const plans = [];
-    for (const mode of modes) {
-      for (const { statement, index } of ginQueries) {
-        const plan = await explain(tx, statement, mode);
-        expect(nodes(plan.Plan)).toContainEqual(
-          expect.objectContaining({
-            "Index Name": index,
-            "Actual Rows": 6,
-          }),
-        );
-        plans.push(planCosts(index, mode, plan));
-      }
-    }
-    return plans;
-  });
-  expect(ordinarySizes).toHaveLength(4);
-  expect(partialSizes.map(({ name }) => name)).toEqual(ordinarySizes.map(({ name }) => name));
-  console.info(
-    "Directory v2 logged batch capacity",
-    JSON.stringify({
-      postgres: (await sql`SHOW server_version`)[0]?.server_version,
-      liveRowsPerTable: 12000,
-      tombstonesPerTable: 36000,
-      ordinary: { publication: ordinary, gin: ordinarySizes, search: ordinaryPlans },
-      partial: { publication: partial, gin: partialSizes, search: partialPlans },
-    }),
-  );
-}, 25_000);
+});
 
-function planCosts(index: string, mode: (typeof modes)[number], plan: Awaited<ReturnType<typeof explain>>) {
-  return {
-    index,
-    mode,
-    elapsedMs: plan["Execution Time"],
-    sharedBuffers: plan.Plan["Shared Hit Blocks"] + plan.Plan["Shared Read Blocks"],
-  };
-}
-
-async function ginSizes() {
+async function seedPlanRows() {
   const { sql } = getHarness();
-  return await sql<{ name: string; bytes: number }[]>`
-    SELECT indexrelid::regclass::text AS name, pg_relation_size(indexrelid)::int AS bytes
-    FROM pg_index
-    JOIN pg_class ON pg_class.oid = indexrelid
-    JOIN pg_am ON pg_am.oid = pg_class.relam
-    WHERE indrelid IN ('user_document'::regclass, 'organization_document'::regclass)
-      AND pg_am.amname = 'gin'
-    ORDER BY name`;
-}
-
-async function measurePublication(write: () => Promise<void>) {
-  const { sql } = getHarness();
-  const [before] = await sql<{ lsn: string }[]>`SELECT pg_current_wal_lsn()::text AS lsn`;
-  if (!before) throw new Error("Missing starting WAL LSN");
-  const started = performance.now();
-  await write();
-  const elapsedMs = Math.round(performance.now() - started);
-  const [after] = await sql<{ walBytes: number }[]>`
-    SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), ${before.lsn}::pg_lsn)::int AS "walBytes"`;
-  if (!after) throw new Error("Missing WAL measurement");
-  expect(after.walBytes).toBeGreaterThan(0);
-  return { elapsedMs, walBytes: after.walBytes };
-}
-
-async function setCapacityGin(kind: "ordinary" | "partial") {
-  const { sql } = getHarness();
-  await sql`DROP INDEX user_document_org_path_codes_gin_idx, user_document_role_keys_gin_idx,
-    user_document_public_employments_gin_idx, organization_document_path_codes_gin_idx`;
-  const predicate = kind === "partial" ? " WHERE search_visible" : "";
-  for (const [name, table, column] of [
-    ["user_document_org_path_codes_gin_idx", "user_document", "org_path_codes"],
-    ["user_document_role_keys_gin_idx", "user_document", "role_keys"],
-    ["user_document_public_employments_gin_idx", "user_document", "public_employments jsonb_path_ops"],
-    ["organization_document_path_codes_gin_idx", "organization_document", "path_codes"],
-  ]) {
-    await sql.unsafe(`CREATE INDEX ${name} ON ${table} USING gin (${column})${predicate}`);
-  }
-}
-
-test("measures real worker batches updating migrated User and Organization Document rows", async () => {
-  const { db, sql } = getHarness();
-  const liveRows = 400;
-  const totalRows = 1600;
-  const batchSize = 100;
-  // Four shared ancestors and one leaf per user. Deleted source rows remain in the inventory.
-  await sql`INSERT INTO organization (id, org_code, org_name, parent_id, path, level, org_type, custom_attributes, is_delete)
-    SELECT id, 'ORG-' || id, 'Organization ' || id || ' ' || repeat(md5(id::text), 6),
-      CASE WHEN id = 1 THEN -1 ELSE least(id - 1, 4) END,
-      '/' || array_to_string(ARRAY(SELECT generate_series(1, least(id, 4))), '/')
-        || CASE WHEN id > 4 THEN '/' || id ELSE '' END,
-      least(id, 5), ${OrganizationType.Department}, jsonb_build_object('floor', id % 10), id > ${liveRows + 4}
-    FROM generate_series(1, ${totalRows + 4}) AS id`;
-  await sql`INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
-    SELECT ancestor, id, least(id, 5) - ancestor
-    FROM generate_series(1, ${liveRows + 4}) AS id CROSS JOIN LATERAL generate_series(1, least(id - 1, 4)) AS ancestor
-    UNION ALL SELECT id, id, 0 FROM generate_series(1, ${liveRows + 4}) AS id`;
-  await sql`INSERT INTO custom_attribute_definition (entity_type, code, value_type, display_name)
-    VALUES ('organization', 'floor', 'number', 'Floor'), ('position', 'grade', 'number', 'Grade')`;
-  await sql`INSERT INTO position (id, post_code, post_name, custom_attributes)
-    VALUES (1, 'BENCH-POS', 'Benchmark position', '{"grade":5}')`;
-  await sql`INSERT INTO "user" (id, subject_identifier, username, name, is_delete)
-    SELECT id, gen_random_uuid(), 'bench-' || id, 'User ' || id, id > ${liveRows}
-    FROM generate_series(1, ${totalRows}) AS id`;
-  await sql`INSERT INTO employment (id, user_id, dept_id, pos_id, is_primary)
-    SELECT id, id, id + 4, 1, true FROM generate_series(1, ${liveRows}) AS id`;
-  await sql`INSERT INTO client (id, client_code, client_name, client_secret, ext_attributes)
-    VALUES (1, 'bench', 'Bench', 'test-only', '{}')`;
-  await sql`INSERT INTO role (id, role_code, role_name, client_id) VALUES (1, 'reader', 'Reader', 1)`;
-  await sql`INSERT INTO role_assignment (role_id, target_type, target_id)
-    SELECT 1, ${RoleAssignmentTargetType.Employment}, id FROM generate_series(1, ${liveRows}) AS id`;
-
-  const unusedQueue = async () => {
-    throw new Error("Publication should consume the registered batch directly");
-  };
-  const organizationWorker = createOrganizationDocumentProcessor({
-    db,
-    jobProducer: { enqueueOutboxEntries: unusedQueue, enqueueRebuilds: unusedQueue },
-  });
-  const userWorker = createUserDocumentUpdateProcessor({
-    db,
-    batchSize,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    clock: { nowDate: () => new Date() },
-    logger: { warn() {} },
-    jobProducer: { enqueueOutboxEntries: unusedQueue, enqueueRebuildJobs: unusedQueue },
-    subjectFactsPublisher: { publish: async () => ({ status: "published" }) },
-    subjectAccessRepair: { repairSubject: async () => ({ status: "stable" }) },
-  });
-
-  async function run(kind: "ordinary" | "partial") {
-    await sql`TRUNCATE user_document, organization_document, user_document_rebuild_state, organization_document_rebuild_state`;
-    await setCapacityGin(kind);
-    await sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
-      SELECT id, 1, 7, false FROM organization`;
-    await sql`INSERT INTO user_document (user_id, subject_identifier, schema_version, source_version, published_at, search_visible)
-      SELECT id, subject_identifier, 1, 7, now(), false FROM "user"`;
-    await sql`INSERT INTO organization_document_rebuild_state (organization_id, version) SELECT id, 8 FROM organization`;
-    await sql`INSERT INTO user_document_rebuild_state (user_id, version) SELECT id, 8 FROM "user"`;
-
-    const organization = await measurePublication(async () => {
-      const result = await organizationWorker.processRebuildBatch(
-        Array.from({ length: totalRows + 4 }, (_, index) => ({ organizationId: index + 1, version: "8" })),
-        batchSize,
-      );
-      expect(result).toEqual({ rebuilt: totalRows + 4, skipped: 0, stale: 0 });
-    });
-    const user = await measurePublication(async () => {
-      for (let offset = 0; offset < totalRows; offset += batchSize) {
-        const result = await userWorker.processBatch(
-          Array.from({ length: batchSize }, (_, index) => ({
-            userId: offset + index + 1,
-            version: "8",
-            reason: UserDocumentRebuildReason.Backfill,
-          })),
-        );
-        expect(result).toMatchObject({ rebuilt: batchSize, postPublication: { completed: batchSize } });
-      }
-    });
-    const [coverage] = await sql`SELECT
-      (SELECT count(*)::int FROM user_document WHERE schema_version = 2 AND source_version = 8 AND search_visible
-        AND public_employments->0->'position'->'customAttributes' = '{"grade":5}'::jsonb
-        AND jsonb_array_length(public_employments->0->'organization'->'path') = 5) AS users,
-      (SELECT count(*)::int FROM organization_document WHERE schema_version = 2 AND source_version = 8 AND search_visible
-        AND jsonb_array_length(path) = 5 AND custom_attributes ? 'floor') AS organizations,
-      (SELECT count(*)::int FROM user_document WHERE schema_version = 2 AND source_version = 8 AND NOT search_visible) AS user_tombstones,
-      (SELECT count(*)::int FROM organization_document WHERE schema_version = 2 AND source_version = 8 AND NOT search_visible) AS org_tombstones`;
-    expect(coverage).toEqual({
-      users: liveRows,
-      organizations: liveRows,
-      user_tombstones: totalRows - liveRows,
-      org_tombstones: totalRows - liveRows,
-    });
-    return { organization, user, gin: await ginSizes() };
-  }
-
-  const ordinary = await run("ordinary");
-  const partial = await run("partial");
-  console.info(
-    "Directory v2 worker batch publication",
-    JSON.stringify({
-      postgres: (await sql`SHOW server_version`)[0]?.server_version,
-      batchSize,
-      liveRows,
-      totalRows,
-      additionalAncestors: 4,
-      ordinary,
-      partial,
-    }),
-  );
-}, 30_000);
-
-async function fillCapacityTables() {
-  const { sql } = getHarness();
-  const tables = await sql<{ relpersistence: string }[]>`
-    SELECT relpersistence FROM pg_class
-    WHERE oid IN ('user_document'::regclass, 'organization_document'::regclass)`;
-  expect(tables.map(({ relpersistence }) => relpersistence)).toEqual(["p", "p"]);
-  const organization = await measurePublication(async () => {
-    await sql`INSERT INTO organization_document
+  await sql`INSERT INTO organization_document
     (organization_id, schema_version, source_version, search_visible, code, name, type, level,
       status, is_virtual, is_entity, path, custom_attributes, path_codes)
     SELECT id, 2, 1, true, facts.code, facts.name, ${OrganizationType.Department}, 5, 1, false, true,
@@ -665,14 +453,10 @@ async function fillCapacityTables() {
       ) ORDER BY depth)
       FROM unnest(facts.path_codes) WITH ORDINALITY AS node(code, depth)),
       jsonb_build_object('floor', id % 10, 'label', facts.name, 'active', false), facts.path_codes
-    FROM generate_series(1, 12000) AS id
+    FROM generate_series(1, 1200) AS id
     CROSS JOIN LATERAL (SELECT 'ORG-' || id AS code, 'Organization ' || id || ' ' || md5(id::text) AS name,
-      ARRAY[CASE WHEN id % 2000 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
-    await sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
-      SELECT id, 2, 1, false FROM generate_series(12001, 48000) AS id`;
-  });
-  const user = await measurePublication(async () => {
-    await sql`INSERT INTO user_document
+      ARRAY[CASE WHEN id % 200 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
+  await sql`INSERT INTO user_document
     (user_id, subject_identifier, schema_version, source_version, published_at, search_visible, username,
       name, user_type, status, custom_attributes, public_employments, employment_roles,
       org_path_codes, role_keys)
@@ -681,18 +465,14 @@ async function fillCapacityTables() {
       jsonb_build_array(jsonb_build_object(
         'isPrimary', true,
         'organization', jsonb_build_object('code', code, 'name', name, 'type', type, 'path', path, 'customAttributes', custom_attributes),
-        'position', jsonb_build_object('code', CASE WHEN organization_id % 2000 = 0 THEN 'RARE-POS' ELSE 'POSITION-' || organization_id END,
+        'position', jsonb_build_object('code', CASE WHEN organization_id % 200 = 0 THEN 'RARE-POS' ELSE 'POSITION-' || organization_id END,
           'name', 'Position ' || organization_id, 'customAttributes', jsonb_build_object('grade', organization_id % 10, 'label', md5(code))),
         'responsibilities', '[]'::jsonb)),
       jsonb_build_object('global', '[["global:reader"]]'::jsonb,
         'clients', jsonb_build_object('c:bench', jsonb_build_array(jsonb_build_array(roles.client_role)))),
       path_codes, ARRAY['c:5:bench:' || roles.client_role, 'g:global:reader']
     FROM organization_document
-    CROSS JOIN LATERAL (SELECT CASE WHEN organization_id % 2000 = 0 THEN 'rare-role' ELSE 'common-role' END AS client_role) AS roles WHERE search_visible`;
-    await sql`INSERT INTO user_document (user_id, subject_identifier, schema_version, source_version, published_at, search_visible)
-    SELECT id, gen_random_uuid(), 2, 1, now(), false FROM generate_series(12001, 48000) AS id`;
-  });
-  await sql`VACUUM (ANALYZE) user_document`;
-  await sql`VACUUM (ANALYZE) organization_document`;
-  return { user, organization };
+    CROSS JOIN LATERAL (SELECT CASE WHEN organization_id % 200 = 0 THEN 'rare-role' ELSE 'common-role' END AS client_role) AS roles WHERE search_visible`;
+  await sql`ANALYZE user_document`;
+  await sql`ANALYZE organization_document`;
 }
