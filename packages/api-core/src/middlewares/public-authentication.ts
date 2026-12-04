@@ -1,4 +1,4 @@
-import { ClientCodeSchema } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import { AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";

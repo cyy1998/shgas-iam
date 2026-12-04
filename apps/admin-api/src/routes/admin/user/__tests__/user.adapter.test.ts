@@ -3,7 +3,7 @@ import { type CreateUserAdapterDeps, createUserAdapter } from "@admin-api/routes
 import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { EmploymentStatus, OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { EmploymentStatus, OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Context, Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";

@@ -5,6 +5,7 @@ import { createRootSecurityComposition } from "@admin-api/composition/root-secur
 import { createClientSsoSnapshotManagement } from "@admin-api/composition/services/client-sso-snapshots";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
+import { createTRPCContext } from "@admin-api/lib/trpc";
 import { createSessionManagementRoute } from "@admin-api/routes/admin/session-management/session-management.index";
 import {
   SessionManagementRevokeSessionsInputSchema,
@@ -24,14 +25,13 @@ import createApp from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import type { TierMiddleware } from "@iam/api-core/core/define-config";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { createTRPCContext } from "@iam/api-core/trpc";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createGenericClientCache, createGenericClientCacheInvalidation } from "@iam/client-snapshot/generic-cache";
 import {
-  ApiErrorCode,
   ClientDelegationStatus,
   ClientSsoProtocol,
   ClientStatus,
+  CommonErrorCode,
   EmploymentStatus,
   OidcClientType,
   OidcScope,
@@ -39,7 +39,8 @@ import {
   RoleStatus,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clientDelegations, users } from "@iam/db/schema";
@@ -877,7 +878,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
       },
     });
     const failure = await captureRejection(management.service.deleteClient(code));
-    expect(failure).toMatchObject({ code: ApiErrorCode.ClientHasRole, httpStatus: 409 });
+    expect(failure).toMatchObject({ code: DirectoryErrorCode.ClientHasRole, httpStatus: 409 });
     const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
     const audits = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code } });
     expect(after).toEqual([client]);
@@ -1199,7 +1200,7 @@ test("captured revocation without a current principal session returns 409 and pe
     const targetStatus = await f.status(original.bearer);
 
     expect(response.status).toBe(409);
-    expect(body).toMatchObject({ code: ApiErrorCode.AdminSessionCurrentProtected });
+    expect(body).toMatchObject({ code: DirectoryErrorCode.AdminSessionCurrentProtected });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       actorUserId: f.account.id,
@@ -1230,7 +1231,7 @@ test("captured revocation returns 503 when batch execution throws before reachin
       const targetStatus = await f.status(original.bearer);
 
       expect(response.status).toBe(503);
-      expect(body).toMatchObject({ code: ApiErrorCode.AdminLoginStateUnavailable });
+      expect(body).toMatchObject({ code: DirectoryErrorCode.AdminLoginStateUnavailable });
       expect(rows).toEqual([]);
       expect(targetStatus).toBe("resolved");
     },
@@ -1239,8 +1240,8 @@ test("captured revocation returns 503 when batch execution throws before reachin
 });
 
 test.each([
-  { status: "unknown", code: ApiErrorCode.AdminLoginStateAuditFailedAfterEffect, targetStatus: "terminated" },
-  { status: "failed", code: ApiErrorCode.InternalError, targetStatus: "resolved" },
+  { status: "unknown", code: DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect, targetStatus: "terminated" },
+  { status: "failed", code: CommonErrorCode.InternalError, targetStatus: "resolved" },
 ] as const)(
   "captured revocation classifies audit failure after a $status result",
   async ({ status, code, targetStatus }) => {

@@ -27,7 +27,8 @@ FROM deps AS builder
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
-COPY packages/ ./packages/
+COPY packages/contracts-auth/ ./packages/contracts-auth/
+COPY packages/contracts-core/ ./packages/contracts-core/
 COPY apps/sso/ ./apps/sso/
 RUN pnpm install --offline --frozen-lockfile --filter @iam/sso...
 RUN pnpm --filter @iam/sso... rebuild

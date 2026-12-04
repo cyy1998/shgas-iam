@@ -2,7 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import process from "node:process";
 import { createOrganizationResponsibilityResolver } from "@iam/assignment-resolution/organization-responsibility";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
-import { ApiErrorCode, UserDocumentSchema, UserStatus, UserType } from "@iam/contracts";
+import { CommonErrorCode, UserDocumentSchema, UserStatus, UserType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { relations } from "@iam/db/relations";
 import { userDocuments, users } from "@iam/db/schema";
 import { createFilterEngine, searchCollection, searchObject, searchScalar } from "@iam/filter-engine";
@@ -135,7 +136,7 @@ describe("User Document User scalar tracer", () => {
     }
     const error = await captureRejection(query.searchDocuments({ filter: is("wxId", "w".repeat(129)) }, "internal"));
     expect(error).toMatchObject({
-      code: ApiErrorCode.ValidationFailed,
+      code: CommonErrorCode.ValidationFailed,
       httpStatus: 422,
       name: "UserDocumentFilterValidationError",
     });
@@ -201,7 +202,7 @@ describe("User Document User scalar tracer", () => {
       )
       .catch((error) => error);
     expect(error).toMatchObject({
-      code: ApiErrorCode.UserSearchUnavailable,
+      code: DirectoryErrorCode.UserSearchUnavailable,
       httpStatus: 503,
       name: "UserDocumentSearchUnavailableError",
       diagnostic: { failureStage: "integrity", documentId: 1, failurePath: "employments" },
@@ -262,7 +263,7 @@ describe("User Document User scalar tracer", () => {
         .catch((error) => error);
 
       expect(error).toMatchObject({
-        code: ApiErrorCode.UserSearchUnavailable,
+        code: DirectoryErrorCode.UserSearchUnavailable,
         httpStatus: 503,
         name: "UserDocumentSearchUnavailableError",
         message: "用户搜索暂时不可用",
@@ -308,7 +309,7 @@ describe("User Document User scalar tracer", () => {
       .catch((error) => error);
 
     expect(error).toMatchObject({
-      code: ApiErrorCode.UserSearchResultTooLarge,
+      code: DirectoryErrorCode.UserSearchResultTooLarge,
       httpStatus: 422,
       name: "UserDocumentSearchResultTooLargeError",
     });

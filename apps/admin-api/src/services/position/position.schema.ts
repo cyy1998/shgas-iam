@@ -1,14 +1,14 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { EmploymentSchema } from "@admin-api/services/employment/employment.schema";
+import { PositionDtoSchema } from "@admin-api/services/position/contracts";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,
   CustomAttributePatchSchema,
   CustomAttributeValuesSchema,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import { insertPositionSchema, updatePositionSchema } from "@iam/db/schema";
-import { PositionDtoSchema } from "@iam/domain/position";
 
 export { PositionDtoSchema };
 

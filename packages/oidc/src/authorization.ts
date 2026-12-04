@@ -1,11 +1,7 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@iam/client-snapshot";
-import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts";
-import {
-  buildApplicationAccessDeniedPath,
-  ClientCodeSchema,
-  getClientSsoTokenEndpointAuthMethod,
-  OIDC_SUPPORTED_SCOPES,
-} from "@iam/contracts";
+import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
+import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
+import { ClientCodeSchema, getClientSsoTokenEndpointAuthMethod, OIDC_SUPPORTED_SCOPES } from "@iam/contracts-core";
 import type { SessionKernel, UserSessionObservation } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { z } from "zod";

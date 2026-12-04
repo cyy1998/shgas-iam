@@ -1,4 +1,4 @@
-import { UserDocumentQueryableSchema } from "@iam/contracts";
+import { UserDocumentQueryableSchema } from "@iam/contracts-core";
 import { userDocuments as table } from "@iam/db/schema";
 import {
   createFilterEngine,

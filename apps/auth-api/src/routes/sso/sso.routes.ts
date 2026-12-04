@@ -1,8 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import { sensitiveNoStore } from "@iam/api-core/http";
-import { ClientCodeSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { ClientCodeSchema } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const routePrefix = "";
 const tags = ["SSO"];

@@ -6,15 +6,15 @@ import {
   ClientSnapshotUnavailableError,
   type ClientSnapshotValue,
 } from "@iam/client-snapshot";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import {
-  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
   OidcScope,
   SubjectClaim,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import { createLogger } from "@iam/runtime/logger";
 import { createLogoutHandler } from "../sso.handlers";
@@ -246,7 +246,7 @@ test("logout preserves percent-encoded query parameters and explicit empty query
 async function expectInvalidRedirect(response: Response) {
   expect(response.status).toBe(400);
   const body = await response.json();
-  expect(body).toMatchObject({ code: ApiErrorCode.InvalidRedirectUri });
+  expect(body).toMatchObject({ code: AuthErrorCode.InvalidRedirectUri });
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.get("Set-Cookie")).toBeNull();
 }

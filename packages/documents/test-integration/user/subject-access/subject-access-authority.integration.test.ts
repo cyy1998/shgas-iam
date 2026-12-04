@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { relations } from "@iam/db/relations";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocumentOutboxEntries } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";

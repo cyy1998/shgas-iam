@@ -1,4 +1,4 @@
-import { ClientSsoConfigSchema } from "@iam/contracts";
+import { ClientSsoConfigSchema } from "@iam/contracts-core";
 import type { APIResponse, Page, Response } from "@playwright/test";
 import { expect } from "@playwright/test";
 

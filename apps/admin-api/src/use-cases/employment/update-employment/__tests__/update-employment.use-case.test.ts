@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { EmploymentDetail } from "@admin-api/services/employment/contracts";
 import {
   employmentFixtureDate,
   employmentOrganization,
@@ -7,7 +8,6 @@ import {
   employmentUser,
 } from "@admin-api/test/employment";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
-import type { EmploymentDetail } from "@iam/domain/employment";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createUpdateEmploymentUseCase } from "../update-employment.use-case";
 

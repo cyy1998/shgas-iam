@@ -1,5 +1,5 @@
-import type { ClientSsoConfig } from "@iam/contracts";
-import { ClientSsoCallbackType, ClientSsoConfigSchema, ClientSsoProtocol } from "@iam/contracts";
+import type { ClientSsoConfig } from "@iam/contracts-core";
+import { ClientSsoCallbackType, ClientSsoConfigSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import { validateRedirectUrlPattern } from "./redirect-url-pattern";
 
 export const ValidatedClientSsoConfigSchema = ClientSsoConfigSchema.superRefine((config, ctx) => {

@@ -7,7 +7,7 @@ import {
   OrganizationStatus,
   PositionStatus,
   RoleType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { User } from "@iam/db/schema";
 import { documentCustomAttributeFields } from "../../custom-attributes";
 import {

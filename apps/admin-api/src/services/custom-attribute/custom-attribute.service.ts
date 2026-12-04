@@ -2,14 +2,14 @@ import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mu
 import { buildAdminResourceAudit } from "@admin-api/services/audit/admin-resource-audit";
 import { type AdminAuditContext, adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
 import {
   type CustomAttributeDefinition,
   CustomAttributeDefinitionSchema,
   type CustomAttributeEntityType,
   type CustomAttributeOption,
-} from "@iam/contracts/custom-attributes";
-import { HttpStatusCodes } from "@iam/contracts/http";
+} from "@iam/contracts-core/custom-attributes";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
 import type { TransactionContext, UnitOfWorkPort } from "@iam/unit-of-work";
 import type { CustomAttributeDefinitionReader, DefinitionChanges, DefinitionRecord } from "./custom-attribute.port";
@@ -79,7 +79,7 @@ export function createCustomAttributeDefinitionService(deps: CustomAttributeDefi
       (tx) => tx.definitions.lock(key),
       () =>
         new CustomError("自定义属性定义不存在", {
-          code: ApiErrorCode.NotFound,
+          code: CommonErrorCode.NotFound,
           httpStatus: HttpStatusCodes.NOT_FOUND,
         }),
       mutate,

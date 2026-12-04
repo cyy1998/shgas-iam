@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import {
+  EmploymentAlreadyExistsError,
+  EmploymentOrganizationScopeMismatchError,
+} from "@admin-api/services/employment/contracts";
+import { PositionNotFoundError } from "@admin-api/services/position/contracts";
 import { employmentOrganization, employmentPosition, employmentRecord } from "@admin-api/test/employment";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { EmploymentStatus, OrganizationStatus } from "@iam/contracts";
-import { EmploymentAlreadyExistsError, EmploymentOrganizationScopeMismatchError } from "@iam/domain/employment";
+import { EmploymentStatus, OrganizationStatus } from "@iam/contracts-core";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
-import { PositionNotFoundError } from "@iam/domain/position";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createChangeEmploymentAvailabilityUseCase } from "../change-employment-availability.use-case";
 

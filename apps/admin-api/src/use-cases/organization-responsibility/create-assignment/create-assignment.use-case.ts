@@ -4,10 +4,10 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildOrganizationResponsibilityAssignmentCreateAudit } from "@admin-api/services/audit/events/organization-responsibility-assignment.audit";
+import { EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
 import type { OrganizationResponsibilityRepository } from "@admin-api/services/organization-responsibility/organization-responsibility.repository";
-import type { EmploymentStatus, OrganizationResponsibilityTypeCode, OrganizationStatus } from "@iam/contracts";
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts";
-import { EmploymentNotFoundError } from "@iam/domain/employment";
+import type { EmploymentStatus, OrganizationResponsibilityTypeCode, OrganizationStatus } from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import {
   assertOrganizationResponsibilityAssignmentSlotAvailable,

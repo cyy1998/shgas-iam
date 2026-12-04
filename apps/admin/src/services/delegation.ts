@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
 import { AdminMutationCommittedError, runAdminMutation } from "@admin/services/admin-mutation";
-import type { AppRouter } from "@iam/admin-api/trpc";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 

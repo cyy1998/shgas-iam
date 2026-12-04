@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient } from "@iam/db/testing/seed";
 import { createIntegrationApiApp } from "@integration-api/app";

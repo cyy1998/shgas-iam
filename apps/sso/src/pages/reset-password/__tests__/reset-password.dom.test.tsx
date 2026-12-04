@@ -1,4 +1,5 @@
-import { ApiErrorCode, IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts";
+import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
 import { http } from "msw";
 import { expect, it } from "vitest";
 import { mockImageCaptchaFallback, ok, requireImageCaptcha, serviceFailure } from "~sso/test/mocks/auth";
@@ -91,8 +92,8 @@ it.each([true, { passwordReset: true, sessionRevocation: "complete" }])(
 );
 
 it.each([
-  { code: ApiErrorCode.SmsDailyLimit, seconds: "86400", nextAccountWaits: false },
-  { code: ApiErrorCode.SmsSourceLimit, seconds: "37", nextAccountWaits: true },
+  { code: AuthErrorCode.SmsDailyLimit, seconds: "86400", nextAccountWaits: false },
+  { code: AuthErrorCode.SmsSourceLimit, seconds: "37", nextAccountWaits: true },
 ])(
   "keeps the $code waiting period within its scope after changing accounts",
   async ({ code, seconds, nextAccountWaits }) => {
@@ -128,8 +129,8 @@ it("guides recovery after an unknown result and an invalid code, retaining the S
     http.post(resetPath, () => {
       attempts++;
       return attempts === 1
-        ? serviceFailure(500, ApiErrorCode.InternalError, "服务器内部错误")
-        : serviceFailure(400, ApiErrorCode.InvalidVerificationCode, "验证码错误");
+        ? serviceFailure(500, CommonErrorCode.InternalError, "服务器内部错误")
+        : serviceFailure(400, AuthErrorCode.InvalidVerificationCode, "验证码错误");
     }),
   );
 
@@ -195,7 +196,7 @@ it("verifies each recovery operation inline and reports revocation and audit aft
 it("shows the hourly server wait while keeping the reset form available", async () => {
   const message = "短信发送已达到小时上限，请稍后重试";
   server.use(
-    http.post(smsPath, () => serviceFailure(429, ApiErrorCode.SmsHourlyLimit, message, { "Retry-After": "3600" })),
+    http.post(smsPath, () => serviceFailure(429, AuthErrorCode.SmsHourlyLimit, message, { "Retry-After": "3600" })),
   );
   renderSsoApp("/portal/reset-password");
   await enterUsername();

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
   insertOrganizationResponsibilityAssignmentSchema,

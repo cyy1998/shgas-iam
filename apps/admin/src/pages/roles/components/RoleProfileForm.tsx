@@ -1,5 +1,5 @@
 import type { RoleDetailVo, RoleUpdateInput } from "@admin/services/role";
-import { getRoleStatusOptions, RoleKind } from "@iam/contracts";
+import { getRoleStatusOptions, RoleKind } from "@iam/contracts-core";
 import { Button, Col, ConfigProvider, Form, Input, message, Row, Select, Space } from "antd";
 import { useState } from "react";
 import styles from "./RoleDetailDrawer.module.less";

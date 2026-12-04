@@ -1,15 +1,15 @@
 import { beforeEach, expect, test } from "bun:test";
-import { ClientDelegationStatus } from "@iam/contracts";
+import { ClientDelegationStatus } from "@iam/contracts-core";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import { auditLogs, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient, seedOrgTree, seedUser } from "@iam/db/testing/seed";
 import type { DelegationCommandContext, DelegationServiceDependencies } from "@iam/delegation";
 import { createDelegationService } from "@iam/delegation";
-import { ClientDelegationConflictError } from "@iam/domain/client-delegation";
 import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
+import { ClientDelegationConflictError } from "../../src/client-delegation";
 
 const harness = useDrizzlePostgresTestHarness();
 const all = { kind: "all" } as const;

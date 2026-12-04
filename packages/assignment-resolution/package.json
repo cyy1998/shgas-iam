@@ -21,7 +21,7 @@
     "test:unit": "bun test --max-concurrency=2 src"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/domain": "workspace:*",
     "drizzle-orm": "1.0.0-rc.2"

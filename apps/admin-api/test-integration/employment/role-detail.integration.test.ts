@@ -13,7 +13,14 @@ import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api
 import { createUserService } from "@admin-api/services/user/user.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
-import { EmploymentStatus, RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType, UserType } from "@iam/contracts";
+import {
+  EmploymentStatus,
+  RoleAssignmentTargetType,
+  RoleKind,
+  RoleStatus,
+  RoleType,
+  UserType,
+} from "@iam/contracts-core";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   seedClient,

@@ -1,4 +1,5 @@
-import { ClientCodeSchema, resolveDocumentPagination, userDocumentSelection } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
+import { resolveDocumentPagination, userDocumentSelection } from "@iam/contracts-directory";
 import { searchDirectory } from "../../query/directory-search";
 import { type ParsedUserDocumentSearchRequest, UserDocumentSearchRequestSchema } from "../document-query";
 import {

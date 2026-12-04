@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { EmploymentStatus, OrganizationResponsibilityTypeCode, OrganizationStatus } from "@iam/contracts";
+import { EmploymentStatus, OrganizationResponsibilityTypeCode, OrganizationStatus } from "@iam/contracts-core";
 import { OrganizationResponsibilityTargetOrganizationUnavailableError } from "@iam/domain/organization-responsibility";
 import { captureRejection } from "@iam/test-support/assertions";
 import { testFullOrganizationResponsibilityAuthorization } from "../../../../testing/admin-authorization";

@@ -1,7 +1,6 @@
-import type { ClientSsoConfig } from "@iam/contracts";
-import type { ClientSsoAdminRecordSchema } from "@iam/domain/client";
+import type { ClientSsoConfig } from "@iam/contracts-core";
 import type { z } from "zod";
-import type { ClientSsoSaveSchema } from "./client-sso.schema";
+import type { ClientSsoAdminRecordSchema, ClientSsoSaveSchema } from "./client-sso.schema";
 
 export type ClientSsoRecord = z.infer<typeof ClientSsoAdminRecordSchema>;
 export type ClientSsoSave = z.infer<typeof ClientSsoSaveSchema>;

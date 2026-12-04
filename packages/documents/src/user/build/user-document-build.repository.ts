@@ -1,6 +1,6 @@
 import type { EffectiveRole } from "@iam/assignment-resolution/role-assignment";
-import { OPEN_EMPLOYMENT_STATUSES, RoleType } from "@iam/contracts";
-import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
+import { OPEN_EMPLOYMENT_STATUSES, RoleType } from "@iam/contracts-core";
+import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { DbClient } from "@iam/db";
 import type { Employment, Organization, User } from "@iam/db/schema";
 import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";

@@ -4,7 +4,7 @@ import {
   buildSelfPasswordChangeFailureAudit,
   buildSelfPasswordChangeSuccessAudit,
 } from "@auth-api/services/audit/events/self-user.audit";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { InvalidOldPasswordError, UserNotFoundError, UserPasswordUnchangedError } from "@iam/domain/user";
 import type {
   ApiSubjectAccessLifecyclePort,

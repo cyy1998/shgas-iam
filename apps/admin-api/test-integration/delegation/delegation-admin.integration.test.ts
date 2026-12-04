@@ -9,7 +9,7 @@ import { createAdminAuditService } from "@admin-api/services/audit/audit.service
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/testing/admin-authorization";
 import { createRouter } from "@iam/api-core/core/create-router";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ClientStatus, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
+import { ClientStatus, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts-core";
 import { clients, organizations, users } from "@iam/db/schema";
 import { seedClient, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedOrganization, seedUser } from "@iam/db/testing/seed";

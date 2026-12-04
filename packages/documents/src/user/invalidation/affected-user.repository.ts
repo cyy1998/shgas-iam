@@ -1,7 +1,7 @@
 import type { ResolveHolderEmploymentIdsInput } from "@iam/assignment-resolution/organization-responsibility";
-import type { OrganizationResponsibilityTypeCode } from "@iam/contracts";
-import { EmploymentStatus } from "@iam/contracts";
-import type { CustomAttributeEntityType } from "@iam/contracts/custom-attributes";
+import type { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { EmploymentStatus } from "@iam/contracts-core";
+import type { CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
 import type { DbClient } from "@iam/db";
 import { employments, organizationClosures, organizations, positions, users } from "@iam/db/schema";
 import type { SQL } from "drizzle-orm";

@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { once } from "node:events";
 import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { expireRedisKey, shortenRedisExpiry, useAuthRedis } from "../support/auth-testkit";
 
 const getRedis = useAuthRedis();
@@ -49,7 +49,7 @@ test("concurrent service instances share one send across purposes and whitespace
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
   for (const result of results) {
     if (result.status === "rejected")
-      expect(result.reason).toMatchObject({ code: ApiErrorCode.SmsCooldown, httpStatus: 429, retryAfterSeconds: 60 });
+      expect(result.reason).toMatchObject({ code: AuthErrorCode.SmsCooldown, httpStatus: 429, retryAfterSeconds: 60 });
   }
   expect(f.sender).toHaveBeenCalledTimes(1);
   await f.services[0].issue({ ...login, phone: "13900000000" });
@@ -66,7 +66,7 @@ test("rejected sends preserve the code and consuming it does not release cooldow
   const consumed = await service.consume(login, "001234");
   expect(consumed).toBe("verified");
   const afterConsume = await Promise.allSettled([f.services[1].issue(passwordReset)]);
-  expect(afterConsume[0]).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.SmsCooldown } });
+  expect(afterConsume[0]).toMatchObject({ status: "rejected", reason: { code: AuthErrorCode.SmsCooldown } });
   expect(f.sender).toHaveBeenCalledTimes(1);
 });
 
@@ -76,10 +76,10 @@ test("provider failures retain a real shared cooldown", async () => {
   const failure = await Promise.allSettled([f.services[0].issue(login)]);
   expect(failure[0]).toMatchObject({
     status: "rejected",
-    reason: { code: ApiErrorCode.SmsSendFailed, retryAfterSeconds: 60 },
+    reason: { code: AuthErrorCode.SmsSendFailed, retryAfterSeconds: 60 },
   });
   const retry = await Promise.allSettled([f.services[1].issue(passwordReset)]);
-  expect(retry[0]).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.SmsCooldown } });
+  expect(retry[0]).toMatchObject({ status: "rejected", reason: { code: AuthErrorCode.SmsCooldown } });
   expect(f.sender).toHaveBeenCalledTimes(1);
 });
 
@@ -91,7 +91,7 @@ test("disconnected Redis refuses sending before the provider is called", async (
   const result = await Promise.allSettled([f.services[1].issue(login)]);
   expect(result[0]).toMatchObject({
     status: "rejected",
-    reason: { code: ApiErrorCode.SmsUnavailable, httpStatus: 503 },
+    reason: { code: AuthErrorCode.SmsUnavailable, httpStatus: 503 },
   });
   expect(f.sender).not.toHaveBeenCalled();
 });
@@ -106,7 +106,7 @@ test("a rejected retry does not slide the configured expiry", async () => {
   const result = await Promise.allSettled([f.services[1].issue(login)]);
   expect(result[0]).toMatchObject({
     status: "rejected",
-    reason: { code: ApiErrorCode.SmsCooldown, retryAfterSeconds: 1 },
+    reason: { code: AuthErrorCode.SmsCooldown, retryAfterSeconds: 1 },
   });
   expect(await redis.pexpiretime(key)).toBe(originalDeadline);
   await expireRedisKey(redis, key, 800);

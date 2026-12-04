@@ -10,7 +10,7 @@ import {
 } from "@admin/services/delegation";
 import { FilterOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
-import { ClientDelegationStatus } from "@iam/contracts";
+import { ClientDelegationStatus } from "@iam/contracts-core";
 import {
   Alert,
   Button,

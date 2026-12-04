@@ -1,7 +1,14 @@
 import { createRoute, type RouteConfig } from "@hono/zod-openapi";
 import type { createRouter } from "@iam/api-core/core/create-router";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
-import { BAD_REQUEST, MOVED_TEMPORARILY, OK, SEE_OTHER, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts/http";
+import {
+  BAD_REQUEST,
+  MOVED_TEMPORARILY,
+  OK,
+  SEE_OTHER,
+  SERVICE_UNAVAILABLE,
+  UNAUTHORIZED,
+} from "@iam/contracts-core/http";
 import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@iam/oidc/wire";
 
 export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasTokens: boolean) {

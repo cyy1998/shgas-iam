@@ -1,4 +1,4 @@
-import type { DocumentPage } from "@iam/contracts";
+import type { DocumentPage } from "@iam/contracts-directory";
 import { extractPostgresError } from "@iam/db/postgres-error";
 
 export interface DirectoryReadFailure {

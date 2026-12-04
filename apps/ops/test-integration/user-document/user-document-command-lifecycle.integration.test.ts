@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
 import { createLogger, LoggerSourceApp } from "@iam/runtime/logger";
 import { requireDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";

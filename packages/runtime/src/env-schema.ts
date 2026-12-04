@@ -1,4 +1,4 @@
-import { isRootRelativeNavigation } from "@iam/contracts";
+import { isRootRelativeNavigation } from "@iam/contracts-core";
 import { z } from "zod";
 
 const envRules = {

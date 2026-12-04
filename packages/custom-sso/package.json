@@ -7,7 +7,6 @@
     ".": "./src/index.ts",
     "./wechat-qr": "./src/wechat-qr.ts",
     "./root-session": "./src/root-session.ts",
-    "./wire": "./src/wire.ts",
     "./maintenance": "./src/maintenance.ts",
     "./testing": "./src/testing.ts"
   },
@@ -22,8 +21,9 @@
   },
   "dependencies": {
     "@iam/client-snapshot": "workspace:*",
-    "@iam/client-subject-projection": "workspace:*",
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-auth": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "@iam/domain": "workspace:*",
     "@iam/runtime": "workspace:*",
     "@iam/session-kernel": "workspace:*",

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { users } from "@iam/db/schema";
 import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "../../../src/user/document";

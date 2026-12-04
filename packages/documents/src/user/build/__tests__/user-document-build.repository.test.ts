@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { RoleType } from "@iam/contracts";
+import { RoleType } from "@iam/contracts-core";
 import { employments, organizationClosures, positions, roles, users } from "@iam/db/schema";
 import type { UserDocumentEffectiveRoleResolverPort } from "../user-document-build.repository";
 import { createUserDocumentBuildRepository } from "../user-document-build.repository";

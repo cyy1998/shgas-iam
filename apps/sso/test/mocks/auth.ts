@@ -1,21 +1,27 @@
 import {
-  ApiErrorCode,
+  AuthErrorCode,
   IMAGE_CAPTCHA_TICKET_HEADER,
   LoginPageGuardDecision,
   type LoginPageGuardResult,
-} from "@iam/contracts";
+} from "@iam/contracts-auth";
+import type { CommonErrorCode } from "@iam/contracts-core";
 import { HttpResponse, http } from "msw";
 
 export function ok<T>(data: T) {
   return HttpResponse.json({ code: 200, message: "OK", data });
 }
 
-export function serviceFailure(status: number, code: ApiErrorCode, message: string, headers?: HeadersInit) {
+export function serviceFailure(
+  status: number,
+  code: CommonErrorCode | AuthErrorCode,
+  message: string,
+  headers?: HeadersInit,
+) {
   return HttpResponse.json({ code, message, data: null }, { status, headers });
 }
 
 export function requireImageCaptcha() {
-  return serviceFailure(400, ApiErrorCode.HumanVerificationRequired, "需要人机校验", {
+  return serviceFailure(400, AuthErrorCode.HumanVerificationRequired, "需要人机校验", {
     [IMAGE_CAPTCHA_TICKET_HEADER]: "test-ticket",
   });
 }
@@ -64,5 +70,5 @@ export function mockLoginGuard(mode: "login" | "continue" | "unavailable-then-lo
 }
 
 export const passwordLoginFailure = http.post("*/api/iam/auth/login/password", () =>
-  serviceFailure(400, ApiErrorCode.LoginFailed, "账号或密码错误"),
+  serviceFailure(400, AuthErrorCode.LoginFailed, "账号或密码错误"),
 );

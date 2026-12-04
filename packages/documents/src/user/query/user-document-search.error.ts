@@ -1,9 +1,10 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE, UNPROCESSABLE_ENTITY } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { SERVICE_UNAVAILABLE, UNPROCESSABLE_ENTITY } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { DirectoryReadFailure } from "../../query/directory-search";
 
 export class UserDocumentFilterValidationError extends Error {
-  readonly code = ApiErrorCode.ValidationFailed;
+  readonly code = CommonErrorCode.ValidationFailed;
   readonly httpStatus = UNPROCESSABLE_ENTITY;
 
   constructor() {
@@ -13,7 +14,7 @@ export class UserDocumentFilterValidationError extends Error {
 }
 
 export class UserDocumentSearchResultTooLargeError extends Error {
-  readonly code = ApiErrorCode.UserSearchResultTooLarge;
+  readonly code = DirectoryErrorCode.UserSearchResultTooLarge;
   readonly httpStatus = UNPROCESSABLE_ENTITY;
 
   constructor() {
@@ -23,7 +24,7 @@ export class UserDocumentSearchResultTooLargeError extends Error {
 }
 
 export class UserDocumentSearchUnavailableError extends Error {
-  readonly code = ApiErrorCode.UserSearchUnavailable;
+  readonly code = DirectoryErrorCode.UserSearchUnavailable;
   readonly httpStatus = SERVICE_UNAVAILABLE;
 
   constructor(readonly diagnostic: DirectoryReadFailure) {

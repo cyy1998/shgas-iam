@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import { LoggerSourceApp, SystemLogEvent } from "@iam/runtime/logger";
 import {
   buildApiErrorLogFields,
   buildHttpRequestLogFields,
@@ -9,9 +11,7 @@ import {
   getTraceIdFromHeaders,
   getUserAgentFromHeaders,
   summarizeValidationIssues,
-} from "@iam/api-core/http/request-log";
-import { ApiErrorCode } from "@iam/contracts";
-import { LoggerSourceApp, SystemLogEvent } from "@iam/runtime/logger";
+} from "../request-log";
 
 function headerReader(headers: Record<string, string | string[] | undefined>) {
   return (name: string) => headers[name] ?? headers[name.toLowerCase()];
@@ -144,7 +144,7 @@ describe("request log helpers", () => {
       sourceApp: LoggerSourceApp.Api,
       requestId: "req-1",
       statusCode: 404,
-      errorCode: ApiErrorCode.OrganizationNotFound,
+      errorCode: DirectoryErrorCode.OrganizationNotFound,
       errorName: "OrganizationNotFoundError",
       errorMessage: "组织不存在",
       err: error,
@@ -156,7 +156,7 @@ describe("request log helpers", () => {
       sourceApp: LoggerSourceApp.Api,
       requestId: "req-1",
       statusCode: 404,
-      errorCode: ApiErrorCode.OrganizationNotFound,
+      errorCode: DirectoryErrorCode.OrganizationNotFound,
       errorName: "OrganizationNotFoundError",
       errorMessage: "组织不存在",
     });

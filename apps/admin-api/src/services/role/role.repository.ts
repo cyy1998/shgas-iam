@@ -1,17 +1,17 @@
+import type { RoleAssignmentTargetSummaryDto } from "@admin-api/services/role/contracts";
+import { RoleAssignmentExistsError, RoleCodeExistsError } from "@admin-api/services/role/contracts";
 import {
   EmploymentStatus,
   OrganizationStatus,
   PositionStatus,
   RoleAssignmentTargetType,
   RoleStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf } from "@iam/db/query-utils";
 import { clients, employments, organizations, positions, roleInclusions, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
-import type { RoleAssignmentTargetSummaryDto } from "@iam/domain/role";
-import { RoleAssignmentExistsError, RoleCodeExistsError } from "@iam/domain/role";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, count, eq, exists, inArray, or, sql } from "drizzle-orm";
 import type {

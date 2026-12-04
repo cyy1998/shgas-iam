@@ -1,4 +1,4 @@
-import { CustomAttributeCodeSchema } from "@iam/contracts/custom-attributes";
+import { CustomAttributeCodeSchema } from "@iam/contracts-core/custom-attributes";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import { redisUrlString } from "@iam/runtime/redis/config";
 import { createE2eDatabase } from "../runtime/database.ts";

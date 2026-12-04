@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode, EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type { DbClient } from "@iam/db";
 import { employments, positions, users } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -265,7 +266,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
       const body = await response.json();
       const persistedUsers = await harness.db.select().from(users);
       const persistedEmployments = await harness.db.select().from(employments);
-      expect(body).toMatchObject({ code: ApiErrorCode.UsernameAlreadyExists });
+      expect(body).toMatchObject({ code: DirectoryErrorCode.UsernameAlreadyExists });
       expect(persistedUsers).toHaveLength(1);
       expect(persistedEmployments).toEqual([]);
     });
@@ -282,7 +283,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
     });
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
+    expect(await response.json()).toMatchObject({ code: DirectoryErrorCode.MobileAlreadyExists });
     expect(await harness.db.select().from(users)).toMatchObject([{ username: "owner", mobile }]);
     expect(await harness.db.select().from(employments)).toEqual([]);
     expect(auditEvents).toEqual([]);

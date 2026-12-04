@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { z } from "zod";
 
 const BLOCK_STATUS_SCRIPT = `

@@ -1,6 +1,6 @@
-import type { AdminMutationResult } from "@iam/contracts";
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
+import type { AdminMutationResult } from "@iam/contracts-directory";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { CustomError } from "@iam/runtime/errors";
 import type { SubjectAccessLifecycleRunInput } from "@iam/subject-access/lifecycle";
 import type { TransactionContext, UnitOfWorkPort, UnitOfWorkTransactionOptions } from "@iam/unit-of-work";
@@ -9,7 +9,7 @@ import { AfterCommitRequiredTaskError } from "@iam/unit-of-work";
 export class AdminMutationCommittedError extends CustomError {
   constructor() {
     super("业务已提交，但后续处理失败；请刷新确认并修复，不要自动重试", {
-      code: ApiErrorCode.AdminMutationCommitted,
+      code: DirectoryErrorCode.AdminMutationCommitted,
       httpStatus: INTERNAL_SERVER_ERROR,
     });
     this.name = "AdminMutationCommittedError";

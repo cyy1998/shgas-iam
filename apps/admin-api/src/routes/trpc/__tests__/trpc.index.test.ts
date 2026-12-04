@@ -1,8 +1,9 @@
 import { expect, mock, test } from "bun:test";
+import { mapCustomErrorToTRPCError, publicProcedure, router } from "@admin-api/lib/trpc";
 import { createTrpcRoute } from "@admin-api/routes/trpc/trpc.index";
-import { mapCustomErrorToTRPCError, publicProcedure, router } from "@iam/api-core/trpc";
-import { ApiErrorCode } from "@iam/contracts";
-import { NOT_FOUND } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { NOT_FOUND } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { CustomError } from "@iam/runtime/errors";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { Hono } from "hono";
@@ -30,7 +31,7 @@ function createTestApp(logger: ReturnType<typeof createMockLogger>["logger"], un
     known: publicProcedure.query(() => {
       try {
         throw new CustomError("missing", {
-          code: ApiErrorCode.OrganizationNotFound,
+          code: DirectoryErrorCode.OrganizationNotFound,
           httpStatus: NOT_FOUND,
         });
       } catch (err) {
@@ -70,7 +71,7 @@ test("a mapped runtime error keeps its public code and logs request and trace co
   expect(await response.json()).toMatchObject({
     error: {
       message: "missing",
-      data: { serviceCode: ApiErrorCode.OrganizationNotFound, serviceMessage: "missing", httpStatus: NOT_FOUND },
+      data: { serviceCode: DirectoryErrorCode.OrganizationNotFound, serviceMessage: "missing", httpStatus: NOT_FOUND },
     },
   });
   expect(info).toHaveBeenCalledTimes(1);
@@ -85,7 +86,7 @@ test("a mapped runtime error keeps its public code and logs request and trace co
     method: "GET",
     path: "/rpc/known",
     statusCode: NOT_FOUND,
-    errorCode: ApiErrorCode.OrganizationNotFound,
+    errorCode: DirectoryErrorCode.OrganizationNotFound,
     errorName: "CustomError",
     errorMessage: "missing",
     procedurePath: "known",
@@ -107,7 +108,7 @@ test.each(["internal", "unknown"] as const)(
       error: {
         message,
         data: {
-          serviceCode: ApiErrorCode.InternalError,
+          serviceCode: CommonErrorCode.InternalError,
           serviceMessage: message,
           httpStatus: 500,
           requestId: "req-trpc",
@@ -125,7 +126,7 @@ test.each(["internal", "unknown"] as const)(
         method: "GET",
         path: "/rpc/unknown",
         statusCode: 500,
-        errorCode: ApiErrorCode.InternalError,
+        errorCode: CommonErrorCode.InternalError,
         errorName: "TRPCError",
         errorMessage: internal.message,
         err: internal,
@@ -149,7 +150,7 @@ test("reports validation failure without reflecting the rejected value", async (
     error: {
       message: "请求参数不合法",
       data: {
-        serviceCode: ApiErrorCode.ValidationFailed,
+        serviceCode: CommonErrorCode.ValidationFailed,
         serviceMessage: "请求参数不合法",
         httpStatus: 400,
         requestId: "req-trpc",

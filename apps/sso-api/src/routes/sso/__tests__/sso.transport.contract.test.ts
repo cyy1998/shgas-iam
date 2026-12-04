@@ -1,11 +1,11 @@
 import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createRouter } from "@iam/api-core/core/create-router";
-import { sensitiveNoStore } from "@iam/api-core/http";
-import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@iam/api-core/http/custom-sso-transport";
+import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode, sensitiveNoStore } from "@iam/api-core/http";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { SubjectProjectionNotReadyError } from "@iam/client-subject-projection";
-import { ApiErrorCode, LoginPageGuardDecision, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { AuthErrorCode, LoginPageGuardDecision } from "@iam/contracts-auth";
+import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
+import { SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-projection";
 import { CustomSsoExchangeFailure, type CustomSsoExchangeResult, InvalidSsoClientError } from "@iam/custom-sso";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createLogger } from "@iam/runtime/logger";
@@ -362,14 +362,14 @@ test("five failed client authentications block the first forwarded IP without co
   for (let attempt = 0; attempt < 5; attempt++) {
     const failure = await f.app.request("/token", f.tokenRequest({ secret: "wrong" }));
     expect(failure.status).toBe(400);
-    expect(await failure.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient });
+    expect(await failure.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
   }
 
   const blocked = await f.app.request("/token", f.tokenRequest({ forwardedFor: "192.0.2.10, 203.0.113.5" }));
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Retry-After")).toBe("37");
   expectSensitiveHeaders(blocked);
-  expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SsoClientAuthRateLimited });
+  expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
   expect(f.calls).toHaveLength(5);
   expect(blocked.headers.get("X-IAM-Code-Consumption")).toBeNull();
   expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
@@ -461,7 +461,7 @@ test.each(["isBlocked", "recordFailure", "clear"] as const)(
     expect(response.status).toBe(503);
     expect(response.headers.get("Retry-After")).toBe("7");
     expectSensitiveHeaders(response);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InternalError, data: null });
+    expect(await response.json()).toMatchObject({ code: CommonErrorCode.InternalError, data: null });
     if (action === "isBlocked") expect(f.calls).toEqual([]);
   },
 );

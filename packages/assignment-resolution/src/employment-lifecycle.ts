@@ -1,4 +1,4 @@
-import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import type { EmploymentPeriod } from "@iam/domain/employment/employment-date";
 
 type OpenEmploymentStatus = Exclude<EmploymentStatus, EmploymentStatus.Disable>;

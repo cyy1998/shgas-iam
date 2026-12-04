@@ -5,7 +5,7 @@ import {
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();

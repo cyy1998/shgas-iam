@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ClientCodeSchema } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import type { ClientSnapshotRedis } from "./contract";
 import { ClientSnapshotInvalidationError, ClientSnapshotUnavailableError } from "./contract";
 import { GENERIC_CLIENT_CACHE_INVENTORY } from "./generic-cache";

@@ -1,4 +1,4 @@
-import { OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { createDocumentFactsCacheRecord, type PublishedUserDocument, type StoredUserDocument } from "../document";
 
 import { userDocumentPublicationValues } from "../publication/user-document-columns";

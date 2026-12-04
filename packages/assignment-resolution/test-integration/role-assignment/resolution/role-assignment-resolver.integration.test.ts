@@ -8,7 +8,7 @@ import {
   RoleKind,
   RoleStatus,
   RoleType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { clients, employments, organizations, positions, roleInclusions, roles } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";

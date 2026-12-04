@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { createRouter } from "@iam/api-core/core/create-router";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
-import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 
 const responses = {
   [OK]: jsonContent(z.object({ status: z.literal("ok") }), "Available"),

@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { organization, publication, publicationRow } from "../../__tests__/document-fixture";
 import { createDocumentFactsCacheRecord } from "../../document";
 import { createSubjectFactsReader } from "../../subject-facts";

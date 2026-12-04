@@ -1,4 +1,4 @@
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { maskMobileForAudit } from "@iam/domain/audit";
 
 type UserAuditTarget = {

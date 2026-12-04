@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ClientCodeSchema } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import type { z } from "zod";
 import { z as schemaBuilder } from "zod";
 import type { ClientSnapshotAtomicStore } from "./atomic-store";

@@ -1,17 +1,34 @@
-import { ApiErrorCode, ClientDelegationStatus, ClientStatus, OrganizationStatus, UserStatus } from "@iam/contracts";
+import {
+  ClientDelegationStatus,
+  ClientStatus,
+  CommonErrorCode,
+  OrganizationStatus,
+  UserStatus,
+} from "@iam/contracts-core";
+import type {
+  DelegationCreateInput,
+  DelegationSearchInput,
+  DelegationUpdateInput,
+} from "@iam/contracts-core/delegation";
+import {
+  DelegationCreateSchema,
+  DelegationDetailSchema,
+  DelegationSearchSchema,
+  DelegationUpdateSchema,
+} from "@iam/contracts-core/delegation";
 import type { DbClient } from "@iam/db";
 import { compactUpdate, firstRow } from "@iam/db/query-utils";
 import { clients, clientDelegations as delegations, organizationClosures, organizations, users } from "@iam/db/schema";
 import { DomainBusinessError, DomainHttpStatus } from "@iam/domain";
+import { UserNotFoundError } from "@iam/domain/user";
+import { and, desc, eq, exists, getTableColumns, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   ClientDelegationConflictError,
   ClientDelegationEndedError,
   ClientDelegationNotFoundError,
   validateClientDelegationCandidate,
-} from "@iam/domain/client-delegation";
-import { UserNotFoundError } from "@iam/domain/user";
-import { and, desc, eq, exists, getTableColumns, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+} from "./client-delegation";
 import type {
   DelegationCommandContext,
   DelegationReadScope,
@@ -19,11 +36,9 @@ import type {
   DelegationServiceDependencies,
   DelegationWriteScope,
 } from "./delegation.port";
-import type { DelegationCreateInput, DelegationSearchInput, DelegationUpdateInput } from "./wire";
-import { DelegationCreateSchema, DelegationDetailSchema, DelegationSearchSchema, DelegationUpdateSchema } from "./wire";
 
 function invalid(message: string): never {
-  throw new DomainBusinessError(message, { code: ApiErrorCode.BadRequest, httpStatus: DomainHttpStatus.BadRequest });
+  throw new DomainBusinessError(message, { code: CommonErrorCode.BadRequest, httpStatus: DomainHttpStatus.BadRequest });
 }
 function scopePredicate(scope: DelegationReadScope) {
   switch (scope.kind) {

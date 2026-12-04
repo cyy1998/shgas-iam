@@ -3,9 +3,9 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { createAdminMutationResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
-import { DelegationSearchSchema, DelegationUpdateSchema } from "@iam/delegation";
+import { DelegationSearchSchema, DelegationUpdateSchema } from "@iam/contracts-core/delegation";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 import {
   AdminDelegationCreateSchema,
   AdminDelegationVoSchema,

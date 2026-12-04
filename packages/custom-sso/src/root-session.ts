@@ -1,5 +1,6 @@
 import { acquireIamRootClient, type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@iam/client-snapshot";
-import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/client-subject-projection";
+import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
+import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@iam/runtime/errors";
 import type { SessionKernel } from "@iam/session-kernel";
 import { SessionStorageError } from "@iam/session-kernel";
@@ -8,13 +9,12 @@ import { SubjectAccessUnavailableError } from "@iam/subject-access";
 import { CustomSsoClientDeliveryUnauthorizedError } from "./client-delivery.error";
 import { CustomSsoTrafficGateUnavailableError } from "./internal/traffic-gate";
 import { CustomSsoRequestMismatchError } from "./protocol-validation.error";
-import { resolveCustomSsoSubjectProjection } from "./wire";
 
 interface RootSessionServiceDeps {
   kernel: SessionKernel<SubjectAccessOperation>;
   logoutApplicationToken?: (token: string, operation: SubjectAccessOperation) => Promise<boolean>;
   clients: ClientSnapshotReader;
-  projection: import("@iam/client-subject-projection").PermittedClientSubjectProjectionService<SubjectAccessOperation>;
+  projection: import("@iam/contracts-core/subject-projection").PermittedClientSubjectProjectionService<SubjectAccessOperation>;
 }
 
 /** IAM root consumption. Protocol tokens remain with their respective owners. */

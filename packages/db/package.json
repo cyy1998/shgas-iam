@@ -31,7 +31,8 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "drizzle-orm": "1.0.0-rc.2",
     "postgres": "^3.4.9",
     "zod": "^4.6.7"

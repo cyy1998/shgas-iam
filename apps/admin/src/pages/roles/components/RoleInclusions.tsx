@@ -3,7 +3,7 @@ import { requestClientOptions } from "@admin/pages/roles/role-selectors";
 import { type RoleDetailVo, searchRoles } from "@admin/services/role";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { ProFormSelect } from "@ant-design/pro-components";
-import { roleStatusToString, roleTypeToString } from "@iam/contracts";
+import { roleStatusToString, roleTypeToString } from "@iam/contracts-core";
 import { Button, Col, Form, message, Row, Select, Space, Spin, Typography } from "antd";
 import { type MouseEvent, useEffect, useState } from "react";
 

@@ -12,7 +12,7 @@ import {
   UserDocumentSchema,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { employments, organizationResponsibilityAssignments, positions } from "@iam/db/schema";
 import {

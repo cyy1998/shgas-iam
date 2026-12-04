@@ -11,8 +11,8 @@ import {
   prepareCustomAttributeWrite,
   readActiveCustomAttributes,
 } from "@admin-api/services/custom-attribute/custom-attribute-values";
-import { PositionStatus } from "@iam/contracts";
-import { PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
+import { PositionHasEmploymentError, PositionNotFoundError } from "@admin-api/services/position/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { BadRequestError } from "@iam/runtime/errors";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 import type { PositionRepository } from "./position.repository";

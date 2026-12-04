@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { EmploymentNotEditableError, EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
 import { employmentRecord } from "@admin-api/test/employment";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { EmploymentStatus } from "@iam/contracts";
-import { EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createManagePrimaryEmploymentUseCase } from "../manage-primary-employment.use-case";
 

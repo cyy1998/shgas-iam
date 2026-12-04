@@ -1,6 +1,10 @@
-import type { EmploymentProfileBase, OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/client-subject-projection";
-import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import { OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts";
+import { OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
+import type {
+  EmploymentProfileBase,
+  OptionalSubjectClaim,
+  SubjectFactsSnapshot,
+} from "@iam/contracts-core/subject-projection";
+import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation } from "@iam/subject-access";
 import { OidcProtocolError } from "./errors";

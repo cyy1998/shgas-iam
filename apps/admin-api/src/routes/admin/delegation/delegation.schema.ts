@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
-import { AdminAuthorizationDecisionSchema } from "@iam/contracts";
-import { ClientDelegationStatus, DelegationCreateSchema, DelegationDetailSchema } from "@iam/delegation";
+import { ClientDelegationStatus, DelegationCreateSchema, DelegationDetailSchema } from "@iam/contracts-core/delegation";
+import { AdminAuthorizationDecisionSchema } from "@iam/contracts-directory";
 
 export const AdminDelegationCreateSchema = DelegationCreateSchema.extend({
   delegatorUsername: z.string().min(1).max(64),

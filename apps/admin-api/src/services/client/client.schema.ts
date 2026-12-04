@@ -1,10 +1,24 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
-import { insertClientSchema, updateClientSchema } from "@iam/db/schema";
-import { ClientAdminDetailDtoSchema, ClientAdminListDtoSchema, ClientAdminStorageSchema } from "@iam/domain/client";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { insertClientSchema, selectClientSchema, updateClientSchema } from "@iam/db/schema";
+import { GenericClientRecordSchema } from "@iam/domain/client";
 
-export { ClientAdminDetailDtoSchema, ClientAdminListDtoSchema };
+/** Ordinary management projection; SSO credentials are never selected into this record. */
+export const ClientAdminStorageSchema = GenericClientRecordSchema.extend({
+  ssoEnabled: selectClientSchema.shape.ssoEnabled,
+  ssoConfig: selectClientSchema.shape.ssoConfig,
+  hasSsoSecret: z.boolean(),
+});
+const ClientAdminDtoSchema = ClientAdminStorageSchema.extend({ extAttributes: z.object({}).strict() });
+export const ClientAdminListDtoSchema = ClientAdminDtoSchema.openapi("ClientAdminListDto");
+export const ClientAdminDetailDtoSchema = ClientAdminDtoSchema.openapi("ClientAdminDetailDto");
+export function toClientAdminListDto(input: unknown) {
+  return ClientAdminListDtoSchema.parse({ ...ClientAdminStorageSchema.parse(input), extAttributes: {} });
+}
+export function toClientAdminDetailDto(input: unknown) {
+  return ClientAdminDetailDtoSchema.parse({ ...ClientAdminStorageSchema.parse(input), extAttributes: {} });
+}
 
 const genericClientFields = {
   clientCode: true,

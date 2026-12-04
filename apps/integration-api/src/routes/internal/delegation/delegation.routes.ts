@@ -3,15 +3,15 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { ApiErrorCode } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
 import {
   DelegationCreateSchema,
   DelegationDetailSchema,
   DelegationResolveSchema,
   DelegationSearchSchema,
   DelegationUpdateSchema,
-} from "@iam/delegation/wire";
+} from "@iam/contracts-core/delegation";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import {
   CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
   CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE,
@@ -38,7 +38,7 @@ const ClientDelegationResolutionResultSchema = z
 
 const ClientDelegationResolutionInputNotFoundResponseSchema = z
   .object({
-    code: z.literal(ApiErrorCode.ClientDelegationResolutionInputNotFound),
+    code: z.literal(DirectoryErrorCode.ClientDelegationResolutionInputNotFound),
     data: z
       .object({
         usernames: z.array(z.string()),
@@ -54,7 +54,7 @@ const ClientDelegationResolutionInputNotFoundResponseSchema = z
 
 const ClientDelegationResolutionUnavailableResponseSchema = z
   .object({
-    code: z.literal(ApiErrorCode.ClientDelegationResolutionUnavailable),
+    code: z.literal(DirectoryErrorCode.ClientDelegationResolutionUnavailable),
     data: z.null(),
     message: z.string().openapi({
       example: CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE,

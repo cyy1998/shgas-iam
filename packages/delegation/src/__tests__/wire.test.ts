@@ -4,7 +4,7 @@ import {
   DelegationResolveSchema,
   DelegationSearchSchema,
   DelegationUpdateSchema,
-} from "../wire";
+} from "@iam/contracts-core/delegation";
 
 test("Client Delegation inputs reject changing bindings and unknown authority fields", () => {
   const create = {

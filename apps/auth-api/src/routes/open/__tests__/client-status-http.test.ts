@@ -3,7 +3,7 @@ import { createOpenHandlers } from "@auth-api/routes/open/open.handlers";
 import { createOpenRoute } from "@auth-api/routes/open/open.index";
 import createApp from "@iam/api-core/core/create-app";
 import { defineConfig } from "@iam/api-core/core/define-config";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { type GenericClientRecord, toGenericClientRuntimeDto } from "@iam/domain/client";
 import pino from "pino";
 

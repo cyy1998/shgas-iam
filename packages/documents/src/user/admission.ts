@@ -1,4 +1,4 @@
-import { type ApplicationAdmissionInput, type ApplicationAdmissionResult, ClientCodeSchema } from "@iam/contracts";
+import { type ApplicationAdmissionInput, type ApplicationAdmissionResult, ClientCodeSchema } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { userDocuments } from "@iam/db/schema";
 import { and, eq, sql } from "drizzle-orm";

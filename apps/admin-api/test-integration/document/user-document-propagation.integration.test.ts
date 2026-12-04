@@ -15,7 +15,7 @@ import {
   OrganizationType,
   RoleAssignmentTargetType,
   RoleStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { employments } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient, seedEmployment, seedOrganization, seedPosition, seedRole, seedUser } from "@iam/db/testing/seed";

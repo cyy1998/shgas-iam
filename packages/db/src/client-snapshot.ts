@@ -1,4 +1,4 @@
-import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts";
+import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
 import { and, eq } from "drizzle-orm";
 import type { DbClient } from "./index";
 import { clients } from "./schema/core/clients";

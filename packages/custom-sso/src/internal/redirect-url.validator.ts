@@ -1,4 +1,4 @@
-import type { AuditRequestContext } from "@iam/contracts/audit";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import {
   matchRedirectUrlPattern,
   normalizeRedirectUrl,

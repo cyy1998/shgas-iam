@@ -5,7 +5,7 @@ import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { createOrganization, type OrganizationDetailVo, updateOrganization } from "@admin/services/organization";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
-import { getOrganizationStatusOptions, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { getOrganizationStatusOptions, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";
 
 type Props = {

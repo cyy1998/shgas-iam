@@ -1,5 +1,5 @@
 import type { RoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
-import { EmploymentStatus, OrganizationLevel } from "@iam/contracts";
+import { EmploymentStatus, OrganizationLevel } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { employments, organizationClosures, organizations } from "@iam/db/schema";
 import { and, eq, inArray } from "drizzle-orm";

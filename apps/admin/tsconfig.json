@@ -11,9 +11,7 @@
     "skipLibCheck": true,
     "paths": {
       "@admin/*": ["./src/*"],
-      "~admin/*": ["./*"],
-      "@admin-api/*": ["../admin-api/src/*"],
-      "~admin-api/*": ["../admin-api/*"]
+      "~admin/*": ["./*"]
     }
   },
   "include": ["src", "test", "*.ts"]

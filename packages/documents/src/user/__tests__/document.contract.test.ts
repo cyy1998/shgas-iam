@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import {
   createDocumentFactsCacheRecord,
   DocumentFactsCacheRecordSchema,

@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { createMiddleware } from "hono/factory";
 
 export function validateDirectorySearchBody(createValidationError: () => Error) {

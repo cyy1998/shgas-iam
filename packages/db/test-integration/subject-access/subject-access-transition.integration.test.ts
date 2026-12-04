@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { SubjectAccessMutationReceipt } from "@iam/contracts/subject-access";
+import type { SubjectAccessMutationReceipt } from "@iam/contracts-core/subject-access";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
   createSubjectAccessTransitionRecoveryAuthority,

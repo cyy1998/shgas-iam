@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 

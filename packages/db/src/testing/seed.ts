@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { GLOBAL_ROLE_PREFIX, getChildOrganizationLevel, OrganizationType, RoleType } from "@iam/contracts";
+import { GLOBAL_ROLE_PREFIX, getChildOrganizationLevel, OrganizationType, RoleType } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import type { DbClient } from "../index.ts";
 import { roleAssignments } from "../schema/core/role-assignments.ts";

@@ -1,7 +1,7 @@
 import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
+import { EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
 import { EmploymentDetailDtoSchema, toEmploymentDto } from "@admin-api/services/employment/employment.schema";
-import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
-import { EmploymentNotFoundError } from "@iam/domain/employment";
+import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { AdminEmploymentEffectiveRoleResolverPort } from "./employment.port";
 import type { EmploymentRepository } from "./employment.repository";
 import type { EmploymentAdminPaginationQueryDto } from "./employment.type";

@@ -3,7 +3,7 @@ import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus as Status,
   OrganizationResponsibilityTypeCode as TypeCode,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { organizationResponsibilityAssignments as assignments, employments } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
-import { OrganizationStatus, OrganizationType, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts";
+import {
+  OrganizationStatus,
+  OrganizationType,
+  ClientDelegationStatus as Status,
+  UserStatus,
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import {
@@ -18,6 +22,7 @@ import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient, seedOrganization, seedOrgTree, seedUser } from "@iam/db/testing/seed";
 import { createDelegationService } from "@iam/delegation";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@iam/domain/client";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createDelegationHandlers } from "@integration-api/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@integration-api/routes/internal/delegation/delegation.index";

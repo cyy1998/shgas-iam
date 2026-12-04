@@ -3,11 +3,10 @@ import { createRouter } from "@iam/api-core/core/create-router";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { ok } from "@iam/api-core/http";
-import { verifyInternalClient } from "@iam/api-core/middlewares/internal-client-authentication";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes, ok } from "@iam/contracts-core/http";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { SystemLogEvent } from "@iam/runtime/logger";
+import { verifyInternalClient } from "@integration-api/middlewares/internal-client-authentication";
 import type { Logger } from "pino";
 
 export const internalClientSecurity = [{ InternalApiSecret: [] }];

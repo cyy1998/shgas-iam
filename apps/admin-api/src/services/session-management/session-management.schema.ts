@@ -1,4 +1,4 @@
-import { createAdminMutationResultSchema } from "@iam/contracts";
+import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 import { CapturedSessionSchema } from "@iam/session-kernel";
 import { z } from "zod";
 

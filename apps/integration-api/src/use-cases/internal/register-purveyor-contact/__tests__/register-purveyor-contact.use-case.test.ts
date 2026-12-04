@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";

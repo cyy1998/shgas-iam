@@ -7,20 +7,20 @@ import type {
   AdminClientRuntimeInvalidationPort,
 } from "@admin-api/services/client/client.port";
 import { createAdminClientMutation } from "@admin-api/services/client/client-mutation";
-import type { ClientSsoConfig } from "@iam/contracts";
-import { ApiErrorCode, ClientSsoCallbackType, ClientSsoProtocol, OidcClientType } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import type { ClientSsoConfig } from "@iam/contracts-core";
+import { ClientSsoCallbackType, ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import {
   ClientHasOpenDelegationError,
   ClientHasRoleError,
   ClientNotFoundError,
   normalizeClientSsoConfig,
-  toClientSsoAdminDto,
 } from "@iam/domain/client";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 import type { createClientSsoRepository } from "./client-sso.repository";
-import { ClientSsoSaveSchema, ClientSsoSelectSchema } from "./client-sso.schema";
+import { ClientSsoSaveSchema, ClientSsoSelectSchema, toClientSsoAdminDto } from "./client-sso.schema";
 import type { ClientSsoRecord, ClientSsoSave, ClientSsoStorageUpdate } from "./client-sso.type";
 
 type ClientSsoRepository = ReturnType<typeof createClientSsoRepository>;
@@ -219,7 +219,7 @@ export function createClientSsoService(deps: ClientSsoServiceDeps) {
       if (error instanceof ClientNotFoundError) throw error;
       // Do not retain driver errors/parameters in a cause which a protocol logger could serialize.
       throw new CustomError("当前 Secret 读取审计未确认，未交付凭据；可主动重新读取", {
-        code: ApiErrorCode.AdminClientSecretReadAuditFailed,
+        code: DirectoryErrorCode.AdminClientSecretReadAuditFailed,
         httpStatus: INTERNAL_SERVER_ERROR,
       });
     }

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { WechatQrIdSchema } from "@iam/contracts";
+import { WechatQrIdSchema } from "@iam/contracts-auth";
 import { z } from "zod";
 import { type WechatQrIdentity, wechatExternalIdentitySchema } from "./wechat-qr-identity.type";
 

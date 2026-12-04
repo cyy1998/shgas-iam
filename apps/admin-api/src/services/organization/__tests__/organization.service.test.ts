@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import type { AdminOrganizationMutationDenial } from "@admin-api/services/admin-authorization/admin-organization-authorization.type";
 import { employmentOrganization } from "@admin-api/test/employment";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createOrganizationService } from "../organization.service";

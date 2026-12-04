@@ -1,13 +1,13 @@
 import { expect, mock, test } from "bun:test";
 import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
-import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { createErrorHandler } from "@iam/api-core/middlewares";
-import { EmploymentStatus } from "@iam/contracts";
 import {
   EmploymentAlreadyExistsError,
   EmploymentNotEditableError,
   EmploymentNotFoundError,
-} from "@iam/domain/employment";
+} from "@admin-api/services/employment/contracts";
+import { unexpectedTestCall } from "@admin-api/test/fakes";
+import { createErrorHandler } from "@iam/api-core/middlewares";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Context, Hono } from "hono";
 import {

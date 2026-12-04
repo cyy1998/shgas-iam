@@ -1,4 +1,4 @@
-import type { AuditLogWrite } from "@iam/contracts/audit";
+import type { AuditLogWrite } from "@iam/contracts-directory/audit";
 import type { Json } from "drizzle-orm";
 import type { DbClient } from "../index";
 import { auditLogs } from "../schema/log/audit-logs";

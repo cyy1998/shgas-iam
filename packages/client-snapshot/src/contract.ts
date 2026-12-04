@@ -1,4 +1,9 @@
-import { ClientCodeSchema, ClientSsoConfigSchema, ClientStatus, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import {
+  ClientCodeSchema,
+  ClientSsoConfigSchema,
+  ClientStatus,
+  RETRYABLE_SERVICE_UNAVAILABLE,
+} from "@iam/contracts-core";
 import { z } from "zod";
 
 export const ClientSnapshotValueSchema = z

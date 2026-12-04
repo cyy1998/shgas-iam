@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { expireRedisKey, useAuthRedis } from "../support/auth-testkit";
 
 const getRedis = useAuthRedis();
@@ -34,7 +34,7 @@ test("allows further answers on the same image while limiting submit frequency",
       const tooSoon = await Promise.allSettled([service.verifyAnswer(ticket, challengeId, "WRONG")]);
       expect(tooSoon[0]).toMatchObject({
         status: "rejected",
-        reason: { code: ApiErrorCode.ImageCaptchaCooldown, retryAfterSeconds: 1 },
+        reason: { code: AuthErrorCode.ImageCaptchaCooldown, retryAfterSeconds: 1 },
       });
     }
     await expireRedisKey(redis, `image-captcha:{iam}:rate-answer-operation:${ticket.split(".")[1]}`, 1_000);
@@ -93,6 +93,6 @@ test("shares the issue rate limit across new tickets and refreshes for the same 
   const limited = await Promise.allSettled([service.createChallenge(secondTicket, "192.0.2.2")]);
   expect(limited[0]).toMatchObject({
     status: "rejected",
-    reason: { code: ApiErrorCode.ImageCaptchaCooldown, httpStatus: 429 },
+    reason: { code: AuthErrorCode.ImageCaptchaCooldown, httpStatus: 429 },
   });
 });

@@ -6,7 +6,7 @@ import {
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { OidcAccountDtoSchema, UserDtoSchema } from "../../user";
 
 const publicConfig = {

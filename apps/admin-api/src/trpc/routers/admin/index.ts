@@ -1,3 +1,4 @@
+import { router } from "@admin-api/lib/trpc";
 import type { AuditAdapter } from "@admin-api/routes/admin/audit/audit.adapter";
 import type { AdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import type { ClientAdapter } from "@admin-api/routes/admin/client/client.adapter";
@@ -12,7 +13,6 @@ import type { PositionAdapter } from "@admin-api/routes/admin/position/position.
 import type { RoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
 import type { SessionManagementAdapter } from "@admin-api/routes/admin/session-management/session-management.adapter";
 import type { UserAdapter } from "@admin-api/routes/admin/user/user.adapter";
-import { router } from "@iam/api-core/trpc";
 
 export interface CreateAdminRouterDeps {
   delegation: DelegationAdapter["delegationAdminRouter"];

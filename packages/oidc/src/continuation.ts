@@ -1,5 +1,5 @@
 import type { ClientSnapshotReader } from "@iam/client-snapshot";
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import type { SessionKernel, UserSessionObservation } from "@iam/session-kernel";
 import {
   requireSubjectAccessOperation,

@@ -1,11 +1,5 @@
-import type { ApiErrorCode, PublicClientStatusDto } from "@iam/contracts";
-import type { CustomSsoEmployment, CustomSsoSubjectProjection } from "@iam/custom-sso/wire";
-
-export type ApiEnvelope<T> = {
-  code: ApiErrorCode | number | string;
-  message: string;
-  data: T;
-};
+import type { PublicClientStatusDto } from "@iam/contracts-core";
+import type { CustomSsoEmployment, CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 
 export type AuthConfig = {
   authorizationEndpoint: string;

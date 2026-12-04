@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { isRetryableServiceUnavailable } from "@iam/contracts";
+import { isRetryableServiceUnavailable } from "@iam/contracts-core";
 import { createCustomSsoClientAuthRateLimiter } from "../client-auth-rate-limit";
 
 test("scopes the Redis counter to the namespace, Client Code and IP and reports its remaining TTL", async () => {

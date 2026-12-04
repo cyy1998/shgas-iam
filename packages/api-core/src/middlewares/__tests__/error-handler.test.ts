@@ -1,6 +1,8 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
-import { ApiErrorCode } from "@iam/contracts";
-import { BAD_REQUEST, INTERNAL_SERVER_ERROR, NOT_FOUND } from "@iam/contracts/http";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { BAD_REQUEST, INTERNAL_SERVER_ERROR, NOT_FOUND } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { Hono } from "hono";
@@ -8,7 +10,7 @@ import { HTTPException } from "hono/http-exception";
 import { createErrorHandler } from "../error-handler";
 
 class DomainLikeBusinessError extends Error {
-  public code = ApiErrorCode.OrganizationNotFound;
+  public code = DirectoryErrorCode.OrganizationNotFound;
   public httpStatus = NOT_FOUND;
 
   constructor() {
@@ -40,7 +42,7 @@ describe("errorHandler", () => {
     const appLogger = createMockLogger();
     app.get("/custom", () => {
       throw new CustomError("登录凭证无效", {
-        code: ApiErrorCode.InvalidLoginCredential,
+        code: AuthErrorCode.InvalidLoginCredential,
         httpStatus: BAD_REQUEST,
       });
     });
@@ -59,13 +61,13 @@ describe("errorHandler", () => {
       path: "/custom",
       route: "/custom",
       statusCode: BAD_REQUEST,
-      errorCode: ApiErrorCode.InvalidLoginCredential,
+      errorCode: AuthErrorCode.InvalidLoginCredential,
       errorName: "CustomError",
       errorMessage: "登录凭证无效",
     });
     expect(firstCall?.[0]).not.toHaveProperty("err");
     expect(await res.json()).toEqual({
-      code: ApiErrorCode.InvalidLoginCredential,
+      code: AuthErrorCode.InvalidLoginCredential,
       data: null,
       message: "登录凭证无效",
     });
@@ -87,12 +89,12 @@ describe("errorHandler", () => {
       event: SystemLogEvent.ApiErrorHandled,
       surface: "rest",
       statusCode: NOT_FOUND,
-      errorCode: ApiErrorCode.OrganizationNotFound,
+      errorCode: DirectoryErrorCode.OrganizationNotFound,
       errorName: "OrganizationNotFoundError",
       errorMessage: "组织不存在",
     });
     expect(await res.json()).toEqual({
-      code: ApiErrorCode.OrganizationNotFound,
+      code: DirectoryErrorCode.OrganizationNotFound,
       data: null,
       message: "组织不存在",
     });
@@ -115,12 +117,12 @@ describe("errorHandler", () => {
       event: SystemLogEvent.ApiErrorHandled,
       surface: "rest",
       statusCode: BAD_REQUEST,
-      errorCode: ApiErrorCode.BadRequest,
+      errorCode: CommonErrorCode.BadRequest,
       errorName: "BadRequestError",
       errorMessage: "非法请求",
     });
     expect(await res.json()).toEqual({
-      code: ApiErrorCode.BadRequest,
+      code: CommonErrorCode.BadRequest,
       data: null,
       message: "非法请求",
     });
@@ -148,12 +150,12 @@ describe("errorHandler", () => {
       surface: "rest",
       requestId: "req-http",
       statusCode: BAD_REQUEST,
-      errorCode: ApiErrorCode.InternalError,
+      errorCode: CommonErrorCode.InternalError,
       errorName: "HTTPException",
       errorMessage: "bad request",
     });
     expect(await res.json()).toEqual({
-      code: ApiErrorCode.InternalError,
+      code: CommonErrorCode.InternalError,
       data: { requestId: "req-http" },
       message: "bad request",
     });
@@ -205,7 +207,7 @@ describe("errorHandler", () => {
         path: "/boom",
         route: "/boom",
         statusCode: INTERNAL_SERVER_ERROR,
-        errorCode: ApiErrorCode.InternalError,
+        errorCode: CommonErrorCode.InternalError,
         source: sourceLocation,
         errorName: "Error",
         errorMessage: "boom",
@@ -214,7 +216,7 @@ describe("errorHandler", () => {
       expect(firstCall[1]).toBe("unhandled request error");
       expect(res.status).toBe(INTERNAL_SERVER_ERROR);
       expect(await res.json()).toEqual({
-        code: ApiErrorCode.InternalError,
+        code: CommonErrorCode.InternalError,
         data: { requestId: "req-app" },
         message: "服务器内部错误，请联系管理员并提供 requestId",
       });
@@ -269,7 +271,7 @@ describe("errorHandler", () => {
       path: "/boom",
       route: "/boom",
       statusCode: INTERNAL_SERVER_ERROR,
-      errorCode: ApiErrorCode.InternalError,
+      errorCode: CommonErrorCode.InternalError,
       source: sourceLocation,
       errorName: "Error",
       errorMessage: "boom",
@@ -278,7 +280,7 @@ describe("errorHandler", () => {
     expect(firstCall[1]).toBe("unhandled request error");
     expect(res.status).toBe(INTERNAL_SERVER_ERROR);
     expect(await res.json()).toEqual({
-      code: ApiErrorCode.InternalError,
+      code: CommonErrorCode.InternalError,
       data: { requestId: "req-request" },
       message: "服务器内部错误，请联系管理员并提供 requestId",
     });
@@ -288,7 +290,7 @@ describe("errorHandler", () => {
     const app = new Hono();
     const appLogger = createMockLogger();
     class SanitizedUnavailableError extends Error {
-      readonly code = ApiErrorCode.UserSearchUnavailable;
+      readonly code = DirectoryErrorCode.UserSearchUnavailable;
       readonly httpStatus = 503;
       constructor() {
         super("sensitive raw error detail");
@@ -315,7 +317,7 @@ describe("errorHandler", () => {
 
     expect(res.status).toBe(503);
     expect(body).toEqual({
-      code: ApiErrorCode.UserSearchUnavailable,
+      code: DirectoryErrorCode.UserSearchUnavailable,
       data: null,
       message: "sensitive raw error detail",
     });

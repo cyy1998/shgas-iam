@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { createOidcSigningKeys } from "@iam/oidc";
 import { createOidcInventory, createOidcMaintenance } from "@iam/oidc/maintenance";
 import { createOidcRedisTestScope } from "@iam/oidc/testing";

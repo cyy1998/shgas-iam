@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { ApiErrorCode, UserType } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { UserType } from "@iam/contracts-core";
 import { devices, expect, type Page } from "@playwright/test";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { standInForWecomAuthorization } from "../../src/journeys/wecom-journey.ts";
@@ -112,7 +113,7 @@ test("WeCom password binding accepts a password with edge spaces and continues t
     await confirmWecom(page, await phone.newPage(), authorization.url, firstBindingMember, runtime);
     const rejected = await submitPassword(page, username, password.trim());
     expect(rejected.status()).toBe(400);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await rejected.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
     const bound = await submitPassword(page, ` ${username} `, password);
     expect(new URL(bound.url()).pathname).toBe(new URL(rejected.url()).pathname);
     expect(bound.status()).toBe(200);
@@ -158,7 +159,7 @@ test("WeCom SMS binding continues the original Custom SSO application after swit
     ]);
     expect(rejected.status()).toBe(400);
     expect(`${new URL(rejected.url()).pathname}/send`).toBe(new URL(sent.url()).pathname);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await rejected.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
     await codeField.fill(code);
     const [bound] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/bind/sms")),

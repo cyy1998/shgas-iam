@@ -1,4 +1,4 @@
-import { BAD_GATEWAY } from "@iam/contracts/http";
+import { BAD_GATEWAY } from "@iam/contracts-core/http";
 import { z } from "zod";
 import { isRecord } from "../../manifest";
 import { getDefinition, getResourceId } from "../../resources";

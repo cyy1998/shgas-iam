@@ -5,15 +5,16 @@ import { createClientAdapter } from "@admin-api/routes/admin/client/client.adapt
 import { createClientRoute } from "@admin-api/routes/admin/client/client.index";
 import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.service";
 import { createClientService } from "@admin-api/services/client/client.service";
+import { RoleHasAssignmentError } from "@admin-api/services/role/contracts";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode, ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts";
+import { ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { clients } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient as seedClientRow, seedPosition, seedRole } from "@iam/db/testing/seed";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@iam/domain/client";
-import { RoleHasAssignmentError } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
@@ -114,7 +115,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
       const before = await facts();
       const error = await captureRejection(service.deleteClient(client.clientCode));
-      expect(error).toMatchObject({ code: ApiErrorCode.ClientHasRole, httpStatus: 409 });
+      expect(error).toMatchObject({ code: DirectoryErrorCode.ClientHasRole, httpStatus: 409 });
       const after = await facts();
       const remainingRoles = await getPg().db.query.roles.findMany();
       expect(after).toEqual(before);
@@ -156,7 +157,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     const assignmentsBefore = await getPg().db.query.roleAssignments.findMany();
     const clientError = await captureRejection(service.deleteClient("portal"));
     const roleError = await captureRejection(roleService.deleteRole("portal:reader"));
-    expect(clientError).toMatchObject({ code: ApiErrorCode.ClientHasRole });
+    expect(clientError).toMatchObject({ code: DirectoryErrorCode.ClientHasRole });
     expect(roleError).toBeInstanceOf(RoleHasAssignmentError);
     const afterRejection = await facts();
     const rolesAfterRejection = await getPg().db.query.roles.findMany({ orderBy: { id: "asc" } });
@@ -227,11 +228,11 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
         expect(rejected.status).toBe(409);
         expect(rejection).toMatchObject(
           transport === "rest"
-            ? { code: ApiErrorCode.ClientHasRole, data: null, message: expect.stringContaining("角色") }
+            ? { code: DirectoryErrorCode.ClientHasRole, data: null, message: expect.stringContaining("角色") }
             : {
                 error: {
                   message: expect.stringContaining("角色"),
-                  data: { code: "CONFLICT", serviceCode: ApiErrorCode.ClientHasRole },
+                  data: { code: "CONFLICT", serviceCode: DirectoryErrorCode.ClientHasRole },
                 },
               },
         );

@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { SubjectAccessMutationReceipt } from "@iam/contracts/subject-access";
+import type { SubjectAccessMutationReceipt } from "@iam/contracts-core/subject-access";
 import { createSubjectAccessTransitionRepository } from "../subject-access-transition";
 
 const receipt: SubjectAccessMutationReceipt = {

@@ -1,5 +1,5 @@
-import { ApiErrorCode, isRetryableServiceUnavailable } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { CommonErrorCode, isRetryableServiceUnavailable } from "@iam/contracts-core";
+import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { AuthzMaintenanceError, CustomError } from "@iam/runtime/errors";
 
 export interface MapRetryableUnavailableErrorOptions {
@@ -7,14 +7,18 @@ export interface MapRetryableUnavailableErrorOptions {
 }
 
 type RetryableUnavailableCode =
-  | ApiErrorCode.InternalError
-  | ApiErrorCode.SubjectAccessUnavailable
-  | ApiErrorCode.SubjectProjectionNotReady;
+  | typeof CommonErrorCode.InternalError
+  | typeof CommonErrorCode.SubjectAccessUnavailable
+  | typeof CommonErrorCode.SubjectProjectionNotReady;
 
 class RetryableUnavailableError extends CustomError {
   public readonly retryAfterSeconds: number;
 
-  constructor(code: RetryableUnavailableCode | ApiErrorCode.Maintenance, message: string, retryAfterSeconds: number) {
+  constructor(
+    code: RetryableUnavailableCode | typeof CommonErrorCode.Maintenance,
+    message: string,
+    retryAfterSeconds: number,
+  ) {
     super(message, {
       code,
       httpStatus: SERVICE_UNAVAILABLE,
@@ -25,9 +29,9 @@ class RetryableUnavailableError extends CustomError {
 }
 
 const unavailableMessages: Record<RetryableUnavailableCode, string> = {
-  [ApiErrorCode.InternalError]: "服务暂时不可用",
-  [ApiErrorCode.SubjectAccessUnavailable]: "账号访问状态暂时不可用",
-  [ApiErrorCode.SubjectProjectionNotReady]: "主体信息暂未就绪",
+  [CommonErrorCode.InternalError]: "服务暂时不可用",
+  [CommonErrorCode.SubjectAccessUnavailable]: "账号访问状态暂时不可用",
+  [CommonErrorCode.SubjectProjectionNotReady]: "主体信息暂未就绪",
 };
 
 export function mapRetryableUnavailableError(
@@ -36,7 +40,7 @@ export function mapRetryableUnavailableError(
 ) {
   if (error instanceof AuthzMaintenanceError) {
     assertRetryAfterSeconds(retryAfterSeconds);
-    return new RetryableUnavailableError(ApiErrorCode.Maintenance, error.message, retryAfterSeconds);
+    return new RetryableUnavailableError(CommonErrorCode.Maintenance, error.message, retryAfterSeconds);
   }
 
   const code = classifyUnavailable(error);
@@ -49,8 +53,9 @@ export function mapRetryableUnavailableError(
 function classifyUnavailable(error: unknown): RetryableUnavailableCode | undefined {
   if (!isRetryableServiceUnavailable(error)) return undefined;
   const code = "code" in error ? error.code : undefined;
-  if (code === ApiErrorCode.SubjectAccessUnavailable || code === ApiErrorCode.SubjectProjectionNotReady) return code;
-  return ApiErrorCode.InternalError;
+  if (code === CommonErrorCode.SubjectAccessUnavailable || code === CommonErrorCode.SubjectProjectionNotReady)
+    return code;
+  return CommonErrorCode.InternalError;
 }
 
 function assertRetryAfterSeconds(retryAfterSeconds: number) {

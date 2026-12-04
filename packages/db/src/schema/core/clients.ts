@@ -1,4 +1,4 @@
-import { ClientCodeSchema, ClientSsoConfigSchema, ClientStatus } from "@iam/contracts";
+import { ClientCodeSchema, ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
 import { type Json, sql } from "drizzle-orm";
 import { boolean, check, integer, jsonb, snakeCase, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

@@ -1,14 +1,14 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,
   CustomAttributePatchSchema,
   CustomAttributeValuesSchema,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import {
-  UserDetailDtoSchema as SharedUserDetailDtoSchema,
   UserSchema as SharedUserSchema,
+  UserDtoSchema,
   UserMobileWriteSchema,
   UserNameWriteSchema,
   UsernameWriteSchema,
@@ -16,7 +16,7 @@ import {
 } from "@iam/domain/user";
 import { EmploymentDetailDtoSchema } from "../employment/employment.schema";
 
-export const UserProfileDetailSchema = SharedUserDetailDtoSchema.pick({
+export const UserProfileDetailSchema = UserDtoSchema.pick({
   id: true,
   username: true,
   name: true,
@@ -28,8 +28,11 @@ export const UserProfileDetailSchema = SharedUserDetailDtoSchema.pick({
   isDelete: true,
   createTime: true,
   updateTime: true,
-  roles: true,
 }).extend({
+  roles: z
+    .array(z.string())
+    .default([])
+    .openapi({ example: ["tender:default-user"] }),
   employments: z.array(EmploymentDetailDtoSchema).default([]),
   roleNames: z.record(z.string(), z.string()).default({}),
 });

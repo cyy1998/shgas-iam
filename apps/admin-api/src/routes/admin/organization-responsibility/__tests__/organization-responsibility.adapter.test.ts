@@ -4,11 +4,8 @@ import { createAdminAuthorizationContextHandler } from "@admin-api/services/admi
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/test/admin-authorization";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import {
-  ApiErrorCode,
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityTypeCode,
-} from "@iam/contracts";
+import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { OrganizationResponsibilityAssignmentNotOpenError } from "@iam/domain/organization-responsibility";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
@@ -142,8 +139,8 @@ test("maps lifecycle commands and their domain conflict through REST and tRPC", 
   const trpc = await post("/rpc/pauseAssignment", { id: 41 });
   expect(rest.status).toBe(409);
   expect(trpc.status).toBe(409);
-  expect(await rest.json()).toHaveProperty("code", ApiErrorCode.OrganizationResponsibilityAssignmentNotOpen);
+  expect(await rest.json()).toHaveProperty("code", DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen);
   expect(await trpc.json()).toMatchObject({
-    error: { data: { code: "CONFLICT", serviceCode: ApiErrorCode.OrganizationResponsibilityAssignmentNotOpen } },
+    error: { data: { code: "CONFLICT", serviceCode: DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen } },
   });
 });

@@ -1,6 +1,6 @@
 import { getContextValue } from "@iam/api-core/core/request-context";
-import * as resp from "@iam/api-core/http";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { InternalUserDocumentQueryService } from "@iam/documents/user";
 import { InternalUserDocumentSearchUnavailableError } from "@iam/documents/user";
 import { type UserDocumentSearchService, UserDocumentSearchUnavailableError } from "@iam/documents/user/query";

@@ -2,13 +2,13 @@ import { describe, expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { ADMIN_OPERATION_REGISTRY } from "@admin-api/services/admin-authorization/admin-operation.registry";
 import {
-  ADMIN_MODULE_CODES,
   EmploymentStatus,
   OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationStatus,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import { ADMIN_MODULE_CODES } from "@iam/contracts-directory";
 import { OrganizationResponsibilityAssignmentNotFoundError } from "@iam/domain/organization-responsibility";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { captureRejection } from "@iam/test-support/assertions";

@@ -2,7 +2,7 @@ import type {
   CustomAttributeDefinition,
   CustomAttributeEntityType,
   CustomAttributeValues,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import type { DbClient } from "@iam/db";
 import { customAttributeDefinitions } from "@iam/db/schema";
 import { selectActiveCustomAttributeValues } from "@iam/domain/custom-attributes";

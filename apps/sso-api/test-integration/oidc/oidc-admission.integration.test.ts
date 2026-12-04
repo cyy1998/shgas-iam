@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientSsoProtocol, OidcScope, UserType } from "@iam/contracts";
+import { ClientSsoProtocol, OidcScope, UserType } from "@iam/contracts-core";
 import { userDocuments, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";

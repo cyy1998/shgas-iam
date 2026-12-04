@@ -1,4 +1,4 @@
-import { organizationDocumentSelection, resolveDocumentPagination } from "@iam/contracts";
+import { organizationDocumentSelection, resolveDocumentPagination } from "@iam/contracts-directory";
 import { DirectoryIntegrityError, describeDirectoryReadFailure, searchDirectory } from "../../query/directory-search";
 import { type OrganizationDocumentRow, parseOrganizationDocumentRow } from "../columns";
 import {

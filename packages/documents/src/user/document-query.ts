@@ -1,11 +1,6 @@
-import type { UserDocument } from "@iam/contracts";
-import {
-  ClientCodeSchema,
-  DocumentPaginationSchema,
-  UserDocumentSchema,
-  userDocumentSelection,
-  userDocumentSorting,
-} from "@iam/contracts";
+import type { UserDocument } from "@iam/contracts-core";
+import { ClientCodeSchema, UserDocumentSchema } from "@iam/contracts-core";
+import { DocumentPaginationSchema, userDocumentSelection, userDocumentSorting } from "@iam/contracts-directory";
 import type { z } from "zod";
 import type { StoredUserDocument } from "./document";
 import { clientRoleBucketKey, PublishedUserDocumentSchema, StoredUserDocumentSchema } from "./document";

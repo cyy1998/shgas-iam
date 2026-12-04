@@ -8,7 +8,7 @@ import {
   OrganizationStatus,
   OrganizationType,
   PositionStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { organizationResponsibilityAssignments } from "@iam/db/schema";
 import { seedEmployment, seedOrganization, seedOrgTree, seedPosition, seedUser } from "@iam/db/testing/seed";

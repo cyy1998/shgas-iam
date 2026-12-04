@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { InvalidRoleAssignmentScopeError } from "@admin-api/services/role/contracts";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
-import { InvalidRoleAssignmentScopeError } from "@iam/domain/role";
+import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createRoleService } from "../role.service";
 

@@ -1,4 +1,4 @@
-import { UserType } from "@iam/contracts";
+import { UserType } from "@iam/contracts-core";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { normalizeRegisteredIdentifier } from "@iam/domain/user";
 import { CustomError } from "@iam/runtime/errors";

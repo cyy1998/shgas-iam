@@ -1,5 +1,5 @@
 import type { z } from "@hono/zod-openapi";
-import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { User as SharedUser } from "@iam/domain/user";
 import type {
   UserAdminCreateDtoSchema,

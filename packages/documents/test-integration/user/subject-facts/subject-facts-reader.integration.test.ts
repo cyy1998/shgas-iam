@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { ResolveClientSubjectInput } from "@iam/client-subject-projection";
-import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
+import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
 import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { organization, publication } from "../../../src/user/__tests__/document-fixture";

@@ -7,24 +7,27 @@ import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-coo
 import createApp from "@iam/api-core/core/create-app";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import {
-  ApiErrorCode,
+  AuthErrorCode,
+  IMAGE_CAPTCHA_PROOF_HEADER,
+  IMAGE_CAPTCHA_TICKET_HEADER,
+  WechatQrStartResponseSchema,
+} from "@iam/contracts-auth";
+import { createLoginCredential } from "@iam/contracts-auth/login-credential";
+import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
-  IMAGE_CAPTCHA_PROOF_HEADER,
-  IMAGE_CAPTCHA_TICKET_HEADER,
+  CommonErrorCode,
   OidcClientType,
   OidcScope,
   SubjectClaim,
   UserStatus,
-  WechatQrStartResponseSchema,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, userDocumentOutboxEntries, users, userWechatExternalBindings } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient, seedUser } from "@iam/db/testing/seed";
-import { createLoginCredential } from "@iam/login-credential";
 import { createOidcAuthorization, OidcProtocolError } from "@iam/oidc";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
@@ -351,14 +354,14 @@ test("five invalid WeCom binding codes restrict SMS send and verification for th
   const wrongCode = code === "004567" ? "000000" : "004567";
   const malformed = await bindSms(f, qr.requestId, "4567");
   expect(malformed.status).toBe(400);
-  expect(await malformed.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
+  expect(await malformed.json()).toMatchObject({ code: CommonErrorCode.BadRequest });
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const rejected = await bindSms(f, qr.requestId, wrongCode);
     expect(rejected.status).toBe(400);
     expect(rejected.headers.getSetCookie()).toEqual([]);
     expect(await rejected.json()).toMatchObject({
-      code: ApiErrorCode.LoginFailed,
+      code: AuthErrorCode.LoginFailed,
       message:
         attempt === 4 ? expect.stringContaining("账号已被临时限制") : "验证码错误，请核对短信；若已使用请重新获取",
     });
@@ -370,7 +373,7 @@ test("five invalid WeCom binding codes restrict SMS send and verification for th
     expect(restricted.status).toBe(400);
     expect(restricted.headers.getSetCookie()).toEqual([]);
     expect(await restricted.json()).toMatchObject({
-      code: ApiErrorCode.LoginFailed,
+      code: AuthErrorCode.LoginFailed,
       message: expect.stringContaining("账号已被临时限制"),
     });
   }
@@ -410,7 +413,7 @@ test("resending a WeCom binding code preserves the original QR expiry", async ()
   expect(expired.headers.getSetCookie()).toEqual([]);
   const expiredSend = await bindSms(f, qr.requestId);
   expect(expiredSend.status).toBe(400);
-  expect(await expiredSend.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
+  expect(await expiredSend.json()).toMatchObject({ code: CommonErrorCode.BadRequest });
   expect(f.messages).toHaveLength(2);
   const remaining = await f.redis.exists(codeKey);
   expect(remaining).toBe(0);
@@ -429,7 +432,7 @@ test("WeCom SMS binding requires the originating browser, phone confirmation and
   expect(await foreign.json()).toMatchObject({ data: { decision: "restart" } });
   const unverified = await bindSms(f, qr.requestId);
   expect(unverified.status).toBe(400);
-  expect(await unverified.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  expect(await unverified.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
   expect(unverified.headers.get(IMAGE_CAPTCHA_TICKET_HEADER)).toBeTruthy();
   expect(f.messages).toEqual([]);
 });
@@ -449,7 +452,7 @@ test("WeCom codes are scoped to the QR request, the current account and its phon
   async function expectCodeRejected(response: Response) {
     expect(response.status).toBe(400);
     expect(response.headers.getSetCookie()).toEqual([]);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+    expect(await response.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
   }
 
   await expectCodeRejected(await bindSms(otherBrowser, otherQr.requestId, code));
@@ -515,7 +518,7 @@ test("WeCom SMS binding rechecks the mobile under its user lock after consuming 
     expect(result.status).toBe(400);
     expect(result.headers.getSetCookie()).toEqual([]);
     expect(await result.json()).toMatchObject({
-      code: ApiErrorCode.LoginFailed,
+      code: AuthErrorCode.LoginFailed,
       message: "账号状态已变化，请重新验证",
     });
     const account = await db.query.users.findFirst({ where: { id: f.userId } });
@@ -556,7 +559,7 @@ test("WeCom SMS source limits different target phones before gateway delivery or
 
   const denied = await send(blockedTarget.mobile, "192.0.2.11", "198.51.100.11");
   expect(denied.status).toBe(429);
-  expect(await denied.json()).toMatchObject({ code: ApiErrorCode.SmsSendRateLimited });
+  expect(await denied.json()).toMatchObject({ code: AuthErrorCode.SmsSendRateLimited });
   expect(Number(denied.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect(f.messages).toHaveLength(10);
   const quotaKey = `sms-challenge-quota:${blockedTarget.mobile}`;
@@ -570,8 +573,8 @@ test("WeCom SMS source limits different target phones before gateway delivery or
 });
 
 test.each([
-  { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, seconds: 3600 },
-  { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, seconds: 86400 },
+  { dailyLimit: "2", code: AuthErrorCode.SmsHourlyLimit, seconds: 3600 },
+  { dailyLimit: "1", code: AuthErrorCode.SmsDailyLimit, seconds: 86400 },
 ])("WeCom SMS send returns Retry-After for $code", async ({ dailyLimit, code, seconds }) => {
   const f = await setup("custom_sso", true, {
     environment: { IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1", IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit },
@@ -605,7 +608,7 @@ test("desktop-only WeCom issues a QR for the configured mobile origin and leaves
 
   const denied = await desktop(f, "", { method: "POST", headers: { Origin: mobileOrigin } });
   expect(denied.status).toBe(400);
-  expect(await denied.json()).toMatchObject({ code: ApiErrorCode.BadRequest, message: "登录请求无效" });
+  expect(await denied.json()).toMatchObject({ code: CommonErrorCode.BadRequest, message: "登录请求无效" });
   const qr = await startQr(f);
   expect(qr.mobileUrl).toBe(`${mobileOrigin}/sso/wechat-qr/mobile/${qr.requestId}`);
   const mobile = await f.auth.app.request(`/sso/wechat-qr/mobile/${qr.requestId}`);
@@ -744,7 +747,7 @@ test("only one account can bind the same external WeCom identity across concurre
   expect(await success.json()).toMatchObject({ data: { decision: "continue" } });
   expect(cookie(success, "global_session")).toStartWith("global_session=");
   expect(await denied.json()).toMatchObject({
-    code: ApiErrorCode.LoginFailed,
+    code: AuthErrorCode.LoginFailed,
     message: "企业微信绑定冲突，请联系管理员",
   });
   expect(denied.headers.getSetCookie()).toEqual([]);

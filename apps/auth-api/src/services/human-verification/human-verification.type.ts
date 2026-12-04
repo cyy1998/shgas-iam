@@ -1,5 +1,5 @@
 import type { ApiRequestContext } from "@auth-api/services/audit/audit.context";
-import type { PublicSmsUsage } from "@iam/contracts";
+import type { PublicSmsUsage } from "@iam/contracts-auth";
 
 export type HumanVerificationContext = {
   subject?: string;

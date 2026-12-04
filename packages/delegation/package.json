@@ -4,8 +4,7 @@
   "version": "0.0.1",
   "private": true,
   "exports": {
-    ".": "./src/index.ts",
-    "./wire": "./src/wire.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "pnpm exec tsc --noEmit",
@@ -17,11 +16,11 @@
     "format:check": "biome format ."
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/domain": "workspace:*",
-    "drizzle-orm": "1.0.0-rc.2",
-    "zod": "^4.6.7"
+    "drizzle-orm": "1.0.0-rc.2"
   },
   "devDependencies": {
     "@iam/test-support": "workspace:*",

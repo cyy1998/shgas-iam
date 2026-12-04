@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import process from "node:process";
-import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
+import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import { PROCESS_SMOKE_TEST_TIMEOUT_MS } from "@iam/test-support/process-smoke-harness";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";

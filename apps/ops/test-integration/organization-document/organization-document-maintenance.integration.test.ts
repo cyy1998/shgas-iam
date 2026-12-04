@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,

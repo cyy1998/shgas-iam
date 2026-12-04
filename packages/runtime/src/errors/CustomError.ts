@@ -1,21 +1,21 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 
 export interface CustomErrorOptions {
-  code?: ApiErrorCode | string;
+  code?: string;
   httpStatus?: number;
 }
 
 export class CustomError extends Error {
-  public code: ApiErrorCode | string;
+  public code: string;
   public httpStatus: number;
 
-  constructor(message: string = "服务器内部错误", codeOrOptions: ApiErrorCode | string | CustomErrorOptions = {}) {
+  constructor(message: string = "服务器内部错误", codeOrOptions: string | CustomErrorOptions = {}) {
     super(message);
     this.name = "CustomError";
 
     if (typeof codeOrOptions === "object") {
-      this.code = codeOrOptions.code ?? ApiErrorCode.InternalError;
+      this.code = codeOrOptions.code ?? CommonErrorCode.InternalError;
       this.httpStatus = codeOrOptions.httpStatus ?? INTERNAL_SERVER_ERROR;
       return;
     }

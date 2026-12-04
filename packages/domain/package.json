@@ -7,14 +7,10 @@
     ".": "./src/index.ts",
     "./audit": "./src/audit/index.ts",
     "./client": "./src/client/index.ts",
-    "./client-delegation": "./src/client-delegation/index.ts",
     "./custom-attributes": "./src/custom-attributes/custom-attribute.rules.ts",
-    "./employment": "./src/employment/index.ts",
     "./employment/employment-date": "./src/employment/employment-date.ts",
     "./organization": "./src/organization/index.ts",
     "./organization-responsibility": "./src/organization-responsibility/index.ts",
-    "./position": "./src/position/index.ts",
-    "./role": "./src/role/index.ts",
     "./user": "./src/user/index.ts"
   },
   "scripts": {
@@ -27,10 +23,8 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.6.3",
-    "@iam/contracts": "workspace:*",
-    "@iam/db": "workspace:*",
-    "drizzle-orm": "1.0.0-rc.2",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "tldts": "^7.5.4",
     "zod": "^4.6.7"
   },

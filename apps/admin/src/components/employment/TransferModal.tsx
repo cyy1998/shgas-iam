@@ -12,7 +12,7 @@ import {
   ProFormText,
   ProFormTextArea,
 } from "@ant-design/pro-components";
-import { EmploymentDateSchema, PositionStatus } from "@iam/contracts";
+import { EmploymentDateSchema, PositionStatus } from "@iam/contracts-core";
 import { Alert, Descriptions, message } from "antd";
 import { useRef } from "react";
 

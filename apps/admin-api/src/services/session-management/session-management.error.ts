@@ -1,11 +1,12 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { CONFLICT, INTERNAL_SERVER_ERROR, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { CONFLICT, INTERNAL_SERVER_ERROR, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { CustomError } from "@iam/runtime/errors";
 
 export class AdminLoginStateUnavailableError extends CustomError {
   constructor(cause?: unknown) {
     super("登录状态服务暂时不可用", {
-      code: ApiErrorCode.AdminLoginStateUnavailable,
+      code: DirectoryErrorCode.AdminLoginStateUnavailable,
       httpStatus: SERVICE_UNAVAILABLE,
     });
     this.name = "AdminLoginStateUnavailableError";
@@ -16,7 +17,7 @@ export class AdminLoginStateUnavailableError extends CustomError {
 export class AdminSessionCurrentProtectedError extends CustomError {
   constructor() {
     super("当前管理会话不能被强制下线", {
-      code: ApiErrorCode.AdminSessionCurrentProtected,
+      code: DirectoryErrorCode.AdminSessionCurrentProtected,
       httpStatus: CONFLICT,
     });
     this.name = "AdminSessionCurrentProtectedError";
@@ -26,7 +27,7 @@ export class AdminSessionCurrentProtectedError extends CustomError {
 export class AdminLoginStateAuditFailedError extends CustomError {
   constructor(cause?: unknown) {
     super("服务器内部错误", {
-      code: ApiErrorCode.InternalError,
+      code: CommonErrorCode.InternalError,
       httpStatus: INTERNAL_SERVER_ERROR,
     });
     this.name = "AdminLoginStateAuditFailedError";
@@ -37,7 +38,7 @@ export class AdminLoginStateAuditFailedError extends CustomError {
 export class AdminLoginStateAuditFailedAfterEffectError extends CustomError {
   constructor(cause?: unknown) {
     super("登录状态已变更，但审计记录失败；请刷新确认且不要自动重试", {
-      code: ApiErrorCode.AdminLoginStateAuditFailedAfterEffect,
+      code: DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
       httpStatus: INTERNAL_SERVER_ERROR,
     });
     this.name = "AdminLoginStateAuditFailedAfterEffectError";

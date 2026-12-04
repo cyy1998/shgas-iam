@@ -1,11 +1,11 @@
+import { createPageResultSchema } from "@admin-api/lib/pagination/schema";
 import { AuditLogDtoSchema, AuditLogPaginationQueryDtoSchema } from "@admin-api/services/audit/audit.schema";
 import { createRoute, z } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { createPageResultSchema } from "@iam/api-core/core/pagination/schema";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const tags = ["Admin/Audit"];
 

@@ -27,7 +27,22 @@ FROM deps AS builder
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
-COPY packages/ ./packages/
+COPY packages/assignment-resolution/ ./packages/assignment-resolution/
+COPY packages/client-snapshot/ ./packages/client-snapshot/
+COPY packages/contracts-auth/ ./packages/contracts-auth/
+COPY packages/contracts-core/ ./packages/contracts-core/
+COPY packages/contracts-directory/ ./packages/contracts-directory/
+COPY packages/custom-sso/ ./packages/custom-sso/
+COPY packages/db/ ./packages/db/
+COPY packages/documents/ ./packages/documents/
+COPY packages/domain/ ./packages/domain/
+COPY packages/filter-engine/ ./packages/filter-engine/
+COPY packages/jobs/ ./packages/jobs/
+COPY packages/oidc/ ./packages/oidc/
+COPY packages/runtime/ ./packages/runtime/
+COPY packages/session-kernel/ ./packages/session-kernel/
+COPY packages/subject-access/ ./packages/subject-access/
+COPY packages/unit-of-work/ ./packages/unit-of-work/
 COPY apps/ops/ ./apps/ops/
 RUN pnpm install --offline --frozen-lockfile --filter @iam/ops... --prod \
     && pnpm --config.inject-workspace-packages=true --filter @iam/ops deploy --prod --offline /deploy/ops

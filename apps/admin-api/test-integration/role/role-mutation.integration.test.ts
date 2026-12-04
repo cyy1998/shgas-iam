@@ -2,6 +2,13 @@ import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
 import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
+import {
+  RoleAssignmentExistsError,
+  RoleAssignmentTargetNotFoundError,
+  RoleCodeExistsError,
+  RoleHasAssignmentError,
+  RoleNotFoundError,
+} from "@admin-api/services/role/contracts";
 import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
@@ -13,7 +20,7 @@ import {
   RoleKind,
   RoleStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import {
   roles,
@@ -37,13 +44,6 @@ import {
   createUserDocumentUpdateProcessor,
 } from "@iam/documents/user/worker";
 import { ClientNotFoundError } from "@iam/domain/client";
-import {
-  RoleAssignmentExistsError,
-  RoleAssignmentTargetNotFoundError,
-  RoleCodeExistsError,
-  RoleHasAssignmentError,
-  RoleNotFoundError,
-} from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";

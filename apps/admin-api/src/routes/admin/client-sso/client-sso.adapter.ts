@@ -1,4 +1,5 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@admin-api/services/audit/audit.context";
 import {
@@ -19,9 +20,8 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { router } from "@iam/api-core/trpc";
-import { createAdminMutationResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 import type { Context } from "hono";
 import { z as schema } from "zod";
 

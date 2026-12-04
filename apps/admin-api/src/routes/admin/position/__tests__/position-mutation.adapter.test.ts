@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
 import { createPositionAdapter } from "../position.adapter";

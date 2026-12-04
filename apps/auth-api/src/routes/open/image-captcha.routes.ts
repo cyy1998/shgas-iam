@@ -7,10 +7,10 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import * as resp from "@iam/api-core/http";
 import { sensitiveNoStore } from "@iam/api-core/http";
-import { ImageCaptchaAnswerSchema, ImageCaptchaChallengeSchema } from "@iam/contracts";
-import { OK, TOO_MANY_REQUESTS } from "@iam/contracts/http";
+import { ImageCaptchaAnswerSchema, ImageCaptchaChallengeSchema } from "@iam/contracts-auth";
+import * as resp from "@iam/contracts-core/http";
+import { OK, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 
 const ticketInput = z.object({ ticket: z.string().max(160) });
 const errors = {

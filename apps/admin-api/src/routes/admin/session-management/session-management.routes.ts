@@ -13,7 +13,7 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const tags = ["Admin/Session Management"];
 

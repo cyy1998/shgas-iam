@@ -19,8 +19,8 @@ import {
   RoleStatus,
   RoleType,
   SubjectClaim,
-} from "@iam/contracts";
-import { CustomSsoSubjectProjectionSchema } from "@iam/custom-sso/wire";
+} from "@iam/contracts-core";
+import { CustomSsoSubjectProjectionSchema } from "@iam/contracts-core/custom-sso-wire";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import {
   clients,

@@ -13,7 +13,7 @@ import {
 } from "@admin/services/position";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
-import { getPositionStatusOptions } from "@iam/contracts";
+import { getPositionStatusOptions } from "@iam/contracts-core";
 import { Button, Descriptions, Drawer, Dropdown, Input, Modal, message } from "antd";
 import { useRef, useState } from "react";
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
 import { auditLogs, clients, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";

@@ -1,4 +1,4 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withHumanVerification } from "../human-verification";
@@ -39,7 +39,7 @@ describe("withHumanVerification", () => {
   it("solves Cap and retries with the returned token", async () => {
     const operation = vi
       .fn()
-      .mockRejectedValueOnce(new ServiceError("需要安全校验", ApiErrorCode.HumanVerificationRequired))
+      .mockRejectedValueOnce(new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired))
       .mockResolvedValueOnce("verified");
     capSolve.mockResolvedValue({ success: true, token: "cap-token" });
 
@@ -52,11 +52,11 @@ describe("withHumanVerification", () => {
   it("reports Cap failure and throws a service error without retrying", async () => {
     const operation = vi
       .fn()
-      .mockRejectedValue(new ServiceError("需要安全校验", ApiErrorCode.HumanVerificationRequired));
+      .mockRejectedValue(new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired));
     capSolve.mockResolvedValue({ success: false });
 
     await expect(withHumanVerification("sendSmsCode", operation)).rejects.toMatchObject({
-      code: ApiErrorCode.HumanVerificationRequired,
+      code: AuthErrorCode.HumanVerificationRequired,
       message: "安全校验失败，请重试",
     });
 
@@ -68,7 +68,7 @@ describe("withHumanVerification", () => {
     const operation = vi
       .fn()
       .mockRejectedValueOnce(
-        new ServiceError("需要安全校验", ApiErrorCode.HumanVerificationRequired, undefined, "ticket"),
+        new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired, undefined, "ticket"),
       )
       .mockResolvedValueOnce("verified");
     capSolve.mockResolvedValue({ success: false });
@@ -85,7 +85,7 @@ describe("withHumanVerification", () => {
       const operation = vi
         .fn()
         .mockRejectedValueOnce(
-          new ServiceError("需要安全校验", ApiErrorCode.HumanVerificationRequired, undefined, "ticket"),
+          new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired, undefined, "ticket"),
         )
         .mockResolvedValueOnce("verified");
       capSolve.mockReturnValue(new Promise(() => {}));
@@ -105,7 +105,9 @@ describe("withHumanVerification", () => {
   it("does not resubmit the operation after the image prompt is cancelled", async () => {
     const operation = vi
       .fn()
-      .mockRejectedValue(new ServiceError("需要安全校验", ApiErrorCode.HumanVerificationRequired, undefined, "ticket"));
+      .mockRejectedValue(
+        new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired, undefined, "ticket"),
+      );
     capSolve.mockResolvedValue({ success: false });
     const promptImageCaptcha = vi.fn().mockResolvedValue(undefined);
 

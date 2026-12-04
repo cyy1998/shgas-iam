@@ -17,7 +17,7 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "@iam/runtime": "workspace:*"
   },
   "devDependencies": {

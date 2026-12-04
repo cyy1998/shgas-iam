@@ -1,13 +1,17 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
+import {
+  PositionCodeExistsError,
+  PositionHasEmploymentError,
+  PositionNotFoundError,
+} from "@admin-api/services/position/contracts";
 import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
-import { EmploymentStatus, PositionStatus, UserType } from "@iam/contracts";
+import { EmploymentStatus, PositionStatus, UserType } from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { auditLogs, positions, userDocumentRebuildStates } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedEmployment, seedOrganization, seedPosition as seedPositionRow, seedUser } from "@iam/db/testing/seed";
-import { PositionCodeExistsError, PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";

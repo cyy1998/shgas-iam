@@ -3,7 +3,7 @@ import type {
   WechatQrIdentity,
 } from "@auth-api/services/authentication/wechat-qr-identity.type";
 import type { SessionOrigin } from "@auth-api/services/session/session-origin";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import type { UserSessionObservation } from "@iam/session-kernel";
 import type { AuthenticationLoginRestrictionStatus } from "../login-restriction.type";

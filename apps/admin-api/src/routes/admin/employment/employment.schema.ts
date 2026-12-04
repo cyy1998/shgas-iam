@@ -1,6 +1,7 @@
 import { EmploymentDetailDtoSchema, EmploymentDtoSchema } from "@admin-api/services/employment/employment.schema";
 import { z } from "@hono/zod-openapi";
-import { AdminEmploymentAllowedActionsSchema, employmentStatusToString } from "@iam/contracts";
+import { employmentStatusToString } from "@iam/contracts-core";
+import { AdminEmploymentAllowedActionsSchema } from "@iam/contracts-directory";
 
 export const EmploymentVoSchema = EmploymentDtoSchema.extend({
   statusText: z.string().openapi({ example: "正常" }),

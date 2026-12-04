@@ -5,7 +5,7 @@ import {
   OrganizationStatus,
   OrganizationType,
   OrganizationResponsibilityTypeCode as TypeCode,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { employments, organizationResponsibilityAssignments, organizations } from "@iam/db/schema";

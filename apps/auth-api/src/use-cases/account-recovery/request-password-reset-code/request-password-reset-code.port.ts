@@ -1,5 +1,5 @@
 import type { BoundRecoveryAccount } from "@auth-api/services/account-recovery/account-recovery.type";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 
 export interface RequestPasswordResetCodeUseCaseDeps {
   auditLogWriter: { recordAuditLog: (input: AuditLogInput) => Promise<void> };

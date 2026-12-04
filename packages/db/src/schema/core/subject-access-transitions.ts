@@ -1,4 +1,4 @@
-import { type SubjectAccessTransitionTarget, subjectAccessTransitionTargets } from "@iam/contracts/subject-access";
+import { type SubjectAccessTransitionTarget, subjectAccessTransitionTargets } from "@iam/contracts-core/subject-access";
 import { sql } from "drizzle-orm";
 import { check, index, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

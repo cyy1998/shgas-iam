@@ -14,8 +14,8 @@ import {
   WechatQrSendSmsResponseSchema,
   WechatQrSendSmsSchema,
   WechatQrStartResultSchema,
-} from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+} from "@iam/contracts-auth";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { bindingSmsSendErrors } from "../sms-send.openapi";
 import { WechatQrContinuationQuery } from "./wechat-qr-continuation.http";
 

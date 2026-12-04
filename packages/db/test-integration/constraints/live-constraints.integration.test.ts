@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientSsoConfigSchema, EmploymentStatus } from "@iam/contracts";
+import { ClientSsoConfigSchema, EmploymentStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { createGenericClientRepository } from "@iam/db/client-snapshot";
 import { extractPostgresError } from "@iam/db/postgres-error";

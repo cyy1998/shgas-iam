@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { InvalidLoginCredentialError } from "@auth-api/services/authentication/login-credential.error";
 import { createLoginCredentialParser } from "@auth-api/services/authentication/login-credential.parser";
-import { createLoginCredential } from "@iam/login-credential";
+import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 import { sm2 } from "sm-crypto";

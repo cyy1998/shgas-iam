@@ -1,8 +1,8 @@
-import { ClientDelegationStatus } from "@iam/contracts";
+import { ClientDelegationStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { clientDelegations, clients, roles } from "@iam/db/schema";
-import { ClientSsoAdminDtoSchema, ClientSsoAdminRecordSchema } from "@iam/domain/client";
 import { and, eq, isNotNull, ne } from "drizzle-orm";
+import { ClientSsoAdminDtoSchema, ClientSsoAdminRecordSchema } from "./client-sso.schema";
 import type { ClientSsoStorageUpdate } from "./client-sso.type";
 
 const columns = {

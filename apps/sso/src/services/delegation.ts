@@ -3,11 +3,11 @@ import type {
   DelegationDetail,
   DelegationSearchInput,
   DelegationUpdateInput,
-} from "@iam/delegation/wire";
-import { DelegationDetailSchema } from "@iam/delegation/wire";
+} from "@iam/contracts-core/delegation";
+import { DelegationDetailSchema } from "@iam/contracts-core/delegation";
 import { request } from "@sso/lib/request";
 
-export type { DelegationDetail } from "@iam/delegation/wire";
+export type { DelegationDetail } from "@iam/contracts-core/delegation";
 export type DelegationDirection = "outgoing" | "incoming";
 export type PersonalDelegationCreate = Omit<DelegationCreateInput, "delegatorUsername" | "clientId"> & {
   clientId: number;

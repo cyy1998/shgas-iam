@@ -1,4 +1,5 @@
-import { ClientCodeSchema, ContinuationHandleSchema } from "@iam/contracts";
+import { ContinuationHandleSchema } from "@iam/contracts-auth";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
 export const OidcResponseModeSchema = z.enum(["query", "fragment", "form_post"]);

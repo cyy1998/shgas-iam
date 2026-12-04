@@ -1,4 +1,4 @@
-import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts-directory";
 import type { OrganizationDocumentRow } from "../columns";
 import type { OrganizationDocument } from "../schema";
 import type { ParsedOrganizationDocumentFilter } from "./organization-document.filter";

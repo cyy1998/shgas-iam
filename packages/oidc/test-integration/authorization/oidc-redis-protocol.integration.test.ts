@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, test } from "bun:test";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import {
   createOidcLogout,
   createOidcSigningKeys,

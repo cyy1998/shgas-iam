@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { UserDocumentRebuildReason } from "@iam/db/schema";
 import { createUserDocumentAffectedUserRepository } from "../../../src/user/invalidation/affected-user.repository";

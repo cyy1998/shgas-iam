@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
 import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@iam/subject-access";
 import { Hono } from "hono";
 
@@ -50,7 +50,7 @@ describe("Subject Access HTTP Adapter", () => {
     expect(response.status).toBe(401);
     const body = await response.json();
     expect(body).toMatchObject({
-      code: ApiErrorCode.SessionInvalid,
+      code: CommonErrorCode.SessionInvalid,
     });
     const cookies = response.headers.getSetCookie();
     expect(cookies).toHaveLength(2);
@@ -94,7 +94,7 @@ describe("Subject Access HTTP Adapter", () => {
     expect(response.headers.get("Retry-After")).toBe("3");
     const body = await response.json();
     expect(body).toMatchObject({
-      code: ApiErrorCode.SubjectAccessUnavailable,
+      code: CommonErrorCode.SubjectAccessUnavailable,
     });
     expect(response.headers.getSetCookie()).toEqual([]);
     expect(JSON.stringify(entries)).not.toContain("redis://secret@internal");

@@ -1,10 +1,10 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { NOT_FOUND } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { NOT_FOUND } from "@iam/contracts-core/http";
 import type { NotFoundHandler } from "hono";
-import * as resp from "../http/response";
 
 const notFound: NotFoundHandler = (c) => {
-  return c.json(resp.fail(ApiErrorCode.NotFound, `未找到 - ${c.req.method}:${c.req.path}`), NOT_FOUND);
+  return c.json(resp.fail(CommonErrorCode.NotFound, `未找到 - ${c.req.method}:${c.req.path}`), NOT_FOUND);
 };
 
 export default notFound;

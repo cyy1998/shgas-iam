@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { UserDocumentSchema } from "@iam/contracts";
-import type { CustomAttributeValues } from "@iam/contracts/custom-attributes";
+import { UserDocumentSchema } from "@iam/contracts-core";
+import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { formatResourceFailure, runOwnedCommand } from "@iam/test-support/owned-command";
 import type { APIResponse } from "@playwright/test";

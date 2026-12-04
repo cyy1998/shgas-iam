@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentProcessor,
   type OrganizationOutboxJobPayload,

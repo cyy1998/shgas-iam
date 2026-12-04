@@ -2,8 +2,8 @@ import { createRoute } from "@hono/zod-openapi";
 import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-error-responses";
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { AdminCapabilitySummarySchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { AdminCapabilitySummarySchema } from "@iam/contracts-directory";
 
 export const capabilitySummary = createRoute({
   method: "get",

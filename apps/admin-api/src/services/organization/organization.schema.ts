@@ -1,8 +1,8 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 
-import { CustomAttributePatchSchema } from "@iam/contracts/custom-attributes";
+import { CustomAttributePatchSchema } from "@iam/contracts-core/custom-attributes";
 import {
   OrganizationCreateDtoSchema as BaseOrganizationCreateDtoSchema,
   OrganizationUpdateDtoSchema as BaseOrganizationUpdateDtoSchema,
@@ -16,12 +16,16 @@ export {
 } from "@iam/domain/organization";
 
 export const OrganizationCreateDtoSchema = BaseOrganizationCreateDtoSchema.extend({
-  customAttributes: CustomAttributePatchSchema.optional(),
-}).openapi("AdminOrganizationCreateDto");
+  parentCode: BaseOrganizationCreateDtoSchema.shape.parentCode.clone().openapi({ example: "SR" }),
+})
+  .openapi("OrganizationCreateDto")
+  .extend({ customAttributes: CustomAttributePatchSchema.optional() })
+  .openapi("AdminOrganizationCreateDto");
 
-export const OrganizationUpdateDtoSchema = BaseOrganizationUpdateDtoSchema.extend({
-  customAttributes: CustomAttributePatchSchema.optional(),
-}).openapi("AdminOrganizationUpdateDto");
+export const OrganizationUpdateDtoSchema = BaseOrganizationUpdateDtoSchema.clone()
+  .openapi("OrganizationUpdateDto")
+  .extend({ customAttributes: CustomAttributePatchSchema.optional() })
+  .openapi("AdminOrganizationUpdateDto");
 
 export const OrganizationPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({

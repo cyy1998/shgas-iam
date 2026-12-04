@@ -1,4 +1,5 @@
-import type { DocumentPage, DocumentSelectionPlan, DocumentSort, UserDocument } from "@iam/contracts";
+import type { UserDocument } from "@iam/contracts-core";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts-directory";
 import type { ParsedUserDocumentFilter } from "./user-document.filter";
 export const USER_DOCUMENT_RESULT_LIMIT = 500;
 export interface UserDocumentSearchRepositoryPort {

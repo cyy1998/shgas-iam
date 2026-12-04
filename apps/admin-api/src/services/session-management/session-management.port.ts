@@ -1,6 +1,6 @@
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
-import type { UserStatus } from "@iam/contracts";
+import type { UserStatus } from "@iam/contracts-core";
 import type { CapturedSession } from "@iam/session-kernel";
 import type { SubjectAccessRevocationSummary } from "@iam/subject-access";
 import type { AdminSessionListItem } from "./session-management.type";

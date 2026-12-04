@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import type { LoginWithPasswordDeps } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
 import { createLoginWithPasswordUseCase } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { LoginRestrictionUnavailableError } from "@iam/login-restriction";
 import { CustomError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -228,7 +228,7 @@ test("stops before lookup when human verification is required", async () => {
   const fixture = createFixture();
   fixture.ensureActionAllowed.mockRejectedValue(
     new CustomError("需要人机校验", {
-      code: ApiErrorCode.HumanVerificationRequired,
+      code: AuthErrorCode.HumanVerificationRequired,
     }),
   );
 
@@ -239,7 +239,7 @@ test("stops before lookup when human verification is required", async () => {
       username: userDetail.username,
     }),
   );
-  expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+  expect(failure).toHaveProperty("code", AuthErrorCode.HumanVerificationRequired);
 
   expect(fixture.deps.users.getActiveUserByUsername).not.toHaveBeenCalled();
   expect(fixture.auditLogs).toHaveLength(0);

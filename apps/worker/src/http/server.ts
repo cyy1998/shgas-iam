@@ -1,4 +1,4 @@
-import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { WorkerEnv } from "@worker/env";
 import type { WorkerQueueRegistration } from "@worker/modules/registry";
 import type { Hono } from "hono";

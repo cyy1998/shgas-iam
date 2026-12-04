@@ -1,4 +1,4 @@
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   adminEmploymentSearchResult,
   currentHrAdminUser,

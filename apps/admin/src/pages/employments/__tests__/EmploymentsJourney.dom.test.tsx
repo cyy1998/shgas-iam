@@ -1,5 +1,5 @@
 import EmploymentsPage from "@admin/pages/employments";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
 import {
   adminEmploymentSearchResult,

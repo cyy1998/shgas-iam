@@ -1,4 +1,4 @@
-import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { firstRow } from "@iam/db/query-utils";
 import { employments, organizationClosures, organizations, positions, users } from "@iam/db/schema";

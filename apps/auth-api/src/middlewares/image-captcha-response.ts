@@ -1,5 +1,5 @@
 import { HumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
-import { IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts";
+import { IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import type { Context } from "hono";
 
 export function exposeImageCaptchaTicket(context: Pick<Context, "header">, error: unknown): never {

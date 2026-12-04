@@ -3,12 +3,8 @@ import {
   buildResponsibilityAssignmentCascadeAuditDetails,
   endLockedResponsibilityAssignments,
 } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import {
-  AuditActions,
-  EmploymentStatus,
-  isOpenEmploymentStatus,
-  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,
-} from "@iam/contracts";
+import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
+import { AuditActions, ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 import { getEmploymentDate, getEmploymentStatusForDate } from "@iam/domain/employment/employment-date";
 import type { EmploymentSweepPhase, SweepEmploymentsUseCaseDeps } from "./sweep-employments.port";
 

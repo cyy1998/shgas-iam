@@ -8,7 +8,7 @@ import {
   SessionListError,
   SessionRevokeError,
 } from "@admin/services/session-management";
-import { ApiErrorCode } from "@iam/contracts";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const rpc = vi.hoisted(() => ({
@@ -20,8 +20,8 @@ const rpc = vi.hoisted(() => ({
 
 vi.mock("@admin/lib/api-client", () => ({ apiClient: { admin: { sessionManagement: rpc } } }));
 
-const unavailable = ApiErrorCode.AdminLoginStateUnavailable;
-const auditFailure = ApiErrorCode.AdminLoginStateAuditFailedAfterEffect;
+const unavailable = DirectoryErrorCode.AdminLoginStateUnavailable;
+const auditFailure = DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect;
 const unrelated = "ANOTHER_SERVICE_UNAVAILABLE";
 
 function transportError(serviceCode: string) {
@@ -79,7 +79,7 @@ it.each([
 
 it.each([
   [auditFailure, "audit-failed-after-effect", "操作可能已生效，但审计记录失败"],
-  [ApiErrorCode.AdminSessionCurrentProtected, "current-session-protected", "当前管理会话受保护"],
+  [DirectoryErrorCode.AdminSessionCurrentProtected, "current-session-protected", "当前管理会话受保护"],
   [unavailable, "login-state-unavailable", "登录状态服务暂时不可用"],
   [unrelated, "request-failed", "会话下线失败"],
 ])("maps revocation %s to a safe error without replay", async (code, kind, message) => {

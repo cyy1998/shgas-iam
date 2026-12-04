@@ -11,12 +11,12 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
 import {
   createAdminMutationResultSchema,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
-} from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+} from "@iam/contracts-directory";
 import { OrganizationResponsibilityTypeViewSchema } from "@iam/domain/organization-responsibility";
 
 const tags = ["Admin/Organization Responsibility"];

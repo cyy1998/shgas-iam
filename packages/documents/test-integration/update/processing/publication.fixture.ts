@@ -1,4 +1,4 @@
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 
 export function organizationPublicationFields(id: number, name: string) {
   const node = { code: `ORG-${id}`, name, type: OrganizationType.Department, level: 1 };

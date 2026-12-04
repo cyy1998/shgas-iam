@@ -1,6 +1,6 @@
 import { getAuditRequestContext } from "@iam/api-core/http/audit-request-context";
-import type { AuditLogInput, AuditRequestContext } from "@iam/contracts/audit";
-import { normalizeAuditActor } from "@iam/contracts/audit";
+import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+import { normalizeAuditActor } from "@iam/contracts-directory/audit";
 import type { Context } from "hono";
 
 export type ApiRequestContext = AuditRequestContext;

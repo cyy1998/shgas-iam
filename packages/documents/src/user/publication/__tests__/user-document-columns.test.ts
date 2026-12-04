@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { organization, publication, publicationRow } from "../../__tests__/document-fixture";
 import { clientRoleBucketKey, type PublishedUserDocument } from "../../document";
 import { parsePublishedUserDocumentRow, userDocumentPublicationValues } from "../user-document-columns";

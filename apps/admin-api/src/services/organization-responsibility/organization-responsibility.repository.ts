@@ -1,8 +1,8 @@
 import type { OrganizationResponsibilityReadScope } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { createOrganizationResponsibilityParentLifecycleReader } from "@iam/assignment-resolution/organization-responsibility/parent-lifecycle";
-import type { EmploymentStatus, OrganizationStatus } from "@iam/contracts";
-import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import type { EmploymentStatus, OrganizationStatus } from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow, ilikeContainsIf } from "@iam/db/query-utils";

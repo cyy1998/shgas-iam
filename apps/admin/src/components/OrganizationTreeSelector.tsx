@@ -1,5 +1,5 @@
 import { getOrganizationSelectorNodes, type OrganizationSelectorNode } from "@admin/services/organization";
-import { OrganizationStatus, type OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, type OrganizationType } from "@iam/contracts-core";
 import type { TreeSelectProps } from "antd";
 import { message, TreeSelect } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";

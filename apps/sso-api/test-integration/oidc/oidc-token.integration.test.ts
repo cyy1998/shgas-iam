@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts-core";
 import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@iam/oidc";
 import { createOidcInventory, createOidcVerifier } from "@iam/oidc/maintenance";
 import type { OidcTokenResponse } from "@iam/oidc/wire";

@@ -68,4 +68,4 @@ v2 发布行包含根标量列、独立的 `path` 和可选 `custom_attributes` 
 2. 高频组织子树及角色按 `text[]` GIN 候选下推，随后按同一作用域精确复核。每个候选用户在任职循环外提取一次 Global Role 与当前 Client 槽，仅含角色条件的任职 `exists` 可跳过读取 `public_employments`。
 3. 用户长尾嵌套条件用 `public_employments @? ($param::jsonpath)` 走 `jsonb_path_ops` GIN 候选加速，单叶 `in` 最多 50 值，始终保留精确复核。跨树责任的路径不用任职组织的倒排数组。应用准入按 Subject Identifier 点查和严格校验权威列。全列 PostgreSQL 核验独立检测衍生数组漂移。
 
-[搜索契约](../contracts/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)
+[搜索契约](../contracts-directory/src/document-search.ts) · [Filter 引擎入口](../filter-engine/src/index.ts) · [Internal API 接入](../../docs/guides/internal-api.md)

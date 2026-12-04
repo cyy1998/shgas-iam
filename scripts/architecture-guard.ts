@@ -52,7 +52,7 @@ const excludedDirs = new Set([
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
 const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
-const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
+const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions"];
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
 const publicApiForbiddenPackages = new Map<string, readonly string[]>([
   ["@iam/auth-api", ["@iam/delegation"]],
@@ -62,6 +62,30 @@ const publicApiForbiddenPackages = new Map<string, readonly string[]>([
 
 const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
   ["@iam/api-core", { ruleId: "http-owner", forbiddenPackages: ["@iam/subject-access"] }],
+  [
+    "@iam/domain",
+    {
+      ruleId: "domain-owner",
+      forbiddenPackages: ["@iam/db", "drizzle-orm", "hono"],
+      forbiddenScopes: ["@hono"],
+    },
+  ],
+  [
+    "@iam/gateway-apisix",
+    { ruleId: "gateway-dependency-boundary", forbiddenScopes: ["@iam"], allowedPackages: ["@iam/contracts-core"] },
+  ],
+  ...["core", "auth", "directory"].map(
+    (domain) =>
+      [
+        `@iam/contracts-${domain}`,
+        {
+          ruleId: "contracts-dependency-boundary",
+          forbiddenPackages: ["hono", "drizzle-orm", "postgres", "ioredis"],
+          forbiddenScopes: ["@iam", "@hono", "@trpc"],
+          allowedPackages: domain === "core" ? [] : ["@iam/contracts-core"],
+        },
+      ] as const,
+  ),
   ["@iam/documents", { ruleId: "documents-owner", forbiddenPackages: ["hono"], forbiddenScopes: ["@hono"] }],
   [
     "@iam/runtime",
@@ -69,7 +93,7 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
       ruleId: "runtime-owner",
       forbiddenPackages: ["hono", "hono-pino", "@scalar/hono-api-reference"],
       forbiddenScopes: ["@iam", "@hono", "@trpc"],
-      allowedPackages: ["@iam/contracts", "@iam/runtime"],
+      allowedPackages: ["@iam/contracts-core", "@iam/runtime"],
     },
   ],
   [
@@ -92,30 +116,13 @@ const workspaceDependencyMatrix = new Map<string, WorkspaceRule>([
       forbiddenPackages: ["@iam/subject-access", "@iam/client-snapshot", "@iam/custom-sso", "@iam/oidc"],
     },
   ],
-  [
-    "@iam/client-subject-projection",
-    {
-      ruleId: "client-subject-projection-owner",
-      forbiddenPackages: ["hono", "ioredis"],
-      forbiddenScopes: ["@iam", "@hono"],
-      allowedPackages: ["@iam/contracts", "@iam/client-subject-projection"],
-    },
-  ],
   ["@iam/custom-sso", { ruleId: "session-runtime-owner", forbiddenPackages: ["@iam/oidc", "@iam/db", "hono"] }],
 ]);
 
-const browserForbiddenPackages = new Set([
-  "@iam/db",
-  "@iam/domain",
-  "@iam/runtime",
-  "@iam/api-core",
-  "@iam/jobs",
-  "@iam/documents",
-  "@iam/subject-access",
-  "@iam/session-kernel",
-  "@iam/unit-of-work",
+const browserContracts = new Map<string, ReadonlySet<string>>([
+  ["@iam/admin", new Set(["@iam/contracts-core", "@iam/contracts-directory"])],
+  ["@iam/sso", new Set(["@iam/contracts-core", "@iam/contracts-auth"])],
 ]);
-const browserWirePackages = new Set(["@iam/custom-sso", "@iam/delegation", "@iam/oidc"]);
 
 const publicApiRuleId = "public-api-dependency-boundary";
 const oidcContinuationModules = new Set(["wechat-qr", "continuation", "errors", "state", "wire"]);
@@ -161,7 +168,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     }
     checkUnusedWorkspaceDependencies(sources, workspace, report);
     if (workspace.iamWorkspace?.kind === "frontend") {
-      checkBrowserDependencies(sources, workspace, aliases, graph, report);
+      checkBrowserDependencies(sources, workspace, aliases, report);
       continue;
     }
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
@@ -574,31 +581,23 @@ function checkBrowserDependencies(
   sources: readonly IndexedFile[],
   workspace: WorkspaceNode,
   aliases: readonly PathAlias[],
-  graph: WorkspaceGraph,
   report: Report,
 ) {
+  const contracts = browserContracts.get(workspace.name ?? "");
   for (const source of sources) {
     if (isTestHelper(source.file)) continue;
     for (const { declaration, moduleSpecifier } of source.dependencies) {
-      if (!hasValueDependency(declaration)) continue;
       const pkg = modulePackageName(moduleSpecifier);
-      const target = graph.byName.get(pkg);
       const localTarget = isRelative(moduleSpecifier)
         ? posix.join(posix.dirname(source.file), moduleSpecifier)
-        : (resolveAliasTarget(workspace, moduleSpecifier, aliases) ?? moduleSpecifier);
-      const isAppSource = isAtOrBelow(localTarget, "apps") && !isAtOrBelow(localTarget, workspace.directory);
-      const reason =
-        browserForbiddenPackages.has(pkg) || (target && isApp(target)) || isAppSource
-          ? "it is a server-only dependency or another application"
-          : browserWirePackages.has(pkg) && moduleSpecifier !== `${pkg}/wire`
-            ? `use the browser entry "${pkg}/wire"`
-            : undefined;
-      if (!reason) continue;
+        : resolveAliasTarget(workspace, moduleSpecifier, aliases);
+      const isExternalSource = localTarget !== undefined && !isAtOrBelow(localTarget, workspace.directory);
+      if (!isExternalSource && (!pkg.startsWith("@iam/") || contracts?.has(pkg))) continue;
       report(
         "browser-dependency-boundary",
         source.file,
         lineOf(source.sourceFile, declaration),
-        `Browser modules must not value-${depOp(declaration)} "${moduleSpecifier}"; ${reason}.`,
+        `Browser modules may only ${depOp(declaration)} their own sources and assigned workspace contracts, received "${moduleSpecifier}".`,
       );
     }
   }
@@ -641,6 +640,12 @@ function checkWorkspaceSourceDependencies(
       }
       if (isTestHelper(source.file) || isBuiltin(moduleSpecifier) || moduleSpecifier === "bun") continue;
       const pkg = modulePackageName(moduleSpecifier);
+      if (
+        source.file === "packages/contracts-directory/src/admin-router.generated.ts" &&
+        pkg === "@trpc/server" &&
+        !hasValueDependency(declaration)
+      )
+        continue;
       if (pkg !== workspace.name && !prodDeps.has(pkg)) {
         report(
           "undeclared-production-dependency",
@@ -851,6 +856,9 @@ function checkProductionDependencies(
       if (dep === "@iam/test-support" || target?.iamWorkspace?.kind === "test-support") fail("test-support-ownership");
       if (target && target !== workspace && isApp(target)) fail("app-dependency-boundary");
       if (isNonHttp && dep === "@iam/api-core") fail("http-owner");
+      if (dep === "@trpc/server" && workspace.name !== "@iam/admin-api") fail("trpc-server-owner");
+      const contracts = browserContracts.get(workspace.name ?? "");
+      if (contracts && dep.startsWith("@iam/") && !contracts.has(dep)) fail("browser-dependency-boundary");
       if (ownerRule && !ownerRule.allowedPackages?.includes(dep)) {
         const forbidden =
           ownerRule.forbiddenPackages?.includes(dep) ||
@@ -969,7 +977,7 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
     if (!existsSync(dockerFile)) continue;
 
     const runner = readDockerStages(readFileSync(dockerFile, "utf8"), testSupportDir);
-    const buildCopySources = new Set<string>();
+    const buildCopySources = new Set(runner?.contextSources);
     const reachable = new Set(runner?.dependencies);
     for (const stage of reachable) {
       for (const dependency of stage.dependencies) reachable.add(dependency);
@@ -984,13 +992,22 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
       report(ruleId, file, line, `Docker image ${imageName} ${transfer}.`);
     }
 
-    for (const manifestPath of expandWorkspaceClosure(graph, [app.manifestPath])) {
+    const mode = app.iamWorkspace?.kind === "frontend" ? "all" : "production";
+    const closure = expandWorkspaceClosure(graph, [app.manifestPath], mode);
+    for (const source of buildCopySources) {
+      const manifestPath = `${source}/package.json`;
+      if (source === "." || source === "packages" || source === "apps") {
+        report(ruleId, file, 1, `Docker image ${imageName} must COPY each required workspace explicitly.`);
+      } else if (graph.byManifestPath.has(manifestPath) && !closure.has(manifestPath)) {
+        report(ruleId, file, 1, `Docker image ${imageName} copies "${source}/" outside its workspace closure.`);
+      }
+    }
+    for (const manifestPath of closure) {
       const workspace = graph.byManifestPath.get(manifestPath);
-      if (!workspace || (!isApp(workspace) && !isProtectedPackage(workspace))) continue;
+      if (!workspace) continue;
       const directory = workspace.directory;
       if (
         buildCopySources.has(directory) ||
-        (isProtectedPackage(workspace) && buildCopySources.has("packages")) ||
         (workspace === app && buildCopySources.has(manifestPath) && buildCopySources.has(`${directory}/src`))
       )
         continue;

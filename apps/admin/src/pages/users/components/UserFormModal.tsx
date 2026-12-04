@@ -3,7 +3,7 @@ import { useCustomAttributeDefinitions } from "@admin/components/custom-attribut
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { createUser } from "@admin/services/user";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
-import { getUserStatusOptions } from "@iam/contracts";
+import { getUserStatusOptions } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";
 import { showGeneratedPassword } from "./GeneratedPasswordModal";
 import UserProfileFields from "./UserProfileFields";

@@ -1,10 +1,5 @@
-import {
-  type DocumentSelectionPlan,
-  type SelectedDocument,
-  type UserDocument,
-  UserStatus,
-  UserType,
-} from "@iam/contracts";
+import { type UserDocument, UserStatus, UserType } from "@iam/contracts-core";
+import type { DocumentSelectionPlan, SelectedDocument } from "@iam/contracts-directory";
 import { userDocuments as table } from "@iam/db/schema";
 import { sql } from "drizzle-orm";
 import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";

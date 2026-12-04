@@ -3,25 +3,18 @@ import { createClientSsoManagement } from "@admin-api/composition/services/clien
 import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
-import { toAdminClientRecord } from "@admin-api/services/client/client.schema";
+import { toAdminClientRecord, toClientAdminDetailDto } from "@admin-api/services/client/client.schema";
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
 import type { ClientSsoTransactionPorts } from "@admin-api/services/client-sso/client-sso.service";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import type { ClientSsoConfig } from "@iam/contracts";
-import {
-  ApiErrorCode,
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  ClientStatus,
-  OidcClientType,
-  OidcScope,
-} from "@iam/contracts";
+import type { ClientSsoConfig } from "@iam/contracts-core";
+import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { DbClient } from "@iam/db";
 import { clientDelegations, clients, roles } from "@iam/db/schema";
 import { seedClient, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedRole } from "@iam/db/testing/seed";
-import { toClientAdminDetailDto } from "@iam/domain/client";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
@@ -284,7 +277,7 @@ test("no-op normalizes config, audits intent, preserves timestamps; required fai
   const committed = await request(http(candidate), "selectProtocol", {
     config: custom,
   });
-  expect(JSON.stringify(committed.body)).toContain(ApiErrorCode.AdminMutationCommitted);
+  expect(JSON.stringify(committed.body)).toContain(DirectoryErrorCode.AdminMutationCommitted);
   const committedFacts = await facts();
   expect(committedFacts.clients[0]!.ssoConfig).toEqual(custom);
   expect(committedFacts.audits).toHaveLength(3);
@@ -399,7 +392,7 @@ test("actual audit failure never delivers secret or its driver-error cause", asy
   logger.error.mockClear();
   const denied = await secretRequest(http(createClientSsoAdapter(broken)), "readSecret");
   expect(denied.status).toBe(500);
-  expect(denied.text).toContain(ApiErrorCode.AdminClientSecretReadAuditFailed);
+  expect(denied.text).toContain(DirectoryErrorCode.AdminClientSecretReadAuditFailed);
   expect(denied.text).not.toContain(secret);
   expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
   expect(await facts()).toEqual(before);

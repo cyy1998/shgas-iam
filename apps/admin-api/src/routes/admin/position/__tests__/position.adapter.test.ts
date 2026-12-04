@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { createPositionService } from "@admin-api/services/position/position.service";
 import { employmentPosition, employmentRecord } from "@admin-api/test/employment";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { Context, Hono } from "hono";
 import {
   addTestAdminAuthorizationMiddleware,

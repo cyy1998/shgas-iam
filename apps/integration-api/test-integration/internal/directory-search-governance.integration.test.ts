@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
-import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { organizationDocuments, userDocuments } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient } from "@iam/db/testing/seed";

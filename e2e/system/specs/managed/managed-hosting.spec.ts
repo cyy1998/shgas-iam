@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   ORGANIZATION_REBUILD_JOB_NAME,
   OrganizationRebuildJobPayloadSchema,

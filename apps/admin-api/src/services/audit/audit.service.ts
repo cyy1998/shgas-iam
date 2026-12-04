@@ -1,9 +1,9 @@
-import type { AuditDetails } from "@iam/contracts/audit";
-import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts/audit";
-import { AuditLogDtoSchema } from "@iam/domain/audit";
+import type { AuditDetails } from "@iam/contracts-directory/audit";
+import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts-directory/audit";
 import type { AuditLogInput } from "./audit.context";
 import type { AuditRepository } from "./audit.repository";
 import type { AuditLogPaginationQueryDto } from "./audit.type";
+import { AuditLogDtoSchema } from "./audit-log.schema";
 
 function enrichAuditDetails(input: AuditLogInput): AuditDetails {
   const details = { ...(input.details ?? {}) };

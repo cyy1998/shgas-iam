@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { ClientSsoProtocol, OidcClientType } from "@iam/contracts";
+import { ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
 import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 

@@ -8,7 +8,8 @@ import {
 } from "@admin-api/services/session-management/session-management.error";
 import { addTestAdminAuthorizationMiddleware, testAdminAuthorizationPolicy } from "@admin-api/test/admin-authorization";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { type CreateSessionManagementAdapterDeps, createSessionManagementAdapter } from "../session-management.adapter";
@@ -171,20 +172,20 @@ test("maps a numeric REST path parameter into the same restriction release input
 const privateFailure = new Error("private-provider-diagnostic");
 
 test.each([
-  [new AdminSessionCurrentProtectedError(), ApiErrorCode.AdminSessionCurrentProtected, 409, "CONFLICT"],
+  [new AdminSessionCurrentProtectedError(), DirectoryErrorCode.AdminSessionCurrentProtected, 409, "CONFLICT"],
   [
     new AdminLoginStateUnavailableError(privateFailure),
-    ApiErrorCode.AdminLoginStateUnavailable,
+    DirectoryErrorCode.AdminLoginStateUnavailable,
     503,
     "INTERNAL_SERVER_ERROR",
   ],
   [
     new AdminLoginStateAuditFailedAfterEffectError(privateFailure),
-    ApiErrorCode.AdminLoginStateAuditFailedAfterEffect,
+    DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
     500,
     "INTERNAL_SERVER_ERROR",
   ],
-  [new AdminLoginStateAuditFailedError(privateFailure), ApiErrorCode.InternalError, 500, "INTERNAL_SERVER_ERROR"],
+  [new AdminLoginStateAuditFailedError(privateFailure), CommonErrorCode.InternalError, 500, "INTERNAL_SERVER_ERROR"],
 ] as const)("maps session error %s safely through both transports", async (error, serviceCode, status, rpcCode) => {
   const { rest, rpc, revokeSessions, releaseLoginRestriction } = fixture();
   revokeSessions.mockRejectedValue(error);

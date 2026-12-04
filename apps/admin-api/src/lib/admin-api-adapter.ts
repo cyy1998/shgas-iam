@@ -1,8 +1,8 @@
+import { mapCustomErrorToTRPCError, publicProcedure } from "@admin-api/lib/trpc";
 import { authorizeAdminOperationForContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import type { AdminOperationId } from "@admin-api/services/admin-authorization/admin-operation.registry";
-import type { ApiEnvelope } from "@iam/api-core/http";
-import * as resp from "@iam/api-core/http";
-import { mapCustomErrorToTRPCError, publicProcedure } from "@iam/api-core/trpc";
+import type { ApiEnvelope } from "@iam/contracts-core/http";
+import * as resp from "@iam/contracts-core/http";
 import type { Context, Env, TypedResponse } from "hono";
 import type { JSONParsed } from "hono/utils/types";
 import type { z } from "zod";

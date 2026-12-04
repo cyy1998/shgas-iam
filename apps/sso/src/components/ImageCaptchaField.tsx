@@ -1,5 +1,5 @@
 import { ReloadOutlined } from "@ant-design/icons";
-import { ApiErrorCode, type ImageCaptchaChallenge } from "@iam/contracts";
+import { AuthErrorCode, type ImageCaptchaChallenge } from "@iam/contracts-auth";
 import { ServiceError } from "@sso/lib/request";
 import { fetchImageCaptcha, verifyImageCaptcha } from "@sso/services/image-captcha";
 import { Button, Input, type InputRef, Space, Spin } from "antd";
@@ -42,7 +42,7 @@ export default function ImageCaptchaField({ ticket, signal, isCancelled, onCance
       setAnswer("");
     } catch (error) {
       if (isCancelled()) return;
-      if (error instanceof ServiceError && error.code === ApiErrorCode.ImageCaptchaTicketExpired) {
+      if (error instanceof ServiceError && error.code === AuthErrorCode.ImageCaptchaTicketExpired) {
         setTicketExpired(true);
       }
       setStatus(errorMessage(error));
@@ -75,7 +75,7 @@ export default function ImageCaptchaField({ ticket, signal, isCancelled, onCance
       }
     } catch (error) {
       if (isCancelled()) return;
-      if (error instanceof ServiceError && error.code === ApiErrorCode.ImageCaptchaTicketExpired) {
+      if (error instanceof ServiceError && error.code === AuthErrorCode.ImageCaptchaTicketExpired) {
         setTicketExpired(true);
       }
       setStatus(errorMessage(error));

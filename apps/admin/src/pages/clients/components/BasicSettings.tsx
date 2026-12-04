@@ -1,6 +1,6 @@
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type ClientDetailVo, deleteClient, updateClient, updateClientStatus } from "@admin/services/client";
-import { ClientStatus, getClientStatusOptions } from "@iam/contracts";
+import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Card, Form, Input, message, Select, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
 import styles from "../ClientSettings.module.less";

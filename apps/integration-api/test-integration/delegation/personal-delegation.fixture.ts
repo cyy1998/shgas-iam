@@ -1,4 +1,4 @@
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import type { clients } from "@iam/db/schema";
 
 export const personalDelegationClient = {

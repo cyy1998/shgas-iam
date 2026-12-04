@@ -1,4 +1,4 @@
-import type { DocumentPage } from "@iam/contracts";
+import type { DocumentPage } from "@iam/contracts-directory";
 import type { DbClient } from "@iam/db";
 import { asc, count, eq, is, SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable, SelectedFieldsFlat } from "drizzle-orm/pg-core";

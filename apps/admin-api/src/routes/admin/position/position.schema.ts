@@ -4,8 +4,8 @@ import {
   PositionMemberCountDetailSchema,
 } from "@admin-api/services/position/position.schema";
 import { z } from "@hono/zod-openapi";
-import { positionStatusToString } from "@iam/contracts";
-import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts/custom-attributes";
+import { positionStatusToString } from "@iam/contracts-core";
+import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 
 export const PositionCreatedVoSchema = PositionDtoSchema.extend({
   customAttributes: CustomAttributeValuesSchema.optional(),

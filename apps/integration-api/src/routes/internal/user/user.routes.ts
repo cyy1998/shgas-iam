@@ -7,8 +7,9 @@ import {
   StandardErrorResponseSchema,
   ValidationFailureResponseSchema,
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { UserDocumentSchema, UserDocumentSearchResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { UserDocumentSchema } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { UserDocumentSearchResultSchema } from "@iam/contracts-directory";
 import { UserDocumentFilterValidationError } from "@iam/documents/user/query";
 import { UserNameWriteSchema, UsernameWriteSchema } from "@iam/domain/user";
 import { validateDirectorySearchBody } from "../_directory-search-body";

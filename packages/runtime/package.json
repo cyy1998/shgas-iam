@@ -23,7 +23,7 @@
     "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "ioredis": "^6.0.0",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",

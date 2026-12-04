@@ -4,7 +4,7 @@ import type { createAdminLifecycleRevocation } from "@admin-api/composition/sess
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
 import { createUserService } from "@admin-api/services/user/user.service";
-import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts";
+import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { auditLogs, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";

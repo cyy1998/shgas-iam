@@ -1,9 +1,9 @@
-import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
+import { PositionCodeExistsError } from "@admin-api/services/position/contracts";
+import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { compactUpdate, firstRow } from "@iam/db/query-utils";
 import { employments, positions } from "@iam/db/schema";
-import { PositionCodeExistsError } from "@iam/domain/position";
 import { and, count, eq, getTableColumns, inArray } from "drizzle-orm";
 import type { PositionCreateValues, PositionFuzzyQueryDto, PositionUpdateValues } from "./position.type";
 

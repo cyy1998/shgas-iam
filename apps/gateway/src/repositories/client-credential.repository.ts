@@ -1,16 +1,15 @@
-import type { DbClient } from "@iam/db";
-import { clients } from "@iam/db/schema";
-import { eq } from "drizzle-orm";
-import type { GatewayCredentialReader } from "../services/gateway/gateway.port";
+import type { Sql } from "postgres";
+import type { GatewayClientCredential, GatewayCredentialReader } from "../services/gateway/gateway.port";
 
-export function createClientCredentialReader(db: DbClient): GatewayCredentialReader {
+export function createClientCredentialReader(sql: Sql): GatewayCredentialReader {
   return {
     async readByClientCode(clientCode) {
-      const [record] = await db
-        .select({ clientSecret: clients.clientSecret, status: clients.status, isDelete: clients.isDelete })
-        .from(clients)
-        .where(eq(clients.clientCode, clientCode))
-        .limit(1);
+      const [record] = await sql<GatewayClientCredential[]>`
+        SELECT client_secret AS "clientSecret", status, is_delete AS "isDelete"
+        FROM client
+        WHERE client_code = ${clientCode}
+        LIMIT 1
+      `;
       return record ?? null;
     },
   };

@@ -1,13 +1,12 @@
-import type { ApiErrorCode } from "@iam/contracts";
-import { BAD_REQUEST, CONFLICT, NOT_FOUND } from "@iam/contracts/http";
+import { BAD_REQUEST, CONFLICT, NOT_FOUND } from "@iam/contracts-core/http";
 
 export interface DomainBusinessErrorOptions {
-  code: ApiErrorCode | string;
+  code: string;
   httpStatus: number;
 }
 
 export class DomainBusinessError extends Error {
-  public code: ApiErrorCode | string;
+  public code: string;
   public httpStatus: number;
 
   constructor(message: string, options: DomainBusinessErrorOptions) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { EmploymentStatus, UserStatus } from "@iam/contracts";
+import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createEmptyPostgresTestHarness, type PostgresTestHarness } from "@iam/test-support/postgres-test-harness";

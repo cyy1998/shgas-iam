@@ -21,8 +21,8 @@
   },
   "dependencies": {
     "@iam/client-snapshot": "workspace:*",
-    "@iam/client-subject-projection": "workspace:*",
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-auth": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "@iam/session-kernel": "workspace:*",
     "@iam/subject-access": "workspace:*",
     "zod": "^4.6.7"

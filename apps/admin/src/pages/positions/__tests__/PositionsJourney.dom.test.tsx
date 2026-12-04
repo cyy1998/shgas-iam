@@ -1,5 +1,5 @@
 import PositionsPage from "@admin/pages/positions";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { expect, it } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminPositions } from "~admin/test/mocks/fixtures";

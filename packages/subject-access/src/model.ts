@@ -2,7 +2,7 @@ import type {
   SubjectAccessBeginReceipt,
   SubjectAccessMutationReceipt,
   SubjectAccessTransitionTarget,
-} from "@iam/contracts/subject-access";
+} from "@iam/contracts-core/subject-access";
 import { z } from "zod";
 
 export type { SubjectAccessBeginReceipt, SubjectAccessMutationReceipt, SubjectAccessTransitionTarget };

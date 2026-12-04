@@ -1,7 +1,12 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
+import { EmploymentDetailDtoSchema as SharedEmploymentDetailDtoSchema } from "@admin-api/services/employment/contracts";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { EmploymentDateSchema, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts";
-import { EmploymentDetailDtoSchema as SharedEmploymentDetailDtoSchema } from "@iam/domain/employment";
+import {
+  EmploymentDateSchema,
+  EmploymentStatus,
+  OPEN_EMPLOYMENT_STATUSES,
+  OrganizationType,
+} from "@iam/contracts-core";
 
 export const EmploymentDetailDtoSchema = SharedEmploymentDetailDtoSchema.pick({
   id: true,
@@ -29,7 +34,7 @@ export {
   EmploymentDtoSchema,
   EmploymentSchema,
   toEmploymentDto,
-} from "@iam/domain/employment";
+} from "@admin-api/services/employment/contracts";
 
 export const EmploymentAdminPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({

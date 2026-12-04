@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,

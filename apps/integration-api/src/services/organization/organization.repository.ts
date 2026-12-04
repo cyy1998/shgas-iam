@@ -1,4 +1,4 @@
-import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts";
+import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { compactUpdate, firstRow } from "@iam/db/query-utils";

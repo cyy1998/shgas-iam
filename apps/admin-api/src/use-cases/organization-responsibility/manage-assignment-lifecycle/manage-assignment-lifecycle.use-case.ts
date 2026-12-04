@@ -6,11 +6,11 @@ import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.co
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildOrganizationResponsibilityAssignmentLifecycleAudit } from "@admin-api/services/audit/events/organization-responsibility-assignment.audit";
 import type { OrganizationResponsibilityRepository } from "@admin-api/services/organization-responsibility/organization-responsibility.repository";
-import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts";
+import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts-directory";
 import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
-} from "@iam/contracts";
+} from "@iam/contracts-directory";
 import {
   assertOrganizationResponsibilityAssignmentResumeAvailable,
   assertOrganizationResponsibilityAssignmentSlotAvailable,

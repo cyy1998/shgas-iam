@@ -5,8 +5,8 @@ import {
   DocumentUserSchema,
   GLOBAL_ROLE_PREFIX,
   isGlobalRoleCode,
-} from "@iam/contracts";
-import { PublishedCustomAttributesSchema } from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core";
+import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 import { compareCodes } from "./build/user-document-build.helpers";
 

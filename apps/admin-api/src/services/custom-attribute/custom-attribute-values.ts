@@ -2,8 +2,8 @@ import type {
   CustomAttributeEntityType,
   CustomAttributePatch,
   CustomAttributeValues,
-} from "@iam/contracts/custom-attributes";
-import { CustomAttributeDefinitionSchema } from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
+import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";
 import { applyCustomAttributePatch, selectActiveCustomAttributeValues } from "@iam/domain/custom-attributes";
 import { BadRequestError } from "@iam/runtime/errors";
 import type { CustomAttributeDefinitionReader, CustomAttributeValueWritePort } from "./custom-attribute.port";

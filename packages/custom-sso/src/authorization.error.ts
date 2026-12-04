@@ -1,11 +1,12 @@
-import { ApiErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
-import { BAD_REQUEST } from "@iam/contracts/http";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
+import { BAD_REQUEST } from "@iam/contracts-core/http";
 import { CustomError } from "@iam/runtime/errors";
 
 export class InvalidRedirectUriError extends CustomError {
   constructor(message: string = "非法重定向地址") {
     super(message, {
-      code: ApiErrorCode.InvalidRedirectUri,
+      code: AuthErrorCode.InvalidRedirectUri,
       httpStatus: BAD_REQUEST,
     });
     this.name = "InvalidRedirectUriError";
@@ -15,7 +16,7 @@ export class InvalidRedirectUriError extends CustomError {
 export class InvalidSsoClientError extends CustomError {
   constructor(message: string = "非法Client") {
     super(message, {
-      code: ApiErrorCode.InvalidSsoClient,
+      code: AuthErrorCode.InvalidSsoClient,
       httpStatus: BAD_REQUEST,
     });
     this.name = "InvalidSsoClientError";

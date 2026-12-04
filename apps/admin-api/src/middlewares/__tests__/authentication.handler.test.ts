@@ -1,11 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
+import { createTRPCContext } from "@admin-api/lib/trpc";
 import { createAdminRootAuthenticationHandlers } from "@admin-api/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import { createAdminAuthorizationContextHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { UserDetailDto } from "@admin-api/services/user/user.type";
-import { createTRPCContext } from "@iam/api-core/trpc";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import { UserNotFoundError } from "@iam/domain/user";
 import type { UserSession } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";

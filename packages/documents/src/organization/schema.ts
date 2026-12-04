@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   OrganizationDocumentQueryableSchema,
   OrganizationDocumentSchema as PublicOrganizationDocumentSchema,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { searchStructureFromSchema } from "@iam/filter-engine";
 import type { z } from "zod";
 

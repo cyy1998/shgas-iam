@@ -13,9 +13,9 @@ import { prepareCustomAttributeWrite } from "@admin-api/services/custom-attribut
 import { EmploymentDetailDtoSchema, toEmploymentDto } from "@admin-api/services/employment/employment.schema";
 import type { SessionEffectSchema } from "@admin-api/services/session-management/session-management.schema";
 import { UserDtoSchema, UserProfileDetailSchema } from "@admin-api/services/user/user.schema";
-import { ApiErrorCode, EmploymentStatus, UserStatus } from "@iam/contracts";
-import { CustomAttributeDefinitionSchema } from "@iam/contracts/custom-attributes";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { CommonErrorCode, EmploymentStatus, UserStatus } from "@iam/contracts-core";
+import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { selectActiveCustomAttributeValues } from "@iam/domain/custom-attributes";
 import {
   UserHasOpenClientDelegationError,
@@ -484,7 +484,7 @@ export function createUserService(deps: AdminUserServiceDeps) {
         const binding = await tx.userRepository.lockWecomExternalBinding(current.id, bindingId);
         if (binding === null) {
           throw new CustomError("企业微信绑定不存在", {
-            code: ApiErrorCode.NotFound,
+            code: CommonErrorCode.NotFound,
             httpStatus: HttpStatusCodes.NOT_FOUND,
           });
         }

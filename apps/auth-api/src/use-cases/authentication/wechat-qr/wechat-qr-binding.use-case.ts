@@ -6,8 +6,8 @@ import {
   createHumanVerificationContext,
   type HumanVerificationContext,
 } from "@auth-api/services/human-verification/human-verification.type";
-import { ApiErrorCode } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { CustomError } from "@iam/runtime/errors";
 import { consumeTransactionRollbackConfirmation } from "@iam/unit-of-work";
 import { LoginFailedError } from "../login.error";
@@ -22,7 +22,7 @@ import type { WechatQrDesktopContinuation } from "./wechat-qr-completion.use-cas
 
 class BindingUnavailable extends CustomError {
   constructor(message: string) {
-    super(message, { code: ApiErrorCode.InternalError, httpStatus: SERVICE_UNAVAILABLE });
+    super(message, { code: CommonErrorCode.InternalError, httpStatus: SERVICE_UNAVAILABLE });
   }
 }
 

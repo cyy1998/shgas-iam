@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { relations } from "@iam/db/relations";
 import { userDocuments } from "@iam/db/schema";
 import { seedUser } from "@iam/db/testing/seed";
@@ -85,7 +86,7 @@ describe("Internal User Document Detail", () => {
     expect(login).toEqual({ username: "user-1", name: "User 1", mobile: "13800000000" });
     expect(mobile).toBe("13800000000");
     expect(fullDocumentError).toMatchObject({ httpStatus: 503 });
-    expect(oldSchemaError).toMatchObject({ code: ApiErrorCode.UserNotFound, httpStatus: 404 });
+    expect(oldSchemaError).toMatchObject({ code: DirectoryErrorCode.UserNotFound, httpStatus: 404 });
   });
 
   test("narrow reads preserve SQL NULL mobile and detect ambiguous usernames", async () => {
@@ -150,7 +151,7 @@ describe("Internal User Document Detail", () => {
 
     expect(current).toMatchObject({ username: "user-1", employments: [] });
     expect(staleError).toMatchObject({
-      code: ApiErrorCode.UserNotFound,
+      code: DirectoryErrorCode.UserNotFound,
       httpStatus: 404,
     });
   });

@@ -2,8 +2,9 @@ import type { PrepareWechatQrContinuation } from "@auth-api/use-cases/authentica
 import { z } from "@hono/zod-openapi";
 import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
-import { ApiErrorCode, ContinuationHandleSchema } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { ContinuationHandleSchema } from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { createCustomSsoWechatQrContinuation } from "@iam/custom-sso/wechat-qr";
 import { type createOidcWechatQrContinuation, OidcProtocolError, OidcStateUnavailableError } from "@iam/oidc/wechat-qr";
 import { BadRequestError, CustomError } from "@iam/runtime/errors";
@@ -52,7 +53,7 @@ export function createWechatQrContinuationHttp(deps: {
     ) {
       c.header("Retry-After", String(deps.retryAfterSeconds));
       return new CustomError("登录服务暂时不可用", {
-        code: ApiErrorCode.InternalError,
+        code: CommonErrorCode.InternalError,
         httpStatus: SERVICE_UNAVAILABLE,
       });
     }

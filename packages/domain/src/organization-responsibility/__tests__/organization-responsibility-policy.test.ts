@@ -4,7 +4,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   assertOrganizationResponsibilityAssignmentResumeAvailable,
   assertOrganizationResponsibilityAssignmentSlotAvailable,

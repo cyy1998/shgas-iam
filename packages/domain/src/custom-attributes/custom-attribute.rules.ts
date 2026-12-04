@@ -3,7 +3,7 @@ import type {
   CustomAttributePatch,
   CustomAttributeValue,
   CustomAttributeValues,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 
 const DateSchema = z.iso.date();

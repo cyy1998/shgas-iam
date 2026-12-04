@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { ContinuationHandleSchema, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { ContinuationHandleSchema } from "@iam/contracts-auth";
+import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { z } from "zod";
 
 export interface CustomSsoStateRedis {

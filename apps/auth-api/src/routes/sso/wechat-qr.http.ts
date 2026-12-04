@@ -15,18 +15,18 @@ import type {
   WechatQrDesktopContinuation,
 } from "@auth-api/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import { createRouter } from "@iam/api-core/core/create-router";
-import * as resp from "@iam/api-core/http";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
 import {
-  ApiErrorCode,
   IMAGE_CAPTCHA_PROOF_HEADER,
   WechatQrBindPasswordSchema,
   WechatQrBindSmsSchema,
   WechatQrIdSchema,
   WechatQrSendSmsSchema,
   WechatQrStartResultSchema,
-} from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+} from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -69,7 +69,7 @@ export function createWechatQrDesktopRouter(options: {
     if (c.req.method === "POST") {
       const origin = c.req.header("Origin");
       if (c.req.header("Sec-Fetch-Site") === "cross-site" || (origin && origin !== options.ssoOrigin)) {
-        return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
+        return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
       }
     }
     await next();
@@ -87,7 +87,7 @@ export function createWechatQrDesktopRouter(options: {
       expiresAt: continuation.expiresAt,
       device: coarseDevice(c.req.header("User-Agent")),
     });
-    if (!request) return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求已失效"), HttpStatusCodes.BAD_REQUEST);
+    if (!request) return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求已失效"), HttpStatusCodes.BAD_REQUEST);
     return c.json(resp.ok(WechatQrStartResultSchema.parse({ decision: "scan", ...request })));
   });
   const { complete, binding, prepareContinuation } = options;
@@ -124,7 +124,7 @@ export function createWechatQrDesktopRouter(options: {
     router.post("/:requestId/complete", async (c) => {
       const requestId = WechatQrIdSchema.safeParse(c.req.param("requestId"));
       if (!requestId.success)
-        return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
+        return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
       const continuation = await options.inspect(c);
       return await finish(c, continuation, requestId.data, auditContext(c, "complete"));
     });
@@ -142,7 +142,7 @@ export function createWechatQrDesktopRouter(options: {
         router.post(`/:requestId/${suffix}`, bodyLimit({ maxSize: 12_288 }), async (c) => {
           const requestId = WechatQrIdSchema.safeParse(c.req.param("requestId"));
           if (!requestId.success)
-            return c.json(resp.fail(ApiErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
+            return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求无效"), HttpStatusCodes.BAD_REQUEST);
           const continuation = await options.inspect(c);
           const requestContext = auditContext(c, suffix);
           if (!completesLogin) {
@@ -155,11 +155,11 @@ export function createWechatQrDesktopRouter(options: {
           }
           if (authorization.kind !== "authorized") return c.json(resp.ok({ decision: authorization.kind }));
           if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
-            return c.json(resp.fail(ApiErrorCode.BadRequest, "绑定请求无效"), HttpStatusCodes.BAD_REQUEST);
+            return c.json(resp.fail(CommonErrorCode.BadRequest, "绑定请求无效"), HttpStatusCodes.BAD_REQUEST);
           }
           const input = schema.safeParse(await c.req.json().catch(() => null));
           if (!input.success) {
-            return c.json(resp.fail(ApiErrorCode.BadRequest, "绑定请求无效"), HttpStatusCodes.BAD_REQUEST);
+            return c.json(resp.fail(CommonErrorCode.BadRequest, "绑定请求无效"), HttpStatusCodes.BAD_REQUEST);
           }
           const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
           const result = await subjectAccess

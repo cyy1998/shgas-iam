@@ -10,7 +10,7 @@
 
 ### 启动环境变量校验
 
-- 后端服务与 CLI 的启动环境变量 schema 统一复用 `@iam/runtime/env-schema` 的校验原语，并通过 `parseEnvSchema` 解析。运行时在自己的 schema 中声明必填条件与跨字段规则。
+- IAM 后端 API、Worker 与 Ops 的启动环境变量 schema 复用 `@iam/runtime/env-schema` 的校验原语，并通过 `parseEnvSchema` 解析。运行时在自己的 schema 中声明必填条件与跨字段规则。Gateway 的启动校验实现位于应用内部。
 - 允许配置 IP 地址、`localhost` 或内网主机名的 HTTP(S) 端点使用 `httpUrlString()` 或 `optionalHttpUrlString()`，禁止直接使用 `z.httpUrl()`。
 - 启动校验错误只报告失败的变量名与预先定义的规则说明，可按运行时约定只列变量名。异常、标准错误与日志均禁止回显原始配置值。
 
@@ -27,7 +27,7 @@
 
 ### HTTP 响应与 OpenAPI
 
-- 成功 JSON 使用 `@iam/api-core/http` 的 `c.json(resp.ok(data))`，显式失败使用 `resp.fail(...)`；已有 error middleware 可映射的 domain/API error 直接 throw。OpenAPI route 与非 200 状态码使用 `@iam/contracts/http` 数字字面量常量。
+- 成功 JSON 使用 `@iam/contracts-core/http` 的 `c.json(resp.ok(data))`，显式失败使用 `resp.fail(...)`；已有 error middleware 可映射的 domain/API error 直接 throw。OpenAPI route 与非 200 状态码使用 `@iam/contracts-core/http` 数字字面量常量。
 
 ## 事务与写入恢复
 
@@ -69,7 +69,7 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 - **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../packages/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
 - **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../packages/subject-access/README.md) 许可；[Session Kernel](../../packages/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
 - **登录限制（`@iam/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
-- **主体投影（`@iam/client-subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO `/wire` 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
+- **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
 - **应用委托（`@iam/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。
 
 ### Custom SSO、OIDC 与企微扫码续接

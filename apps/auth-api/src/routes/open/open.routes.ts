@@ -10,12 +10,12 @@ import {
   IMAGE_CAPTCHA_PROOF_HEADER,
   IMAGE_CAPTCHA_TICKET_HEADER,
   PasswordResetResultSchema,
-  PublicClientStatusDtoSchema,
   PublicSmsUsageSchema,
   SMS_CODE_PATTERN,
   SmsSendResultSchema,
-} from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+} from "@iam/contracts-auth";
+import { PublicClientStatusDtoSchema } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { retryAfter, smsSendErrors } from "../sms-send.openapi";
 import { MaskedMobileSchema } from "./open.schema";
 

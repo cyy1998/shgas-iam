@@ -67,7 +67,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 - `apps/admin-api/src/routes/admin/` 禁止新增纯转发 `*.trpc.ts` 壳文件，tRPC router 直接由 `*.adapter.ts` 暴露并在 composition 挂载。
 - `apps/admin-api/test-integration/` 与 `apps/integration-api/test-integration/` 中，核心目录表（`users`、`organizations`、`positions`、`employments`、`roles`、`clients`）禁止绕过 `@iam/db/testing/seed` 做裸 `.insert(...)`，仅允许在 `captureRejection` / `expectRejection` 直接断言数据库约束失败时调用。
 
-应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再复制共享 `packages/`、目标应用和所需的跨应用编译期依赖（例如 Admin 的 `apps/admin-api/`），通过 `--filter <target>...` 离线安装。架构守卫沿最终阶段的 `FROM` 与 `COPY --from` 追踪参与构建的阶段，并将其中的 `COPY packages/` 计入共享包闭包。守卫追踪字面量 `COPY` 中测试支撑包的位置，拦截最终阶段继承该包或复制包含它的父目录。后端最终阶段只接收 `pnpm deploy --prod` 的产物，前端最终阶段接收静态资源与 Nginx 配置。实际镜像构建由 L3 E2E 和宿主机的 Ops 镜像冒烟验证。
+应用 Dockerfile 先按锁文件运行 `pnpm fetch`，再逐个复制目标应用和工作区依赖。前端镜像复制构建闭包，后端镜像复制生产闭包。两者均使用 `--filter <target>...` 离线安装。架构守卫沿 `FROM` 与 `COPY --from` 校验参与最终镜像构建的阶段。后端最终阶段接收 `pnpm deploy --prod` 的产物，前端最终阶段接收静态资源与 Nginx 配置。实际镜像由 L3 E2E 和 Ops 镜像冒烟测试验证。
 
 ### 专用资源与隔离
 
@@ -80,7 +80,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 ### 共享测试夹具
 
 - `@iam/test-support` 提供原生 PostgreSQL 克隆与空库夹具、专用 URL 校验、独占 Redis 夹具与数据库重置，以及作用域清理和按登记逆序执行的清理栈。
-- `@iam/test-support` 的 `/external-test-resources`、`/assertions` 与 `/fakes` 支持 Node 和 Bun。架构守卫禁止这些入口及其本地依赖导入或重新导出 `bun` 及 `bun:*`。Bun 的 Redis 生命周期钩子由 `/bun-redis` 提供。
+- `@iam/test-support` 的 `/external-test-resources` 与 `/assertions` 支持 Node 和 Bun。架构守卫禁止这些入口及其本地依赖导入或重新导出 `bun` 及 `bun:*`。Bun 的 Redis 生命周期钩子由 `/bun-redis` 提供。
 - 需要 Drizzle 的集成测试从 `@iam/db/testing` 获取夹具工厂或文件级生命周期钩子。测试数据优先通过 `@iam/db/testing/seed` 写入，组织 Seeder 同时生成路径和闭包；`apps/admin-api` 与 `apps/integration-api` 集成测试对核心目录表的写入由架构守卫强制走 Seeder（数据库约束失败断言除外）。需要发布 User Document 时使用 `@iam/documents/testing` 的发布辅助。
 
 ## Full-system E2E

@@ -4,6 +4,11 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import {
+  type EmploymentDetail,
+  EmploymentNotEditableError,
+  EmploymentNotFoundError,
+} from "@admin-api/services/employment/contracts";
 import type { AdminEmploymentRecordUpdate, EmploymentUpdateDto } from "@admin-api/services/employment/employment.type";
 import type { EmploymentLifecycleDocumentChange } from "@iam/assignment-resolution/employment-lifecycle";
 import {
@@ -12,8 +17,7 @@ import {
   updateLockedEmployment,
 } from "@iam/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts";
-import { type EmploymentDetail, EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
+import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import {
   assertValidEmploymentPeriod,
   type EmploymentPeriod,

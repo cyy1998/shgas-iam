@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { LoginFailedError } from "@auth-api/use-cases/authentication/login.error";
 import { createLoginWithOaUseCase } from "@auth-api/use-cases/authentication/login-with-oa/login-with-oa.use-case";
-import { UserType } from "@iam/contracts";
+import { UserType } from "@iam/contracts-core";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { sm3 } from "sm-crypto";

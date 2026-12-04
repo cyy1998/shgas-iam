@@ -1,6 +1,6 @@
+import type { RoleAssignmentDto } from "@admin-api/services/role/contracts";
 import type { z } from "@hono/zod-openapi";
-import type { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
-import type { RoleAssignmentDto } from "@iam/domain/role";
+import type { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import type {
   RoleAssignmentCreateDtoSchema,
   RoleAssignmentPaginationQueryDtoSchema,
@@ -27,7 +27,7 @@ export type {
   RoleAssignmentTargetSummaryDto,
   RoleClientSummaryDto,
   RoleDetailDto,
-} from "@iam/domain/role";
+} from "@admin-api/services/role/contracts";
 
 export type AdminRoleAssignmentRecord = Omit<RoleAssignmentDto, "target">;
 

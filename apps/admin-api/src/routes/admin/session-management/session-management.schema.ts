@@ -1,3 +1,4 @@
+import { createPageResultSchema } from "@admin-api/lib/pagination/schema";
 import {
   AdminLoginRestrictionReleaseResultSchema,
   AdminSessionRevokeResultSchema,
@@ -18,7 +19,6 @@ import {
   AdminSessionOperatingSystem,
 } from "@admin-api/services/session-management/session-management.type";
 import { z } from "@hono/zod-openapi";
-import { createPageResultSchema } from "@iam/api-core/core/pagination/schema";
 import { CapturedSessionSchema } from "@iam/session-kernel";
 
 export const SessionManagementListSessionsInputSchema = z

@@ -1,4 +1,4 @@
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import {
   InternalErrorResponseSchema,
   StandardErrorResponseSchema,

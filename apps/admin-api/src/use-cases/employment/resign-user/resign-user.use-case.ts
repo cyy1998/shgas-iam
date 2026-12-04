@@ -4,7 +4,7 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { buildEmploymentResignUserAudit } from "@admin-api/services/audit/events/employment.audit";
 import { endLockedEmployments } from "@iam/assignment-resolution/employment-lifecycle";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { getEmploymentDate } from "@iam/domain/employment/employment-date";
 import { UserNotFoundError } from "@iam/domain/user";
 import type { ResignUserEligibilityReaderPort, ResignUserTarget, ResignUserUseCaseDeps } from "./resign-user.port";

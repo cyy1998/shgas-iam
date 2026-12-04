@@ -4,7 +4,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { employments, organizationResponsibilityAssignments, organizations, positions, users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 

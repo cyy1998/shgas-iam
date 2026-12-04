@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
 import type { LoginWithMobileDeps } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
 import { createLoginWithMobileUseCase } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { LoginRestrictionUnavailableError } from "@iam/login-restriction";
 import { CustomError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -221,7 +221,7 @@ test("stops before lookup when human verification is required", async () => {
   const fixture = createFixture();
   fixture.ensureActionAllowed.mockRejectedValue(
     new CustomError("需要人机校验", {
-      code: ApiErrorCode.HumanVerificationRequired,
+      code: AuthErrorCode.HumanVerificationRequired,
     }),
   );
 
@@ -232,7 +232,7 @@ test("stops before lookup when human verification is required", async () => {
       phoneNumber: userDetail.mobile,
     })
     .catch((error: unknown) => error);
-  expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+  expect(failure).toHaveProperty("code", AuthErrorCode.HumanVerificationRequired);
 
   expect(fixture.deps.users.getActiveUserByMobile).not.toHaveBeenCalled();
   expect(fixture.consume).not.toHaveBeenCalled();

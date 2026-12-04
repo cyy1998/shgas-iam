@@ -7,6 +7,7 @@ import { createEmploymentAdapter } from "@admin-api/routes/admin/employment/empl
 import { createEmploymentRoute } from "@admin-api/routes/admin/employment/employment.index";
 import type { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
+import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@admin-api/services/employment/contracts";
 import { EmploymentAdminPaginationQueryDtoSchema } from "@admin-api/services/employment/employment.schema";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
@@ -18,7 +19,7 @@ import {
   PositionStatus,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import {
   organizationResponsibilityAssignments as assignments,
@@ -34,8 +35,6 @@ import {
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
-
-import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createSubjectAccessBarrier } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";

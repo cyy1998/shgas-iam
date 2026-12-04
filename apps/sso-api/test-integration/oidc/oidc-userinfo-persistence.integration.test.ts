@@ -10,7 +10,7 @@ import {
   RoleAssignmentTargetType,
   RoleKind,
   RoleType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { relations } from "@iam/db/relations";
 import {
   clients,

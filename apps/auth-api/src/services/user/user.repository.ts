@@ -1,5 +1,5 @@
 import type { WechatExternalIdentity } from "@auth-api/services/authentication/wechat-qr-identity.type";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow } from "@iam/db/query-utils";

@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
-import { UserType } from "@iam/contracts";
+import { UserType } from "@iam/contracts-core";
 import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";

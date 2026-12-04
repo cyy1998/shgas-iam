@@ -1,4 +1,4 @@
-import type { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import type { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { createResolver } from "./internal/resolver.ts";
 

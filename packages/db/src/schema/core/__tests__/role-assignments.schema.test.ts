@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { insertRoleAssignmentSchema, roleAssignments } from "../role-assignments";
 

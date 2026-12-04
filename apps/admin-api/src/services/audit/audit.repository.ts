@@ -1,4 +1,4 @@
-import type { AuditLogWrite } from "@iam/contracts/audit";
+import type { AuditLogWrite } from "@iam/contracts-directory/audit";
 import type { DbClient } from "@iam/db";
 import { firstRow, ilikeContainsIf } from "@iam/db/query-utils";
 import { auditLogs } from "@iam/db/schema";

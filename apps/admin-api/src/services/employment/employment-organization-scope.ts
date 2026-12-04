@@ -1,4 +1,4 @@
-import { EmploymentOrganizationScopeMismatchError } from "@iam/domain/employment";
+import { EmploymentOrganizationScopeMismatchError } from "@admin-api/services/employment/contracts";
 
 export async function assertEmploymentOrganizationScope(
   organizationReader: {

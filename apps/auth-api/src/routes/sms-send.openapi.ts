@@ -4,8 +4,8 @@ import {
   InternalErrorResponseSchema,
   StandardErrorResponseSchema,
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { ApiErrorCode } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 export const retryAfter = {
   "Retry-After": { schema: { type: "integer" as const, minimum: 1 }, description: "可重试前等待秒数" },
@@ -29,7 +29,7 @@ export const bindingSmsSendErrors = {
   [HttpStatusCodes.INTERNAL_SERVER_ERROR]: {
     ...jsonContent(
       z.union([
-        StandardErrorResponseSchema.extend({ code: z.literal(ApiErrorCode.SmsSendFailed) }),
+        StandardErrorResponseSchema.extend({ code: z.literal(AuthErrorCode.SmsSendFailed) }),
         InternalErrorResponseSchema,
       ]),
       "短信发送失败或服务器内部错误。网关发送失败时可能返回 Retry-After。",

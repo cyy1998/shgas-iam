@@ -4,13 +4,13 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { HttpStatusCodes } from "@iam/contracts/http";
 import {
   DelegationCreateSchema,
   DelegationDetailSchema,
   DelegationSearchSchema,
   DelegationUpdateSchema,
-} from "@iam/delegation/wire";
+} from "@iam/contracts-core/delegation";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const createInput = DelegationCreateSchema.omit({ delegatorUsername: true }).required({ clientId: true });
 const searchInput = DelegationSearchSchema.extend({ direction: z.enum(["outgoing", "incoming"]).default("outgoing") });

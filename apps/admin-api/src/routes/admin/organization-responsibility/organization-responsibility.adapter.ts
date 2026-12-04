@@ -1,5 +1,6 @@
 import type { AdminApiOperationContext } from "@admin-api/lib/admin-api-adapter";
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { resolveAdminOrganizationResponsibilityAuthorizationForContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import type { AdminOperationId } from "@admin-api/services/admin-authorization/admin-operation.registry";
 import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
@@ -13,12 +14,9 @@ import type { OrganizationResponsibilityService } from "@admin-api/services/orga
 import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { CreateOrganizationResponsibilityAssignmentUseCase } from "@admin-api/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
 import type { ManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@admin-api/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
-import { router } from "@iam/api-core/trpc";
-import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts";
-import {
-  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-} from "@iam/contracts";
+import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
+import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
+import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";
 import { z } from "zod";
 import type * as routes from "./organization-responsibility.routes";
 

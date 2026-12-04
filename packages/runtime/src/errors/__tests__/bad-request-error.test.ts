@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { ApiErrorCode } from "@iam/contracts";
-import { BAD_REQUEST } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { BAD_REQUEST } from "@iam/contracts-core/http";
 import { BadRequestError, isApiRuntimeError } from "@iam/runtime/errors";
 
 test("accepts own and structural business errors with a caller-readable HTTP status", () => {
   for (const error of [
     new BadRequestError("非法请求"),
-    Object.assign(new Error("非法请求"), { code: ApiErrorCode.BadRequest, httpStatus: BAD_REQUEST }),
+    Object.assign(new Error("非法请求"), { code: CommonErrorCode.BadRequest, httpStatus: BAD_REQUEST }),
   ]) {
     expect(isApiRuntimeError(error)).toBe(true);
-    expect(error).toMatchObject({ code: ApiErrorCode.BadRequest, httpStatus: BAD_REQUEST, message: "非法请求" });
+    expect(error).toMatchObject({ code: CommonErrorCode.BadRequest, httpStatus: BAD_REQUEST, message: "非法请求" });
   }
 });
 

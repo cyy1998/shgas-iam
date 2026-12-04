@@ -6,7 +6,7 @@ import {
   OidcScope,
   SubjectClaim,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { clients } from "@iam/db/schema";
 import { smsBindingMobile, smsBindingUsername } from "../stubs/sms-provider";
 import { wecomBoundMember, wecomUnlinkMember } from "../stubs/wecom-provider";

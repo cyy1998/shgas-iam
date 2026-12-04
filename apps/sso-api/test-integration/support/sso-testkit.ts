@@ -5,7 +5,6 @@ import type { ClientSnapshotValue } from "@iam/client-snapshot";
 import { ClientSnapshotUnavailableError } from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
-import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
@@ -13,7 +12,8 @@ import {
   OidcClientType,
   OidcScope,
   SubjectClaim,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import type { SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import type { CustomSsoAuthorizationOptions } from "@iam/custom-sso";
 import { createCustomSsoRedisTestScope } from "@iam/custom-sso/testing";
 import { relations } from "@iam/db/relations";

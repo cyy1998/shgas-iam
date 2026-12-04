@@ -1,6 +1,6 @@
 import { getContextValue } from "@iam/api-core/core/request-context";
-import * as resp from "@iam/api-core/http";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { DelegationService } from "@iam/delegation";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import { getApiAuditRequestContext, getInternalAuditActor } from "@integration-api/services/audit/audit.context";

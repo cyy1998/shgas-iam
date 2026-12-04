@@ -18,8 +18,8 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
 import type { PublicBindings } from "@iam/api-core/types";
-import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
+import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { createCustomSsoOperations } from "@iam/custom-sso";
 import { createRootSessionService } from "@iam/custom-sso/root-session";
 import type { AuditLogWriter } from "@iam/db/audit";

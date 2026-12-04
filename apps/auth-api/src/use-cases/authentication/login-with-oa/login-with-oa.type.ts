@@ -1,5 +1,5 @@
-import type { UserType } from "@iam/contracts";
-import type { AuditRequestContext } from "@iam/contracts/audit";
+import type { UserType } from "@iam/contracts-core";
+import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export interface LoginWithOaInput {
   clientCode: string;

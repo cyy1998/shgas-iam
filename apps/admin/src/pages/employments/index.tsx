@@ -6,7 +6,7 @@ import EmploymentDetailDrawer from "@admin/pages/employments/components/Employme
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
-import { type EmploymentStatus, getEmploymentStatusOptions, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
+import { type EmploymentStatus, getEmploymentStatusOptions, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { Alert, Button, Input, message, Select, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";

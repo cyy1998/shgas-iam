@@ -1,4 +1,4 @@
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import type { ClientSnapshotReader } from "./contract";
 
 export async function acquireIamRootClient(clients: ClientSnapshotReader) {

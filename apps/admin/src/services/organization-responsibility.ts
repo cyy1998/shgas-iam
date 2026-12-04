@@ -1,6 +1,7 @@
 import { apiClient } from "@admin/lib/api-client";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type AdminOrganizationResponsibilityInputs = inferRouterInputs<AppRouter>["admin"]["organizationResponsibility"];
@@ -119,27 +120,27 @@ function toOrganizationResponsibilityMutationErrorKind(
 ): OrganizationResponsibilityMutationErrorKindValue {
   const data = getTransportErrorData(error);
   const serviceCode = data?.serviceCode;
-  if (serviceCode === ApiErrorCode.ValidationFailed) return OrganizationResponsibilityMutationErrorKind.Validation;
+  if (serviceCode === CommonErrorCode.ValidationFailed) return OrganizationResponsibilityMutationErrorKind.Validation;
   if (
-    serviceCode === ApiErrorCode.OrganizationResponsibilityAssignmentNotFound ||
-    serviceCode === ApiErrorCode.EmploymentNotFound ||
-    serviceCode === ApiErrorCode.OrganizationNotFound
+    serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentNotFound ||
+    serviceCode === DirectoryErrorCode.EmploymentNotFound ||
+    serviceCode === DirectoryErrorCode.OrganizationNotFound
   ) {
     return OrganizationResponsibilityMutationErrorKind.NotFound;
   }
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityHolderEmploymentUnavailable)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityHolderEmploymentUnavailable)
     return OrganizationResponsibilityMutationErrorKind.HolderUnavailable;
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityTargetOrganizationUnavailable)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityTargetOrganizationUnavailable)
     return OrganizationResponsibilityMutationErrorKind.TargetUnavailable;
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityAssignmentNotOpen)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen)
     return OrganizationResponsibilityMutationErrorKind.NotOpen;
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityAssignmentDuplicateOpen)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentDuplicateOpen)
     return OrganizationResponsibilityMutationErrorKind.Duplicate;
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityAssignmentCardinalityConflict)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentCardinalityConflict)
     return OrganizationResponsibilityMutationErrorKind.Cardinality;
-  if (serviceCode === ApiErrorCode.OrganizationResponsibilityAssignmentUnmanageableConflict)
+  if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentUnmanageableConflict)
     return OrganizationResponsibilityMutationErrorKind.Unmanageable;
-  if (serviceCode === ApiErrorCode.Forbidden) return OrganizationResponsibilityMutationErrorKind.Forbidden;
+  if (serviceCode === CommonErrorCode.Forbidden) return OrganizationResponsibilityMutationErrorKind.Forbidden;
   return data === undefined
     ? OrganizationResponsibilityMutationErrorKind.Network
     : OrganizationResponsibilityMutationErrorKind.Internal;

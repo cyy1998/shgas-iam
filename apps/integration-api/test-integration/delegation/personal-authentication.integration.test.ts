@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
-import { ApiErrorCode, ClientStatus } from "@iam/contracts";
+import { ClientStatus, CommonErrorCode } from "@iam/contracts-core";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -76,8 +76,8 @@ test("personal delegation accepts the root cookie and token while enforcing Clie
     const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) });
     const headers = { Client: "iam", Cookie: `global_session=${root.bearer}` };
     for (const [status, expectedStatus, expectedCode] of [
-      [ClientStatus.Disable, 401, ApiErrorCode.Unauthorized],
-      [ClientStatus.Maintenance, 503, ApiErrorCode.Maintenance],
+      [ClientStatus.Disable, 401, CommonErrorCode.Unauthorized],
+      [ClientStatus.Maintenance, 503, CommonErrorCode.Maintenance],
       [ClientStatus.Enable, 200, undefined],
     ] as const) {
       await pg.db.update(clients).set({ status }).where(eq(clients.clientCode, "iam"));

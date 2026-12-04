@@ -7,19 +7,14 @@ import { createImageCaptchaService } from "@auth-api/services/human-verification
 import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import createApp from "@iam/api-core/core/create-app";
-import { customSsoLocalSessionCookieName } from "@iam/api-core/http/custom-sso-transport";
+import { customSsoLocalSessionCookieName } from "@iam/api-core/http";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
-import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import {
-  ApiErrorCode,
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  IMAGE_CAPTCHA_PROOF_HEADER,
-  IMAGE_CAPTCHA_TICKET_HEADER,
-  SubjectClaim,
-  UserStatus,
-} from "@iam/contracts";
+import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
+import { createLoginCredential } from "@iam/contracts-auth/login-credential";
+import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
+import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import {
   createCustomSsoAuthorization,
   createCustomSsoOperations,
@@ -30,7 +25,6 @@ import { auditLogs, userDocumentOutboxEntries, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient } from "@iam/db/testing/seed";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
-import { createLoginCredential } from "@iam/login-credential";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
@@ -296,7 +290,7 @@ async function invalidSmsLogin(response: Response) {
   expect(response.status).toBe(400);
   expect(response.headers.getSetCookie()).toEqual([]);
   expect(response.headers.get("Retry-After")).toBeNull();
-  expect(body).toEqual({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误", data: null });
+  expect(body).toEqual({ code: AuthErrorCode.InvalidVerificationCode, message: "验证码错误", data: null });
 }
 
 function wrongCode(code: string) {
@@ -357,7 +351,7 @@ test("only the issuing root account can spend a binding code for its phone, once
     f.post("/auth/account/mobile", { phoneNumber, code }, auth);
   const invalidBinding = async (response: Response) => {
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+    expect(await response.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   };
   await invalidBinding(await bind(phoneNumber, code, otherHeaders));
   await invalidBinding(await bind("17721462867", code));
@@ -408,9 +402,9 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
   const invalid = await f.sendBindingCode("1234", headers);
   const occupied = await f.sendBindingCode(phoneNumber, headers);
   expect(invalid.status).toBe(400);
-  expect(await invalid.json()).toMatchObject({ code: ApiErrorCode.InvalidMobile });
+  expect(await invalid.json()).toMatchObject({ code: DirectoryErrorCode.InvalidMobile });
   expect(occupied.status).toBe(409);
-  expect(await occupied.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
+  expect(await occupied.json()).toMatchObject({ code: DirectoryErrorCode.MobileAlreadyExists });
   expect(f.sms).toEqual([]);
 
   await f.pg.db.update(users).set({ isDelete: true }).where(eq(users.id, other.id));
@@ -436,7 +430,7 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
   ]);
   expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
   const conflict = results.find((response) => response.status === 409);
-  expect(await conflict?.json()).toMatchObject({ code: ApiErrorCode.MobileAlreadyExists });
+  expect(await conflict?.json()).toMatchObject({ code: DirectoryErrorCode.MobileAlreadyExists });
   const owners = await f.pg.db.query.users.findMany({ where: { mobile: phoneNumber } });
   expect(owners).toHaveLength(1);
   const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
@@ -444,8 +438,8 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
 });
 
 test.each([
-  { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, wait: 3_600 },
-  { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, wait: 86_400 },
+  { dailyLimit: "2", code: AuthErrorCode.SmsHourlyLimit, wait: 3_600 },
+  { dailyLimit: "1", code: AuthErrorCode.SmsDailyLimit, wait: 86_400 },
 ])("binding reports $code and Retry-After once the phone quota is reached", async ({ dailyLimit, code, wait }) => {
   const f = await fixture({
     IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1",
@@ -481,7 +475,7 @@ test("binding send is limited per user across phones and root sessions before re
   const secondSession = { Client: "iam", Authorization: await f.issueRoot() };
   const limited = await f.sendBindingCode(phoneNumber, secondSession);
   expect(limited.status).toBe(429);
-  expect(await limited.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
+  expect(await limited.json()).toMatchObject({ code: AuthErrorCode.SmsCooldown });
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect(f.sms).toHaveLength(10);
 
@@ -505,14 +499,14 @@ test("password and mobile failures count together while an existing session stay
     const invalid = await f.passwordLogin("wrong-password");
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toMatchObject({
-      code: ApiErrorCode.LoginFailed,
+      code: AuthErrorCode.LoginFailed,
       message: expect.stringContaining(`当前已连续失败 ${attempt} 次`),
     });
   }
   const invalidSms = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "999999" });
   expect(invalidSms.status).toBe(400);
   const invalidBody = await invalidSms.json();
-  expect(invalidBody).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
+  expect(invalidBody).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode, message: "验证码错误" });
   const restricted = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "000000" });
   expect(restricted.status).toBe(400);
   expect(restricted.headers.getSetCookie()).toEqual([]);
@@ -644,10 +638,10 @@ test("production rejects the former bypass value for password and SMS login", as
   const f = await fixture({ NODE_ENV: "production", IAM_AUTH_API_MAGIC_CODE: bypass });
   const passwordResponse = await f.passwordLogin(bypass);
   expect(passwordResponse.status).toBe(400);
-  expect(await passwordResponse.json()).toMatchObject({ code: ApiErrorCode.LoginFailed });
+  expect(await passwordResponse.json()).toMatchObject({ code: AuthErrorCode.LoginFailed });
   const mobileResponse = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: bypass });
   expect(mobileResponse.status).toBe(400);
-  expect(await mobileResponse.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(await mobileResponse.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   expect(passwordResponse.headers.getSetCookie()).toEqual([]);
   expect(mobileResponse.headers.getSetCookie()).toEqual([]);
 });
@@ -830,7 +824,7 @@ test.each([false, true])("bounds login sends per source with trusted proxy enabl
     }
     const blocked = await send("203.0.113.11", trustedProxy ? "198.51.100.1" : "198.51.100.11", mobile);
     expect(blocked.status).toBe(429);
-    expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SmsSendRateLimited });
+    expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SmsSendRateLimited });
     expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(Number(blocked.headers.get("Retry-After"))).toBeLessThanOrEqual(60);
     expect(f.sms).toHaveLength(0);
@@ -862,7 +856,7 @@ test("malformed codes and weak passwords leave the six-digit recovery challenge 
     expect(malformed.status).toBe(400);
     const weak = await submit({ newPassword: "onlyletters" });
     expect(weak.status).toBe(400);
-    expect(await weak.json()).toMatchObject({ code: ApiErrorCode.WeakPassword });
+    expect(await weak.json()).toMatchObject({ code: DirectoryErrorCode.WeakPassword });
   }
   const reset = await submit({ phoneNumber: "177****2865" });
   expect(reset.status).toBe(200);
@@ -875,7 +869,7 @@ test("reissuing a code preserves the recovery budget without restricting login",
   const invalid = async (code: string) => {
     const response = await f.resetPassword(code);
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
+    expect(await response.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode, message: "验证码错误" });
   };
   for (let attempt = 0; attempt < 5; attempt++) await invalid(wrongCode(first));
   await invalid(first);
@@ -885,7 +879,7 @@ test("reissuing a code preserves the recovery budget without restricting login",
 
   const limited = await f.resetPassword(code);
   expect(limited.status).toBe(429);
-  expect(await limited.json()).toMatchObject({ code: ApiErrorCode.RecoveryRateLimited });
+  expect(await limited.json()).toMatchObject({ code: AuthErrorCode.RecoveryRateLimited });
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
   await loginToken(await f.passwordLogin());
 });
@@ -896,7 +890,7 @@ test("password reset requires a one-use human-verification proof for the recover
   const body = { username, code: "1234", newPassword: "weak" };
   const required = await f.post("/auth/recovery/password-reset", body);
   expect(required.status).toBe(400);
-  expect(await required.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  expect(await required.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
   const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
   if (!ticket) throw new Error("Expected password reset image fallback");
   expect(required.headers.get("Cache-Control")).toBe("no-store");
@@ -916,11 +910,11 @@ test("password reset requires a one-use human-verification proof for the recover
   expect(typeof data.proof).toBe("string");
   const headers = { [IMAGE_CAPTCHA_PROOF_HEADER]: data.proof };
   const wrongAccount = await f.post("/auth/recovery/password-reset", { ...body, username: "other" }, headers);
-  expect(await wrongAccount.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  expect(await wrongAccount.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
   const withProof = await f.post("/auth/recovery/password-reset", body, headers);
-  expect(await withProof.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(await withProof.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   const reused = await f.post("/auth/recovery/password-reset", body, headers);
-  expect(await reused.json()).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+  expect(await reused.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
 });
 
 async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
@@ -945,7 +939,7 @@ test("a recovery code resets the password once and revokes all captured roots an
   const [reset, replay] = first.status < second.status ? [first, second] : [second, first];
   expect(reset.status).toBe(200);
   expect(replay.status).toBe(400);
-  expect(await replay.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(await replay.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   expect(await reset.json()).toMatchObject({
     data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
   });
@@ -1039,7 +1033,7 @@ test.each([
   });
   const reset = await outcome.submission;
   expect(reset.status).toBe(400);
-  expect(await reset.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(await reset.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
   expect(audits.filter(({ outcome }) => outcome === "success")).toHaveLength(0);
 });
@@ -1054,7 +1048,7 @@ test("a zero-row password update neither reports success nor writes a success au
       FOR EACH ROW EXECUTE FUNCTION skip_recovery_password_update()`);
     const reset = await f.resetPassword(code);
     expect(reset.status).toBe(400);
-    expect(await reset.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+    expect(await reset.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
     await loginToken(await f.passwordLogin());
     const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
     expect(audits).toHaveLength(0);
@@ -1106,7 +1100,7 @@ test("a failed password audit rolls back the password and spends the challenge",
   }
   const retry = await f.resetPassword(code);
   expect(retry.status).toBe(400);
-  expect(await retry.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  expect(await retry.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   const resend = await f.post("/auth/sms/send", { usage: "password_reset", username });
   expect(resend.status).toBe(200);
   expect(resend.headers.get("Retry-After")).toBeNull();

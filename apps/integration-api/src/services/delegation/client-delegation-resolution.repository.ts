@@ -1,4 +1,4 @@
-import { ClientDelegationStatus } from "@iam/contracts";
+import { ClientDelegationStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { clientDelegations, organizationClosures, organizations, users } from "@iam/db/schema";
 import { sql } from "drizzle-orm";

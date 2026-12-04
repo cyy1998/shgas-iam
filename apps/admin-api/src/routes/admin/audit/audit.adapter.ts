@@ -1,8 +1,8 @@
 import { defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { AuditLogPaginationQueryDtoSchema } from "@admin-api/services/audit/audit.schema";
 import type { AdminAuditService } from "@admin-api/services/audit/audit.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
 import type { z } from "zod";
 import type * as routes from "./audit.routes";
 

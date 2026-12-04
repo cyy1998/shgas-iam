@@ -4,7 +4,7 @@ import { createOpenRoute } from "@auth-api/routes/open/open.index";
 import { HumanVerificationRequiredError } from "@auth-api/services/human-verification/human-verification.error";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "@auth-api/services/mobile/mobile.error";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts";
+import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 
 type ValidTarget = "json" | "query" | "param";
 
@@ -98,7 +98,7 @@ describe("createOpenHandlers human verification", () => {
     const required = await app.request(path);
     const error = await required.json();
     expect(required.status).toBe(400);
-    expect(error).toMatchObject({ code: ApiErrorCode.HumanVerificationRequired });
+    expect(error).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
     expect(required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER)).toBe("image-ticket");
     expect(required.headers.get("Cache-Control")).toBe("no-store");
     expect(required.headers.get("Pragma")).toBe("no-cache");
@@ -138,7 +138,7 @@ describe("createOpenHandlers human verification", () => {
     const handlers = createHandlers();
     ensureActionAllowed.mockRejectedValue(
       Object.assign(new Error("需要人机校验"), {
-        code: ApiErrorCode.HumanVerificationRequired,
+        code: AuthErrorCode.HumanVerificationRequired,
       }),
     );
 
@@ -157,7 +157,7 @@ describe("createOpenHandlers human verification", () => {
     } catch (error) {
       failure = error;
     }
-    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+    expect(failure).toHaveProperty("code", AuthErrorCode.HumanVerificationRequired);
 
     expect(checkLoginSource).not.toHaveBeenCalled();
     expect(issue).not.toHaveBeenCalled();
@@ -228,7 +228,7 @@ describe("createOpenHandlers human verification", () => {
     const handlers = createHandlers();
     ensureActionAllowed.mockRejectedValue(
       Object.assign(new Error("需要人机校验"), {
-        code: ApiErrorCode.HumanVerificationRequired,
+        code: AuthErrorCode.HumanVerificationRequired,
       }),
     );
 
@@ -244,7 +244,7 @@ describe("createOpenHandlers human verification", () => {
     } catch (error) {
       failure = error;
     }
-    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+    expect(failure).toHaveProperty("code", AuthErrorCode.HumanVerificationRequired);
 
     expect(getUserMobileByUsername).not.toHaveBeenCalled();
     expect(recordOpenUserInfoLookup).not.toHaveBeenCalled();

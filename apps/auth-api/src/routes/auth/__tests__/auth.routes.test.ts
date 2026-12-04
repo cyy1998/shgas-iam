@@ -5,8 +5,8 @@ import { capChallenge, capRedeem } from "@auth-api/routes/open/open.routes";
 import { createRootSsoHandlers } from "@auth-api/routes/sso/sso.handlers";
 import { loginOA, loginWX } from "@auth-api/routes/sso/sso.routes";
 import { createRouter } from "@iam/api-core/core/create-router";
-import { ApiErrorCode } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const loginPasswordSchema = loginPassword.request.body.content["application/json"].schema;
 
@@ -46,14 +46,14 @@ function expectCommonErrorResponses(route: { responses: Record<number, unknown> 
 
   expect(
     getJsonSchema(route, HttpStatusCodes.BAD_REQUEST).safeParse({
-      code: ApiErrorCode.BadRequest,
+      code: CommonErrorCode.BadRequest,
       data: null,
       message: "请求参数错误",
     }).success,
   ).toBe(true);
   expect(
     getJsonSchema(route, HttpStatusCodes.UNPROCESSABLE_ENTITY).safeParse({
-      code: ApiErrorCode.ValidationFailed,
+      code: CommonErrorCode.ValidationFailed,
       data: {
         requestId: "req-1",
         issues: [
@@ -70,7 +70,7 @@ function expectCommonErrorResponses(route: { responses: Record<number, unknown> 
   ).toBe(true);
   expect(
     getJsonSchema(route, HttpStatusCodes.INTERNAL_SERVER_ERROR).safeParse({
-      code: ApiErrorCode.InternalError,
+      code: CommonErrorCode.InternalError,
       data: {
         requestId: "req-1",
       },

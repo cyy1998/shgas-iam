@@ -1,5 +1,5 @@
-import type { AuditDetails, AuditLogInput, AuditLogWrite } from "@iam/contracts/audit";
-import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts/audit";
+import type { AuditDetails, AuditLogInput, AuditLogWrite } from "@iam/contracts-directory/audit";
+import { AuditLogWriteSchema, normalizeAuditActor, redactAuditDetails } from "@iam/contracts-directory/audit";
 
 function enrichAuditDetails(input: AuditLogInput): AuditDetails {
   const details = { ...(input.details ?? {}) };

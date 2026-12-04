@@ -1,4 +1,4 @@
-import { OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts-core";
 import { describe, expect, it } from "vitest";
 import {
   formatProjectionCompany,

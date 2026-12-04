@@ -1,17 +1,17 @@
 import type {
   EmploymentStatus,
-  OrganizationResponsibilityAssignmentLifecycleCommand,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   EmploymentStatus as HolderEmploymentStatus,
-  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   OrganizationResponsibilityAssignmentStatus as ResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode as ResponsibilityTypeCode,
   OrganizationStatus as TargetOrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts-directory";
+import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";
 import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,
   OrganizationResponsibilityAssignmentDuplicateOpenError,

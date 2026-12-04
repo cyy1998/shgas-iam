@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import {
   ClientStatus,
   OrganizationDocumentSchema,
@@ -8,7 +7,7 @@ import {
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { createAuditLogWriter } from "@iam/db/audit";
 import {
   auditLogs,
@@ -35,6 +34,7 @@ import { OrganizationCreateDtoSchema } from "@iam/domain/organization";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { createIntegrationRepositories } from "@integration-api/composition/repositories";
 import { createIntegrationUnitOfWork } from "@integration-api/composition/tx";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";

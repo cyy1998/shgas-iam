@@ -6,7 +6,7 @@ import {
   PositionStatus,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 
 export const employmentFixtureDate = new Date("2026-12-01T00:00:00Z");
 const timestamps = { createTime: employmentFixtureDate, updateTime: employmentFixtureDate };

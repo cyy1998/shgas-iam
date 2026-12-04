@@ -1,5 +1,6 @@
 import type { AppRouter } from "@admin/lib/api-client";
-import { ApiErrorCode, ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts";
+import { type CommonErrorCode, ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { inferRouterInputs } from "@trpc/server";
 import { HttpResponse, http } from "msw";
 import {
@@ -20,7 +21,7 @@ type RpcRequest = {
 
 type RpcFailure = {
   httpStatus: number;
-  serviceCode?: ApiErrorCode;
+  serviceCode?: CommonErrorCode | DirectoryErrorCode;
   serviceMessage: string;
 };
 
@@ -28,17 +29,25 @@ class RpcError {
   constructor(readonly failure: RpcFailure) {}
 }
 
-export function rpcFailure(httpStatus: number, serviceCode?: ApiErrorCode, serviceMessage = "操作失败") {
+export function rpcFailure(
+  httpStatus: number,
+  serviceCode?: CommonErrorCode | DirectoryErrorCode,
+  serviceMessage = "操作失败",
+) {
   return new RpcError({ httpStatus, serviceCode, serviceMessage });
 }
 
-export const loginStateUnavailable = rpcFailure(503, ApiErrorCode.AdminLoginStateUnavailable, "登录状态服务暂时不可用");
+export const loginStateUnavailable = rpcFailure(
+  503,
+  DirectoryErrorCode.AdminLoginStateUnavailable,
+  "登录状态服务暂时不可用",
+);
 export const auditFailedAfterEffect = rpcFailure(
   500,
-  ApiErrorCode.AdminLoginStateAuditFailedAfterEffect,
+  DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
   "登录状态已变更，但审计记录失败；请刷新确认且不要自动重试",
 );
-export const mutationCommitted = rpcFailure(500, ApiErrorCode.AdminMutationCommitted);
+export const mutationCommitted = rpcFailure(500, DirectoryErrorCode.AdminMutationCommitted);
 
 type RouterInputs = inferRouterInputs<AppRouter>["admin"];
 type ModuleResolvers<Module extends keyof RouterInputs> = {

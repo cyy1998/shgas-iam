@@ -1,4 +1,5 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import {
@@ -10,8 +11,7 @@ import {
 } from "@admin-api/services/organization/organization.schema";
 import type { OrganizationService } from "@admin-api/services/organization/organization.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
-import { OrganizationStatus } from "@iam/contracts";
+import { OrganizationStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import type * as routes from "./organization.routes";
 

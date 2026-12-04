@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { type OpenEmploymentPatch, updateLockedEmployment } from "../employment-lifecycle";
 

@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test";
-import { ApiErrorCode, UserStatus } from "@iam/contracts";
+import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { and, withinEmployment as employment, is, not, or, predicate, within } from "../../__tests__/filter-fixture";
 import { UserDocumentSearchRequestSchema } from "../../document-query";
 import { createUserDocumentSearchRepository } from "../user-document-search.repository";
@@ -50,7 +51,7 @@ test("maps repository failures to the stable sanitized unavailable error", async
 
   expect(error).toMatchObject({
     name: "UserDocumentSearchUnavailableError",
-    code: ApiErrorCode.UserSearchUnavailable,
+    code: DirectoryErrorCode.UserSearchUnavailable,
     httpStatus: 503,
     message: "用户搜索暂时不可用",
   });
@@ -128,7 +129,7 @@ test.each([
   const { query, select } = createValidationQuery();
   const error = await query.searchDocuments(request, "internal").catch((error) => error);
   expect(error).toMatchObject({
-    code: ApiErrorCode.ValidationFailed,
+    code: CommonErrorCode.ValidationFailed,
     httpStatus: 422,
     name: "UserDocumentFilterValidationError",
   });

@@ -1,6 +1,6 @@
-import * as resp from "@iam/api-core/http";
-import { OrganizationType } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { OrganizationType } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,

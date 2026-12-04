@@ -1,4 +1,4 @@
-import { ClientDelegationStatus } from "@iam/contracts";
+import { ClientDelegationStatus } from "@iam/contracts-core";
 import { index, integer, snakeCase, timestamp, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";

@@ -12,16 +12,16 @@ import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
 import { createGenericClientCacheInvalidation } from "@iam/client-snapshot/generic-cache";
 import { createClientSnapshotMaintenance } from "@iam/client-snapshot/maintenance";
-import type { ClientSsoConfig } from "@iam/contracts";
+import type { ClientSsoConfig } from "@iam/contracts-core";
 import {
-  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
   OidcScope,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@iam/custom-sso";
 import type { DbClient } from "@iam/db";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
@@ -236,7 +236,7 @@ test("rotation authentication uses cached current credentials, retains accepted 
     expect(accepted).toEqual(warm);
     unavailable = true;
     const error = await captureRejection(candidate.management.service.rotateSecret(code));
-    expect(error).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
+    expect(error).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
     const latest = await candidate.management.service.readSecret(code);
     if (!latest) throw new Error("Expected the committed SSO credential");
     expect(latest.secret).not.toBe(current.secret);
@@ -378,7 +378,7 @@ test("actual committed mutation with failed Redis propagation retains old value 
         status: ClientStatus.Maintenance,
       }),
     );
-    expect(error).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
+    expect(error).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
     const committed = await getPg().db.query.clients.findMany({
       columns: { status: true },
       where: { clientCode: code },
@@ -548,7 +548,7 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     failInvalidation = true;
     const failed = await write("/enabled", { enabled: false });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
+    expect(await failed.json()).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
     const detail = await admin.request(endpoint);
     expect(detail.status).toBe(200);
     expect(await detail.json()).toMatchObject({ data: { enabled: false, filter } });

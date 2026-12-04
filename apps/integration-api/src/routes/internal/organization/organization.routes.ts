@@ -7,8 +7,8 @@ import {
   StandardErrorResponseSchema,
   ValidationFailureResponseSchema,
 } from "@iam/api-core/core/openapi/schemas/error-response-schema";
-import { OrganizationDocumentSearchResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { OrganizationDocumentSearchResultSchema } from "@iam/contracts-directory";
 import { OrganizationDocumentFilterValidationError, OrganizationDocumentSchema } from "@iam/documents/organization";
 import { OrganizationCreateDtoSchema, OrganizationUpdateDtoSchema } from "@iam/domain/organization";
 import { validateDirectorySearchBody } from "../_directory-search-body";
@@ -67,7 +67,7 @@ export const organizationUpdate = createRoute({
   security: internalClientSecurity,
   request: {
     params: z.object({ orgCode: z.string() }),
-    body: jsonContentRequired(OrganizationUpdateDtoSchema, "组织更新参数"),
+    body: jsonContentRequired(OrganizationUpdateDtoSchema.clone().openapi("OrganizationUpdateDto"), "组织更新参数"),
   },
   responses: {
     ...commonErrorResponses,

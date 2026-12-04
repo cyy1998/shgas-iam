@@ -1,4 +1,4 @@
-import type { AuditActorType, AuditRequestContext } from "@iam/contracts/audit";
+import type { AuditActorType, AuditRequestContext } from "@iam/contracts-directory/audit";
 import type { DbClient, DbTransaction } from "@iam/db";
 
 export type DelegationWriteScope =

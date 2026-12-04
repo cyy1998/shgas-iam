@@ -2,7 +2,7 @@ import type {
   CustomAttributeDefinition,
   CustomAttributeValue,
   CustomAttributeValues,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import { useId } from "react";
 import styles from "./CustomAttributes.module.less";
 

@@ -5,7 +5,7 @@ import type { HumanRiskServicePort } from "@auth-api/services/human-verification
 import type { HumanVerificationContext } from "@auth-api/services/human-verification/human-verification.type";
 import type { SmsChallengeConsumeResult, SmsChallengeScope } from "@auth-api/services/sms-challenge/sms-challenge.type";
 import type { ApiUserDocumentChange } from "@auth-api/services/user/user.port";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 import type { AuthenticationLoginFailureStatus, AuthenticationLoginRestrictionStatus } from "../login-restriction.type";
 

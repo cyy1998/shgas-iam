@@ -5,7 +5,7 @@ import {
   OrganizationResponsibilityTypeCode,
   PositionStatus,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { employments, organizationResponsibilityAssignments, positions, users } from "@iam/db/schema";
 import { seedOrganization, seedOrgTree } from "@iam/db/testing/seed";

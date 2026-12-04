@@ -4,7 +4,7 @@ import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSnapshotMaintenanceTestFixture } from "@iam/client-snapshot/testing";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { createCustomSsoMaintenanceTestFixture } from "@iam/custom-sso/testing";
 import { createOidcMaintenanceTestFixture } from "@iam/oidc/testing";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";

@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { CustomAttributeDefinitionSchema } from "@iam/contracts/custom-attributes";
+import { CustomAttributeDefinitionSchema } from "@iam/contracts-core/custom-attributes";
 
 export const DefinitionKeySchema = CustomAttributeDefinitionSchema.pick({ entityType: true, code: true }).strict();
 export const DefinitionListInputSchema = DefinitionKeySchema.pick({ entityType: true });

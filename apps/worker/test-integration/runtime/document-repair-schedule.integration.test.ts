@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { OrganizationLevel, OrganizationType, UserStatus } from "@iam/contracts";
+import { OrganizationLevel, OrganizationType, UserStatus } from "@iam/contracts-core";
 import { closeMaintenancePostgresInvocation, createMaintenancePostgresResources } from "@iam/db/maintenance";
 import { organizationClosures, organizations, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";

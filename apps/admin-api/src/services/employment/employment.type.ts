@@ -1,5 +1,5 @@
 import type { z } from "@hono/zod-openapi";
-import type { EmploymentStatus } from "@iam/contracts";
+import type { EmploymentStatus } from "@iam/contracts-core";
 import type {
   EmploymentAdminCreateDtoSchema,
   EmploymentAdminPaginationQueryDtoSchema,
@@ -9,7 +9,7 @@ import type {
 export type EmploymentAdminPaginationQueryDto = z.infer<typeof EmploymentAdminPaginationQueryDtoSchema>;
 export type EmploymentAdminCreateDto = z.infer<typeof EmploymentAdminCreateDtoSchema>;
 export type EmploymentUpdateDto = z.infer<typeof EmploymentUpdateDtoSchema>;
-export type { Employment, EmploymentDetail } from "@iam/domain/employment";
+export type { Employment, EmploymentDetail } from "@admin-api/services/employment/contracts";
 
 export interface AdminEmploymentRecordCreate {
   userId: number;

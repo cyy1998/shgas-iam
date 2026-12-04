@@ -1,6 +1,6 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts/http";
-import { isSubjectAccessUnavailableError, SUBJECT_ACCESS_DISABLED } from "@iam/contracts/subject-access";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts-core/http";
+import { isSubjectAccessUnavailableError, SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import { CustomError } from "@iam/runtime/errors";
 import type { Context } from "hono";
 import { setCookie } from "hono/cookie";
@@ -8,7 +8,7 @@ import { setCookie } from "hono/cookie";
 export class SubjectAccessSessionInvalidHttpError extends CustomError {
   constructor() {
     super("会话已失效", {
-      code: ApiErrorCode.SessionInvalid,
+      code: CommonErrorCode.SessionInvalid,
       httpStatus: UNAUTHORIZED,
     });
     this.name = "SubjectAccessSessionInvalidHttpError";
@@ -20,7 +20,7 @@ export class SubjectAccessUnavailableHttpError extends CustomError {
 
   constructor(retryAfterSeconds?: number) {
     super("账号访问状态暂时不可用", {
-      code: ApiErrorCode.SubjectAccessUnavailable,
+      code: CommonErrorCode.SubjectAccessUnavailable,
       httpStatus: SERVICE_UNAVAILABLE,
     });
     this.name = "SubjectAccessUnavailableHttpError";

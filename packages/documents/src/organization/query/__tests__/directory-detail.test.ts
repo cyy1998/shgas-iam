@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { parseOrganizationDocumentRow } from "../../columns";
 import { createOrganizationDocumentQueryService } from "../organization-document.service";
 

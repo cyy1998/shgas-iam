@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { relations } from "@iam/db/relations";
 import { organizationDocuments } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";

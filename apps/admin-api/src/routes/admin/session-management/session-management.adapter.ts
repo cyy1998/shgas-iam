@@ -1,9 +1,9 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import type { SessionManagementService } from "@admin-api/services/session-management/session-management.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import type { Context } from "hono";
 import type { z } from "zod";

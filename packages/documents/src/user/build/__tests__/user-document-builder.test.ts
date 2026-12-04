@@ -9,7 +9,7 @@ import {
   RoleType,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { organization } from "../../__tests__/document-fixture";
 import { UserDocumentEmploymentIntegrityError } from "../document-builder.core";

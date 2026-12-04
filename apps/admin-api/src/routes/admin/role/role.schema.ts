@@ -1,7 +1,7 @@
 import { AdminRoleDetailDtoSchema, RoleAssignmentDtoSchema, RoleDtoSchema } from "@admin-api/services/role/role.schema";
 import { z } from "@hono/zod-openapi";
-import type { RoleStatus } from "@iam/contracts";
-import { RoleAssignmentTargetType, roleStatusToString } from "@iam/contracts";
+import type { RoleStatus } from "@iam/contracts-core";
+import { RoleAssignmentTargetType, roleStatusToString } from "@iam/contracts-core";
 
 export const RoleVoSchema = RoleDtoSchema.extend({
   statusText: z.string().openapi({ example: "正常" }),

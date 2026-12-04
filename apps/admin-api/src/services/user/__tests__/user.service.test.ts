@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import { UserNotFoundError } from "@iam/domain/user";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createUserService } from "../user.service";

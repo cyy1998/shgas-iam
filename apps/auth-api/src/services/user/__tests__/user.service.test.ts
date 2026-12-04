@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
 import { createUserService, type UserServiceDeps } from "@auth-api/services/user/user.service";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import { UserNotFoundError, UserPasswordUnchangedError } from "@iam/domain/user";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";

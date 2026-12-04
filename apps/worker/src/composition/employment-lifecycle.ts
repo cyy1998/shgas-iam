@@ -1,6 +1,6 @@
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
-import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
-import { AuditLogWriteSchema, redactAuditDetails } from "@iam/contracts/audit";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
+import { AuditLogWriteSchema, redactAuditDetails } from "@iam/contracts-directory/audit";
 import type { Database, DbClient, DbTransaction } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow } from "@iam/db/query-utils";

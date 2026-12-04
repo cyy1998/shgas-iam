@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { createImmediateUnitOfWork } from "@iam/unit-of-work/testing";
 import type { SweepEmploymentsUseCaseDeps } from "../sweep-employments.port";
 import { createSweepEmploymentsUseCase } from "../sweep-employments.use-case";

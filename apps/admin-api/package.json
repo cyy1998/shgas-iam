@@ -27,16 +27,18 @@
     "lint:fix": "biome check --formatter-enabled=false --write . && stylelint \"**/*.less\" --allow-empty-input",
     "test": "pnpm test:unit",
     "test:unit": "bun test --max-concurrency=2 src",
-    "typecheck": "pnpm exec tsc --noEmit",
+    "typecheck": "pnpm exec tsc --noEmit && pnpm contract:generate --check",
     "format": "biome format --write . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --write",
-    "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
+    "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check",
+    "contract:generate": "bun scripts/generate-admin-contract.ts"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
     "@iam/api-core": "workspace:*",
     "@iam/assignment-resolution": "workspace:*",
     "@iam/client-snapshot": "workspace:*",
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/delegation": "workspace:*",
     "@iam/documents": "workspace:*",

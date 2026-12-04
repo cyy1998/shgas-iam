@@ -6,14 +6,15 @@ import { addTestAdminAuthorizationMiddleware } from "@admin-api/testing/admin-au
 import { createRouter } from "@iam/api-core/core/create-router";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
-  ApiErrorCode,
+  CommonErrorCode,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleType,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { clients, organizationResponsibilityAssignments, organizations, userDocuments, users } from "@iam/db/schema";
 import { seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
@@ -124,7 +125,7 @@ test("a rolled-back policy save hides database diagnostics from the response and
     const failed = await requestAdminJson(application, path, { filter });
     expect(failed.status).toBe(500);
     const response = await failed.json();
-    expect(response).toMatchObject({ code: ApiErrorCode.InternalError });
+    expect(response).toMatchObject({ code: CommonErrorCode.InternalError });
     expect(JSON.stringify(response)).not.toContain(filter.value);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ errorMessage: "Client admission policy storage update failed" });
@@ -468,7 +469,7 @@ test("a failure propagating a committed save reports the existing recovery resul
   });
   const result = await requestAdminJson(application, path, { filter: formal });
   expect(result.status).toBe(500);
-  expect(await result.json()).toMatchObject({ code: ApiErrorCode.AdminMutationCommitted });
+  expect(await result.json()).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
   expect(invalidations).toBe(1);
   const reopened = await application.request(path);
   expect(await responseData(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });

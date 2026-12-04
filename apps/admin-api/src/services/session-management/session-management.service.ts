@@ -5,7 +5,7 @@ import {
   buildAdminSessionRevokeAudit,
   buildAdminSessionRevokeUserAudit,
 } from "@admin-api/services/audit/events/session-management.audit";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import {
   AdminLoginStateAuditFailedAfterEffectError,

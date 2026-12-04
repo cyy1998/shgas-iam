@@ -2,7 +2,8 @@ import ClientsPage from "@admin/pages/clients";
 import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
 import ClientEditPage from "@admin/pages/clients/edit";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
-import { ApiErrorCode, ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
@@ -267,7 +268,7 @@ it.each(["update", "delete"] as const)(
     let wrote = false;
     const rpc = mockAdminRpc({
       "admin.client.detail": () => {
-        if (wrote && operation === "delete") return rpcFailure(404, ApiErrorCode.ClientNotFound);
+        if (wrote && operation === "delete") return rpcFailure(404, DirectoryErrorCode.ClientNotFound);
         return { ...adminClientDetail, clientName: wrote ? "已提交的应用" : adminClientDetail.clientName };
       },
       "admin.client.update": () => {
@@ -399,7 +400,7 @@ it("writes profile, credentials and global status separately and refreshes each 
 it("keeps a Role-blocked Client editable without a success toast or stale read", async () => {
   const blocked = "应用仍存在未删除的角色，请先处理角色分配并删除角色后再删除应用";
   const rpc = mockAdminRpc({
-    "admin.client.delete": () => rpcFailure(409, ApiErrorCode.ClientHasRole, blocked),
+    "admin.client.delete": () => rpcFailure(409, DirectoryErrorCode.ClientHasRole, blocked),
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
   const { router } = renderEditor();

@@ -18,7 +18,7 @@ import {
   RoleAssignmentTargetType,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import {
   auditLogs,

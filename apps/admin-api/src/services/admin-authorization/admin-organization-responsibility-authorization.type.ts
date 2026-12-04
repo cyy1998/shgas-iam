@@ -1,9 +1,9 @@
+import type { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import type {
   AdminAuthorizationReasonCode,
   AdminOrganizationResponsibilityAllowedActions,
   OrganizationResponsibilityAssignmentLifecycleCommand,
-  OrganizationResponsibilityAssignmentStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-directory";
 import type { AdminOperationId } from "./admin-operation.registry";
 
 export type AdminOrganizationResponsibilityMutationOperationId = Extract<

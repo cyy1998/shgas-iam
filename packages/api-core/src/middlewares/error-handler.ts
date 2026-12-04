@@ -1,5 +1,6 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { isApiRuntimeError } from "@iam/runtime/errors";
 import { getLoggerSourceApp, SystemLogEvent } from "@iam/runtime/logger";
 import type { Context } from "hono";
@@ -10,7 +11,6 @@ import type { Logger } from "pino";
 import { getRequestId } from "../core/request-context";
 import { getInternalErrorMessage } from "../http/internal-error-presentation";
 import { buildApiErrorLogFields, getApiErrorLogLevel, getTraceIdFromHeaders } from "../http/request-log";
-import * as resp from "../http/response";
 
 type ErrorLogger = Pick<Logger, "info" | "warn" | "error"> & {
   bindings?: () => Record<string, unknown>;
@@ -108,14 +108,14 @@ export function createErrorHandler(
           ...context,
           event: SystemLogEvent.ApiErrorHandled,
           statusCode: err.status,
-          errorCode: ApiErrorCode.InternalError,
+          errorCode: CommonErrorCode.InternalError,
           errorName: err.name === "Error" ? "HTTPException" : err.name,
           errorMessage,
           err: logError,
         },
         "handled request error",
       );
-      return c.json(resp.fail(ApiErrorCode.InternalError, err.message, createRequestIdData(requestId)), err.status);
+      return c.json(resp.fail(CommonErrorCode.InternalError, err.message, createRequestIdData(requestId)), err.status);
     } else {
       const requestId = getRequestId(c);
       logApiError(
@@ -124,7 +124,7 @@ export function createErrorHandler(
           ...context,
           event: SystemLogEvent.ApiErrorUnhandled,
           statusCode: INTERNAL_SERVER_ERROR,
-          errorCode: ApiErrorCode.InternalError,
+          errorCode: CommonErrorCode.InternalError,
           source: getErrorSourceLocation(err),
           errorName: err.name,
           errorMessage,
@@ -133,7 +133,7 @@ export function createErrorHandler(
         "unhandled request error",
       );
       return c.json(
-        resp.fail(ApiErrorCode.InternalError, getInternalErrorMessage(requestId), createRequestIdData(requestId)),
+        resp.fail(CommonErrorCode.InternalError, getInternalErrorMessage(requestId), createRequestIdData(requestId)),
         INTERNAL_SERVER_ERROR,
       );
     }

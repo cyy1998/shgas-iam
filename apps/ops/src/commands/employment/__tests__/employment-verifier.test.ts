@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
+import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import { createEmploymentVerifier, type EmploymentInventoryRow } from "../employment-verifier";
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");

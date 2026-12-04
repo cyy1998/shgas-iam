@@ -1,10 +1,11 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { DomainBusinessError, DomainHttpStatus } from "../errors";
 
 export class UserNotFoundError extends DomainBusinessError {
   constructor(message: string = "用户不存在") {
     super(message, {
-      code: ApiErrorCode.UserNotFound,
+      code: DirectoryErrorCode.UserNotFound,
       httpStatus: DomainHttpStatus.NotFound,
     });
   }
@@ -13,7 +14,7 @@ export class UserNotFoundError extends DomainBusinessError {
 export class UsernameAlreadyExistsError extends DomainBusinessError {
   constructor(message: string = "用户名已存在") {
     super(message, {
-      code: ApiErrorCode.UsernameAlreadyExists,
+      code: DirectoryErrorCode.UsernameAlreadyExists,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }
@@ -22,7 +23,7 @@ export class UsernameAlreadyExistsError extends DomainBusinessError {
 export class InvalidMobileError extends DomainBusinessError {
   constructor(message: string = "无效手机号") {
     super(message, {
-      code: ApiErrorCode.InvalidMobile,
+      code: DirectoryErrorCode.InvalidMobile,
       httpStatus: DomainHttpStatus.BadRequest,
     });
   }
@@ -31,7 +32,7 @@ export class InvalidMobileError extends DomainBusinessError {
 export class MobileAlreadyExistsError extends DomainBusinessError {
   constructor(message: string = "手机号已存在") {
     super(message, {
-      code: ApiErrorCode.MobileAlreadyExists,
+      code: DirectoryErrorCode.MobileAlreadyExists,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }
@@ -40,7 +41,7 @@ export class MobileAlreadyExistsError extends DomainBusinessError {
 export class WxIdAlreadyExistsError extends DomainBusinessError {
   constructor(message: string = "企业微信身份已存在") {
     super(message, {
-      code: ApiErrorCode.WxIdAlreadyExists,
+      code: DirectoryErrorCode.WxIdAlreadyExists,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }
@@ -49,7 +50,7 @@ export class WxIdAlreadyExistsError extends DomainBusinessError {
 export class InvalidOldPasswordError extends DomainBusinessError {
   constructor(message: string = "旧密码错误") {
     super(message, {
-      code: ApiErrorCode.InvalidOldPassword,
+      code: DirectoryErrorCode.InvalidOldPassword,
       httpStatus: DomainHttpStatus.BadRequest,
     });
   }
@@ -58,7 +59,7 @@ export class InvalidOldPasswordError extends DomainBusinessError {
 export class WeakPasswordError extends DomainBusinessError {
   constructor(message: string = "新密码强度过低") {
     super(message, {
-      code: ApiErrorCode.WeakPassword,
+      code: DirectoryErrorCode.WeakPassword,
       httpStatus: DomainHttpStatus.BadRequest,
     });
   }
@@ -67,7 +68,7 @@ export class WeakPasswordError extends DomainBusinessError {
 export class UserPasswordUnchangedError extends DomainBusinessError {
   constructor(message: string = "旧密码与新密码相同") {
     super(message, {
-      code: ApiErrorCode.BadRequest,
+      code: CommonErrorCode.BadRequest,
       httpStatus: DomainHttpStatus.BadRequest,
     });
   }
@@ -76,7 +77,7 @@ export class UserPasswordUnchangedError extends DomainBusinessError {
 export class UserHasOpenEmploymentError extends DomainBusinessError {
   constructor(message: string = "该用户存在开放任职，无法删除") {
     super(message, {
-      code: ApiErrorCode.UserHasActiveEmployment,
+      code: DirectoryErrorCode.UserHasActiveEmployment,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }
@@ -85,7 +86,7 @@ export class UserHasOpenEmploymentError extends DomainBusinessError {
 export class UserHasOpenClientDelegationError extends DomainBusinessError {
   constructor(message: string = "该用户存在未结束的委托，无法删除；请先结束相关委托") {
     super(message, {
-      code: ApiErrorCode.UserHasOpenClientDelegation,
+      code: DirectoryErrorCode.UserHasOpenClientDelegation,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }

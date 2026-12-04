@@ -1,10 +1,21 @@
-import { z } from "@hono/zod-openapi";
-import { selectUserSchema } from "@iam/db/schema";
-import { EmploymentDetailDtoSchema } from "../employment";
+import { UserStatus, UserType } from "@iam/contracts-core";
+import { z } from "zod";
 
-const DbUserSchema = z.object(selectUserSchema.omit({ customAttributes: true }).shape);
-
-export const UserSchema = DbUserSchema;
+export const UserSchema = z.object({
+  id: z.int().min(-2_147_483_648).max(2_147_483_647),
+  subjectIdentifier: z.uuid(),
+  username: z.string().max(64),
+  wxId: z.string().max(255).nullable(),
+  name: z.string().max(64),
+  password: z.string().max(255).nullable(),
+  mobile: z.string().max(20).nullable(),
+  userType: z.enum(UserType),
+  orderNum: z.int().min(-2_147_483_648).max(2_147_483_647),
+  status: z.enum(UserStatus),
+  isDelete: z.boolean(),
+  createTime: z.date(),
+  updateTime: z.date(),
+});
 
 export const UserDtoSchema = UserSchema.pick({
   id: true,
@@ -18,7 +29,7 @@ export const UserDtoSchema = UserSchema.pick({
   isDelete: true,
   createTime: true,
   updateTime: true,
-}).openapi("UserDto");
+});
 
 export const PublishedUserLoginProfileSchema = UserSchema.pick({
   username: true,
@@ -31,14 +42,14 @@ export const UsernameWriteSchema = z
   .trim()
   .min(1, "用户名不能为空")
   .max(64, "用户名最多64个字符")
-  .openapi({ description: "用户名" });
+  .describe("用户名");
 
 export const UserNameWriteSchema = z
   .string()
   .trim()
   .min(1, "姓名不能为空")
   .max(64, "姓名最多64个字符")
-  .openapi({ description: "姓名" });
+  .describe("姓名");
 
 export function normalizeRegisteredIdentifier(value: string | null): string | null {
   return value?.trim() || null;
@@ -46,14 +57,6 @@ export function normalizeRegisteredIdentifier(value: string | null): string | nu
 
 export const UserMobileWriteSchema = z.string().trim().max(20).nullable().transform(normalizeRegisteredIdentifier);
 export const UserWxIdWriteSchema = z.string().trim().max(255).nullable().transform(normalizeRegisteredIdentifier);
-
-export const UserDetailDtoSchema = UserDtoSchema.extend({
-  employments: z.array(EmploymentDetailDtoSchema).default([]),
-  roles: z
-    .array(z.string())
-    .default([])
-    .openapi({ example: ["tender:default-user"] }),
-}).openapi("UserDetailDto");
 
 export const UserCreateDtoSchema = UserSchema.pick({
   username: true,
@@ -77,10 +80,9 @@ export const UserCreateDtoSchema = UserSchema.pick({
     name: UserNameWriteSchema,
     mobile: UserMobileWriteSchema.optional(),
     wxId: UserWxIdWriteSchema.optional(),
-  })
-  .openapi("UserCreateDto");
+  });
 
-export const OidcAccountDtoSchema = DbUserSchema.pick({
+export const OidcAccountDtoSchema = UserSchema.pick({
   id: true,
   subjectIdentifier: true,
   username: true,
@@ -88,4 +90,4 @@ export const OidcAccountDtoSchema = DbUserSchema.pick({
   mobile: true,
   status: true,
   isDelete: true,
-}).openapi("OidcAccountDto");
+});

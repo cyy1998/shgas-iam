@@ -7,13 +7,9 @@ import {
 } from "@admin-api/services/user/user.schema";
 import type { UserWecomExternalBinding } from "@admin-api/services/user/user.type";
 import { z } from "@hono/zod-openapi";
-import type { AdminEmploymentAllowedActions } from "@iam/contracts";
-import {
-  AdminEmploymentAllowedActionsSchema,
-  AdminUserAllowedActionsSchema,
-  EmploymentStatus,
-  userStatusToString,
-} from "@iam/contracts";
+import { EmploymentStatus, userStatusToString } from "@iam/contracts-core";
+import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
+import { AdminEmploymentAllowedActionsSchema, AdminUserAllowedActionsSchema } from "@iam/contracts-directory";
 
 const resourceOutOfScopeDecision = {
   allowed: false,
@@ -31,9 +27,12 @@ const outOfScopeEmploymentAllowedActions = {
   clearPrimary: resourceOutOfScopeDecision,
 } satisfies AdminEmploymentAllowedActions;
 
-export const UserVoSchema = UserDtoSchema.extend({
-  statusText: z.string().openapi({ example: "正常" }),
-}).openapi("UserVo");
+export const UserVoSchema = UserDtoSchema.clone()
+  .openapi("UserDto")
+  .extend({
+    statusText: z.string().openapi({ example: "正常" }),
+  })
+  .openapi("UserVo");
 
 export function toUserVo(input: unknown) {
   const dto = UserDtoSchema.parse(input);

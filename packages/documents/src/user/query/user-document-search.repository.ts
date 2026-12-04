@@ -1,4 +1,5 @@
-import type { DocumentPage, DocumentSelectionPlan, DocumentSort, UserDocument } from "@iam/contracts";
+import type { UserDocument } from "@iam/contracts-core";
+import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts-directory";
 import type { DbClient } from "@iam/db";
 import { userDocuments as table } from "@iam/db/schema";
 import { sql } from "drizzle-orm";

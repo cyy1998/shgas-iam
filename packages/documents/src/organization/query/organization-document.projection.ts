@@ -1,10 +1,5 @@
-import {
-  type DocumentSelectionPlan,
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  type SelectedDocument,
-} from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import type { DocumentSelectionPlan, SelectedDocument } from "@iam/contracts-directory";
 import { organizationDocuments as table } from "@iam/db/schema";
 import { sql } from "drizzle-orm";
 import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";

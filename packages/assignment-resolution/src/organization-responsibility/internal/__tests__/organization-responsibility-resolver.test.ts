@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { createOrganizationResponsibilityResolver } from "../../index.ts";
 

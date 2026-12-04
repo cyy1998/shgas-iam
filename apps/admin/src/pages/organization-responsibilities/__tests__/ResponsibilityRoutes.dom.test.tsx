@@ -5,7 +5,7 @@ import {
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { expect, it } from "vitest";
 import { selectAntdOption } from "~admin/test/mocks/factories";
 import {

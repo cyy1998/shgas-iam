@@ -1,4 +1,5 @@
-import { ClientCodeSchema, type UserDocument, UserDocumentSchema, userDocumentSelection } from "@iam/contracts";
+import { ClientCodeSchema, type UserDocument, UserDocumentSchema } from "@iam/contracts-core";
+import { userDocumentSelection } from "@iam/contracts-directory";
 import { UserNotFoundError } from "@iam/domain/user";
 import { DirectoryIntegrityError, describeDirectoryReadFailure } from "../../query/directory-search";
 import { clientRoleBucketKey } from "../document";

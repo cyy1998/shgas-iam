@@ -1,5 +1,6 @@
 import OrganizationsPage from "@admin/pages/organizations";
-import { ApiErrorCode, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
@@ -61,7 +62,7 @@ it("warns about the subtree check and retains detail after a 409 for open respon
     "admin.organization.children": ({ parentOrgCode }) => children(parentOrgCode),
     "admin.organization.detail": () => organizationDetail(true),
     "admin.organization.updateStatus": () =>
-      rpcFailure(409, ApiErrorCode.OrganizationHasOpenResponsibilityAssignment, blocker),
+      rpcFailure(409, DirectoryErrorCode.OrganizationHasOpenResponsibilityAssignment, blocker),
   });
   server.use(mockCurrentAdminUser(currentAdminUser));
   const { user } = renderAdminApp(path);
@@ -294,7 +295,7 @@ it.each([true, false])("reports status changes=%s and keeps detail after a delet
     "admin.organization.updateStatus": () => ({ ...done, changed }),
     "admin.organization.delete": () =>
       ++deleteAttempts === 1
-        ? rpcFailure(409, ApiErrorCode.OrganizationHasOpenResponsibilityAssignment, blocked)
+        ? rpcFailure(409, DirectoryErrorCode.OrganizationHasOpenResponsibilityAssignment, blocked)
         : done,
   });
   await user.hover(screen.getByRole("button", { name: /状\s*态/ }));

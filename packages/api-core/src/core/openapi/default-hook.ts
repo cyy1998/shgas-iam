@@ -1,11 +1,11 @@
 import type { Hook } from "@hono/zod-openapi";
-import { ApiErrorCode } from "@iam/contracts";
-import { UNPROCESSABLE_ENTITY } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { UNPROCESSABLE_ENTITY } from "@iam/contracts-core/http";
 import { getLoggerSourceApp, SystemLogEvent } from "@iam/runtime/logger";
 import type { Context } from "hono";
 import type { Logger } from "pino";
 import { buildApiErrorLogFields, getTraceIdFromHeaders, summarizeValidationIssues } from "../../http/request-log";
-import * as resp from "../../http/response";
 import { getRequestId } from "../request-context";
 
 type ValidationLogger = Pick<Logger, "info"> & {
@@ -44,7 +44,7 @@ const defaultHook: Hook<any, any, any, any> = (result, c) => {
         path: c.req.path,
         route: getRoutePath(c),
         statusCode: UNPROCESSABLE_ENTITY,
-        errorCode: ApiErrorCode.ValidationFailed,
+        errorCode: CommonErrorCode.ValidationFailed,
         errorName: "ValidationError",
         errorMessage: "请求参数不合法",
         ...summarizeValidationIssues(result.error.issues),
@@ -53,7 +53,7 @@ const defaultHook: Hook<any, any, any, any> = (result, c) => {
     );
 
     return c.json(
-      resp.fail(ApiErrorCode.ValidationFailed, "请求参数不合法", {
+      resp.fail(CommonErrorCode.ValidationFailed, "请求参数不合法", {
         requestId,
         issues: result.error.issues,
       }),

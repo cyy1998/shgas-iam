@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { createRouter } from "@iam/api-core/core/create-router";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import type { DbClient } from "@iam/db";
 import type { AuditLogWriter } from "@iam/db/audit";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
@@ -20,6 +19,7 @@ import { createSmsTransport, type SmsTransportOptions } from "@iam/sms";
 import type { SubjectAccessBarrier } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { mapUnitOfWork } from "@iam/unit-of-work";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createClientDelegationResolutionRepository } from "@integration-api/services/delegation/client-delegation-resolution.repository";
 import type { Logger } from "pino";
 import type { Env } from "../env";

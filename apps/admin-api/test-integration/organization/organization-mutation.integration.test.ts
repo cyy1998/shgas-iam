@@ -10,7 +10,7 @@ import {
   OrganizationStatus,
   OrganizationType,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import {
   auditLogs,

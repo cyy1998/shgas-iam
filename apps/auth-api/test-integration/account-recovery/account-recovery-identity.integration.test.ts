@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createUserRepository } from "@auth-api/services/user/user.repository";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedUser } from "@iam/db/testing/seed";
 

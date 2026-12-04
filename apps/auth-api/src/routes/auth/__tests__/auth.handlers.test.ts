@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createRootAuthHandlers } from "@auth-api/routes/auth/auth.handlers";
 import { loginPassword } from "@auth-api/routes/auth/auth.routes";
 import { createRouter } from "@iam/api-core/core/create-router";
-import * as resp from "@iam/api-core/http";
+import * as resp from "@iam/contracts-core/http";
 
 const parseLoginPasswordCredential = mock(async () => ({
   username: "138550",

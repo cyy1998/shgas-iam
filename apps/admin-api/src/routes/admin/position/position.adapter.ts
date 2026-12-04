@@ -1,4 +1,6 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { paginate } from "@admin-api/lib/pagination/paginate";
+import { router } from "@admin-api/lib/trpc";
 import { authorizeAdminOperationForContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import {
@@ -8,9 +10,7 @@ import {
 } from "@admin-api/services/position/position.schema";
 import type { PositionService } from "@admin-api/services/position/position.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { paginate } from "@iam/api-core/core/pagination/paginate";
-import { router } from "@iam/api-core/trpc";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import type * as routes from "./position.routes";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";

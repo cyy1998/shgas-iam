@@ -6,7 +6,7 @@ import {
   buildPasswordResetSuccessAudit,
 } from "@auth-api/services/audit/events/self-user.audit";
 import { InvalidVerificationCodeError } from "@auth-api/services/mobile/mobile.error";
-import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts";
+import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { BadRequestError } from "@iam/runtime/errors";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { pickObservabilityContext } from "@iam/runtime/observability";

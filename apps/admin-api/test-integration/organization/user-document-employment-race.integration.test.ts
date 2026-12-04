@@ -3,7 +3,7 @@ import { createAdminApiRepositories } from "@admin-api/composition/repositories"
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
-import { OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts-core";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@iam/db/testing/seed";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "@iam/documents/user";

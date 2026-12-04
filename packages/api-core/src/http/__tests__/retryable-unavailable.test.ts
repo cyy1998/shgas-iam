@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ApiErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { Hono } from "hono";
 import pino from "pino";
 
 test.each([
-  [undefined, ApiErrorCode.InternalError, "服务暂时不可用"],
-  [ApiErrorCode.SubjectAccessUnavailable, ApiErrorCode.SubjectAccessUnavailable, "账号访问状态暂时不可用"],
-  [ApiErrorCode.SubjectProjectionNotReady, ApiErrorCode.SubjectProjectionNotReady, "主体信息暂未就绪"],
+  [undefined, CommonErrorCode.InternalError, "服务暂时不可用"],
+  [CommonErrorCode.SubjectAccessUnavailable, CommonErrorCode.SubjectAccessUnavailable, "账号访问状态暂时不可用"],
+  [CommonErrorCode.SubjectProjectionNotReady, CommonErrorCode.SubjectProjectionNotReady, "主体信息暂未就绪"],
 ] as const)(
   "maps marked unavailability (%s) to a sanitized retryable HTTP response",
   async (code, expected, message) => {

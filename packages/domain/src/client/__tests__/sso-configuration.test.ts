@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ClientSsoConfig } from "@iam/contracts";
+import type { ClientSsoConfig } from "@iam/contracts-core";
 import {
   ClientSsoCallbackType,
   ClientSsoConfigSchema,
@@ -9,10 +9,10 @@ import {
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
-} from "@iam/contracts";
-import { toClientAdminDetailDto, toClientAdminListDto, toGenericClientRuntimeDto } from "../schema";
+} from "@iam/contracts-core";
+import { toGenericClientRuntimeDto } from "../schema";
 import { normalizeClientSsoConfig } from "../sso-configuration";
-import { toClientSsoAdminDto, toClientSsoRuntimeDto } from "../sso-schema";
+import { toClientSsoRuntimeDto } from "../sso-schema";
 
 const oidc = {
   protocol: ClientSsoProtocol.Oidc,
@@ -76,7 +76,7 @@ test.each([true, false])(
   },
 );
 
-test("actual ordinary Client mappers remove current plaintext and credential identity", () => {
+test("Client runtime mappers remove current plaintext and credential identity", () => {
   const row = {
     id: 1,
     clientCode: "portal",
@@ -97,13 +97,7 @@ test("actual ordinary Client mappers remove current plaintext and credential ide
     ssoSecretUpdatedAt: new Date().toISOString(),
     futureSensitiveColumn: "FUTURE-SECRET-SENTINEL",
   };
-  for (const mapper of [
-    toClientAdminDetailDto,
-    toClientAdminListDto,
-    toGenericClientRuntimeDto,
-    toClientSsoAdminDto,
-    toClientSsoRuntimeDto,
-  ]) {
+  for (const mapper of [toGenericClientRuntimeDto, toClientSsoRuntimeDto]) {
     const result = mapper(row);
     expect(Object.keys(result)).not.toContain("ssoSecret");
     expect(Object.keys(result)).not.toContain("ssoCredentialId");
@@ -119,11 +113,5 @@ test("actual ordinary Client mappers remove current plaintext and credential ide
     isDelete: false,
     ssoConfig: oidc,
     ssoEnabled: true,
-  });
-  expect(toClientSsoAdminDto(row)).toEqual({
-    ...toClientSsoRuntimeDto(row),
-    url: null,
-    description: null,
-    hasSsoSecret: true,
   });
 });

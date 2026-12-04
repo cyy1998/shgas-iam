@@ -1,4 +1,4 @@
-import { ClientSsoConfigSchema, OrganizationType, UserType } from "@iam/contracts";
+import { ClientSsoConfigSchema, OrganizationType, UserType } from "@iam/contracts-core";
 import { httpUrlString } from "@iam/runtime/env-schema";
 import { z } from "zod";
 

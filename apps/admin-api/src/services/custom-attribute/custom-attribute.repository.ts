@@ -1,6 +1,6 @@
-import { ApiErrorCode } from "@iam/contracts";
-import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts/custom-attributes";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { firstRow } from "@iam/db/query-utils";
@@ -50,7 +50,7 @@ export function createCustomAttributeRepository(db: DbClient) {
         const postgresError = extractPostgresError(error);
         if (postgresError?.code === "23505" && postgresError.constraint === CUSTOM_ATTRIBUTE_DEFINITION_CODE_UNIQUE) {
           throw new CustomError("该对象类别已使用此属性编码", {
-            code: ApiErrorCode.CustomAttributeDefinitionCodeConflict,
+            code: DirectoryErrorCode.CustomAttributeDefinitionCodeConflict,
             httpStatus: HttpStatusCodes.CONFLICT,
           });
         }

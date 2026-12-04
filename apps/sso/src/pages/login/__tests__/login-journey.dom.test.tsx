@@ -1,5 +1,6 @@
-import { ApiErrorCode, ClientStatus, IMAGE_CAPTCHA_PROOF_HEADER, LoginPageGuardDecision } from "@iam/contracts";
-import { decryptLoginCredential } from "@iam/login-credential";
+import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, LoginPageGuardDecision } from "@iam/contracts-auth";
+import { decryptLoginCredential } from "@iam/contracts-auth/login-credential";
+import { ClientStatus, CommonErrorCode } from "@iam/contracts-core";
 import { LOGIN_CREDENTIAL_KID } from "@sso/constants/config";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
@@ -217,7 +218,7 @@ it("verifies inline image captcha after CAP fails and encrypts a fresh credentia
       const { credential } = await request.json();
       const proof = request.headers.get(IMAGE_CAPTCHA_PROOF_HEADER);
       attempts.push({ credential, proof });
-      return proof ? serviceFailure(400, ApiErrorCode.LoginFailed, "账号或密码错误") : requireImageCaptcha();
+      return proof ? serviceFailure(400, AuthErrorCode.LoginFailed, "账号或密码错误") : requireImageCaptcha();
     }),
   );
   renderSsoApp(loginPath);
@@ -263,7 +264,7 @@ it("restores query and hash from the first-party callback after password login",
   const query = "?tab=%E5%90%AF%E7%94%A8";
   const hash = "#profile";
   const profile = "/portal/userInfo";
-  server.use(http.get("*/api/iam/sso/user-info", () => serviceFailure(401, ApiErrorCode.Unauthorized, "未登录")));
+  server.use(http.get("*/api/iam/sso/user-info", () => serviceFailure(401, CommonErrorCode.Unauthorized, "未登录")));
   const view = renderSsoApp(profile + query + hash);
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
 

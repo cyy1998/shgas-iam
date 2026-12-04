@@ -1,8 +1,8 @@
 import { z } from "@hono/zod-openapi";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
 
 export const StandardErrorResponseSchema = z.object({
-  code: z.string().openapi({ example: ApiErrorCode.BadRequest }),
+  code: z.string().openapi({ example: CommonErrorCode.BadRequest }),
   data: z.null(),
   message: z.string().openapi({ example: "请求失败" }),
 });
@@ -16,7 +16,7 @@ export const ValidationIssueSchema = z
   .passthrough();
 
 export const ValidationFailureResponseSchema = z.object({
-  code: z.literal(ApiErrorCode.ValidationFailed),
+  code: z.literal(CommonErrorCode.ValidationFailed),
   data: z.object({
     requestId: z.string().optional(),
     issues: z.array(ValidationIssueSchema),
@@ -25,7 +25,7 @@ export const ValidationFailureResponseSchema = z.object({
 });
 
 export const InternalErrorResponseSchema = z.object({
-  code: z.literal(ApiErrorCode.InternalError),
+  code: z.literal(CommonErrorCode.InternalError),
   data: z.object({
     requestId: z.string().optional(),
   }),

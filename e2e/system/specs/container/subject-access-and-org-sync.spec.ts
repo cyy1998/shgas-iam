@@ -1,4 +1,4 @@
-import { OrganizationType, UserStatus } from "@iam/contracts";
+import { OrganizationType, UserStatus } from "@iam/contracts-core";
 import { expect } from "@playwright/test";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";

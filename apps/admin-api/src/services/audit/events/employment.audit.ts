@@ -1,6 +1,6 @@
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
 import type { EndedEmployment } from "@iam/assignment-resolution/employment-lifecycle";
-import type { EmploymentStatus } from "@iam/contracts";
+import type { EmploymentStatus } from "@iam/contracts-core";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 
 type EmploymentAuditTarget = {

@@ -1,4 +1,4 @@
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { HttpResponse, http } from "msw";
 import { loginGuardResult, ok } from "./auth";
 import { authenticationConfig, currentUserInfo, resetPasswordMaskedMobile } from "./fixtures";

@@ -1,5 +1,5 @@
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
-import type { OrganizationStatus } from "@iam/contracts";
+import type { OrganizationStatus } from "@iam/contracts-core";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 
 export function buildOrganizationAudit(

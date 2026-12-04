@@ -1,6 +1,7 @@
 import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo } from "@admin/services/role";
-import { ApiErrorCode, ClientStatus, RoleKind, RoleType } from "@iam/contracts";
+import { ClientStatus, RoleKind, RoleType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { beforeEach, vi } from "vitest";
 import { mockAdminRpc } from "~admin/test/mocks/rpc";
@@ -73,7 +74,7 @@ export function mutation(procedure: string, changed = true, status?: number, com
                   code: -32603,
                   data: {
                     httpStatus: status,
-                    ...(committed ? { serviceCode: ApiErrorCode.AdminMutationCommitted } : {}),
+                    ...(committed ? { serviceCode: DirectoryErrorCode.AdminMutationCommitted } : {}),
                   },
                 },
               },

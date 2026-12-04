@@ -9,8 +9,9 @@ import {
   CustomSsoDeliveryRequestHeadersSchema,
   GatewayAuthzRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
-import { ApiErrorCode, ClientCodeSchema, ContinuationHandleSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { AuthErrorCode, ContinuationHandleSchema } from "@iam/contracts-auth";
+import { ClientCodeSchema } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { createCustomSsoUnavailableResponse } from "./custom-sso-retryable.openapi";
 import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
 import { LoginPageGuardResultSchema, SSOMetaInfoSchema, SsoTokenResultSchema } from "./sso.schema";
@@ -91,7 +92,7 @@ export const token = createRoute({
     ),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
       ...jsonContent(
-        StandardErrorResponseSchema.extend({ code: z.literal(ApiErrorCode.SsoClientAuthRateLimited) }),
+        StandardErrorResponseSchema.extend({ code: z.literal(AuthErrorCode.SsoClientAuthRateLimited) }),
         "该 Client Code 与来源 IP 的客户端认证失败次数达到上限。授权码尚未进入兑换。",
       ),
       headers: {

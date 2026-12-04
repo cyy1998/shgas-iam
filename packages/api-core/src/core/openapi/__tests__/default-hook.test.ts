@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ApiErrorCode } from "@iam/contracts";
-import { OK, UNPROCESSABLE_ENTITY } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { OK, UNPROCESSABLE_ENTITY } from "@iam/contracts-core/http";
 import { SystemLogEvent } from "@iam/runtime/logger";
 import { createRouter } from "../../create-router";
 import jsonContent from "../helpers/json-content";
@@ -51,7 +51,7 @@ describe("defaultHook", () => {
 
     expect(res.status).toBe(UNPROCESSABLE_ENTITY);
     expect(body).toEqual({
-      code: ApiErrorCode.ValidationFailed,
+      code: CommonErrorCode.ValidationFailed,
       data: {
         requestId: "req-1",
         issues: expect.any(Array),
@@ -76,7 +76,7 @@ describe("defaultHook", () => {
       path: "/items",
       route: "/items",
       statusCode: UNPROCESSABLE_ENTITY,
-      errorCode: ApiErrorCode.ValidationFailed,
+      errorCode: CommonErrorCode.ValidationFailed,
       errorName: "ValidationError",
       errorMessage: "请求参数不合法",
       issueCount: expect.any(Number),

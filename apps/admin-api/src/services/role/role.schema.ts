@@ -1,8 +1,14 @@
+import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
+import { RoleClientSummaryDtoSchema, RoleDetailDtoSchema, RoleDtoSchema } from "@admin-api/services/role/contracts";
 import { z } from "@hono/zod-openapi";
-import { createPageQuerySchema } from "@iam/api-core/core/pagination/schema";
-import { GLOBAL_ROLE_PREFIX, isGlobalRoleCode, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts";
+import {
+  GLOBAL_ROLE_PREFIX,
+  isGlobalRoleCode,
+  RoleAssignmentTargetType,
+  RoleStatus,
+  RoleType,
+} from "@iam/contracts-core";
 import { insertRoleSchema, updateRoleSchema } from "@iam/db/schema";
-import { RoleClientSummaryDtoSchema, RoleDetailDtoSchema, RoleDtoSchema } from "@iam/domain/role";
 
 export {
   RoleAssignmentDtoSchema,
@@ -13,7 +19,7 @@ export {
   toRoleAssignmentDto,
   toRoleDetailDto,
   toRoleDto,
-} from "@iam/domain/role";
+} from "@admin-api/services/role/contracts";
 
 export const RolePaginationQueryDtoSchema = createPageQuerySchema(
   z.object({

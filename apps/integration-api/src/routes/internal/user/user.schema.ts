@@ -1,4 +1,4 @@
-import { DocumentPaginationSchema, userDocumentSelection, userDocumentSorting } from "@iam/contracts";
+import { DocumentPaginationSchema, userDocumentSelection, userDocumentSorting } from "@iam/contracts-directory";
 import { UserDocumentFilterValidationError, UserDocumentSearchRequestSchema } from "@iam/documents/user/query";
 import { createFilterTransportSchemas } from "@iam/filter-engine";
 import { parseDirectorySearchBody } from "../_directory-search-body";

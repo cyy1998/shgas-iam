@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientStatus, SubjectClaim } from "@iam/contracts";
+import { ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { toGenericClientRuntimeDto } from "../schema";
 
 test("generic Client runtime exposes only the protocol-neutral storage projection", () => {

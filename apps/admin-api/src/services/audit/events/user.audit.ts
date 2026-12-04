@@ -1,5 +1,5 @@
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
-import type { UserStatus } from "@iam/contracts";
+import type { UserStatus } from "@iam/contracts-core";
 import { maskMobileForAudit } from "@iam/domain/audit";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 

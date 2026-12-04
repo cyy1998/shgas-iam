@@ -1,8 +1,8 @@
 import { getApiAuditRequestContext } from "@auth-api/services/audit/audit.context";
 import type { UserService } from "@auth-api/services/user/user.service";
 import type { UserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
-import * as resp from "@iam/api-core/http";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import type { PublicRouteHandler } from "./public.type";
 

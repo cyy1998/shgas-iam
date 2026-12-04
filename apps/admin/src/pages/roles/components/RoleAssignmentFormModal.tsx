@@ -15,7 +15,7 @@ import {
   ProFormSelect,
   ProFormSwitch,
 } from "@ant-design/pro-components";
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { message } from "antd";
 import { useRef } from "react";
 

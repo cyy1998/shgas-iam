@@ -1,12 +1,12 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { CustomError } from "./CustomError";
 
 export class AuthzError extends CustomError {
   public httpCode: number;
   constructor(
     message: string,
-    code: ApiErrorCode | string = ApiErrorCode.InternalError,
+    code: string = CommonErrorCode.InternalError,
     httpStatus: number = INTERNAL_SERVER_ERROR,
   ) {
     super(message, { code, httpStatus });

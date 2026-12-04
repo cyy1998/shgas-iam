@@ -1,7 +1,7 @@
 import type { AuditLogWriterPort } from "@auth-api/services/audit/audit.context";
 import { buildOaLoginSuccessAudit } from "@auth-api/services/audit/events/auth.audit";
 import { toSessionOrigin } from "@auth-api/services/session/session-origin";
-import { UserType } from "@iam/contracts";
+import { UserType } from "@iam/contracts-core";
 import { InvalidSsoClientError } from "@iam/custom-sso";
 import type { PublishedUserLoginProfile } from "@iam/domain/user";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";

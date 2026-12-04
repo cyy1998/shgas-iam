@@ -4,8 +4,16 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
+import {
+  EmploymentAlreadyExistsError,
+  EmploymentNotEditableError,
+  EmploymentNotFoundError,
+  EmploymentUserDisabledError,
+} from "@admin-api/services/employment/contracts";
 import type { EmploymentRepository } from "@admin-api/services/employment/employment.repository";
 import { assertEmploymentOrganizationScope } from "@admin-api/services/employment/employment-organization-scope";
+import type { Position } from "@admin-api/services/position/contracts";
+import { PositionNotFoundError } from "@admin-api/services/position/contracts";
 import type { EmploymentLifecycleDocumentChange } from "@iam/assignment-resolution/employment-lifecycle";
 import { endLockedEmployments } from "@iam/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
@@ -15,18 +23,10 @@ import {
   OrganizationStatus,
   PositionStatus,
   UserStatus,
-} from "@iam/contracts";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotEditableError,
-  EmploymentNotFoundError,
-  EmploymentUserDisabledError,
-} from "@iam/domain/employment";
+} from "@iam/contracts-core";
 import { assertValidEmploymentPeriod, getEmploymentDate } from "@iam/domain/employment/employment-date";
 import type { Organization } from "@iam/domain/organization";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
-import type { Position } from "@iam/domain/position";
-import { PositionNotFoundError } from "@iam/domain/position";
 import type { User } from "@iam/domain/user";
 import { UserNotFoundError } from "@iam/domain/user";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";

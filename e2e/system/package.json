@@ -7,7 +7,8 @@
     "kind": "e2e"
   },
   "dependencies": {
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-auth": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/documents": "workspace:*",
     "@iam/domain": "workspace:*",
@@ -16,8 +17,8 @@
     "@iam/subject-access": "workspace:*",
     "bcrypt-ts": "^9.0.3",
     "drizzle-orm": "1.0.0-rc.2",
-    "postgres": "^3.4.9",
-    "ioredis": "^6.0.0"
+    "ioredis": "^6.0.0",
+    "postgres": "^3.4.9"
   },
   "scripts": {
     "runtime:build-images": "bun src/runtime/cli.ts build-images",

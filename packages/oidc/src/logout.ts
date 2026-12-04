@@ -1,5 +1,5 @@
 import type { ClientSnapshotReader } from "@iam/client-snapshot";
-import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts";
+import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import type { RevocationResult, SessionKernel } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";
 import { requireSubjectAccessOperation } from "@iam/subject-access";

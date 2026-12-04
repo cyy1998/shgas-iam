@@ -1,4 +1,4 @@
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { clientStatus } from "@sso/services/open";
 import { HttpResponse, http } from "msw";
 import { expect, test, vi } from "vitest";

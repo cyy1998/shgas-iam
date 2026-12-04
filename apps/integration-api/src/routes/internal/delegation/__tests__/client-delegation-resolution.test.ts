@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createDelegationHandlers } from "@integration-api/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@integration-api/routes/internal/delegation/delegation.index";

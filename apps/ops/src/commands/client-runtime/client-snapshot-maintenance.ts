@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { createClientSnapshotMaintenance, createClientSnapshotVerifier } from "@iam/client-snapshot/maintenance";
-import { ClientCodeSchema } from "@iam/contracts";
+import { ClientCodeSchema } from "@iam/contracts-core";
 import { createOfflineMaintenanceRedis, runMaintenanceCommandWithLifecycle } from "@iam/runtime/maintenance";
 import type { CommandContext } from "@ops/command-context";
 import { parseOfflineMaintenanceEnv } from "@ops/env";

@@ -3,13 +3,11 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildAdminClientAudit } from "@admin-api/services/audit/events/client.audit";
-import { type ClientStatus, GLOBAL_ROLE_NAMESPACE, GLOBAL_ROLE_PREFIX } from "@iam/contracts";
+import { type ClientStatus, GLOBAL_ROLE_NAMESPACE, GLOBAL_ROLE_PREFIX } from "@iam/contracts-core";
 import {
   ClientCodeExistsError,
   ClientCodeImmutableError,
   ClientNotFoundError,
-  toClientAdminDetailDto,
-  toClientAdminListDto,
   toGenericClientRuntimeDto,
 } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
@@ -20,6 +18,7 @@ import type {
   AdminClientRuntimeInvalidationPort,
 } from "./client.port";
 import type { ClientRepository } from "./client.repository";
+import { toClientAdminDetailDto, toClientAdminListDto } from "./client.schema";
 import type {
   ClientAdminListDto,
   ClientCreateDto,

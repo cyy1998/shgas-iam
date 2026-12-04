@@ -1,7 +1,4 @@
 import {
-  ADMIN_MODULE_CODES,
-  type AdminCapabilitySummary,
-  type AdminEmploymentAllowedActions,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
@@ -15,7 +12,12 @@ import {
   SubjectClaim,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import {
+  ADMIN_MODULE_CODES,
+  type AdminCapabilitySummary,
+  type AdminEmploymentAllowedActions,
+} from "@iam/contracts-directory";
 
 export const adminCapabilitySummary = {
   visibleModules: [...ADMIN_MODULE_CODES],

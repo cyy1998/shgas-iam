@@ -9,10 +9,8 @@ import {
   type ResponsibilityAssignmentCascadeCause,
 } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import { createOrganizationResponsibilityParentLifecycleGuard } from "@iam/assignment-resolution/organization-responsibility/parent-lifecycle";
-import {
-  ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,
-  OrganizationResponsibilityAssignmentStatus,
-} from "@iam/contracts";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
+import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 
 export interface CreateOrganizationResponsibilityParentLifecycleParticipantDeps {
   assignmentStore: {

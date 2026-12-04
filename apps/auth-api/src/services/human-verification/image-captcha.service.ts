@@ -1,8 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ClockPort, RedisPort } from "@auth-api/composition/runtime";
 import type { HumanVerificationAction } from "@auth-api/enums/humanVerification.action";
-import { ApiErrorCode, type ImageCaptchaAnswer } from "@iam/contracts";
-import { BAD_REQUEST, TOO_MANY_REQUESTS } from "@iam/contracts/http";
+import { AuthErrorCode, type ImageCaptchaAnswer } from "@iam/contracts-auth";
+import { BAD_REQUEST, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import { CustomError } from "@iam/runtime/errors";
 import type { HumanVerificationContext } from "./human-verification.type";
 import { renderImageCaptcha } from "./image-captcha.renderer";
@@ -60,7 +60,7 @@ type ImageCaptchaDeps = {
 
 function expiredTicket() {
   return new CustomError("安全校验已过期，请重新提交原操作", {
-    code: ApiErrorCode.ImageCaptchaTicketExpired,
+    code: AuthErrorCode.ImageCaptchaTicketExpired,
     httpStatus: BAD_REQUEST,
   });
 }
@@ -68,7 +68,7 @@ function expiredTicket() {
 class ImageCaptchaCooldownError extends CustomError {
   constructor(public readonly retryAfterSeconds: number) {
     super("操作过于频繁，请稍后重试", {
-      code: ApiErrorCode.ImageCaptchaCooldown,
+      code: AuthErrorCode.ImageCaptchaCooldown,
       httpStatus: TOO_MANY_REQUESTS,
     });
   }

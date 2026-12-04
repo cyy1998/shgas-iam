@@ -1,5 +1,5 @@
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
-import type { RoleAssignmentTargetType, RoleStatus } from "@iam/contracts";
+import type { RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 
 export interface RoleAuditTarget {

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { RedisPort } from "@auth-api/composition/runtime";
-import { ApiErrorCode } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts/http";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import { CustomError } from "@iam/runtime/errors";
 
 const takeSlot = `
@@ -21,7 +21,7 @@ return 0
 
 function budgetUnavailable() {
   return new CustomError("账号恢复服务暂时不可用，请稍后重试", {
-    code: ApiErrorCode.RecoveryUnavailable,
+    code: AuthErrorCode.RecoveryUnavailable,
     httpStatus: SERVICE_UNAVAILABLE,
   });
 }
@@ -32,7 +32,7 @@ class RecoveryRateLimitError extends CustomError {
     public readonly retryAfterSeconds: number,
   ) {
     super(kind === "send" ? "短信请求过于频繁，请稍后重试" : "找回密码尝试过于频繁，请稍后重试", {
-      code: kind === "send" ? ApiErrorCode.SmsSourceLimit : ApiErrorCode.RecoveryRateLimited,
+      code: kind === "send" ? AuthErrorCode.SmsSourceLimit : AuthErrorCode.RecoveryRateLimited,
       httpStatus: TOO_MANY_REQUESTS,
     });
   }

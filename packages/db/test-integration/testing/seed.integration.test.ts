@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { EmploymentStatus, OrganizationLevel, RoleAssignmentTargetType, RoleType, UserStatus } from "@iam/contracts";
+import {
+  EmploymentStatus,
+  OrganizationLevel,
+  RoleAssignmentTargetType,
+  RoleType,
+  UserStatus,
+} from "@iam/contracts-core";
 import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";

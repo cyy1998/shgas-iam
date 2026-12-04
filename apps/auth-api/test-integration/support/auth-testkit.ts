@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
 import { type Env, parseAuthApiEnv } from "@auth-api/env";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { seedUser } from "@iam/db/testing/seed";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectAccessBootstrap } from "@iam/subject-access/redis";

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
+import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
@@ -13,12 +14,11 @@ import {
   PositionStatus,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { organizationResponsibilityAssignments } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@iam/db/testing/seed";
-import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@iam/domain/employment";
 import { captureRejection } from "@iam/test-support/assertions";
 import {
   createDocumentCommandUnitOfWork,

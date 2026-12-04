@@ -4,7 +4,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationStatus,
   OrganizationType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
 import { fillField, selectAntdOption } from "~admin/test/mocks/factories";
 import {

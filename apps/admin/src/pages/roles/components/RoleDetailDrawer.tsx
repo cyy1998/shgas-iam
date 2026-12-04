@@ -16,7 +16,7 @@ import {
 } from "@admin/services/role";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, type ProColumns, ProTable } from "@ant-design/pro-components";
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import {
   Alert,
   Button,

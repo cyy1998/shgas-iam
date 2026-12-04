@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { UserDocumentWorkStatus, userDocumentRebuildStates, userDocuments, users } from "@iam/db/schema";
 import { asc, eq, gt, sql } from "drizzle-orm";

@@ -3,15 +3,16 @@ import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import {
-  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
+  CommonErrorCode,
   OidcClientType,
   OidcScope,
   SubjectClaim,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { CustomSsoManagedFailure } from "@iam/custom-sso";
 import { SubjectAccessUnavailableError } from "@iam/subject-access";
 import {
@@ -866,12 +867,12 @@ test("five client authentication failures block by Client Code and IP before Cod
     for (let attempt = 0; attempt < 5; attempt++) {
       const failed = await exchange(ip, "wrong");
       expect(failed.status).toBe(400);
-      expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient });
+      expect(await failed.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
     }
 
     const blocked = await exchange(`${ip}, 198.51.100.4`);
     expect(blocked.status).toBe(429);
-    expect(await blocked.json()).toMatchObject({ code: ApiErrorCode.SsoClientAuthRateLimited });
+    expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
     const retryAfter = Number(blocked.headers.get("Retry-After"));
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
@@ -932,7 +933,7 @@ test("unavailable limiter Redis returns retryable 503 before touching Code or Cl
     const failed = await f.exchange(code);
     expect(failed.status).toBe(503);
     expect(failed.headers.get("Retry-After")).toBe("3");
-    expect(await failed.json()).toMatchObject({ code: ApiErrorCode.InternalError, data: null });
+    expect(await failed.json()).toMatchObject({ code: CommonErrorCode.InternalError, data: null });
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBeNull();
     expect(await f.codes.inspectCode("app", code)).toEqual(original);
     expect(await f.scope.inspect(target)).toEqual(before);

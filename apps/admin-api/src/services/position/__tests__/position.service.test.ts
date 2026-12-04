@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { PositionCreateDtoSchema } from "../position.schema";
 import { createPositionService } from "../position.service";

@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import { createUserDocumentSearchService } from "@iam/documents/user/query";
 import { describeDirectoryReadError } from "@integration-api/routes/internal/_directory-read-diagnostic";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";

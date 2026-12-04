@@ -1,5 +1,5 @@
-import { LoginPageGuardDecision, type LoginPageGuardResult } from "@iam/contracts";
-import { UNAUTHORIZED } from "@iam/contracts/http";
+import { LoginPageGuardDecision, type LoginPageGuardResult } from "@iam/contracts-auth";
+import { UNAUTHORIZED } from "@iam/contracts-core/http";
 import { type LoginContinuation, loginContinuationQuery } from "./login-continuation";
 
 export type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientCode" | "clientName">>;

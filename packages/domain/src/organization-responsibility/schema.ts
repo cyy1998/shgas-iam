@@ -1,5 +1,8 @@
-import { z } from "@hono/zod-openapi";
-import { OrganizationResponsibilityAssignmentCardinality, OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import {
+  OrganizationResponsibilityAssignmentCardinality,
+  OrganizationResponsibilityTypeCode,
+} from "@iam/contracts-core";
+import { z } from "zod";
 
 export const OrganizationResponsibilityTypeViewSchema = z.strictObject({
   code: z.enum(OrganizationResponsibilityTypeCode),

@@ -3,9 +3,7 @@ import type { AdminAuditContext } from "@admin-api/services/audit/audit.context"
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
 import { buildRoleAssignmentAudit, buildRoleAudit } from "@admin-api/services/audit/events/role.audit";
-import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
-import { ClientNotFoundError } from "@iam/domain/client";
-import type { RoleAssignmentTargetSummaryDto } from "@iam/domain/role";
+import type { RoleAssignmentTargetSummaryDto } from "@admin-api/services/role/contracts";
 import {
   InvalidRoleAssignmentScopeError,
   RoleAssignmentTargetNotFoundError,
@@ -14,7 +12,9 @@ import {
   toRoleAssignmentDto,
   toRoleDetailDto,
   toRoleDto,
-} from "@iam/domain/role";
+} from "@admin-api/services/role/contracts";
+import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
+import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 import type { RoleRepository } from "./role.repository";

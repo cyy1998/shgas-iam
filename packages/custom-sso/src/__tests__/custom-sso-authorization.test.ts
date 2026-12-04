@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessOperations,

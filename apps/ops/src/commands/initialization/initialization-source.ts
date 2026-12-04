@@ -12,7 +12,7 @@ import {
   RoleStatus,
   RoleType,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { Database, DbTransaction } from "@iam/db";
 import { clients, employments, organizationClosures, organizations, positions, roles, users } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";

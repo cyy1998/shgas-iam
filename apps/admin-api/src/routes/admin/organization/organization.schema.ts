@@ -1,7 +1,13 @@
-import { OrganizationDtoSchema } from "@admin-api/services/organization/organization.schema";
+import { OrganizationDtoSchema as BaseOrganizationDtoSchema } from "@admin-api/services/organization/organization.schema";
 import { z } from "@hono/zod-openapi";
-import { AdminOrganizationAllowedActionsSchema } from "@iam/contracts";
-import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts/custom-attributes";
+import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
+import { AdminOrganizationAllowedActionsSchema } from "@iam/contracts-directory";
+
+const OrganizationDtoSchema = BaseOrganizationDtoSchema.extend({
+  isLeaf: BaseOrganizationDtoSchema.shape.isLeaf.clone().openapi({ example: true }),
+  parentCode: BaseOrganizationDtoSchema.shape.parentCode.clone().openapi({ example: "SR" }),
+  parentName: BaseOrganizationDtoSchema.shape.parentName.clone().openapi({ example: "上海燃气有限公司" }),
+}).openapi("OrganizationDto");
 
 export const OrganizationCreatedVoSchema = OrganizationDtoSchema.extend({
   customAttributes: CustomAttributeValuesSchema.optional(),

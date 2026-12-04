@@ -1,5 +1,5 @@
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
-import type { Employment } from "@iam/domain/employment";
+import type { Employment } from "@admin-api/services/employment/contracts";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 
 export interface ManagePrimaryEmploymentTransactionPorts {

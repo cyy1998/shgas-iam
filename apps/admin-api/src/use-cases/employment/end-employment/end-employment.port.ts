@@ -1,11 +1,11 @@
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import type { AuditLogWriterPort } from "@admin-api/services/audit/audit.service";
+import type { Employment } from "@admin-api/services/employment/contracts";
 import type {
   EmploymentLifecycleDocumentChange,
   LockedEmploymentEndStorePort,
 } from "@iam/assignment-resolution/employment-lifecycle";
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import type { Employment } from "@iam/domain/employment";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 
 export interface EndEmploymentClockPort {

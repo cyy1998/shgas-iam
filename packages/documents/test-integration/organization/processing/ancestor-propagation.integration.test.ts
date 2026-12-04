@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import type { DbTransaction } from "@iam/db";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createUnitOfWork } from "@iam/unit-of-work";

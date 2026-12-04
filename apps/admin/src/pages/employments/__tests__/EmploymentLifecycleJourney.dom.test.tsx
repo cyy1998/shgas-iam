@@ -1,5 +1,5 @@
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
-import { EmploymentStatus } from "@iam/contracts";
+import { EmploymentStatus } from "@iam/contracts-core";
 import { message } from "antd";
 import { expect, it, vi } from "vitest";
 import { confirmModal, fillField } from "~admin/test/mocks/factories";

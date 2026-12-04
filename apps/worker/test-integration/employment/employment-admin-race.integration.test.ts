@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { EmploymentStatus, OrganizationLevel, OrganizationType, RoleAssignmentTargetType } from "@iam/contracts";
+import { EmploymentStatus, OrganizationLevel, OrganizationType, RoleAssignmentTargetType } from "@iam/contracts-core";
 import {
   auditLogs,
   clients,

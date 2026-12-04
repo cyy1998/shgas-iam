@@ -1,11 +1,28 @@
 import { z } from "@hono/zod-openapi";
 import { ClientCredentialValueSchema } from "@iam/client-snapshot/credentials";
-import { ClientCodeSchema, createAdminMutationResultSchema } from "@iam/contracts";
-import {
-  ClientSsoAdminDtoSchema,
-  ClientSsoAdminRecordSchema,
-  ValidatedClientSsoConfigSchema,
-} from "@iam/domain/client";
+import { ClientCodeSchema } from "@iam/contracts-core";
+import { createAdminMutationResultSchema } from "@iam/contracts-directory";
+import { selectClientSchema } from "@iam/db/schema";
+import { ClientSsoRuntimeDtoSchema, ValidatedClientSsoConfigSchema } from "@iam/domain/client";
+
+export const ClientSsoAdminRecordSchema = ClientSsoRuntimeDtoSchema.extend({
+  url: selectClientSchema.shape.url,
+  description: selectClientSchema.shape.description,
+  ssoSecret: selectClientSchema.shape.ssoSecret,
+  ssoCredentialId: selectClientSchema.shape.ssoCredentialId,
+  ssoSecretUpdatedAt: selectClientSchema.shape.ssoSecretUpdatedAt,
+});
+
+export const ClientSsoAdminDtoSchema = ClientSsoRuntimeDtoSchema.extend({
+  url: selectClientSchema.shape.url,
+  description: selectClientSchema.shape.description,
+  hasSsoSecret: z.boolean(),
+});
+
+export function toClientSsoAdminDto(input: unknown) {
+  const record = ClientSsoAdminRecordSchema.parse(input);
+  return ClientSsoAdminDtoSchema.parse({ ...record, hasSsoSecret: record.ssoSecret !== null });
+}
 
 export const ClientSsoTargetSchema = z.object({ clientCode: ClientCodeSchema }).strict();
 export const ClientSsoSelectSchema = z.object({ config: ValidatedClientSsoConfigSchema.nullable() }).strict();

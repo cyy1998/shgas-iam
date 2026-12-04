@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createImmediateUnitOfWork, unexpectedTestCall } from "@admin-api/test/fakes";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { ClientPaginationQueryDtoSchema } from "../client.schema";
 import { createClientService } from "../client.service";
 

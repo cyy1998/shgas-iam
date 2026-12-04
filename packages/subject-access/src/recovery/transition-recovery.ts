@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   SubjectAccessTransitionRecoveryAuthority,
   SubjectAccessTransitionResolution,
-} from "@iam/contracts/subject-access";
+} from "@iam/contracts-core/subject-access";
 
 export type { SubjectAccessTransitionRecoveryAuthority, SubjectAccessTransitionResolution };
 

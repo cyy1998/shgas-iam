@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { ClientStatus } from "@iam/contracts";
-import { BAD_GATEWAY, BAD_REQUEST, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts/http";
+import { ClientStatus } from "@iam/contracts-core";
+import { BAD_GATEWAY, BAD_REQUEST, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { parseDocument } from "yaml";
 import { ApisixReadError } from "../../apisix.error";
 import { isRecord, materializeManifest, parseManifestScope } from "../../manifest";

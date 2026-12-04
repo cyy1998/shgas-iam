@@ -3,7 +3,7 @@ import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createPublicAuthenticationHandler } from "@iam/api-core/middlewares/public-authentication";
 import type { PublicBindings } from "@iam/api-core/types";
-import { ApiErrorCode } from "@iam/contracts";
+import { CommonErrorCode } from "@iam/contracts-core";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@iam/subject-access";
 import { Hono } from "hono";
@@ -95,7 +95,7 @@ test.each(["iam", "gateway"])(
     const nextResponse = await app.request("/", { headers });
     const nextBody = await nextResponse.json();
     expect(nextResponse.status).toBe(503);
-    expect(nextBody).toMatchObject({ code: ApiErrorCode.SubjectAccessUnavailable });
+    expect(nextBody).toMatchObject({ code: CommonErrorCode.SubjectAccessUnavailable });
     expect(nextResponse.headers.get("Retry-After")).toBe("7");
     expect(nextResponse.headers.getSetCookie()).toEqual([]);
   },
@@ -138,7 +138,7 @@ test.each([undefined, "a".repeat(65)])(
 
     const response = await fixture().request("/", { headers });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.BadRequest });
+    expect(await response.json()).toMatchObject({ code: CommonErrorCode.BadRequest });
     expect(response.headers.getSetCookie()).toEqual([]);
   },
 );

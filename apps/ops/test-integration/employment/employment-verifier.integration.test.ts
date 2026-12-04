@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
+import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import type { Database } from "@iam/db";
 import { createEmploymentRepository } from "@ops/commands/employment/employment.repository";
 import { createEmploymentVerifier } from "@ops/commands/employment/employment-verifier";

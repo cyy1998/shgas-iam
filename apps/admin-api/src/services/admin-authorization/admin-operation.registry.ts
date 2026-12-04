@@ -1,4 +1,4 @@
-import type { AdminModuleCode } from "@iam/contracts";
+import type { AdminModuleCode } from "@iam/contracts-directory";
 
 export interface AdminOperationInput {
   operationInput: unknown;

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus, UserType } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { and, is, not, or, predicate, within, withinEmployment } from "../../../src/user/__tests__/filter-fixture";
 import { type StoredUserDocument, USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/document";
 import { projectUserDocument } from "../../../src/user/document-query";

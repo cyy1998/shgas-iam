@@ -1,4 +1,5 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import {
   authorizeAdminOperationForContext,
   getAdminAuthorizationContext,
@@ -22,7 +23,6 @@ import type { ManagePrimaryEmploymentUseCase } from "@admin-api/use-cases/employ
 import type { ResignUserUseCase } from "@admin-api/use-cases/employment/resign-user/resign-user.use-case";
 import type { TransferEmploymentUseCase } from "@admin-api/use-cases/employment/transfer-employment/transfer-employment.use-case";
 import type { UpdateEmploymentUseCase } from "@admin-api/use-cases/employment/update-employment/update-employment.use-case";
-import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
 import type * as routes from "./employment.routes";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";

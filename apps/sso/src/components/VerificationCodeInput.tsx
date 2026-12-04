@@ -1,4 +1,4 @@
-import { SMS_CODE_LENGTH, SMS_CODE_PATTERN } from "@iam/contracts";
+import { SMS_CODE_LENGTH, SMS_CODE_PATTERN } from "@iam/contracts-auth";
 import type { InputProps } from "antd";
 import { Button, Input, Space } from "antd";
 import type { ReactNode } from "react";

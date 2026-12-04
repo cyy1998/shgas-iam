@@ -1,7 +1,7 @@
 import { API_PREFIX, SSO_CLIENT_CODE } from "@admin/constants/config";
 import { redirectToLogin } from "@admin/utils/auth";
-import type { AppRouter } from "@iam/admin-api/trpc";
-import { UNAUTHORIZED } from "@iam/contracts/http";
+import { UNAUTHORIZED } from "@iam/contracts-core/http";
+import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import { createTRPCClient, httpBatchLink } from "@trpc/client";
 
 export async function adminRpcFetch(input: RequestInfo | URL, init?: RequestInit) {

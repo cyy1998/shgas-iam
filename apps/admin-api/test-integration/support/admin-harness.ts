@@ -5,7 +5,7 @@ import { readAdminApiEnv } from "@admin-api/env";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { createHrAdministrationScopeResolver } from "@admin-api/services/admin-authorization/hr-administration-scope.resolver";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
-import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts";
+import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import type { DbClient, DbTransaction } from "@iam/db";
 import { employments } from "@iam/db/schema";
 import { roleAssignments } from "@iam/db/schema/role-assignments";

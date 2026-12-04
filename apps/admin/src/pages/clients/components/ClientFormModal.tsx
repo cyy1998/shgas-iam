@@ -1,7 +1,7 @@
 import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type ClientDetailVo, createClient } from "@admin/services/client";
 import { ModalForm, ProFormGroup, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
-import { ClientStatus, getClientStatusOptions } from "@iam/contracts";
+import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { message } from "antd";
 
 type Props = {

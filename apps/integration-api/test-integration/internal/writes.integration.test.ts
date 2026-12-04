@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts-core";
 import {
   auditLogs,
   employments,

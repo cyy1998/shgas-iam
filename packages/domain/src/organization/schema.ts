@@ -1,8 +1,23 @@
-import { z } from "@hono/zod-openapi";
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { selectOrganizationSchema } from "@iam/db/schema";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import { z } from "zod";
 
-export const OrganizationSchema = z.object(selectOrganizationSchema.omit({ customAttributes: true }).shape);
+export const OrganizationSchema = z.object({
+  id: z.int().min(-2_147_483_648).max(2_147_483_647),
+  orgCode: z.string(),
+  orgName: z.string(),
+  parentId: z.int().min(-2_147_483_648).max(2_147_483_647),
+  businessParentId: z.int().min(-2_147_483_648).max(2_147_483_647),
+  path: z.string(),
+  level: z.enum(OrganizationLevel),
+  orgType: z.enum(OrganizationType),
+  orderNum: z.int().min(-2_147_483_648).max(2_147_483_647),
+  isVirtual: z.boolean(),
+  isEntity: z.boolean(),
+  status: z.enum(OrganizationStatus),
+  isDelete: z.boolean(),
+  createTime: z.date(),
+  updateTime: z.date(),
+});
 
 export const OrganizationDetailSchema = OrganizationSchema.extend({
   parent: OrganizationSchema.nullable(),
@@ -27,12 +42,11 @@ export const OrganizationDtoSchema = OrganizationSchema.pick({
   updateTime: true,
 })
   .extend({
-    isLeaf: z.boolean().openapi({ example: true }),
-    parentCode: z.string().nullable().openapi({ example: "SR" }),
-    parentName: z.string().nullable().openapi({ example: "上海燃气有限公司" }),
+    isLeaf: z.boolean(),
+    parentCode: z.string().nullable(),
+    parentName: z.string().nullable(),
   })
-  .required()
-  .openapi("OrganizationDto");
+  .required();
 
 export function toOrganizationDto(input: unknown) {
   const { parent, children, ...org } = OrganizationDetailSchema.parse(input);
@@ -49,9 +63,9 @@ const OrganizationCodeWriteSchema = z
   .trim()
   .min(1, "组织编码不能为空")
   .max(64, "组织编码最多64个字符")
-  .openapi({ description: "组织编码" });
+  .describe("组织编码");
 
-const OrganizationNameWriteSchema = z.string().trim().min(1, "组织名称不能为空").openapi({ description: "组织名称" });
+const OrganizationNameWriteSchema = z.string().trim().min(1, "组织名称不能为空").describe("组织名称");
 
 export const OrganizationCreateDtoSchema = OrganizationSchema.pick({
   orgCode: true,
@@ -77,9 +91,8 @@ export const OrganizationCreateDtoSchema = OrganizationSchema.pick({
     status: z.literal(OrganizationStatus.Enable).default(OrganizationStatus.Enable),
     path: z.string().default(""),
     level: z.enum(OrganizationLevel).default(OrganizationLevel.One),
-    parentCode: z.string().nullish().openapi({ example: "SR" }),
-  })
-  .openapi("OrganizationCreateDto");
+    parentCode: z.string().nullish(),
+  });
 
 export const OrganizationUpdateDtoSchema = z
   .object({
@@ -88,5 +101,4 @@ export const OrganizationUpdateDtoSchema = z
     orgType: z.enum(OrganizationType).optional(),
     status: z.enum(OrganizationStatus).optional(),
   })
-  .strict()
-  .openapi("OrganizationUpdateDto");
+  .strict();

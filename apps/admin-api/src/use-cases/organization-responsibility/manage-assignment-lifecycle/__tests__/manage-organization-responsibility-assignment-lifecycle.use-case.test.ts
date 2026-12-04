@@ -5,7 +5,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { OrganizationResponsibilityAssignmentUnmanageableConflictError } from "@iam/domain/organization-responsibility";
 import { captureRejection } from "@iam/test-support/assertions";
 import { testFullOrganizationResponsibilityAuthorization } from "../../../../testing/admin-authorization";

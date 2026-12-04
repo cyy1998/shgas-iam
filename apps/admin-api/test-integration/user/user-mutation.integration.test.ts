@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
+import { createTRPCContext, router } from "@admin-api/lib/trpc";
 import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
 import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
@@ -11,16 +12,9 @@ import { createCustomAttributeDefinitionService } from "@admin-api/services/cust
 import type { AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { createTRPCContext, router } from "@iam/api-core/trpc";
-import {
-  ApiErrorCode,
-  ClientDelegationStatus,
-  EmploymentStatus,
-  OrganizationType,
-  UserStatus,
-  UserType,
-} from "@iam/contracts";
-import type { CustomAttributeDefinition } from "@iam/contracts/custom-attributes";
+import { ClientDelegationStatus, EmploymentStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
+import type { CustomAttributeDefinition } from "@iam/contracts-core/custom-attributes";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { clientDelegations, users, userWechatExternalBindings } from "@iam/db/schema";
@@ -1268,8 +1262,8 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
   });
 
   test.each([
-    ["mobile", "12345678", ApiErrorCode.MobileAlreadyExists],
-    ["wxId", "Member-A", ApiErrorCode.WxIdAlreadyExists],
+    ["mobile", "12345678", DirectoryErrorCode.MobileAlreadyExists],
+    ["wxId", "Member-A", DirectoryErrorCode.WxIdAlreadyExists],
   ] as const)(
     "disabled users retain %s until soft deletion, which preserves the old value",
     async (field, value, code) => {
@@ -1305,8 +1299,8 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
   );
 
   test.each([
-    ["mobile", "17712345678", ApiErrorCode.MobileAlreadyExists],
-    ["wxId", "Member-A", ApiErrorCode.WxIdAlreadyExists],
+    ["mobile", "17712345678", DirectoryErrorCode.MobileAlreadyExists],
+    ["wxId", "Member-A", DirectoryErrorCode.WxIdAlreadyExists],
   ] as const)("concurrent creates cannot claim the same normalized %s", async (field, value, code) => {
     let arrived = 0;
     const gate = Promise.withResolvers<void>();
@@ -1396,7 +1390,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     });
     const body = await response.json();
     expect(response.status).toBe(409);
-    expect(body).toMatchObject({ code: ApiErrorCode.UsernameAlreadyExists, message: "用户名已存在" });
+    expect(body).toMatchObject({ code: DirectoryErrorCode.UsernameAlreadyExists, message: "用户名已存在" });
     expect(await facts()).toEqual(before);
     expect(command.random.password).not.toHaveBeenCalled();
   });

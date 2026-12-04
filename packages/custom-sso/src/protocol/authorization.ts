@@ -1,6 +1,7 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@iam/client-snapshot";
-import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts";
-import { ClientSsoCallbackType, LoginPageGuardDecision } from "@iam/contracts";
+import { LoginPageGuardDecision } from "@iam/contracts-auth";
+import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
+import { ClientSsoCallbackType } from "@iam/contracts-core";
 import { AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@iam/session-kernel";
 import type { SubjectAccessOperation } from "@iam/subject-access";

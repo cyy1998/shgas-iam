@@ -3,9 +3,9 @@ import { getApiAuditRequestContext } from "@auth-api/services/audit/audit.contex
 import type { LoginCredentialParser } from "@auth-api/services/authentication/login-credential.parser";
 import type { LoginWithMobileUseCase } from "@auth-api/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
 import type { LoginWithPasswordUseCase } from "@auth-api/use-cases/authentication/login-with-password/login-with-password.use-case";
-import * as resp from "@iam/api-core/http";
-import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { setCookie } from "hono/cookie";
 import type { AuthRouteHandler } from "./auth.type";
 

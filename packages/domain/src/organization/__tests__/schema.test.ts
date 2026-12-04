@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { OrganizationCreateDtoSchema, OrganizationUpdateDtoSchema, toOrganizationDto } from "../index";
 
 const createdAt = new Date("2026-01-01T00:00:00.000Z");

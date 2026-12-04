@@ -1,7 +1,7 @@
 import { defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
 import type * as routes from "./authorization.routes";
 

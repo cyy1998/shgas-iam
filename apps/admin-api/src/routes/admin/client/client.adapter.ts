@@ -1,4 +1,5 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@admin-api/services/audit/audit.context";
 import {
   ClientCreateDtoSchema,
@@ -9,7 +10,6 @@ import {
 } from "@admin-api/services/client/client.schema";
 import type { ClientService } from "@admin-api/services/client/client.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
 import type { Context } from "hono";
 import { z } from "zod";
 import type * as routes from "./client.routes";

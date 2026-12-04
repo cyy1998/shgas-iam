@@ -1,4 +1,8 @@
-import { DocumentPaginationSchema, organizationDocumentSelection, organizationDocumentSorting } from "@iam/contracts";
+import {
+  DocumentPaginationSchema,
+  organizationDocumentSelection,
+  organizationDocumentSorting,
+} from "@iam/contracts-directory";
 import {
   OrganizationDocumentFilterValidationError,
   OrganizationDocumentRequestSchema,

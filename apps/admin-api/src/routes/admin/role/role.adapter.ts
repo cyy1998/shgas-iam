@@ -1,4 +1,5 @@
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import {
   RoleAssignmentCreateDtoSchema,
@@ -11,7 +12,6 @@ import {
 } from "@admin-api/services/role/role.schema";
 import type { RoleService } from "@admin-api/services/role/role.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
 import { z } from "zod";
 import type * as routes from "./role.routes";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";

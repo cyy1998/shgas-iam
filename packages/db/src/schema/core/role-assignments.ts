@@ -1,4 +1,4 @@
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { boolean, index, integer, snakeCase, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";

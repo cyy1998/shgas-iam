@@ -8,7 +8,7 @@ import type { PublicBindings } from "@iam/api-core/types";
 import {
   createPermittedClientSubjectProjectionService,
   type SubjectFactsSnapshot,
-} from "@iam/client-subject-projection";
+} from "@iam/contracts-core/subject-projection";
 import {
   type CustomSsoAuthorizationOptions,
   type CustomSsoLoggerPort,

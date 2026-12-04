@@ -1,4 +1,7 @@
-import { OrganizationResponsibilityAssignmentStatus, type OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import {
+  OrganizationResponsibilityAssignmentStatus,
+  type OrganizationResponsibilityTypeCode,
+} from "@iam/contracts-core";
 
 /** Current rows returned only after the complete selected Assignment set is locked. */
 export interface OrganizationResponsibilityAssignmentWriteTarget {

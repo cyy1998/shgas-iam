@@ -3,7 +3,7 @@ import type {
   SubjectAccessTransitionRecoveryAuthority,
   SubjectAccessTransitionResolution,
   SubjectAccessTransitionTarget,
-} from "@iam/contracts/subject-access";
+} from "@iam/contracts-core/subject-access";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { DbClient } from "./index";
 import { firstRow } from "./query-utils";

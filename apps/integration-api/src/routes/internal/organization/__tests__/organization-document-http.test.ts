@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
-import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@iam/documents/organization";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";

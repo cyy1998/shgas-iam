@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
+import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
 import { customSsoFixture, oidcFixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();

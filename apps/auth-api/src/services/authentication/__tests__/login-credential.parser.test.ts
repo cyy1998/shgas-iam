@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createLoginCredential } from "@iam/login-credential";
+import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { InvalidLoginCredentialError } from "../login-credential.error";
 import { createLoginCredentialParser } from "../login-credential.parser";
 

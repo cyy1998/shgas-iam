@@ -4,7 +4,7 @@ import {
   type AdminOrganizationResponsibilityAllowedActions,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
-} from "@iam/contracts";
+} from "@iam/contracts-directory";
 import { Button, Modal, theme } from "antd";
 
 export default function OrganizationResponsibilityAssignmentLifecycleActions({

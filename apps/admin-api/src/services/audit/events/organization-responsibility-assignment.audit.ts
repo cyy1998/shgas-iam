@@ -1,6 +1,9 @@
 import type { ResponsibilityAssignmentCascadeCause } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import type { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts";
-import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts";
+import type {
+  OrganizationResponsibilityAssignmentStatus,
+  OrganizationResponsibilityTypeCode,
+} from "@iam/contracts-core";
+import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 import type { OrganizationResponsibilityAssignmentRecordCreate } from "@iam/domain/organization-responsibility";
 import { buildAdminResourceAudit } from "../admin-resource-audit";
 import type { AdminAuditContext, AuditLogInput } from "../audit.context";

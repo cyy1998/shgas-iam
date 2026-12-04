@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";

@@ -1,4 +1,5 @@
-import { ApiErrorCode, PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts";
+import { PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
 import { request, ServiceError } from "@sso/lib/request";
 import type { ClientStatusResult, MaskedMobile } from "@sso/types/api";
 import { toQueryString } from "@sso/utils/url";
@@ -17,7 +18,7 @@ export async function sendMessage(
   });
   const parsed = SmsSendResultSchema.safeParse(data);
   if (parsed.success) return parsed.data;
-  const failure = new ServiceError("短信发送结果暂时无法确认，请检查短信", ApiErrorCode.InternalError);
+  const failure = new ServiceError("短信发送结果暂时无法确认，请检查短信", CommonErrorCode.InternalError);
   message.error(failure.message);
   throw failure;
 }

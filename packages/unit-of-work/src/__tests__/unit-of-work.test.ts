@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { captureRejection } from "@iam/test-support/assertions";
 import {
   AfterCommitRequiredTaskError,
@@ -262,7 +262,7 @@ describe("createUnitOfWork", () => {
       throw new Error("expected after-commit failure");
     } catch (err) {
       expect(err).toBeInstanceOf(AfterCommitRequiredTaskError);
-      expect((err as AfterCommitRequiredTaskError).code).toBe(ApiErrorCode.InternalError);
+      expect((err as AfterCommitRequiredTaskError).code).toBe(CommonErrorCode.InternalError);
       expect((err as AfterCommitRequiredTaskError).httpStatus).toBe(INTERNAL_SERVER_ERROR);
       expect((err as AfterCommitRequiredTaskError).failures).toEqual([
         { name: "required.fail", mode: "required", error: requiredFailure },

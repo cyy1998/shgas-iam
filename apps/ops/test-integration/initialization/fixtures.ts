@@ -1,4 +1,10 @@
-import { ClientSsoCallbackType, ClientSsoProtocol, OrganizationType, SubjectClaim, UserType } from "@iam/contracts";
+import {
+  ClientSsoCallbackType,
+  ClientSsoProtocol,
+  OrganizationType,
+  SubjectClaim,
+  UserType,
+} from "@iam/contracts-core";
 import {
   InitializationInputSchema,
   resolveInitializationSecrets,

@@ -1,4 +1,4 @@
-import { SMS_CODE_REGEX } from "@iam/contracts";
+import { SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";

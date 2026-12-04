@@ -1,4 +1,4 @@
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
+import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 
 export class CustomSsoTrafficGateUnavailableError extends Error {
   public readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;

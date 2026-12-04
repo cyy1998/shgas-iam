@@ -1,3 +1,12 @@
+import { EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
+import {
+  EmploymentStatus,
+  isOpenEmploymentStatus,
+  OrganizationLevel as OrganizationLevelValue,
+  OrganizationResponsibilityAssignmentStatus,
+  OrganizationStatus as OrganizationStatusValue,
+  UserStatus,
+} from "@iam/contracts-core";
 import type {
   AdminAuthorizationDecision,
   AdminAuthorizationReasonCode,
@@ -6,17 +15,8 @@ import type {
   AdminOrganizationAllowedActions,
   AdminOrganizationResponsibilityAllowedActions,
   AdminUserAllowedActions,
-} from "@iam/contracts";
-import {
-  ADMIN_MODULE_CODES,
-  EmploymentStatus,
-  isOpenEmploymentStatus,
-  OrganizationLevel as OrganizationLevelValue,
-  OrganizationResponsibilityAssignmentStatus,
-  OrganizationStatus as OrganizationStatusValue,
-  UserStatus,
-} from "@iam/contracts";
-import { EmploymentNotFoundError } from "@iam/domain/employment";
+} from "@iam/contracts-directory";
+import { ADMIN_MODULE_CODES } from "@iam/contracts-directory";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { OrganizationResponsibilityAssignmentNotFoundError } from "@iam/domain/organization-responsibility";
 import { AuthzForbiddenError } from "@iam/runtime/errors";

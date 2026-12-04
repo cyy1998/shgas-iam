@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@iam/client-snapshot";
-import type { SubjectFactsSnapshot } from "@iam/client-subject-projection";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
@@ -12,7 +11,8 @@ import {
   OrganizationResponsibilityTypeCode,
   OrganizationType,
   SubjectClaim,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import type { SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";

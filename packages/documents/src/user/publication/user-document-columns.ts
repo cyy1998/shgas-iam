@@ -4,8 +4,8 @@ import {
   DocumentUserSchema,
   OrganizationLevel,
   OrganizationPathNodeSchema,
-} from "@iam/contracts";
-import { PublishedCustomAttributesSchema } from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core";
+import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
 import { userDocuments } from "@iam/db/schema";
 import { getColumns, sql } from "drizzle-orm";
 import { z } from "zod";

@@ -6,7 +6,7 @@ import {
   PositionStatus,
   RoleAssignmentTargetType,
   RoleStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { Database } from "@iam/db";
 import {
   clients,

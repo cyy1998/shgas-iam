@@ -6,7 +6,7 @@ import {
   OrganizationType,
   RoleAssignmentTargetType,
   RoleType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import {
   clients,

@@ -1,4 +1,4 @@
-import { PositionStatus } from "@iam/contracts";
+import { PositionStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 
 export function createPositionRepository(db: DbClient) {

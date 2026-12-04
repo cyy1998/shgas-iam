@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@iam/client-snapshot";
-import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
 
 export const issuer = "https://iam.example/oidc";
 export const redirectUri = "https://rp.example/cb";

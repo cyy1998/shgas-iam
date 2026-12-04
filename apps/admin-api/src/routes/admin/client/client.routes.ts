@@ -1,3 +1,4 @@
+import { createPageResultSchema } from "@admin-api/lib/pagination/schema";
 import {
   ClientAdminDetailDtoSchema,
   ClientAdminListDtoSchema,
@@ -12,9 +13,8 @@ import { commonErrorResponses } from "@iam/api-core/core/openapi/helpers/common-
 import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
-import { createPageResultSchema } from "@iam/api-core/core/pagination/schema";
-import { createAdminMutationResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 
 const tags = ["Admin/Client"];
 

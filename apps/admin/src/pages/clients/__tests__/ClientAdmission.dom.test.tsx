@@ -1,6 +1,7 @@
 import ClientEditPage from "@admin/pages/clients/edit";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
-import { ApiErrorCode, UserType } from "@iam/contracts";
+import { UserType } from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { expect, it } from "vitest";
 import { adminClientDetail, adminUsers } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
@@ -293,9 +294,9 @@ it("explains null semantics and round-trips missing reference codes while editin
   };
   const rpc = mockAdminRpc({
     "admin.clientAdmission.detail": () => ({ enabled: false, filter, allowedActions }),
-    "admin.organization.detail": () => rpcFailure(404, ApiErrorCode.OrganizationNotFound),
-    "admin.position.detail": () => rpcFailure(404, ApiErrorCode.PositionNotFound),
-    "admin.role.detail": () => rpcFailure(404, ApiErrorCode.RoleNotFound),
+    "admin.organization.detail": () => rpcFailure(404, DirectoryErrorCode.OrganizationNotFound),
+    "admin.position.detail": () => rpcFailure(404, DirectoryErrorCode.PositionNotFound),
+    "admin.role.detail": () => rpcFailure(404, DirectoryErrorCode.RoleNotFound),
     "admin.clientAdmission.save": ({ data }) => ({ changed: true, result: { enabled: false, filter: data.filter } }),
   });
   server.use(mockCurrentAdminUser(), rpc.handler);

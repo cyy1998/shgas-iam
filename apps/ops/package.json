@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@iam/client-snapshot": "workspace:*",
-    "@iam/contracts": "workspace:*",
+    "@iam/contracts-core": "workspace:*",
     "@iam/custom-sso": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/documents": "workspace:*",

@@ -1,14 +1,15 @@
-import type { ClientStatus } from "@iam/contracts";
+import type { ClientStatus } from "@iam/contracts-core";
+import type { ManifestObject, ResourceKind } from "../../types";
 
-export interface GatewayCredentialReader {
-  readByClientCode(clientCode: string): Promise<{
-    clientSecret: string;
-    status: ClientStatus;
-    isDelete: boolean;
-  } | null>;
+export interface GatewayClientCredential {
+  clientSecret: string;
+  status: ClientStatus;
+  isDelete: boolean;
 }
 
-import type { ManifestObject, ResourceKind } from "../../types";
+export interface GatewayCredentialReader {
+  readByClientCode(clientCode: string): Promise<GatewayClientCredential | null>;
+}
 
 export interface GatewayRemoteReader {
   read(signal?: AbortSignal): Promise<Record<ResourceKind, ManifestObject[]>>;

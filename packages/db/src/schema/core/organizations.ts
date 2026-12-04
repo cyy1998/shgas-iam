@@ -1,5 +1,5 @@
-import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { type CustomAttributeValues, CustomAttributeValuesSchema } from "@iam/contracts/custom-attributes";
+import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import { type CustomAttributeValues, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 import { sql } from "drizzle-orm";
 import { boolean, check, index, integer, jsonb, snakeCase, text } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { getRequestId, getTraceId } from "@iam/api-core/core/request-context";
-import { appendNavigationParameters } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { appendNavigationParameters } from "@iam/contracts-core";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type {
   OidcAuthorization,
   OidcAuthorizationResult,

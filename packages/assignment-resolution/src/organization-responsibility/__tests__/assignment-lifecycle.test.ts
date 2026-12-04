@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   OrganizationResponsibilityTypeCode,
   OrganizationResponsibilityAssignmentStatus as Status,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   buildResponsibilityAssignmentCascadeAuditDetails,
   endLockedResponsibilityAssignments,

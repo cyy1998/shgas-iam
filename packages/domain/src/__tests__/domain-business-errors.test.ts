@@ -1,19 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { ApiErrorCode } from "@iam/contracts";
-import { BAD_REQUEST, CONFLICT, NOT_FOUND } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { BAD_REQUEST, CONFLICT, NOT_FOUND } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import * as Domain from "@iam/domain";
 import * as Client from "@iam/domain/client";
-import * as ClientDelegation from "@iam/domain/client-delegation";
-import * as Employment from "@iam/domain/employment";
 import * as Organization from "@iam/domain/organization";
 import * as OrganizationResponsibility from "@iam/domain/organization-responsibility";
-import * as Position from "@iam/domain/position";
-import * as Role from "@iam/domain/role";
 import * as User from "@iam/domain/user";
 import { DomainBusinessError } from "../errors";
 
 const root: Readonly<Record<string, unknown>> = Domain;
-const knownCodes = Object.values<string>(ApiErrorCode);
+const knownCodes = Object.values<string>({ ...CommonErrorCode, ...DirectoryErrorCode });
 const errorStatuses: readonly number[] = [BAD_REQUEST, NOT_FOUND, CONFLICT];
 
 function isBusinessErrorConstructor(value: unknown): value is new (message?: string) => DomainBusinessError {
@@ -22,12 +19,8 @@ function isBusinessErrorConstructor(value: unknown): value is new (message?: str
 
 for (const [area, exports] of Object.entries({
   Client,
-  ClientDelegation,
-  Employment,
   Organization,
   OrganizationResponsibility,
-  Position,
-  Role,
   User,
 })) {
   describe(area, () => {

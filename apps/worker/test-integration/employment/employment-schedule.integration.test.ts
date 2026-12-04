@@ -7,7 +7,7 @@ import {
   OrganizationResponsibilityTypeCode,
   OrganizationType,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   auditLogs,
   employments,

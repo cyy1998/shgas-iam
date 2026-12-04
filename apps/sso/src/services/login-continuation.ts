@@ -1,4 +1,4 @@
-import { CONTINUATION_HANDLE_REGEX } from "@iam/contracts";
+import { CONTINUATION_HANDLE_REGEX } from "@iam/contracts-auth";
 
 export type LoginContinuation =
   | { readonly protocol: "oidc"; readonly handle: string }

@@ -1,5 +1,5 @@
-import { ApiErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts";
-import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts/subject-access";
+import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
+import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import type { SubjectAccessBeginReceipt, SubjectAccessTransition, SubjectAccessTransitionTarget } from "./model";
 
 export class SubjectAccessDisabledError extends Error {
@@ -12,7 +12,7 @@ export class SubjectAccessDisabledError extends Error {
 }
 
 export class SubjectAccessUnavailableError extends Error {
-  readonly code = ApiErrorCode.SubjectAccessUnavailable;
+  readonly code = CommonErrorCode.SubjectAccessUnavailable;
   readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
 
   constructor(cause?: unknown) {

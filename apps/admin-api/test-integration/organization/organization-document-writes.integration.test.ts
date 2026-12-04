@@ -4,7 +4,7 @@ import { connect, createServer, type Socket } from "node:net";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
-import { OrganizationType } from "@iam/contracts";
+import { OrganizationType } from "@iam/contracts-core";
 import { organizationDocumentOutboxEntries, organizations } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {

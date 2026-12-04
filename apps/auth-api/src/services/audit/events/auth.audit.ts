@@ -1,5 +1,5 @@
-import { AuditActions } from "@iam/contracts";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import { AuditActions } from "@iam/contracts-directory";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { maskMobileForAudit } from "@iam/domain/audit";
 
 type UserAuditTarget = {

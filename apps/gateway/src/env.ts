@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   hostnameString,
   httpUrlString,
@@ -6,8 +7,7 @@ import {
   parseEnvSchema,
   portString,
   postgresUrlString,
-} from "@iam/runtime/env-schema";
-import { z } from "zod";
+} from "./lib/env-schema";
 
 const apisixAdminUrlRule = "must not include credentials, a query or a fragment";
 const apisixRequestTimeoutRule = "must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";

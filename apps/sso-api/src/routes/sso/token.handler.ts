@@ -1,8 +1,8 @@
-import * as resp from "@iam/api-core/http";
 import { mapRetryableUnavailableError } from "@iam/api-core/http";
 import { getAuditRequestContext } from "@iam/api-core/http/audit-request-context";
-import { ApiErrorCode } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { CustomSsoOperations } from "@iam/custom-sso";
 import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@iam/custom-sso";
 import { CustomError } from "@iam/runtime/errors";
@@ -34,7 +34,7 @@ export function createTokenHandler(deps: {
       if (status.blocked) {
         c.header("Retry-After", String(status.retryAfterSeconds));
         throw new CustomError("客户端认证失败次数过多，请稍后重试", {
-          code: ApiErrorCode.SsoClientAuthRateLimited,
+          code: AuthErrorCode.SsoClientAuthRateLimited,
           httpStatus: HttpStatusCodes.TOO_MANY_REQUESTS,
         });
       }

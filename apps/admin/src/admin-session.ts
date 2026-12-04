@@ -2,7 +2,7 @@ import { getAdminCapabilitySummary } from "@admin/services/authorization";
 import { loadCurrentAdminUser } from "@admin/services/current-user";
 import { redirectToLogin } from "@admin/utils/auth";
 import type { CurrentAdminUser } from "@admin/utils/current-admin-user";
-import type { AdminCapabilitySummary } from "@iam/contracts";
+import type { AdminCapabilitySummary } from "@iam/contracts-directory";
 import { useRouteLoaderData } from "react-router";
 
 type AdminSession = {

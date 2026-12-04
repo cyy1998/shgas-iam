@@ -7,7 +7,8 @@ import type {
   LockedAssignmentEndStorePort,
   OrganizationResponsibilityAssignmentWriteTarget,
 } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import type { CanonicalAuditAction, EmploymentStatus } from "@iam/contracts";
+import type { EmploymentStatus } from "@iam/contracts-core";
+import type { CanonicalAuditAction } from "@iam/contracts-directory";
 import type { EmploymentPeriod } from "@iam/domain/employment/employment-date";
 import type { UnitOfWorkPort } from "@iam/unit-of-work";
 

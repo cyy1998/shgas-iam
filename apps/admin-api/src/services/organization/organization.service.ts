@@ -1,3 +1,4 @@
+import { paginate } from "@admin-api/lib/pagination/paginate";
 import type { AdminOrganizationAuthorization } from "@admin-api/services/admin-authorization/admin-organization-authorization.type";
 import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
@@ -21,8 +22,7 @@ import type {
   OrganizationUpdateDto,
   OrganizationUpdateValues,
 } from "@admin-api/services/organization/organization.type";
-import { paginate } from "@iam/api-core/core/pagination/paginate";
-import { OrganizationLevel, OrganizationStatus, organizationStatusToString } from "@iam/contracts";
+import { OrganizationLevel, OrganizationStatus, organizationStatusToString } from "@iam/contracts-core";
 import {
   OrganizationCodeExistsError,
   OrganizationHasChildrenError,

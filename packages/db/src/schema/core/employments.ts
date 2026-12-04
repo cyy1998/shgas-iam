@@ -1,4 +1,4 @@
-import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, snakeCase, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

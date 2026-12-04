@@ -5,7 +5,8 @@ import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-
 import type { UserMobileBindingDeps } from "@auth-api/services/user/user.port";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserMobileBinding } from "@auth-api/services/user/user-mobile-binding.helper";
-import { ApiErrorCode, UserStatus } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { UserStatus } from "@iam/contracts-core";
 import { createAuditLogWriter } from "@iam/db/audit";
 import { auditLogs, userDocumentOutboxEntries } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -70,8 +71,8 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
       service.setMobile(user.id, phone, code),
       smsChallenge.issue(scope),
     ]);
-    expect(repeat).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.InvalidVerificationCode } });
-    expect(resend).toMatchObject({ status: "rejected", reason: { code: ApiErrorCode.SmsCooldown } });
+    expect(repeat).toMatchObject({ status: "rejected", reason: { code: AuthErrorCode.InvalidVerificationCode } });
+    expect(resend).toMatchObject({ status: "rejected", reason: { code: AuthErrorCode.SmsCooldown } });
     if (resend?.status !== "rejected") throw new Error("The SMS cooldown was lost");
     expect(resend.reason.retryAfterSeconds).toBeGreaterThan(0);
     expect(resend.reason.retryAfterSeconds).toBeLessThanOrEqual(60);

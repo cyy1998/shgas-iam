@@ -1,5 +1,6 @@
 import type { RandomPort } from "@admin-api/composition/runtime";
 import { defineAdminApiMutationOperation, defineAdminApiQueryOperation } from "@admin-api/lib/admin-api-adapter";
+import { router } from "@admin-api/lib/trpc";
 import {
   authorizeAdminOperationForContext,
   getAdminAuthorizationContext,
@@ -14,8 +15,7 @@ import {
 } from "@admin-api/services/user/user.schema";
 import type { UserService } from "@admin-api/services/user/user.service";
 import type { AdminRouteHandler } from "@admin-api/types/lib";
-import { router } from "@iam/api-core/trpc";
-import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { Context } from "hono";
 import { z } from "zod";
 import type * as routes from "./user.routes";

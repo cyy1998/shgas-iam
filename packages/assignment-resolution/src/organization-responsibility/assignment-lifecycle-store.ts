@@ -1,4 +1,4 @@
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { firstRow } from "@iam/db/query-utils";
 import { organizationResponsibilityAssignments } from "@iam/db/schema";

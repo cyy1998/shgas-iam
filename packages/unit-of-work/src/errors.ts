@@ -1,10 +1,10 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts/http";
+import { CommonErrorCode } from "@iam/contracts-core";
+import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import type { ApiRuntimeError } from "@iam/runtime/errors";
 import type { AfterCommitTaskFailure } from "./after-commit";
 
 export class AfterCommitRequiredTaskError extends Error implements ApiRuntimeError {
-  public code = ApiErrorCode.InternalError;
+  public code = CommonErrorCode.InternalError;
   public httpStatus = INTERNAL_SERVER_ERROR;
   public readonly failures: readonly AfterCommitTaskFailure[];
 

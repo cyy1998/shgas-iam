@@ -1,10 +1,10 @@
 import { getRequestId, getTraceId } from "@iam/api-core/core/request-context";
-import * as resp from "@iam/api-core/http";
-import { mapRetryableUnavailableError } from "@iam/api-core/http";
-import { expireCustomSsoCookies } from "@iam/api-core/http/custom-sso-transport";
+import { expireCustomSsoCookies, mapRetryableUnavailableError } from "@iam/api-core/http";
 import { createSubjectAccessHttpAdapter } from "@iam/api-core/http/subject-access";
-import { appendNavigationParameters, buildApplicationAccessDeniedPath } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
+import { appendNavigationParameters } from "@iam/contracts-core";
+import * as resp from "@iam/contracts-core/http";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@iam/custom-sso";
 import { BadRequestError } from "@iam/runtime/errors";
 import type { createSubjectAccessOperations } from "@iam/subject-access";

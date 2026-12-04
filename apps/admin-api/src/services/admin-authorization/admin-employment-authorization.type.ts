@@ -1,9 +1,5 @@
-import type {
-  AdminAuthorizationReasonCode,
-  AdminEmploymentAllowedActions,
-  EmploymentStatus,
-  UserStatus,
-} from "@iam/contracts";
+import type { EmploymentStatus, UserStatus } from "@iam/contracts-core";
+import type { AdminAuthorizationReasonCode, AdminEmploymentAllowedActions } from "@iam/contracts-directory";
 import type { AdminOperationId } from "./admin-operation.registry";
 
 export interface AdminEmploymentActionFacts {

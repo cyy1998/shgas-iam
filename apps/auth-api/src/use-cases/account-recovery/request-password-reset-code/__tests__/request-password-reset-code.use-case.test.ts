@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createRequestPasswordResetCodeUseCase } from "@auth-api/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
-import type { AuditLogInput } from "@iam/contracts/audit";
+import type { AuditLogInput } from "@iam/contracts-directory/audit";
 
 const boundAccount = {
   id: 1,

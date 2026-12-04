@@ -4,8 +4,8 @@ import jsonContent from "@iam/api-core/core/openapi/helpers/json-content";
 import jsonContentRequired from "@iam/api-core/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@iam/api-core/core/openapi/schemas/create-success-schema";
 import { sensitiveNoStore } from "@iam/api-core/http";
-import { SMS_CODE_REGEX } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const routePrefix = "";
 const tags = ["Auth"];

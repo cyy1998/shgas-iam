@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import type { AdminAuditContext, AuditLogInput } from "@admin-api/services/audit/audit.context";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
-import { UserStatus } from "@iam/contracts";
+import { UserStatus } from "@iam/contracts-core";
 import type { CapturedSession } from "@iam/session-kernel";
 import { captureRejection } from "@iam/test-support/assertions";
 import {

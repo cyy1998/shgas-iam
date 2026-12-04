@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import {
-  ApiErrorCode,
   ClientSsoCallbackType,
   ClientSsoConfigSchema,
   ClientSsoProtocol,
+  CommonErrorCode,
   SubjectClaim,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { clients, userDocuments, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -170,7 +170,7 @@ test("closed admission skips document lookup; missing and corrupt documents retu
       expect(response.headers.get("location")).toBeNull();
       expect(response.headers.getSetCookie()).toEqual([]);
       const body = await response.json();
-      expect(body).toMatchObject({ code: ApiErrorCode.InternalError, message: "服务暂时不可用" });
+      expect(body).toMatchObject({ code: CommonErrorCode.InternalError, message: "服务暂时不可用" });
     }
     await publishUserDocument(f.db, 1, "2");
     const denied = await f.authorize(root);

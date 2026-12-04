@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import type { DbTransaction } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { customAttributeDefinitions } from "@iam/db/schema";

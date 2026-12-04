@@ -6,7 +6,7 @@ import {
   ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { Alert, message } from "antd";
 
 type Props = {

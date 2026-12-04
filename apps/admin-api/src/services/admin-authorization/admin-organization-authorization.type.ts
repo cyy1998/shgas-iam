@@ -1,9 +1,5 @@
-import type {
-  AdminAuthorizationReasonCode,
-  AdminOrganizationAllowedActions,
-  OrganizationLevel,
-  OrganizationStatus,
-} from "@iam/contracts";
+import type { OrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
+import type { AdminAuthorizationReasonCode, AdminOrganizationAllowedActions } from "@iam/contracts-directory";
 import type { AdminOperationId } from "./admin-operation.registry";
 
 export interface AdminOrganizationActionFacts {

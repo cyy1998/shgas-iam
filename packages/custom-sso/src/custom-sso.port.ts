@@ -1,4 +1,4 @@
-import type { AuditActorType, AuditDetails, AuditOutcome, AuditRequestContext } from "@iam/contracts/audit";
+import type { AuditActorType, AuditDetails, AuditOutcome, AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export interface CustomSsoLoggerPort {
   info: (fields: Record<string, unknown>, message: string) => void;

@@ -1,4 +1,4 @@
-import { OrganizationStatus } from "@iam/contracts";
+import { OrganizationStatus } from "@iam/contracts-core";
 import {
   OrganizationAlreadyExistsError,
   OrganizationCodeExistsError,

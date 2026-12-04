@@ -1,5 +1,5 @@
 import RoleAssignmentFormModal from "@admin/pages/roles/components/RoleAssignmentFormModal";
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "~admin/test/render";

@@ -114,12 +114,17 @@ export function selectWorkspaces(graph: WorkspaceGraph, tier: WorkspaceTier) {
   });
 }
 
-export function expandWorkspaceClosure(graph: WorkspaceGraph, manifestPaths: Iterable<string>) {
+export function expandWorkspaceClosure(
+  graph: WorkspaceGraph,
+  manifestPaths: Iterable<string>,
+  mode: "all" | "production",
+) {
   const closure = new Set(manifestPaths);
   for (const manifestPath of closure) {
     const node = graph.byManifestPath.get(manifestPath);
     if (!node) continue;
-    for (const dep of node.buildDependencies) {
+    const dependencies = mode === "production" ? node.productionDependencies : node.buildDependencies;
+    for (const dep of dependencies) {
       const target = graph.byName.get(dep);
       if (target) closure.add(target.manifestPath);
     }

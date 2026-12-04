@@ -15,7 +15,7 @@ import { createAdminAuditService } from "@admin-api/services/audit/audit.service
 import type { UserDetailDto } from "@admin-api/services/user/user.type";
 import createApp from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
-import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
+import { CommonErrorCode, UserStatus, UserType } from "@iam/contracts-core";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { createSubjectAccessOperations, encodeSubjectAccessContext } from "@iam/subject-access";
 import pino from "pino";
@@ -28,7 +28,7 @@ const surface = {
     return method === auditSearch.method && path === auditSearch.path ? { ...auditSearch, params: {} } : null;
   },
 } satisfies AdminRestOperationSurface;
-const forbidden = { code: ApiErrorCode.Forbidden, message: "无管理端操作权限" };
+const forbidden = { code: CommonErrorCode.Forbidden, message: "无管理端操作权限" };
 
 describe("Admin REST authorization in createApp", () => {
   const getPostgres = useDrizzlePostgresTestHarness();

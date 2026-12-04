@@ -7,7 +7,7 @@ import {
   OrganizationType,
   RoleStatus,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   createSubjectFactsRedisCache,
   createSubjectFactsRedisPublisher,

@@ -1,4 +1,5 @@
-import { ApiErrorCode } from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import { CommonErrorCode } from "@iam/contracts-core";
 import LoginPage from "@sso/pages/login";
 import { replacePortalLocation } from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
@@ -23,7 +24,7 @@ it("holds the form during a guard check and retries only on demand", async () =>
     http.get("*/sso/login-guard", async ({ request }) => {
       if (new URL(request.url).searchParams.get("ssoReturn") !== handle) {
         await changed.promise;
-        return serviceFailure(400, ApiErrorCode.BadRequest, "invalid");
+        return serviceFailure(400, CommonErrorCode.BadRequest, "invalid");
       }
       if (++attempts === 1) {
         await pending.promise;
@@ -87,7 +88,7 @@ it.each([
     const pending = Promise.withResolvers<void>();
     const submit = vi.fn(async () => {
       await pending.promise;
-      return serviceFailure(400, ApiErrorCode.LoginFailed, "账号或密码错误");
+      return serviceFailure(400, AuthErrorCode.LoginFailed, "账号或密码错误");
     });
     const startQr = vi.fn(({ request }: { request: Request }) => {
       expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ protocol: "oidc", oidcReturn: handle });

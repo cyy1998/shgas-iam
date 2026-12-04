@@ -6,7 +6,7 @@ import {
   OrganizationLevel,
   OrganizationType,
   UserDocumentSchema,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 
 export type ConditionValue = string | number | boolean;
 export type ConditionField = {

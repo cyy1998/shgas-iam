@@ -2,9 +2,9 @@ import type {
   EffectiveOrganizationResponsibility,
   OrganizationResponsibilityResolver,
 } from "@iam/assignment-resolution/organization-responsibility";
-import type { DocumentResponsibility } from "@iam/contracts";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts";
-import type { CustomAttributeEntityType, CustomAttributeValues } from "@iam/contracts/custom-attributes";
+import type { DocumentResponsibility } from "@iam/contracts-core";
+import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
+import type { CustomAttributeEntityType, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { DbClient } from "@iam/db";
 import { organizationClosures, organizations } from "@iam/db/schema";
 import { eq, inArray, sql } from "drizzle-orm";

@@ -1,4 +1,4 @@
-import { RoleKind, RoleStatus, RoleType } from "@iam/contracts";
+import { RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, pgEnum, snakeCase, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

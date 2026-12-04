@@ -4,7 +4,7 @@ import {
   decodeCustomSsoClientCode,
   encodeCustomSsoClientCode,
   expireCustomSsoCookies,
-} from "@iam/api-core/http/custom-sso-transport";
+} from "@iam/api-core/http";
 import { Hono } from "hono";
 
 test("round-trips opaque Client codes and rejects malformed percent encoding", () => {

@@ -7,8 +7,8 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
   CustomSsoDeliveryRequestHeadersSchema,
 } from "@iam/api-core/http/custom-sso-delivery-openapi";
-import { SMS_CODE_REGEX, SmsSendResultSchema } from "@iam/contracts";
-import { HttpStatusCodes } from "@iam/contracts/http";
+import { SMS_CODE_REGEX, SmsSendResultSchema } from "@iam/contracts-auth";
+import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 import { bindingSmsSendErrors } from "../sms-send.openapi";
 

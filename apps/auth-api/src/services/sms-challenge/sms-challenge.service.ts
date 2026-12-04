@@ -2,7 +2,7 @@ import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "@auth-api/services/mobile/mobile.error";
 import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { isValidMobileNumber } from "@auth-api/services/mobile/mobile-number";
-import { SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts";
+import { SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { InvalidMobileError } from "@iam/domain/user";
 import { SmsActivationUnconfirmedError, SmsChallengeExpiredError, SmsQuotaError } from "./sms-challenge.error";
 import {

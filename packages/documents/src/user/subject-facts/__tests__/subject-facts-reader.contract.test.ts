@@ -1,9 +1,9 @@
 import { expect, mock, test } from "bun:test";
-import type { ResolveClientSubjectInput } from "@iam/client-subject-projection";
+import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import {
   createPermittedClientSubjectProjectionService,
   SubjectProjectionNotReadyError,
-} from "@iam/client-subject-projection";
+} from "@iam/contracts-core/subject-projection";
 import { userDocuments } from "@iam/db/schema";
 import { createSubjectAccessOperations, SubjectAccessPermissionRequiredError } from "@iam/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";

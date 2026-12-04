@@ -13,7 +13,7 @@ import {
   getChildOrganizationLevel,
   OPEN_EMPLOYMENT_STATUSES,
   OrganizationStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@iam/db/query-utils";

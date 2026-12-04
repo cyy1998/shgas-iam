@@ -1,4 +1,4 @@
-import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts/custom-attributes";
+import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
 
 export type DefinitionRecord = CustomAttributeDefinition & { id: number };
 export type DefinitionChanges = Partial<

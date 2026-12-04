@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
+import { createTRPCContext, router } from "@admin-api/lib/trpc";
 import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
 import { createOrganizationRoute } from "@admin-api/routes/admin/organization/organization.index";
@@ -11,14 +12,13 @@ import { createCustomAttributeDefinitionService } from "@admin-api/services/cust
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
 import { createErrorHandler } from "@iam/api-core/middlewares";
-import { createTRPCContext, router } from "@iam/api-core/trpc";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationType,
   PositionStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   auditLogs,
   organizationDocumentOutboxEntries,

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { UserStatus, UserType } from "@iam/contracts";
+import { UserStatus, UserType } from "@iam/contracts-core";
 import { relations } from "@iam/db/relations";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { drizzle } from "drizzle-orm/postgres-js";

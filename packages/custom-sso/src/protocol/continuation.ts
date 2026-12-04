@@ -1,5 +1,5 @@
 import { type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@iam/client-snapshot";
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@iam/runtime/errors";
 import { type SessionKernel, SessionStorageError } from "@iam/session-kernel";
 import {

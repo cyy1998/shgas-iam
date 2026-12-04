@@ -1,10 +1,10 @@
-import type { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts";
+import type { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import {
   EmploymentStatus as EmploymentStatusValue,
   isOpenEmploymentStatus,
   OrganizationStatus as OrganizationStatusValue,
   PositionStatus as PositionStatusValue,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 
 const EMPLOYMENT_FAILURE_CODES = [
   "unknown-employment-status",

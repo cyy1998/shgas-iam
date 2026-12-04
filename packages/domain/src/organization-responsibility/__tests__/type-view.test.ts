@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts";
+import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
 import { OrganizationResponsibilityTypeViewSchema } from "../schema";
 
 describe("Organization Responsibility Type View", () => {

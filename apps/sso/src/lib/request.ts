@@ -1,21 +1,16 @@
-import {
-  ApiErrorCode,
-  CONTINUATION_HANDLE_REGEX,
-  IMAGE_CAPTCHA_TICKET_HEADER,
-  splitFirstPartySsoNavigation,
-} from "@iam/contracts";
-import { UNAUTHORIZED } from "@iam/contracts/http";
+import { AuthErrorCode, CONTINUATION_HANDLE_REGEX, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
+import { CommonErrorCode, splitFirstPartySsoNavigation } from "@iam/contracts-core";
+import { type ApiEnvelope, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { API_PREFIX, SSO_CLIENT_CODE } from "@sso/constants/config";
-import type { ApiEnvelope } from "@sso/types/api";
 import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
 import { currentSearchParams } from "@sso/utils/url";
 import { message } from "antd";
 
 export class ServiceError extends Error {
-  public code: ApiErrorCode | number | string;
+  public code: number | string;
   constructor(
     msg: string,
-    code: ApiErrorCode | number | string,
+    code: number | string,
     public readonly retryAfterSeconds?: number,
     public readonly imageCaptchaTicket?: string,
     public readonly httpStatus?: number,
@@ -63,7 +58,7 @@ function gotoMaintenance() {
   replacePortalLocation(`/systemMaintenance${preserveQuery()}`);
 }
 
-function isCode(body: Pick<ApiEnvelope<unknown>, "code">, code: ApiErrorCode) {
+function isCode(body: Pick<ApiEnvelope<unknown>, "code">, code: CommonErrorCode | AuthErrorCode) {
   return body.code === code;
 }
 
@@ -103,12 +98,12 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
 
   if (!res.ok) {
     const errorBody = await readEnvelope<T>(res).catch(() => null);
-    if (errorBody && isCode(errorBody, ApiErrorCode.Maintenance)) {
+    if (errorBody && isCode(errorBody, CommonErrorCode.Maintenance)) {
       gotoMaintenance();
       return new Promise<T>(() => {});
     }
     const msg = errorBody?.message || `网络错误 (${res.status})`;
-    if (errorBody && isCode(errorBody, ApiErrorCode.HumanVerificationRequired)) {
+    if (errorBody && isCode(errorBody, AuthErrorCode.HumanVerificationRequired)) {
       throw new ServiceError(msg, errorBody.code, undefined, res.headers.get(IMAGE_CAPTCHA_TICKET_HEADER) ?? undefined);
     }
     if (!init.suppressErrorMessage) message.error(msg);
@@ -117,14 +112,14 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
 
   const body = (await res.json()) as ApiEnvelope<T>;
 
-  if (isCode(body, ApiErrorCode.Unauthorized) && !init.skipAuthRedirect) {
+  if (isCode(body, CommonErrorCode.Unauthorized) && !init.skipAuthRedirect) {
     gotoLogin();
     return new Promise<T>(() => {});
   }
 
   if (body.code !== 200) {
     const msg = body.message || "请求失败";
-    if (isCode(body, ApiErrorCode.HumanVerificationRequired)) {
+    if (isCode(body, AuthErrorCode.HumanVerificationRequired)) {
       throw new ServiceError(msg, body.code, undefined, res.headers.get(IMAGE_CAPTCHA_TICKET_HEADER) ?? undefined);
     }
     if (!init.suppressErrorMessage) message.error(msg);

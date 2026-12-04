@@ -1,4 +1,4 @@
-import { ClientCodeSchema, isRootRelativeNavigation, restoreFirstPartySsoBrowserNavigation } from "@iam/contracts";
+import { ClientCodeSchema, isRootRelativeNavigation, restoreFirstPartySsoBrowserNavigation } from "@iam/contracts-core";
 
 type NavigationHistory = Pick<History, "state" | "replaceState">;
 type NavigationEventTarget = Pick<Window, "dispatchEvent">;

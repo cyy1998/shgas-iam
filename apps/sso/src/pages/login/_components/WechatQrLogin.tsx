@@ -1,4 +1,4 @@
-import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts";
+import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { HumanVerificationCancelled } from "@sso/lib/human-verification";

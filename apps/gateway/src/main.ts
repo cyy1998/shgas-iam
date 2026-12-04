@@ -1,9 +1,9 @@
-import { EnvConfigurationError } from "@iam/runtime/env-schema";
-import { createLogger } from "@iam/runtime/logger";
 import { parseGatewayEnv } from "./env";
+import { EnvConfigurationError } from "./lib/env-schema";
+import { createGatewayLogger } from "./lib/gateway-logger";
 import { startGatewayRuntime } from "./runtime";
 
-const logger = createLogger({ nodeEnv: "production", logFormat: "json" }).child({ sourceApp: "iam-gateway" });
+const logger = createGatewayLogger();
 
 try {
   const env = parseGatewayEnv();

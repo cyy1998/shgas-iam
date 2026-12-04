@@ -1,5 +1,5 @@
-import { ApiErrorCode } from "@iam/contracts";
-import { SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { CustomError } from "@iam/runtime/errors";
 import type {
   ClientDelegationResolutionIntegrityViolation,
@@ -29,7 +29,7 @@ export class ClientDelegationResolutionUnavailableError extends CustomError {
     cause?: unknown,
   ) {
     super(CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE, {
-      code: ApiErrorCode.ClientDelegationResolutionUnavailable,
+      code: DirectoryErrorCode.ClientDelegationResolutionUnavailable,
       httpStatus: SERVICE_UNAVAILABLE,
     });
     this.name = new.target.name;
@@ -38,7 +38,7 @@ export class ClientDelegationResolutionUnavailableError extends CustomError {
 }
 
 export class ClientDelegationResolutionInputNotFoundError extends Error {
-  readonly code = ApiErrorCode.ClientDelegationResolutionInputNotFound;
+  readonly code = DirectoryErrorCode.ClientDelegationResolutionInputNotFound;
 
   constructor(readonly missingInputs: ClientDelegationResolutionMissingInputs) {
     super(CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE);

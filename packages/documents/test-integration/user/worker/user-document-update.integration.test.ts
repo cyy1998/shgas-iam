@@ -6,7 +6,7 @@ import {
   OrganizationType,
   RoleAssignmentTargetType,
   UserStatus,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import {
   organizationResponsibilityAssignments,
   userDocumentOutboxEntries,

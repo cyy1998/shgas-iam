@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { ClientStatus, OrganizationStatus, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts";
+import { ClientStatus, OrganizationStatus, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts-core";
 import { users } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedClient, seedOrganization, seedUser } from "@iam/db/testing/seed";

@@ -27,8 +27,8 @@ FROM deps AS builder
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
-COPY packages/ ./packages/
-COPY apps/admin-api/ ./apps/admin-api/
+COPY packages/contracts-core/ ./packages/contracts-core/
+COPY packages/contracts-directory/ ./packages/contracts-directory/
 COPY apps/admin/ ./apps/admin/
 RUN pnpm install --offline --frozen-lockfile --filter @iam/admin...
 

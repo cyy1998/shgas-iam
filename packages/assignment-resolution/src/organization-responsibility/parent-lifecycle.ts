@@ -1,4 +1,4 @@
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import type { DbClient } from "@iam/db";
 import { organizationClosures, organizationResponsibilityAssignments } from "@iam/db/schema";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@iam/domain/organization";

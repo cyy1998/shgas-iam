@@ -1,4 +1,4 @@
-import { CustomAttributeCodeSchema } from "@iam/contracts/custom-attributes";
+import { CustomAttributeCodeSchema } from "@iam/contracts-core/custom-attributes";
 import type { DbClient } from "@iam/db";
 import type { OrganizationDocumentSourceScope } from "@iam/db/schema";
 import { organizationDocumentOutboxEntries } from "@iam/db/schema";

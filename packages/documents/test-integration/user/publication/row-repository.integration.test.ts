@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { organization, publication } from "../../../src/user/__tests__/document-fixture";
 import type { PublishedUserDocument } from "../../../src/user/document";

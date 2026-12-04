@@ -3,8 +3,8 @@ import { createAdminMutation } from "@admin-api/services/admin-mutation/admin-mu
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
 import { adminAuditTransactionOptions } from "@admin-api/services/audit/audit.context";
 import { buildEmploymentAudit } from "@admin-api/services/audit/events/employment.audit";
-import { isOpenEmploymentStatus } from "@iam/contracts";
-import { EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
+import { EmploymentNotEditableError, EmploymentNotFoundError } from "@admin-api/services/employment/contracts";
+import { isOpenEmploymentStatus } from "@iam/contracts-core";
 import type { ManagePrimaryEmploymentUseCaseDeps } from "./manage-primary-employment.port";
 
 type ManagePrimaryEmploymentInput =

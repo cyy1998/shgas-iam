@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import createApp from "@iam/api-core/core/create-app";
-import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { createGenericClientCache } from "@iam/client-snapshot/generic-cache";
 import {
   ClientStatus,
@@ -13,7 +12,7 @@ import {
   UserDocumentSchema,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { createGenericClientRepository } from "@iam/db/client-snapshot";
 import {
   roleInclusions,
@@ -60,6 +59,7 @@ import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createDatabaseResource } from "@integration-api/composition/resources";
+import { createInternalAuthenticationHandler } from "@integration-api/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";

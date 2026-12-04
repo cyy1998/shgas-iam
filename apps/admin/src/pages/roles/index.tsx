@@ -14,7 +14,7 @@ import {
   roleKindToString,
   roleTypeOptions,
   roleTypeToString,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import { Alert, Button, Dropdown, Input, Modal, message, Select } from "antd";
 import { useRef, useState } from "react";
 

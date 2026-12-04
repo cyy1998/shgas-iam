@@ -1,7 +1,16 @@
-import { EmploymentDateSchema, EmploymentStatus } from "@iam/contracts";
-import { EmploymentInvalidPeriodError } from "./errors";
+import { CommonErrorCode, EmploymentDateSchema, EmploymentStatus } from "@iam/contracts-core";
+import { DomainBusinessError, DomainHttpStatus } from "../errors";
 
-export { EMPLOYMENT_TIME_ZONE, getEmploymentDate } from "@iam/contracts";
+export { EMPLOYMENT_TIME_ZONE, getEmploymentDate } from "@iam/contracts-core";
+
+export class EmploymentInvalidPeriodError extends DomainBusinessError {
+  constructor(message: string) {
+    super(message, {
+      code: CommonErrorCode.BadRequest,
+      httpStatus: DomainHttpStatus.BadRequest,
+    });
+  }
+}
 
 export interface EmploymentPeriod {
   startTime: string | null;

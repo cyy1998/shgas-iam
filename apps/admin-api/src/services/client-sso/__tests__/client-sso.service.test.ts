@@ -3,14 +3,14 @@ import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/clien
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/test/admin-authorization";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import {
-  ApiErrorCode,
   ClientSsoCallbackType,
   type ClientSsoConfig,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
   OidcScope,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Hono } from "hono";
 import { createClientSsoService } from "../client-sso.service";
@@ -83,7 +83,7 @@ test("withholds the secret and its storage diagnostics when the audit fails", as
 
   const error = await captureRejection(service.readSecret("portal"));
 
-  expect(error).toHaveProperty("code", ApiErrorCode.AdminClientSecretReadAuditFailed);
+  expect(error).toHaveProperty("code", DirectoryErrorCode.AdminClientSecretReadAuditFailed);
   expect(error).not.toHaveProperty("cause");
   expect(String(error)).not.toContain(credential.secret);
 });

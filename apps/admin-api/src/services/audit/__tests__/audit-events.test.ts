@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RoleAssignmentTargetType } from "@iam/contracts";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import * as clientAudit from "../events/client.audit";
 import * as employmentAudit from "../events/employment.audit";
 import * as roleAudit from "../events/role.audit";

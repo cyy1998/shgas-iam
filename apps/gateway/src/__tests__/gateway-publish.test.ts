@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { ClientStatus } from "@iam/contracts";
+import { ClientStatus } from "@iam/contracts-core";
 import { ApisixAdminClient } from "../apisix-admin-client";
 import { createGatewayApp } from "../http/app";
 import { createEmptyResourceMap, getDefinition, getResourceId } from "../resources";

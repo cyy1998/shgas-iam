@@ -1,5 +1,5 @@
 import type { AuditLogVo } from "@admin/services/audit";
-import { getAuditActionLabel, auditActionOptions as sharedAuditActionOptions } from "@iam/contracts";
+import { getAuditActionLabel, auditActionOptions as sharedAuditActionOptions } from "@iam/contracts-directory";
 
 export const auditActionOptions = sharedAuditActionOptions;
 

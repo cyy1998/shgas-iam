@@ -5,7 +5,7 @@ import { searchPositions } from "@admin/services/position";
 import { searchUsers } from "@admin/services/user";
 import type { ProFormInstance } from "@ant-design/pro-components";
 import { ModalForm, ProForm, ProFormSelect, ProFormSwitch, ProFormTextArea } from "@ant-design/pro-components";
-import { getEmploymentDate, PositionStatus, UserStatus } from "@iam/contracts";
+import { getEmploymentDate, PositionStatus, UserStatus } from "@iam/contracts-core";
 import { Alert, message } from "antd";
 import { useRef } from "react";
 import EmploymentPeriodField, { type EmploymentPeriodValue } from "./EmploymentPeriodField";

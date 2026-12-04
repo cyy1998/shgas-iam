@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts";
+import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { clients } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";

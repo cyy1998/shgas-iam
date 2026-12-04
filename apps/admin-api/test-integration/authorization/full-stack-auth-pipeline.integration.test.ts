@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ApiErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts";
+import { CommonErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import { employments, organizationClosures, organizations, roles } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import {
@@ -39,7 +39,7 @@ describe("Admin API authentication and request-time scope", () => {
     expect((await rpc(child.orgCode, { ...hrHeaders, Cookie: "global_session=invalid" })).status).toBe(401);
     const denied = await rpc(child.orgCode, ordinaryHeaders);
     expect(denied.status).toBe(403);
-    expect(await denied.json()).toMatchObject({ error: { data: { serviceCode: ApiErrorCode.Forbidden } } });
+    expect(await denied.json()).toMatchObject({ error: { data: { serviceCode: CommonErrorCode.Forbidden } } });
 
     const inScope = await rpc(child.orgCode, hrHeaders);
     expect(inScope.status).toBe(200);

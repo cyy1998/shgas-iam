@@ -3,7 +3,7 @@ import type { CreateAppOptions } from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
-import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts/http";
+import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { createAuditLogWriter, createAuditRepository } from "@iam/db/audit";
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { relations } from "@iam/db/relations";

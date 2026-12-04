@@ -3,7 +3,7 @@ import {
   CustomAttributeDefinitionSchema,
   type CustomAttributeEntityType,
   type CustomAttributeOption,
-} from "@iam/contracts/custom-attributes";
+} from "@iam/contracts-core/custom-attributes";
 import { sql } from "drizzle-orm";
 import { boolean, check, integer, jsonb, snakeCase, text, unique, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";

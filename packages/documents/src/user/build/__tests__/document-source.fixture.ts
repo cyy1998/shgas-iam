@@ -6,7 +6,7 @@ import {
   PositionStatus,
   UserStatus,
   UserType,
-} from "@iam/contracts";
+} from "@iam/contracts-core";
 import type { Employment, User } from "@iam/db/schema";
 import type { DocumentBuildDataset } from "../document-build.repository";
 import { createDocumentBuilder } from "../document-builder.service";

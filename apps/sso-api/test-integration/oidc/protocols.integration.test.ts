@@ -1,14 +1,8 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import type { ClientSsoConfig } from "@iam/contracts";
-import {
-  ApiErrorCode,
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  OidcClientType,
-  OidcScope,
-  SubjectClaim,
-} from "@iam/contracts";
+import { AuthErrorCode } from "@iam/contracts-auth";
+import type { ClientSsoConfig } from "@iam/contracts-core";
+import { ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
@@ -90,7 +84,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     const initial = await mintOidc();
     const wrongProtocol = await useCustom(custom.token);
     expect(wrongProtocol.status).toBe(400);
-    expect(await wrongProtocol.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient, data: null });
+    expect(await wrongProtocol.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient, data: null });
     expect(custom.code.split(".").slice(1)).toEqual(initial.code.split(".").slice(1));
     expect(peer.record.userSessionId).toBe(initial.record.userSessionId);
     const raced = await oidcCode();
@@ -146,7 +140,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
       body: new URLSearchParams({ code: custom.code, redirect_uri: "https://rp.example/callback" }),
     });
     expect(lateCustom.status).toBe(400);
-    expect(await lateCustom.json()).toMatchObject({ code: ApiErrorCode.InvalidSsoClient, data: null });
+    expect(await lateCustom.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient, data: null });
     expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("already_terminated");
     const newOidc = await mintOidc();
     expect(newOidc.record.clientSessionId).toBe(replacement.record.clientSessionId);
