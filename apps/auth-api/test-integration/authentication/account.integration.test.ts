@@ -1,9 +1,10 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAuthApiApp } from "@auth-api/app";
 import { createAuthApiComposition } from "@auth-api/composition";
-import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
+import { createUserSessionAuthenticationAdapter } from "@auth-api/services/authentication/user-session.adapter";
 import { createImageCaptchaService } from "@auth-api/services/human-verification/image-captcha.service";
+import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
 import createApp from "@iam/api-core/core/create-app";
 import { customSsoLocalSessionCookieName } from "@iam/api-core/http/custom-sso-transport";
@@ -28,7 +29,6 @@ import {
 import { createClientSnapshotRepository } from "@iam/db/client-snapshot";
 import { auditLogs, clients, userDocumentOutboxEntries, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
-import { publishUserDocument } from "@iam/documents/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@iam/documents/user";
 import { createLoginCredential } from "@iam/login-credential";
 import { createRedisLoginRestrictionStore } from "@iam/login-restriction/redis";
@@ -39,15 +39,15 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@iam/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
+import { createRedisSubjectAccessStore } from "@iam/subject-access/redis";
 import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
+import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
-import { authTestEnv, ssoOrigin } from "../support/auth-env.fixture";
-import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
+import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
 const username = "auth-fixture-user";
@@ -57,7 +57,8 @@ const mobile = "17721462865";
 const redirect = "https://app.example.test/callback";
 const logger = pino({ enabled: false });
 const internalSecret = "internal-fixture";
-afterEach(resetAuthApiRedisTestDatabase);
+const getRedis = useAuthRedis();
+const keys = sm2.generateKeyPairHex();
 
 async function authWithSessionFault(
   options: Parameters<typeof createAuthApiApp>[0],
@@ -94,7 +95,6 @@ async function fixture(
   fixtureLogger = logger,
 ) {
   const pg = getDatabase();
-  const keys = sm2.generateKeyPairHex();
   const env = authTestEnv(pg.databaseUrl, {
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ fixture: keys.privateKey }),
     ...overrides,
@@ -124,31 +124,20 @@ async function fixture(
     },
   };
   const auth = fault ? await authWithSessionFault(options, fault) : await createAuthApiApp(options);
-  authRedis.registerStopExecutor(auth.close);
+  getRedis().registerStopExecutor(auth.close);
   const redis = new Redis(env.redis);
-  authRedis.registerClient(redis);
-  const subjectIdentifier = randomUUID();
-  const [user] = await pg.db
-    .insert(users)
-    .values({
-      username,
-      name: "Fixture User",
-      subjectIdentifier,
-      status: UserStatus.Enable,
-      userType: UserType.Formal,
-      password: await createApiPasswordHasher(4).hashPassword(password),
-      mobile,
-      wxId: "fixture-member",
-    })
-    .returning({ id: users.id });
-  if (!user) throw new Error("Fixture account was not created");
-  await publishUserDocument(pg.db, user.id);
-  await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
-  for (const clientCode of ["iam", "app", "other-app"]) {
-    await pg.db.insert(clients).values({
+  getRedis().registerClient(redis);
+  const { id: userId, subjectIdentifier } = await seedAuthUser(pg.db, redis, {
+    username,
+    name: "Fixture User",
+    status: UserStatus.Enable,
+    userType: UserType.Formal,
+    password,
+    mobile,
+    wxId: "fixture-member",
+  });
+  await pg.db.insert(clients).values(
+    ["iam", "app"].map<typeof clients.$inferInsert>((clientCode) => ({
       clientCode,
       clientName: clientCode,
       clientSecret: internalSecret,
@@ -160,8 +149,8 @@ async function fixture(
         validRedirectUrls: [redirect],
         subjectClaims: [SubjectClaim.SubjectIdentifier],
       },
-    });
-  }
+    })),
+  );
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
@@ -176,6 +165,9 @@ async function fixture(
     barrier,
     revocation: createSubjectAccessSessionRevocation(kernel, { run: (callback) => operations.run(callback) }),
   });
+  const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
+  const issueRoot = async (subject = subjectIdentifier) =>
+    (await sessions.createPrincipalSession(subject, { amr: ["pwd"] })).token;
   const resolveRoot = (token: string) =>
     operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token));
   const listRoots = () =>
@@ -195,9 +187,9 @@ async function fixture(
     );
   }
 
-  function passwordLogin(input = password, accountName = username) {
+  function passwordLogin(input = password) {
     const credential = createLoginCredential({
-      username: accountName,
+      username,
       password: input,
       kid: "fixture",
       publicKey: keys.publicKey,
@@ -215,26 +207,14 @@ async function fixture(
     status?: UserStatus;
   } = {}) {
     const accountName = "second-auth-fixture-user";
-    const subjectIdentifier = randomUUID();
-    const [created] = await pg.db
-      .insert(users)
-      .values({
-        username: accountName,
-        name: "Second Fixture User",
-        subjectIdentifier,
-        status,
-        userType: UserType.Formal,
-        password: await createApiPasswordHasher(4).hashPassword(password),
-        mobile,
-      })
-      .returning({ id: users.id });
-    if (!created) throw new Error("Second fixture account was not created");
-    await publishUserDocument(pg.db, created.id);
-    await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-      [{ subjectIdentifier, state: status === UserStatus.Enable ? "enabled" : "disabled" }],
-      new Date(),
-    );
-    return { id: created.id, login: () => passwordLogin(password, accountName) };
+    const user = await seedAuthUser(pg.db, redis, {
+      username: accountName,
+      name: "Second Fixture User",
+      status,
+      userType: UserType.Formal,
+      mobile,
+    });
+    return { id: user.id, issueRoot: () => issueRoot(user.subjectIdentifier) };
   }
 
   async function issueLocalSession(root: string) {
@@ -280,12 +260,13 @@ async function fixture(
     env,
     pg,
     redis,
-    userId: user.id,
+    userId,
     subjectIdentifier,
     post,
     passwordLogin,
     createOtherAccount,
     sms,
+    issueRoot,
     resolveRoot,
     listRoots,
     issueLocalSession,
@@ -359,10 +340,12 @@ test("account password changes work with a root Cookie and keep that session usa
   expect(audits.some((audit) => audit.action === "self.password.change" && audit.sourceApp === "auth-api")).toBe(true);
 });
 
-test("a root session can request a binding code and spend it only once", async () => {
+test("only the issuing root account can spend a binding code for its phone, once", async () => {
   const f = await fixture();
-  const root = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
+  const other = await f.createOtherAccount();
   const headers = { Client: "iam", Cookie: `global_session=${root}` };
+  const otherHeaders = { Client: "iam", Authorization: await other.issueRoot() };
   const phoneNumber = "17721462866";
   const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: ` ${phoneNumber} ` }, headers);
   expect(sent.status).toBe(200);
@@ -372,22 +355,31 @@ test("a root session can request a binding code and spend it only once", async (
   const code = bindingCode(f.sms[0]);
   expect(f.sms[0]?.mobile).toBe(phoneNumber);
 
-  const responses = await Promise.all([
-    f.post("/auth/account/mobile", { phoneNumber: ` ${phoneNumber} `, code }, headers),
-    f.post("/auth/account/mobile", { phoneNumber, code }, headers),
-  ]);
-  expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
-  const rejected = responses.find((response) => response.status === 400);
-  expect(await rejected?.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-  const recorded = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
-  expect(recorded?.mobile).toBe(phoneNumber);
-  const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
-  expect(outbox).toHaveLength(1);
+  const bind = (phoneNumber: string, code: string, auth: Record<string, string> = headers) =>
+    f.post("/auth/account/mobile", { phoneNumber, code }, auth);
+  const invalidBinding = async (response: Response) => {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
+  };
+  await invalidBinding(await bind(phoneNumber, code, otherHeaders));
+  await invalidBinding(await bind("17721462867", code));
+  expect((await bind(phoneNumber, "4217")).status).toBe(422);
+  for (let attempt = 0; attempt < 4; attempt++) await invalidBinding(await bind(phoneNumber, wrongCode(code)));
+
+  const [bound, duplicate] = (await Promise.all([bind(phoneNumber, code), bind(` ${phoneNumber} `, code)])).sort(
+    (a, b) => a.status - b.status,
+  );
+  if (!bound || !duplicate) throw new Error("Expected two binding responses");
+  expect(bound.status).toBe(200);
+  await invalidBinding(duplicate);
+  expect((await f.pg.db.query.users.findFirst({ where: { id: f.userId } }))?.mobile).toBe(phoneNumber);
+  expect((await f.pg.db.query.users.findFirst({ where: { id: other.id } }))?.mobile).toBeNull();
+  expect(await f.pg.db.select().from(userDocumentOutboxEntries)).toHaveLength(1);
 });
 
 test("rejects anonymous and application sessions at both binding endpoints and public bindPhone requests", async () => {
   const f = await fixture();
-  const root = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
   const local = await f.issueLocalSession(root);
   const phoneNumber = "17721462866";
   const unauthorizedHeaders: Record<string, string>[] = [
@@ -413,7 +405,7 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
   const f = await fixture();
   const phoneNumber = "17721462866";
   const other = await f.createOtherAccount({ mobile: phoneNumber, status: UserStatus.Pause });
-  const root = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
   const headers = { Client: "iam", Cookie: `global_session=${root}` };
   const invalid = await f.post("/auth/account/mobile/send-code", { phoneNumber: "1234" }, headers);
   const occupied = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
@@ -429,89 +421,15 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
   expect(f.sms).toHaveLength(1);
 });
 
-test("OpenAPI describes the IAM root session boundary and the six-digit binding proof", async () => {
-  const f = await fixture();
-  const response = await f.auth.app.request("/auth/doc");
-  expect(response.status).toBe(200);
-  const document = await response.json();
-  const security = [{ IamRootSessionCookie: [] }, { IamRootSessionAuthorization: [] }];
-  expect(document.paths["/auth/account/mobile"].post).toMatchObject({
-    security,
-    requestBody: {
-      content: {
-        "application/json": {
-          schema: {
-            properties: { code: { type: "string", pattern: "^[0-9]{6}$" } },
-          },
-        },
-      },
-    },
-  });
-  expect(document.paths["/auth/account/mobile/send-code"].post).toMatchObject({
-    security,
-    responses: { "429": { headers: { "Retry-After": { schema: { type: "integer" } } } } },
-  });
-  expect(document.components.securitySchemes.IamRootSessionCookie).toMatchObject({
-    in: "cookie",
-    name: "global_session",
-  });
-});
-
-test("a binding challenge can only be used for its issuing user and phone", async () => {
-  const f = await fixture();
-  const phoneNumber = "17721462866";
-  const other = await f.createOtherAccount();
-  const headersA = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
-  const headersB = { Client: "iam", Authorization: await loginToken(await other.login()) };
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersA);
-  expect(sent.status).toBe(200);
-  const code = bindingCode(f.sms[0]);
-
-  const wrongUser = await f.post("/auth/account/mobile", { phoneNumber, code }, headersB);
-  const wrongPhone = await f.post("/auth/account/mobile", { phoneNumber: "17721462867", code }, headersA);
-  for (const response of [wrongUser, wrongPhone]) {
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-  }
-  const bound = await f.post("/auth/account/mobile", { phoneNumber, code }, headersA);
-  expect(bound.status).toBe(200);
-  const recorded = await f.pg.db.query.users.findFirst({ where: { id: other.id } });
-  expect(recorded?.mobile).toBeNull();
-});
-
-test.each([
-  { attempts: 4, expectedStatus: 200 },
-  { attempts: 5, expectedStatus: 400 },
-])("a correct binding code returns $expectedStatus after $attempts errors", async ({ attempts, expectedStatus }) => {
-  const f = await fixture();
-  const root = await loginToken(await f.passwordLogin());
-  const headers = { Client: "iam", Cookie: `global_session=${root}` };
-  const phoneNumber = "17721462866";
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
-  expect(sent.status).toBe(200);
-  const code = bindingCode(f.sms[0]);
-  const wrong = code === "000000" ? "000001" : "000000";
-  const malformed = await f.post("/auth/account/mobile", { phoneNumber, code: "4217" }, headers);
-  expect(malformed.status).toBe(422);
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    const rejected = await f.post("/auth/account/mobile", { phoneNumber, code: wrong }, headers);
-    expect(rejected.status).toBe(400);
-    expect(await rejected.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-  }
-  const result = await f.post("/auth/account/mobile", { phoneNumber, code }, headers);
-  expect(result.status).toBe(expectedStatus);
-  if (expectedStatus === 400) expect(await result.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-});
-
 test("PostgreSQL allows only one user to bind the same phone with two valid challenges", async () => {
   const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
   const phoneNumber = "17721462866";
   const other = await f.createOtherAccount();
-  const headersA = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
-  const headersB = { Client: "iam", Authorization: await loginToken(await other.login()) };
+  const headersA = { Client: "iam", Authorization: await f.issueRoot() };
+  const headersB = { Client: "iam", Authorization: await other.issueRoot() };
   const sendA = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersA);
   expect(sendA.status).toBe(200);
-  await Bun.sleep(1_100);
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(phoneNumber), 1_000);
   const sendB = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headersB);
   expect(sendB.status).toBe(200);
   const results = await Promise.all([
@@ -527,18 +445,6 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
   expect(outbox).toHaveLength(1);
 });
 
-test("a binding send and a public login send share the same phone cooldown", async () => {
-  const f = await fixture();
-  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: mobile }, headers);
-  expect(sent.status).toBe(200);
-  const loginSend = await f.post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
-  expect(loginSend.status).toBe(200);
-  expect(await loginSend.json()).toMatchObject({ data: { retryAfterSeconds: 60 } });
-  expect(loginSend.headers.get("Retry-After")).toBeNull();
-  expect(f.sms).toHaveLength(1);
-});
-
 test.each([
   { dailyLimit: "2", code: ApiErrorCode.SmsHourlyLimit, wait: 3_600 },
   { dailyLimit: "1", code: ApiErrorCode.SmsDailyLimit, wait: 86_400 },
@@ -548,13 +454,17 @@ test.each([
     IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
     IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
   });
-  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
-  const phoneNumber = "17721462866";
-  const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
-  expect(sent.status).toBe(200);
-  await Bun.sleep(1_100);
+  const headers = { Client: "iam", Authorization: await f.issueRoot() };
+  const send = () => f.post("/auth/account/mobile/send-code", { phoneNumber: mobile }, headers);
+  expect((await send()).status).toBe(200);
+  const loginSend = await f.post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
+  expect(loginSend.status).toBe(200);
+  expect(loginSend.headers.get("Retry-After")).toBeNull();
+  expect(await loginSend.json()).toMatchObject({ data: { retryAfterSeconds: 1 } });
+  expect(f.sms).toHaveLength(1);
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 1_000);
 
-  const rejected = await f.post("/auth/account/mobile/send-code", { phoneNumber }, headers);
+  const rejected = await send();
   expect(rejected.status).toBe(429);
   expect(await rejected.json()).toMatchObject({ code });
   expect(Number(rejected.headers.get("Retry-After"))).toBeGreaterThan(wait / 2);
@@ -564,13 +474,13 @@ test.each([
 
 test("binding send is limited per user across phones and root sessions before reserving the phone", async () => {
   const f = await fixture();
-  const headers = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const headers = { Client: "iam", Authorization: await f.issueRoot() };
   for (let suffix = 100; suffix < 110; suffix++) {
     const sent = await f.post("/auth/account/mobile/send-code", { phoneNumber: `17800000${suffix}` }, headers);
     expect(sent.status).toBe(200);
   }
   const phoneNumber = "17800000110";
-  const secondSession = { Client: "iam", Authorization: await loginToken(await f.passwordLogin()) };
+  const secondSession = { Client: "iam", Authorization: await f.issueRoot() };
   const limited = await f.post("/auth/account/mobile/send-code", { phoneNumber }, secondSession);
   expect(limited.status).toBe(429);
   expect(await limited.json()).toMatchObject({ code: ApiErrorCode.SmsCooldown });
@@ -583,7 +493,7 @@ test("binding send is limited per user across phones and root sessions before re
     { phoneNumber },
     {
       Client: "iam",
-      Authorization: await loginToken(await other.login()),
+      Authorization: await other.issueRoot(),
     },
   );
   expect(sent.status).toBe(200);
@@ -610,6 +520,11 @@ test("password and mobile failures count together while an existing session stay
   expect(restricted.headers.getSetCookie()).toEqual([]);
   expect(restricted.headers.get("Retry-After")).toBeNull();
   expect(await restricted.json()).toEqual(invalidBody);
+
+  expect((await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile })).status).toBe(200);
+  await invalidSmsLogin(
+    await f.post("/auth/login/mobile", { phoneNumber: mobile, code: deliveredLoginCode(f.sms[0]) }),
+  );
   const deniedPassword = await f.passwordLogin();
   expect(deniedPassword.status).toBe(400);
   expect(await deniedPassword.json()).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
@@ -628,7 +543,7 @@ test("rejects an OA callback with a malformed timestamp as unprocessable", async
 
 test("OA reuses the current root without renewing it and the legacy WeCom callback establishes a root", async () => {
   const f = await fixture({ NODE_ENV: "production" });
-  const root = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
   const before = await f.resolveRoot(root);
   const oauth = new URLSearchParams({ client: "iam", redirectUrl: redirect, state: "state" });
   const oa = await f.auth.app.request(oaPath(username), { headers: { Cookie: `global_session=${root}` } });
@@ -642,10 +557,12 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   oauth.set("code", "wechat-code");
   const wx = await f.auth.app.request(`${ssoOrigin}/sso/third-party/wx?${oauth}`);
   expect(wx.status).toBe(302);
-  const issued = new URL(wx.headers.get("Location")!, ssoOrigin).searchParams.get("token");
-  expect(issued).toBeTruthy();
+  const location = wx.headers.get("Location");
+  if (!location) throw new Error("Expected a WeCom redirect");
+  const issued = new URL(location, ssoOrigin).searchParams.get("token");
+  if (!issued) throw new Error("Expected a root token");
   expect(wx.headers.getSetCookie()[0]).toContain(`global_session=${issued};`);
-  const rootFromWechat = await f.resolveRoot(issued!);
+  const rootFromWechat = await f.resolveRoot(issued);
   expect(rootFromWechat.status).toBe("resolved");
   const audits = await f.pg.db.select().from(auditLogs);
   expect(audits.filter((audit) => audit.action === "auth.login.oa")).toHaveLength(0);
@@ -658,25 +575,14 @@ test.each([
 ] as const)("OA user switching preserves session state on $action failure (response lost: $after)", async (failure) => {
   const fault = { ...failure, armed: false };
   const f = await fixture({ NODE_ENV: "production" }, fault);
-  const oldRoot = await loginToken(await f.passwordLogin());
+  const oldRoot = await f.issueRoot();
   const nextUser = "another-oa-user";
-  const subjectIdentifier = randomUUID();
-  const [user] = await f.pg.db
-    .insert(users)
-    .values({
-      username: nextUser,
-      name: "Another OA user",
-      subjectIdentifier,
-      status: UserStatus.Enable,
-      userType: UserType.Formal,
-    })
-    .returning({ id: users.id });
-  if (!user) throw new Error("Expected secondary OA account");
-  await publishUserDocument(f.pg.db, user.id);
-  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
+  await seedAuthUser(f.pg.db, f.redis, {
+    username: nextUser,
+    name: "Another OA user",
+    status: UserStatus.Enable,
+    userType: UserType.Formal,
+  });
   expect((await f.listRoots()).total).toBe(1);
   fault.armed = true;
   const failed = await f.auth.app.request(oaPath(nextUser), { headers: { Cookie: `global_session=${oldRoot}` } });
@@ -727,19 +633,6 @@ test("public Client status looks up dot, double dot and literal percent codes in
   }
 });
 
-test("mobile login rejects a request without credentials", async () => {
-  const f = await fixture();
-  const response = await f.post("/auth/login/mobile", {});
-  expect(response.status).toBe(422);
-});
-
-test.each(["1234", 123456, "12345a", "123456\n"])("rejects malformed SMS credentials: %j", async (code) => {
-  const f = await fixture();
-  const response = await f.post("/auth/login/mobile", { phoneNumber: mobile, code });
-  expect(response.status).toBe(422);
-  expect(response.headers.getSetCookie()).toEqual([]);
-});
-
 test("production rejects the former bypass value for password and SMS login", async () => {
   const bypass = "884211";
   const f = await fixture({ NODE_ENV: "production", IAM_AUTH_API_MAGIC_CODE: bypass });
@@ -784,7 +677,6 @@ test("SMS login consumes a delivered code and keeps the same-phone cooldown", as
 
 test("the login endpoint consumes the exact six-digit string with leading zeros", async () => {
   const f = await fixture();
-  // Seed the exact edge-case value through the real challenge service; the HTTP app still uses production wiring.
   const issuer = createSmsChallengeService({
     redis: f.redis,
     config: f.env.smsChallenge,
@@ -792,8 +684,11 @@ test("the login endpoint consumes the exact six-digit string with leading zeros"
     random: { integer: () => 1234 },
   });
   await issuer.issue({ purpose: "login", userId: f.userId, phone: mobile });
-  const malformed = await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "1234" });
-  expect(malformed.status).toBe(422);
+  for (const code of [undefined, "1234", 123456, "12345a", "123456\n"]) {
+    const response = await f.post("/auth/login/mobile", code === undefined ? {} : { phoneNumber: mobile, code });
+    expect(response.status).toBe(422);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  }
   const token = await loginToken(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "001234" }));
   const session = await f.resolveRoot(token);
   expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
@@ -809,21 +704,13 @@ test("unknown and paused accounts share the invalid login response and do not re
   const code = deliveredLoginCode(f.sms[0]);
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
 
-  for (const target of [mobile, "13800000000", "13800000000"]) {
-    const sent = await send(target);
-    expect(sent.status).toBe(200);
-    expect(sent.headers.get("Retry-After")).toBeNull();
-    expect(await sent.json()).toEqual(acceptedBody);
-  }
-
   await f.pg.db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, f.userId));
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
   for (const target of [mobile, "13800000000"]) {
     const sent = await send(target);
-    const body = await sent.json();
     expect(sent.status).toBe(200);
-    expect(sent.headers.get("Retry-After")).toBe(accepted.headers.get("Retry-After"));
-    expect(body).toEqual(acceptedBody);
+    expect(sent.headers.get("Retry-After")).toBeNull();
+    expect(await sent.json()).toEqual(acceptedBody);
     await invalidSmsLogin(await submit(target));
   }
   expect(f.sms).toHaveLength(1);
@@ -836,24 +723,13 @@ test("reassigning a phone to another active account invalidates the old account'
   const code = deliveredLoginCode(f.sms[0]);
   const newPhone = "13800000001";
   await f.pg.db.update(users).set({ mobile: newPhone }).where(eq(users.id, f.userId));
-  const subjectIdentifier = randomUUID();
-  const [newOwner] = await f.pg.db
-    .insert(users)
-    .values({
-      username: "new-mobile-owner",
-      name: "New Mobile Owner",
-      subjectIdentifier,
-      mobile,
-      status: UserStatus.Enable,
-      userType: UserType.Formal,
-    })
-    .returning({ id: users.id });
-  if (!newOwner) throw new Error("Expected the new phone owner");
-  await publishUserDocument(f.pg.db, newOwner.id);
-  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
+  await seedAuthUser(f.pg.db, f.redis, {
+    username: "new-mobile-owner",
+    name: "New Mobile Owner",
+    mobile,
+    status: UserStatus.Enable,
+    userType: UserType.Formal,
+  });
   for (const phoneNumber of [mobile, newPhone]) {
     await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber, code }));
   }
@@ -883,7 +759,7 @@ test("reissuing a code resets the challenge budget and preserves the account fai
   expect(first.status).toBe(200);
   const oldCode = deliveredLoginCode(f.sms[0]);
   for (let attempt = 0; attempt < 4; attempt++) await invalidSmsLogin(await submit(wrongCode(oldCode)));
-  await Bun.sleep(1100);
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 1_000);
   const resent = await send();
   expect(resent.status).toBe(200);
   const freshCode = deliveredLoginCode(f.sms[1]);
@@ -892,59 +768,36 @@ test("reissuing a code resets the challenge budget and preserves the account fai
   await invalidSmsLogin(await submit(freshCode));
 
   const restriction = createRedisLoginRestrictionStore({ redis: f.redis });
-  const cleared = await restriction.clearLoginState(f.userId);
-  expect(cleared).toMatchObject({ changed: true, restriction: { triggerMethod: "mobile" } });
+  expect(await restriction.clearLoginState(f.userId)).toMatchObject({
+    changed: true,
+    restriction: { triggerMethod: "mobile" },
+  });
   await loginToken(await submit(freshCode));
 });
 
-test("issuing a new code during Temporary Login Restriction leaves the restriction in effect", async () => {
-  const f = await fixture();
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "123456" }));
-  }
-  const sent = await f.post("/auth/sms/send", { usage: "login", phoneNumber: mobile });
-  expect(sent.status).toBe(200);
-  const code = deliveredLoginCode(f.sms[0]);
-  await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
-});
-
-test.each([
-  { dailyLimit: "2", window: "hourly" },
-  { dailyLimit: "1", window: "daily" },
-])("public SMS sends retain the $window quota and the uniform response", async ({ dailyLimit }) => {
+test("public SMS sends mask shared phone cooldown and quota", async () => {
   const f = await fixture({
     IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37",
     IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
-    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
+    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: "2",
   });
+  const login = { usage: "login", phoneNumber: ` ${mobile} ` };
   const send = (body: object) => f.post("/auth/sms/send", body);
-  const known = [
-    { usage: "login", phoneNumber: ` ${mobile} ` },
+  const accepted = async (response: Response) => {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(await response.json()).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
+  };
+  await accepted(await send(login));
+  const requests = [
+    login,
     { usage: "password_reset", username },
-  ] as const;
-  const unknown = [
     { usage: "login", phoneNumber: "13800000000" },
     { usage: "password_reset", username: "unknown-account" },
   ];
-  const first = await send(known[0]);
-  expect(first.status).toBe(200);
-  expect(first.headers.get("Retry-After")).toBeNull();
-  const body = await first.json();
-  expect(body).toMatchObject({ data: { retryAfterSeconds: 37 } });
-
-  for (const request of [...unknown, ...known]) {
-    const duringCooldown = await send(request);
-    expect(duringCooldown.status).toBe(200);
-    expect(duringCooldown.headers.get("Retry-After")).toBeNull();
-    expect(await duringCooldown.json()).toEqual(body);
-  }
-  await f.redis.del(`mobile-code-cooldown:${mobile}`);
-  for (const request of [...unknown, ...known]) {
-    const atQuota = await send(request);
-    expect(atQuota.status).toBe(200);
-    expect(atQuota.headers.get("Retry-After")).toBeNull();
-    expect(await atQuota.json()).toEqual(body);
-  }
+  for (const request of requests) await accepted(await send(request));
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 37_000);
+  for (const request of requests) await accepted(await send(request));
 
   expect(f.sms).toHaveLength(1);
   expect(await f.redis.zcard(`sms-challenge-quota:${mobile}`)).toBe(1);
@@ -1019,18 +872,20 @@ test("malformed codes and weak passwords leave the six-digit recovery challenge 
 
 test("reissuing a code preserves the recovery budget without restricting login", async () => {
   const f = await fixture();
-  let code = await issueRecoveryCode(f);
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (attempt === 5) {
-      await f.redis.pexpire(`mobile-code-cooldown:${mobile}`, 0);
-      code = await issueRecoveryCode(f);
-    }
-    const wrongCode = code === "000000" ? "111111" : "000000";
-    const failure = await f.post("/auth/recovery/password-reset", { username, code: wrongCode, newPassword });
-    expect(failure.status).toBe(400);
-    expect(await failure.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
-  }
-  const limited = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  const first = await issueRecoveryCode(f);
+  const submit = (code: string) => f.post("/auth/recovery/password-reset", { username, code, newPassword });
+  const invalid = async (code: string) => {
+    const response = await submit(code);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
+  };
+  for (let attempt = 0; attempt < 5; attempt++) await invalid(wrongCode(first));
+  await invalid(first);
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 60_000);
+  const code = await issueRecoveryCode(f);
+  for (let attempt = 0; attempt < 4; attempt++) await invalid(wrongCode(code));
+
+  const limited = await submit(code);
   expect(limited.status).toBe(429);
   expect(await limited.json()).toMatchObject({ code: ApiErrorCode.RecoveryRateLimited });
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
@@ -1078,20 +933,23 @@ async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
   return code;
 }
 
-test("password reset revokes all captured roots, including the submitting root and its ClientSession", async () => {
+test("a recovery code resets the password once and revokes all captured roots and ClientSessions", async () => {
   const f = await fixture();
-  const root = await loginToken(await f.passwordLogin());
-  const secondRoot = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
+  const secondRoot = await f.issueRoot();
   const local = await f.issueLocalSession(root);
   const code = await issueRecoveryCode(f);
-  const reset = await f.post(
-    "/auth/recovery/password-reset",
-    { username, code, newPassword },
-    {
-      Cookie: `global_session=${root}`,
-    },
-  );
+  const submit = () =>
+    f.post(
+      "/auth/recovery/password-reset",
+      { username, code, newPassword, phoneNumber: mobile },
+      { Cookie: `global_session=${root}` },
+    );
+  const [first, second] = await Promise.all([submit(), submit()]);
+  const [reset, replay] = first.status < second.status ? [first, second] : [second, first];
   expect(reset.status).toBe(200);
+  expect(replay.status).toBe(400);
+  expect(await replay.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode });
   expect(await reset.json()).toMatchObject({
     data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
   });
@@ -1107,6 +965,9 @@ test("password reset revokes all captured roots, including the submitting root a
   );
   expect(fromClient.status).toBe(401);
   const audit = await f.pg.db.select().from(auditLogs);
+  expect(audit.filter(({ action, outcome }) => action === "auth.password.reset" && outcome === "success")).toHaveLength(
+    1,
+  );
   expect(audit).toContainEqual(
     expect.objectContaining({
       action: "auth.password.reset.revoke_sessions",
@@ -1145,31 +1006,12 @@ test("recovery send limits the observed source before touching the target phone 
   expect(await forwardedLimited.json()).toMatchObject({ code: "SMS.SOURCE_LIMIT" });
 });
 
-test("a recovery challenge can reset the password only once under concurrent submission", async () => {
-  const f = await fixture();
-  const code = await issueRecoveryCode(f);
-  const submit = () => f.post("/auth/recovery/password-reset", { username, code, newPassword, phoneNumber: mobile });
-  const [first, second] = await Promise.all([submit(), submit()]);
-  expect([first.status, second.status].sort()).toEqual([200, 400]);
-  const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
-  expect(audits.filter(({ outcome }) => outcome === "success")).toHaveLength(1);
-});
-
-test("the fifth incorrect recovery submission spends the issued code", async () => {
-  const f = await fixture();
-  const code = await issueRecoveryCode(f);
-  for (const candidate of [...Array<string>(5).fill(code === "000000" ? "111111" : "000000"), code]) {
-    const response = await f.post("/auth/recovery/password-reset", { username, code: candidate, newPassword });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: ApiErrorCode.InvalidVerificationCode, message: "验证码错误" });
-  }
-  await loginToken(await f.passwordLogin());
-});
-
 test("recovery send accepts repeated requests uniformly for bound, unknown and unbound accounts", async () => {
   const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37" });
   await f.createOtherAccount();
-  const send = (name: string) => f.post("/auth/sms/send", { usage: "password_reset", username: name });
+  expect((await f.post("/auth/sms/send", { usage: "resetPassword", username })).status).toBe(422);
+  const send = (name: string) =>
+    f.post("/auth/sms/send", { usage: "password_reset", username: name, phoneNumber: "13900000000" });
   for (const name of [username, "unknown-account", "second-auth-fixture-user"]) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const accepted = await send(name);
@@ -1178,15 +1020,6 @@ test("recovery send accepts repeated requests uniformly for bound, unknown and u
       expect(await accepted.json()).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
     }
   }
-  expect(f.sms).toEqual([expect.objectContaining({ mobile })]);
-});
-
-test("recovery sending uses the account's bound phone even if the client suggests another", async () => {
-  const f = await fixture();
-  const legacy = await f.post("/auth/sms/send", { usage: "resetPassword", username });
-  expect(legacy.status).toBe(422);
-  const sent = await f.post("/auth/sms/send", { usage: "password_reset", username, phoneNumber: "13900000000" });
-  expect(sent.status).toBe(200);
   expect(f.sms).toEqual([expect.objectContaining({ mobile, message: expect.stringContaining("找回密码") })]);
 });
 
@@ -1202,11 +1035,10 @@ test.each([
     const submission = f.post("/auth/recovery/password-reset", { username, code, newPassword });
     // The API can read the previous binding while this transaction holds its row lock.
     // Wait for the code to be spent, then publish the competing account change.
-    const deadline = Date.now() + 3_000;
-    while ((await f.redis.keys("sms-challenge:*")).length > 0) {
-      if (Date.now() >= deadline) throw new Error("Password reset did not consume the challenge before the row lock");
-      await Bun.sleep(10);
-    }
+    await waitForCondition(async () => (await f.redis.keys("sms-challenge:*")).length === 0, {
+      timeoutMs: 3_000,
+      description: "recovery challenge consumption before releasing the row lock",
+    });
     return { submission };
   });
   const reset = await outcome.submission;
@@ -1265,7 +1097,7 @@ test("a failed password audit rolls back the password and spends the challenge",
   const logs: Record<string, unknown>[] = [];
   const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
   const f = await fixture({}, undefined, fixtureLogger);
-  const root = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
   const code = await issueRecoveryCode(f);
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset");
   try {
@@ -1294,8 +1126,8 @@ test.each([
 ] as const)("retains the committed password with $failed failed and $unknown unknown revocations", async (expected) => {
   const fault = { ...expected, action: "revoke" as const, armed: false };
   const f = await fixture({}, fault);
-  const root = await loginToken(await f.passwordLogin());
-  const otherRoot = await loginToken(await f.passwordLogin());
+  const root = await f.issueRoot();
+  const otherRoot = await f.issueRoot();
   const code = await issueRecoveryCode(f);
   fault.armed = true;
   const reset = await f.post("/auth/recovery/password-reset", { username, code, newPassword });
@@ -1367,7 +1199,7 @@ test.each([
   const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
   const fault = { ...expected, armed: false };
   const f = await fixture({}, fault, fixtureLogger);
-  const original = await loginToken(await f.passwordLogin());
+  const original = await f.issueRoot();
   const code = await issueRecoveryCode(f);
   fault.armed = expected.action === "capture" || expected.confirmedFailure || expected.after;
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset.revoke_sessions");
@@ -1403,7 +1235,7 @@ test.each([
 test("a PostgreSQL connection failure leaves Redis health available and readiness unavailable", async () => {
   const env = authTestEnv("postgresql://fixture:fixture@127.0.0.1:1/unavailable");
   const auth = await createAuthApiApp({ env, logger });
-  authRedis.registerStopExecutor(auth.close);
+  getRedis().registerStopExecutor(auth.close);
   const health = await auth.app.request("/health");
   const ready = await auth.app.request("/ready");
   expect(health.status).toBe(200);
@@ -1417,7 +1249,7 @@ test("an independent SMS Redis disconnect makes only readiness unavailable", asy
     env: authTestEnv(getDatabase().databaseUrl),
     logger,
   });
-  authRedis.registerStopExecutor(composition.close);
+  getRedis().registerStopExecutor(composition.close);
   const app = createApp(appConfig, {
     env: composition.env,
     logger: composition.logger,

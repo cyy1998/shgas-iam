@@ -10,7 +10,7 @@ import {
   withReadyProcess,
 } from "@iam/test-support/process-smoke-harness";
 
-import { authTestSmsPeppersJson } from "../support/auth-env.fixture";
+import { authTestSmsPeppersJson } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
 const entryOptions = {
