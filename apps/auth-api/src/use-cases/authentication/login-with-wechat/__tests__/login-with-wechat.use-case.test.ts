@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { LoginFailedError } from "@auth-api/use-cases/authentication/login.error";
 import { createLoginWithWechatUseCase } from "@auth-api/use-cases/authentication/login-with-wechat/login-with-wechat.use-case";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
@@ -52,22 +53,21 @@ test("completes a cache miss in Processing exchange session audit and final-cach
     wechat: { getWxUserId },
   } as any);
 
-  await expect(
-    useCase.execute(
-      { code: "wechat-code" },
-      {
-        requestContext: {
-          sourceApp: "iam",
-          requestId: "req-wechat",
-          traceId: null,
-          ip: "203.0.113.14",
-          userAgent: longUserAgent,
-          route: null,
-          method: null,
-        },
+  const result = await useCase.execute(
+    { code: "wechat-code" },
+    {
+      requestContext: {
+        sourceApp: "iam",
+        requestId: "req-wechat",
+        traceId: null,
+        ip: "203.0.113.14",
+        userAgent: longUserAgent,
+        route: null,
+        method: null,
       },
-    ),
-  ).resolves.toEqual({ token: "wechat-session", isMobileSet: true });
+    },
+  );
+  expect(result).toEqual({ token: "wechat-session", isMobileSet: true });
 
   expect(events).toEqual(["cache-get", "processing", "wechat", "active-user", "session", "audit", "final-cache"]);
   expect(set).toHaveBeenNthCalledWith(1, "wx-code:wechat-code", "Processing", "EX", 600);
@@ -180,7 +180,8 @@ test("polls Processing through the existing retry boundary before deleting and t
     wechat: { getWxUserId: mock(async () => "wx-user") },
   } as any);
 
-  await expect(useCase.execute({ code: "stuck-code" })).rejects.toThrow("微信登录超时");
+  const failure = await captureRejection(useCase.execute({ code: "stuck-code" }));
+  expect(failure).toMatchObject({ message: expect.stringContaining("微信登录超时") });
 
   expect(wait).toHaveBeenCalledTimes(6);
   expect(get).toHaveBeenCalledTimes(7);
@@ -206,7 +207,8 @@ test("preserves the Processing sentinel when the first-pass exchange fails", asy
     },
   } as any);
 
-  await expect(useCase.execute({ code: "failed-code" })).rejects.toThrow("WeChat unavailable");
+  const failure = await captureRejection(useCase.execute({ code: "failed-code" }));
+  expect(failure).toMatchObject({ message: expect.stringContaining("WeChat unavailable") });
 
   expect(set).toHaveBeenCalledTimes(1);
   expect(set).toHaveBeenCalledWith("wx-code:failed-code", "Processing", "EX", 600);

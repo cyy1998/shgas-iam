@@ -4,6 +4,7 @@ import { createLoginWithPasswordUseCase } from "@auth-api/use-cases/authenticati
 import { ApiErrorCode, UserStatus, UserType } from "@iam/contracts";
 import { LoginRestrictionUnavailableError } from "@iam/login-restriction";
 import { CustomError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
@@ -109,25 +110,24 @@ describe("createLoginWithPasswordUseCase", () => {
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
     const longUserAgent = `password-browser/${"x".repeat(600)}`;
 
-    await expect(
-      useCase.execute(
-        {
-          password: "correct-password",
-          username: userDetail.username,
+    const result = await useCase.execute(
+      {
+        password: "correct-password",
+        username: userDetail.username,
+      },
+      {
+        requestContext: {
+          sourceApp: "iam",
+          requestId: "req-password",
+          traceId: null,
+          ip: "203.0.113.11",
+          userAgent: longUserAgent,
+          route: "/auth/login/password",
+          method: "POST",
         },
-        {
-          requestContext: {
-            sourceApp: "iam",
-            requestId: "req-password",
-            traceId: null,
-            ip: "203.0.113.11",
-            userAgent: longUserAgent,
-            route: "/auth/login/password",
-            method: "POST",
-          },
-        },
-      ),
-    ).resolves.toEqual({
+      },
+    );
+    expect(result).toEqual({
       isMobileSet: true,
       token: "session-token",
     });
@@ -155,12 +155,13 @@ describe("createLoginWithPasswordUseCase", () => {
     const fixture = createFixture();
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "wrong-password",
         username: userDetail.username,
       }),
-    ).rejects.toThrow("最后触发方式：密码");
+    );
+    expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：密码") });
 
     expect(fixture.humanRiskFailures).toEqual([
       [
@@ -189,12 +190,13 @@ describe("createLoginWithPasswordUseCase", () => {
     const fixture = createFixture({ restriction: temporaryRestriction("mobile") });
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "correct-password",
         username: userDetail.username,
       }),
-    ).rejects.toThrow("最后触发方式：手机验证码");
+    );
+    expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
 
     expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
     expect(fixture.auditLogs[0]).toMatchObject({
@@ -208,12 +210,13 @@ describe("createLoginWithPasswordUseCase", () => {
     fixture.getRestriction.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "correct-password",
         username: userDetail.username,
       }),
-    ).rejects.toMatchObject({
+    );
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -232,12 +235,13 @@ describe("createLoginWithPasswordUseCase", () => {
     fixture.recordAuditLog.mockRejectedValue(new Error("audit database unavailable"));
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "correct-password",
         username: userDetail.username,
       }),
-    ).rejects.toMatchObject({
+    );
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -252,12 +256,13 @@ describe("createLoginWithPasswordUseCase", () => {
     fixture.getRestriction.mockRejectedValue(cause);
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "correct-password",
         username: userDetail.username,
       }),
-    ).rejects.toBe(cause);
+    );
+    expect(failure).toBe(cause);
 
     expect(fixture.auditLogs).toEqual([]);
   });
@@ -267,12 +272,13 @@ describe("createLoginWithPasswordUseCase", () => {
     fixture.recordFailure.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "wrong-password",
         username: userDetail.username,
       }),
-    ).rejects.toMatchObject({
+    );
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -289,12 +295,13 @@ describe("createLoginWithPasswordUseCase", () => {
     fixture.clearLoginState.mockRejectedValue(loginRestrictionUnavailable());
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "correct-password",
         username: userDetail.username,
       }),
-    ).rejects.toMatchObject({
+    );
+    expect(failure).toMatchObject({
       code: "LOGIN_PROTECTION_UNAVAILABLE",
       httpStatus: 503,
     });
@@ -311,12 +318,13 @@ describe("createLoginWithPasswordUseCase", () => {
     const fixture = createFixture({ user: null });
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         password: "wrong-password",
         username: "missing-user",
       }),
-    ).rejects.toThrow("用户不存在");
+    );
+    expect(failure).toMatchObject({ message: expect.stringContaining("用户不存在") });
 
     expect(fixture.humanRiskFailures).toHaveLength(1);
     expect(fixture.auditLogs[0]).toMatchObject({
@@ -334,13 +342,14 @@ describe("createLoginWithPasswordUseCase", () => {
     );
     const useCase = createLoginWithPasswordUseCase(fixture.deps);
 
-    await expect(
+    const failure = await captureRejection(
       useCase.execute({
         capToken: "invalid-cap-token",
         password: "wrong-password",
         username: userDetail.username,
       }),
-    ).rejects.toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
+    );
+    expect(failure).toHaveProperty("code", ApiErrorCode.HumanVerificationRequired);
 
     expect(fixture.deps.users.getActiveUserByUsername).not.toHaveBeenCalled();
     expect(fixture.auditLogs).toHaveLength(0);
