@@ -1,3 +1,4 @@
+import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   requireSubjectAccessOperation,
@@ -29,7 +30,6 @@ import { createPublicHandlers } from "@backend/surfaces/auth/routes/public/publi
 import * as accountRoutes from "@backend/surfaces/auth/routes/public/public.routes";
 import { createRootSsoHandlers } from "@backend/surfaces/auth/routes/sso/sso.handlers";
 import * as ssoRoutes from "@backend/surfaces/auth/routes/sso/sso.routes";
-import { createUserSessionAuthenticationAdapter } from "@backend/surfaces/auth/services/authentication/user-session.adapter";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import type { MiddlewareHandler } from "hono";

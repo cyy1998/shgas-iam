@@ -1,6 +1,8 @@
+import type { CapClient } from "@backend/identity/authentication/human-verification";
+import type { SmsClient } from "@backend/identity/authentication/sms-challenge";
+import type { WechatClient } from "@backend/identity/authentication/wechat-qr";
 import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 import type { Env } from "@backend/surfaces/auth/env";
-import type { WechatQrIdentity } from "@backend/surfaces/auth/services/authentication/wechat-qr-identity.type";
 import type Redis from "ioredis";
 import type { Logger } from "pino";
 
@@ -51,38 +53,6 @@ export interface ApiRuntimeConfig {
   };
 }
 
-export interface CapIntegrationPort {
-  createChallenge: (input: { expiresMs: number }) => Promise<{
-    challenge: {
-      c: number;
-      s: number;
-      d: number;
-    };
-    token?: string;
-    expires: number;
-  }>;
-  redeemChallenge: (input: { token: string; solutions: number[] }) => Promise<{
-    success: boolean;
-    token?: string;
-  }>;
-  validateToken: (token: string) => Promise<{ success: boolean }>;
-}
-
-export interface SmsIntegrationPort {
-  sendVerificationMessage: (phoneNumber: string, message: string) => Promise<boolean>;
-}
-
-export interface WechatIntegrationPort {
-  getWxUserId: (code: string) => Promise<string>;
-  getQrIdentity: (code: string) => Promise<WechatQrIdentity>;
-}
-
-export interface ApiIntegrationPorts {
-  cap: CapIntegrationPort;
-  wechat: WechatIntegrationPort;
-  sms: SmsIntegrationPort;
-}
-
 export interface ApiRuntimePorts {
   logger: Logger;
   afterCommitLogger: AfterCommitLoggerPort;
@@ -92,5 +62,9 @@ export interface ApiRuntimePorts {
   random: RandomPort;
   clock: ClockPort;
   config: ApiRuntimeConfig;
-  integrations: ApiIntegrationPorts;
+  integrations: {
+    cap: Pick<CapClient, "createChallenge" | "redeemChallenge" | "validateToken">;
+    wechat: Pick<WechatClient, "getWxUserId" | "getQrIdentity">;
+    sms: SmsClient;
+  };
 }

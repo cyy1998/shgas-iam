@@ -1,3 +1,4 @@
+import type { SmsChallengeConfig } from "@backend/identity/authentication/sms-challenge";
 import {
   backendEnvFields,
   booleanString,
@@ -14,7 +15,6 @@ import {
 } from "@backend/platform/runtime/env-schema";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { z } from "zod";
-import type { SmsChallengeConfig } from "./services/sms-challenge/sms-challenge.type";
 
 const privateKeysJsonRule = "must be a JSON object of non-empty strings";
 const activeLoginCredentialKeyRule = "must exist in IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON";

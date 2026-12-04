@@ -1,8 +1,12 @@
 import { InvalidMobileError, MobileAlreadyExistsError } from "@backend/directory/domain/user";
+import {
+  buildSmsCodeSendAudit,
+  InvalidVerificationCodeError,
+  SmsCooldownError,
+  SmsUnavailableError,
+} from "@backend/identity/authentication/sms-challenge";
 import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import { buildMobileBindInvalidCodeAudit } from "@backend/surfaces/auth/services/audit/events/self-user.audit";
-import { InvalidVerificationCodeError, SmsCooldownError, SmsUnavailableError } from "../mobile/mobile.error";
 import type { UserMobileBindingDeps, UserRequestOptions } from "./user.port";
 
 const SUBJECT_WINDOW_SECONDS = 600;

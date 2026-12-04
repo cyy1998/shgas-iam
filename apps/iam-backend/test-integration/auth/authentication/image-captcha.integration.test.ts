@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
-import { createImageCaptchaService } from "@backend/surfaces/auth/services/human-verification/image-captcha.service";
+import {
+  createImageCaptchaService,
+  HumanVerificationAction,
+} from "@backend/identity/authentication/human-verification";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { expireRedisKey, useAuthRedis } from "../support/auth-testkit";
 

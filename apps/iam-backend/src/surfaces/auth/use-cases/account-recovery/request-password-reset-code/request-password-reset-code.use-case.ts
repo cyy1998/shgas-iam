@@ -1,5 +1,5 @@
+import { buildSmsCodeSendAudit } from "@backend/identity/authentication/sms-challenge";
 import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
 import type { RequestPasswordResetCodeUseCaseDeps } from "./request-password-reset-code.port";
 import type {
   RequestPasswordResetCodeInput,

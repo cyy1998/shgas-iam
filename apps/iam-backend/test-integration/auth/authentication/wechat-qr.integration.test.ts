@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
+import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
@@ -28,7 +29,6 @@ import { createAuthApiApp } from "@backend/surfaces/auth/app";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiComposition } from "@backend/surfaces/auth/composition";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
-import { mobileCodeCooldownKey } from "@backend/surfaces/auth/services/mobile/mobile-code-cooldown";
 import {
   AuthErrorCode,
   IMAGE_CAPTCHA_PROOF_HEADER,

@@ -1,7 +1,6 @@
+import type { LoginWithOaUseCase, LoginWithWechatUseCase } from "@backend/identity/authentication/login";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type { LoginWithOaUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-oa/login-with-oa.use-case";
-import type { LoginWithWechatUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-wechat/login-with-wechat.use-case";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 

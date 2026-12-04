@@ -1,11 +1,11 @@
+import { createCapClient } from "@backend/identity/authentication/human-verification";
+import { createSmsClient } from "@backend/identity/authentication/sms-challenge";
+import { createWechatClient } from "@backend/identity/authentication/wechat-qr";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import type { Env } from "@backend/surfaces/auth/env";
-import { createCapClient } from "@backend/surfaces/auth/lib/integrations/cap";
-import { createSmsClient } from "@backend/surfaces/auth/lib/integrations/sms";
-import { createWechatClient } from "@backend/surfaces/auth/lib/integrations/wechat";
 import type { Logger } from "pino";
 import type { ApiRuntimePorts } from "./types";
 

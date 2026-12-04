@@ -1,5 +1,12 @@
+import type { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import {
+  createWechatQrBindingUseCase,
+  createWechatQrCompletionUseCase,
+  createWechatQrDesktopStartUseCase,
+  createWechatQrMobileUseCase,
+  createWechatQrState,
+} from "@backend/identity/authentication/wechat-qr";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/wechat-qr";
 import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
 import type { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
@@ -8,14 +15,6 @@ import {
   createWechatQrMobileRouter,
 } from "@backend/surfaces/auth/routes/sso/wechat-qr.http";
 import { createWechatQrContinuationHttp } from "@backend/surfaces/auth/routes/sso/wechat-qr-continuation.http";
-import type { createUserSessionAuthenticationAdapter } from "@backend/surfaces/auth/services/authentication/user-session.adapter";
-import { createWechatQrState } from "@backend/surfaces/auth/services/authentication/wechat-qr.state";
-import {
-  createWechatQrDesktopStartUseCase,
-  createWechatQrMobileUseCase,
-} from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr.use-case";
-import { createWechatQrBindingUseCase } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-binding.use-case";
-import { createWechatQrCompletionUseCase } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import type { AuthApiRepositories } from "../repositories";
 import type { ApiRuntimePorts } from "../runtime/types";
 import type { ApiServices } from "../services";
@@ -71,11 +70,12 @@ export function createWechatQrRoutes(options: {
       operations.run(async (operation) => {
         await operation.acquireForAuthentication(subjectIdentifier);
       }),
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
+    uow: unitOfWork,
+    bindParticipants: (tx) => ({
       userRepository: tx.repositories.user,
       auditLogWriter: tx.auditLogWriter,
       userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
+    }),
   });
   const complete = createWechatQrCompletionUseCase({
     state,

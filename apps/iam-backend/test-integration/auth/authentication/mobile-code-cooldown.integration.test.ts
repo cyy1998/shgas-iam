@@ -1,7 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { once } from "node:events";
-import { mobileCodeCooldownKey } from "@backend/surfaces/auth/services/mobile/mobile-code-cooldown";
-import { createSmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
+import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { expireRedisKey, shortenRedisExpiry, useAuthRedis } from "../support/auth-testkit";
 

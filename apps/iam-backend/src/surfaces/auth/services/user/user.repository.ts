@@ -3,6 +3,7 @@ import {
   createUserRepository as createDirectoryUserRepository,
   rethrowUserWriteError,
 } from "@backend/directory/repositories/user.repository";
+import type { WechatExternalIdentity } from "@backend/identity/authentication/wechat-qr";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
@@ -12,7 +13,6 @@ import {
   users,
   userWechatExternalBindings,
 } from "@backend/platform/db/schema/public";
-import type { WechatExternalIdentity } from "@backend/surfaces/auth/services/authentication/wechat-qr-identity.type";
 import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull } from "drizzle-orm";
 

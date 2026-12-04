@@ -1,9 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
-import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
-import { type CapClient, createCapClient } from "@backend/surfaces/auth/lib/integrations/cap";
-import { createCapService } from "@backend/surfaces/auth/services/human-verification/cap.service";
-import { createHumanRiskService } from "@backend/surfaces/auth/services/human-verification/human-risk.service";
-import { HumanVerificationRequiredError } from "@backend/surfaces/auth/services/human-verification/human-verification.error";
+import {
+  type CapClient,
+  createCapClient,
+  createCapService,
+  createHumanRiskService,
+  HumanVerificationAction,
+  HumanVerificationRequiredError,
+} from "@backend/identity/authentication/human-verification";
 import pino from "pino";
 import { useAuthRedis } from "../support/auth-testkit";
 

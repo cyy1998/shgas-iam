@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { UserNotFoundError } from "@backend/directory/domain/user";
+import { createSmsChallengeService } from "@backend/identity/authentication/sms-challenge";
 import { createAuditLogWriter } from "@backend/platform/db/audit";
 import { auditLogs, userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -7,7 +8,6 @@ import { seedUser } from "@backend/platform/db/testing/seed";
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAuthApiRepositories } from "@backend/surfaces/auth/composition/repositories";
 import { createAuthApiUnitOfWork } from "@backend/surfaces/auth/composition/tx";
-import { createSmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
 import type { UserMobileBindingDeps } from "@backend/surfaces/auth/services/user/user.port";
 import { createUserService } from "@backend/surfaces/auth/services/user/user.service";
 import { createUserMobileBinding } from "@backend/surfaces/auth/services/user/user-mobile-binding.helper";

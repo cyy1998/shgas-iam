@@ -1,3 +1,4 @@
+import type { PrepareWechatQrContinuation } from "@backend/identity/authentication/wechat-qr";
 import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
@@ -9,7 +10,6 @@ import {
   OidcProtocolError,
   OidcStateUnavailableError,
 } from "@backend/protocols/oidc/wechat-qr";
-import type { PrepareWechatQrContinuation } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import { z } from "@hono/zod-openapi";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { CommonErrorCode } from "@iam/contracts-core";

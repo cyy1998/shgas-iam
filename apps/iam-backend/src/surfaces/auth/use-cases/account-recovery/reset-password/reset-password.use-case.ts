@@ -1,3 +1,4 @@
+import { InvalidVerificationCodeError } from "@backend/identity/authentication/sms-challenge";
 import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
@@ -8,7 +9,6 @@ import {
   buildPasswordResetRevocationAudit,
   buildPasswordResetSuccessAudit,
 } from "@backend/surfaces/auth/services/audit/events/self-user.audit";
-import { InvalidVerificationCodeError } from "@backend/surfaces/auth/services/mobile/mobile.error";
 import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import type { ResetPasswordUseCaseDeps } from "./reset-password.port";
 import type { ResetPasswordInput, ResetPasswordOptions } from "./reset-password.type";

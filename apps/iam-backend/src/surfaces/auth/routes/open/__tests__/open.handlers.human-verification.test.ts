@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
-import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
-import { HumanVerificationRequiredError } from "@backend/surfaces/auth/services/human-verification/human-verification.error";
+import { HumanVerificationRequiredError } from "@backend/identity/authentication/human-verification";
 import {
   SmsCooldownError,
   SmsSendFailedError,
   SmsUnavailableError,
-} from "@backend/surfaces/auth/services/mobile/mobile.error";
+} from "@backend/identity/authentication/sms-challenge";
+import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
+import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 
 type ValidTarget = "json" | "query" | "param";

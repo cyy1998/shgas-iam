@@ -1,20 +1,20 @@
 import { InvalidMobileError } from "@backend/directory/domain/user";
+import type { CapService, HumanRiskService } from "@backend/identity/authentication/human-verification";
+import {
+  createHumanVerificationContext,
+  HumanVerificationAction,
+  InvalidHumanVerificationSiteError,
+} from "@backend/identity/authentication/human-verification";
+import type { SmsChallengeService } from "@backend/identity/authentication/sms-challenge";
+import { buildSmsCodeSendAudit, isValidMobileNumber } from "@backend/identity/authentication/sms-challenge";
 import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { LoggerPort } from "@backend/surfaces/auth/composition/runtime/types";
-import { HumanVerificationAction } from "@backend/surfaces/auth/enums/humanVerification.action";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import { buildSmsCodeSendAudit } from "@backend/surfaces/auth/services/audit/events/auth.audit";
-import type { CapService } from "@backend/surfaces/auth/services/human-verification/cap.service";
-import { InvalidHumanVerificationSiteError } from "@backend/surfaces/auth/services/human-verification/human-verification.error";
-import type { HumanRiskServicePort } from "@backend/surfaces/auth/services/human-verification/human-verification.port";
-import { createHumanVerificationContext } from "@backend/surfaces/auth/services/human-verification/human-verification.type";
-import { isValidMobileNumber } from "@backend/surfaces/auth/services/mobile/mobile-number";
-import type { SmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
 import type { RequestPasswordResetCodeUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/request-password-reset-code/request-password-reset-code.use-case";
 import type { ResetPasswordUseCase } from "@backend/surfaces/auth/use-cases/account-recovery/reset-password/reset-password.use-case";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
@@ -38,7 +38,7 @@ export interface CreateOpenHandlersDeps {
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
   humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
-  humanRiskService: Pick<HumanRiskServicePort, "recordOpenUserInfoLookup">;
+  humanRiskService: Pick<HumanRiskService, "recordOpenUserInfoLookup">;
   smsChallenge: Pick<SmsChallengeService, "issue">;
   smsLogin: { checkLoginSource: (ip: string | undefined) => Promise<void> };
   userService: {

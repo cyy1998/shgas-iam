@@ -2,6 +2,17 @@ import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backe
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
 import { createUserDocumentQueryService } from "@backend/documents/core/user/query";
 import { createSubjectFactsLoggerObservability } from "@backend/documents/core/user/subject-facts";
+import {
+  createCapService,
+  createHumanRiskService,
+  createImageCaptchaService,
+} from "@backend/identity/authentication/human-verification";
+import { createLoginCredentialParser } from "@backend/identity/authentication/login";
+import {
+  createSmsChallengeService,
+  createSmsSendRateLimit,
+  isValidMobileNumber,
+} from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
 import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
@@ -20,13 +31,6 @@ import { createSubjectAccessTransitionRepository } from "@backend/platform/db/su
 import { mapUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAccountRecoveryService } from "@backend/surfaces/auth/services/account-recovery/account-recovery.service";
 import { createRecoveryRateLimit } from "@backend/surfaces/auth/services/account-recovery/recovery-rate-limit.service";
-import { createLoginCredentialParser } from "@backend/surfaces/auth/services/authentication/login-credential.parser";
-import { createCapService } from "@backend/surfaces/auth/services/human-verification/cap.service";
-import { createHumanRiskService } from "@backend/surfaces/auth/services/human-verification/human-risk.service";
-import { createImageCaptchaService } from "@backend/surfaces/auth/services/human-verification/image-captcha.service";
-import { isValidMobileNumber } from "@backend/surfaces/auth/services/mobile/mobile-number";
-import { createSmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
-import { createSmsSendRateLimit } from "@backend/surfaces/auth/services/sms-challenge/sms-send-rate-limit";
 import { createUserService } from "@backend/surfaces/auth/services/user/user.service";
 import { createUserMobileBinding } from "@backend/surfaces/auth/services/user/user-mobile-binding.helper";
 import { createUserPasswordHelper } from "@backend/surfaces/auth/services/user/user-password.helper";

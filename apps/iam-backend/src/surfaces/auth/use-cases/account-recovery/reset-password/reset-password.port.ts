@@ -1,7 +1,7 @@
+import type { SmsChallengeConsumeResult } from "@backend/identity/authentication/sms-challenge";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import type { LoggerPort } from "@backend/surfaces/auth/composition/runtime/types";
 import type { BoundRecoveryAccount } from "@backend/surfaces/auth/services/account-recovery/account-recovery.type";
-import type { SmsChallengeConsumeResult } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.type";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 
 interface ResetPasswordAuditWriterPort {

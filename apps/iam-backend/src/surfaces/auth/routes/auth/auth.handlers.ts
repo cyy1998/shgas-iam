@@ -1,8 +1,10 @@
+import type {
+  LoginCredentialParser,
+  LoginWithMobileUseCase,
+  LoginWithPasswordUseCase,
+} from "@backend/identity/authentication/login";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type { LoginCredentialParser } from "@backend/surfaces/auth/services/authentication/login-credential.parser";
-import type { LoginWithMobileUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
-import type { LoginWithPasswordUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-password/login-with-password.use-case";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";

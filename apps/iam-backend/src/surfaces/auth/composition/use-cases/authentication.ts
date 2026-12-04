@@ -1,19 +1,21 @@
-import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
-import type { LoginPrincipalSessionPort } from "@backend/surfaces/auth/use-cases/authentication/login.port";
-import { createLoginWithMobileUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-mobile/login-with-mobile.use-case";
-import type { LoginWithOaDeps } from "@backend/surfaces/auth/use-cases/authentication/login-with-oa/login-with-oa.use-case";
-import { createLoginWithOaUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-oa/login-with-oa.use-case";
-import { createLoginWithPasswordUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-password/login-with-password.use-case";
-import { createLoginWithWechatUseCase } from "@backend/surfaces/auth/use-cases/authentication/login-with-wechat/login-with-wechat.use-case";
+import type { LoginPrincipalSessions, LoginWithOaDeps } from "@backend/identity/authentication/login";
+import {
+  createLoginWithMobileUseCase,
+  createLoginWithOaUseCase,
+  createLoginWithPasswordUseCase,
+  createLoginWithWechatUseCase,
+} from "@backend/identity/authentication/login";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
+import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
 import { sleep } from "bun";
 import type { ApiRuntimePorts } from "../runtime/types";
 import type { ApiServices } from "../services";
 
 interface AuthenticationCompositionOptions {
-  auditLogWriter: AuditLogWriterPort;
+  auditLogWriter: AuditLogWriter;
   runtime: ApiRuntimePorts;
   services: Pick<ApiServices, "cap" | "client" | "humanRisk" | "loginRestriction" | "smsChallenge" | "user"> & {
-    principalSessions: LoginPrincipalSessionPort;
+    principalSessions: LoginPrincipalSessions;
     oaCurrentSessions: LoginWithOaDeps["currentSessions"];
   };
 }
@@ -39,6 +41,7 @@ export function createAuthenticationUseCases({ auditLogWriter, runtime, services
     }),
     loginWithOa: createLoginWithOaUseCase({
       auditLogWriter,
+      createInvalidClientError: (message) => new InvalidSsoClientError(message),
       clients: services.client,
       currentSessions: services.oaCurrentSessions,
       clock: runtime.clock,
