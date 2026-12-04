@@ -4,12 +4,18 @@ import { createAdminApiRepositories } from "@admin-api/composition/repositories"
 import type { AdminApiTxPorts } from "@admin-api/composition/tx";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import { createEmploymentAdapter } from "@admin-api/routes/admin/employment/employment.adapter";
-import { createEmploymentRoute } from "@admin-api/routes/admin/employment/employment.index";
 import type { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@admin-api/services/employment/contracts";
 import { EmploymentAdminPaginationQueryDtoSchema } from "@admin-api/services/employment/employment.schema";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
@@ -50,7 +56,6 @@ import {
   createTestAdminPolicy,
   failAfter,
   hrFixtureUsernamePrefix,
-  requestAdminJson,
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
@@ -234,7 +239,7 @@ async function employmentApp(subject: ReturnType<typeof commands>, actorUserId: 
     await next();
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  app.route("/admin", createEmploymentRoute(adapter));
+  mountAdminRpc(app, { employment: adapter.employmentAdminRouter });
   return app;
 }
 
@@ -416,7 +421,7 @@ function updateEmploymentRequest(
   id: number,
   data: Record<string, unknown>,
 ) {
-  return requestAdminJson(app, `/admin/employments/${id}`, data, { method: "PUT" });
+  return requestAdminMutation(app, "admin.employment.update", { id, data });
 }
 
 async function expectEmploymentDetail(
@@ -424,10 +429,9 @@ async function expectEmploymentDetail(
   id: number,
   detail: Record<string, unknown>,
 ) {
-  const path = `/admin/employments/${id}`;
-  const response = await app.request(path);
+  const response = await requestAdminQuery(app, "admin.employment.detail", { id });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ data: detail });
+  expect(await readAdminResult(response)).toMatchObject(detail);
 }
 
 describe("Employment period edits through production PostgreSQL UnitOfWork", () => {
@@ -474,7 +478,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       [{ endTime: fixture.employment.startTime }, false],
     ] as const) {
       const invalid = await updateEmploymentRequest(full, id, { ...input, description: "Do not write" });
-      expect(invalid.status).toBe(schemaRejected ? 422 : 400);
+      expect(invalid.status).toBe(schemaRejected ? 400 : 400);
     }
     for (const attemptedId of [id, id + 100]) {
       const denied = await updateEmploymentRequest(outside, attemptedId, { endTime: today });
@@ -523,7 +527,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     const noop = await updateEmploymentRequest(app, id, { startTime: null, endTime: null });
     expect(noop.status).toBe(200);
     const result = { changed: false, result: null };
-    expect(await noop.json()).toMatchObject({ data: result });
+    expect(await readAdminResult(noop)).toMatchObject(result);
     expect(await facts()).toEqual(after);
   });
 
@@ -544,9 +548,9 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       description: "Final note",
     });
     expect(response.status).toBe(200);
-    const payload = await response.json();
+    const payload = await readAdminResult(response);
     const result = { changed: true, result: null };
-    expect(payload).toMatchObject({ data: result });
+    expect(payload).toMatchObject(result);
     await expectEmploymentDetail(app, id, {
       status: EmploymentStatus.Disable,
       isPrimary: false,
@@ -602,7 +606,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
 
     const samePeriod = await updateEmploymentRequest(app, id, { endTime: today });
     expect(samePeriod.status).toBe(200);
-    expect(await samePeriod.json()).toMatchObject({ data: { changed: false, result: null } });
+    expect(await readAdminResult(samePeriod)).toMatchObject({ changed: false, result: null });
     expect(await facts()).toEqual(after);
 
     const changedPeriod = await updateEmploymentRequest(app, id, { startTime: "2026-09-01", endTime: today });
@@ -731,7 +735,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       await Promise.race([locked.promise, otherTransaction]);
       const pending =
         command === "resume"
-          ? requestAdminJson(app, `/admin/employments/${id}/resume`, { expectedAncestorOrgCode: "ORG" })
+          ? requestAdminMutation(app, "admin.employment.resume", { id, expectedAncestorOrgCode: "ORG" })
           : updateEmploymentRequest(
               app,
               id,
@@ -782,7 +786,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     const app = await employmentApp(subject, fixture.user.id);
     const response = await updateEmploymentRequest(app, id, { startTime: "2026-09-09" });
     expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED" });
+    expect(await readAdminError(response)).toMatchObject({ serviceCode: "ADMIN_MUTATION_COMMITTED" });
     await expectEmploymentDetail(app, id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
     const after = await facts();
     expect(after.audits).toMatchObject([{ action: "admin.employment.update", details: { changed: true } }]);
@@ -790,7 +794,6 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
   });
 });
 describe("Employment mutations through production PostgreSQL UnitOfWork", () => {
-  const createPath = "/admin/employments";
   const tomorrow = "2026-09-08";
 
   async function command(
@@ -799,11 +802,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     id: number,
     data: Record<string, unknown> = {},
   ) {
-    const restOperation = operation === "setPrimary" ? "set-primary" : operation;
-    const path = "/admin/employments/" + id + "/" + restOperation;
-    const body = data;
-    const response = await requestAdminJson(app, path, body);
-    return { status: response.status, body: await response.json() };
+    const input = operation === "transfer" ? { id, data } : { id, ...data };
+    return requestAdminMutation(app, `admin.employment.${operation}`, input);
   }
 
   test.each([
@@ -918,7 +918,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(result.status).toBe(200);
     expect((await facts()).employments.map(({ isPrimary }) => isPrimary)).toEqual([false, true]);
 
-    const resigned = await requestAdminJson(app, "/admin/employments/users/holder/resign", { username: "holder" });
+    const resigned = await requestAdminMutation(app, "admin.employment.resignUser", { username: "holder" });
     expect(resigned.status).toBe(200);
     const after = await facts();
     expect(after.employments).toMatchObject([
@@ -966,19 +966,18 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
   test.each(periods)("creates and reads the committed period %#", async ({ input, startTime, endTime, status }) => {
     const fixture = await seedVacancy();
     const app = await employmentApp(commands(), fixture.user.id);
-    const response = await requestAdminJson(app, createPath, { ...createInput, ...input });
-    const created = await response.json();
+    const response = await requestAdminMutation(app, "admin.employment.create", { ...createInput, ...input });
+    const created = await readAdminResult(response);
     expect(response.status).toBe(200);
     const [row] = (await facts()).employments;
     const id = row!.id;
     const result = { changed: true, result: { id } };
-    expect(created).toMatchObject({ data: result });
-    const detailPath = "/admin/employments/" + id;
-    const detailResponse = await app.request(detailPath);
-    const detail = await detailResponse.json();
+    expect(created).toMatchObject(result);
+    const detailResponse = await requestAdminQuery(app, "admin.employment.detail", { id });
+    const detail = await readAdminResult(detailResponse);
     expect(detailResponse.status).toBe(200);
     const dates = { startTime, endTime, status };
-    expect(detail).toMatchObject({ data: dates });
+    expect(detail).toMatchObject(dates);
     expect(row).toMatchObject(dates);
   });
 
@@ -987,15 +986,19 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const app = await employmentApp(commands(), user.id);
     const before = await facts();
     for (const [period, status] of [
-      [{ startTime: "2026-02-30" }, 422],
-      [{ startTime: "0000-01-01" }, 422],
-      [{ startTime: "2026-09-07T00:00:00Z" }, 422],
+      [{ startTime: "2026-02-30" }, 400],
+      [{ startTime: "0000-01-01" }, 400],
+      [{ startTime: "2026-09-07T00:00:00Z" }, 400],
       [{ startTime: today, endTime: today }, 400],
       [{ startTime: "2026-09-08", endTime: today }, 400],
       [{ endTime: today }, 400],
       [{ endTime: "2026-09-06" }, 400],
     ] as const) {
-      const response = await requestAdminJson(app, createPath, { ...createInput, ...period, isPrimary: true });
+      const response = await requestAdminMutation(app, "admin.employment.create", {
+        ...createInput,
+        ...period,
+        isPrimary: true,
+      });
       expect(response.status).toBe(status);
       expect(await facts()).toEqual(before);
     }
@@ -1123,34 +1126,34 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     await seedAssignments(original.id, fixture.org.id);
     const subject = commands(undefined, { subjectIdentifier: fixture.user.subjectIdentifier });
     const app = await employmentApp(subject, fixture.user.id);
-    const detailPath = `/admin/employments/${original.id}`;
     async function expectPeriod(startTime: string | null, endTime: string | null, status: EmploymentStatus) {
-      const response = await app.request(detailPath);
-      const detail = await response.json();
+      const response = await requestAdminQuery(app, "admin.employment.detail", { id: original.id });
+      const detail = await readAdminResult(response);
       expect(response.status).toBe(200);
       const dates = { startTime, endTime, status };
-      expect(detail).toMatchObject({ data: dates });
+      expect(detail).toMatchObject(dates);
     }
     await expectPeriod("2026-10-01", "2026-10-31", EmploymentStatus.Enable);
     const transferInput = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
     const actions = [
       {
-        rest: { path: `/admin/employments/${original.id}/end` },
+        procedure: "admin.employment.end",
+        input: { id: original.id },
         result: null,
       },
       {
-        rest: { path: `/admin/employments/${second.id}/transfer`, input: transferInput },
+        procedure: "admin.employment.transfer",
+        input: { id: second.id, data: transferInput },
         result: { id: expect.any(Number) },
       },
-      { rest: { path: "/admin/employments/users/holder/resign" }, result: null },
+      { procedure: "admin.employment.resignUser", input: { username: "holder" }, result: null },
     ];
     for (const action of actions) {
-      const { path, input } = action.rest;
-      const response = await requestAdminJson(app, path, input);
-      const result = await response.json();
+      const response = await requestAdminMutation(app, action.procedure, action.input);
+      const result = await readAdminResult(response);
       expect(response.status).toBe(200);
       const mutation = { changed: true, result: action.result };
-      expect(result).toMatchObject({ data: mutation });
+      expect(result).toMatchObject(mutation);
       if (action !== actions[2]) {
         const [user] = await getHarness().db.select().from(users).where(eq(users.id, fixture.user.id));
         expect(user?.status).toBe(UserStatus.Enable);
@@ -1216,8 +1219,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     await seedDestination();
     const subject = commands();
     const app = await employmentApp(subject, fixture.user.id);
-    const visible = await app.request(`/admin/employments/${fixture.employmentId}`);
-    expect(await visible.json()).toMatchObject({ data: { allowedActions: { transfer: { allowed: true } } } });
+    const visible = await requestAdminQuery(app, "admin.employment.detail", { id: fixture.employmentId });
+    expect(await readAdminResult(visible)).toMatchObject({ allowedActions: { transfer: { allowed: true } } });
     await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
     const before = await facts();
     for (const command of ["create", "transfer"] as const) {
@@ -1225,22 +1228,22 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         command === "create"
           ? { ...createInput, posCode: "DEST", isPrimary: true }
           : { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
-      const path = command === "create" ? "/admin/employments" : `/admin/employments/${fixture.employmentId}/transfer`;
-      const response = await requestAdminJson(app, path, body);
-      const result = await response.json();
+      const response = await requestAdminMutation(
+        app,
+        `admin.employment.${command}`,
+        command === "create" ? body : { id: fixture.employmentId, data: body },
+      );
       expect(response.status).toBe(409);
-      expect(result).toMatchObject({ code: "EMPLOYMENT.USER_DISABLED" });
+      expect(await readAdminError(response)).toMatchObject({ serviceCode: "EMPLOYMENT.USER_DISABLED" });
       expect(await facts()).toEqual(before);
     }
-    const refreshed = await app.request(`/admin/employments/${fixture.employmentId}`);
-    expect(await refreshed.json()).toMatchObject({
-      data: {
-        allowedActions: {
-          transfer: { allowed: false, reason: "USER_DISABLED" },
-          pause: { allowed: true },
-          end: { allowed: true },
-          setPrimary: { allowed: true },
-        },
+    const refreshed = await requestAdminQuery(app, "admin.employment.detail", { id: fixture.employmentId });
+    expect(await readAdminResult(refreshed)).toMatchObject({
+      allowedActions: {
+        transfer: { allowed: false, reason: "USER_DISABLED" },
+        pause: { allowed: true },
+        end: { allowed: true },
+        setPrimary: { allowed: true },
       },
     });
   });
@@ -1248,7 +1251,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
   test("creates an enabled Employment with both dates unset when the Admin command clears the start date", async () => {
     const fixture = await seedVacancy();
     const app = await employmentApp(commands(), fixture.user.id);
-    const response = await requestAdminJson(app, "/admin/employments", {
+    const response = await requestAdminMutation(app, "admin.employment.create", {
       username: "holder",
       orgCode: "ORG",
       posCode: "POS",
@@ -1412,7 +1415,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         await release.promise;
       });
       await Promise.race([entered.promise, blocker]);
-      const pending = requestAdminJson(app, "/admin/employments", {
+      const pending = requestAdminMutation(app, "admin.employment.create", {
         username: "holder",
         orgCode: "ORG",
         posCode: "NEW",

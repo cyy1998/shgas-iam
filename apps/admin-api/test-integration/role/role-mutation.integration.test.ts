@@ -1,7 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
-import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
 import {
   RoleAssignmentExistsError,
   RoleAssignmentTargetNotFoundError,
@@ -11,6 +10,7 @@ import {
 } from "@admin-api/services/role/contracts";
 import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
+import { mountAdminRpc, readAdminResult, requestAdminMutation, requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
@@ -47,12 +47,11 @@ import { ClientNotFoundError } from "@iam/domain/client";
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createDocumentCommandUnitOfWork, failAfter, requestAdminJson } from "../support/admin-harness";
+import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
 
 const now = new Date("2026-09-07T00:00:00Z");
@@ -115,34 +114,22 @@ function createRoleSurface(actorRoles?: string[]) {
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app, actorRoles);
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  app.route("/admin", createRoleRoute(adapter));
-  app.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: c.req.raw,
-      router: adapter.roleAdminRouter,
-      createContext: () => ({ hono: c }),
-    }),
-  );
+  mountAdminRpc(app, { role: adapter.roleAdminRouter });
   return app;
 }
 
-function createJsonRequester(app: ReturnType<typeof createRoleSurface>) {
-  return (path: string, body: object, method = "POST") => requestAdminJson(app, path, body, { method });
-}
-
-test("Admin role transports manage Global Roles with an explicit type and no Client", async () => {
+test("Admin tRPC manages Global Roles with an explicit type and no Client", async () => {
   await seedRole("test-client:existing");
   const app = createRoleSurface();
-  const request = createJsonRequester(app);
   const global = { roleType: "global", roleCode: "global:reviewer", roleName: "Reviewer" };
-  const created = await request("/admin/roles", global);
+  const created = await requestAdminMutation(app, "admin.role.create", global);
   expect(created.status).toBe(200);
-  expect(await created.json()).toMatchObject({
-    data: { changed: true, result: { roleType: "global", roleCode: "global:reviewer", clientId: null, client: null } },
+  expect(await readAdminResult(created)).toMatchObject({
+    changed: true,
+    result: { roleType: "global", roleCode: "global:reviewer", clientId: null, client: null },
   });
 
-  const legacy = await request("/rpc/create", {
+  const legacy = await requestAdminMutation(app, "admin.role.create", {
     roleCode: "test-client:reader",
     roleName: "Reader",
     clientCode: "test-client",
@@ -152,13 +139,13 @@ test("Admin role transports manage Global Roles with an explicit type and no Cli
     result: { data: { changed: true, result: { roleType: "client", client: { clientCode: "test-client" } } } },
   });
 
-  for (const [path, body] of [
-    ["/rpc/create", { ...global, clientCode: "test-client" }],
-    ["/admin/roles", { ...global, roleType: undefined, clientCode: "test-client" }],
-    ["/admin/roles", { ...global, roleCode: "reviewer" }],
-    ["/rpc/create", { ...global, roleCode: "global: " }],
-  ] as const) {
-    expect((await request(path, body)).status).toBe(path.startsWith("/rpc") ? 400 : 422);
+  for (const body of [
+    { ...global, clientCode: "test-client" },
+    { ...global, roleType: undefined, clientCode: "test-client" },
+    { ...global, roleCode: "reviewer" },
+    { ...global, roleCode: "global: " },
+  ]) {
+    expect((await requestAdminMutation(app, "admin.role.create", body)).status).toBe(400);
   }
 
   for (const [exactConditions, expected] of [
@@ -166,43 +153,39 @@ test("Admin role transports manage Global Roles with an explicit type and no Cli
     [{ roleType: "global" }, ["global:reviewer"]],
     [{ clientCode: "test-client" }, ["test-client:existing", "test-client:reader"]],
   ] as const) {
-    const search = await request("/admin/roles/search", {
+    const search = await requestAdminQuery(app, "admin.role.search", {
       pageNum: 1,
       pageSize: 10,
       conditions: { fuzzyConditions: {}, exactConditions },
     });
     expect(search.status).toBe(200);
-    const { data } = z
-      .object({ data: z.object({ total: z.number(), result: z.array(z.object({ roleCode: z.string() })) }) })
-      .parse(await search.json());
+    const data = z
+      .object({ total: z.number(), result: z.array(z.object({ roleCode: z.string() })) })
+      .parse(await readAdminResult(search));
     expect(data.total).toBe(expected.length);
     expect(data.result.map((role) => role.roleCode)).toEqual([...expected]);
   }
 
-  const update = await request("/rpc/update", {
+  const update = await requestAdminMutation(app, "admin.role.update", {
     roleCode: "global:reviewer",
     data: { roleName: "Updated", roleType: "client", clientCode: "test-client" },
   });
   expect(update.status).toBe(400);
-  const hrApp = new Hono();
-  addTestAdminAuthorizationMiddleware(hrApp, ["iam:hr-admin"]);
-  hrApp.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  hrApp.route("/admin", createRoleRoute(createRoleAdapter({ roleService: createCommand().service })));
-  const denied = await requestAdminJson(hrApp, "/admin/roles", { ...global, roleCode: "global:blocked" });
+  const hrApp = createRoleSurface(["iam:hr-admin"]);
+  const denied = await requestAdminMutation(hrApp, "admin.role.create", { ...global, roleCode: "global:blocked" });
   expect(denied.status).toBe(403);
 
-  const detail = await app.request("/admin/roles/global%3Areviewer");
+  const detail = await requestAdminQuery(app, "admin.role.detail", { roleCode: "global:reviewer" });
   expect(detail.status).toBe(200);
-  expect(await detail.json()).toMatchObject({ data: { roleName: "Reviewer", roleType: "global", client: null } });
-  const deleted = await app.request("/admin/roles/global%3Areviewer", { method: "DELETE" });
+  expect(await readAdminResult(detail)).toMatchObject({ roleName: "Reviewer", roleType: "global", client: null });
+  const deleted = await requestAdminMutation(app, "admin.role.delete", { roleCode: "global:reviewer" });
   expect(deleted.status).toBe(200);
-  expect((await request("/rpc/create", global)).status).toBe(409);
+  expect((await requestAdminMutation(app, "admin.role.create", global)).status).toBe(409);
 });
 
 test("Admin creates and reads Basic and explicit Composite Roles under either ownership", async () => {
   await seedRole("test-client:existing");
   const app = createRoleSurface();
-  const request = createJsonRequester(app);
 
   const creations = [
     { roleCode: "test-client:legacy", roleName: "Legacy", clientCode: "test-client" },
@@ -219,46 +202,50 @@ test("Admin creates and reads Basic and explicit Composite Roles under either ow
       client: input.clientCode ? { clientCode: input.clientCode } : null,
       assignmentCount: 0,
     };
-    const response = await request("/admin/roles", input);
+    const response = await requestAdminMutation(app, "admin.role.create", input);
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ data: { changed: true, result: expected } });
+    expect(await readAdminResult(response)).toMatchObject({ changed: true, result: expected });
 
-    const detail = await app.request(`/admin/roles/${encodeURIComponent(input.roleCode)}`);
+    const detail = await requestAdminQuery(app, "admin.role.detail", { roleCode: input.roleCode });
     expect(detail.status).toBe(200);
-    expect(await detail.json()).toMatchObject({ data: expected });
+    expect(await readAdminResult(detail)).toMatchObject(expected);
   }
 
   const composite = creations[4]!;
-  const rejected = await request("/rpc/update", { roleCode: composite.roleCode, data: { roleKind: "basic" } });
+  const rejected = await requestAdminMutation(app, "admin.role.update", {
+    roleCode: composite.roleCode,
+    data: { roleKind: "basic" },
+  });
   expect(rejected.status).toBe(400);
-  const invalid = await request("/admin/roles", { ...composite, roleCode: "global:invalid", roleKind: "unknown" });
-  expect(invalid.status).toBe(422);
+  const invalid = await requestAdminMutation(app, "admin.role.create", {
+    ...composite,
+    roleCode: "global:invalid",
+    roleKind: "unknown",
+  });
+  expect(invalid.status).toBe(400);
 
-  const search = await request("/admin/roles/search", {
+  const search = await requestAdminQuery(app, "admin.role.search", {
     pageNum: 1,
     pageSize: 10,
     conditions: { fuzzyConditions: {}, exactConditions: {} },
   });
   expect(search.status).toBe(200);
-  expect(await search.json()).toMatchObject({
-    data: {
-      total: 6,
-      result: [
-        { roleCode: "test-client:existing", roleKind: "basic", roleType: "client" },
-        { roleCode: "test-client:legacy", roleKind: "basic", roleType: "client" },
-        { roleCode: "test-client:basic", roleKind: "basic", roleType: "client" },
-        { roleCode: "global:basic", roleKind: "basic", roleType: "global" },
-        { roleCode: "test-client:composite", roleKind: "composite", roleType: "client" },
-        { roleCode: "global:composite", roleKind: "composite", roleType: "global" },
-      ],
-    },
+  expect(await readAdminResult(search)).toMatchObject({
+    total: 6,
+    result: [
+      { roleCode: "test-client:existing", roleKind: "basic", roleType: "client" },
+      { roleCode: "test-client:legacy", roleKind: "basic", roleType: "client" },
+      { roleCode: "test-client:basic", roleKind: "basic", roleType: "client" },
+      { roleCode: "global:basic", roleKind: "basic", roleType: "global" },
+      { roleCode: "test-client:composite", roleKind: "composite", roleType: "client" },
+      { roleCode: "global:composite", roleKind: "composite", roleType: "global" },
+    ],
   });
 });
 
 test("Admin saves a cross-Client Role Inclusion and reads both ends", async () => {
   const app = createRoleSurface();
-  const request = createJsonRequester(app);
-  const root = await request("/admin/roles", {
+  const root = await requestAdminMutation(app, "admin.role.create", {
     roleCode: "global:duty",
     roleName: "Duty",
     roleType: "global",
@@ -266,22 +253,24 @@ test("Admin saves a cross-Client Role Inclusion and reads both ends", async () =
   });
   expect(root.status).toBe(200);
   const child = await seedRole("test-client:reader");
-  const saved = await request(
-    "/admin/roles/global%3Aduty",
-    { inclusions: { addRoleIds: [child.id], removeRoleIds: [] } },
-    "PUT",
-  );
+  const saved = await requestAdminMutation(app, "admin.role.update", {
+    roleCode: "global:duty",
+    data: { inclusions: { addRoleIds: [child.id], removeRoleIds: [] } },
+  });
   expect(saved.status).toBe(200);
-  const parentDetail = await (await app.request("/admin/roles/global%3Aduty")).json();
-  const childDetail = await (await app.request("/admin/roles/test-client%3Areader")).json();
+  const parentDetail = await readAdminResult(
+    await requestAdminQuery(app, "admin.role.detail", { roleCode: "global:duty" }),
+  );
+  const childDetail = await readAdminResult(
+    await requestAdminQuery(app, "admin.role.detail", { roleCode: "test-client:reader" }),
+  );
   expect(parentDetail).toMatchObject({
-    data: {
-      members: [{ id: child.id, roleCode: child.roleCode, client: { clientCode: "test-client" } }],
-      containers: [],
-    },
+    members: [{ id: child.id, roleCode: child.roleCode, client: { clientCode: "test-client" } }],
+    containers: [],
   });
   expect(childDetail).toMatchObject({
-    data: { members: [], containers: [{ roleCode: "global:duty", client: null }] },
+    members: [],
+    containers: [{ roleCode: "global:duty", client: null }],
   });
 });
 
@@ -302,20 +291,22 @@ test("Admin Role deletion removes both sides of the graph and keeps the emptied 
   }
   const before = await facts();
   const app = createRoleSurface();
-  const response = await app.request("/admin/roles/removed", { method: "DELETE" });
+  const response = await requestAdminMutation(app, "admin.role.delete", { roleCode: "removed" });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ data: { changed: true, result: null } });
+  expect(await readAdminResult(response)).toMatchObject({ changed: true, result: null });
 
-  const absent = await app.request("/admin/roles/removed");
+  const absent = await requestAdminQuery(app, "admin.role.detail", { roleCode: "removed" });
   expect(absent.status).toBe(404);
-  const emptied = await app.request("/admin/roles/emptied");
-  expect(await emptied.json()).toMatchObject({
-    data: { id: emptyAfterDeletion.id, roleKind: RoleKind.Composite, members: [] },
+  const emptied = await requestAdminQuery(app, "admin.role.detail", { roleCode: "emptied" });
+  expect(await readAdminResult(emptied)).toMatchObject({
+    id: emptyAfterDeletion.id,
+    roleKind: RoleKind.Composite,
+    members: [],
   });
-  const other = await app.request("/admin/roles/other-container");
-  expect(await other.json()).toMatchObject({ data: { members: [{ id: leaf.id }] } });
-  const surviving = await app.request("/admin/roles/leaf");
-  expect(await surviving.json()).toMatchObject({ data: { containers: [{ id: otherContainer.id }] } });
+  const other = await requestAdminQuery(app, "admin.role.detail", { roleCode: "other-container" });
+  expect(await readAdminResult(other)).toMatchObject({ members: [{ id: leaf.id }] });
+  const surviving = await requestAdminQuery(app, "admin.role.detail", { roleCode: "leaf" });
+  expect(await readAdminResult(surviving)).toMatchObject({ containers: [{ id: otherContainer.id }] });
 
   const after = await facts();
   expect(after.roles.find(({ id }) => id === removed.id)?.isDelete).toBe(true);
@@ -345,9 +336,12 @@ test("Admin Role deletion removes both sides of the graph and keeps the emptied 
     ),
   );
 
-  const assigned = await requestAdminJson(app, "/admin/roles/emptied/assignments", {
-    targetType: RoleAssignmentTargetType.Employment,
-    employmentId: employment.id,
+  const assigned = await requestAdminMutation(app, "admin.role.assignments.create", {
+    roleCode: "emptied",
+    data: {
+      targetType: RoleAssignmentTargetType.Employment,
+      employmentId: employment.id,
+    },
   });
   expect(assigned.status).toBe(200);
   const effective = await createRoleAssignmentResolver(getPg().db).resolveEffectiveRoles({
@@ -454,11 +448,8 @@ test("assigns an empty Composite Role to an employment, a position and an organi
     startTime: employment.startTime,
   });
   const app = createRoleSurface();
-  const request = createJsonRequester(app);
   const roleCode = "global:composite";
-  const roleUrl = `/admin/roles/${encodeURIComponent(roleCode)}`;
-  const assignmentUrl = `${roleUrl}/assignments`;
-  const created = await request("/admin/roles", {
+  const created = await requestAdminMutation(app, "admin.role.create", {
     roleCode,
     roleName: "Composite",
     roleType: "global",
@@ -481,27 +472,38 @@ test("assigns an empty Composite Role to an employment, a position and an organi
       targetId: organization.id,
     },
   ]) {
-    const assigned = await request(assignmentUrl, input);
+    const assigned = await requestAdminMutation(app, "admin.role.assignments.create", { roleCode, data: input });
     expect(assigned.status).toBe(200);
-    const { data } = z
-      .object({ data: z.object({ changed: z.literal(true), result: z.object({ id: z.number() }) }) })
-      .parse(await assigned.json());
+    const data = z
+      .object({ changed: z.literal(true), result: z.object({ id: z.number() }) })
+      .parse(await readAdminResult(assigned));
     const expected = { id: data.result.id, targetType: input.targetType, targetId, includeDescendants: false };
-    const page = await request(`${assignmentUrl}/search`, searchBody);
+    const page = await requestAdminQuery(app, "admin.role.assignments.search", { roleCode, query: searchBody });
     expect(page.status).toBe(200);
-    expect(await page.json()).toMatchObject({ data: { total: 1, result: [expected] } });
+    expect(await readAdminResult(page)).toMatchObject({ total: 1, result: [expected] });
     expect(await effectiveCodes()).toEqual([[roleCode], []]);
 
-    const assignmentPath = `${assignmentUrl}/${data.result.id}`;
+    const assignment = { roleCode, assignmentId: data.result.id };
     if (input.targetType === "organization") {
-      expect((await request(`${assignmentPath}/scope`, { includeDescendants: true }, "PATCH")).status).toBe(200);
-      const expandedPage = await request(`${assignmentUrl}/search`, searchBody);
-      expect(await expandedPage.json()).toMatchObject({
-        data: { total: 1, result: [{ ...expected, includeDescendants: true }] },
+      expect(
+        (
+          await requestAdminMutation(app, "admin.role.assignments.updateScope", {
+            ...assignment,
+            includeDescendants: true,
+          })
+        ).status,
+      ).toBe(200);
+      const expandedPage = await requestAdminQuery(app, "admin.role.assignments.search", {
+        roleCode,
+        query: searchBody,
+      });
+      expect(await readAdminResult(expandedPage)).toMatchObject({
+        total: 1,
+        result: [{ ...expected, includeDescendants: true }],
       });
       expect(await effectiveCodes()).toEqual([[roleCode], [roleCode]]);
     }
-    const removed = await app.request(assignmentPath, { method: "DELETE" });
+    const removed = await requestAdminMutation(app, "admin.role.assignments.delete", assignment);
     expect(removed.status).toBe(200);
     expect(await effectiveCodes()).toEqual([[], []]);
   }
@@ -595,12 +597,10 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     }
 
     const hr = createRoleSurface(["iam:hr-admin"]);
-    const denied = await requestAdminJson(
-      hr,
-      "/admin/roles/container",
-      { inclusions: include(basic.id, [disabled.id]) },
-      { method: "PUT" },
-    );
+    const denied = await requestAdminMutation(hr, "admin.role.update", {
+      roleCode: "container",
+      data: { inclusions: include(basic.id, [disabled.id]) },
+    });
     expect(denied.status).toBe(403);
     expect(await facts()).toEqual(before);
   });

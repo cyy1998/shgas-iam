@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { expect } from "@playwright/test";
+import { callAdminTrpcMutation, callAdminTrpcQuery } from "../../src/admin-rpc";
 import {
   expectRpcMutationResult,
   isSuccessfulRpcResponse,
@@ -147,36 +148,38 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   const enabledAgainUserInfo = await userInfoRequest();
   expect(enabledAgainUserInfo.status()).toBe(200);
 
-  const adminHeaders = { Client: encodeURIComponent(adminClientCode) };
-  const inventoryResponse = await context.request.post(`${origin}/api/iam/admin/session-management/sessions/search`, {
-    headers: adminHeaders,
-    data: { conditions: { kind: "clientSession" }, pageNum: 1, pageSize: 100 },
-  });
-  expect(inventoryResponse.status()).toBe(200);
-  const inventory = await inventoryResponse.json();
-  expect(inventory.data.total).toBeLessThanOrEqual(100);
-  const targets = inventory.data.result.flatMap(
-    (item: { record?: { kind: string; clientId?: string; identity: unknown } }) =>
-      item.record?.kind === "clientSession" && item.record.clientId === customSsoClientCode
-        ? [item.record.identity]
-        : [],
+  const adminRpcOptions = { origin, clientCode: adminClientCode };
+  const inventory = await callAdminTrpcQuery(
+    context.request,
+    "admin.sessionManagement.listSessions",
+    {
+      conditions: { kind: "clientSession" },
+      pageNum: 1,
+      pageSize: 100,
+    },
+    adminRpcOptions,
+  );
+  expect(inventory.total).toBeLessThanOrEqual(100);
+  const targets = inventory.result.flatMap(({ record }) =>
+    record?.kind === "clientSession" && record.clientId === customSsoClientCode ? [record.identity] : [],
   );
   expect(targets.length).toBeGreaterThan(0);
-  const revokeResponse = await context.request.post(`${origin}/api/iam/admin/session-management/sessions/revoke`, {
-    headers: adminHeaders,
-    data: { target: { type: "captured", targets } },
-  });
-  expect(revokeResponse.status()).toBe(200);
-  expect(await revokeResponse.json()).toMatchObject({
-    data: {
-      changed: true,
-      result: {
-        sessions: {
-          userSessionsTerminated: 0,
-          clientSessionsTerminated: targets.length,
-          failed: 0,
-          unknown: 0,
-        },
+  const revoked = await callAdminTrpcMutation(
+    context.request,
+    "admin.sessionManagement.revokeSessions",
+    {
+      target: { type: "captured", targets },
+    },
+    adminRpcOptions,
+  );
+  expect(revoked).toMatchObject({
+    changed: true,
+    result: {
+      sessions: {
+        userSessionsTerminated: 0,
+        clientSessionsTerminated: targets.length,
+        failed: 0,
+        unknown: 0,
       },
     },
   });
@@ -220,16 +223,19 @@ test("Admin creates a delegation that its Internal Client resolves through APISI
   const { adminClientCode, adminUsername, delegateeUsername, internalClientCode, organizationCode } = references;
   await loginToAdmin({ adminPassword, adminUsername, origin, page });
 
-  const headers = { Client: adminClientCode };
-  const client = await page.request.get(`/api/iam/admin/clients/${internalClientCode}`, { headers });
-  expect(client.status()).toBe(200);
-  const {
-    data: { id: clientId },
-  } = await client.json();
+  const { id: clientId } = await callAdminTrpcQuery(
+    page.request,
+    "admin.client.detail",
+    {
+      clientCode: internalClientCode,
+    },
+    { clientCode: adminClientCode },
+  );
   const now = Date.now();
-  const created = await page.request.post("/api/iam/admin/delegations", {
-    headers,
-    data: {
+  const created = await callAdminTrpcMutation(
+    page.request,
+    "admin.delegation.create",
+    {
       clientId,
       delegatorUsername: adminUsername,
       delegateeUsername,
@@ -237,9 +243,9 @@ test("Admin creates a delegation that its Internal Client resolves through APISI
       startTime: new Date(now - 60_000).toISOString(),
       endTime: new Date(now + 3_600_000).toISOString(),
     },
-  });
-  expect(created.status()).toBe(200);
-  expect(await created.json()).toMatchObject({ data: { changed: true } });
+    { clientCode: adminClientCode },
+  );
+  expect(created).toMatchObject({ changed: true });
 
   const resolved = await request.post("/api/iam/internal/delegations/resolve", {
     headers: { apikey: internalApiKey },

@@ -5,13 +5,12 @@ import { createRootSecurityComposition } from "@admin-api/composition/root-secur
 import { createClientSsoSnapshotManagement } from "@admin-api/composition/services/client-sso-snapshots";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
-import { createTRPCContext } from "@admin-api/lib/trpc";
-import { createSessionManagementRoute } from "@admin-api/routes/admin/session-management/session-management.index";
+import { router } from "@admin-api/lib/trpc";
 import {
   SessionManagementRevokeSessionsInputSchema,
   SessionManagementSessionListResultVoSchema,
 } from "@admin-api/routes/admin/session-management/session-management.schema";
-import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
+import { createTrpcRoute } from "@admin-api/routes/trpc/trpc.index";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
@@ -21,6 +20,13 @@ import { createClientSsoRepository } from "@admin-api/services/client-sso/client
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
 import { AdminLoginStateAuditFailedAfterEffectError } from "@admin-api/services/session-management/session-management.error";
 import { AdminSessionRevokeResultSchema } from "@admin-api/services/session-management/session-management.schema";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import createApp from "@iam/api-core/core/create-app";
 import { createRouter } from "@iam/api-core/core/create-router";
 import type { TierMiddleware } from "@iam/api-core/core/define-config";
@@ -65,14 +71,14 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { createUnitOfWork, mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import pino from "pino";
-import { z } from "zod";
 import appConfig from "../../app.config";
-import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { requestAdminJson } from "../support/admin-harness";
+import {
+  addTestAdminAuthorizationMiddleware,
+  testAdminAuthorizationPolicy,
+} from "../../src/testing/admin-authorization";
 
 const getPg = useDrizzlePostgresTestHarness();
 const getRedis = useExclusiveRedisTestHarness();
@@ -278,10 +284,6 @@ async function withFixture(
 }
 
 function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, omitPrincipalSession = false) {
-  const authorizedRoutes = new Hono();
-  addTestAdminAuthorizationMiddleware(authorizedRoutes);
-  authorizedRoutes.route("/", createSessionManagementRoute(f.sessionManagementAdapter));
-
   const middlewares: TierMiddleware[] = [f.authentication.adminAuthenticationHandler];
   if (omitPrincipalSession) {
     middlewares.push(async (c, next) => {
@@ -290,15 +292,23 @@ function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, 
     });
   }
 
+  const authorizedRoutes = createRouter();
+  addTestAdminAuthorizationMiddleware(authorizedRoutes);
+  authorizedRoutes.route(
+    "/",
+    createTrpcRoute(
+      router({ admin: router({ sessionManagement: f.sessionManagementAdapter.sessionManagementAdminRouter }) }),
+    ),
+  );
   return createApp(appConfig, {
     env: { nodeEnv: "production" },
     logger: pino({ enabled: false }),
-    routes: { "/routes/admin/session-management/index.ts": { default: createRouter().route("/", authorizedRoutes) } },
-    middlewares: { "/routes/admin/_middleware.ts": { default: middlewares } },
+    routes: { "/routes/trpc/trpc.index.ts": { default: authorizedRoutes } },
+    middlewares: { "/routes/trpc/_middleware.ts": { default: middlewares } },
   });
 }
 
-const revokeSessionsPath = "/admin/session-management/sessions/revoke";
+const revokeSessions = "admin.sessionManagement.revokeSessions";
 
 type RootSecurityFixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -321,17 +331,6 @@ function authenticatedApp(f: RootSecurityFixture, roles = ["iam:admin"]) {
   app.use("*", f.authentication.adminAuthenticationHandler);
   addTestAdminAuthorizationMiddleware(app, roles);
   return app;
-}
-
-function mountSessionRpc(app: Hono, f: RootSecurityFixture) {
-  app.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: c.req.raw,
-      router: f.sessionManagementAdapter.sessionManagementAdminRouter,
-      createContext: () => createTRPCContext({ honoCtx: c }),
-    }),
-  );
 }
 
 function adminHeaders(bearer: string) {
@@ -357,11 +356,11 @@ async function requestCapturedRevoke(
   bearer: string,
   target: CapturedSession,
 ) {
-  return await requestAdminJson(
+  return await requestAdminMutation(
     app,
-    revokeSessionsPath,
+    revokeSessions,
     { target: { type: "captured", targets: [target] } },
-    { headers: { Client: "iam-admin", Cookie: `global_session=${bearer}` } },
+    adminHeaders(bearer),
   );
 }
 
@@ -551,7 +550,7 @@ test("formal Admin authentication does not clear global_session when only Author
     const rootWithoutProfile = await f.create(randomUUID());
     const app = createSessionManagementTestApp(f);
 
-    const response = await app.request(revokeSessionsPath, {
+    const response = await app.request(`/rpc/${revokeSessions}`, {
       method: "POST",
       headers: { Client: "iam-admin", Authorization: rootWithoutProfile.bearer },
     });
@@ -561,23 +560,25 @@ test("formal Admin authentication does not clear global_session when only Author
   });
 });
 
-test("candidate formal REST serializes only unified counts after real root authentication and password commit", async () => {
+test("Admin tRPC serializes only unified counts after real root authentication and password commit", async () => {
   await withFixture(async (f) => {
     const root = await f.create();
     await f.create();
     const app = authenticatedApp(f);
-    app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-    app.route("/admin", createUserRoute(f.userAdapter));
+    mountAdminRpc(app, {
+      sessionManagement: f.sessionManagementAdapter.sessionManagementAdminRouter,
+      user: f.userAdapter.userAdminRouter,
+    });
     const headers = adminHeaders(root.bearer);
-    const revoke = await requestAdminJson(
+    const revoke = await requestAdminMutation(
       app,
-      revokeSessionsPath,
+      revokeSessions,
       { target: { type: "user", userId: f.account.id } },
-      { headers },
+      headers,
     );
     expect(revoke.status).toBe(200);
-    const body = z.object({ data: AdminSessionRevokeResultSchema }).parse(await revoke.json());
-    expect(body.data.result).toMatchObject({
+    const body = AdminSessionRevokeResultSchema.parse(await readAdminResult(revoke));
+    expect(body.result).toMatchObject({
       scope: "user",
       generation: "unified",
       currentPrincipalSessionExcluded: true,
@@ -589,13 +590,17 @@ test("candidate formal REST serializes only unified counts after real root authe
         unknown: 0,
       },
     });
-    const reset = await app.request(`/admin/users/${f.account.username}/reset-password`, {
-      method: "POST",
+    const reset = await requestAdminMutation(
+      app,
+      "admin.user.resetPassword",
+      { username: f.account.username },
       headers,
-    });
+    );
     expect(reset.status).toBe(200);
-    expect(await reset.json()).toMatchObject({
-      data: { changed: true, result: "New-Password-183", sessions: { excluded: 1 } },
+    expect(await readAdminResult(reset)).toMatchObject({
+      changed: true,
+      result: "New-Password-183",
+      sessions: { excluded: 1 },
     });
   });
 });
@@ -628,17 +633,13 @@ test("lists both neutral record types and retries only original uncertain instan
     const original = await f.create(targetUser.subjectIdentifier);
     await getPg().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, targetUser.id));
     const app = authenticatedApp(f);
-    app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-    mountSessionRpc(app, f);
+    mountAdminRpc(app, { sessionManagement: f.sessionManagementAdapter.sessionManagementAdminRouter });
     const headers = adminHeaders(current.bearer);
     async function list(kind: "userSession" | "clientSession") {
       const input = { conditions: { userId: targetUser.id, kind }, pageNum: 1, pageSize: 1 };
-      const response = await requestAdminJson(app, "/admin/session-management/sessions/search", input, { headers });
+      const response = await requestAdminQuery(app, "admin.sessionManagement.listSessions", input, headers);
       expect(response.status).toBe(200);
-      const payload = z
-        .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
-        .parse(await response.json());
-      return SessionManagementSessionListResultVoSchema.parse(payload.data);
+      return SessionManagementSessionListResultVoSchema.parse(await readAdminResult(response));
     }
     const roots = await list("userSession");
     const children = await list("clientSession");
@@ -654,12 +655,9 @@ test("lists both neutral record types and retries only original uncertain instan
     expect(JSON.stringify(children)).not.toContain("subjectContext");
     expect(await f.status(original.bearer)).toBe("resolved");
     async function revoke(target: unknown) {
-      const response = await requestAdminJson(app, revokeSessionsPath, { target }, { headers });
+      const response = await requestAdminMutation(app, revokeSessions, { target }, headers);
       expect(response.status).toBe(200);
-      const payload = z
-        .object({ data: z.unknown().optional(), result: z.object({ data: z.unknown() }).optional() })
-        .parse(await response.json());
-      return AdminSessionRevokeResultSchema.parse(payload.data);
+      return AdminSessionRevokeResultSchema.parse(await readAdminResult(response));
     }
     f.scope.failNext("revoke", true);
     const first = await revoke({ type: "captured", targets: [children.result[0]!.record!.identity] });
@@ -1147,16 +1145,16 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
       expect((await f.resolveChild(original.child)).status).toBe("resolved");
     }
     const app = authenticatedApp(f);
-    app.route("/admin", management.rest);
+    mountAdminRpc(app, { clientSso: management.trpc });
     const headers = adminHeaders(other.bearer);
     f.scope.failNext("revoke");
-    const unknown = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
+    const unknown = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
     expect(unknown.status).toBe(500);
     const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
-    const retry = await app.request(`/admin/clients-sso/${code}`, { method: "DELETE", headers });
+    const retry = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
     expect(retry.status).toBe(200);
-    expect(await retry.json()).toMatchObject({ data: { changed: false, result: null } });
+    expect(await readAdminResult(retry)).toMatchObject({ changed: false, result: null });
     const after = await f.resolveChild(original.child);
     const otherAfter = await f.resolveChild(other.child);
     expect(after.status).toBe("terminated");
@@ -1165,22 +1163,19 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
   });
 });
 
-test("candidate REST and tRPC keep HR outside session management without changing real records", async () => {
+test("Admin tRPC keep HR outside session management without changing real records", async () => {
   await withFixture(async (f) => {
     const root = await f.create();
     const app = authenticatedApp(f, ["iam:hr-admin"]);
-    app.route("/admin", createSessionManagementRoute(f.sessionManagementAdapter));
-    mountSessionRpc(app, f);
+    mountAdminRpc(app, { sessionManagement: f.sessionManagementAdapter.sessionManagementAdminRouter });
     const headers = adminHeaders(root.bearer);
-    for (const path of ["/admin/session-management/sessions/revoke", "/rpc/revokeSessions"]) {
-      const response = await requestAdminJson(
-        app,
-        path,
-        { target: { type: "user", userId: f.account.id } },
-        { headers },
-      );
-      expect(response.status).toBe(403);
-    }
+    const denied = await requestAdminMutation(
+      app,
+      revokeSessions,
+      { target: { type: "user", userId: f.account.id } },
+      headers,
+    );
+    expect(denied.status).toBe(403);
     const status = await f.resolveChild(root.child);
     expect(status.status).toBe("resolved");
     const rows = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
@@ -1195,12 +1190,12 @@ test("captured revocation without a current principal session returns 409 and pe
     const app = createSessionManagementTestApp(f, true);
 
     const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
-    const body = await response.json();
+    const body = await readAdminError(response);
     const rows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
     const targetStatus = await f.status(original.bearer);
 
     expect(response.status).toBe(409);
-    expect(body).toMatchObject({ code: DirectoryErrorCode.AdminSessionCurrentProtected });
+    expect(body).toMatchObject({ serviceCode: DirectoryErrorCode.AdminSessionCurrentProtected });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       actorUserId: f.account.id,
@@ -1226,12 +1221,12 @@ test("captured revocation returns 503 when batch execution throws before reachin
       const app = createSessionManagementTestApp(f);
 
       const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
-      const body = await response.json();
+      const body = await readAdminError(response);
       const rows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
       const targetStatus = await f.status(original.bearer);
 
       expect(response.status).toBe(503);
-      expect(body).toMatchObject({ code: DirectoryErrorCode.AdminLoginStateUnavailable });
+      expect(body).toMatchObject({ serviceCode: DirectoryErrorCode.AdminLoginStateUnavailable });
       expect(rows).toEqual([]);
       expect(targetStatus).toBe("resolved");
     },
@@ -1260,12 +1255,12 @@ test.each([
       } finally {
         if (restore) await restore();
       }
-      const body = await response.json();
+      const body = await readAdminError(response);
       const actualTargetStatus = await f.status(original.bearer);
       const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFailedAfterEffect);
 
       expect(response.status).toBe(500);
-      expect(body).toMatchObject({ code });
+      expect(body).toMatchObject({ serviceCode: code });
       expect(actualTargetStatus).toBe(targetStatus);
       if (status === "unknown") {
         expect(logs).toHaveLength(1);

@@ -9,10 +9,8 @@ import {
   PositionUpdateDtoSchema,
 } from "@admin-api/services/position/position.schema";
 import type { PositionService } from "@admin-api/services/position/position.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { PositionStatus } from "@iam/contracts-core";
 import { z } from "zod";
-import type * as routes from "./position.routes";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";
 
 export interface CreatePositionAdapterDeps {
@@ -31,7 +29,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
   const searchPosition = defineAdminApiQueryOperation({
     operationId: "admin.position.search",
     input: PositionPaginationQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof PositionPaginationQueryDtoSchema>,
+
     handler: async (input) => {
       const positions = await deps.positionService.searchPositionsFuzzy(input);
       const vos = positions.map((p) => toPositionVo(p));
@@ -42,7 +40,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
   const getPosition = defineAdminApiQueryOperation({
     operationId: "admin.position.detail",
     input: z.object({ posCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { posCode: string },
+
     handler: async ({ posCode }, { hono }) => {
       const authorization = await authorizeAdminOperationForContext(hono, {
         operationId: "admin.position.detail",
@@ -57,7 +55,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
   const createPosition = defineAdminApiMutationOperation({
     operationId: "admin.position.create",
     input: PositionCreateDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof PositionCreateDtoSchema>,
+
     handler: (input, context) => deps.positionService.setPosition(input, resolveAdminAuditContext(context)),
   });
 
@@ -67,10 +65,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
       posCode: z.string(),
       data: PositionUpdateDtoSchema,
     }),
-    restInput: (c) => ({
-      posCode: (c.req.valid("param") as { posCode: string }).posCode,
-      data: c.req.valid("json") as z.infer<typeof PositionUpdateDtoSchema>,
-    }),
+
     handler: ({ posCode, data }, context) =>
       deps.positionService.updatePosition(posCode, data, resolveAdminAuditContext(context)),
   });
@@ -81,10 +76,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
       posCode: z.string(),
       status: z.enum(PositionStatus),
     }),
-    restInput: (c) => ({
-      posCode: (c.req.valid("param") as { posCode: string }).posCode,
-      status: (c.req.valid("json") as { status: PositionStatus }).status,
-    }),
+
     handler: ({ posCode, status }, context) =>
       deps.positionService.updatePositionStatus(posCode, status, resolveAdminAuditContext(context)),
   });
@@ -92,7 +84,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
   const deletePosition = defineAdminApiMutationOperation({
     operationId: "admin.position.delete",
     input: z.object({ posCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { posCode: string },
+
     handler: ({ posCode }, context) => deps.positionService.deletePosition(posCode, resolveAdminAuditContext(context)),
   });
 
@@ -107,12 +99,6 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
 
   return {
     positionAdminRouter,
-    positionCreate: createPosition.toHandler<AdminRouteHandler<typeof routes.positionCreate>>(),
-    positionDelete: deletePosition.toHandler<AdminRouteHandler<typeof routes.positionDelete>>(),
-    positionDetail: getPosition.toHandler<AdminRouteHandler<typeof routes.positionDetail>>(),
-    positionsSearch: searchPosition.toHandler<AdminRouteHandler<typeof routes.positionsSearch>>(),
-    positionStatusUpdate: updatePositionStatus.toHandler<AdminRouteHandler<typeof routes.positionStatusUpdate>>(),
-    positionUpdate: updatePosition.toHandler<AdminRouteHandler<typeof routes.positionUpdate>>(),
   };
 }
 

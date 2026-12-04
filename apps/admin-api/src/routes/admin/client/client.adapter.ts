@@ -3,16 +3,13 @@ import { router } from "@admin-api/lib/trpc";
 import { getAdminAuditActor, getAdminAuditRequestContext } from "@admin-api/services/audit/audit.context";
 import {
   ClientCreateDtoSchema,
-  ClientInputDtoSchema,
   ClientPaginationQueryDtoSchema,
   ClientStatusUpdateDtoSchema,
   ClientUpdateDtoSchema,
 } from "@admin-api/services/client/client.schema";
 import type { ClientService } from "@admin-api/services/client/client.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { Context } from "hono";
 import { z } from "zod";
-import type * as routes from "./client.routes";
 
 export interface CreateClientAdapterDeps {
   clientService: Pick<
@@ -22,7 +19,6 @@ export interface CreateClientAdapterDeps {
     | "getClientDetailByCode"
     | "searchClientsForAdmin"
     | "updateClient"
-    | "updateClientById"
     | "updateClientStatus"
   >;
 }
@@ -42,21 +38,21 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
   const searchClient = defineAdminApiQueryOperation({
     operationId: "admin.client.search",
     input: ClientPaginationQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof ClientPaginationQueryDtoSchema>,
+
     handler: (input) => deps.clientService.searchClientsForAdmin(input),
   });
 
   const getClient = defineAdminApiQueryOperation({
     operationId: "admin.client.detail",
     input: z.object({ clientCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { clientCode: string },
+
     handler: ({ clientCode }) => deps.clientService.getClientDetailByCode(clientCode),
   });
 
   const createClient = defineAdminApiMutationOperation({
     operationId: "admin.client.create",
     input: ClientCreateDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof ClientCreateDtoSchema>,
+
     handler: (input, context) => deps.clientService.createClient(input, resolveAuditContext(context)),
   });
 
@@ -66,19 +62,9 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
       clientCode: z.string(),
       data: ClientUpdateDtoSchema,
     }),
-    restInput: (c) => ({
-      clientCode: (c.req.valid("param") as { clientCode: string }).clientCode,
-      data: c.req.valid("json") as z.infer<typeof ClientUpdateDtoSchema>,
-    }),
+
     handler: ({ clientCode, data }, context) =>
       deps.clientService.updateClient(clientCode, data, resolveAuditContext(context)),
-  });
-
-  const updateClientById = defineAdminApiMutationOperation({
-    operationId: "admin.client.updateLegacy",
-    input: ClientInputDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof ClientInputDtoSchema>,
-    handler: (input, context) => deps.clientService.updateClientById(input, resolveAuditContext(context)),
   });
 
   const updateClientStatus = defineAdminApiMutationOperation({
@@ -87,10 +73,7 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
       clientCode: z.string(),
       status: ClientStatusUpdateDtoSchema.shape.status,
     }),
-    restInput: (c) => ({
-      clientCode: (c.req.valid("param") as { clientCode: string }).clientCode,
-      status: (c.req.valid("json") as z.infer<typeof ClientStatusUpdateDtoSchema>).status,
-    }),
+
     handler: ({ clientCode, status }, context) =>
       deps.clientService.updateClientStatus(clientCode, status, resolveAuditContext(context)),
   });
@@ -98,7 +81,7 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
   const deleteClient = defineAdminApiMutationOperation({
     operationId: "admin.client.delete",
     input: z.object({ clientCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { clientCode: string },
+
     handler: ({ clientCode }, context) => deps.clientService.deleteClient(clientCode, resolveAuditContext(context)),
   });
 
@@ -113,14 +96,6 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
 
   return {
     clientAdminRouter,
-    clientCreate: createClient.toHandler<AdminRouteHandler<typeof routes.clientCreate>>(),
-    clientCreateLegacy: createClient.toHandler<AdminRouteHandler<typeof routes.clientCreateLegacy>>(),
-    clientDelete: deleteClient.toHandler<AdminRouteHandler<typeof routes.clientDelete>>(),
-    clientDetail: getClient.toHandler<AdminRouteHandler<typeof routes.clientDetail>>(),
-    clientsSearch: searchClient.toHandler<AdminRouteHandler<typeof routes.clientsSearch>>(),
-    clientStatusUpdate: updateClientStatus.toHandler<AdminRouteHandler<typeof routes.clientStatusUpdate>>(),
-    clientUpdate: updateClient.toHandler<AdminRouteHandler<typeof routes.clientUpdate>>(),
-    clientUpdateLegacy: updateClientById.toHandler<AdminRouteHandler<typeof routes.clientUpdateLegacy>>(),
   };
 }
 

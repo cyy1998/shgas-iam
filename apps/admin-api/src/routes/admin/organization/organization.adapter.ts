@@ -10,10 +10,8 @@ import {
   OrganizationUpdateDtoSchema,
 } from "@admin-api/services/organization/organization.schema";
 import type { OrganizationService } from "@admin-api/services/organization/organization.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { OrganizationStatus } from "@iam/contracts-core";
 import { z } from "zod";
-import type * as routes from "./organization.routes";
 
 export interface CreateOrganizationAdapterDeps {
   organizationService: Pick<
@@ -38,7 +36,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const searchOrganization = defineAdminApiQueryOperation({
     operationId: "admin.organization.search",
     input: OrganizationPaginationQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof OrganizationPaginationQueryDtoSchema>,
+
     handler: async (input, context) => {
       return await deps.organizationService.searchOrganizationsForAdmin(
         input,
@@ -50,7 +48,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const getOrganizationChildren = defineAdminApiQueryOperation({
     operationId: "admin.organization.children",
     input: OrganizationChildrenQueryDtoSchema,
-    restInput: (c) => c.req.valid("query") as z.infer<typeof OrganizationChildrenQueryDtoSchema>,
+
     handler: async ({ parentOrgCode, pageNum, pageSize }, context) => {
       return await deps.organizationService.getOrganizationChildrenForAdmin(
         parentOrgCode ?? null,
@@ -64,7 +62,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const getOrganizationSelector = defineAdminApiQueryOperation({
     operationId: "admin.organization.selector",
     input: OrganizationSelectorQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof OrganizationSelectorQueryDtoSchema>,
+
     handler: async (input, context) => {
       return await deps.organizationService.getOrganizationSelectorNodesForAdmin(
         input,
@@ -76,7 +74,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const getOrganization = defineAdminApiQueryOperation({
     operationId: "admin.organization.detail",
     input: z.object({ orgCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { orgCode: string },
+
     handler: async ({ orgCode }, context) => {
       const authorization = await resolveOrganizationAuthorization(context.hono);
       const { authorizationFacts, ...detail } = await deps.organizationService.getOrganizationDetailByCodeForAdmin(
@@ -93,7 +91,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const createOrganization = defineAdminApiMutationOperation({
     operationId: "admin.organization.create",
     input: OrganizationCreateDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof OrganizationCreateDtoSchema>,
+
     handler: async (input, context) => {
       return await deps.organizationService.setOrganization(
         input,
@@ -109,10 +107,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
       orgCode: z.string(),
       data: OrganizationUpdateDtoSchema,
     }),
-    restInput: (c) => ({
-      orgCode: (c.req.valid("param") as { orgCode: string }).orgCode,
-      data: c.req.valid("json") as z.infer<typeof OrganizationUpdateDtoSchema>,
-    }),
+
     handler: async ({ orgCode, data }, context) => {
       return await deps.organizationService.updateOrganization(
         orgCode,
@@ -129,10 +124,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
       orgCode: z.string(),
       status: z.enum(OrganizationStatus),
     }),
-    restInput: (c) => ({
-      orgCode: (c.req.valid("param") as { orgCode: string }).orgCode,
-      status: (c.req.valid("json") as { status: OrganizationStatus }).status,
-    }),
+
     handler: async ({ orgCode, status }, context) => {
       return await deps.organizationService.updateOrganizationStatus(
         orgCode,
@@ -146,7 +138,7 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   const deleteOrganization = defineAdminApiMutationOperation({
     operationId: "admin.organization.delete",
     input: z.object({ orgCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { orgCode: string },
+
     handler: async ({ orgCode }, context) => {
       return await deps.organizationService.deleteOrganization(
         orgCode,
@@ -169,15 +161,6 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
 
   return {
     organizationAdminRouter,
-    organizationCreate: createOrganization.toHandler<AdminRouteHandler<typeof routes.organizationCreate>>(),
-    organizationDelete: deleteOrganization.toHandler<AdminRouteHandler<typeof routes.organizationDelete>>(),
-    organizationDetail: getOrganization.toHandler<AdminRouteHandler<typeof routes.organizationDetail>>(),
-    organizationsChildren: getOrganizationChildren.toHandler<AdminRouteHandler<typeof routes.organizationsChildren>>(),
-    organizationsSearch: searchOrganization.toHandler<AdminRouteHandler<typeof routes.organizationsSearch>>(),
-    organizationsSelector: getOrganizationSelector.toHandler<AdminRouteHandler<typeof routes.organizationsSelector>>(),
-    organizationStatusUpdate:
-      updateOrganizationStatus.toHandler<AdminRouteHandler<typeof routes.organizationStatusUpdate>>(),
-    organizationUpdate: updateOrganization.toHandler<AdminRouteHandler<typeof routes.organizationUpdate>>(),
   };
 }
 

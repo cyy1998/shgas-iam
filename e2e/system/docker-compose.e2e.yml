@@ -168,8 +168,7 @@ services:
     labels: *labels
     healthcheck:
       <<: *app-health
-      test:
-        [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30001/admin/users/search")).status !== 403) process.exit(1)']
+      test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30001/ready")).status !== 200) process.exit(1)']
     environment:
       IAM_ADMIN_API_DATABASE_URL: *database-url
       IAM_ADMIN_API_REDIS_URL: *redis-url

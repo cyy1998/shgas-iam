@@ -18,14 +18,14 @@ import {
   AdminSessionDeviceType,
   AdminSessionOperatingSystem,
 } from "@admin-api/services/session-management/session-management.type";
-import { z } from "@hono/zod-openapi";
 import { CapturedSessionSchema } from "@iam/session-kernel";
+import { z } from "zod";
 
 export const SessionManagementListSessionsInputSchema = z
   .object({
     conditions: z
       .object({
-        userId: z.int().positive().optional().openapi({ example: 42 }),
+        userId: z.int().positive().optional(),
         kind: z.enum(["userSession", "clientSession"]).optional(),
         userSessionId: z.uuid().optional(),
       })
@@ -38,22 +38,20 @@ export const SessionManagementListSessionsInputSchema = z
     pageNum: z.int().positive().default(1),
     pageSize: z.int().positive().max(100).default(20),
   })
-  .strict()
-  .openapi("SessionManagementListSessionsInput");
+  .strict();
 
 export const SessionManagementListLoginRestrictionsInputSchema = z
   .object({
     conditions: z
       .object({
-        userId: z.int().positive().optional().openapi({ example: 42 }),
+        userId: z.int().positive().optional(),
       })
       .strict()
       .default({}),
     pageNum: z.int().positive().default(1),
     pageSize: z.int().positive().max(100).default(20),
   })
-  .strict()
-  .openapi("SessionManagementListLoginRestrictionsInput");
+  .strict();
 
 export const SessionManagementSessionVoSchema = z
   .object({
@@ -91,14 +89,11 @@ export const SessionManagementSessionVoSchema = z
     isCurrentSession: z.boolean(),
     isCurrentUser: z.boolean(),
   })
-  .strict()
-  .openapi("SessionManagementSessionVo");
+  .strict();
 
 export const SessionManagementSessionListResultVoSchema = createPageResultSchema(
   z.array(SessionManagementSessionVoSchema),
-)
-  .extend({ allowedActions: z.object({ revoke: z.boolean() }).strict().optional() })
-  .openapi("SessionManagementSessionListResultVo");
+).extend({ allowedActions: z.object({ revoke: z.boolean() }).strict().optional() });
 
 export const SessionManagementLoginRestrictionVoSchema = z
   .object({
@@ -115,23 +110,19 @@ export const SessionManagementLoginRestrictionVoSchema = z
     restrictedUntil: z.int().nonnegative(),
     remainingSeconds: z.int().nonnegative(),
   })
-  .strict()
-  .openapi("SessionManagementLoginRestrictionVo");
+  .strict();
 
 export const SessionManagementLoginRestrictionListResultVoSchema = createPageResultSchema(
   z.array(SessionManagementLoginRestrictionVoSchema),
-).openapi("SessionManagementLoginRestrictionListResultVo");
+);
 
 export const SessionManagementReleaseLoginRestrictionInputSchema = z
   .object({
     userId: z.int().positive(),
   })
-  .strict()
-  .openapi("SessionManagementReleaseLoginRestrictionInput");
+  .strict();
 
-export const SessionManagementReleaseLoginRestrictionResultVoSchema = AdminLoginRestrictionReleaseResultSchema.openapi(
-  "SessionManagementReleaseLoginRestrictionResultVo",
-);
+export const SessionManagementReleaseLoginRestrictionResultVoSchema = AdminLoginRestrictionReleaseResultSchema;
 
 export const SessionManagementRevokeSessionsInputSchema = z
   .object({
@@ -151,12 +142,9 @@ export const SessionManagementRevokeSessionsInputSchema = z
         .strict(),
     ]),
   })
-  .strict()
-  .openapi("SessionManagementRevokeSessionsInput");
+  .strict();
 
-export const SessionManagementRevokeSessionsResultVoSchema = AdminSessionRevokeResultSchema.openapi(
-  "SessionManagementRevokeSessionsResultVo",
-);
+export const SessionManagementRevokeSessionsResultVoSchema = AdminSessionRevokeResultSchema;
 
 export function toSessionManagementSessionListResultVo(input: AdminSessionListResult) {
   const result = {

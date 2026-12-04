@@ -3,11 +3,11 @@ import { createAdminApiRepositories } from "@admin-api/composition/repositories"
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
-import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
 import type { AdminRoleTransactionPorts } from "@admin-api/services/role/role.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
+import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   EmploymentStatus,
@@ -511,17 +511,15 @@ test.each([
     const app = new Hono();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-    app.route("/admin", createRoleRoute(createRoleAdapter({ roleService: context.role })));
-    const request = (path: string, body?: object, method = "POST") =>
-      app.request(`/admin/roles${path}`, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: body && JSON.stringify(body),
-      });
+    mountAdminRpc(app, { role: createRoleAdapter({ roleService: context.role }).roleAdminRouter });
+    const request = (procedure: string, input: object) => requestAdminMutation(app, `admin.role.${procedure}`, input);
 
-    const appRole = await request("/ROLE/assignments", {
-      targetType: RoleAssignmentTargetType.Employment,
-      employmentId: 30,
+    const appRole = await request("assignments.create", {
+      roleCode: "ROLE",
+      data: {
+        targetType: RoleAssignmentTargetType.Employment,
+        employmentId: 30,
+      },
     });
     expect(appRole.status).toBe(200);
     await context.flush();
@@ -567,32 +565,30 @@ test.each([
     const cachedAfterFallback = await emptyCache.read(subject.subjectIdentifier);
     expect(JSON.parse(cachedAfterFallback ?? "null")).toMatchObject({ kind: "document", sourceVersion: original });
 
-    const created = await request("", { roleType: "global", roleCode: "global:reviewer", roleName: "Reviewer" });
+    const created = await request("create", { roleType: "global", roleCode: "global:reviewer", roleName: "Reviewer" });
     expect(created.status).toBe(200);
-    const codePath = "/global%3Areviewer";
-    const assigned = await request(`${codePath}/assignments`, target);
+    const roleCode = "global:reviewer";
+    const assigned = await request("assignments.create", { roleCode, data: target });
     expect(assigned.status).toBe(200);
-    const { data } = z
-      .object({ data: z.object({ result: z.object({ id: z.number() }) }) })
-      .parse(await assigned.json());
+    const { result } = z.object({ result: z.object({ id: z.number() }) }).parse(await readAdminResult(assigned));
     await context.flush();
     const assignedVersion = await readPublication(["global:reviewer"], original);
 
-    expect((await request(codePath, undefined, "DELETE")).status).toBe(409);
+    expect((await request("delete", { roleCode })).status).toBe(409);
 
-    expect((await request(`${codePath}/status`, { status: RoleStatus.Disable }, "PATCH")).status).toBe(200);
+    expect((await request("updateStatus", { roleCode, status: RoleStatus.Disable })).status).toBe(200);
     await context.flush();
     const disabledVersion = await readPublication([], assignedVersion);
 
-    expect((await request(`${codePath}/status`, { status: RoleStatus.Enable }, "PATCH")).status).toBe(200);
+    expect((await request("updateStatus", { roleCode, status: RoleStatus.Enable })).status).toBe(200);
     await context.flush();
     const enabledVersion = await readPublication(["global:reviewer"], disabledVersion);
 
-    expect((await request(`${codePath}/assignments/${data.result.id}`, undefined, "DELETE")).status).toBe(200);
+    expect((await request("assignments.delete", { roleCode, assignmentId: result.id })).status).toBe(200);
     await context.flush();
     await readPublication([], enabledVersion);
 
-    expect((await request(codePath, undefined, "DELETE")).status).toBe(200);
+    expect((await request("delete", { roleCode })).status).toBe(200);
     await context.flush();
     await readPublication([]);
   });

@@ -7,6 +7,7 @@ import { toAdminClientRecord, toClientAdminDetailDto } from "@admin-api/services
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
 import type { ClientSsoTransactionPorts } from "@admin-api/services/client-sso/client-sso.service";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
+import { mountAdminRpc, requestAdminMutation, requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import type { ClientSsoConfig } from "@iam/contracts-core";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
@@ -17,11 +18,9 @@ import { seedClient, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedRole } from "@iam/db/testing/seed";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { requestAdminJson } from "../support/admin-harness";
 
 const getPg = useDrizzlePostgresTestHarness();
 const logger = { error: mock(() => undefined), warn: mock(() => undefined) };
@@ -120,15 +119,7 @@ function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActo
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app, rolesForActor);
   app.onError(createErrorHandler({ ...logger, info: mock(() => undefined) }));
-  app.route("/admin", candidate.rest);
-  app.all("/rpc/client-sso/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc/client-sso",
-      req: c.req.raw,
-      router: candidate.trpc,
-      createContext: async () => ({ hono: c }),
-    }),
-  );
+  mountAdminRpc(app, { clientSso: candidate.trpc });
   return app;
 }
 async function request(
@@ -136,12 +127,7 @@ async function request(
   operation: "save" | "selectProtocol" | "setEnabled",
   data: unknown,
 ) {
-  const restPath = {
-    save: "save",
-    selectProtocol: "protocol",
-    setEnabled: "enabled",
-  }[operation];
-  const response = await requestAdminJson(app, `/admin/clients-sso/portal/${restPath}`, data);
+  const response = await requestAdminMutation(app, `admin.clientSso.${operation}`, { clientCode: "portal", data });
   return { status: response.status, body: await response.json() };
 }
 
@@ -335,11 +321,7 @@ function decoratedService(
 }
 
 async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
-  const response = await requestAdminJson(
-    app,
-    `/admin/clients-sso/portal/secret/${operation === "readSecret" ? "read" : "rotate"}`,
-    {},
-  );
+  const response = await requestAdminMutation(app, `admin.clientSso.${operation}`, { clientCode: "portal" });
   return { status: response.status, text: await response.text() };
 }
 
@@ -580,15 +562,14 @@ test("candidate HTTP detail serializes server capability without sensitive stora
   await seed();
   const candidate = system();
   await candidate.service.selectProtocol("portal", oidc);
-  for (const path of ["/admin/clients-sso/portal", '/rpc/client-sso/detail?input={"clientCode":"portal"}']) {
-    const response = await http(candidate).request(path);
-    const body = await response.json();
-    expect(response.status).toBe(200);
-    expect(JSON.stringify(body)).toContain(
-      '"allowedActions":{"save":true,"selectProtocol":true,"setEnabled":true,"rotateSecret":true,"readSecret":true}',
-    );
-    expect(JSON.stringify(body)).not.toContain("ssoSecret");
-    const denied = await http(candidate, ["iam:hr"]).request(path);
-    expect(denied.status).toBe(403);
-  }
+  const read = (app: Hono) => requestAdminQuery(app, "admin.clientSso.detail", { clientCode: "portal" });
+  const response = await read(http(candidate));
+  const body = await response.json();
+  expect(response.status).toBe(200);
+  expect(JSON.stringify(body)).toContain(
+    '"allowedActions":{"save":true,"selectProtocol":true,"setEnabled":true,"rotateSecret":true,"readSecret":true}',
+  );
+  expect(JSON.stringify(body)).not.toContain("ssoSecret");
+  const denied = await read(http(candidate, ["iam:hr"]));
+  expect(denied.status).toBe(403);
 });

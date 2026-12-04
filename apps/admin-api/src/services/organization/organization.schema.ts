@@ -1,12 +1,11 @@
 import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
-import { z } from "@hono/zod-openapi";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
-
 import { CustomAttributePatchSchema } from "@iam/contracts-core/custom-attributes";
 import {
   OrganizationCreateDtoSchema as BaseOrganizationCreateDtoSchema,
   OrganizationUpdateDtoSchema as BaseOrganizationUpdateDtoSchema,
 } from "@iam/domain/organization";
+import { z } from "zod";
 
 export {
   OrganizationDetailSchema,
@@ -16,110 +15,80 @@ export {
 } from "@iam/domain/organization";
 
 export const OrganizationCreateDtoSchema = BaseOrganizationCreateDtoSchema.extend({
-  parentCode: BaseOrganizationCreateDtoSchema.shape.parentCode.clone().openapi({ example: "SR" }),
-})
-  .openapi("OrganizationCreateDto")
-  .extend({ customAttributes: CustomAttributePatchSchema.optional() })
-  .openapi("AdminOrganizationCreateDto");
+  parentCode: BaseOrganizationCreateDtoSchema.shape.parentCode.clone(),
+}).extend({ customAttributes: CustomAttributePatchSchema.optional() });
 
-export const OrganizationUpdateDtoSchema = BaseOrganizationUpdateDtoSchema.clone()
-  .openapi("OrganizationUpdateDto")
-  .extend({ customAttributes: CustomAttributePatchSchema.optional() })
-  .openapi("AdminOrganizationUpdateDto");
+export const OrganizationUpdateDtoSchema = BaseOrganizationUpdateDtoSchema.clone().extend({
+  customAttributes: CustomAttributePatchSchema.optional(),
+});
 
 export const OrganizationPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({
     fuzzyConditions: z.object({
-      text: z.string().optional().openapi({ example: "上海" }),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      orgType: z.enum(OrganizationType).optional().openapi({ example: OrganizationType.Department }),
-      status: z.enum(OrganizationStatus).optional().openapi({ example: OrganizationStatus.Enable }),
-      parentOrgCode: z.string().optional().openapi({ example: "SR" }),
-      ancestorOrgCode: z.string().optional().openapi({
-        example: "SR",
-        description: "按祖先 orgCode 过滤（闭包表，匹配任意深度后代，不含自身）",
-      }),
+      orgType: z.enum(OrganizationType).optional(),
+      status: z.enum(OrganizationStatus).optional(),
+      parentOrgCode: z.string().optional(),
+      ancestorOrgCode: z.string().optional(),
     }),
   }),
-).openapi("OrganizationPaginationQueryDto");
+);
 
-export const OrganizationStatusUpdateDtoSchema = z
-  .object({
-    status: z.enum(OrganizationStatus),
-  })
-  .openapi("OrganizationStatusUpdateDto");
+export const OrganizationStatusUpdateDtoSchema = z.object({
+  status: z.enum(OrganizationStatus),
+});
 
-export const OrganizationTreeNodeDtoSchema = z
-  .object({
-    id: z.number(),
-    orgCode: z.string(),
-    orgName: z.string(),
-    orgType: z.enum(OrganizationType),
-    status: z.enum(OrganizationStatus),
-    level: z.enum(OrganizationLevel),
-    parentId: z.number(),
-    orderNum: z.number(),
-    isLeaf: z.boolean(),
-  })
-  .openapi("OrganizationTreeNodeDto");
+export const OrganizationTreeNodeDtoSchema = z.object({
+  id: z.number(),
+  orgCode: z.string(),
+  orgName: z.string(),
+  orgType: z.enum(OrganizationType),
+  status: z.enum(OrganizationStatus),
+  level: z.enum(OrganizationLevel),
+  parentId: z.number(),
+  orderNum: z.number(),
+  isLeaf: z.boolean(),
+});
 
-export const OrganizationPathNodeSchema = z
-  .object({
-    id: z.number(),
-    orgCode: z.string(),
-    orgName: z.string(),
-    orgType: z.enum(OrganizationType),
-    status: z.enum(OrganizationStatus),
-    level: z.enum(OrganizationLevel),
-    parentId: z.number(),
-    pathIndex: z.number().int().nonnegative(),
-  })
-  .openapi("OrganizationPathNode");
+export const OrganizationPathNodeSchema = z.object({
+  id: z.number(),
+  orgCode: z.string(),
+  orgName: z.string(),
+  orgType: z.enum(OrganizationType),
+  status: z.enum(OrganizationStatus),
+  level: z.enum(OrganizationLevel),
+  parentId: z.number(),
+  pathIndex: z.number().int().nonnegative(),
+});
 
-export const OrganizationSelectorNodeSchema = z
-  .object({
-    id: z.number(),
-    orgCode: z.string(),
-    orgName: z.string(),
-    orgType: z.enum(OrganizationType),
-    status: z.enum(OrganizationStatus),
-    level: z.enum(OrganizationLevel),
-    parentId: z.number(),
-    isLeaf: z.boolean(),
-    fullPath: z.array(OrganizationPathNodeSchema),
-    pathText: z.string(),
-    selectable: z.boolean(),
-  })
-  .openapi("OrganizationSelectorNode");
+export const OrganizationSelectorNodeSchema = z.object({
+  id: z.number(),
+  orgCode: z.string(),
+  orgName: z.string(),
+  orgType: z.enum(OrganizationType),
+  status: z.enum(OrganizationStatus),
+  level: z.enum(OrganizationLevel),
+  parentId: z.number(),
+  isLeaf: z.boolean(),
+  fullPath: z.array(OrganizationPathNodeSchema),
+  pathText: z.string(),
+  selectable: z.boolean(),
+});
 
-export const OrganizationSelectorQueryDtoSchema = z
-  .object({
-    parentOrgCode: z.string().nullish().openapi({ example: "SR" }),
-    text: z.string().optional().openapi({ example: "信息中心" }),
-    orgCode: z.string().optional().openapi({ example: "SR23" }),
-    visibleStatuses: z
-      .array(z.enum(OrganizationStatus))
-      .optional()
-      .openapi({
-        example: [OrganizationStatus.Enable],
-      }),
-    selectableOrgTypes: z
-      .array(z.enum(OrganizationType))
-      .optional()
-      .openapi({ example: [OrganizationType.Department] }),
-    selectableStatuses: z
-      .array(z.enum(OrganizationStatus))
-      .optional()
-      .openapi({ example: [OrganizationStatus.Enable] }),
-    pageSize: z.int().positive().max(200).default(50),
-  })
-  .openapi("OrganizationSelectorQueryDto");
+export const OrganizationSelectorQueryDtoSchema = z.object({
+  parentOrgCode: z.string().nullish(),
+  text: z.string().optional(),
+  orgCode: z.string().optional(),
+  visibleStatuses: z.array(z.enum(OrganizationStatus)).optional(),
+  selectableOrgTypes: z.array(z.enum(OrganizationType)).optional(),
+  selectableStatuses: z.array(z.enum(OrganizationStatus)).optional(),
+  pageSize: z.int().positive().max(200).default(50),
+});
 
-export const OrganizationChildrenQueryDtoSchema = z
-  .object({
-    parentOrgCode: z.string().nullish().openapi({ example: "SR" }),
-    pageNum: z.int().positive().default(1),
-    pageSize: z.int().positive().max(500).default(50),
-  })
-  .openapi("OrganizationChildrenQueryDto");
+export const OrganizationChildrenQueryDtoSchema = z.object({
+  parentOrgCode: z.string().nullish(),
+  pageNum: z.int().positive().default(1),
+  pageSize: z.int().positive().max(500).default(50),
+});

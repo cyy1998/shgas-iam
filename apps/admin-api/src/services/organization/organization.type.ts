@@ -1,6 +1,6 @@
-import type { z } from "@hono/zod-openapi";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { Organization as SharedOrganization } from "@iam/domain/organization";
+import type { z } from "zod";
 
 import type {
   OrganizationCreateDtoSchema,

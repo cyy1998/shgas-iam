@@ -1,6 +1,6 @@
 import { getAdminOperationId } from "@admin-api/lib/admin-api-adapter";
 import type { AdminOperationId } from "./admin-operation.registry";
-import { ADMIN_OPERATION_REGISTRY, ADMIN_REST_ONLY_OPERATION_IDS } from "./admin-operation.registry";
+import { ADMIN_OPERATION_REGISTRY } from "./admin-operation.registry";
 
 interface AdminTrpcProcedure {
   operationId: AdminOperationId;
@@ -23,10 +23,7 @@ export function createAdminTrpcOperationSurface(appRouter: TrpcRouterLike) {
     procedures.push({ operationId, path });
   }
 
-  const restOnly = new Set<AdminOperationId>(ADMIN_REST_ONLY_OPERATION_IDS);
-  const expectedOperationIds = Object.keys(ADMIN_OPERATION_REGISTRY)
-    .filter((operationId): operationId is AdminOperationId => !restOnly.has(operationId as AdminOperationId))
-    .sort();
+  const expectedOperationIds = Object.keys(ADMIN_OPERATION_REGISTRY).sort();
   const mountedOperationIds = procedures.map((procedure) => procedure.operationId).sort();
   if (mountedOperationIds.join("\n") !== expectedOperationIds.join("\n")) {
     throw new Error("Admin tRPC mounted operations must exactly match the closed registry");

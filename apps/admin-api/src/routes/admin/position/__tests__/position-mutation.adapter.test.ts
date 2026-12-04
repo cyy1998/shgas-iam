@@ -1,12 +1,12 @@
 import { expect, mock, test } from "bun:test";
+import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@admin-api/test/admin-rpc";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
 import { PositionStatus } from "@iam/contracts-core";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
 import { createPositionAdapter } from "../position.adapter";
-import { createPositionRoute } from "../position.index";
 
-test("REST Position status maps the URL and body and preserves the no-op result", async () => {
+test("Position status preserves the no-op result", async () => {
   const outcome = { changed: false, result: null };
   const updatePositionStatus = mock(async () => outcome);
   const adapter = createPositionAdapter({
@@ -21,15 +21,14 @@ test("REST Position status maps the URL and body and preserves the no-op result"
   });
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app);
-  app.route("/admin", createPositionRoute(adapter));
+  mountAdminRpc(app, { position: adapter.positionAdminRouter });
 
-  const response = await app.request("/admin/positions/DEV/status", {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ status: PositionStatus.Enable }),
+  const response = await requestAdminMutation(app, "admin.position.updateStatus", {
+    posCode: "DEV",
+    status: PositionStatus.Enable,
   });
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ code: 200, data: outcome, message: "success" });
+  expect(await readAdminResult(response)).toEqual(outcome);
   expect(updatePositionStatus).toHaveBeenCalledWith(
     "DEV",
     PositionStatus.Enable,

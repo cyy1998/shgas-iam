@@ -11,14 +11,12 @@ import {
   OrganizationResponsibilityAssignmentSearchQuerySchema,
 } from "@admin-api/services/organization-responsibility/organization-responsibility.schema";
 import type { OrganizationResponsibilityService } from "@admin-api/services/organization-responsibility/organization-responsibility.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { CreateOrganizationResponsibilityAssignmentUseCase } from "@admin-api/use-cases/organization-responsibility/create-assignment/create-assignment.use-case";
 import type { ManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@admin-api/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";
 import { z } from "zod";
-import type * as routes from "./organization-responsibility.routes";
 
 export interface CreateOrganizationResponsibilityAdapterDeps {
   createAssignment: CreateOrganizationResponsibilityAssignmentUseCase;
@@ -34,7 +32,7 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
   const listTypes = defineAdminApiQueryOperation({
     operationId: "admin.organizationResponsibility.listTypes",
     input: z.strictObject({}),
-    restInput: () => ({}),
+
     handler: async (_input, context) => {
       await resolveAuthorization(context, "admin.organizationResponsibility.listTypes");
       return ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((entry) => ({
@@ -48,13 +46,7 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
     input: OrganizationResponsibilityAssignmentListQuerySchema.extend({
       orgCode: z.string(),
     }),
-    restInput: (c) => {
-      const query = c.req.valid("query") as z.infer<typeof OrganizationResponsibilityAssignmentListQuerySchema>;
-      return {
-        orgCode: (c.req.valid("param") as { orgCode: string }).orgCode,
-        ...query,
-      };
-    },
+
     handler: async (input, context) =>
       await deps.service.listAssignments(
         input,
@@ -65,25 +57,11 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
   const searchAssignments = defineAdminApiQueryOperation({
     operationId: "admin.organizationResponsibility.searchAssignments",
     input: OrganizationResponsibilityAssignmentSearchQuerySchema,
-    restInput: (c) => c.req.valid("query") as z.infer<typeof OrganizationResponsibilityAssignmentSearchQuerySchema>,
+
     handler: async (input, context) =>
       await deps.service.searchAssignments(
         input,
         await resolveAuthorization(context, "admin.organizationResponsibility.searchAssignments"),
-      ),
-  });
-
-  const scopedDetailAssignment = defineAdminApiQueryOperation({
-    operationId: "admin.organizationResponsibility.scopedDetailAssignment",
-    input: z.strictObject({
-      orgCode: z.string(),
-      id: z.number().int().positive(),
-    }),
-    restInput: (c) => c.req.valid("param") as { orgCode: string; id: number },
-    handler: async (input, context) =>
-      await deps.service.detailAssignment(
-        input,
-        await resolveAuthorization(context, "admin.organizationResponsibility.scopedDetailAssignment"),
       ),
   });
 
@@ -93,7 +71,7 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       orgCode: z.string().optional(),
       id: z.number().int().positive(),
     }),
-    restInput: (c) => c.req.valid("param") as { id: number },
+
     handler: async (input, context) =>
       await deps.service.detailAssignment(
         input,
@@ -106,10 +84,7 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
     input: OrganizationResponsibilityAssignmentCreateDtoSchema.extend({
       orgCode: z.string(),
     }),
-    restInput: (c) => ({
-      orgCode: (c.req.valid("param") as { orgCode: string }).orgCode,
-      ...(c.req.valid("json") as z.infer<typeof OrganizationResponsibilityAssignmentCreateDtoSchema>),
-    }),
+
     handler: async ({ orgCode, ...input }, context) =>
       deps.createAssignment.execute(
         {
@@ -130,7 +105,7 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
     return defineAdminApiMutationOperation({
       operationId,
       input: z.strictObject({ id: z.number().int().positive() }),
-      restInput: (c) => c.req.valid("param") as { id: number },
+
       handler: async (input, context) =>
         deps.manageAssignmentLifecycle.execute(
           { ...input, command },
@@ -166,24 +141,6 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       resumeAssignment: resumeAssignment.toTRPC(),
       endAssignment: endAssignment.toTRPC(),
     }),
-    organizationResponsibilityAssignmentCreate:
-      createAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentCreate>>(),
-    organizationResponsibilityAssignmentPause:
-      pauseAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentPause>>(),
-    organizationResponsibilityAssignmentResume:
-      resumeAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentResume>>(),
-    organizationResponsibilityAssignmentEnd:
-      endAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentEnd>>(),
-    organizationResponsibilityAssignmentDetail:
-      scopedDetailAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentDetail>>(),
-    organizationResponsibilityGlobalAssignmentDetail:
-      detailAssignment.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityGlobalAssignmentDetail>>(),
-    organizationResponsibilityAssignmentsList:
-      listAssignments.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentsList>>(),
-    organizationResponsibilityAssignmentsSearch:
-      searchAssignments.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityAssignmentsSearch>>(),
-    organizationResponsibilityTypesList:
-      listTypes.toHandler<AdminRouteHandler<typeof routes.organizationResponsibilityTypesList>>(),
   };
 }
 

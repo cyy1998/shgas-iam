@@ -3,23 +3,23 @@ import {
   PositionDtoSchema,
   PositionMemberCountDetailSchema,
 } from "@admin-api/services/position/position.schema";
-import { z } from "@hono/zod-openapi";
 import { positionStatusToString } from "@iam/contracts-core";
 import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
+import { z } from "zod";
 
 export const PositionCreatedVoSchema = PositionDtoSchema.extend({
   customAttributes: CustomAttributeValuesSchema.optional(),
-}).openapi("PositionCreatedVo");
+});
 
 export const PositionVoSchema = PositionDtoSchema.extend({
-  statusText: z.string().openapi({ example: "正常" }),
-  memberNumber: z.number().openapi({ example: 10 }),
-}).openapi("PositionVo");
+  statusText: z.string(),
+  memberNumber: z.number(),
+});
 
 export const PositionDetailVoSchema = PositionVoSchema.extend({
   customAttributes: CustomAttributeValuesSchema.optional(),
   customAttributeDefinitions: z.array(CustomAttributeDefinitionSchema).optional(),
-}).openapi("PositionDetailVo");
+});
 
 export function toPositionVo(input: unknown) {
   const e = PositionDetailSchema.parse(input);

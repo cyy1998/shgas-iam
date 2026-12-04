@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/test/admin-authorization";
+import { mountAdminRpc, requestAdminMutation } from "@admin-api/test/admin-rpc";
 import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import {
   ClientSsoCallbackType,
@@ -105,16 +106,13 @@ test.each([
   ],
   ["protocol", { config: oidc, ssoSecret: "forbidden-input" }],
   ["save", { ssoSecret: "forbidden-input", clientSecret: "forbidden-input" }],
-] as const)("rejects mixed protocol or secret input through REST %s before storage", async (operation, data) => {
+] as const)("rejects mixed protocol or secret input through tRPC %s before storage", async (operation, data) => {
   const { service, client } = fixture();
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app);
-  app.route("/admin", createClientSsoAdapter(service).rest);
-  const response = await app.request(`/admin/clients-sso/portal/${operation}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(data),
-  });
-  expect(response.status).toBe(422);
+  mountAdminRpc(app, { clientSso: createClientSsoAdapter(service).trpc });
+  const procedure = operation === "protocol" ? "admin.clientSso.selectProtocol" : "admin.clientSso.save";
+  const response = await requestAdminMutation(app, procedure, { clientCode: "portal", data });
+  expect(response.status).toBe(400);
   expect(client.lock).not.toHaveBeenCalled();
 });

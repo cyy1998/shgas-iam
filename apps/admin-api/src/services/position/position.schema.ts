@@ -1,7 +1,6 @@
 import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { EmploymentSchema } from "@admin-api/services/employment/employment.schema";
 import { PositionDtoSchema } from "@admin-api/services/position/contracts";
-import { z } from "@hono/zod-openapi";
 import { PositionStatus } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,
@@ -9,6 +8,7 @@ import {
   CustomAttributeValuesSchema,
 } from "@iam/contracts-core/custom-attributes";
 import { insertPositionSchema, updatePositionSchema } from "@iam/db/schema";
+import { z } from "zod";
 
 export { PositionDtoSchema };
 
@@ -37,24 +37,18 @@ export const PositionCreateDtoSchema = insertPositionSchema
     posCode: PositionCodeInputSchema,
     posName: PositionNameInputSchema,
     customAttributes: CustomAttributePatchSchema.optional(),
-  })
-  .openapi("PositionCreateDto");
+  });
 
 export const PositionPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({
     fuzzyConditions: z.object({
-      text: z.string().optional().openapi({ example: "138550" }),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      statuses: z
-        .array(z.enum(PositionStatus))
-        .optional()
-        .openapi({
-          example: [PositionStatus.Enable],
-        }),
+      statuses: z.array(z.enum(PositionStatus)).optional(),
     }),
   }),
-).openapi("PositionPaginationQueryDto");
+);
 
 export const PositionUpdateDtoSchema = updatePositionSchema
   .pick({
@@ -67,12 +61,10 @@ export const PositionUpdateDtoSchema = updatePositionSchema
     posCode: PositionCodeInputSchema.optional(),
     posName: PositionNameInputSchema.optional(),
     customAttributes: CustomAttributePatchSchema.optional(),
-  })
-  .openapi("PositionUpdateDto");
+  });
 
 export const PositionStatusUpdateDtoSchema = updatePositionSchema
   .pick({
     status: true,
   })
-  .required()
-  .openapi("PositionStatusUpdateDto");
+  .required();

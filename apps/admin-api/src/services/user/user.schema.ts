@@ -1,5 +1,4 @@
 import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
-import { z } from "@hono/zod-openapi";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,
@@ -14,6 +13,7 @@ import {
   UsernameWriteSchema,
   UserWxIdWriteSchema,
 } from "@iam/domain/user";
+import { z } from "zod";
 import { EmploymentDetailDtoSchema } from "../employment/employment.schema";
 
 export const UserProfileDetailSchema = UserDtoSchema.pick({
@@ -29,10 +29,7 @@ export const UserProfileDetailSchema = UserDtoSchema.pick({
   createTime: true,
   updateTime: true,
 }).extend({
-  roles: z
-    .array(z.string())
-    .default([])
-    .openapi({ example: ["tender:default-user"] }),
+  roles: z.array(z.string()).default([]),
   employments: z.array(EmploymentDetailDtoSchema).default([]),
   roleNames: z.record(z.string(), z.string()).default({}),
 });
@@ -57,36 +54,18 @@ export {
 export const UserPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({
     fuzzyConditions: z.object({
-      text: z.string().optional().openapi({ example: "138550" }),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      userTypes: z
-        .array(z.enum(UserType))
-        .optional()
-        .openapi({ example: [UserType.Formal] }),
-      usernames: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["138550", "136163"] }),
-      phones: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["17721462865"] }),
-      wxIds: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["1592677631"] }),
-      names: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["蔡奕阳"] }),
-      statuses: z
-        .array(z.enum(UserStatus))
-        .optional()
-        .openapi({ example: [UserStatus.Enable, UserStatus.Pause] }),
+      userTypes: z.array(z.enum(UserType)).optional(),
+      usernames: z.array(z.string()).optional(),
+      phones: z.array(z.string()).optional(),
+      wxIds: z.array(z.string()).optional(),
+      names: z.array(z.string()).optional(),
+      statuses: z.array(z.enum(UserStatus)).optional(),
     }),
   }),
-).openapi("UserPaginationQueryDto");
+);
 
 export const UserAdminCreateDtoSchema = SharedUserSchema.pick({
   username: true,
@@ -110,13 +89,9 @@ export const UserAdminCreateDtoSchema = SharedUserSchema.pick({
     customAttributes: CustomAttributePatchSchema.optional(),
     mobile: UserMobileWriteSchema.optional(),
     wxId: UserWxIdWriteSchema.optional(),
-    password: z.string().min(8).optional().openapi({
-      example: "P@ssw0rd1",
-      description: "留空则后端生成随机 8 位密码（需由前端通过单独渠道展示给管理员）",
-    }),
-    status: z.enum(UserStatus).optional().openapi({ example: UserStatus.Enable }),
-  })
-  .openapi("UserAdminCreateDto");
+    password: z.string().min(8).optional(),
+    status: z.enum(UserStatus).optional(),
+  });
 
 export const UserUpdateDtoSchema = SharedUserSchema.partial()
   .pick({
@@ -130,11 +105,8 @@ export const UserUpdateDtoSchema = SharedUserSchema.partial()
     name: UserNameWriteSchema.optional(),
     customAttributes: CustomAttributePatchSchema.optional(),
     mobile: UserMobileWriteSchema.optional(),
-  })
-  .openapi("UserUpdateDto");
+  });
 
-export const UserStatusUpdateDtoSchema = z
-  .object({
-    status: z.enum(UserStatus),
-  })
-  .openapi("UserStatusUpdateDto");
+export const UserStatusUpdateDtoSchema = z.object({
+  status: z.enum(UserStatus),
+});

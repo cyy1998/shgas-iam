@@ -1,11 +1,10 @@
 # 接入通用约定
 
-面向 IAM 管理员与第三方接入方。接口字段、枚举、分页与错误响应以目标版本的 OpenAPI 为准。Scalar 与 OpenAPI JSON 仅在开发或受控非生产环境启用，生产环境关闭。以下常用 OpenAPI JSON 路径均相对于对应服务。
+面向 IAM 管理员与第三方接入方。接口字段、枚举、分页与错误响应以目标版本的 OpenAPI 为准。Scalar 与 OpenAPI JSON 仅在开发或受控非生产环境启用，生产环境关闭。以下常用 OpenAPI JSON 路径均相对于对应服务。管理端使用 Admin tRPC 契约。
 
 - Auth API：`/auth/doc`、`/sso/doc`
 - SSO API：`/sso/doc`、`/oidc/doc`
 - Integration API：`/doc`
-- Admin API：`/admin/doc`
 
 ## 应用与凭据
 

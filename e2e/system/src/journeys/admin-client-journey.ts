@@ -1,6 +1,7 @@
 import { ClientSsoConfigSchema } from "@iam/contracts-core";
 import type { APIResponse, Page, Response } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { callAdminTrpcQuery } from "../admin-rpc";
 
 type ClientProtocol = "custom-sso" | "oidc";
 type ClientProtocolLifecycleAction = "启用" | "禁用";
@@ -48,11 +49,8 @@ export async function openClientSection(
   } else {
     await page.goto(`${path}?section=${sectionKey}`);
   }
-  const response = await page.request.get(`/api/iam/admin/clients/${encodeURIComponent(clientCode)}`, {
-    headers: { Client: "iam-admin" },
-  });
-  expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject({ code: 200, data: { clientCode } });
+  const client = await callAdminTrpcQuery(page.request, "admin.client.detail", { clientCode });
+  expect(client).toMatchObject({ clientCode });
 }
 
 export async function updateClientStatus(page: Page, clientCode: string, statusLabel: "正常" | "维护中") {
@@ -121,15 +119,13 @@ export async function saveUnchangedClientProtocolConfiguration(
 }
 
 export async function readClientSsoDetail(page: Page, clientCode: string) {
-  const response = await page.request.get(`/api/iam/admin/clients-sso/${encodeURIComponent(clientCode)}`, {
-    headers: { Client: "iam-admin" },
-  });
-  expect(response.status()).toBe(200);
-  const body = await response.json();
-  expect(body).toMatchObject({ code: 200, data: { clientCode } });
-  const ssoEnabled: unknown = body.data.ssoEnabled;
-  if (typeof ssoEnabled !== "boolean") throw new Error("Client SSO detail is missing its enabled state");
-  return { clientCode, ssoEnabled, ssoConfig: ClientSsoConfigSchema.nullable().parse(body.data.ssoConfig) };
+  const detail = await callAdminTrpcQuery(page.request, "admin.clientSso.detail", { clientCode });
+  expect(detail).toMatchObject({ clientCode, ssoEnabled: expect.any(Boolean) });
+  return {
+    clientCode,
+    ssoEnabled: detail.ssoEnabled,
+    ssoConfig: ClientSsoConfigSchema.nullable().parse(detail.ssoConfig),
+  };
 }
 function rpcProcedures(url: string) {
   return new URL(url).pathname.split("/rpc/")[1]?.split(",") ?? [];

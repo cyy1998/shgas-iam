@@ -1,12 +1,7 @@
 import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { EmploymentDetailDtoSchema as SharedEmploymentDetailDtoSchema } from "@admin-api/services/employment/contracts";
-import { z } from "@hono/zod-openapi";
-import {
-  EmploymentDateSchema,
-  EmploymentStatus,
-  OPEN_EMPLOYMENT_STATUSES,
-  OrganizationType,
-} from "@iam/contracts-core";
+import { EmploymentDateSchema, EmploymentStatus, OrganizationType } from "@iam/contracts-core";
+import { z } from "zod";
 
 export const EmploymentDetailDtoSchema = SharedEmploymentDetailDtoSchema.pick({
   id: true,
@@ -44,99 +39,45 @@ export const EmploymentAdminPaginationQueryDtoSchema = createPageQuerySchema(
         .trim()
         .max(128)
         .transform((value) => value || undefined)
-        .optional()
-        .openapi({
-          example: "王小明",
-          description: "仅模糊匹配任职用户的 username/name",
-        }),
-      text: z.string().optional().openapi({
-        example: "138550",
-        description: "模糊匹配任职 ID、username/name、组织编码/名称、岗位编码/名称",
-      }),
+        .optional(),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      usernames: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["138550"] }),
+      usernames: z.array(z.string()).optional(),
       organization: z
         .object({
-          orgCodes: z
-            .array(z.string())
-            .optional()
-            .openapi({ example: ["SR23"] }),
-          matchMode: z.enum(["exact", "subtree", "company"]).default("exact").openapi({ example: "subtree" }),
-          orgTypes: z
-            .array(z.enum(OrganizationType))
-            .optional()
-            .openapi({ example: [OrganizationType.Department] }),
+          orgCodes: z.array(z.string()).optional(),
+          matchMode: z.enum(["exact", "subtree", "company"]).default("exact"),
+          orgTypes: z.array(z.enum(OrganizationType)).optional(),
         })
-        .optional()
-        .openapi({
-          description: "统一组织过滤；exact 匹配实际任职组织，subtree 匹配任意祖先子树，company 匹配 Company 祖先。",
-        }),
-      companyOrgCodes: z
-        .array(z.string())
-        .optional()
-        .openapi({
-          example: ["SR"],
-          description: "Deprecated compatibility input. Prefer exactConditions.organization with matchMode=company.",
-          deprecated: true,
-        }),
-      deptOrgCodes: z
-        .array(z.string())
-        .optional()
-        .openapi({
-          example: ["SR23"],
-          description: "Deprecated compatibility input. Prefer exactConditions.organization with matchMode=exact.",
-          deprecated: true,
-        }),
-      posCodes: z
-        .array(z.string())
-        .optional()
-        .openapi({ example: ["E033"] }),
-      isPrimary: z.boolean().optional().openapi({ example: true }),
-      statuses: z
-        .array(z.enum(EmploymentStatus))
-        .optional()
-        .openapi({
-          example: [...OPEN_EMPLOYMENT_STATUSES],
-          description: "未传时全局管理员返回全部状态，范围管理员由服务端默认限定为开放任职；显式传入可查询已结束历史",
-        }),
+        .optional(),
+      companyOrgCodes: z.array(z.string()).optional(),
+      deptOrgCodes: z.array(z.string()).optional(),
+      posCodes: z.array(z.string()).optional(),
+      isPrimary: z.boolean().optional(),
+      statuses: z.array(z.enum(EmploymentStatus)).optional(),
     }),
   }),
-).openapi("EmploymentAdminPaginationQueryDto");
+);
 
 const employmentDateInput = EmploymentDateSchema.nullable().optional();
 
 export const EmploymentAdminCreateDtoSchema = z
   .object({
-    username: z.string().openapi({ example: "138550" }),
-    orgCode: z.string().optional().openapi({ example: "SR23", description: "实际任职组织编码" }),
-    expectedAncestorOrgCode: z.string().optional().openapi({
-      example: "SR",
-      description: "可选祖先组织校验；不入库",
-    }),
-    companyOrgCode: z.string().optional().openapi({
-      example: "SR",
-      description: "Deprecated compatibility input. Used as expectedAncestorOrgCode when provided.",
-      deprecated: true,
-    }),
-    deptOrgCode: z.string().optional().openapi({
-      example: "SR23",
-      description: "Deprecated compatibility input. Used as orgCode when orgCode is omitted.",
-      deprecated: true,
-    }),
-    posCode: z.string().openapi({ example: "E033" }),
-    isPrimary: z.boolean().optional().openapi({ example: false }),
+    username: z.string(),
+    orgCode: z.string().optional(),
+    expectedAncestorOrgCode: z.string().optional(),
+    companyOrgCode: z.string().optional(),
+    deptOrgCode: z.string().optional(),
+    posCode: z.string(),
+    isPrimary: z.boolean().optional(),
     startTime: employmentDateInput,
     endTime: employmentDateInput,
     description: z.string().max(500).nullable().optional(),
   })
   .refine((dto) => dto.orgCode !== undefined || dto.deptOrgCode !== undefined, {
     message: "orgCode 或 deptOrgCode 至少提供一个",
-  })
-  .openapi("EmploymentAdminCreateDto");
+  });
 
 export const EmploymentUpdateDtoSchema = z
   .object({
@@ -147,32 +88,19 @@ export const EmploymentUpdateDtoSchema = z
   .strict()
   .refine((dto) => dto.description !== undefined || dto.startTime !== undefined || dto.endTime !== undefined, {
     message: "至少提交一个任职更新字段",
-  })
-  .openapi("EmploymentUpdateDto");
+  });
 
-export const EmploymentResumeDtoSchema = z
-  .object({
-    expectedAncestorOrgCode: z.string().openapi({
-      example: "SR",
-      description: "祖先组织范围复核；不入库",
-    }),
-  })
-  .openapi("EmploymentResumeDto");
+export const EmploymentResumeDtoSchema = z.object({
+  expectedAncestorOrgCode: z.string(),
+});
 
 export const EmploymentTransferDtoSchema = z
   .object({
-    newOrgCode: z.string().openapi({ example: "SB01", description: "新的实际任职组织编码" }),
-    expectedAncestorOrgCode: z.string().optional().openapi({
-      example: "SB",
-      description: "可选祖先组织校验；不入库",
-    }),
-    newPosCode: z.string().openapi({ example: "E034" }),
-    isPrimary: z.boolean().openapi({
-      example: false,
-      description: "新任职是否为主任职；必须由管理员明确选择",
-    }),
+    newOrgCode: z.string(),
+    expectedAncestorOrgCode: z.string().optional(),
+    newPosCode: z.string(),
+    isPrimary: z.boolean(),
     endTime: employmentDateInput,
     description: z.string().max(500).nullable().optional(),
   })
-  .strict()
-  .openapi("EmploymentTransferDto");
+  .strict();

@@ -18,7 +18,7 @@
 
 ### Route、Middleware 与上下文
 
-- REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`；Admin REST 与 tRPC 经 `*.adapter.ts` 共用同一管理操作，tRPC router 直接从 `*.adapter.ts` 装配至 `src/composition/routes/index.ts`（禁止保留纯转发 `*.trpc.ts` 壳文件，由 `pnpm check:architecture` 守卫）；Gateway `src/http/` 保持薄协议入口。公共会话与 Internal Client HTTP 认证由 `@iam/api-core` 子路径提供。
+- REST 使用 `*.routes.ts`、`*.handlers.ts`、`*.type.ts`、`*.index.ts`；Admin tRPC router 直接从 `*.adapter.ts` 装配至 `src/composition/routes/index.ts`（禁止保留纯转发 `*.trpc.ts` 壳文件，由 `pnpm check:architecture` 守卫）；Gateway `src/http/` 保持薄协议入口。公共会话与 Internal Client HTTP 认证由 `@iam/api-core` 子路径提供。
 
 ### 请求、审计与可观测上下文
 

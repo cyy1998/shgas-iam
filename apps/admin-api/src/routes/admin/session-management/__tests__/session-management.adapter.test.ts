@@ -7,13 +7,18 @@ import {
   AdminSessionCurrentProtectedError,
 } from "@admin-api/services/session-management/session-management.error";
 import { addTestAdminAuthorizationMiddleware, testAdminAuthorizationPolicy } from "@admin-api/test/admin-authorization";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { type CreateSessionManagementAdapterDeps, createSessionManagementAdapter } from "../session-management.adapter";
-import { createSessionManagementRoute } from "../session-management.index";
 
 const user = { id: 42, username: "alice", name: "Alice", accountStatus: "normal" as const };
 const actor = { actorUserId: 7, principalSessionId: "ps-admin" };
@@ -77,96 +82,52 @@ function fixture(authenticated = true) {
     });
   }
   app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-  app.route("/admin", createSessionManagementRoute(adapter));
-  app.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      router: adapter.sessionManagementAdminRouter,
-      req: c.req.raw,
-      createContext: async () => ({ hono: c }),
-    }),
-  );
+  mountAdminRpc(app, { sessionManagement: adapter.sessionManagementAdminRouter });
+  const query = (procedure: string, data: object) =>
+    requestAdminQuery(app, `admin.sessionManagement.${procedure}`, data);
+  const mutate = (procedure: string, data: object) =>
+    requestAdminMutation(app, `admin.sessionManagement.${procedure}`, data);
 
-  function rest(path: string, data?: object) {
-    return app.request(
-      `/admin/session-management/${path}`,
-      data
-        ? {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(data),
-          }
-        : { method: "DELETE" },
-    );
-  }
-
-  function rpc(procedure: string, data: object, query = false) {
-    if (query) return app.request(`/rpc/${procedure}?${new URLSearchParams({ input: JSON.stringify(data) })}`);
-    return app.request(`/rpc/${procedure}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(data),
-    });
-  }
-
-  return { adapter, rest, rpc, revokeSessions, releaseLoginRestriction, listSessions, listLoginRestrictions };
+  return { adapter, query, mutate, revokeSessions, releaseLoginRestriction, listSessions, listLoginRestrictions };
 }
 
-test("propagates the revoke operation ID and server actor through REST and tRPC", async () => {
-  const { adapter, rest, rpc, revokeSessions } = fixture();
+test("propagates the revoke operation ID and server actor through tRPC", async () => {
+  const { adapter, mutate, revokeSessions } = fixture();
   const operationId = "admin.sessionManagement.revokeSessions";
-  expect(getAdminOperationId(adapter.sessionsRevoke)).toBe(operationId);
   expect(getAdminOperationId(adapter.sessionManagementAdminRouter.revokeSessions)).toBe(operationId);
-
   using authorize = spyOn(testAdminAuthorizationPolicy, "assertOperationAllowed");
   const request = { target };
-  const responses = [await rest("sessions/revoke", request), await rpc("revokeSessions", request)];
-  expect(responses.map((res) => res.status)).toEqual([200, 200]);
-  expect(await responses[0]?.json()).toMatchObject({ code: 200, data: revokeResult });
-  expect(await responses[1]?.json()).toEqual({ result: { data: revokeResult } });
-  expect(authorize.mock.calls.map(([input]) => input.operationId)).toEqual([operationId, operationId]);
-  expect(revokeSessions.mock.calls).toEqual(
-    ["POST", "POST"].map((method) => [
-      request,
-      actor,
-      expect.objectContaining({ actorUserId: 7, actorUsername: "operator", method }),
-    ]),
-  );
+  const response = await mutate("revokeSessions", request);
+  expect(response.status).toBe(200);
+  expect(await readAdminResult(response)).toEqual(revokeResult);
+  expect(authorize.mock.calls.map(([input]) => input.operationId)).toEqual([operationId]);
+  expect(revokeSessions.mock.calls).toEqual([
+    [request, actor, expect.objectContaining({ actorUserId: 7, actorUsername: "operator", method: "POST" })],
+  ]);
 });
 
 test("projects the session and restriction compatibility fields and forwards search filters", async () => {
-  const { rest, rpc, listSessions, listLoginRestrictions } = fixture();
+  const { query, listSessions, listLoginRestrictions } = fixture();
   const { lastActiveAt, userAgent, ...safeSession } = session;
   const { rawRestrictionValue, ...safeRestriction } = restriction;
   const conditions = { userId: 42, kind: "clientSession" as const, userSessionId: subjectId };
   const sessionResult = { ...page, result: [safeSession], allowedActions: { revoke: true } };
   const restrictionResult = { ...page, result: [safeRestriction] };
-  const restSessions = await rest("sessions/search", { conditions });
-  const rpcSessions = await rpc("listSessions", { conditions }, true);
-  const restRestrictions = await rest("login-restrictions/search", { conditions: { userId: 42 } });
-  const rpcRestrictions = await rpc("listLoginRestrictions", { conditions: { userId: 42 } }, true);
-  expect(await restSessions.json()).toEqual({ code: 200, data: sessionResult, message: "success" });
-  expect(await rpcSessions.json()).toEqual({ result: { data: sessionResult } });
-  expect(await restRestrictions.json()).toEqual({ code: 200, data: restrictionResult, message: "success" });
-  expect(await rpcRestrictions.json()).toEqual({ result: { data: restrictionResult } });
-  expect(listSessions.mock.calls).toEqual(
-    Array.from({ length: 2 }, () => [{ ...conditions, pageNum: 1, pageSize: 20 }, actor]),
-  );
-  expect(listLoginRestrictions.mock.calls).toEqual(
-    Array.from({ length: 2 }, () => [{ pageNum: 1, pageSize: 20, userId: 42 }]),
-  );
+  const sessions = await query("listSessions", { conditions });
+  const restrictions = await query("listLoginRestrictions", { conditions: { userId: 42 } });
+  expect(await readAdminResult(sessions)).toEqual(sessionResult);
+  expect(await readAdminResult(restrictions)).toEqual(restrictionResult);
+  expect(listSessions.mock.calls).toEqual([[{ ...conditions, pageNum: 1, pageSize: 20 }, actor]]);
+  expect(listLoginRestrictions.mock.calls).toEqual([[{ pageNum: 1, pageSize: 20, userId: 42 }]]);
 });
 
-test("maps a numeric REST path parameter into the same restriction release input as tRPC", async () => {
-  const { rest, rpc, releaseLoginRestriction } = fixture();
-  const response = await rest("login-restrictions/42");
-  expect(await response.json()).toEqual({ code: 200, data: releaseResult, message: "success" });
-  expect(await (await rpc("releaseLoginRestriction", { userId: 42 })).json()).toEqual({
-    result: { data: releaseResult },
-  });
-  expect(releaseLoginRestriction.mock.calls).toEqual(
-    ["DELETE", "POST"].map((method) => [{ userId: 42 }, expect.objectContaining({ actorUserId: 7, method })]),
-  );
+test("passes a numeric user ID and audit context when releasing a restriction", async () => {
+  const { mutate, releaseLoginRestriction } = fixture();
+  const response = await mutate("releaseLoginRestriction", { userId: 42 });
+  expect(await readAdminResult(response)).toEqual(releaseResult);
+  expect(releaseLoginRestriction.mock.calls).toEqual([
+    [{ userId: 42 }, expect.objectContaining({ actorUserId: 7, method: "POST" })],
+  ]);
 });
 
 const privateFailure = new Error("private-provider-diagnostic");
@@ -186,21 +147,17 @@ test.each([
     "INTERNAL_SERVER_ERROR",
   ],
   [new AdminLoginStateAuditFailedError(privateFailure), CommonErrorCode.InternalError, 500, "INTERNAL_SERVER_ERROR"],
-] as const)("maps session error %s safely through both transports", async (error, serviceCode, status, rpcCode) => {
-  const { rest, rpc, revokeSessions, releaseLoginRestriction } = fixture();
+] as const)("maps session error %s safely over tRPC", async (error, serviceCode, status, rpcCode) => {
+  const { mutate, revokeSessions, releaseLoginRestriction } = fixture();
   revokeSessions.mockRejectedValue(error);
   releaseLoginRestriction.mockRejectedValue(error);
-  const body = { target };
-  const pairs = [[await rest("sessions/revoke", body), await rpc("revokeSessions", body)]];
-  if (status !== 409)
-    pairs.push([await rest("login-restrictions/42"), await rpc("releaseLoginRestriction", { userId: 42 })]);
-  for (const [restResponse, rpcResponse] of pairs) {
-    expect(restResponse?.status).toBe(status);
-    const restBody = await restResponse?.json();
-    const rpcBody = await rpcResponse?.json();
-    expect(restBody).toMatchObject({ code: serviceCode, data: null });
-    expect(rpcBody).toMatchObject({ error: { data: { serviceCode, code: rpcCode, httpStatus: status } } });
-    expect(JSON.stringify([restBody, rpcBody])).not.toContain(privateFailure.message);
+  const responses = [await mutate("revokeSessions", { target })];
+  if (status !== 409) responses.push(await mutate("releaseLoginRestriction", { userId: 42 }));
+  for (const response of responses) {
+    expect(response.status).toBe(status);
+    const rpcError = await readAdminError(response);
+    expect(rpcError).toMatchObject({ serviceCode, code: rpcCode, httpStatus: status });
+    expect(JSON.stringify(rpcError)).not.toContain(privateFailure.message);
   }
 });
 
@@ -210,15 +167,13 @@ test.each([
   { target: { ...target, userId: "42" } },
   { target: { type: "captured", targets: [] } },
 ])("rejects a client-owned actor, exception or malformed target (%j)", async (input) => {
-  const { rest, rpc, revokeSessions } = fixture();
-  expect((await rest("sessions/revoke", input)).status).toBe(422);
-  expect((await rpc("revokeSessions", input)).status).toBe(400);
+  const { mutate, revokeSessions } = fixture();
+  expect((await mutate("revokeSessions", input)).status).toBe(400);
   expect(revokeSessions).not.toHaveBeenCalled();
 });
 
 test("fails closed without the authenticated server context", async () => {
-  const { rest, rpc, listSessions } = fixture(false);
-  expect((await rest("sessions/search", {})).status).toBe(403);
-  expect((await rpc("listSessions", {}, true)).status).toBe(403);
+  const { query, listSessions } = fixture(false);
+  expect((await query("listSessions", {})).status).toBe(403);
   expect(listSessions).not.toHaveBeenCalled();
 });

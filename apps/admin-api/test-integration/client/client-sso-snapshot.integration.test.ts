@@ -7,6 +7,13 @@ import { createAuditRepository } from "@admin-api/services/audit/audit.repositor
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@iam/client-snapshot/credentials";
@@ -45,7 +52,6 @@ import { createUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { requestAdminJson } from "../support/admin-harness";
 
 const getPg = useDrizzlePostgresTestHarness();
 const getRedis = useExclusiveRedisTestHarness();
@@ -116,20 +122,20 @@ test("managed SSO configuration persists, rejects invalid changes, preserves cre
     const app = new Hono();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
-    app.route("/admin", candidate.management.rest);
-    const endpoint = `/admin/clients-sso/${encodeURIComponent(code)}`;
-    const save = (config: unknown) => requestAdminJson(app, `${endpoint}/protocol`, { config });
+    mountAdminRpc(app, { clientSso: candidate.management.trpc });
+    const save = (config: unknown) =>
+      requestAdminMutation(app, "admin.clientSso.selectProtocol", { clientCode: code, data: { config } });
     const stored = () => db.select().from(clients).where(eq(clients.clientCode, code));
 
     await candidate.snapshots.client.acquire(code);
     const originalSecret = await candidate.management.service.readSecret(code);
     const response = await save(managed);
     expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body).toMatchObject({ data: { result: { ssoConfig: managed } } });
+    const body = await readAdminResult(response);
+    expect(body).toMatchObject({ result: { ssoConfig: managed } });
     expect(JSON.stringify(body)).not.toContain("SENTINEL");
-    const detail = await app.request(endpoint);
-    expect(await detail.json()).toMatchObject({ data: { ssoConfig: managed } });
+    const detail = await requestAdminQuery(app, "admin.clientSso.detail", { clientCode: code });
+    expect(await readAdminResult(detail)).toMatchObject({ ssoConfig: managed });
     const persisted = await stored();
     expect(persisted[0]?.ssoConfig).toEqual(managed);
     const published = await candidate.snapshots.client.acquire(code);
@@ -141,7 +147,7 @@ test("managed SSO configuration persists, rejects invalid changes, preserves cre
       { ...managed, callbackType: ClientSsoCallbackType.Business },
     ]) {
       const rejected = await save(invalid);
-      expect(rejected.status).toBe(422);
+      expect(rejected.status).toBe(400);
       expect(await stored()).toEqual(persisted);
     }
 
@@ -511,18 +517,18 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     const admin = new Hono();
     addTestAdminAuthorizationMiddleware(admin);
     admin.onError(createErrorHandler({ ...logger, info() {} }));
-    admin.route("/admin", createClientAdmissionAdapter(admission).rest);
-    const endpoint = `/admin/clients/${encodeURIComponent(code)}/admission`;
-    const write = (suffix: string, data: unknown) => requestAdminJson(admin, `${endpoint}${suffix}`, data);
+    mountAdminRpc(admin, { clientAdmission: createClientAdmissionAdapter(admission).trpc });
+    const write = (procedure: "save" | "setEnabled", data: object) =>
+      requestAdminMutation(admin, `admin.clientAdmission.${procedure}`, { clientCode: code, data });
 
     const initial = await observer.client.acquire(code);
     expect(initial).toMatchObject({ kind: "present", value: { admissionEnabled: false, admissionFilter: null } });
     expect(await authorize("disabled")).toMatchObject({ kind: "granted", code: expect.any(String), state: "disabled" });
     const filter = { field: "username", op: "eq", value: "admission-sentinel" } as const;
-    expect((await write("", { filter })).status).toBe(200);
+    expect((await write("save", { filter })).status).toBe(200);
     const saved = await observer.client.acquire(code);
     expect(saved).toMatchObject({ kind: "present", value: { admissionEnabled: false, admissionFilter: filter } });
-    expect((await write("/enabled", { enabled: true })).status).toBe(200);
+    expect((await write("setEnabled", { enabled: true })).status).toBe(200);
     const enabled = await observer.client.acquire(code);
     expect(enabled).toMatchObject({ kind: "present", value: { admissionEnabled: true, admissionFilter: filter } });
     expect(saved).toMatchObject({ kind: "present", value: { admissionEnabled: false, admissionFilter: filter } });
@@ -546,12 +552,12 @@ test("Custom SSO uses the observed admission policy through a committed failure 
     ]);
 
     failInvalidation = true;
-    const failed = await write("/enabled", { enabled: false });
+    const failed = await write("setEnabled", { enabled: false });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
-    const detail = await admin.request(endpoint);
+    expect(await readAdminError(failed)).toMatchObject({ serviceCode: DirectoryErrorCode.AdminMutationCommitted });
+    const detail = await requestAdminQuery(admin, "admin.clientAdmission.detail", { clientCode: code });
     expect(detail.status).toBe(200);
-    expect(await detail.json()).toMatchObject({ data: { enabled: false, filter } });
+    expect(await readAdminResult(detail)).toMatchObject({ enabled: false, filter });
     expect(await observer.client.acquire(code)).toEqual(enabled);
     expect(await authorize("stale")).toEqual(denied);
 

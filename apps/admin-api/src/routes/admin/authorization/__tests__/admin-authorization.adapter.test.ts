@@ -20,22 +20,15 @@ function createContext(roles: string[]) {
       if (key === "userDetailDto") return { roles };
       return undefined;
     },
-    req: { valid: () => ({}) },
-    json: mock((body: unknown) => body),
   } as unknown as Context;
 }
 
-test("publishes the same Admin Capability Summary through REST and tRPC", async () => {
+test("publishes the Admin Capability Summary", async () => {
   const adapter = createAdminAuthorizationAdapter();
-  const restContext = createContext(["iam:admin"]);
+  const context = createContext(["iam:admin"]);
 
-  const restResult = await adapter.capabilitySummary(restContext as never, async () => {});
-  const trpcResult = await adapter.authorizationAdminRouter.createCaller({ hono: restContext }).capabilitySummary({});
+  const trpcResult = await adapter.authorizationAdminRouter.createCaller({ hono: context }).capabilitySummary({});
 
-  expect(restResult).toMatchObject({
-    code: 200,
-    data: { visibleModules: trpcResult.visibleModules },
-  });
   expect(trpcResult.visibleModules).toContain("audit");
   expect(trpcResult.visibleModules).not.toContain("systemLog");
 });
@@ -51,19 +44,12 @@ test("denies the capability contract to a role with no Admin capability", async 
   expect(failure).toMatchObject({ code: "FORBIDDEN" });
 });
 
-test("publishes the HR scoped Capability Summary through REST and tRPC", async () => {
+test("publishes the HR scoped Capability Summary", async () => {
   const adapter = createAdminAuthorizationAdapter();
   const context = createContext(["iam:hr-admin"]);
 
-  const restResult = await adapter.capabilitySummary(context as never, async () => {});
   const trpcResult = await adapter.authorizationAdminRouter.createCaller({ hono: context }).capabilitySummary({});
 
-  expect(restResult).toMatchObject({
-    code: 200,
-    data: {
-      visibleModules: ["user", "organization", "organizationResponsibility", "position", "employment"],
-    },
-  });
   expect(trpcResult.visibleModules).toEqual([
     "user",
     "organization",

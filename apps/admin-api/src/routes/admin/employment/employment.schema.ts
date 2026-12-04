@@ -1,11 +1,11 @@
 import { EmploymentDetailDtoSchema, EmploymentDtoSchema } from "@admin-api/services/employment/employment.schema";
-import { z } from "@hono/zod-openapi";
 import { employmentStatusToString } from "@iam/contracts-core";
 import { AdminEmploymentAllowedActionsSchema } from "@iam/contracts-directory";
+import { z } from "zod";
 
 export const EmploymentVoSchema = EmploymentDtoSchema.extend({
-  statusText: z.string().openapi({ example: "正常" }),
-}).openapi("EmploymentVo");
+  statusText: z.string(),
+});
 
 export function toEmploymentVo(input: unknown) {
   const parsed = EmploymentDtoSchema.parse(input);
@@ -17,10 +17,10 @@ export function toEmploymentVo(input: unknown) {
 
 export const EmploymentDetailVoSchema = EmploymentDetailDtoSchema.extend({
   allowedActions: AdminEmploymentAllowedActionsSchema,
-  statusText: z.string().openapi({ example: "正常" }),
+  statusText: z.string(),
 
-  roles: z.array(z.string()).openapi({ example: ["tender:default-user"] }),
-}).openapi("EmploymentDetailVo");
+  roles: z.array(z.string()),
+});
 
 export function toEmploymentDetailVo(input: unknown, allowedActions: unknown) {
   const parsed = EmploymentDetailDtoSchema.parse(input);

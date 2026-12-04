@@ -1,10 +1,7 @@
 import { mapCustomErrorToTRPCError, publicProcedure } from "@admin-api/lib/trpc";
 import { authorizeAdminOperationForContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import type { AdminOperationId } from "@admin-api/services/admin-authorization/admin-operation.registry";
-import type { ApiEnvelope } from "@iam/contracts-core/http";
-import * as resp from "@iam/contracts-core/http";
-import type { Context, Env, TypedResponse } from "hono";
-import type { JSONParsed } from "hono/utils/types";
+import type { Context } from "hono";
 import type { z } from "zod";
 
 export type AdminApiOperationType = "query" | "mutation";
@@ -30,33 +27,7 @@ export type AdminApiOperationContext = {
   hono: Context;
 };
 
-export type AdminApiRestContext = Context<
-  Env,
-  string,
-  {
-    out: {
-      json: unknown;
-      param: Record<string, unknown>;
-      query: Record<string, unknown>;
-    };
-  }
->;
-
 type MaybePromise<T> = T | Promise<T>;
-
-type HandlerReturn<THandler> = THandler extends (...args: infer _Args) => infer TReturn ? TReturn : never;
-
-type AdminApiGeneratedRestResponse<TOutput> = Response &
-  TypedResponse<JSONParsed<ApiEnvelope<Awaited<TOutput>, 200>>, 200, "json">;
-
-type AdminApiGeneratedRestHandler<TOutput> = (
-  c: AdminApiRestContext,
-) => Promise<AdminApiGeneratedRestResponse<TOutput>>;
-
-type AdminApiRestHandlerCompatibility<THandler, TOutput> =
-  AdminApiGeneratedRestResponse<TOutput> extends Awaited<HandlerReturn<THandler>>
-    ? []
-    : ["Admin REST handler response is not assignable to route response schema"];
 
 type AdminApiOperationHandler<TSchema extends z.ZodTypeAny, TOutput> = (
   input: z.infer<TSchema>,
@@ -67,7 +38,6 @@ export interface AdminApiOperationConfig<TSchema extends z.ZodTypeAny, TOutput> 
   type: AdminApiOperationType;
   operationId: AdminOperationId;
   input: TSchema;
-  restInput: (c: AdminApiRestContext) => z.infer<TSchema>;
   handler: AdminApiOperationHandler<TSchema, TOutput>;
 }
 
@@ -77,7 +47,7 @@ type AdminApiOperationDefinition<TSchema extends z.ZodTypeAny, TOutput> = Omit<
 >;
 
 /**
- * Use this for admin REST/tRPC operations where the adapter only assembles input,
+ * Use this for Admin tRPC operations where the adapter only assembles input,
  * forwards Hono context, and wraps protocol responses. Keep complex orchestration in service code.
  */
 function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
@@ -94,16 +64,6 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
     await authorize(input, context);
     const parsedInput = config.input.parse(input);
     return config.handler(parsedInput, context);
-  }
-
-  function toHandler<THandler = AdminApiGeneratedRestHandler<TOutput>>(
-    ..._compatibility: AdminApiRestHandlerCompatibility<THandler, TOutput>
-  ): THandler {
-    const handler = async (c: AdminApiRestContext) => {
-      const data = await run(config.restInput(c), { hono: c });
-      return c.json(resp.ok(data), 200);
-    };
-    return tagAdminOperation(handler, config.operationId) as unknown as THandler;
   }
 
   const resolver = async (opts: { input: unknown; ctx: AdminApiOperationContext }) => {
@@ -128,9 +88,7 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
     input: config.input,
     authorizedProcedure,
     resolver,
-    restInput: config.restInput,
     run,
-    toHandler,
   };
 }
 

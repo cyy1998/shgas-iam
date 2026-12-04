@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { CommonErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import { employments, organizationClosures, organizations, roles } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
@@ -16,7 +17,7 @@ import { createTestHrScopeResolver, grantAdminRole, useFullStackAdminHarness } f
 describe("Admin API authentication and request-time scope", () => {
   const start = useFullStackAdminHarness();
 
-  test("authenticates real sessions and applies the current role carrier scope on both routes", async () => {
+  test("authenticates real sessions and applies the current role carrier scope over tRPC", async () => {
     const { app, db, signIn } = await start();
     const root = await seedOrganization(db, { orgCode: "hr-root" });
     const child = await seedOrganization(db, { orgCode: "hr-child", parentId: root.id });
@@ -28,10 +29,12 @@ describe("Admin API authentication and request-time scope", () => {
     await grantAdminRole(db, admin.id, other.id, "iam:admin");
     const [hrHeaders, adminHeaders, ordinaryHeaders] = await Promise.all([signIn(hr), signIn(admin), signIn(ordinary)]);
 
-    function rpc(orgCode: string, headers: Record<string, string>) {
-      const input = new URLSearchParams({ input: JSON.stringify({ orgCode }) });
-      return app.request(`/rpc/admin.organization.detail?${input}`, { headers });
-    }
+    const rpc = (orgCode: string, headers: Record<string, string>) =>
+      requestAdminQuery(app, "admin.organization.detail", { orgCode }, headers);
+
+    const ready = await app.request("/ready");
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ status: "ok" });
 
     expect((await rpc(child.orgCode, {})).status).toBe(403);
     expect((await rpc(child.orgCode, { ...hrHeaders, Client: "other-client" })).status).toBe(403);
@@ -51,9 +54,6 @@ describe("Admin API authentication and request-time scope", () => {
     expect(full.status).toBe(200);
     expect(await full.json()).toMatchObject({ result: { data: { orgCode: other.orgCode } } });
 
-    expect((await app.request(`/admin/organizations/${child.orgCode}`, { headers: hrHeaders })).status).toBe(200);
-    expect((await app.request(`/admin/organizations/${other.orgCode}`, { headers: hrHeaders })).status).toBe(404);
-
     const sessions = await app.request("/rpc/admin.sessionManagement.listSessions?input=%7B%7D", {
       headers: adminHeaders,
     });
@@ -65,7 +65,6 @@ describe("Admin API authentication and request-time scope", () => {
 
     await db.update(employments).set({ status: EmploymentStatus.Pause }).where(eq(employments.id, carrier.id));
     expect((await rpc(child.orgCode, hrHeaders)).status).toBe(403);
-    expect((await app.request(`/admin/organizations/${child.orgCode}`, { headers: hrHeaders })).status).toBe(403);
   });
 });
 

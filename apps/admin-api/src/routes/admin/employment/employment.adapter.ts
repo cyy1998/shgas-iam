@@ -15,7 +15,6 @@ import {
   EmploymentUpdateDtoSchema,
 } from "@admin-api/services/employment/employment.schema";
 import type { EmploymentService } from "@admin-api/services/employment/employment.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import type { ChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
 import type { CreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
 import type { EndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";
@@ -24,7 +23,6 @@ import type { ResignUserUseCase } from "@admin-api/use-cases/employment/resign-u
 import type { TransferEmploymentUseCase } from "@admin-api/use-cases/employment/transfer-employment/transfer-employment.use-case";
 import type { UpdateEmploymentUseCase } from "@admin-api/use-cases/employment/update-employment/update-employment.use-case";
 import { z } from "zod";
-import type * as routes from "./employment.routes";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";
 
 const idInput = z.object({ id: z.coerce.number().int().positive() });
@@ -56,7 +54,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const searchEmployment = defineAdminApiQueryOperation({
     operationId: "admin.employment.search",
     input: EmploymentAdminPaginationQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof EmploymentAdminPaginationQueryDtoSchema>,
+
     handler: async (input, context) => {
       const { result, ...rest } = await deps.employmentService.searchEmploymentsFuzzyForAdmin(
         input,
@@ -72,7 +70,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const getEmployment = defineAdminApiQueryOperation({
     operationId: "admin.employment.detail",
     input: idInput,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof idInput>,
+
     handler: async ({ id }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.detail");
       const detail = await deps.employmentService.getEmploymentDetailByIdForAdmin(id, authorization);
@@ -90,7 +88,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const createEmployment = defineAdminApiMutationOperation({
     operationId: "admin.employment.create",
     input: EmploymentAdminCreateDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof EmploymentAdminCreateDtoSchema>,
+
     handler: async (input, context) =>
       deps.createEmployment.execute(
         {
@@ -116,10 +114,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
       id: z.coerce.number().int().positive(),
       data: EmploymentUpdateDtoSchema,
     }),
-    restInput: (c) => ({
-      id: (c.req.valid("param") as { id: number }).id,
-      data: c.req.valid("json") as z.infer<typeof EmploymentUpdateDtoSchema>,
-    }),
+
     handler: async ({ id, data }, context) =>
       deps.updateEmployment.execute(
         { employmentId: id, ...data },
@@ -133,7 +128,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const pauseEmployment = defineAdminApiMutationOperation({
     operationId: "admin.employment.pause",
     input: idInput,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof idInput>,
+
     handler: async ({ id }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.pause");
       return deps.changeEmploymentAvailability.execute(
@@ -155,11 +150,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
       id: z.coerce.number().int().positive(),
       expectedAncestorOrgCode: EmploymentResumeDtoSchema.shape.expectedAncestorOrgCode,
     }),
-    restInput: (c) => ({
-      id: (c.req.valid("param") as { id: number }).id,
-      expectedAncestorOrgCode: (c.req.valid("json") as z.infer<typeof EmploymentResumeDtoSchema>)
-        .expectedAncestorOrgCode,
-    }),
+
     handler: async ({ id, expectedAncestorOrgCode }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.resume");
       return deps.changeEmploymentAvailability.execute(
@@ -179,7 +170,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const endEmployment = defineAdminApiMutationOperation({
     operationId: "admin.employment.end",
     input: idInput,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof idInput>,
+
     handler: async ({ id }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.end");
       return deps.endEmployment.execute(
@@ -200,10 +191,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
       id: z.coerce.number().int().positive(),
       data: EmploymentTransferDtoSchema,
     }),
-    restInput: (c) => ({
-      id: (c.req.valid("param") as { id: number }).id,
-      data: c.req.valid("json") as z.infer<typeof EmploymentTransferDtoSchema>,
-    }),
+
     handler: async ({ id, data }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.transfer");
       return deps.transferEmployment.execute(
@@ -227,7 +215,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const setPrimaryEmployment = defineAdminApiMutationOperation({
     operationId: "admin.employment.setPrimary",
     input: idInput,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof idInput>,
+
     handler: async ({ id }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.setPrimary");
       return deps.managePrimaryEmployment.execute(
@@ -246,7 +234,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const clearPrimaryEmployment = defineAdminApiMutationOperation({
     operationId: "admin.employment.clearPrimary",
     input: idInput,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof idInput>,
+
     handler: async ({ id }, context) => {
       const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.clearPrimary");
       return deps.managePrimaryEmployment.execute(
@@ -265,7 +253,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   const resignUser = defineAdminApiMutationOperation({
     operationId: "admin.employment.resignUser",
     input: z.object({ username: z.string() }),
-    restInput: (c) => c.req.valid("param") as { username: string },
+
     handler: async ({ username }, context) =>
       deps.resignUser.execute(
         { username },
@@ -292,18 +280,6 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
 
   return {
     employmentAdminRouter,
-    employmentsCreate: createEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsCreate>>(),
-    employmentsDetail: getEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsDetail>>(),
-    employmentsEnd: endEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsEnd>>(),
-    employmentsPause: pauseEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsPause>>(),
-    employmentsResume: resumeEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsResume>>(),
-    employmentsResignUser: resignUser.toHandler<AdminRouteHandler<typeof routes.employmentsResignUser>>(),
-    employmentsSearch: searchEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsSearch>>(),
-    employmentsClearPrimary:
-      clearPrimaryEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsClearPrimary>>(),
-    employmentsSetPrimary: setPrimaryEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsSetPrimary>>(),
-    employmentsTransfer: transferEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsTransfer>>(),
-    employmentsUpdate: updateEmployment.toHandler<AdminRouteHandler<typeof routes.employmentsUpdate>>(),
   };
 }
 

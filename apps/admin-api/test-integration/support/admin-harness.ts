@@ -21,19 +21,7 @@ import {
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@iam/subject-access/redis";
 import { createSubjectAccessSessionRevocation } from "@iam/subject-access/session-kernel";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import type { Hono } from "hono";
 import { createUserDocumentSourceConsumer } from "./user-document-workflow";
-
-export function requestAdminJson(
-  app: Pick<Hono, "request">,
-  path: string,
-  body: unknown,
-  { method = "POST", headers }: Pick<RequestInit, "method" | "headers"> = {},
-) {
-  const requestHeaders = new Headers(headers);
-  requestHeaders.set("content-type", "application/json");
-  return app.request(path, { method, headers: requestHeaders, body: JSON.stringify(body) });
-}
 
 export function createDocumentCommandUnitOfWork({
   sourceDb,

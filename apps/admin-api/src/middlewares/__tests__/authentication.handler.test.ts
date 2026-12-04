@@ -1,10 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createTRPCContext } from "@admin-api/lib/trpc";
 import { createAdminRootAuthenticationHandlers } from "@admin-api/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import { createAdminAuthorizationContextHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { UserDetailDto } from "@admin-api/services/user/user.type";
+import { mountAdminRpc, requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import { UserNotFoundError } from "@iam/domain/user";
 import type { UserSession } from "@iam/session-kernel";
@@ -15,7 +15,6 @@ import {
   SubjectAccessDisabledError,
   SubjectAccessUnavailableError,
 } from "@iam/subject-access";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 
 type PrincipalSession = Pick<UserSession, "userSessionId" | "subjectIdentifier" | "subjectContext">;
@@ -315,122 +314,116 @@ function createPermittedApp(
     ),
   );
   const adapter = createAdminAuthorizationAdapter();
-  app.get("/admin/capabilities", (c) => adapter.capabilitySummary(c as never, async () => {}));
-  app.all(
-    "/rpc/*",
-    async (c) =>
-      await fetchRequestHandler({
-        endpoint: "/rpc",
-        req: c.req.raw,
-        router: adapter.authorizationAdminRouter,
-        createContext: () => createTRPCContext({ honoCtx: c }),
-      }),
-  );
+  mountAdminRpc(app, { authorization: adapter.authorizationAdminRouter });
   app.onError((error, c) => c.text(error.message, ("httpStatus" in error ? error.httpStatus : 500) as never));
-  const request = (path: string) =>
-    app.request(`http://localhost${path}`, {
-      headers: { Client: "iam", Cookie: "global_session=valid; third_party_session=external-token" },
-    });
+  const request = () =>
+    requestAdminQuery(
+      app,
+      "admin.authorization.capabilitySummary",
+      {},
+      {
+        Client: "iam",
+        Cookie: "global_session=valid; third_party_session=external-token",
+      },
+    );
   return { request, readBarrier, loadUser, revokePrincipalSession, revokeUserSessions };
 }
 
-for (const path of ["/admin/capabilities", "/rpc/capabilitySummary?input=%7B%7D"]) {
-  describe(`Admin operation permission ${path}`, () => {
-    test("keeps the in-flight permission through a disabled/deleted profile, then denies the next call", async () => {
-      let disabled = false;
-      let capturedOperation: SubjectAccessOperation | undefined;
-      const app = createPermittedApp({
-        readBarrier: async () => {
-          if (disabled) throw new SubjectAccessDisabledError();
-          return "20000000-0000-4000-8000-000000000001";
-        },
-        loadUser: async (operation) => {
-          capturedOperation = operation;
-          disabled = true;
-          operation.requirePermission("00000000-0000-4000-8000-000000000001");
-          return adminUser({ status: UserStatus.Disable, isDelete: true });
-        },
-      });
-      const allowed = await app.request(path);
-      const payload = await allowed.json();
-      expect(allowed.status).toBe(200);
-      expect(JSON.stringify(payload)).toContain("visibleModules");
-      expect(app.readBarrier).toHaveBeenCalledTimes(1);
-      expect(() => capturedOperation!.requirePermission("00000000-0000-4000-8000-000000000001")).toThrow();
-      const denied = await app.request(path);
-      const message = await denied.text();
-      expect(denied.status).toBe(401);
-      expect(message).toBe("会话已失效");
-      expect(denied.headers.getSetCookie()).toHaveLength(1);
-      expect(app.readBarrier).toHaveBeenCalledTimes(2);
-      expect(app.loadUser).toHaveBeenCalledTimes(1);
-      expect(app.revokeUserSessions).toHaveBeenCalledTimes(1);
+describe("Admin tRPC operation permission", () => {
+  test("keeps the in-flight permission through a disabled/deleted profile, then denies the next call", async () => {
+    let disabled = false;
+    let capturedOperation: SubjectAccessOperation | undefined;
+    const app = createPermittedApp({
+      readBarrier: async () => {
+        if (disabled) throw new SubjectAccessDisabledError();
+        return "20000000-0000-4000-8000-000000000001";
+      },
+      loadUser: async (operation) => {
+        capturedOperation = operation;
+        disabled = true;
+        operation.requirePermission("00000000-0000-4000-8000-000000000001");
+        return adminUser({ status: UserStatus.Disable, isDelete: true });
+      },
     });
-
-    test("keeps independent role authorization after permission", async () => {
-      const app = createPermittedApp({ loadUser: async () => adminUser({ roles: ["iam:user"] }) });
-      const response = await app.request(path);
-      expect(response.status).toBe(403);
-      expect(app.readBarrier).toHaveBeenCalledTimes(1);
-      expect(response.headers.getSetCookie()).toHaveLength(0);
-    });
-
-    test("preserves unauthorized and cookie clearing when the permitted profile is missing", async () => {
-      const app = createPermittedApp({
-        loadUser: async () => {
-          throw new UserNotFoundError();
-        },
-      });
-      const response = await app.request(path);
-      const message = await response.text();
-      expect(response.status).toBe(401);
-      expect(message).toBe("未登录");
-      expect(response.headers.getSetCookie()).toHaveLength(1);
-      expect(app.readBarrier).toHaveBeenCalledTimes(1);
-    });
-
-    test("does not treat an unrelated profile failure as account denial", async () => {
-      const app = createPermittedApp({
-        loadUser: async () => {
-          throw new Error("profile storage unavailable");
-        },
-      });
-      const response = await app.request(path);
-      expect(response.status).toBe(500);
-      expect(response.headers.getSetCookie()).toHaveLength(0);
-      expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
-      expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
-    });
-
-    test("preserves cookies and does not revoke on unavailable Barrier", async () => {
-      const app = createPermittedApp({
-        readBarrier: async () => {
-          throw new SubjectAccessUnavailableError();
-        },
-      });
-      const response = await app.request(path);
-      expect(response.status).toBe(503);
-      expect(response.headers.getSetCookie()).toHaveLength(0);
-      expect(app.loadUser).toHaveBeenCalledTimes(0);
-      expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
-      expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
-      expect(app.readBarrier).toHaveBeenCalledTimes(1);
-    });
-
-    test("rejects an old session generation and clears cookies despite cleanup failure", async () => {
-      const app = createPermittedApp({
-        readBarrier: async () => "20000000-0000-4000-8000-000000000002",
-      });
-      const response = await app.request(path);
-      expect(response.status).toBe(401);
-      expect(response.headers.getSetCookie()).toHaveLength(1);
-      expect(app.readBarrier).toHaveBeenCalledTimes(1);
-      expect(app.loadUser).toHaveBeenCalledTimes(0);
-      expect(app.revokePrincipalSession).toHaveBeenCalledWith(
-        "30000000-0000-4000-8000-000000000001",
-        "session_generation_stale",
-      );
-      expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
-    });
+    const allowed = await app.request();
+    const payload = await allowed.json();
+    expect(allowed.status).toBe(200);
+    expect(JSON.stringify(payload)).toContain("visibleModules");
+    expect(app.readBarrier).toHaveBeenCalledTimes(1);
+    expect(() => capturedOperation!.requirePermission("00000000-0000-4000-8000-000000000001")).toThrow();
+    const denied = await app.request();
+    const message = await denied.text();
+    expect(denied.status).toBe(401);
+    expect(message).toBe("会话已失效");
+    expect(denied.headers.getSetCookie()).toHaveLength(1);
+    expect(app.readBarrier).toHaveBeenCalledTimes(2);
+    expect(app.loadUser).toHaveBeenCalledTimes(1);
+    expect(app.revokeUserSessions).toHaveBeenCalledTimes(1);
   });
-}
+
+  test("keeps independent role authorization after permission", async () => {
+    const app = createPermittedApp({ loadUser: async () => adminUser({ roles: ["iam:user"] }) });
+    const response = await app.request();
+    expect(response.status).toBe(403);
+    expect(app.readBarrier).toHaveBeenCalledTimes(1);
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+  });
+
+  test("preserves unauthorized and cookie clearing when the permitted profile is missing", async () => {
+    const app = createPermittedApp({
+      loadUser: async () => {
+        throw new UserNotFoundError();
+      },
+    });
+    const response = await app.request();
+    const message = await response.text();
+    expect(response.status).toBe(401);
+    expect(message).toBe("未登录");
+    expect(response.headers.getSetCookie()).toHaveLength(1);
+    expect(app.readBarrier).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not treat an unrelated profile failure as account denial", async () => {
+    const app = createPermittedApp({
+      loadUser: async () => {
+        throw new Error("profile storage unavailable");
+      },
+    });
+    const response = await app.request();
+    expect(response.status).toBe(500);
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+    expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
+    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
+  });
+
+  test("preserves cookies and does not revoke on unavailable Barrier", async () => {
+    const app = createPermittedApp({
+      readBarrier: async () => {
+        throw new SubjectAccessUnavailableError();
+      },
+    });
+    const response = await app.request();
+    expect(response.status).toBe(503);
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+    expect(app.loadUser).toHaveBeenCalledTimes(0);
+    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
+    expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
+    expect(app.readBarrier).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejects an old session generation and clears cookies despite cleanup failure", async () => {
+    const app = createPermittedApp({
+      readBarrier: async () => "20000000-0000-4000-8000-000000000002",
+    });
+    const response = await app.request();
+    expect(response.status).toBe(401);
+    expect(response.headers.getSetCookie()).toHaveLength(1);
+    expect(app.readBarrier).toHaveBeenCalledTimes(1);
+    expect(app.loadUser).toHaveBeenCalledTimes(0);
+    expect(app.revokePrincipalSession).toHaveBeenCalledWith(
+      "30000000-0000-4000-8000-000000000001",
+      "session_generation_stale",
+    );
+    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
+  });
+});

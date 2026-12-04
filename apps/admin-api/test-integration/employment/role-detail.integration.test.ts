@@ -2,15 +2,14 @@ import { expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createRoleAdapter } from "@admin-api/routes/admin/role/role.adapter";
-import { createRoleRoute } from "@admin-api/routes/admin/role/role.index";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
-import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { createHrAdministrationScopeResolver } from "@admin-api/services/admin-authorization/hr-administration-scope.resolver";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
 import { createRoleService } from "@admin-api/services/role/role.service";
 import type { AdminUserServiceDeps, AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
+import { mountAdminRpc, readAdminResult, requestAdminMutation, requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
@@ -34,7 +33,6 @@ import {
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { Hono } from "hono";
-import { requestAdminJson } from "../support/admin-harness";
 
 const getHarness = useDrizzlePostgresTestHarness();
 
@@ -168,16 +166,16 @@ test("inherited Admin roles change later requests and HR scope follows only the 
     await next();
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  app.route("/admin", createUserRoute(createUserAdapter({ userService, random: { password: () => "unused" } })));
-  app.route("/admin", createRoleRoute(createRoleAdapter({ roleService })));
-  const userDetailRequest = () => app.request("/admin/users/role-holder");
+  mountAdminRpc(app, {
+    user: createUserAdapter({ userService, random: { password: () => "unused" } }).userAdminRouter,
+    role: createRoleAdapter({ roleService }).roleAdminRouter,
+  });
+  const userDetailRequest = () => requestAdminQuery(app, "admin.user.detail", { username: "role-holder" });
   const updateAsActor = () =>
-    requestAdminJson(
-      app,
-      "/admin/roles/ROLE%3AFIRST",
-      { roleName: "Updated by inherited administrator" },
-      { method: "PUT" },
-    );
+    requestAdminMutation(app, "admin.role.update", {
+      roleCode: "ROLE:FIRST",
+      data: { roleName: "Updated by inherited administrator" },
+    });
   const patchDuty = (addRoleIds: number[], removeRoleIds: number[] = []) =>
     roleService.updateRole(duty.result.roleCode, { inclusions: { addRoleIds, removeRoleIds } });
 
@@ -189,11 +187,9 @@ test("inherited Admin roles change later requests and HR scope follows only the 
   expect(employmentDetail.roleNames).toHaveProperty("global:reviewer", "Reviewer");
   const user = await userDetailRequest();
   expect(user.status).toBe(200);
-  expect(await user.json()).toMatchObject({
-    data: {
-      roleNames: { "global:reviewer": "Reviewer" },
-      employments: [expect.objectContaining({ id: employmentId, roles: expect.arrayContaining(["global:reviewer"]) })],
-    },
+  expect(await readAdminResult(user)).toMatchObject({
+    roleNames: { "global:reviewer": "Reviewer" },
+    employments: [expect.objectContaining({ id: employmentId, roles: expect.arrayContaining(["global:reviewer"]) })],
   });
   expect((await updateAsActor()).status).toBe(403);
   await patchDuty([fullRole.id]);

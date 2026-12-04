@@ -2,7 +2,6 @@ import type { AdminModuleCode } from "@iam/contracts-directory";
 
 export interface AdminOperationInput {
   operationInput: unknown;
-  operationInputSource?: "rest-request";
 }
 
 interface AdminQueryOperationClassification {
@@ -27,8 +26,6 @@ function normalizePrimitiveIdentifier(value: string | number) {
 
 type AdminOperationClassification = AdminQueryOperationClassification | AdminMutationOperationClassification;
 
-type RestIdentifierLocation = "params" | "body";
-
 function readOwnProperty(input: unknown, key: string): unknown {
   try {
     if (input && typeof input === "object" && Object.hasOwn(input, key)) {
@@ -40,13 +37,6 @@ function readOwnProperty(input: unknown, key: string): unknown {
   return undefined;
 }
 
-function readResourceInput(
-  { operationInput, operationInputSource }: AdminOperationInput,
-  restLocation: RestIdentifierLocation,
-) {
-  return operationInputSource === "rest-request" ? readOwnProperty(operationInput, restLocation) : operationInput;
-}
-
 function readResourceIdentifier(input: unknown, keys: readonly string[]) {
   for (const key of keys) {
     const value = readOwnProperty(input, key);
@@ -56,7 +46,7 @@ function readResourceIdentifier(input: unknown, keys: readonly string[]) {
 }
 
 function identifySessionRevocation(input: AdminOperationInput) {
-  const target = readOwnProperty(readResourceInput(input, "body"), "target");
+  const target = readOwnProperty(input.operationInput, "target");
   switch (readOwnProperty(target, "type")) {
     case "session":
       return readResourceIdentifier(target, ["principalSessionId"]);
@@ -68,11 +58,11 @@ function identifySessionRevocation(input: AdminOperationInput) {
 }
 
 function mutationFor(module: AdminModuleCode, resourceType: string = module) {
-  return (restLocation: RestIdentifierLocation, ...keys: string[]): AdminMutationOperationClassification => ({
+  return (...keys: string[]): AdminMutationOperationClassification => ({
     module,
     type: "mutation",
     resourceType,
-    resourceIdentifier: (input) => readResourceIdentifier(readResourceInput(input, restLocation), keys),
+    resourceIdentifier: (input) => readResourceIdentifier(input.operationInput, keys),
   });
 }
 
@@ -90,8 +80,8 @@ const userMutation = mutationFor("user");
 
 export const ADMIN_OPERATION_REGISTRY = {
   "admin.delegation.search": { module: "delegation", type: "query", resourceType: "delegation" },
-  "admin.delegation.create": delegationMutation("body", "delegatorUsername"),
-  "admin.delegation.update": delegationMutation("params", "id"),
+  "admin.delegation.create": delegationMutation("delegatorUsername"),
+  "admin.delegation.update": delegationMutation("id"),
   "admin.delegation.selectUsers": { module: "delegation", type: "query", resourceType: "delegationUserOption" },
   "admin.delegation.selectClients": { module: "delegation", type: "query", resourceType: "delegationClientOption" },
   "admin.delegation.selectOrganizations": {
@@ -104,43 +94,42 @@ export const ADMIN_OPERATION_REGISTRY = {
 
   "admin.client.search": { module: "client", type: "query", resourceType: "client" },
   "admin.client.detail": { module: "client", type: "query", resourceType: "client" },
-  "admin.client.create": clientMutation("body", "clientCode"),
-  "admin.client.update": clientMutation("params", "clientCode"),
-  "admin.client.updateLegacy": clientMutation("body", "clientCode", "id"),
-  "admin.client.updateStatus": clientMutation("params", "clientCode"),
-  "admin.client.delete": clientMutation("params", "clientCode"),
+  "admin.client.create": clientMutation("clientCode"),
+  "admin.client.update": clientMutation("clientCode"),
+  "admin.client.updateStatus": clientMutation("clientCode"),
+  "admin.client.delete": clientMutation("clientCode"),
   "admin.clientAdmission.preview": { module: "client", type: "query", resourceType: "client" },
-  "admin.clientAdmission.save": clientMutation("params", "clientCode"),
-  "admin.clientAdmission.setEnabled": clientMutation("params", "clientCode"),
+  "admin.clientAdmission.save": clientMutation("clientCode"),
+  "admin.clientAdmission.setEnabled": clientMutation("clientCode"),
   "admin.clientAdmission.detail": { module: "client", type: "query", resourceType: "client" },
-  "admin.clientSso.delete": clientMutation("params", "clientCode"),
+  "admin.clientSso.delete": clientMutation("clientCode"),
   "admin.clientSso.detail": { module: "client", type: "query", resourceType: "client" },
-  "admin.clientSso.save": clientMutation("params", "clientCode"),
-  "admin.clientSso.selectProtocol": clientMutation("params", "clientCode"),
-  "admin.clientSso.setEnabled": clientMutation("params", "clientCode"),
-  "admin.clientSso.rotateSecret": clientMutation("params", "clientCode"),
-  "admin.clientSso.readSecret": clientMutation("params", "clientCode"),
+  "admin.clientSso.save": clientMutation("clientCode"),
+  "admin.clientSso.selectProtocol": clientMutation("clientCode"),
+  "admin.clientSso.setEnabled": clientMutation("clientCode"),
+  "admin.clientSso.rotateSecret": clientMutation("clientCode"),
+  "admin.clientSso.readSecret": clientMutation("clientCode"),
 
   "admin.employment.search": { module: "employment", type: "query", resourceType: "employment" },
   "admin.employment.detail": { module: "employment", type: "query", resourceType: "employment" },
-  "admin.employment.create": employmentMutation("body", "username"),
-  "admin.employment.update": employmentMutation("params", "id"),
-  "admin.employment.pause": employmentMutation("params", "id"),
-  "admin.employment.resume": employmentMutation("params", "id"),
-  "admin.employment.end": employmentMutation("params", "id"),
-  "admin.employment.transfer": employmentMutation("params", "id"),
-  "admin.employment.setPrimary": employmentMutation("params", "id"),
-  "admin.employment.clearPrimary": employmentMutation("params", "id"),
-  "admin.employment.resignUser": userMutation("params", "username"),
+  "admin.employment.create": employmentMutation("username"),
+  "admin.employment.update": employmentMutation("id"),
+  "admin.employment.pause": employmentMutation("id"),
+  "admin.employment.resume": employmentMutation("id"),
+  "admin.employment.end": employmentMutation("id"),
+  "admin.employment.transfer": employmentMutation("id"),
+  "admin.employment.setPrimary": employmentMutation("id"),
+  "admin.employment.clearPrimary": employmentMutation("id"),
+  "admin.employment.resignUser": userMutation("username"),
 
   "admin.organization.search": { module: "organization", type: "query", resourceType: "organization" },
   "admin.organization.children": { module: "organization", type: "query", resourceType: "organization" },
   "admin.organization.selector": { module: "organization", type: "query", resourceType: "organization" },
   "admin.organization.detail": { module: "organization", type: "query", resourceType: "organization" },
-  "admin.organization.create": organizationMutation("body", "orgCode"),
-  "admin.organization.update": organizationMutation("params", "orgCode"),
-  "admin.organization.updateStatus": organizationMutation("params", "orgCode"),
-  "admin.organization.delete": organizationMutation("params", "orgCode"),
+  "admin.organization.create": organizationMutation("orgCode"),
+  "admin.organization.update": organizationMutation("orgCode"),
+  "admin.organization.updateStatus": organizationMutation("orgCode"),
+  "admin.organization.delete": organizationMutation("orgCode"),
 
   "admin.organizationResponsibility.listTypes": {
     module: "organizationResponsibility",
@@ -162,38 +151,33 @@ export const ADMIN_OPERATION_REGISTRY = {
     type: "query",
     resourceType: "organizationResponsibilityAssignment",
   },
-  "admin.organizationResponsibility.scopedDetailAssignment": {
-    module: "organizationResponsibility",
-    type: "query",
-    resourceType: "organizationResponsibilityAssignment",
-  },
   "admin.organizationResponsibility.createAssignment": {
     module: "organizationResponsibility",
     type: "mutation",
     resourceType: "organizationResponsibilityAssignment",
     resourceIdentifier: () => "create-request",
   },
-  "admin.organizationResponsibility.pauseAssignment": responsibilityMutation("params", "id"),
-  "admin.organizationResponsibility.resumeAssignment": responsibilityMutation("params", "id"),
-  "admin.organizationResponsibility.endAssignment": responsibilityMutation("params", "id"),
+  "admin.organizationResponsibility.pauseAssignment": responsibilityMutation("id"),
+  "admin.organizationResponsibility.resumeAssignment": responsibilityMutation("id"),
+  "admin.organizationResponsibility.endAssignment": responsibilityMutation("id"),
 
   "admin.position.search": { module: "position", type: "query", resourceType: "position" },
   "admin.position.detail": { module: "position", type: "query", resourceType: "position" },
-  "admin.position.create": positionMutation("body", "posCode"),
-  "admin.position.update": positionMutation("params", "posCode"),
-  "admin.position.updateStatus": positionMutation("params", "posCode"),
-  "admin.position.delete": positionMutation("params", "posCode"),
+  "admin.position.create": positionMutation("posCode"),
+  "admin.position.update": positionMutation("posCode"),
+  "admin.position.updateStatus": positionMutation("posCode"),
+  "admin.position.delete": positionMutation("posCode"),
 
   "admin.role.search": { module: "role", type: "query", resourceType: "role" },
   "admin.role.detail": { module: "role", type: "query", resourceType: "role" },
-  "admin.role.create": roleMutation("body", "roleCode"),
-  "admin.role.update": roleMutation("params", "roleCode"),
-  "admin.role.updateStatus": roleMutation("params", "roleCode"),
-  "admin.role.delete": roleMutation("params", "roleCode"),
+  "admin.role.create": roleMutation("roleCode"),
+  "admin.role.update": roleMutation("roleCode"),
+  "admin.role.updateStatus": roleMutation("roleCode"),
+  "admin.role.delete": roleMutation("roleCode"),
   "admin.role.assignments.search": { module: "role", type: "query", resourceType: "roleAssignment" },
-  "admin.role.assignments.create": roleAssignmentMutation("params", "roleCode"),
-  "admin.role.assignments.updateScope": roleAssignmentMutation("params", "assignmentId", "roleCode"),
-  "admin.role.assignments.delete": roleAssignmentMutation("params", "assignmentId", "roleCode"),
+  "admin.role.assignments.create": roleAssignmentMutation("roleCode"),
+  "admin.role.assignments.updateScope": roleAssignmentMutation("assignmentId", "roleCode"),
+  "admin.role.assignments.delete": roleAssignmentMutation("assignmentId", "roleCode"),
 
   "admin.sessionManagement.listLoginRestrictions": {
     module: "sessionManagement",
@@ -201,7 +185,7 @@ export const ADMIN_OPERATION_REGISTRY = {
     resourceType: "loginRestriction",
   },
   "admin.sessionManagement.listSessions": { module: "sessionManagement", type: "query", resourceType: "session" },
-  "admin.sessionManagement.releaseLoginRestriction": loginRestrictionMutation("params", "userId"),
+  "admin.sessionManagement.releaseLoginRestriction": loginRestrictionMutation("userId"),
   "admin.sessionManagement.revokeSessions": {
     module: "sessionManagement",
     type: "mutation",
@@ -210,26 +194,21 @@ export const ADMIN_OPERATION_REGISTRY = {
   },
 
   "admin.customAttribute.list": { module: "user", type: "query", resourceType: "custom_attribute_definition" },
-  "admin.customAttribute.create": definitionMutation("body", "code"),
-  "admin.customAttribute.update": definitionMutation("body", "code"),
-  "admin.customAttribute.setEnabled": definitionMutation("body", "code"),
+  "admin.customAttribute.create": definitionMutation("code"),
+  "admin.customAttribute.update": definitionMutation("code"),
+  "admin.customAttribute.setEnabled": definitionMutation("code"),
 
   "admin.user.search": { module: "user", type: "query", resourceType: "user" },
   "admin.user.detail": { module: "user", type: "query", resourceType: "user" },
   "admin.user.generatePassword": { module: "user", type: "query", resourceType: "passwordCandidate" },
-  "admin.user.create": userMutation("body", "username"),
-  "admin.user.update": userMutation("params", "username"),
-  "admin.user.updateStatus": userMutation("params", "username"),
-  "admin.user.delete": userMutation("params", "username"),
-  "admin.user.resetPassword": userMutation("params", "username"),
-  "admin.user.unlinkWecom": userMutation("params", "username"),
-  "admin.user.unlinkWecomExternalBinding": userMutation("params", "username"),
+  "admin.user.create": userMutation("username"),
+  "admin.user.update": userMutation("username"),
+  "admin.user.updateStatus": userMutation("username"),
+  "admin.user.delete": userMutation("username"),
+  "admin.user.resetPassword": userMutation("username"),
+  "admin.user.unlinkWecom": userMutation("username"),
+  "admin.user.unlinkWecomExternalBinding": userMutation("username"),
 } as const satisfies Record<string, AdminOperationClassification>;
 
 export const ADMIN_AUTHORIZATION_OPERATION_REGISTRY = ADMIN_OPERATION_REGISTRY;
 export type AdminOperationId = keyof typeof ADMIN_AUTHORIZATION_OPERATION_REGISTRY;
-
-export const ADMIN_REST_ONLY_OPERATION_IDS = [
-  "admin.client.updateLegacy",
-  "admin.organizationResponsibility.scopedDetailAssignment",
-] as const satisfies readonly AdminOperationId[];

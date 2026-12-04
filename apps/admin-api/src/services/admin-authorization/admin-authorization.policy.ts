@@ -101,7 +101,6 @@ const HR_ADMIN_OPERATION_IDS = new Set<string>([
   "admin.organizationResponsibility.listAssignments",
   "admin.organizationResponsibility.searchAssignments",
   "admin.organizationResponsibility.detailAssignment",
-  "admin.organizationResponsibility.scopedDetailAssignment",
   "admin.organizationResponsibility.createAssignment",
   "admin.organizationResponsibility.pauseAssignment",
   "admin.organizationResponsibility.resumeAssignment",
@@ -128,11 +127,10 @@ function hasForbiddenHrUserDocumentField(operationInput: unknown) {
   return Object.keys(patch).some((key) => !HR_USER_DOCUMENT_UPDATE_FIELDS.has(key));
 }
 
-function hasOrganizationCustomAttributes(input: unknown, operationId: string, isRestRequest: boolean) {
+function hasOrganizationCustomAttributes(input: unknown, operationId: string) {
   if (input === null || typeof input !== "object") return false;
   let payload: unknown = input;
-  if (isRestRequest) payload = "body" in input ? input.body : undefined;
-  else if (operationId === "admin.organization.update") payload = "data" in input ? input.data : undefined;
+  if (operationId === "admin.organization.update") payload = "data" in input ? input.data : undefined;
   return payload !== null && typeof payload === "object" && Object.hasOwn(payload, "customAttributes");
 }
 
@@ -548,11 +546,11 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
 
   function assertOperationInputAllowed(input: AdminOperationAuthorizationInput) {
     if (hasFullAdminCapability(input.actor)) return;
-    const { operationId, operationInput, operationInputSource } = input;
+    const { operationId, operationInput } = input;
     const denied =
       (operationId === "admin.user.update" && hasForbiddenHrUserDocumentField(operationInput)) ||
       ((operationId === "admin.organization.create" || operationId === "admin.organization.update") &&
-        hasOrganizationCustomAttributes(operationInput, operationId, operationInputSource === "rest-request"));
+        hasOrganizationCustomAttributes(operationInput, operationId));
     if (!denied) return;
     const operation = ADMIN_AUTHORIZATION_OPERATION_REGISTRY[operationId];
     logMutationDenial(input.actor, {

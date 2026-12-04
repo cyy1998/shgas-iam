@@ -2,12 +2,11 @@ import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createClientSsoManagement } from "@admin-api/composition/services/client-sso-management";
 import { createClientAdapter } from "@admin-api/routes/admin/client/client.adapter";
-import { createClientRoute } from "@admin-api/routes/admin/client/client.index";
 import type { AdminClientTransactionPorts } from "@admin-api/services/client/client.service";
 import { createClientService } from "@admin-api/services/client/client.service";
 import { RoleHasAssignmentError } from "@admin-api/services/role/contracts";
 import { createRoleService } from "@admin-api/services/role/role.service";
-import { createErrorHandler } from "@iam/api-core/middlewares";
+import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@admin-api/test/admin-rpc";
 import { ClientStatus, RoleAssignmentTargetType, RoleStatus, RoleType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { extractPostgresError } from "@iam/db/postgres-error";
@@ -18,7 +17,6 @@ import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } 
 import { BadRequestError } from "@iam/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
 import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
@@ -193,60 +191,34 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(revokeClientAllProtocols).toHaveBeenCalledTimes(1);
   });
 
-  for (const surface of ["client", "client-sso"] as const) {
-    for (const transport of ["rest", "trpc"] as const) {
-      test(`${surface} ${transport} deletion returns the real Role conflict and succeeds after explicit Role deletion`, async () => {
-        const client = await seedClient();
-        await seedRole(getPg().db, { clientId: client.id, roleCode: "portal:reader", roleName: "Reader" });
-        const candidate = createCommand();
-        const adapter = createClientAdapter({ clientService: candidate.service });
-        const app = new Hono();
-        addTestAdminAuthorizationMiddleware(app);
-        app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-        app.route("/admin", surface === "client" ? createClientRoute(adapter) : candidate.management.rest);
-        app.all("/rpc/*", (c) =>
-          fetchRequestHandler({
-            endpoint: "/rpc",
-            req: c.req.raw,
-            router: surface === "client" ? adapter.clientAdminRouter : candidate.management.trpc,
-            createContext: () => ({ hono: c }),
-          }),
-        );
-        const request = () =>
-          app.request(
-            transport === "rest" ? `/admin/${surface === "client" ? "clients" : "clients-sso"}/portal` : "/rpc/delete",
-            transport === "rest"
-              ? { method: "DELETE" }
-              : {
-                  method: "POST",
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ clientCode: "portal" }),
-                },
-          );
-        const rejected = await request();
-        const rejection = await rejected.json();
-        expect(rejected.status).toBe(409);
-        expect(rejection).toMatchObject(
-          transport === "rest"
-            ? { code: DirectoryErrorCode.ClientHasRole, data: null, message: expect.stringContaining("角色") }
-            : {
-                error: {
-                  message: expect.stringContaining("角色"),
-                  data: { code: "CONFLICT", serviceCode: DirectoryErrorCode.ClientHasRole },
-                },
-              },
-        );
-        expect(rejection).not.toHaveProperty("result");
-        expect(candidate.invalidateClient).not.toHaveBeenCalled();
-        expect(candidate.revokeClientAllProtocols).not.toHaveBeenCalled();
-        await candidate.roleService.deleteRole("portal:reader");
-        const accepted = await request();
-        const body = await accepted.json();
-        expect(accepted.status).toBe(200);
-        const outcome = { changed: true, result: null };
-        expect(body).toMatchObject(transport === "rest" ? { data: outcome } : { result: { data: outcome } });
+  for (const surface of ["client", "clientSso"] as const) {
+    test(`${surface} deletion returns the real Role conflict and succeeds after explicit Role deletion`, async () => {
+      const client = await seedClient();
+      await seedRole(getPg().db, { clientId: client.id, roleCode: "portal:reader", roleName: "Reader" });
+      const candidate = createCommand();
+      const adapter = createClientAdapter({ clientService: candidate.service });
+      const app = new Hono();
+      addTestAdminAuthorizationMiddleware(app);
+      mountAdminRpc(app, { client: adapter.clientAdminRouter, clientSso: candidate.management.trpc });
+
+      const request = () => requestAdminMutation(app, `admin.${surface}.delete`, { clientCode: "portal" });
+      const rejected = await request();
+      const rejection = await rejected.json();
+      expect(rejected.status).toBe(409);
+      expect(rejection).toMatchObject({
+        error: {
+          message: expect.stringContaining("角色"),
+          data: { code: "CONFLICT", serviceCode: DirectoryErrorCode.ClientHasRole },
+        },
       });
-    }
+      expect(rejection).not.toHaveProperty("result");
+      expect(candidate.invalidateClient).not.toHaveBeenCalled();
+      expect(candidate.revokeClientAllProtocols).not.toHaveBeenCalled();
+      await candidate.roleService.deleteRole("portal:reader");
+      const accepted = await request();
+      expect(accepted.status).toBe(200);
+      expect(await readAdminResult(accepted)).toEqual({ changed: true, result: null });
+    });
   }
 
   test("Client creation rejects the Global Role namespace without writing or invalidating", async () => {

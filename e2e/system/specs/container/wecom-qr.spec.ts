@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { devices, expect } from "@playwright/test";
+import { callAdminTrpcMutation } from "../../src/admin-rpc";
 import { loginToAdmin } from "../../src/journeys/admin-client-journey.ts";
 import { standInForWecomAuthorization } from "../../src/journeys/wecom-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
@@ -237,11 +238,8 @@ test("WeCom confirmation continues the original Custom SSO request after switchi
     expect((await page.context().cookies([desktopOrigin])).some(({ name }) => name === "global_session")).toBe(false);
 
     await page.getByRole("tab", { name: "手机登录" }).click();
-    const unlink = await adminPage.request.post(`/api/iam/admin/users/${encodeURIComponent(delegatee)}/unlink-wecom`, {
-      headers: { Client: "iam-admin" },
-    });
-    expect(unlink.status()).toBe(200);
-    expect(await unlink.json()).toMatchObject({ code: 200, data: { changed: true } });
+    const unlink = await callAdminTrpcMutation(adminPage.request, "admin.user.unlinkWecom", { username: delegatee });
+    expect(unlink).toMatchObject({ changed: true });
     expect(completionRequests).toEqual([]);
     const completion = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === completePath);
     await qrSwitch.click();

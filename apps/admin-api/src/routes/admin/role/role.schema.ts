@@ -1,11 +1,11 @@
 import { AdminRoleDetailDtoSchema, RoleAssignmentDtoSchema, RoleDtoSchema } from "@admin-api/services/role/role.schema";
-import { z } from "@hono/zod-openapi";
 import type { RoleStatus } from "@iam/contracts-core";
 import { RoleAssignmentTargetType, roleStatusToString } from "@iam/contracts-core";
+import { z } from "zod";
 
 export const RoleVoSchema = RoleDtoSchema.extend({
-  statusText: z.string().openapi({ example: "正常" }),
-}).openapi("RoleVo");
+  statusText: z.string(),
+});
 
 export function toRoleVo(input: unknown) {
   const dto = RoleDtoSchema.parse(input);
@@ -16,8 +16,8 @@ export function toRoleVo(input: unknown) {
 }
 
 export const RoleDetailVoSchema = AdminRoleDetailDtoSchema.extend({
-  statusText: z.string().openapi({ example: "正常" }),
-}).openapi("RoleDetailVo");
+  statusText: z.string(),
+});
 
 export function toRoleDetailVo(input: unknown) {
   const dto = AdminRoleDetailDtoSchema.parse(input);
@@ -34,9 +34,9 @@ const targetTypeText: Record<RoleAssignmentTargetType, string> = {
 };
 
 export const RoleAssignmentVoSchema = RoleAssignmentDtoSchema.extend({
-  targetTypeText: z.string().openapi({ example: "组织" }),
-  scopeText: z.string().openapi({ example: "含下级组织" }),
-}).openapi("RoleAssignmentVo");
+  targetTypeText: z.string(),
+  scopeText: z.string(),
+});
 
 export function toRoleAssignmentVo(input: unknown) {
   const dto = RoleAssignmentDtoSchema.parse(input);

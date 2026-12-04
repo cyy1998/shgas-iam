@@ -1,6 +1,6 @@
 import type { RoleAssignmentDto } from "@admin-api/services/role/contracts";
-import type { z } from "@hono/zod-openapi";
 import type { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
+import type { z } from "zod";
 import type {
   RoleAssignmentCreateDtoSchema,
   RoleAssignmentPaginationQueryDtoSchema,

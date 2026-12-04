@@ -1,6 +1,6 @@
-import { z } from "@hono/zod-openapi";
 import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { AdminOrganizationResponsibilityAllowedActionsSchema } from "@iam/contracts-directory";
+import { z } from "zod";
 
 export const OrganizationResponsibilityAssignmentCreateDtoSchema = z.strictObject({
   typeCode: z.enum(OrganizationResponsibilityTypeCode),

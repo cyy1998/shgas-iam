@@ -1,5 +1,5 @@
-import type { z } from "@hono/zod-openapi";
 import type { EmploymentStatus } from "@iam/contracts-core";
+import type { z } from "zod";
 import type {
   EmploymentAdminCreateDtoSchema,
   EmploymentAdminPaginationQueryDtoSchema,

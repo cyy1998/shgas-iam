@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { type CreateUserAdapterDeps, createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
-import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
+import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@admin-api/test/admin-rpc";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
 import { EmploymentStatus, OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -144,19 +144,18 @@ describe("admin User adapter authorization projection", () => {
     const adapter = fixture({ updateUserStatus: async () => outcome, deleteUser: async () => outcome });
     const app = new Hono();
     addTestAdminAuthorizationMiddleware(app);
-    app.route("/admin", createUserRoute(adapter));
+    mountAdminRpc(app, { user: adapter.userAdminRouter });
     const caller = adapter.userAdminRouter.createCaller({ hono: createContext(["iam:admin"]) });
     expect(await caller.updateStatus({ username: "target", status: UserStatus.Pause })).toEqual(outcome);
     expect(await caller.delete({ username: "target" })).toEqual(outcome);
-    const status = await app.request("/admin/users/target/status", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: UserStatus.Pause }),
+    const status = await requestAdminMutation(app, "admin.user.updateStatus", {
+      username: "target",
+      status: UserStatus.Pause,
     });
-    const deleted = await app.request("/admin/users/target", { method: "DELETE" });
+    const deleted = await requestAdminMutation(app, "admin.user.delete", { username: "target" });
     for (const response of [status, deleted]) {
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ code: 200, data: outcome, message: "success" });
+      expect(await readAdminResult(response)).toEqual(outcome);
     }
   });
 

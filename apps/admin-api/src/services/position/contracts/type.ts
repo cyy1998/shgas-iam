@@ -1,4 +1,4 @@
-import type { z } from "@hono/zod-openapi";
+import type { z } from "zod";
 import type { PositionDtoSchema, PositionSchema } from "./schema";
 
 export type PositionDto = z.infer<typeof PositionDtoSchema>;

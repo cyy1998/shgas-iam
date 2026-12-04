@@ -60,7 +60,7 @@ test(
         }),
       childReadinessEvidence: (context) => `server: ${entryOrigin(context)}`,
       async probe(context, signal) {
-        const response = await fetch(`${entryOrigin(context)}/admin/doc`, { signal });
+        const response = await fetch(`${entryOrigin(context)}/ready`, { signal });
         await response.body?.cancel();
         return response.status;
       },
@@ -72,7 +72,7 @@ test(
         expect(signal).toBeNull();
       },
     });
-    expect(result).toBe(403);
+    expect(result).toBe(503);
   },
   PROCESS_SMOKE_TEST_TIMEOUT_MS,
 );

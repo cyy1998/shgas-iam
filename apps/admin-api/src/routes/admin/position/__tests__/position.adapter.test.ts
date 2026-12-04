@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createPositionService } from "@admin-api/services/position/position.service";
+import { mountAdminRpc, readAdminResult, requestAdminQuery } from "@admin-api/test/admin-rpc";
 import { employmentPosition, employmentRecord } from "@admin-api/test/employment";
 import { unexpectedTestCall } from "@admin-api/test/fakes";
 import { PositionStatus } from "@iam/contracts-core";
@@ -9,9 +10,8 @@ import {
   testAdminAuthorizationPolicy,
 } from "../../../../testing/admin-authorization";
 import { createPositionAdapter } from "../position.adapter";
-import { createPositionRoute } from "../position.index";
 
-test("REST and tRPC return a paginated Position VO with an active member count", async () => {
+test("returns a paginated Position VO with an active member count", async () => {
   const position = {
     ...employmentPosition,
     posCode: "SRE",
@@ -55,18 +55,10 @@ test("REST and tRPC return a paginated Position VO with an active member count",
 
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app);
-  app.route("/admin", createPositionRoute(adapter));
-  const response = await app.request("/admin/positions/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(query),
-  });
+  mountAdminRpc(app, { position: adapter.positionAdminRouter });
+  const response = await requestAdminQuery(app, "admin.position.search", query);
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({
-    code: 200,
-    data: JSON.parse(JSON.stringify(expected)),
-    message: "success",
-  });
+  expect(await readAdminResult(response)).toEqual(JSON.parse(JSON.stringify(expected)));
 
   const hono = new Context(new Request("http://localhost"));
   hono.set("adminAuthorizationPolicy", testAdminAuthorizationPolicy);

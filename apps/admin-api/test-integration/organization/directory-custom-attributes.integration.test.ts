@@ -1,16 +1,20 @@
 import { expect, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
-import { createTRPCContext, router } from "@admin-api/lib/trpc";
-import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
+import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createOrganizationAdapter } from "@admin-api/routes/admin/organization/organization.adapter";
-import { createOrganizationRoute } from "@admin-api/routes/admin/organization/organization.index";
 import { createPositionAdapter } from "@admin-api/routes/admin/position/position.adapter";
-import { createPositionRoute } from "@admin-api/routes/admin/position/position.index";
 import { createAdminAuthorizationContextHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { createCustomAttributeDefinitionService } from "@admin-api/services/custom-attribute/custom-attribute.service";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createPositionService } from "@admin-api/services/position/position.service";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   EmploymentStatus,
@@ -38,12 +42,11 @@ import {
   type OrganizationRebuildJobPayload,
 } from "@iam/documents/organization/worker";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
-import { createTestAdminPolicy, requestAdminJson, seedHrActor } from "../support/admin-harness";
+import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
 
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
@@ -102,28 +105,24 @@ function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   }
   const organizationAdapter = createOrganizationAdapter({ organizationService: organization });
   const positionAdapter = createPositionAdapter({ positionService: position });
-  app.route("/admin", createOrganizationRoute(organizationAdapter));
-  app.route("/admin", createPositionRoute(positionAdapter));
-  app.route("/admin", definitions.rest);
-  const adminRouter = router({
-    admin: router({
-      organization: organizationAdapter.organizationAdminRouter,
-      position: positionAdapter.positionAdminRouter,
-    }),
+  mountAdminRpc(app, {
+    organization: organizationAdapter.organizationAdminRouter,
+    position: positionAdapter.positionAdminRouter,
+    customAttribute: definitions.trpc,
   });
-  app.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: c.req.raw,
-      router: adminRouter,
-      createContext: () => createTRPCContext({ honoCtx: c }),
-    }),
-  );
   return app;
 }
 
-function write(app: Hono, method: "POST" | "PUT", path: string, payload: object) {
-  return requestAdminJson(app, `/admin/${path}`, payload, { method });
+function resourceInput(entityType: AttributeEntity, code: string) {
+  return entityType === "organization" ? { orgCode: code } : { posCode: code };
+}
+
+function readResource(app: Hono, entityType: AttributeEntity, code: string) {
+  return requestAdminQuery(app, `admin.${entityType}.detail`, resourceInput(entityType, code));
+}
+
+function updateResource(app: Hono, entityType: AttributeEntity, code: string, data: object) {
+  return requestAdminMutation(app, `admin.${entityType}.update`, { ...resourceInput(entityType, code), data });
 }
 
 test("organization and position keep independent definitions and return their own values through Admin detail", async () => {
@@ -134,32 +133,31 @@ test("organization and position keep independent definitions and return their ow
   ] as const) {
     await defineGrade(app, entityType, valueType);
   }
-  const organization = await write(app, "POST", "organizations", {
+  const organization = await requestAdminMutation(app, "admin.organization.create", {
     orgCode: "ORG",
     orgName: "Organization",
     orgType: OrganizationType.Department,
     customAttributes: { grade: "A" },
   });
   expect(organization.status).toBe(200);
-  const position = await write(app, "POST", "positions", {
+  const position = await requestAdminMutation(app, "admin.position.create", {
     posCode: "POS",
     posName: "Position",
     status: PositionStatus.Enable,
     customAttributes: { grade: 0 },
   });
   expect(position.status).toBe(200);
-  const orgDetail = await app.request("/admin/organizations/ORG");
+  const orgDetail = await requestAdminQuery(app, "admin.organization.detail", { orgCode: "ORG" });
   expect(orgDetail.status).toBe(200);
-  expect(await orgDetail.json()).toMatchObject({ data: { customAttributes: { grade: "A" } } });
-  const posDetail = await app.request("/admin/positions/POS");
+  expect(await readAdminResult(orgDetail)).toMatchObject({ customAttributes: { grade: "A" } });
+  const posDetail = await requestAdminQuery(app, "admin.position.detail", { posCode: "POS" });
   expect(posDetail.status).toBe(200);
-  expect(await posDetail.json()).toMatchObject({ data: { customAttributes: { grade: 0 } } });
+  expect(await readAdminResult(posDetail)).toMatchObject({ customAttributes: { grade: 0 } });
 });
 
 const entries = [
   {
     entityType: "organization",
-    collection: "organizations",
     code: "ORG",
     nameKey: "orgName",
     initialName: "Organization",
@@ -167,7 +165,6 @@ const entries = [
   },
   {
     entityType: "position",
-    collection: "positions",
     code: "POS",
     nameKey: "posName",
     initialName: "Position",
@@ -178,7 +175,7 @@ const entries = [
 type AttributeEntity = "organization" | "position";
 
 async function defineGrade(app: Hono, entityType: AttributeEntity, valueType: "text" | "number" = "text") {
-  const response = await write(app, "POST", "custom-attribute-definitions", {
+  const response = await requestAdminMutation(app, "admin.customAttribute.create", {
     entityType,
     code: "grade",
     displayName: "Grade",
@@ -188,7 +185,7 @@ async function defineGrade(app: Hono, entityType: AttributeEntity, valueType: "t
 }
 
 async function setGradeEnabled(app: Hono, entityType: AttributeEntity, enabled: boolean) {
-  const response = await write(app, "POST", "custom-attribute-definitions/enabled", {
+  const response = await requestAdminMutation(app, "admin.customAttribute.setEnabled", {
     entityType,
     code: "grade",
     enabled,
@@ -209,32 +206,32 @@ test.each(entries)(
   "manages optional $entityType values through definition lifecycle and saves redacted change summaries",
   async (entry) => {
     const app = createTestApp();
-    const { entityType, collection, code, nameKey } = entry;
-    const resource = `${collection}/${code}`;
-    const old = await write(app, "POST", collection, entry.create);
+    const { entityType, code, nameKey } = entry;
+    const old = await requestAdminMutation(app, `admin.${entityType}.create`, entry.create);
     expect(old.status).toBe(200);
     await defineGrade(app, entityType);
-    const original = await app.request(`/admin/${resource}`);
-    expect(await original.json()).toMatchObject({ data: { customAttributes: {} } });
+    const original = await readResource(app, entityType, code);
+    expect(await readAdminResult(original)).toMatchObject({ customAttributes: {} });
 
-    const empty = await write(app, "PUT", resource, { customAttributes: {} });
+    const empty = await updateResource(app, entityType, code, { customAttributes: {} });
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toMatchObject({
-      message: entityType === "organization" ? "至少提交一个组织更新字段" : "至少提交一个岗位更新字段",
+    expect(await readAdminError(empty)).toMatchObject({
+      serviceMessage: entityType === "organization" ? "至少提交一个组织更新字段" : "至少提交一个岗位更新字段",
     });
-    const rejected = await write(app, "PUT", resource, {
+    const rejected = await updateResource(app, entityType, code, {
       [nameKey]: "Rejected name",
       customAttributes: { grade: false },
     });
     expect(rejected.status).toBe(400);
-    const update = await write(app, "PUT", resource, {
+    const update = await updateResource(app, entityType, code, {
       [nameKey]: "Renamed",
       customAttributes: { grade: "private-grade" },
     });
-    expect(await update.json()).toMatchObject({ data: { changed: true } });
-    const persisted = await app.request(`/admin/${resource}`);
-    expect(await persisted.json()).toMatchObject({
-      data: { [nameKey]: "Renamed", customAttributes: { grade: "private-grade" } },
+    expect(await readAdminResult(update)).toMatchObject({ changed: true });
+    const persisted = await readResource(app, entityType, code);
+    expect(await readAdminResult(persisted)).toMatchObject({
+      [nameKey]: "Renamed",
+      customAttributes: { grade: "private-grade" },
     });
     const changed = await committedChanges();
     expect(changed.userChanges).toMatchObject([{ source: { change: { kind: entityType } } }]);
@@ -244,25 +241,28 @@ test.each(entries)(
         expect.arrayContaining(["self", "subtree"]),
       );
     }
-    const same = await write(app, "PUT", resource, { customAttributes: { grade: "private-grade" } });
-    expect(await same.json()).toMatchObject({ data: { changed: false } });
+    const same = await updateResource(app, entityType, code, { customAttributes: { grade: "private-grade" } });
+    expect(await readAdminResult(same)).toMatchObject({ changed: false });
     expect(await committedChanges()).toEqual(changed);
 
     await setGradeEnabled(app, entityType, false);
-    const disabled = await app.request(`/admin/${resource}`);
-    expect(await disabled.json()).toMatchObject({ data: { customAttributes: {}, customAttributeDefinitions: [] } });
-    expect((await write(app, "PUT", resource, { customAttributes: { grade: "replacement" } })).status).toBe(400);
-    expect((await write(app, "PUT", resource, { [nameKey]: "Ordinary edit" })).status).toBe(200);
+    const disabled = await readResource(app, entityType, code);
+    expect(await readAdminResult(disabled)).toMatchObject({ customAttributes: {}, customAttributeDefinitions: [] });
+    expect((await updateResource(app, entityType, code, { customAttributes: { grade: "replacement" } })).status).toBe(
+      400,
+    );
+    expect((await updateResource(app, entityType, code, { [nameKey]: "Ordinary edit" })).status).toBe(200);
     await setGradeEnabled(app, entityType, true);
-    const enabled = await app.request(`/admin/${resource}`);
-    expect(await enabled.json()).toMatchObject({
-      data: { [nameKey]: "Ordinary edit", customAttributes: { grade: "private-grade" } },
+    const enabled = await readResource(app, entityType, code);
+    expect(await readAdminResult(enabled)).toMatchObject({
+      [nameKey]: "Ordinary edit",
+      customAttributes: { grade: "private-grade" },
     });
     const beforeClear = await committedChanges();
-    const cleared = await write(app, "PUT", resource, { customAttributes: { grade: null } });
-    expect(await cleared.json()).toMatchObject({ data: { changed: true } });
-    const current = await app.request(`/admin/${resource}`);
-    expect(await current.json()).toMatchObject({ data: { customAttributes: {} } });
+    const cleared = await updateResource(app, entityType, code, { customAttributes: { grade: null } });
+    expect(await readAdminResult(cleared)).toMatchObject({ changed: true });
+    const current = await readResource(app, entityType, code);
+    expect(await readAdminResult(current)).toMatchObject({ customAttributes: {} });
 
     const { audits, organizationChanges } = await committedChanges();
     if (entityType === "organization") {
@@ -298,7 +298,7 @@ test("republishes attributes for direct employments and responsibility holders a
     ["organization", "number"],
     ["position", "boolean"],
   ] as const) {
-    const defined = await write(app, "POST", "custom-attribute-definitions", {
+    const defined = await requestAdminMutation(app, "admin.customAttribute.create", {
       entityType,
       valueType,
       code: "grade",
@@ -311,11 +311,18 @@ test("republishes attributes for direct employments and responsibility holders a
     { orgCode: "ORG", orgName: "Organization" },
     { orgCode: "CHILD", orgName: "Child", parentCode: "ORG" },
   ]) {
-    const created = await write(app, "POST", "organizations", { ...org, orgType: OrganizationType.Department });
+    const created = await requestAdminMutation(app, "admin.organization.create", {
+      ...org,
+      orgType: OrganizationType.Department,
+    });
     expect(created.status).toBe(200);
   }
   for (const posCode of ["POS", "OTHER"]) {
-    const created = await write(app, "POST", "positions", { posCode, posName: posCode, status: PositionStatus.Enable });
+    const created = await requestAdminMutation(app, "admin.position.create", {
+      posCode,
+      posName: posCode,
+      status: PositionStatus.Enable,
+    });
     expect(created.status).toBe(200);
   }
   const root = await getHarness().db.query.organizations.findFirst({ where: { orgCode: "ORG" } });
@@ -424,10 +431,10 @@ test("republishes attributes for direct employments and responsibility holders a
   expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
   const oldChild = await user.get("descendant");
 
-  const organization = await write(app, "PUT", "organizations/ORG", { customAttributes: { grade: 0 } });
+  const organization = await updateResource(app, "organization", "ORG", { customAttributes: { grade: 0 } });
   expect(organization.status).toBe(200);
-  const current = await app.request("/admin/organizations/ORG");
-  expect(await current.json()).toMatchObject({ data: { customAttributes: { grade: 0 } } });
+  const current = await requestAdminQuery(app, "admin.organization.detail", { orgCode: "ORG" });
+  expect(await readAdminResult(current)).toMatchObject({ customAttributes: { grade: 0 } });
   expect(await readPublished()).toEqual(old);
 
   const updatedOrganizations = await publishOrganizations();
@@ -442,7 +449,7 @@ test("republishes attributes for direct employments and responsibility holders a
     employmentOrganization: { grade: 0 },
   });
 
-  const position = await write(app, "PUT", "positions/POS", { customAttributes: { grade: false } });
+  const position = await updateResource(app, "position", "POS", { customAttributes: { grade: false } });
   expect(position.status).toBe(200);
   expect(await readPublished()).toEqual(updatedOrganization);
   expect(await user.publishPending()).toEqual([direct.id, samePosition.id]);
@@ -479,8 +486,8 @@ test("republishes attributes for direct employments and responsibility holders a
   expect(await readPublished()).toEqual(updated);
   expect(readResponsibilityTarget().customAttributes).toEqual({ grade: 0 });
 
-  const clearedOrganization = await write(app, "PUT", "organizations/ORG", { customAttributes: { grade: null } });
-  const clearedPosition = await write(app, "PUT", "positions/POS", { customAttributes: { grade: null } });
+  const clearedOrganization = await updateResource(app, "organization", "ORG", { customAttributes: { grade: null } });
+  const clearedPosition = await updateResource(app, "position", "POS", { customAttributes: { grade: null } });
   expect(clearedOrganization.status).toBe(200);
   expect(clearedPosition.status).toBe(200);
   expect(await readPublished()).toEqual(updated);
@@ -509,58 +516,65 @@ test("rolls back a definition change when either document source cannot be recor
     await getHarness()
       .sql`ALTER TABLE ${getHarness().sql(table)} ADD CONSTRAINT fail_test_definition_work CHECK (false) NOT VALID`;
     try {
-      const failed = await write(app, "POST", "custom-attribute-definitions/enabled", change);
+      const failed = await requestAdminMutation(app, "admin.customAttribute.setEnabled", change);
       expect(failed.status).toBe(500);
     } finally {
       await getHarness().sql`ALTER TABLE ${getHarness().sql(table)} DROP CONSTRAINT fail_test_definition_work`;
     }
     expect(await committedChanges()).toEqual(before);
-    const listed = await app.request("/admin/custom-attribute-definitions/organization");
-    expect(await listed.json()).toMatchObject({ data: [{ code: "grade", enabled: true }] });
+    const listed = await requestAdminQuery(app, "admin.customAttribute.list", { entityType: "organization" });
+    expect(await readAdminResult(listed)).toMatchObject([{ code: "grade", enabled: true }]);
   }
 });
 
 test("HR keeps ordinary in-scope organization access while Admin reserves attribute values and definitions", async () => {
   const full = createTestApp();
-  for (const { entityType, collection, create } of entries) {
+  for (const { entityType, create } of entries) {
     await defineGrade(full, entityType);
-    const made = await write(full, "POST", collection, { ...create, customAttributes: { grade: "private-grade" } });
+    const made = await requestAdminMutation(full, `admin.${entityType}.create`, {
+      ...create,
+      customAttributes: { grade: "private-grade" },
+    });
     expect(made.status).toBe(200);
   }
-  const existing = await full.request("/admin/organizations/ORG");
-  const {
-    data: { id },
-  } = z.object({ data: z.object({ id: z.number() }) }).parse(await existing.json());
+  const existing = await requestAdminQuery(full, "admin.organization.detail", { orgCode: "ORG" });
+  const { id } = z.object({ id: z.number() }).parse(await readAdminResult(existing));
   const hr = createTestApp(await seedHrActor(getHarness().db, [id]));
-  for (const { entityType, collection, code, nameKey } of entries) {
-    const detail = await hr.request(`/admin/${collection}/${code}`);
+  for (const { entityType, code, nameKey } of entries) {
+    const detail = await readResource(hr, entityType, code);
     expect(detail.status).toBe(200);
-    const { data } = z.object({ data: z.record(z.string(), z.unknown()) }).parse(await detail.json());
+    const data = z.record(z.string(), z.unknown()).parse(await readAdminResult(detail));
     expect(data).not.toHaveProperty("customAttributes");
     expect(data).not.toHaveProperty("customAttributeDefinitions");
-    const definitions = await hr.request(`/admin/custom-attribute-definitions/${entityType}`);
+    const definitions = await requestAdminQuery(hr, "admin.customAttribute.list", { entityType });
     expect(definitions.status).toBe(403);
-    const denied = await write(hr, "PUT", `${collection}/${code}`, {
+    const denied = await updateResource(hr, entityType, code, {
       [nameKey]: "Forbidden",
       customAttributes: { grade: null },
     });
     expect(denied.status).toBe(403);
   }
 
-  const deniedRpc = await requestAdminJson(hr, "/rpc/admin.organization.update", {
+  const deniedRpc = await requestAdminMutation(hr, "admin.organization.update", {
     orgCode: "ORG",
     data: { customAttributes: { grade: { invalid: true } } },
   });
   expect(deniedRpc.status).toBe(403);
   const child = { orgCode: "CHILD", orgName: "Child", orgType: OrganizationType.Department, parentCode: "ORG" };
   expect(
-    (await write(hr, "POST", "organizations", { ...child, customAttributes: { grade: "forbidden" } })).status,
+    (
+      await requestAdminMutation(hr, "admin.organization.create", {
+        ...child,
+        customAttributes: { grade: "forbidden" },
+      })
+    ).status,
   ).toBe(403);
-  expect((await write(hr, "POST", "organizations", child)).status).toBe(200);
-  expect((await write(hr, "PUT", "organizations/ORG", { orgName: "Allowed" })).status).toBe(200);
-  const org = await full.request("/admin/organizations/ORG");
-  expect(await org.json()).toMatchObject({
-    data: { orgName: "Allowed", customAttributes: { grade: "private-grade" } },
+  expect((await requestAdminMutation(hr, "admin.organization.create", child)).status).toBe(200);
+  expect((await updateResource(hr, "organization", "ORG", { orgName: "Allowed" })).status).toBe(200);
+  const org = await requestAdminQuery(full, "admin.organization.detail", { orgCode: "ORG" });
+  expect(await readAdminResult(org)).toMatchObject({
+    orgName: "Allowed",
+    customAttributes: { grade: "private-grade" },
   });
 });
 
@@ -568,15 +582,18 @@ test.each(entries)(
   "rolls back $entityType profile, attribute, audit and outbox on final persistence failure",
   async (entry) => {
     const app = createTestApp();
-    const { entityType, collection, code, nameKey } = entry;
+    const { entityType, code, nameKey } = entry;
     await defineGrade(app, entityType);
-    const created = await write(app, "POST", collection, { ...entry.create, customAttributes: { grade: "original" } });
+    const created = await requestAdminMutation(app, `admin.${entityType}.create`, {
+      ...entry.create,
+      customAttributes: { grade: "original" },
+    });
     expect(created.status).toBe(200);
     const before = await committedChanges();
     await getHarness()
       .sql`ALTER TABLE user_document_outbox ADD CONSTRAINT fail_test_outbox_write CHECK (false) NOT VALID`;
     try {
-      const failed = await write(app, "PUT", `${collection}/${code}`, {
+      const failed = await updateResource(app, entityType, code, {
         [nameKey]: "Rolled back",
         customAttributes: { grade: "rolled-back" },
       });
@@ -585,9 +602,10 @@ test.each(entries)(
       await getHarness().sql`ALTER TABLE user_document_outbox DROP CONSTRAINT fail_test_outbox_write`;
     }
     expect(await committedChanges()).toEqual(before);
-    const detail = await app.request(`/admin/${collection}/${code}`);
-    expect(await detail.json()).toMatchObject({
-      data: { [nameKey]: entry.initialName, customAttributes: { grade: "original" } },
+    const detail = await readResource(app, entityType, code);
+    expect(await readAdminResult(detail)).toMatchObject({
+      [nameKey]: entry.initialName,
+      customAttributes: { grade: "original" },
     });
   },
 );

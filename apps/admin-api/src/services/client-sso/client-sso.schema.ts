@@ -1,9 +1,9 @@
-import { z } from "@hono/zod-openapi";
 import { ClientCredentialValueSchema } from "@iam/client-snapshot/credentials";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 import { selectClientSchema } from "@iam/db/schema";
 import { ClientSsoRuntimeDtoSchema, ValidatedClientSsoConfigSchema } from "@iam/domain/client";
+import { z } from "zod";
 
 export const ClientSsoAdminRecordSchema = ClientSsoRuntimeDtoSchema.extend({
   url: selectClientSchema.shape.url,

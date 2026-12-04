@@ -33,7 +33,6 @@
     "contract:generate": "bun scripts/generate-admin-contract.ts"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.6.3",
     "@iam/api-core": "workspace:*",
     "@iam/assignment-resolution": "workspace:*",
     "@iam/client-snapshot": "workspace:*",
@@ -50,7 +49,6 @@
     "@iam/session-kernel": "workspace:*",
     "@iam/subject-access": "workspace:*",
     "@iam/unit-of-work": "workspace:*",
-    "@scalar/hono-api-reference": "^0.11.16",
     "@trpc/server": "^11.28.3",
     "bcrypt-ts": "^9.0.3",
     "drizzle-orm": "1.0.0-rc.2",

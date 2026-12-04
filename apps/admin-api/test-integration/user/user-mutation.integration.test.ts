@@ -2,15 +2,21 @@ import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
-import { createTRPCContext, router } from "@admin-api/lib/trpc";
-import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
+import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
-import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
 import { createAdminAuthorizationContextHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { createCustomAttributeDefinitionService } from "@admin-api/services/custom-attribute/custom-attribute.service";
 import type { AdminUserTransactionPorts } from "@admin-api/services/user/user.service";
 import { createUserService } from "@admin-api/services/user/user.service";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminMutationBody,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ClientDelegationStatus, EmploymentStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import type { CustomAttributeDefinition } from "@iam/contracts-core/custom-attributes";
@@ -35,7 +41,6 @@ import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@iam/subject-access/testing";
 import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
@@ -44,7 +49,6 @@ import {
   createTestAdminPolicy,
   failAfter,
   hrFixtureUsernamePrefix,
-  requestAdminJson,
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
@@ -173,17 +177,7 @@ function createUserWriteApp(command = createCommand(), hrActor?: Awaited<ReturnT
   if (hrActor !== undefined) {
     app.use("*", createAdminAuthorizationContextHandler(createTestAdminPolicy(getPg().db)));
   }
-  app.route("/admin", createUserRoute(adapter));
-  app.route("/admin", definitions.rest);
-  const definitionRouter = router({ admin: router({ customAttribute: definitions.trpc }) });
-  app.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: c.req.raw,
-      router: c.req.path.startsWith("/rpc/admin.customAttribute.") ? definitionRouter : adapter.userAdminRouter,
-      createContext: () => createTRPCContext({ honoCtx: c }),
-    }),
-  );
+  mountAdminRpc(app, { user: adapter.userAdminRouter, customAttribute: definitions.trpc });
   return { app, command };
 }
 
@@ -195,27 +189,30 @@ const userDefinition = (code: string, valueType: CustomAttributeDefinition["valu
 });
 
 async function createDefinition(app: Hono, definition: Record<string, unknown>) {
-  expect((await requestDefinition(app, "", definition)).status).toBe(200);
+  expect((await requestDefinition(app, "create", definition)).status).toBe(200);
 }
 
-function requestDefinition(app: Hono, action: string, input: Record<string, unknown>) {
-  return requestAdminJson(app, `/admin/custom-attribute-definitions${action}`, input);
+function requestDefinition(app: Hono, action: "create" | "update" | "setEnabled", input: Record<string, unknown>) {
+  return requestAdminMutation(app, `admin.customAttribute.${action}`, input);
 }
 
 function requestUserUnlinkWecom(app: Hono, username: string) {
-  return app.request(`/admin/users/${username}/unlink-wecom`, { method: "POST" });
+  return requestAdminMutation(app, "admin.user.unlinkWecom", { username });
 }
 
 function requestUserUnlinkWecomExternalBinding(app: Hono, username: string, bindingId: number) {
-  return app.request(`/admin/users/${username}/wecom-external-bindings/${bindingId}`, { method: "DELETE" });
+  return requestAdminMutation(app, "admin.user.unlinkWecomExternalBinding", {
+    username,
+    bindingId,
+  });
 }
 
 async function requestUserCreate(app: Hono, input: Record<string, unknown>) {
-  return await requestAdminJson(app, "/admin/users", input);
+  return await requestAdminMutation(app, "admin.user.create", input);
 }
 
 function requestUserUpdate(app: Hono, username: string, data: Record<string, unknown>) {
-  return requestAdminJson(app, `/admin/users/${username}`, data, { method: "PUT" });
+  return requestAdminMutation(app, "admin.user.update", { username, data });
 }
 
 async function seedUser(status = UserStatus.Enable, isDelete = false) {
@@ -439,11 +436,11 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     const command = createCommand({ store: stableStore(user.subjectIdentifier) });
     const { app } = createUserWriteApp(command);
     const before = await deletionFacts();
-    const response = await app.request("/admin/users/user", { method: "DELETE" });
-    const body = await response.json();
+    const response = await requestAdminMutation(app, "admin.user.delete", { username: "user" });
+    const body = await readAdminError(response);
     expect(response.status).toBe(409);
     const message = "该用户存在未结束的委托，无法删除；请先结束相关委托";
-    expect(body).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", message });
+    expect(body).toMatchObject({ serviceCode: "USER.HAS_OPEN_CLIENT_DELEGATION", serviceMessage: message });
     expect(await deletionFacts()).toEqual(before);
     expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(command.revokeUserSessions).not.toHaveBeenCalled();
@@ -761,8 +758,8 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     expect(before.customAttributes).toBeUndefined();
 
     expect((await requestUserUpdate(app, username, { customAttributes: { remote: false } })).status).toBe(200);
-    const current = await app.request(`/admin/users/${username}`);
-    expect(await current.json()).toMatchObject({ data: { customAttributes: { remote: false } } });
+    const current = await requestAdminQuery(app, "admin.user.detail", { username });
+    expect(await readAdminResult(current)).toMatchObject({ customAttributes: { remote: false } });
     const prior = await publication.get(username);
     expect(prior).toEqual(before);
 
@@ -774,7 +771,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     });
 
     for (const enabled of [false, true]) {
-      const toggled = await requestDefinition(app, "/enabled", { entityType: "user", code: "remote", enabled });
+      const toggled = await requestDefinition(app, "setEnabled", { entityType: "user", code: "remote", enabled });
       expect(toggled.status).toBe(200);
       const prior = await publication.get(username);
       expect(prior.customAttributes).toEqual(enabled ? undefined : { remote: false });
@@ -818,14 +815,14 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       customAttributes: values,
     });
     expect(created.status).toBe(200);
-    const detail = await app.request("/admin/users/attribute-target");
+    const detail = await requestAdminQuery(app, "admin.user.detail", { username: "attribute-target" });
     expect(detail.status).toBe(200);
-    expect(await detail.json()).toMatchObject({ data: { customAttributes: values } });
+    expect(await readAdminResult(detail)).toMatchObject({ customAttributes: values });
     const empty = await requestUserUpdate(app, "attribute-target", { customAttributes: {} });
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toMatchObject({ message: "至少提交一个用户更新字段" });
+    expect(await readAdminError(empty)).toMatchObject({ serviceMessage: "至少提交一个用户更新字段" });
     const same = await requestUserUpdate(app, "attribute-target", { customAttributes: values });
-    expect(await same.json()).toMatchObject({ data: { changed: false } });
+    expect(await readAdminResult(same)).toMatchObject({ changed: false });
     const invalid = await requestUserUpdate(app, "attribute-target", {
       name: "must roll back",
       customAttributes: { building: "must roll back too", start: "2026-02-29" },
@@ -840,22 +837,23 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     ]) {
       expect((await requestUserUpdate(app, "attribute-target", { customAttributes })).status).toBe(400);
     }
-    const nonFinite = await app.request("/admin/users/attribute-target", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: '{"customAttributes":{"desk":1e999}}',
-    });
-    expect(nonFinite.status).toBe(422);
-    const unchanged = await app.request("/admin/users/attribute-target");
-    expect(await unchanged.json()).toMatchObject({ data: { name: "Target", customAttributes: values } });
+    const nonFinite = await requestAdminMutationBody(
+      app,
+      "admin.user.update",
+      '{"username":"attribute-target","data":{"customAttributes":{"desk":1e999}}}',
+    );
+    expect(nonFinite.status).toBe(400);
+    const unchanged = await requestAdminQuery(app, "admin.user.detail", { username: "attribute-target" });
+    expect(await readAdminResult(unchanged)).toMatchObject({ name: "Target", customAttributes: values });
     const cleared = await requestUserUpdate(app, "attribute-target", {
       name: "Updated target",
       customAttributes: { building: "", zone: null, sites: [] },
     });
     expect(cleared.status).toBe(200);
-    const current = await app.request("/admin/users/attribute-target");
-    expect(await current.json()).toMatchObject({
-      data: { name: "Updated target", customAttributes: { desk: 0, remote: false, start: "2024-02-29" } },
+    const current = await requestAdminQuery(app, "admin.user.detail", { username: "attribute-target" });
+    expect(await readAdminResult(current)).toMatchObject({
+      name: "Updated target",
+      customAttributes: { desk: 0, remote: false, start: "2024-02-29" },
     });
     const currentRow = await getPg().db.query.users.findFirst({ where: { username: "attribute-target" } });
     expect(currentRow?.customAttributes).toEqual({ desk: 0, remote: false, start: "2024-02-29" });
@@ -896,11 +894,11 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       ...userDefinition("zone", "single_select"),
       options: [{ code: "north", displayName: "北区", enabled: true }],
     });
-    expect((await requestDefinition(app, "", userDefinition("zone", "text"))).status).toBe(409);
+    expect((await requestDefinition(app, "create", userDefinition("zone", "text"))).status).toBe(409);
     await createDefinition(app, { ...userDefinition("zone", "text"), entityType: "position" });
-    expect((await requestDefinition(app, "/update", { ...key, patch: { valueType: "text" } })).status).toBe(422);
+    expect((await requestDefinition(app, "update", { ...key, patch: { valueType: "text" } })).status).toBe(400);
     expect((await requestUserUpdate(app, "user", { customAttributes: { zone: "north" } })).status).toBe(200);
-    const edited = await requestDefinition(app, "/update", {
+    const edited = await requestDefinition(app, "update", {
       ...key,
       patch: {
         displayName: "办公区域",
@@ -913,12 +911,12 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       },
     });
     expect(edited.status).toBe(200);
-    const listed = await app.request("/admin/custom-attribute-definitions/user");
-    expect(await listed.json()).toMatchObject({
-      data: [{ ...key, valueType: "single_select", displayName: "办公区域" }],
-    });
+    const listed = await requestAdminQuery(app, "admin.customAttribute.list", { entityType: "user" });
+    expect(await readAdminResult(listed)).toMatchObject([
+      { ...key, valueType: "single_select", displayName: "办公区域" },
+    ]);
     const retained = await requestUserUpdate(app, "user", { customAttributes: { zone: "north" } });
-    expect(await retained.json()).toMatchObject({ data: { changed: false } });
+    expect(await readAdminResult(retained)).toMatchObject({ changed: false });
     const invalidNew = await requestUserCreate(app, {
       username: "other-user",
       name: "Other",
@@ -926,30 +924,28 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       customAttributes: { zone: "north" },
     });
     expect(invalidNew.status).toBe(400);
-    const readActive = await app.request("/admin/users/user");
-    expect(await readActive.json()).toMatchObject({
-      data: {
-        customAttributes: { zone: "north" },
-        customAttributeDefinitions: [
-          {
-            displayName: "办公区域",
-            description: "工作地点所在区域",
-            orderNum: -3,
-            options: [
-              { code: "north", displayName: "北区旧址", enabled: false },
-              { code: "south", enabled: true },
-            ],
-          },
-        ],
-      },
+    const readActive = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(readActive)).toMatchObject({
+      customAttributes: { zone: "north" },
+      customAttributeDefinitions: [
+        {
+          displayName: "办公区域",
+          description: "工作地点所在区域",
+          orderNum: -3,
+          options: [
+            { code: "north", displayName: "北区旧址", enabled: false },
+            { code: "south", enabled: true },
+          ],
+        },
+      ],
     });
-    expect((await requestDefinition(app, "/enabled", { ...key, enabled: false })).status).toBe(200);
+    expect((await requestDefinition(app, "setEnabled", { ...key, enabled: false })).status).toBe(200);
     expect((await requestUserUpdate(app, "user", { customAttributes: { zone: "south" } })).status).toBe(400);
-    const hidden = await app.request("/admin/users/user");
-    expect(await hidden.json()).toMatchObject({ data: { customAttributes: {}, customAttributeDefinitions: [] } });
-    expect((await requestDefinition(app, "/enabled", { ...key, enabled: true })).status).toBe(200);
-    const shown = await app.request("/admin/users/user");
-    expect(await shown.json()).toMatchObject({ data: { customAttributes: { zone: "north" } } });
+    const hidden = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(hidden)).toMatchObject({ customAttributes: {}, customAttributeDefinitions: [] });
+    expect((await requestDefinition(app, "setEnabled", { ...key, enabled: true })).status).toBe(200);
+    const shown = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(shown)).toMatchObject({ customAttributes: { zone: "north" } });
     expect((await requestUserUpdate(app, "user", { customAttributes: { zone: null } })).status).toBe(200);
     expect((await requestUserUpdate(app, "user", { customAttributes: { zone: "south" } })).status).toBe(200);
     const operations = (await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } })).filter(
@@ -979,20 +975,16 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     await createDefinition(app, userDefinition("building", "text"));
     const set = await requestUserUpdate(app, "user", { customAttributes: { building: "private room" } });
     expect(set.status).toBe(200);
-    const blockedList = await hr.request("/admin/custom-attribute-definitions/user");
-    const requestInput = encodeURIComponent(JSON.stringify({ entityType: "user" }));
-    const blockedTrpcList = await hr.request(`/rpc/admin.customAttribute.list?input=${requestInput}`);
-    const blockedCreate = await requestDefinition(hr, "", userDefinition("another", "text"));
+    const blockedList = await requestAdminQuery(hr, "admin.customAttribute.list", { entityType: "user" });
+    const blockedCreate = await requestDefinition(hr, "create", userDefinition("another", "text"));
     const blockedWrite = await requestUserUpdate(hr, "user", { customAttributes: { building: null } });
-    expect([blockedList.status, blockedTrpcList.status, blockedCreate.status, blockedWrite.status]).toEqual([
-      403, 403, 403, 403,
-    ]);
-    const hrDetail = await hr.request("/admin/users/user");
+    expect([blockedList.status, blockedCreate.status, blockedWrite.status]).toEqual([403, 403, 403]);
+    const hrDetail = await requestAdminQuery(hr, "admin.user.detail", { username: "user" });
     expect(hrDetail.status).toBe(200);
     const body = await hrDetail.text();
     expect(body).not.toMatch(/customAttributes|customAttributeDefinitions|private room/u);
-    const fullDetail = await app.request("/admin/users/user");
-    expect(await fullDetail.json()).toMatchObject({ data: { customAttributes: { building: "private room" } } });
+    const fullDetail = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(fullDetail)).toMatchObject({ customAttributes: { building: "private room" } });
   });
 
   test("rolls back the user edit and audit together, then allows an explicit retry", async () => {
@@ -1013,14 +1005,14 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     ).app;
     const patch = { name: "Updated", customAttributes: { building: "West" } };
     expect((await requestUserUpdate(failedApp, "user", patch)).status).toBe(500);
-    const unchanged = await app.request("/admin/users/user");
-    expect(await unchanged.json()).toMatchObject({ data: { name: "Original", customAttributes: {} } });
+    const unchanged = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(unchanged)).toMatchObject({ name: "Original", customAttributes: {} });
     const afterFailure = await facts();
     expect(afterFailure.audits.map(({ action }) => action)).toEqual(["admin.custom_attribute_definition.create"]);
     expect(afterFailure.dirty).toEqual([]);
     expect((await requestUserUpdate(app, "user", patch)).status).toBe(200);
-    const updated = await app.request("/admin/users/user");
-    expect(await updated.json()).toMatchObject({ data: { name: "Updated", customAttributes: { building: "West" } } });
+    const updated = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(updated)).toMatchObject({ name: "Updated", customAttributes: { building: "West" } });
   });
 
   test("keeps independently patched keys when two edits overlap", async () => {
@@ -1064,8 +1056,8 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     allowFirstSave.resolve();
     const writes = await Promise.all([firstWrite, secondWrite]);
     expect(writes.map(({ status }) => status)).toEqual([200, 200]);
-    const latest = await app.request("/admin/users/user");
-    expect(await latest.json()).toMatchObject({ data: { customAttributes: { building: "West", desk: 0 } } });
+    const latest = await requestAdminQuery(app, "admin.user.detail", { username: "user" });
+    expect(await readAdminResult(latest)).toMatchObject({ customAttributes: { building: "West", desk: 0 } });
   });
 });
 
@@ -1096,7 +1088,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       const response = await requestUserUnlinkWecom(app, target.username);
       expect(response.status).toBe(200);
       const result = { changed, result: null };
-      expect(await response.json()).toMatchObject({ data: result });
+      expect(await readAdminResult(response)).toMatchObject(result);
     }
 
     const after = await facts();
@@ -1145,10 +1137,10 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       .returning();
     if (!first || !second) throw new Error("WeCom test bindings were not inserted");
 
-    const detailResponse = await app.request("/admin/users/target");
+    const detailResponse = await requestAdminQuery(app, "admin.user.detail", { username: "target" });
     expect(detailResponse.status).toBe(200);
-    const detail = (await detailResponse.json()) as { data: unknown };
-    expect(detail.data).toMatchObject({
+    const detail = await readAdminResult(detailResponse);
+    expect(detail).toMatchObject({
       externalWecomBindings: [
         { id: first.id, maskedOpenId: "••••1234" },
         { id: second.id, maskedOpenId: "••••" },
@@ -1161,7 +1153,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       const response = await requestUserUnlinkWecomExternalBinding(app, target.username, first.id);
       expect(response.status).toBe(200);
       const result = { changed, result: null };
-      expect(await response.json()).toMatchObject({ data: result });
+      expect(await readAdminResult(response)).toMatchObject(result);
     }
 
     const after = await facts();
@@ -1285,10 +1277,10 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
           : requestUserCreate(app, { ...candidate, wxId: ` ${value}` });
       const duplicate = await claim();
       expect(duplicate.status).toBe(409);
-      expect(await duplicate.json()).toMatchObject({ code });
+      expect(await readAdminError(duplicate)).toMatchObject({ serviceCode: code });
       expect((await facts()).audits).toHaveLength(field === "mobile" ? 2 : 1);
 
-      const removed = await app.request("/admin/users/owner", { method: "DELETE" });
+      const removed = await requestAdminMutation(app, "admin.user.delete", { username: "owner" });
       expect(removed.status).toBe(200);
       expect((await claim()).status).toBe(200);
       expect((await facts()).users).toMatchObject([
@@ -1328,7 +1320,8 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     );
     expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
     const rejected = responses.find((response) => response.status === 409);
-    expect(await rejected?.json()).toMatchObject({ code });
+    expect(rejected).toBeDefined();
+    expect(await readAdminError(rejected!)).toMatchObject({ serviceCode: code });
     const after = await facts();
     expect(after.users).toMatchObject([{ [field]: value }]);
     expect(after.audits).toHaveLength(1);
@@ -1388,9 +1381,12 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       name: "Duplicate",
       userType: UserType.Formal,
     });
-    const body = await response.json();
+    const body = await readAdminError(response);
     expect(response.status).toBe(409);
-    expect(body).toMatchObject({ code: DirectoryErrorCode.UsernameAlreadyExists, message: "用户名已存在" });
+    expect(body).toMatchObject({
+      serviceCode: DirectoryErrorCode.UsernameAlreadyExists,
+      serviceMessage: "用户名已存在",
+    });
     expect(await facts()).toEqual(before);
     expect(command.random.password).not.toHaveBeenCalled();
   });

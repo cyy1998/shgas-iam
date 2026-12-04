@@ -5,7 +5,7 @@
 ## 逻辑拓扑
 
 - **入口与网关**：浏览器（`apps/admin`、`apps/sso` 静态资源）与第三方协议客户端经 **APISIX** 访问后端与业务 upstream；APISIX 通过 `forward-auth` 将用户会话鉴权转给 `sso-api`，将应用密钥鉴权转给 `integration-api`。配置调用方直连或经管理网访问 `apps/gateway`（`@iam/gateway-apisix`），后者只读认证 PostgreSQL Client 记录并调用 APISIX Admin API（底层存 etcd）。
-- **无同步 RPC 的运行时**：`apps/auth-api`（认证/能力发现/风控/企微扫码/短信/账号自助）、`apps/sso-api`（Custom SSO/OIDC/网关用户鉴权）、`apps/integration-api`（M2M 鉴权/目录查询/委托/历史集成写）、`apps/admin-api`（Admin REST/tRPC）、`apps/worker`（队列消费/周期 repair/任职日度任务）与 `apps/ops`（一次性人工维护 CLI）均为 Bun 进程，各自经共享 `packages/*` 直连 PostgreSQL 与 Redis，**三个公共后端之间无同步 HTTP RPC**。每个 `auth-api` 与 `sso-api` 容器实例绑定单一入口 origin（`IAM_AUTH_API_SSO_ORIGIN`、`IAM_SSO_API_SSO_ORIGIN`），应用代码不含内外网分支；多入口（如内网与公网）部署使用同一镜像按入口分别运行独立容器实例，由 APISIX 按 `http_host` 分发。
+- **无同步 RPC 的运行时**：`apps/auth-api`（认证/能力发现/风控/企微扫码/短信/账号自助）、`apps/sso-api`（Custom SSO/OIDC/网关用户鉴权）、`apps/integration-api`（M2M 鉴权/目录查询/委托/历史集成写）、`apps/admin-api`（Admin tRPC）、`apps/worker`（队列消费/周期 repair/任职日度任务）与 `apps/ops`（一次性人工维护 CLI）均为 Bun 进程，各自经共享 `packages/*` 直连 PostgreSQL 与 Redis，**三个公共后端之间无同步 HTTP RPC**。每个 `auth-api` 与 `sso-api` 容器实例绑定单一入口 origin（`IAM_AUTH_API_SSO_ORIGIN`、`IAM_SSO_API_SSO_ORIGIN`），应用代码不含内外网分支；多入口（如内网与公网）部署使用同一镜像按入口分别运行独立容器实例，由 APISIX 按 `http_host` 分发。
 - **外部出口**：`auth-api` 连接短信网关与企业微信，`integration-api` 按需连接短信网关；外部发送均不可随数据库事务回滚。
 
 ### 请求入口与后台任务
@@ -18,9 +18,9 @@
 | `/api/iam/auth/*`，以及固定的 `/sso/thirdparty/*`、`/sso/third-party/wx`、`/sso/wechat-qr/mobile/*` | Auth API            |
 | `/sso/*` 在线协议、`/oidc` 及子路径、`/api/iam/sso/authz`、`/api/iam/sso/user-info`                 | SSO API             |
 | `/api/iam/internal/*`、`/api/iam/delegations` 及子路径                                              | Integration API     |
-| `/api/iam/admin/*`、`/api/iam/rpc/*`                                                                | Admin API           |
+| `/api/iam/rpc/*`                                                                                    | Admin API           |
 
-- **仓库布局与禁改目录**：`pnpm` workspace 包含 `apps/*`、`packages/*` 与 `e2e/system`，仓库级部署配置位于工作区包之外的 `docker/`。**`apps/admin-api/static/` 与 `apps/sso/public/cap/` 为 vendored 静态资源，非任务明确要求禁止手改**（生成产物 `**/dist/`、`**/out/`、`**/coverage/`、`**/test-results/`、`**/node_modules/` 同理）。
+- **仓库布局与禁改目录**：`pnpm` workspace 包含 `apps/*`、`packages/*` 与 `e2e/system`，仓库级部署配置位于工作区包之外的 `docker/`。**`apps/sso/public/cap/` 为 vendored 静态资源，非任务明确要求禁止手改**（生成产物 `**/dist/`、`**/out/`、`**/coverage/`、`**/test-results/`、`**/node_modules/` 同理）。
 
 ## 信任边界
 

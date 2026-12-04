@@ -11,9 +11,7 @@ import {
   RoleUpdateDtoSchema,
 } from "@admin-api/services/role/role.schema";
 import type { RoleService } from "@admin-api/services/role/role.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { z } from "zod";
-import type * as routes from "./role.routes";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";
 
 export interface CreateRoleAdapterDeps {
@@ -36,7 +34,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
   const searchRole = defineAdminApiQueryOperation({
     operationId: "admin.role.search",
     input: RolePaginationQueryDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof RolePaginationQueryDtoSchema>,
+
     handler: async (input) => {
       const { result, ...rest } = await deps.roleService.searchRolesForAdmin(input);
       return { result: result.map((row) => toRoleVo(row)), ...rest };
@@ -46,14 +44,14 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
   const getRole = defineAdminApiQueryOperation({
     operationId: "admin.role.detail",
     input: z.object({ roleCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { roleCode: string },
+
     handler: async ({ roleCode }) => toRoleDetailVo(await deps.roleService.getRoleDetailByCode(roleCode)),
   });
 
   const createRole = defineAdminApiMutationOperation({
     operationId: "admin.role.create",
     input: RoleCreateDtoSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof RoleCreateDtoSchema>,
+
     handler: async (input, context) => {
       const outcome = await deps.roleService.createRole(input, resolveAdminAuditContext(context));
       return { ...outcome, result: toRoleDetailVo(outcome.result) };
@@ -66,10 +64,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       roleCode: z.string(),
       data: RoleUpdateDtoSchema,
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      data: c.req.valid("json") as z.infer<typeof RoleUpdateDtoSchema>,
-    }),
+
     handler: async ({ roleCode, data }, context) =>
       deps.roleService.updateRole(roleCode, data, resolveAdminAuditContext(context)),
   });
@@ -80,10 +75,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       roleCode: z.string(),
       status: RoleStatusUpdateDtoSchema.shape.status,
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      status: (c.req.valid("json") as z.infer<typeof RoleStatusUpdateDtoSchema>).status,
-    }),
+
     handler: async ({ roleCode, status }, context) =>
       deps.roleService.updateRoleStatus(roleCode, status, resolveAdminAuditContext(context)),
   });
@@ -91,7 +83,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
   const deleteRole = defineAdminApiMutationOperation({
     operationId: "admin.role.delete",
     input: z.object({ roleCode: z.string() }),
-    restInput: (c) => c.req.valid("param") as { roleCode: string },
+
     handler: ({ roleCode }, context) => deps.roleService.deleteRole(roleCode, resolveAdminAuditContext(context)),
   });
 
@@ -101,10 +93,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       roleCode: z.string(),
       query: RoleAssignmentPaginationQueryDtoSchema,
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      query: c.req.valid("json") as z.infer<typeof RoleAssignmentPaginationQueryDtoSchema>,
-    }),
+
     handler: async ({ roleCode, query }) => {
       const { result, ...rest } = await deps.roleService.searchAssignments(roleCode, query);
       return { result: result.map((row) => toRoleAssignmentVo(row)), ...rest };
@@ -117,10 +106,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       roleCode: z.string(),
       data: RoleAssignmentCreateDtoSchema,
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      data: c.req.valid("json") as z.infer<typeof RoleAssignmentCreateDtoSchema>,
-    }),
+
     handler: async ({ roleCode, data }, context) => {
       const outcome = await deps.roleService.createAssignment(roleCode, data, resolveAdminAuditContext(context));
       return { ...outcome, result: toRoleAssignmentVo(outcome.result) };
@@ -134,12 +120,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       assignmentId: z.number().int().positive(),
       includeDescendants: RoleAssignmentScopeUpdateDtoSchema.shape.includeDescendants,
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      assignmentId: (c.req.valid("param") as { assignmentId: number }).assignmentId,
-      includeDescendants: (c.req.valid("json") as z.infer<typeof RoleAssignmentScopeUpdateDtoSchema>)
-        .includeDescendants,
-    }),
+
     handler: async ({ roleCode, assignmentId, includeDescendants }, context) =>
       deps.roleService.updateAssignmentScope(
         roleCode,
@@ -155,10 +136,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       roleCode: z.string(),
       assignmentId: z.number().int().positive(),
     }),
-    restInput: (c) => ({
-      roleCode: (c.req.valid("param") as { roleCode: string }).roleCode,
-      assignmentId: (c.req.valid("param") as { assignmentId: number }).assignmentId,
-    }),
+
     handler: ({ roleCode, assignmentId }, context) =>
       deps.roleService.deleteAssignment(roleCode, assignmentId, resolveAdminAuditContext(context)),
   });
@@ -180,17 +158,6 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
 
   return {
     roleAdminRouter,
-    roleAssignmentCreate: createAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentCreate>>(),
-    roleAssignmentDelete: deleteAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentDelete>>(),
-    roleAssignmentScopeUpdate:
-      updateAssignmentScope.toHandler<AdminRouteHandler<typeof routes.roleAssignmentScopeUpdate>>(),
-    roleAssignmentsSearch: searchAssignment.toHandler<AdminRouteHandler<typeof routes.roleAssignmentsSearch>>(),
-    roleCreate: createRole.toHandler<AdminRouteHandler<typeof routes.roleCreate>>(),
-    roleDelete: deleteRole.toHandler<AdminRouteHandler<typeof routes.roleDelete>>(),
-    roleDetail: getRole.toHandler<AdminRouteHandler<typeof routes.roleDetail>>(),
-    rolesSearch: searchRole.toHandler<AdminRouteHandler<typeof routes.rolesSearch>>(),
-    roleStatusUpdate: updateRoleStatus.toHandler<AdminRouteHandler<typeof routes.roleStatusUpdate>>(),
-    roleUpdate: updateRole.toHandler<AdminRouteHandler<typeof routes.roleUpdate>>(),
   };
 }
 

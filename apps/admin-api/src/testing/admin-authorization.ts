@@ -5,7 +5,7 @@ import {
 } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { AdminOrganizationResponsibilityAuthorization } from "@admin-api/services/admin-authorization/admin-organization-responsibility-authorization.type";
 import type { AdminAuditContext } from "@admin-api/services/audit/audit.context";
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 
 export const testAdminAuthorizationPolicy = createAdminAuthorizationPolicy({
   hrAdministrationScopeResolver: {
@@ -48,8 +48,8 @@ export function getTestAdminAuthorizationValue(key: string) {
   return undefined;
 }
 
-export function addTestAdminAuthorizationMiddleware(
-  app: Hono,
+export function addTestAdminAuthorizationMiddleware<E extends Env>(
+  app: Hono<E>,
   roles: string[] = ["iam:admin"],
   actor?: { userId: number; username: string },
 ) {

@@ -445,7 +445,7 @@ async function verifyRoutes(
   const routes = [
     ["/portal/login", 200],
     ["/iam-admin/", 200],
-    ["/api/iam/admin/users/search", 403],
+    ["/api/iam/rpc/admin.user.search", 403],
     ["/api/iam/auth/capabilities", 200],
     ["/e2e/oidc/callback", 200],
     ["/oidc/.well-known/openid-configuration", 200],

@@ -1,10 +1,14 @@
 import { beforeEach, expect, test } from "bun:test";
-import { createAdminApiRouteComposition } from "@admin-api/composition/routes";
 import { createClientAdmissionManagement } from "@admin-api/composition/services/client-admission-management";
-import { createAdminRestAuthorizationHandler } from "@admin-api/services/admin-authorization/admin-authorization.context";
+import { createClientAdmissionAdapter } from "@admin-api/routes/admin/client-admission/client-admission.adapter";
+import {
+  mountAdminRpc,
+  readAdminError,
+  readAdminResult,
+  requestAdminMutation,
+  requestAdminQuery,
+} from "@admin-api/test/admin-rpc";
 import { addTestAdminAuthorizationMiddleware } from "@admin-api/testing/admin-authorization";
-import { createRouter } from "@iam/api-core/core/create-router";
-import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   CommonErrorCode,
   OrganizationResponsibilityAssignmentStatus,
@@ -27,10 +31,8 @@ import {
 } from "@iam/db/testing/seed";
 import { publishUserDocument } from "@iam/documents/testing";
 import { createCurrentUserDocumentProjectionBundle } from "@iam/documents/user/worker";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
-import { requestAdminJson } from "../support/admin-harness";
+import { Hono } from "hono";
 
 const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
@@ -44,55 +46,35 @@ beforeEach(async () => {
 });
 
 const logger = { bindings: () => ({}), error() {}, warn() {}, info() {} };
-const path = "/admin/clients/expense/admission";
+const expense = { clientCode: "expense" };
 
 function app(
   roles = ["iam:admin"],
   invalidateClient: (clientCode: string) => Promise<void> = async () => {},
   requestLogger = logger,
 ) {
-  const candidate = createAdminApiRouteComposition({
-    auditService: {},
-    runtime: { random: {} },
-    services: {
-      client: {},
-      clientAdmission: createClientAdmissionManagement({
-        db: getPg().db,
-        adminClientCodes: ["admin-portal"],
-        invalidation: { invalidateClient },
-        logger,
-      }),
-      clientSso: { service: {} },
-    },
-    useCases: {
-      employment: {},
-      organizationResponsibility: {},
-    },
-  } as never);
-  const router = createRouter();
-  addTestAdminAuthorizationMiddleware(router as never, roles);
-  router.onError(createErrorHandler(requestLogger as never));
-  router.use("/admin/*", async (c, next) => {
-    c.set("tierBasePath" as never, "/admin" as never);
+  const admission = createClientAdmissionManagement({
+    db: getPg().db,
+    adminClientCodes: ["admin-portal"],
+    invalidation: { invalidateClient },
+    logger,
+  });
+  const app = new Hono();
+  addTestAdminAuthorizationMiddleware(app, roles);
+  app.use("*", async (c, next) => {
+    c.set("logger" as never, requestLogger as never);
     await next();
   });
-  router.use("/admin/*", createAdminRestAuthorizationHandler(candidate.restOperationSurface));
-  const admission = candidate.routes["./src/routes/admin/client-admission/client-admission.index.ts"];
-  if (!admission) throw new Error("Application admission REST route is not mounted");
-  router.route("/admin", admission.default);
-  router.all("/rpc/*", (c) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: c.req.raw,
-      router: candidate.appRouter,
-      createContext: () => ({ hono: c }),
-    }),
-  );
-  return router;
+  mountAdminRpc(app, { clientAdmission: createClientAdmissionAdapter(admission).trpc });
+  return app;
 }
 
-async function responseData(response: Response) {
-  return z.object({ data: z.unknown() }).parse(await response.json()).data;
+function detail(app: Hono, target = expense) {
+  return requestAdminQuery(app, "admin.clientAdmission.detail", target);
+}
+
+function command(app: Hono, procedure: "save" | "preview" | "setEnabled", data: object, target = expense) {
+  return requestAdminMutation(app, `admin.clientAdmission.${procedure}`, { ...target, data });
 }
 
 const allowedActions = { save: true, preview: true, setEnabled: true };
@@ -122,17 +104,17 @@ test("a rolled-back policy save hides database diagnostics from the response and
     await getPg().sql`
       create trigger admission_test_write_failure before update of admission_filter on client
       for each row execute function admission_test_write_failure()`;
-    const failed = await requestAdminJson(application, path, { filter });
+    const failed = await command(application, "save", { filter });
     expect(failed.status).toBe(500);
     const response = await failed.json();
-    expect(response).toMatchObject({ code: CommonErrorCode.InternalError });
+    expect(response).toMatchObject({ error: { data: { serviceCode: CommonErrorCode.InternalError } } });
     expect(JSON.stringify(response)).not.toContain(filter.value);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ errorMessage: "Client admission policy storage update failed" });
     expect(Bun.inspect(errors)).not.toContain(filter.value);
     expect(invalidations).toBe(0);
-    const policy = await application.request(path);
-    expect(await responseData(policy)).toEqual({ enabled: false, filter: null, allowedActions });
+    const policy = await detail(application);
+    expect(await readAdminResult(policy)).toEqual({ enabled: false, filter: null, allowedActions });
     const audit = await getPg().db.query.auditLogs.findMany({ where: { targetCode: "expense" } });
     expect(audit).toEqual([]);
   } finally {
@@ -145,16 +127,16 @@ const formal = { field: "userType", op: "eq", value: UserType.Formal } as const;
 
 test("saving an application admission expression persists the policy while disabled and records redacted audit", async () => {
   const application = app();
-  const initial = await application.request(path);
+  const initial = await detail(application);
   expect(initial.status).toBe(200);
-  expect(await responseData(initial)).toEqual({ enabled: false, filter: null, allowedActions });
+  expect(await readAdminResult(initial)).toEqual({ enabled: false, filter: null, allowedActions });
 
-  const saved = await requestAdminJson(application, path, { filter: formal });
+  const saved = await command(application, "save", { filter: formal });
   expect(saved.status).toBe(200);
-  expect(await responseData(saved)).toEqual({ changed: true, result: { enabled: false, filter: formal } });
+  expect(await readAdminResult(saved)).toEqual({ changed: true, result: { enabled: false, filter: formal } });
 
-  const reopened = await app().request(path);
-  expect(await responseData(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
+  const reopened = await detail(app());
+  expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
 
   const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(1);
@@ -169,31 +151,30 @@ test("saving an application admission expression persists the policy while disab
 
 test("full administrators can enable, disable and re-enable a saved condition for only the target application", async () => {
   const application = app();
-  const enabledPath = `${path}/enabled`;
-  expect((await requestAdminJson(application, enabledPath, { enabled: true })).status).toBe(400);
+  expect((await command(application, "setEnabled", { enabled: true })).status).toBe(400);
 
   const filter = { field: "username", op: "eq", value: "admission-condition-sentinel" };
-  expect((await requestAdminJson(application, path, { filter })).status).toBe(200);
-  const before = await application.request(path);
-  expect(await responseData(before)).toEqual({ enabled: false, filter, allowedActions });
+  expect((await command(application, "save", { filter })).status).toBe(200);
+  const before = await detail(application);
+  expect(await readAdminResult(before)).toEqual({ enabled: false, filter, allowedActions });
 
   for (const enabled of [true, false, true]) {
-    const update = await requestAdminJson(application, enabledPath, { enabled });
+    const update = await command(application, "setEnabled", { enabled });
     expect(update.status).toBe(200);
-    expect(await responseData(update)).toEqual({ changed: true, result: { enabled } });
-    const detail = await application.request(path);
-    expect(await responseData(detail)).toEqual({ enabled, filter, allowedActions });
+    expect(await readAdminResult(update)).toEqual({ changed: true, result: { enabled } });
+    const updated = await detail(application);
+    expect(await readAdminResult(updated)).toEqual({ enabled, filter, allowedActions });
   }
 
-  const noChange = await requestAdminJson(application, "/rpc/admin.clientAdmission.setEnabled", {
+  const noChange = await requestAdminMutation(application, "admin.clientAdmission.setEnabled", {
     clientCode: "expense",
     data: { enabled: true },
   });
   expect(noChange.status).toBe(200);
   expect(await noChange.json()).toEqual({ result: { data: { changed: false, result: { enabled: true } } } });
 
-  const unrelated = await application.request("/admin/clients/unrelated/admission");
-  expect(await responseData(unrelated)).toEqual({ enabled: false, filter: null, allowedActions });
+  const unrelated = await requestAdminQuery(application, "admin.clientAdmission.detail", { clientCode: "unrelated" });
+  expect(await readAdminResult(unrelated)).toEqual({ enabled: false, filter: null, allowedActions });
   const audits = await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } });
   expect(audits.map(({ action, targetCode }) => ({ action, targetCode }))).toEqual([
     { action: "admin.client.admission.save", targetCode: "expense" },
@@ -213,7 +194,7 @@ test("a stored object without a valid condition cannot be enabled", async () => 
     .db.update(clients)
     .set({ admissionFilter: { and: [] } })
     .where(eq(clients.clientCode, "expense"));
-  expect((await requestAdminJson(app(), `${path}/enabled`, { enabled: true })).status).toBe(400);
+  expect((await command(app(), "setEnabled", { enabled: true })).status).toBe(400);
   const client = await getPg().db.query.clients.findFirst({ where: { clientCode: "expense" } });
   expect(client).toMatchObject({ admissionEnabled: false, admissionFilter: { and: [] } });
   const audits = await getPg().db.query.auditLogs.findMany();
@@ -222,7 +203,7 @@ test("a stored object without a valid condition cannot be enabled", async () => 
 
 test("tRPC returns only trial status for an unsaved condition", async () => {
   const application = app();
-  const trial = await requestAdminJson(application, "/rpc/admin.clientAdmission.preview", {
+  const trial = await requestAdminMutation(application, "admin.clientAdmission.preview", {
     clientCode: "expense",
     data: { userId: 1, filter: formal },
   });
@@ -246,16 +227,16 @@ test("trial evaluation uses published facts and leaves the saved policy and audi
   await getPg().db.update(users).set({ userType: UserType.External }).where(eq(users.id, user.id));
 
   const application = app();
-  const match = await requestAdminJson(application, `${path}/preview`, { userId: user.id, filter: formal });
+  const match = await command(application, "preview", { userId: user.id, filter: formal });
   expect(match.status).toBe(200);
-  expect(await responseData(match)).toEqual({ status: "match" });
+  expect(await readAdminResult(match)).toEqual({ status: "match" });
 
   const external = { ...formal, value: UserType.External };
-  const mismatch = await requestAdminJson(application, `${path}/preview`, { userId: user.id, filter: external });
-  expect(await responseData(mismatch)).toEqual({ status: "no-match" });
+  const mismatch = await command(application, "preview", { userId: user.id, filter: external });
+  expect(await readAdminResult(mismatch)).toEqual({ status: "no-match" });
 
-  const unchanged = await application.request(path);
-  expect(await responseData(unchanged)).toEqual({ enabled: false, filter: null, allowedActions });
+  const unchanged = await detail(application);
+  expect(await readAdminResult(unchanged)).toEqual({ enabled: false, filter: null, allowedActions });
   const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(0);
 });
@@ -343,9 +324,9 @@ test("trial evaluates independently scoped employments, role visibility, subtree
 
   const application = app();
   async function preview(userId: number, filter: unknown, expected: "match" | "no-match") {
-    const trial = await requestAdminJson(application, `${path}/preview`, { userId, filter });
+    const trial = await command(application, "preview", { userId, filter });
     expect(trial.status).toBe(200);
-    expect(await responseData(trial)).toEqual({ status: expected });
+    expect(await readAdminResult(trial)).toEqual({ status: expected });
   }
   const hasEmployment = (where: unknown) => ({ exists: { path: "employments", where } });
   const orgSubtree = (code: string) => ({
@@ -387,15 +368,15 @@ test("trial evaluates independently scoped employments, role visibility, subtree
     "no-match",
   );
 
-  expect((await requestAdminJson(application, path, { filter: hasEmployment(finance) })).status).toBe(200);
+  expect((await command(application, "save", { filter: hasEmployment(finance) })).status).toBe(200);
   await getPg().db.update(organizations).set({ orgCode: "FIN-NEW" }).where(eq(organizations.id, 10));
   await preview(10, hasEmployment(finance), "match");
   await publish(10, "2");
   await preview(10, hasEmployment(finance), "no-match");
   await getPg().db.update(organizations).set({ orgCode: "FIN" }).where(eq(organizations.id, 12));
   await publish(10, "3");
-  const reopened = await application.request(path);
-  expect(await responseData(reopened)).toEqual({ enabled: false, filter: hasEmployment(finance), allowedActions });
+  const reopened = await detail(application);
+  expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: hasEmployment(finance), allowedActions });
   await preview(10, hasEmployment(finance), "match");
 });
 
@@ -403,18 +384,15 @@ test("HR cannot manage admission and full administrators cannot configure a mana
   const hr = app(["iam:hr-admin"]);
   const manage = app();
   for (const [application, target, status] of [
-    [hr, path, 403],
-    [manage, "/admin/clients/admin-portal/admission", 404],
+    [hr, expense, 403],
+    [manage, { clientCode: "admin-portal" }, 404],
   ] as const) {
-    const detail = await application.request(target);
-    expect(detail.status).toBe(status);
-    expect((await requestAdminJson(application, target, { filter: formal })).status).toBe(status);
-    const trial = await requestAdminJson(application, `${target}/preview`, { userId: 1, filter: formal });
-    expect(trial.status).toBe(status);
-    const enabled = await requestAdminJson(application, `${target}/enabled`, { enabled: true });
-    expect(enabled.status).toBe(status);
+    expect((await detail(application, target)).status).toBe(status);
+    expect((await command(application, "save", { filter: formal }, target)).status).toBe(status);
+    expect((await command(application, "preview", { userId: 1, filter: formal }, target)).status).toBe(status);
+    expect((await command(application, "setEnabled", { enabled: true }, target)).status).toBe(status);
   }
-  const hrRpc = await requestAdminJson(hr, "/rpc/admin.clientAdmission.setEnabled", {
+  const hrRpc = await requestAdminMutation(hr, "admin.clientAdmission.setEnabled", {
     clientCode: "expense",
     data: { enabled: false },
   });
@@ -428,8 +406,8 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
   if (!user) throw new Error("User fixture unavailable");
   const application = app();
   const input = { userId: user.id, filter: formal };
-  const missing = await requestAdminJson(application, `${path}/preview`, input);
-  expect(await responseData(missing)).toEqual({ status: "unavailable" });
+  const missing = await command(application, "preview", input);
+  expect(await readAdminResult(missing)).toEqual({ status: "unavailable" });
 
   const metadata = {
     userId: user.id,
@@ -441,23 +419,23 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
   await getPg()
     .db.insert(userDocuments)
     .values({ ...metadata, searchVisible: false });
-  const tombstoned = await requestAdminJson(application, `${path}/preview`, input);
-  expect(await responseData(tombstoned)).toEqual({ status: "unavailable" });
+  const tombstoned = await command(application, "preview", input);
+  expect(await readAdminResult(tombstoned)).toEqual({ status: "unavailable" });
 
   await publishUserDocument(getPg().db, user.id);
   await getPg()
     .db.update(userDocuments)
     .set({ roleKeys: ["drift"] })
     .where(eq(userDocuments.userId, user.id));
-  const drifted = await requestAdminJson(application, `${path}/preview`, input);
-  expect(await responseData(drifted)).toEqual({ status: "match" });
+  const drifted = await command(application, "preview", input);
+  expect(await readAdminResult(drifted)).toEqual({ status: "match" });
 
   await getPg()
     .db.update(userDocuments)
     .set({ publicEmployments: [{}], employmentRoles: { global: [[]], clients: {} } })
     .where(eq(userDocuments.userId, user.id));
-  const invalid = await requestAdminJson(application, `${path}/preview`, input);
-  expect(await responseData(invalid)).toEqual({ status: "unavailable" });
+  const invalid = await command(application, "preview", input);
+  expect(await readAdminResult(invalid)).toEqual({ status: "unavailable" });
 });
 
 test("a failure propagating a committed save reports the existing recovery result and preserves the redacted audit", async () => {
@@ -467,12 +445,12 @@ test("a failure propagating a committed save reports the existing recovery resul
     invalidations++;
     throw new Error("Test snapshot unavailable");
   });
-  const result = await requestAdminJson(application, path, { filter: formal });
+  const result = await command(application, "save", { filter: formal });
   expect(result.status).toBe(500);
-  expect(await result.json()).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
+  expect(await readAdminError(result)).toMatchObject({ serviceCode: DirectoryErrorCode.AdminMutationCommitted });
   expect(invalidations).toBe(1);
-  const reopened = await application.request(path);
-  expect(await responseData(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
+  const reopened = await detail(application);
+  expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
   const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(1);
   expect(audits[0]?.details).toMatchObject({ changed: true, enabled: false });

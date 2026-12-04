@@ -208,7 +208,6 @@ describe("Admin Authorization Policy", () => {
       "admin.organizationResponsibility.listAssignments",
       "admin.organizationResponsibility.searchAssignments",
       "admin.organizationResponsibility.detailAssignment",
-      "admin.organizationResponsibility.scopedDetailAssignment",
       "admin.organizationResponsibility.createAssignment",
       "admin.organizationResponsibility.pauseAssignment",
       "admin.organizationResponsibility.resumeAssignment",
@@ -579,24 +578,15 @@ describe("Admin Authorization Policy", () => {
       hrAdministrationScopeResolver: { resolveForActor: async () => null },
     });
 
-    for (const input of [
-      { operationInput: { target } },
-      { operationInputSource: "rest-request" as const, operationInput: { body: { target } } },
-    ]) {
-      const failure = await policy
-        .assertOperationAllowed({
-          actor: actor(["iam:user"]),
-          operationId: "admin.sessionManagement.revokeSessions",
-          ...input,
-        })
-        .catch((error) => error);
-
-      expect(failure).toMatchObject({ httpStatus: 403 });
-    }
-    expect(warn.mock.calls.map(([fields]) => fields.resourceIdentifier)).toEqual([
-      resourceIdentifier,
-      resourceIdentifier,
-    ]);
+    const failure = await policy
+      .assertOperationAllowed({
+        actor: actor(["iam:user"]),
+        operationId: "admin.sessionManagement.revokeSessions",
+        operationInput: { target },
+      })
+      .catch((error) => error);
+    expect(failure).toMatchObject({ httpStatus: 403 });
+    expect(warn.mock.calls.map(([fields]) => fields.resourceIdentifier)).toEqual([resourceIdentifier]);
   });
 
   test("uses a safe Create identifier when the operation gate rejects Organization Responsibility input", async () => {

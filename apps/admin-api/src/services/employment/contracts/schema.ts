@@ -1,6 +1,6 @@
-import { z } from "@hono/zod-openapi";
 import { selectEmploymentSchema, selectUserSchema } from "@iam/db/schema";
 import { OrganizationSchema } from "@iam/domain/organization";
+import { z } from "zod";
 import { PositionDtoSchema } from "../../position/contracts";
 
 export const EmploymentSchema = z.object(selectEmploymentSchema.shape);
@@ -15,13 +15,13 @@ export const EmploymentUserSummarySchema = DbUserSchema.pick({
   name: true,
   mobile: true,
   wxId: true,
-}).openapi("EmploymentUserSummary");
+});
 
 export const EmploymentPositionSummarySchema = PositionDtoSchema.pick({
   id: true,
   posCode: true,
   posName: true,
-}).openapi("EmploymentPositionSummary");
+});
 
 export const EmploymentOrgNodeSchema = OrganizationSchema.pick({
   id: true,
@@ -32,20 +32,16 @@ export const EmploymentOrgNodeSchema = OrganizationSchema.pick({
   parentId: true,
   isVirtual: true,
   isEntity: true,
-})
-  .extend({
-    pathIndex: z.number().int().nonnegative().openapi({ example: 0 }),
-    distanceToAssignedOrg: z.number().int().nonnegative().openapi({ example: 1 }),
-  })
-  .openapi("EmploymentOrgNode");
+}).extend({
+  pathIndex: z.number().int().nonnegative(),
+  distanceToAssignedOrg: z.number().int().nonnegative(),
+});
 
-export const EmploymentOrganizationContextSchema = z
-  .object({
-    assignedOrg: EmploymentOrgNodeSchema,
-    fullOrgPath: z.array(EmploymentOrgNodeSchema),
-    companyNodes: z.array(EmploymentOrgNodeSchema),
-  })
-  .openapi("EmploymentOrganizationContext");
+export const EmploymentOrganizationContextSchema = z.object({
+  assignedOrg: EmploymentOrgNodeSchema,
+  fullOrgPath: z.array(EmploymentOrgNodeSchema),
+  companyNodes: z.array(EmploymentOrgNodeSchema),
+});
 
 export const EmploymentDetailSchema = EmploymentSchema.extend({
   user: DbUserSchema,
@@ -72,8 +68,7 @@ export const EmploymentDtoSchema = EmploymentSchema.pick({
     position: EmploymentPositionSummarySchema,
     organization: EmploymentOrganizationContextSchema,
   })
-  .required()
-  .openapi("EmploymentDto");
+  .required();
 
 export function toEmploymentDto(input: unknown) {
   const { user, position, organization, ...employment } = EmploymentDetailSchema.parse(input);
@@ -96,8 +91,5 @@ export function toEmploymentDto(input: unknown) {
 }
 
 export const EmploymentDetailDtoSchema = EmploymentDtoSchema.extend({
-  roles: z
-    .array(z.string())
-    .default([])
-    .openapi({ example: ["tender:default-user"] }),
-}).openapi("EmploymentDetailDto");
+  roles: z.array(z.string()).default([]),
+});

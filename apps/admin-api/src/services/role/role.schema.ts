@@ -1,6 +1,5 @@
 import { createPageQuerySchema } from "@admin-api/lib/pagination/schema";
 import { RoleClientSummaryDtoSchema, RoleDetailDtoSchema, RoleDtoSchema } from "@admin-api/services/role/contracts";
-import { z } from "@hono/zod-openapi";
 import {
   GLOBAL_ROLE_PREFIX,
   isGlobalRoleCode,
@@ -9,6 +8,7 @@ import {
   RoleType,
 } from "@iam/contracts-core";
 import { insertRoleSchema, updateRoleSchema } from "@iam/db/schema";
+import { z } from "zod";
 
 export {
   RoleAssignmentDtoSchema,
@@ -24,39 +24,37 @@ export {
 export const RolePaginationQueryDtoSchema = createPageQuerySchema(
   z.object({
     fuzzyConditions: z.object({
-      text: z.string().optional().openapi({ example: "admin" }),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      clientCode: z.string().optional().openapi({ example: "portal" }),
+      clientCode: z.string().optional(),
       roleType: z.enum(RoleType).optional(),
-      status: z.enum(RoleStatus).optional().openapi({ example: RoleStatus.Enable }),
+      status: z.enum(RoleStatus).optional(),
     }),
   }),
-).openapi("RolePaginationQueryDto");
+);
 
 const RoleCreateFieldsSchema = z.object(
   insertRoleSchema.pick({ roleCode: true, roleName: true, roleKind: true, status: true, description: true }).shape,
 );
 
-export const RoleCreateDtoSchema = z
-  .union([
-    RoleCreateFieldsSchema.extend({
-      roleType: z.literal(RoleType.Client).optional(),
-      clientCode: z.string().min(1).max(64).openapi({ example: "portal" }),
-      roleCode: RoleCreateFieldsSchema.shape.roleCode.refine(
-        (code) => !code.startsWith(GLOBAL_ROLE_PREFIX),
-        "global: 前缀仅用于全局角色",
-      ),
-    }).strict(),
-    RoleCreateFieldsSchema.extend({
-      roleType: z.literal(RoleType.Global),
-      roleCode: RoleCreateFieldsSchema.shape.roleCode.refine(
-        isGlobalRoleCode,
-        "全局角色编码必须包含 global: 前缀和非空后缀",
-      ),
-    }).strict(),
-  ])
-  .openapi("RoleCreateDto");
+export const RoleCreateDtoSchema = z.union([
+  RoleCreateFieldsSchema.extend({
+    roleType: z.literal(RoleType.Client).optional(),
+    clientCode: z.string().min(1).max(64),
+    roleCode: RoleCreateFieldsSchema.shape.roleCode.refine(
+      (code) => !code.startsWith(GLOBAL_ROLE_PREFIX),
+      "global: 前缀仅用于全局角色",
+    ),
+  }).strict(),
+  RoleCreateFieldsSchema.extend({
+    roleType: z.literal(RoleType.Global),
+    roleCode: RoleCreateFieldsSchema.shape.roleCode.refine(
+      isGlobalRoleCode,
+      "全局角色编码必须包含 global: 前缀和非空后缀",
+    ),
+  }).strict(),
+]);
 
 export const RoleInclusionEndpointDtoSchema = RoleDtoSchema.pick({
   id: true,
@@ -69,7 +67,7 @@ export const RoleInclusionEndpointDtoSchema = RoleDtoSchema.pick({
 export const AdminRoleDetailDtoSchema = RoleDetailDtoSchema.extend({
   members: z.array(RoleInclusionEndpointDtoSchema),
   containers: z.array(RoleInclusionEndpointDtoSchema),
-}).openapi("AdminRoleDetailDto");
+});
 
 const RoleInclusionPatchSchema = z
   .strictObject({
@@ -90,36 +88,31 @@ export const RoleUpdateDtoSchema = z
     }).shape,
   )
   .extend({ inclusions: RoleInclusionPatchSchema.optional() })
-  .strict()
-  .openapi("RoleUpdateDto");
+  .strict();
 
-export const RoleStatusUpdateDtoSchema = z
-  .object({
-    status: z.enum(RoleStatus),
-  })
-  .openapi("RoleStatusUpdateDto");
+export const RoleStatusUpdateDtoSchema = z.object({
+  status: z.enum(RoleStatus),
+});
 
 export const RoleAssignmentPaginationQueryDtoSchema = createPageQuerySchema(
   z.object({
     fuzzyConditions: z.object({
-      text: z.string().optional().openapi({ example: "信息中心" }),
+      text: z.string().optional(),
     }),
     exactConditions: z.object({
-      targetType: z.enum(RoleAssignmentTargetType).optional().openapi({
-        example: RoleAssignmentTargetType.Organization,
-      }),
-      includeDescendants: z.boolean().optional().openapi({ example: true }),
+      targetType: z.enum(RoleAssignmentTargetType).optional(),
+      includeDescendants: z.boolean().optional(),
     }),
   }),
-).openapi("RoleAssignmentPaginationQueryDto");
+);
 
 export const RoleAssignmentCreateDtoSchema = z
   .object({
     targetType: z.enum(RoleAssignmentTargetType),
-    orgCode: z.string().min(1).max(128).optional().openapi({ example: "SR" }),
-    posCode: z.string().min(1).max(64).optional().openapi({ example: "P001" }),
-    employmentId: z.number().int().positive().optional().openapi({ example: 1001 }),
-    includeDescendants: z.boolean().optional().openapi({ example: true }),
+    orgCode: z.string().min(1).max(128).optional(),
+    posCode: z.string().min(1).max(64).optional(),
+    employmentId: z.number().int().positive().optional(),
+    includeDescendants: z.boolean().optional(),
   })
   .strict()
   .superRefine((dto, ctx) => {
@@ -135,11 +128,8 @@ export const RoleAssignmentCreateDtoSchema = z
     if (dto.targetType !== RoleAssignmentTargetType.Organization && dto.includeDescendants === true) {
       ctx.addIssue({ code: "custom", path: ["includeDescendants"], message: "includeDescendants 仅适用于组织分配" });
     }
-  })
-  .openapi("RoleAssignmentCreateDto");
+  });
 
-export const RoleAssignmentScopeUpdateDtoSchema = z
-  .object({
-    includeDescendants: z.boolean(),
-  })
-  .openapi("RoleAssignmentScopeUpdateDto");
+export const RoleAssignmentScopeUpdateDtoSchema = z.object({
+  includeDescendants: z.boolean(),
+});

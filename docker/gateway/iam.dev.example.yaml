@@ -126,7 +126,7 @@ routes:
     plugin_config: api
     plugins: *forwarded-proto-plugins
   - key: admin-api
-    uris: [/api/iam/admin/*, /api/iam/rpc/*]
+    uris: [/api/iam/rpc/*]
     upstream: admin-api
     plugin_config: api
     plugins:

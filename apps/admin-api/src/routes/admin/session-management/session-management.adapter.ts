@@ -3,11 +3,8 @@ import { router } from "@admin-api/lib/trpc";
 import { getAdminAuthorizationContext } from "@admin-api/services/admin-authorization/admin-authorization.context";
 import { resolveAdminAuditContext } from "@admin-api/services/audit/audit.context";
 import type { SessionManagementService } from "@admin-api/services/session-management/session-management.service";
-import type { AdminRouteHandler } from "@admin-api/types/lib";
 import { AuthzUnauthorizedError } from "@iam/runtime/errors";
 import type { Context } from "hono";
-import type { z } from "zod";
-import type * as routes from "./session-management.routes";
 import {
   SessionManagementListLoginRestrictionsInputSchema,
   SessionManagementListSessionsInputSchema,
@@ -31,7 +28,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   const listLoginRestrictions = defineAdminApiQueryOperation({
     operationId: "admin.sessionManagement.listLoginRestrictions",
     input: SessionManagementListLoginRestrictionsInputSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof SessionManagementListLoginRestrictionsInputSchema>,
+
     handler: async (input) => {
       const result = await deps.sessionManagementService.listLoginRestrictions({
         pageNum: input.pageNum,
@@ -45,7 +42,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   const listSessions = defineAdminApiQueryOperation({
     operationId: "admin.sessionManagement.listSessions",
     input: SessionManagementListSessionsInputSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof SessionManagementListSessionsInputSchema>,
+
     handler: async (input, context) => {
       const result = await deps.sessionManagementService.listSessions(
         {
@@ -72,7 +69,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   const revokeSessions = defineAdminApiMutationOperation({
     operationId: "admin.sessionManagement.revokeSessions",
     input: SessionManagementRevokeSessionsInputSchema,
-    restInput: (c) => c.req.valid("json") as z.infer<typeof SessionManagementRevokeSessionsInputSchema>,
+
     handler: async (input, context) => {
       const actor = getServerActor(context?.hono);
       const result = await deps.sessionManagementService.revokeSessions(
@@ -87,7 +84,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   const releaseLoginRestriction = defineAdminApiMutationOperation({
     operationId: "admin.sessionManagement.releaseLoginRestriction",
     input: SessionManagementReleaseLoginRestrictionInputSchema,
-    restInput: (c) => c.req.valid("param") as z.infer<typeof SessionManagementReleaseLoginRestrictionInputSchema>,
+
     handler: async (input, context) => {
       const result = await deps.sessionManagementService.releaseLoginRestriction(
         input,
@@ -105,13 +102,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   });
 
   return {
-    loginRestrictionRelease:
-      releaseLoginRestriction.toHandler<AdminRouteHandler<typeof routes.loginRestrictionRelease>>(),
-    loginRestrictionsSearch:
-      listLoginRestrictions.toHandler<AdminRouteHandler<typeof routes.loginRestrictionsSearch>>(),
     sessionManagementAdminRouter,
-    sessionsRevoke: revokeSessions.toHandler<AdminRouteHandler<typeof routes.sessionsRevoke>>(),
-    sessionsSearch: listSessions.toHandler<AdminRouteHandler<typeof routes.sessionsSearch>>(),
   };
 }
 

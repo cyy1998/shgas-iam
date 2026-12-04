@@ -10,6 +10,7 @@ import { relations } from "@iam/db/relations";
 import { createOrganizationDocumentWriteResources } from "@iam/jobs/documents/organization";
 import { createUserDocumentWriteResources } from "@iam/jobs/documents/user";
 import { createOwnedRedisClient } from "@iam/runtime/redis/connection";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { createAdminApiMiddlewares } from "./middlewares";
@@ -127,11 +128,13 @@ export async function createAdminApiComposition(
       unitOfWork,
       userReader: repositories.user,
     });
+    const db = compositionDb;
     const routeComposition = createAdminApiRouteComposition({
       auditService,
       runtime,
       services,
       useCases,
+      verifyDatabase: () => db.execute(sql`SELECT 1`),
     });
 
     return {
@@ -151,13 +154,7 @@ export async function createAdminApiComposition(
       services,
       useCases,
       routes: routeComposition.routes,
-      middlewares: await createAdminApiMiddlewares({
-        authorizationPolicy,
-        restOperationSurface: routeComposition.restOperationSurface,
-        runtime,
-        services,
-        subjectAccess: session.subjectAccessOperations,
-      }),
+      middlewares: createAdminApiMiddlewares(services.rootSecurity.authentication, authorizationPolicy),
     };
   } catch (error) {
     try {

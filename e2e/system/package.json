@@ -9,6 +9,7 @@
   "dependencies": {
     "@iam/contracts-auth": "workspace:*",
     "@iam/contracts-core": "workspace:*",
+    "@iam/contracts-directory": "workspace:*",
     "@iam/db": "workspace:*",
     "@iam/documents": "workspace:*",
     "@iam/domain": "workspace:*",

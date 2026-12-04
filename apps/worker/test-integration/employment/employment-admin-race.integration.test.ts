@@ -86,39 +86,27 @@ afterAll(async () => {
 
 for (const scenario of cases) {
   test(scenario.name, async () => {
-    const creation = await admin.request("/admin/employments/", {
-      method: "POST",
-      body: JSON.stringify({
-        username: `employee-${scenario.command}`,
-        orgCode: "RACE",
-        posCode: "RACE",
-        startTime: scenario.startTime,
-        endTime: scenario.endTime,
-        isPrimary: true,
-      }),
+    const creation = await admin.mutate("create", {
+      username: `employee-${scenario.command}`,
+      orgCode: "RACE",
+      posCode: "RACE",
+      startTime: scenario.startTime,
+      endTime: scenario.endTime,
+      isPrimary: true,
     });
     const {
-      data: {
-        changed,
-        result: { id },
-      },
-    } = z
-      .object({
-        data: z.object({ changed: z.boolean(), result: z.object({ id: z.number() }) }),
-      })
-      .parse(creation);
+      changed,
+      result: { id },
+    } = z.object({ changed: z.boolean(), result: z.object({ id: z.number() }) }).parse(creation);
     expect(changed).toBe(true);
-    const path = `/admin/employments/${id}`;
-    const initial = await admin.request(path);
+    const initial = await admin.detail(id);
     expect(initial).toMatchObject({
-      data: {
-        status: scenario.startTime === null ? EmploymentStatus.Enable : EmploymentStatus.Pending,
-        startTime: scenario.startTime,
-        endTime: scenario.endTime,
-      },
+      status: scenario.startTime === null ? EmploymentStatus.Enable : EmploymentStatus.Pending,
+      startTime: scenario.startTime,
+      endTime: scenario.endTime,
     });
 
-    let mutation: ReturnType<typeof admin.request> | undefined;
+    let mutation: ReturnType<typeof admin.mutate> | undefined;
     let worker: Awaited<ReturnType<typeof startEmploymentWorker>> | undefined;
     try {
       await pg.sql.begin(async (held) => {
@@ -127,8 +115,8 @@ for (const scenario of cases) {
         await held`SELECT id FROM employment WHERE id = ${id} FOR UPDATE`;
         mutation =
           scenario.command === "update"
-            ? admin.request(path, { method: "PUT", body: JSON.stringify({ startTime: null, endTime: extendedEnd }) })
-            : admin.request(`${path}/${scenario.command}`, { method: "POST" });
+            ? admin.mutate("update", { id, data: { startTime: null, endTime: extendedEnd } })
+            : admin.mutate(scenario.command, { id });
         void mutation.catch(() => {});
 
         const adminPid = await Promise.race([
@@ -148,12 +136,12 @@ for (const scenario of cases) {
       });
       if (!mutation) throw new Error("Expected an in-flight Admin mutation");
       const outcome = await mutation;
-      expect(outcome).toMatchObject({ data: { changed: true, result: null } });
+      expect(outcome).toMatchObject({ changed: true, result: null });
       if (!worker) throw new Error("Expected Worker to observe the locked Employment");
       await worker.waitForEvent("employment.lifecycle.completed");
 
-      const current = await admin.request(path);
-      expect(current).toMatchObject({ data: scenario.expected });
+      const current = await admin.detail(id);
+      expect(current).toMatchObject(scenario.expected);
       const events = await pg.db
         .select({ action: auditLogs.action, actorType: auditLogs.actorType })
         .from(auditLogs)
@@ -299,26 +287,29 @@ async function startAdmin(
   await waitForReadiness(
     running,
     async (signal) => {
-      const response = await fetch(`${origin}/admin/doc`, { signal });
-      const document = await response.json();
-      const schema = z.object({ info: z.object({ title: z.literal("管理端API") }) });
-      return response.ok && schema.safeParse(document).success ? true : undefined;
+      const response = await fetch(`${origin}/ready`, { signal });
+      const body = await response.json();
+      return response.ok && z.object({ status: z.literal("ok") }).safeParse(body).success ? true : undefined;
     },
     `server: ${origin}`,
   );
+  async function request(procedure: string, init?: RequestInit) {
+    const response = await fetch(`${origin}/rpc/admin.employment.${procedure}`, {
+      ...init,
+      headers: { Authorization: authorization, Client: clientCode, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        `Admin request ${init?.method ?? "GET"} ${procedure} returned ${response.status}: ${JSON.stringify(body)}`,
+      );
+    }
+    return z.object({ result: z.object({ data: z.unknown() }) }).parse(body).result.data;
+  }
   return {
-    async request(path: string, init?: RequestInit) {
-      const response = await fetch(`${origin}${path}`, {
-        ...init,
-        headers: { Authorization: authorization, Client: clientCode, "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10_000),
-      });
-      const body = await response.json();
-      if (response.status !== 200)
-        throw new Error(
-          `Admin request ${init?.method ?? "GET"} ${path} returned ${response.status}: ${JSON.stringify(body)}`,
-        );
-      return body;
-    },
+    detail: (id: number) => request(`detail?${new URLSearchParams({ input: JSON.stringify({ id }) })}`),
+    mutate: (procedure: "create" | "update" | "pause" | "end", input: object) =>
+      request(procedure, { method: "POST", body: JSON.stringify(input) }),
   };
 }

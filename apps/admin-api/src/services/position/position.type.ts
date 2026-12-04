@@ -1,6 +1,6 @@
 import type { Position as SharedPosition } from "@admin-api/services/position/contracts";
-import type { z } from "@hono/zod-openapi";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+import type { z } from "zod";
 import type {
   PositionCreateDtoSchema,
   PositionDetailSchema,

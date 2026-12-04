@@ -47,7 +47,7 @@ describe("client update contracts", () => {
     }
   });
 
-  test("rejects clientCode in the current REST/tRPC update contract", () => {
+  test("rejects clientCode in the tRPC update contract", () => {
     const result = ClientUpdateDtoSchema.safeParse({ clientCode: "renamed-client" });
 
     expect(result.success).toBe(false);
