@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createUserDocumentPostPublicationProcessor } from "../user-document-post-publication.processor";
 
 function input() {
@@ -42,12 +43,7 @@ test("post-publication rejects noncanonical or nonstring versions before accessi
   ) as never;
   const processor = createUserDocumentPostPublicationProcessor(options);
   for (const version of ["0", "01", "-1", "1.5", 1]) {
-    let failure: unknown;
-    try {
-      await processor.processMany([{ userId: 1, version }] as never);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(processor.processMany([{ userId: 1, version }] as never));
     expect(failure).toBeInstanceOf(TypeError);
   }
   expect(reads).toBe(0);

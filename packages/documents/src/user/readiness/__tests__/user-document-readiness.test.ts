@@ -40,7 +40,7 @@ describe("version-independent User Document readiness gates", () => {
   }
 
   test("pins the PostgreSQL gate version in composition and rebuilds every profile", async () => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const expected = {
       ...stored,
       document: { ...stored.document, name: "Current name" },
@@ -78,7 +78,7 @@ describe("version-independent User Document readiness gates", () => {
   });
 
   test("pins the Redis gate version and compares Facts plus Subject Access for all users", async () => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const expectedFacts = factsRecord(stored);
     const staleFacts = {
       ...expectedFacts,
@@ -122,7 +122,7 @@ describe("version-independent User Document readiness gates", () => {
   });
 
   test("fails the complete inventory when profile counts or orphan rows disagree", async () => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const gate = createUserDocumentPostgresGate({
       schemaVersion: 1,
       repository: {
@@ -153,21 +153,21 @@ describe("version-independent User Document readiness gates", () => {
 
   test.each([
     { label: "missing result", results: [] },
-    { label: "wrong user", results: [built(publishedProfile(2, "3"))] },
-    { label: "wrong version", results: [built(publishedProfile(1, "4"))] },
+    { label: "wrong user", results: [built(publication(2, "3"))] },
+    { label: "wrong version", results: [built(publication(1, "4"))] },
     {
       label: "inconsistent document identity",
-      results: [{ ...built(publishedProfile(1, "3")), document: publishedProfile(2, "3") }],
+      results: [{ ...built(publication(1, "3")), document: publication(2, "3") }],
     },
   ])("rejects an authoritative rebuild with $label", async ({ results }) => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const gate = postgresGateWithResults(stored, results);
     const error = await gate.verify({ batchSize: 1 }).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(Error);
   });
 
   test("propagates unexpected per-user build failures without returning a data failure report", async () => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const failure = new Error("Unexpected assembler failure");
     const gate = postgresGateWithResults(stored, [
       { userId: stored.userId, sourceVersion: stored.sourceVersion, status: "failed", error: failure },
@@ -177,7 +177,7 @@ describe("version-independent User Document readiness gates", () => {
   });
 
   test.each(["facts", "access"])("stops Redis verification on an %s inspection failure", async (stage) => {
-    const stored = publishedProfile(1, "3");
+    const stored = publication(1, "3");
     const failure = new Error("Redis unavailable");
     let scans = 0;
     let accessReads = 0;
@@ -222,64 +222,11 @@ describe("version-independent User Document readiness gates", () => {
         const controller = new AbortController();
         const reason = new Error("Verification cancelled");
         const calls: string[] = [];
-        const profiles = [1, 2, 3].map((id) => publishedProfile(id, "3"));
         function visit(name: string) {
           calls.push(name);
           if (stage === name) controller.abort(reason);
         }
-        const inventory = {
-          async readVerificationSummary() {
-            visit("summary");
-            return summary(profiles.length);
-          },
-          async scanPage({ afterUserId, limit }: { afterUserId: number; limit: number }) {
-            visit("scan");
-            return profiles
-              .filter((profile) => profile.userId > afterUserId)
-              .slice(0, limit)
-              .map(pageRow);
-          },
-        };
-        const gate =
-          kind === "postgres"
-            ? createUserDocumentPostgresGate({
-                schemaVersion: 1,
-                clock: { nowDate: () => observedAt },
-                repository: {
-                  ...inventory,
-                  async rebuildExpected(documents) {
-                    visit("build");
-                    return documents.map(built);
-                  },
-                },
-              })
-            : createUserDocumentRedisAccessGate({
-                schemaVersion: 1,
-                clock: { nowDate: () => observedAt },
-                inventory,
-                subjectFacts: {
-                  createRecord: factsRecord,
-                  async inspectMany(subjects) {
-                    visit("facts");
-                    return subjects.map((subject) => ({
-                      status: "valid" as const,
-                      record: factsRecord(profiles.find((profile) => profile.subjectIdentifier === subject)!),
-                    }));
-                  },
-                },
-                subjectAccess: {
-                  async inspectMany(subjects) {
-                    visit("access");
-                    return subjects.map((subject) => ({
-                      status: "valid" as const,
-                      record: barrierRecord(
-                        profiles.find((profile) => profile.subjectIdentifier === subject)!,
-                        "enabled",
-                      ),
-                    }));
-                  },
-                },
-              });
+        const gate = inventoryGate(kind, [1, 2, 3], 3, true, visit);
         if (stage === "before-start") controller.abort(reason);
         const error = await gate.verify({ batchSize: 2, signal: controller.signal }).catch((error: unknown) => error);
         expect(error).toBe(reason);
@@ -293,17 +240,36 @@ describe("version-independent User Document readiness gates", () => {
   }
 });
 
-function inventoryGate(kind: "postgres" | "redis", ids: number[], count = ids.length, paginate = false) {
-  const profiles = ids.map((id) => publishedProfile(id, "3"));
+function inventoryGate(
+  kind: "postgres" | "redis",
+  ids: number[],
+  count = ids.length,
+  paginate = false,
+  visit: (stage: string) => void = () => {},
+) {
+  const profiles = ids.map((id) => publication(id, "3"));
   const inventory = {
-    readVerificationSummary: async () => summary(count),
-    scanPage: async ({ afterUserId, limit }: { afterUserId: number; limit: number }) =>
-      (paginate ? profiles.filter((profile) => profile.userId > afterUserId).slice(0, limit) : profiles).map(pageRow),
+    async readVerificationSummary() {
+      visit("summary");
+      return summary(count);
+    },
+    async scanPage({ afterUserId, limit }: { afterUserId: number; limit: number }) {
+      visit("scan");
+      return (paginate ? profiles.filter((profile) => profile.userId > afterUserId).slice(0, limit) : profiles).map(
+        pageRow,
+      );
+    },
   };
   if (kind === "postgres") {
     return createUserDocumentPostgresGate({
       schemaVersion: 1,
-      repository: { ...inventory, rebuildExpected: async (profiles) => profiles.map(built) },
+      repository: {
+        ...inventory,
+        async rebuildExpected(profiles) {
+          visit("build");
+          return profiles.map(built);
+        },
+      },
       clock: { nowDate: () => observedAt },
     });
   }
@@ -312,30 +278,34 @@ function inventoryGate(kind: "postgres" | "redis", ids: number[], count = ids.le
     inventory,
     subjectFacts: {
       createRecord: factsRecord,
-      inspectMany: async (subjects) =>
-        subjects.map((subject) => ({
+      async inspectMany(subjects) {
+        visit("facts");
+        return subjects.map((subject) => ({
           status: "valid" as const,
           record: factsRecord(profiles.find((profile) => profile.subjectIdentifier === subject)!),
-        })),
+        }));
+      },
     },
     subjectAccess: {
-      inspectMany: async (subjects) =>
-        subjects.map((subject) => ({
+      async inspectMany(subjects) {
+        visit("access");
+        return subjects.map((subject) => ({
           status: "valid" as const,
           record: barrierRecord(profiles.find((profile) => profile.subjectIdentifier === subject)!, "enabled"),
-        })),
+        }));
+      },
     },
     clock: { nowDate: () => observedAt },
   });
 }
 
-function built(document: ReturnType<typeof publishedProfile>) {
+function built(document: ReturnType<typeof publication>) {
   return { userId: document.userId, sourceVersion: document.sourceVersion, status: "built" as const, document };
 }
 
 function postgresGateWithResults(
-  stored: ReturnType<typeof publishedProfile>,
-  results: readonly DocumentBuildResult<ReturnType<typeof publishedProfile>>[],
+  stored: ReturnType<typeof publication>,
+  results: readonly DocumentBuildResult<ReturnType<typeof publication>>[],
 ) {
   return createUserDocumentPostgresGate({
     schemaVersion: 1,
@@ -358,7 +328,7 @@ function summary(count: number) {
   };
 }
 
-function pageRow(currentDocument: ReturnType<typeof publishedProfile>) {
+function pageRow(currentDocument: ReturnType<typeof publication>) {
   return {
     userId: currentDocument.userId,
     subjectIdentifier: currentDocument.subjectIdentifier,
@@ -369,13 +339,13 @@ function pageRow(currentDocument: ReturnType<typeof publishedProfile>) {
   };
 }
 
-function factsRecord(source: ReturnType<typeof publishedProfile>) {
+function factsRecord(source: ReturnType<typeof publication>) {
   const record = createDocumentFactsCacheRecord(source);
   if (record.kind !== "document") throw new Error("Fixture requires document");
   return record;
 }
 
-function barrierRecord(source: ReturnType<typeof publishedProfile>, state: "disabled" | "enabled") {
+function barrierRecord(source: ReturnType<typeof publication>, state: "disabled" | "enabled") {
   return {
     version: 1 as const,
     subjectIdentifier: source.subjectIdentifier,
@@ -383,8 +353,4 @@ function barrierRecord(source: ReturnType<typeof publishedProfile>, state: "disa
     transitionId: "10000000-0000-4000-8000-000000000001",
     updatedAt: observedAt.toISOString(),
   };
-}
-
-function publishedProfile(userId: number, sourceVersion: string) {
-  return publication(userId, sourceVersion);
 }
