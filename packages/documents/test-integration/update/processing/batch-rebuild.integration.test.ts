@@ -1,11 +1,10 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { DbTransaction } from "@iam/db";
 import {
   organizationDocumentOutboxEntries,
   organizationDocumentRebuildStates,
   organizationDocuments,
 } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { captureRejection } from "@iam/test-support/assertions";
 import { sql } from "drizzle-orm";
 import {
@@ -14,21 +13,18 @@ import {
   type DocumentRebuildRequest,
   type PreparedDocumentPublication,
 } from "../../../src/update";
-import { resetOrganizationDocuments } from "../../support/documents-testkit";
+import { resetOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
 import { organizationPublicationFields } from "./publication.fixture";
 
 type Document = { name: string };
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-  await harness.sql`CREATE TABLE rebuild_source (target_id integer PRIMARY KEY, name text NOT NULL)`;
-});
-beforeEach(async () => {
-  await resetOrganizationDocuments(harness);
-  await harness.sql`DELETE FROM rebuild_source`;
-});
-afterAll(async () => {
-  await harness?.close();
+const harness = useDocumentsPostgres({
+  async prepare(harness) {
+    await harness.sql`CREATE TABLE rebuild_source (target_id integer PRIMARY KEY, name text NOT NULL)`;
+  },
+  async reset(harness) {
+    await resetOrganizationDocuments(harness);
+    await harness.sql`DELETE FROM rebuild_source`;
+  },
 });
 
 function runtime(

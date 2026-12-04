@@ -1,19 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { ResolveClientSubjectInput } from "@iam/client-subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/client-subject-projection";
-import { OrganizationResponsibilityTypeCode, UserStatus } from "@iam/contracts";
-import {
-  UserDocumentRebuildReason,
-  UserDocumentWorkStatus,
-  userDocumentRebuildStates,
-  userDocuments,
-} from "@iam/db/schema";
-import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
+import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@iam/db/schema";
+import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { organization, publication } from "../../../src/user/__tests__/document-fixture";
-import { USER_DOCUMENT_SCHEMA_VERSION } from "../../../src/user/index";
 import { createSubjectAccessAuthorityRepository } from "../../../src/user/subject-access/subject-access-authority.repository";
 import { createSubjectFactsReader } from "../../../src/user/subject-facts";
-import { resetUserDocuments } from "../../support/documents-testkit";
+import { resetUserDocuments, seedProcessedUserRebuilds, seedUserPublications } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness } from "../support/redis-test-harness";
 
@@ -191,14 +185,15 @@ const headAssignment = {
 type Harness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
 function seedProcessedWork(harness: Harness, version: string) {
-  return harness.db.insert(userDocumentRebuildStates).values({
-    userId: 1,
-    version,
-    status: UserDocumentWorkStatus.Processed,
-    reasonCodes: [UserDocumentRebuildReason.UserUpdated],
-    dirtyAt: REBUILT_AT,
-    processedAt: REBUILT_AT,
-  });
+  return seedProcessedUserRebuilds(harness.db, [
+    {
+      userId: 1,
+      version,
+      reasonCodes: [UserDocumentRebuildReason.UserUpdated],
+      dirtyAt: REBUILT_AT,
+      processedAt: REBUILT_AT,
+    },
+  ]);
 }
 
 async function seedLegacyPublishedSubject(harness: Harness, version: string) {
@@ -231,13 +226,13 @@ async function seedPublishedSubject(harness: Harness, version: string) {
       },
     ],
   };
-  await harness.db.insert(userDocuments).values(
-    userDocumentPublicationValues({
+  await seedUserPublications(harness.db, [
+    {
       ...base,
       subjectIdentifier: SUBJECT_IDENTIFIER,
       publishedAt: REBUILT_AT,
       document,
-    }),
-  );
+    },
+  ]);
   await seedProcessedWork(harness, version);
 }

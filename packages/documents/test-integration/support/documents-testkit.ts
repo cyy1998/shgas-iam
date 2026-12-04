@@ -1,13 +1,76 @@
+import { afterAll, beforeAll, beforeEach } from "bun:test";
+import { randomUUID } from "node:crypto";
 import type { DbClient, DbTransaction } from "@iam/db";
-import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@iam/db/schema";
-import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
+import {
+  UserDocumentWorkStatus,
+  userDocumentOutboxEntries,
+  userDocumentRebuildStates,
+  userDocuments,
+} from "@iam/db/schema";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { seedUser } from "@iam/db/testing/seed";
-import { publishUserDocument } from "@iam/documents/testing";
+import { publishUserDocument, userDocumentPublicationValues } from "@iam/documents/testing";
 import type { OrganizationOutboxJobPayload, OrganizationRebuildJobPayload } from "../../src/organization/producer";
 import {
   type CreateOrganizationDocumentProcessorInput,
   createOrganizationDocumentProcessor,
 } from "../../src/organization/worker";
+
+export function useDocumentsPostgres(hooks: {
+  prepare?: (harness: DrizzlePostgresTestHarness) => Promise<void>;
+  reset: (harness: DrizzlePostgresTestHarness) => Promise<unknown>;
+}) {
+  let harness: DrizzlePostgresTestHarness;
+  beforeAll(async () => {
+    harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
+    await hooks.prepare?.(harness);
+  });
+  beforeEach(async () => {
+    await hooks.reset(harness);
+  });
+  afterAll(async () => {
+    await harness?.close();
+  });
+  return {
+    get db() {
+      return harness.db;
+    },
+    get sql() {
+      return harness.sql;
+    },
+  };
+}
+
+export async function seedUserOutbox(db: DbClient, values: Omit<typeof userDocumentOutboxEntries.$inferInsert, "id">) {
+  const id = randomUUID();
+  await db.insert(userDocumentOutboxEntries).values({ ...values, id });
+  return id;
+}
+
+export function seedUserPublications(
+  db: DbClient,
+  publications: readonly Parameters<typeof userDocumentPublicationValues>[0][],
+) {
+  return db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
+}
+
+type ProcessedRebuild = Omit<typeof userDocumentRebuildStates.$inferInsert, "status" | "processedAt"> & {
+  processedAt: Date;
+};
+
+export function seedProcessedUserRebuilds(db: DbClient, rows: readonly ProcessedRebuild[]) {
+  return db
+    .insert(userDocumentRebuildStates)
+    .values(rows.map((row) => ({ ...row, status: UserDocumentWorkStatus.Processed })));
+}
+
+export function readUserPublicationRows(db: DbClient) {
+  return db.select().from(userDocuments).orderBy(userDocuments.userId);
+}
+
+export function readUserRebuildStates(db: DbClient) {
+  return db.select().from(userDocumentRebuildStates).orderBy(userDocumentRebuildStates.userId);
+}
 
 export async function seedPublishedUser(db: DbClient, values: Parameters<typeof seedUser>[1], observedAt: Date) {
   const user = await seedUser(db, values);
@@ -17,14 +80,15 @@ export async function seedPublishedUser(db: DbClient, values: Parameters<typeof 
 
 export async function publishReadyUser(db: DbClient, userId: number, observedAt: Date) {
   const publication = await publishUserDocument(db, userId);
-  await db.insert(userDocumentRebuildStates).values({
-    userId,
-    status: UserDocumentWorkStatus.Processed,
-    processedAt: observedAt,
-    postPublicationVersion: "1",
-    postPublicationStatus: "processed",
-    postPublicationCompletedAt: observedAt,
-  });
+  await seedProcessedUserRebuilds(db, [
+    {
+      userId,
+      processedAt: observedAt,
+      postPublicationVersion: "1",
+      postPublicationStatus: "processed",
+      postPublicationCompletedAt: observedAt,
+    },
+  ]);
   return publication;
 }
 

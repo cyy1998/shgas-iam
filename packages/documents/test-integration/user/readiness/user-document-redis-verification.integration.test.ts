@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { UserStatus } from "@iam/contracts";
-import { userDocuments, users } from "@iam/db/schema";
-import { publishUserDocument, seedUserDocumentV2, userDocumentPublicationValues } from "@iam/documents/testing";
+import { users } from "@iam/db/schema";
+import { publishUserDocument, seedUserDocumentV2 } from "@iam/documents/testing";
 import { createDocumentFactsCacheRecord } from "../../../src/user/document";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentRedisAccessReadinessWithProjection,
 } from "../../../src/user/worker";
-import { resetUserDocuments } from "../../support/documents-testkit";
+import { resetUserDocuments, seedUserPublications } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
 
@@ -45,7 +45,7 @@ test("complete Redis verification includes every status and deletion tombstone, 
     .createBuilder({ db: pg.db, clock: { nowDate: () => new Date() }, batchSize: subjects.length })
     .buildMany(subjects.map((_subject, index) => ({ userId: index + 1, sourceVersion: "1" })));
   expect(publications).toHaveLength(5);
-  await pg.db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
+  await seedUserPublications(pg.db, publications);
   await scope.firstFactsPublisher.publishMany(publications.map(createDocumentFactsCacheRecord));
   await pg.sql`INSERT INTO user_document_rebuild_state
     (user_id,version,status,processed_at,post_publication_version,post_publication_status,post_publication_completed_at)

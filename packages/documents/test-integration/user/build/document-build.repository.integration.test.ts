@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createOrganizationResponsibilityResolver } from "@iam/assignment-resolution/organization-responsibility";
 import {
   EmploymentStatus,
@@ -9,39 +9,22 @@ import {
   OrganizationType,
   PositionStatus,
 } from "@iam/contracts";
-import {
-  employments,
-  organizationClosures,
-  organizationResponsibilityAssignments,
-  organizations,
-  positions,
-  users,
-} from "@iam/db/schema";
+import type { DbClient } from "@iam/db";
+import { organizationResponsibilityAssignments } from "@iam/db/schema";
+import { seedEmployment, seedOrganization, seedOrgTree, seedPosition, seedUser } from "@iam/db/testing/seed";
 import { UserDocumentSourceIntegrityError } from "../../../src/user/build/document-build.error";
 import { createDocumentBuildRepository } from "../../../src/user/build/document-build.repository";
+import { createUserDocumentBuildRepository } from "../../../src/user/build/user-document-build.repository";
 import { createUserDocumentBuilder } from "../../../src/user/build/user-document-builder";
-import { resetUserDocuments } from "../../support/documents-testkit";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import { resetUserDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
 
 const at = new Date("2026-08-20T12:00:00.000Z");
 
 describe("User Document build repository", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
-
-  beforeAll(async () => {
-    harness = await createPostgresTestHarness();
-  });
-
-  beforeEach(async () => {
-    await resetUserDocuments(harness);
-    await seedResponsibility(harness);
-  });
-
-  afterAll(async () => {
-    await harness?.close();
-  });
+  const harness = useDocumentsPostgres({ reset: resetUserDocuments });
 
   test("loads the resolver identity with the current cross-tree target path", async () => {
+    await seedResponsibility(harness.db);
     const resolveEffectiveRoles = mock(async () => new Map());
     const repository = createDocumentBuildRepository(
       harness.db,
@@ -76,7 +59,8 @@ describe("User Document build repository", () => {
   });
 
   test("isolates an incomplete cross-tree responsibility path inside one source snapshot", async () => {
-    await harness.db.insert(users).values({ id: 2, username: "user2", name: "User 2" });
+    await seedResponsibility(harness.db);
+    await seedUser(harness.db, { id: 2, username: "user2", name: "User 2" });
     await harness.sql`UPDATE organization SET parent_id=-1 WHERE id=31`;
 
     const results = await harness.db.transaction(
@@ -105,7 +89,8 @@ describe("User Document build repository", () => {
   });
 
   test("isolates a role with missing Client ownership from unrelated users", async () => {
-    await harness.db.insert(users).values({ id: 2, username: "user2", name: "User 2" });
+    await seedResponsibility(harness.db);
+    await seedUser(harness.db, { id: 2, username: "user2", name: "User 2" });
     const results = await harness.db.transaction(
       async (tx) => {
         const builder = createUserDocumentBuilder({
@@ -134,30 +119,77 @@ describe("User Document build repository", () => {
     if (results[0]?.status !== "failed") throw new Error("Expected missing role ownership to fail");
     expect(results[0].error).toBeInstanceOf(UserDocumentSourceIntegrityError);
   });
+
+  test("loads every Open Employment and unfiltered parent facts for the Builder integrity guard", async () => {
+    const { db } = harness;
+    await seedUser(db, { id: 1, username: "user1", name: "User 1" });
+    await seedPosition(db, { id: 10, posCode: "active", posName: "Active", status: PositionStatus.Enable });
+    await seedPosition(db, {
+      id: 11,
+      posCode: "inactive",
+      posName: "Inactive",
+      status: PositionStatus.Disable,
+      isDelete: true,
+    });
+    await seedOrganization(db, { id: 20, orgCode: "active", orgName: "Active", status: OrganizationStatus.Enable });
+    await seedOrganization(db, {
+      id: 21,
+      orgCode: "inactive",
+      orgName: "Inactive",
+      status: OrganizationStatus.Disable,
+      isDelete: true,
+    });
+    for (const values of [
+      { id: 100, userId: 1, posId: 10, orgId: 20, status: EmploymentStatus.Enable },
+      { id: 101, userId: 1, posId: 11, orgId: 21, status: EmploymentStatus.Pause },
+      { id: 102, userId: 1, posId: 10, orgId: 21, status: EmploymentStatus.Disable },
+      { id: 103, userId: 1, posId: 11, orgId: 20, status: EmploymentStatus.Enable, isDelete: true },
+    ]) {
+      await seedEmployment(db, values);
+    }
+    const resolveEffectiveRoles = mock(async (_input: { employmentIds: readonly number[] }) => new Map());
+    const repository = createUserDocumentBuildRepository(harness.db, { resolveEffectiveRoles });
+
+    const dataset = await repository.loadByUserIds([1]);
+
+    expect(dataset.employments.map((row) => row.id).sort((left, right) => left - right)).toEqual([100, 101]);
+    expect(
+      dataset.positions
+        .map((row) => ({ id: row.id, status: row.status, isDelete: row.isDelete }))
+        .sort((left, right) => left.id - right.id),
+    ).toEqual([
+      { id: 10, status: PositionStatus.Enable, isDelete: false },
+      { id: 11, status: PositionStatus.Disable, isDelete: true },
+    ]);
+    expect(
+      dataset.orgPathRows
+        .map((row) => ({ id: row.id, status: row.status, isDelete: row.isDelete }))
+        .sort((left, right) => left.id - right.id),
+    ).toEqual([
+      { id: 20, status: OrganizationStatus.Enable, isDelete: false },
+      { id: 21, status: OrganizationStatus.Disable, isDelete: true },
+    ]);
+    expect(resolveEffectiveRoles).toHaveBeenCalledTimes(1);
+    const resolvedEmploymentIds = resolveEffectiveRoles.mock.calls[0]?.[0].employmentIds;
+    expect(resolvedEmploymentIds?.toSorted((left, right) => left - right)).toEqual([100, 101]);
+  });
 });
 
-async function seedResponsibility(harness: Awaited<ReturnType<typeof createPostgresTestHarness>>) {
-  await harness.db.insert(users).values({ id: 1, username: "user1", name: "User 1" });
-  await harness.db.insert(positions).values({
+async function seedResponsibility(db: DbClient) {
+  await seedUser(db, { id: 1, username: "user1", name: "User 1" });
+  await seedPosition(db, {
     id: 10,
     posCode: "holder-position",
     posName: "Holder Position",
     status: PositionStatus.Enable,
   });
-  await harness.db
-    .insert(organizations)
-    .values([
-      organization({ id: 20, code: "HOLDER", path: "20", level: OrganizationLevel.One }),
-      organization({ id: 30, code: "TARGET-ROOT", path: "30", level: OrganizationLevel.One }),
-      organization({ id: 31, code: "TARGET", path: "30/31", level: OrganizationLevel.Two }),
-    ]);
-  await harness.db.insert(organizationClosures).values([
-    { ancestorId: 20, descendantId: 20, depth: 0 },
-    { ancestorId: 30, descendantId: 30, depth: 0 },
-    { ancestorId: 31, descendantId: 31, depth: 0 },
-    { ancestorId: 30, descendantId: 31, depth: 1 },
-  ]);
-  await harness.db.insert(employments).values({
+  await seedOrgTree(db, { id: 20, orgCode: "HOLDER" });
+  await seedOrgTree(db, {
+    id: 30,
+    orgCode: "TARGET-ROOT",
+    children: [{ id: 31, orgCode: "TARGET" }],
+  });
+  await seedEmployment(db, {
     id: 100,
     userId: 1,
     posId: 10,
@@ -165,24 +197,11 @@ async function seedResponsibility(harness: Awaited<ReturnType<typeof createPostg
     status: EmploymentStatus.Enable,
     startTime: "2026-01-01",
   });
-  await harness.db.insert(organizationResponsibilityAssignments).values({
+  await db.insert(organizationResponsibilityAssignments).values({
     employmentId: 100,
     typeCode: OrganizationResponsibilityTypeCode.Head,
     targetOrganizationId: 31,
     status: OrganizationResponsibilityAssignmentStatus.Enable,
     startTime: new Date("2026-08-01T00:00:00.000Z"),
   });
-}
-
-function organization(input: { id: number; code: string; path: string; level: OrganizationLevel }) {
-  return {
-    id: input.id,
-    orgCode: input.code,
-    orgName: input.code,
-    path: input.path,
-    level: input.level,
-    parentId: input.level === OrganizationLevel.Two ? 30 : -1,
-    orgType: OrganizationType.Department,
-    status: OrganizationStatus.Enable,
-  };
 }

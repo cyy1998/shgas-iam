@@ -1,33 +1,29 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Database, DbClient } from "@iam/db";
 import {
   organizationDocumentOutboxEntries,
   organizationDocumentRebuildStates,
   organizationDocuments,
 } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
 import { captureRejection } from "@iam/test-support/assertions";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
   type DocumentOutboxJob,
   type DocumentRebuildRequest,
   persistDocumentOutboxEntries,
 } from "../../../src/update";
-import { resetOrganizationDocuments } from "../../support/documents-testkit";
+import { resetOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
 import { organizationPublicationFields } from "./publication.fixture";
 
-let harness: DrizzlePostgresTestHarness;
-beforeAll(async () => {
-  harness = await createDrizzlePostgresTestHarness({ client: { max: 6, onnotice() {} } });
-  await harness.sql`CREATE TABLE source_metadata (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
-});
-beforeEach(async () => {
-  await resetOrganizationDocuments(harness);
-  await harness.sql`DELETE FROM source_metadata`;
-});
-afterAll(async () => {
-  await harness?.close();
+const harness = useDocumentsPostgres({
+  async prepare(harness) {
+    await harness.sql`CREATE TABLE source_metadata (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
+  },
+  async reset(harness) {
+    await resetOrganizationDocuments(harness);
+    await harness.sql`DELETE FROM source_metadata`;
+  },
 });
 
 type Source = { organizationId: number; scope: "self" | "subtree" };

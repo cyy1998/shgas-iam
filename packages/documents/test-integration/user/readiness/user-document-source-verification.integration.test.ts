@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
@@ -7,40 +7,23 @@ import {
   UserStatus,
 } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import {
-  employments,
-  organizationResponsibilityAssignments,
-  positions,
-  UserDocumentWorkStatus,
-  userDocumentRebuildStates,
-  userDocuments,
-  users,
-} from "@iam/db/schema";
+import { employments, organizationResponsibilityAssignments, positions, users } from "@iam/db/schema";
 import { seedOrganization, seedOrgTree } from "@iam/db/testing/seed";
-import { userDocumentPublicationValues } from "@iam/documents/testing";
 import {
   createCurrentUserDocumentPostgresReadiness,
   createCurrentUserDocumentProjectionBundle,
 } from "../../../src/user/worker";
-import { resetUserDocuments } from "../../support/documents-testkit";
-import { createPostgresTestHarness } from "../support/postgres-test-harness";
+import {
+  resetUserDocuments,
+  seedProcessedUserRebuilds,
+  seedUserPublications,
+  useDocumentsPostgres,
+} from "../../support/documents-testkit";
 
 const OBSERVED_AT = new Date("2026-08-22T06:00:00.000Z");
 
 describe("User Document source verification", () => {
-  let harness: Awaited<ReturnType<typeof createPostgresTestHarness>>;
-
-  beforeAll(async () => {
-    harness = await createPostgresTestHarness();
-  });
-
-  beforeEach(async () => {
-    await resetUserDocuments(harness);
-  });
-
-  afterAll(async () => {
-    await harness?.close();
-  });
+  const harness = useDocumentsPostgres({ reset: resetUserDocuments });
 
   function gate() {
     return createCurrentUserDocumentPostgresReadiness({
@@ -87,11 +70,11 @@ describe("User Document source verification", () => {
     const publications = await projection
       .createBuilder({ db: harness.db, clock: { nowDate: () => OBSERVED_AT }, batchSize: 10 })
       .buildMany(Array.from({ length: count }, (_, index) => ({ userId: index + 1, sourceVersion: "1" })));
-    await harness.db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
-    await harness.db.insert(userDocumentRebuildStates).values(
+    await seedUserPublications(harness.db, publications);
+    await seedProcessedUserRebuilds(
+      harness.db,
       publications.map(({ userId }) => ({
         userId,
-        status: UserDocumentWorkStatus.Processed,
         processedAt: OBSERVED_AT,
         postPublicationVersion: "1",
         postPublicationStatus: "processed" as const,
