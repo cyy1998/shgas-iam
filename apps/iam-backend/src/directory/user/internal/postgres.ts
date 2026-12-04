@@ -1,10 +1,5 @@
 import { applyCustomAttributePatch } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import type { UserCreateDto } from "@backend/directory/domain/user";
-import {
-  createUserRepository as createDirectoryUserRepository,
-  rethrowUserWriteError,
-} from "@backend/directory/repositories/user.repository";
-import type { DbClient } from "@backend/platform/db";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import {
   clientDelegations,
@@ -19,10 +14,10 @@ import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } fr
 import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { UserPaginationQueryDto, UserUpdateDto } from "./admin-schema";
+import { createUserStore, rethrowUserWriteError } from "./records";
 
 export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selectDistinct" | "update" | "insert">) {
-  // The shared repository still accepts DbClient. Its user helpers only use this SQL session.
-  const shared = createDirectoryUserRepository(db as DbClient);
+  const shared = createUserStore(db);
   return {
     getAnyUserByUsername: shared.getAnyUserByUsername,
     lockUserByUsername: shared.lockUserByUsername,

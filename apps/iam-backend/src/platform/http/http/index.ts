@@ -6,5 +6,8 @@ export {
 } from "./custom-sso-transport";
 export { getInternalErrorMessage } from "./internal-error-presentation";
 export { buildApiErrorLogFields, getApiErrorLogLevel, getTraceIdFromHeaders } from "./request-log";
-export * from "./retryable-unavailable";
-export * from "./sensitive-no-store";
+export {
+  type MapRetryableUnavailableErrorOptions,
+  mapRetryableUnavailableError,
+} from "./retryable-unavailable";
+export { sensitiveNoStore } from "./sensitive-no-store";

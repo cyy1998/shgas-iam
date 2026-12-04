@@ -7,8 +7,10 @@ import {
 } from "@backend/directory/delegation/resolve";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
-import { createInternalOrganizationQueries } from "@backend/directory/organization/internal-queries";
-import { createOrganizationRepository } from "@backend/directory/repositories/organization.repository";
+import {
+  createInternalOrganizationQueries,
+  readEnabledOrganizationByCode,
+} from "@backend/directory/organization/internal-queries";
 import type { OrganizationDocumentSourceChange, UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import {
@@ -295,7 +297,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     });
 
     const organizationService = {
-      ...createInternalOrganizationQueries(createOrganizationRepository(primary.db).getOrganizationByCode),
+      ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(primary.db, code)),
       ...createInternalOrganizationCommands({ uow, recordOrganizationDocumentChanges, recordUserDocumentChanges }),
     };
     const organizations = createOrganizationHandlers({

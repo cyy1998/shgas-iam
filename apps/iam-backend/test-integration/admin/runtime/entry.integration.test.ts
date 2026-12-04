@@ -3,7 +3,7 @@ import { once } from "node:events";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import type { ProcessContext } from "@iam/test-support/process-smoke-harness";
 import {
   createProcessSmokeEnvironment,
@@ -179,7 +179,11 @@ test(
       });
       expect(result.exitCode).toBe(0);
     } finally {
-      await pg.close();
+      try {
+        await resetRedisTestDatabase([]);
+      } finally {
+        await pg.close();
+      }
     }
   },
   PROCESS_SMOKE_TEST_TIMEOUT_MS,

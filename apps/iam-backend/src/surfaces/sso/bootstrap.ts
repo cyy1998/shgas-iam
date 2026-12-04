@@ -35,14 +35,14 @@ import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connecti
 import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
 import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
 import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
-import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/internal/subject-delivery";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/protocol/authorization";
 import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
 import type { CustomSsoOperationsOptions } from "@backend/protocols/custom-sso/protocol/operations";
 import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
 import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/subject-delivery";
 import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
 import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
 import type { OidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";

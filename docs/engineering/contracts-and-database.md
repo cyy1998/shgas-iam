@@ -27,6 +27,6 @@
 ## Repository 与数据库
 
 - 后端 schema、关系、迁移和审计持久化位于 `apps/iam-backend/src/platform/db`。关系定义位于 `relations/<domain>/`，修改后同步领域与顶层导出。
-- 各角色的 composition 管理 DB 连接。Repository factory 接收根连接或事务的 `DbClient`，事务由调用方的 UnitOfWork 管理。用户、组织、岗位与任职共用 `directory/repositories` 中的仓储能力。
+- 角色的 `bootstrap.ts` 管理 DB 连接并装配业务操作。持久化实现位于所属业务切片，由命令通过 `SourceTx.db` 传入当前事务的 `SqlSession`。用户、组织、岗位和任职的查询与写入由对应的 `directory/` 切片持有。
 - 修改 PostgreSQL schema、索引、约束或 Drizzle 派生 schema 前阅读 [db-schema skill](../../.agents/skills/db-schema/SKILL.md)。涉及 Relations v2 或 RQB v2 时同时阅读 [drizzle-v1 skill](../../.agents/skills/drizzle-v1/SKILL.md)。
 - 从仓库根目录运行 `pnpm --filter @iam/backend db:check`、`pnpm --filter @iam/backend db:generate` 或 `pnpm --filter @iam/backend db:migrate`。迁移目录与连接配置以 [Drizzle 配置](../../apps/iam-backend/drizzle.config.ts) 为准。

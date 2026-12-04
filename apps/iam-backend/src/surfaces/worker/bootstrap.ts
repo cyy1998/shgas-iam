@@ -1,15 +1,11 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
-import { createSubjectFactsRedisPublisher } from "@backend/documents/core/user";
-import {
-  createSubjectAccessAuthorityRepository,
-  createUserDocumentInvalidation,
-} from "@backend/documents/core/user/worker";
+import { createSubjectAccessAuthorityRepository } from "@backend/documents/core/user/maintenance";
+import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
+import { createSubjectFactsRedisPublisher } from "@backend/documents/core/user/subject-facts";
 import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/command";
-import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization";
-import {
-  createUserDocumentWriteResources,
-  USER_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/user";
+import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
+import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
+import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import {
   createSubjectAccessRepair,
   createSubjectAccessTransitionRecovery,
@@ -19,8 +15,9 @@ import {
   createSubjectAccessTransitionRecoveryAuthority,
   createSubjectAccessTransitionRepository,
 } from "@backend/platform/db/subject-access-transition";
+import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import type { WorkerEnv } from "@backend/surfaces/worker/env";
+import { parseDocumentRepairInvocation, parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
 import { createWorkerModules } from "@backend/surfaces/worker/modules/definitions";
 import {
@@ -253,5 +250,42 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       throw new AggregateError([error, cleanupError], "Worker composition and cleanup failed");
     }
     throw error;
+  }
+}
+
+async function main(entryPath: string) {
+  const env = parseWorkerEnv();
+  const { logger } = await import("@backend/surfaces/worker/lib/logger");
+  const composition = await createWorkerComposition({ env, logger, entryPath });
+
+  process.once("SIGINT", () => void composition.shutdown("SIGINT"));
+  process.once("SIGTERM", () => void composition.shutdown("SIGTERM"));
+
+  logger.info(
+    {
+      enabledModules: composition.enabledModules.map((module) => module.key),
+      dashboardEnabled: env.dashboard.enabled,
+      httpEnabled: env.http.enabled,
+      port: env.http.enabled ? env.http.port : undefined,
+    },
+    "worker started",
+  );
+}
+
+export async function runWorker(entryPath: string) {
+  if (process.argv[2] === "--internal-document-repair") {
+    try {
+      if (process.argv.length !== 3) throw new Error("Unexpected private repair arguments");
+      const input = parseDocumentRepairInvocation();
+      const { executeDocumentRepairInvocation } = await import("@backend/surfaces/worker/maintenance/document-repair");
+      await executeDocumentRepairInvocation(input);
+    } catch (error) {
+      process.exitCode = 1;
+      process.stderr.write(
+        error instanceof EnvConfigurationError ? `${error.message}\n` : "Invalid private Worker repair invocation.\n",
+      );
+    }
+  } else {
+    void main(entryPath);
   }
 }

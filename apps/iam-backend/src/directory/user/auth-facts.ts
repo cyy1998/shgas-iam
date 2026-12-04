@@ -1,9 +1,5 @@
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
-import {
-  createUserRepository as createDirectoryUserRepository,
-  rethrowUserWriteError,
-} from "@backend/directory/repositories/user.repository";
-import type { DbClient } from "@backend/platform/db";
+import type { Database } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import {
@@ -15,10 +11,11 @@ import {
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull } from "drizzle-orm";
+import { createUserStore, rethrowUserWriteError } from "./internal/records";
 
 type WechatExternalIdentity = { corpId: string; openId: string };
 
-export function createAuthUserFacts(db: SqlSession | DbClient) {
+export function createAuthUserFacts(db: Database | SqlSession) {
   async function findRegisteredWechatExternalIdentity({ corpId, openId }: WechatExternalIdentity) {
     return (
       firstRow(
@@ -39,8 +36,7 @@ export function createAuthUserFacts(db: SqlSession | DbClient) {
     );
   }
 
-  // The shared user helpers only need SQL. Their factory still declares DbClient.
-  const shared = createDirectoryUserRepository(db as DbClient);
+  const shared = createUserStore(db);
   return {
     getUserByMobile: shared.getUserByMobile,
     setPassword: shared.setPassword,

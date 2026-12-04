@@ -1,4 +1,4 @@
-import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/internal/subject-delivery";
+import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/subject-delivery";
 
 export function createCustomSsoSubjectDeliveryRequestScope() {
   const capabilities = new WeakMap<object, CustomSsoSubjectDeliveryCapability>();

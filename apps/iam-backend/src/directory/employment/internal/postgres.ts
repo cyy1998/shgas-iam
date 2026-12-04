@@ -1,5 +1,5 @@
 import { EmploymentAlreadyExistsError } from "@backend/directory/domain/employment/errors";
-import { openEmploymentRelationship } from "@backend/directory/repositories/employment.repository";
+import { findPositionByCode } from "@backend/directory/position/internal/lookup";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import type { Employment, Organization, User } from "@backend/platform/db/schema/public";
@@ -15,6 +15,7 @@ import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { EmploymentAdminPaginationQueryDto } from "../admin-schema";
+import { openEmploymentRelationship } from "./relationship";
 
 interface AdminEmploymentRecordCreate {
   userId: number;
@@ -550,9 +551,7 @@ export function createEmploymentOrganizationReader(db: Pick<SqlSession, "query" 
 
 export function createEmploymentPositionReader(db: Pick<SqlSession, "query">) {
   return {
-    async getPositionByCode(posCode: string) {
-      return (await db.query.positions.findFirst({ where: { posCode, isDelete: false } })) ?? null;
-    },
+    getPositionByCode: (posCode: string) => findPositionByCode(db, posCode),
   };
 }
 

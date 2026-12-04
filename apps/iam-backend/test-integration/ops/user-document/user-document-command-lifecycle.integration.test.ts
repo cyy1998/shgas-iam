@@ -4,7 +4,11 @@ import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/co
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { UserStatus } from "@iam/contracts-core";
-import { requireDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+  runWithOwnedTestResources,
+} from "@iam/test-support/external-test-resources";
 import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
 import { createHangingRedisServer } from "../support/hanging-redis-server";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
@@ -33,6 +37,7 @@ beforeEach(async () => {
     VALUES ('00000000-0000-4000-8000-000000000101','{"change":{"kind":"user","userId":1}}')`;
 });
 afterAll(async () => {
+  await resetRedisTestDatabase([]);
   await harness?.close();
 });
 

@@ -1,11 +1,11 @@
 import {
   createOrganizationDocumentWorkerModule,
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/organization";
+} from "@backend/documents/jobs/documents/organization/worker-module";
 import {
   createUserDocumentWorkerModule,
   USER_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/user";
+} from "@backend/documents/jobs/documents/user/worker-module";
 import type { SubjectAccessRepair } from "@backend/identity/subject-access/recovery";
 import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
 

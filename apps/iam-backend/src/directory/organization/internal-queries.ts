@@ -1,7 +1,11 @@
 import { OrganizationNotFoundError, toOrganizationDto } from "@backend/directory/domain/organization";
-import type { OrganizationRepository } from "@backend/directory/repositories/organization.repository";
+import type { readEnabledOrganizationByCode } from "./internal/records";
 
-export function createInternalOrganizationQueries(readByCode: OrganizationRepository["getOrganizationByCode"]) {
+export { readEnabledOrganizationByCode } from "./internal/records";
+
+export function createInternalOrganizationQueries(
+  readByCode: (orgCode: string) => ReturnType<typeof readEnabledOrganizationByCode>,
+) {
   async function findOrganizationByCode(orgCode: string) {
     const organization = await readByCode(orgCode);
     return organization === null ? null : toOrganizationDto(organization);

@@ -4,14 +4,14 @@ import {
   type OrganizationCreateDto,
   type OrganizationUpdateDto,
 } from "@backend/directory/domain/organization";
-import type { DbClient } from "@backend/platform/db";
+import type { Database } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
 import { organizationClosures, organizations } from "@backend/platform/db/schema/public";
-import { and, eq, inArray } from "@backend/platform/db/sql";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
-
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+import { and, eq, inArray } from "drizzle-orm";
 
 type OrganizationCreateValues = OrganizationCreateDto & { customAttributes?: CustomAttributeValues };
 type OrganizationUpdateValues = OrganizationUpdateDto & { customAttributes?: CustomAttributeValues };
@@ -21,7 +21,22 @@ type OrganizationWithRelations = OrganizationRecord & {
   children: OrganizationRecord[];
 };
 
-export function createOrganizationRepository(db: DbClient) {
+export async function readEnabledOrganizationByCode(db: Database | SqlSession, orgCode: string) {
+  const rows = await db
+    .select()
+    .from(organizations)
+    .where(
+      and(
+        eq(organizations.orgCode, orgCode),
+        eq(organizations.status, OrganizationStatus.Enable),
+        eq(organizations.isDelete, false),
+      ),
+    )
+    .limit(1);
+  return firstRow(await attachOrganizationRelations(rows, db)) ?? null;
+}
+
+export function createOrganizationRecords(db: Database | SqlSession) {
   async function write<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -47,20 +62,7 @@ export function createOrganizationRepository(db: DbClient) {
     async getAnyOrganizationByCode(orgCode: string) {
       return firstRow(await db.select().from(organizations).where(eq(organizations.orgCode, orgCode)).limit(1));
     },
-    async getOrganizationByCode(orgCode: string) {
-      const rows = await db
-        .select()
-        .from(organizations)
-        .where(
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.status, OrganizationStatus.Enable),
-            eq(organizations.isDelete, false),
-          ),
-        )
-        .limit(1);
-      return firstRow(await attachOrganizationRelations(rows, db)) ?? null;
-    },
+    getOrganizationByCode: (orgCode: string) => readEnabledOrganizationByCode(db, orgCode),
     async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
       const { parentCode, ...org } = organizationCreateDto;
       const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));
@@ -141,11 +143,11 @@ export function createOrganizationRepository(db: DbClient) {
   };
 }
 
-export type OrganizationRepository = ReturnType<typeof createOrganizationRepository>;
+export type OrganizationRecords = ReturnType<typeof createOrganizationRecords>;
 
 export async function attachOrganizationRelations(
   rows: OrganizationRecord[],
-  tx: DbClient,
+  tx: Database | SqlSession,
   options: {
     activeChildrenOnly?: boolean;
     organizationIds?: readonly number[];

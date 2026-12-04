@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
+import { createOrganizationRecords, type OrganizationRecords } from "@backend/directory/organization/internal/records";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
-import { createInternalOrganizationQueries } from "@backend/directory/organization/internal-queries";
 import {
-  createOrganizationRepository,
-  type OrganizationRepository,
-} from "@backend/directory/repositories/organization.repository";
+  createInternalOrganizationQueries,
+  readEnabledOrganizationByCode,
+} from "@backend/directory/organization/internal-queries";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -83,7 +83,7 @@ afterAll(async () => {
 
 interface OrganizationAppOptions {
   hideOccupiedCodeInTransaction?: string;
-  decorateRepository?: (repository: OrganizationRepository) => OrganizationRepository;
+  decorateRepository?: (repository: OrganizationRecords) => OrganizationRecords;
   afterRecordOrganizationChanges?: () => void;
 }
 
@@ -91,7 +91,7 @@ function createWriteServices(options: OrganizationAppOptions = {}) {
   const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: createAuditRepository(harness.db) });
   const clock = { nowDate: () => now };
   const organizationService = {
-    ...createInternalOrganizationQueries(createOrganizationRepository(harness.db).getOrganizationByCode),
+    ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(harness.db, code)),
     ...createInternalOrganizationCommands(
       {
         uow: createSourceUnitOfWork(harness.db, { error() {}, warn() {} }),
@@ -114,7 +114,7 @@ function createWriteServices(options: OrganizationAppOptions = {}) {
         },
       },
       (db) => {
-        const repository = createOrganizationRepository(db as DbTransaction);
+        const repository = createOrganizationRecords(db);
         const checked = options.hideOccupiedCodeInTransaction
           ? {
               ...repository,

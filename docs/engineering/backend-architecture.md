@@ -4,22 +4,23 @@
 
 ## 运行时、分层与装配
 
-`apps/iam-backend/src` 内的六个模块按职责组织。
+`apps/iam-backend/src` 采用模块化单体。五个核心模块各自持有一类业务事实或基础设施。
 
-| 模块        | 职责                                                            |
-| ----------- | --------------------------------------------------------------- |
-| `directory` | 目录规则、共享仓储、任职解析、委托                              |
-| `documents` | User Document、Organization Document、Filter DSL、队列          |
-| `identity`  | Session Kernel、Subject Access、Client Snapshot、登录限制、短信 |
-| `protocols` | 各自独立的 OIDC 与 Custom SSO                                   |
-| `platform`  | PostgreSQL、事务、HTTP 与运行时资源                             |
-| `surfaces`  | 各角色的协议适配、用例与装配                                    |
+| 模块        | 职责                                                                 | 允许依赖的核心模块                  |
+| ----------- | -------------------------------------------------------------------- | ----------------------------------- |
+| `directory` | 持有目录源事实及其写入规则，涵盖组织、用户、任职、Client、角色与委托 | `platform`                          |
+| `identity`  | 持有认证与访问状态，执行账号生命周期、Subject Access 和会话管理      | `directory`、`platform`             |
+| `documents` | 从源事实构建、发布和恢复目录文档，对外提供查询与主体 Facts           | `directory`、`identity`、`platform` |
+| `protocols` | 实现 OIDC 与 Custom SSO 各自的协议状态机                             | `directory`、`identity`、`platform` |
+| `platform`  | 封装 PostgreSQL、Redis、事务、HTTP 和进程资源等基础设施              | 无                                  |
 
-`src/entry/` 提供 Auth、SSO、Integration、Admin、Worker、Ops 六个入口。每个入口独立构建为 `dist/<role>/index.js`。`scripts/entrypoint-audit.ts` 用 `bun build --metafile` 检查各入口可达的源码和外部依赖。用户、组织、岗位与任职的通用持久化操作归 `directory/repositories`，各角色在 composition 绑定连接与事务。
+依赖表是核心模块的有向无环图。OIDC 与 Custom SSO 互不依赖，通过目录规则、身份能力和注入的投影依赖完成协议操作。四个业务模块通过框架中性的接口协作，禁止直接依赖 `platform/http`、Hono 和 tRPC。
 
-- **分层职责**：`route`（薄协议解析、认证上下文与响应映射）→ `use-case`（跨领域编排、多 repository 事务或提交后副作用，`use-cases/<scope>/<verb-noun>/<verb-noun>.use-case.ts`，导出 `create<VerbNoun>UseCase` / `execute(input, options)`）或 `service`（单领域 facade，`services/<domain>/<domain>.service.ts`）→ `domain` 纯规则（`*Policy` / `*Rules` / `*Specification`）→ `repository` / 外部 adapter。所有分层边界、运行入口隔离与消费方窄 port 规则由 `pnpm check:architecture` 守卫。
-- **Composition 与消费方窄 Port**：各角色在自己的 `surfaces/<role>/composition/` 装配依赖并注入实例（可替换模块导出 factory 及 `ReturnType`）。跨域依赖在消费方同目录声明窄 `*.port.ts`，直接写出调用签名，用仅类型检查阶段的 compatibility assertion 固定结构兼容；同域单实现依赖可直接从具体 repository/service 派生类型，避免空转镜像 port 或 `as unknown as`。跨 provider/consumer 的类型归 domain/contracts、相邻 `*.type.ts` 或中性模块，不由 provider re-export。
-- **资源与脚本约定**：各进程经 composition 创建并关闭 DB、Redis 与 logger。`platform/runtime` 提供共有的资源管理能力。Integration API 为用户查询、组织搜索与委托解析装配独立连接池与语句超时（独立于 HTTP 超时）。App-local 非生产维护 scripts 从生产 tsconfig 排除，并纳入格式与 lint。
+- `entry/<role>.ts` 只调用同角色的 `surfaces/<role>/bootstrap.ts`。Auth、SSO、Integration、Admin、Worker、Ops 各自构建为 `dist/<role>/index.js`。`scripts/entrypoint-audit.ts` 使用 `bun build --metafile` 检查各入口可达的源码与外部依赖。
+- `surfaces/` 是驱动适配器，负责 HTTP、CLI、调度和装配。路由解析参数、取得认证上下文、调用业务操作并映射响应。各角色只依赖核心模块的 Named Interface，角色之间禁止相互导入。业务规则和 SQL 由对应模块持有。
+- Named Interface 是供其他模块使用的具体文件，按实际消费者登记在 `scripts/architecture-guard.ts`。同模块可直接引用内部实现，跨模块只能访问已登记文件。保持 `internal/` 私有，使用显式导出。PostgreSQL schema 与现有包兼容出口使用守卫中列出的例外。
+- 按业务能力组织垂直切片。命令拥有写入时序、事务和提交后任务，查询拥有读取和投影，纯规则与 PostgreSQL 实现留在切片内部。例如 `directory/organization/admin-commands.ts`、`admin-queries.ts` 和 `internal/postgres.ts`。单实现依赖可从实际 factory 派生类型。独立的 `*.port.ts` 仅用于 Subject Access operation 和 Custom SSO 的多适配器契约。
+- 每个角色在 `surfaces/<role>/bootstrap.ts` 装配模块和运行资源。常驻角色通过 `platform/db` 的 `createOwnedDatabase` 管理连接，并用 `verifyDatabaseConnection` 检查就绪。Ops 按命令装配维护连接；Integration API 的用户查询、组织搜索与委托解析使用独立连接池和语句超时，HTTP 超时另行配置。`platform/runtime` 提供 Redis、日志与进程生命周期能力。应用内非生产维护脚本纳入格式与 lint 检查。
 
 ### 启动环境变量校验
 
@@ -46,7 +47,8 @@
 
 ### Transactions 与 afterCommit
 
-- 同生共死的数据库写入使用同一个 `platform/unit-of-work` 事务，**禁止嵌套 UnitOfWork**（防止内层 `afterCommit` 提前执行）；映射 UnitOfWork 时须保留同一 `afterCommit` 注册口。
+- 同生共死的数据库写入共用一个 `SourceUnitOfWork`。命令将当前 `SourceTx` 传给数据库、审计和文档 Outbox 等参与者，共用 SQL 会话、可观测上下文和 `afterCommit` 注册口。`SourceTx.db` 的类型为 `SqlSession = Omit<DbTransaction, "transaction">`，事务内参与者通过该类型取得 SQL 能力。
+- **禁止嵌套 UnitOfWork**。`AsyncLocalStorage` 在数据库事务回调内记录当前事务。在此期间进入任何 UnitOfWork 会抛出 `NestedUnitOfWorkError`，避免内层提交后任务提前执行。事务回调结束即退出该上下文，随后在提交成功后运行 `afterCommit`。
 - 事务内只做可回滚写入；网络、Redis、会话撤销、通知与缓存失效放在事务外或 `afterCommit`。提交后按注册顺序尝试全部任务：`required` 失败记错并在全部尝试后报错，`bestEffort` 记告警并保留业务成功。
 - 事务适配器原样抛回 callback 错误时，UnitOfWork 按错误对象身份记录一次回滚确认，供 Subject Access 决定是否恢复前一屏障；COMMIT 结果未知时交由各 owner 对照持久事实恢复。
 

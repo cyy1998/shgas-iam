@@ -9,7 +9,6 @@ import { createCustomAttributeRepository } from "@backend/directory/custom-attri
 import { prepareCustomAttributeWrite } from "@backend/directory/custom-attribute/values";
 import { PositionNotFoundError } from "@backend/directory/domain/employment/errors";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
-import type { DbTransaction } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
@@ -33,7 +32,7 @@ export interface PositionCommandDeps {
 
 export function bindPositionParticipants(tx: SourceTx, source: PositionCommandDeps) {
   return {
-    positionRepository: createPositionRepository(tx.db as DbTransaction),
+    positionRepository: createPositionRepository(tx.db),
     customAttributeDefinitions: createCustomAttributeRepository(tx.db),
     auditService: createAdminAuditWriter(createAuditRepository(tx.db)),
     userDocumentInvalidation: {

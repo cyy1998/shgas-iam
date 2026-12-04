@@ -11,7 +11,7 @@ import {
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { InvalidRedirectUriError, InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
-import type { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
+import type { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, isRootRelativeNavigation } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";

@@ -1,9 +1,5 @@
 import type { Organization } from "@backend/directory/domain/organization";
-import {
-  attachOrganizationRelations,
-  createOrganizationRepository as createDirectoryOrganizationRepository,
-} from "@backend/directory/repositories/organization.repository";
-import type { DbClient } from "@backend/platform/db";
+import type { Database } from "@backend/platform/db";
 import { firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import {
   clientDelegations,
@@ -11,6 +7,7 @@ import {
   organizationClosures,
   organizations,
 } from "@backend/platform/db/schema/public";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { and, count, eq, exists, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -21,11 +18,12 @@ import type {
   OrganizationSelectorNode,
   OrganizationSelectorQueryDto,
 } from "../admin-schema";
+import { attachOrganizationRelations, createOrganizationRecords } from "./records";
 
-export function createOrganizationRepository(db: DbClient) {
-  const shared = createDirectoryOrganizationRepository(db);
+export function createOrganizationRepository(db: Database | SqlSession) {
+  const records = createOrganizationRecords(db);
   return {
-    ...shared,
+    ...records,
     async lockOrganizationByCode(orgCode: string) {
       return firstRow(
         await db
@@ -112,7 +110,7 @@ export function createOrganizationRepository(db: DbClient) {
       };
     },
     getOrganizationByCodeForAdmin(orgCode: string, scope?: AdminOrganizationReadScope) {
-      return shared.getOrganizationByCodeIncludingDisabled(orgCode, scope?.organizationIds);
+      return records.getOrganizationByCodeIncludingDisabled(orgCode, scope?.organizationIds);
     },
     async searchOrganizationsForAdmin(query: OrganizationPaginationQueryDto, scope?: AdminOrganizationReadScope) {
       const { fuzzyConditions, exactConditions } = query.conditions;
@@ -303,7 +301,7 @@ function isSelectable(
 async function attachSelectorNodeContext(
   rows: Organization[],
   query: Pick<OrganizationSelectorQueryDto, "selectableOrgTypes" | "selectableStatuses" | "visibleStatuses">,
-  tx: DbClient,
+  tx: Database | SqlSession,
   scope?: AdminOrganizationReadScope,
 ): Promise<OrganizationSelectorNode[]> {
   if (rows.length === 0) {

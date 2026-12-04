@@ -1,4 +1,4 @@
-import { PublishedUserLoginProfileSchema } from "@backend/directory/domain";
+import { PublishedUserLoginProfileSchema } from "@backend/directory/domain/user";
 import type { DbClient } from "@backend/platform/db";
 import { userDocuments } from "@backend/platform/db/schema/public";
 import { and, eq, sql } from "drizzle-orm";

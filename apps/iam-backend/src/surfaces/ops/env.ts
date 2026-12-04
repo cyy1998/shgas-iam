@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
+import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
 import { backendEnvFields, intString, parseEnvSchema } from "@backend/platform/runtime/env-schema";
 import { z } from "zod";
 import type { CommandContext } from "./command-context";

@@ -21,8 +21,8 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/internal/redirect-url.validator";
 import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
 import { OidcProtocolError } from "@backend/protocols/oidc/errors";
 import appConfig from "@backend/surfaces/auth/app.config";

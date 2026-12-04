@@ -46,7 +46,7 @@ export interface OrganizationCommandDeps {
 
 export function bindOrganizationParticipants(tx: SourceTx, source: OrganizationCommandDeps) {
   return {
-    organizationRepository: createOrganizationRepository(tx.db as DbTransaction),
+    organizationRepository: createOrganizationRepository(tx.db),
     customAttributeDefinitions: createCustomAttributeRepository(tx.db),
     responsibilityParentLifecycle: createOrganizationResponsibilityParentLifecycleGuard(
       createOrganizationResponsibilityParentLifecycleReader(tx.db as DbTransaction),

@@ -5,13 +5,13 @@ import {
   UsernameAlreadyExistsError,
   WxIdAlreadyExistsError,
 } from "@backend/directory/domain/user";
-import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { USER_MOBILE_UNIQUE_INDEX, USER_WX_ID_UNIQUE_INDEX, users } from "@backend/platform/db/schema/public";
-import { and, eq } from "@backend/platform/db/sql";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+import { and, eq } from "drizzle-orm";
 
 type UserCreateValues = UserCreateDto & { subjectIdentifier: string; customAttributes?: CustomAttributeValues };
 
@@ -33,7 +33,7 @@ export function rethrowUserWriteError(error: unknown, operation: "admin" | "regi
   throw error;
 }
 
-export function createUserRepository(db: DbClient) {
+export function createUserStore(db: Pick<SqlSession, "query" | "select" | "update" | "insert">) {
   return {
     async getAnyUserByUsername(username: string) {
       return (await db.query.users.findFirst({ where: { username } })) ?? null;

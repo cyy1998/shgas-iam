@@ -1,4 +1,3 @@
-import type { readEmploymentInventory } from "@backend/directory/repositories/employment.repository";
 import type { EmploymentStatus } from "@iam/contracts-core";
 import {
   EmploymentStatus as EmploymentStatusValue,
@@ -6,6 +5,7 @@ import {
   OrganizationStatus as OrganizationStatusValue,
   PositionStatus as PositionStatusValue,
 } from "@iam/contracts-core";
+import type { readEmploymentInventory } from "./inventory";
 
 const EMPLOYMENT_FAILURE_CODES = [
   "unknown-employment-status",

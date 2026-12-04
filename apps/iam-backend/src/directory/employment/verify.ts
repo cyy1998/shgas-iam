@@ -1,5 +1,5 @@
-import { readEmploymentInventory } from "@backend/directory/repositories/employment.repository";
 import type { Database } from "@backend/platform/db";
+import { readEmploymentInventory } from "./internal/inventory";
 import { type EmploymentInventoryRow, evaluateEmploymentInventory } from "./internal/verify";
 
 export function createEmploymentVerifier(deps: {

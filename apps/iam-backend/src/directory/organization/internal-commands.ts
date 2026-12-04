@@ -9,16 +9,16 @@ import {
   OrganizationNotFoundError,
   type OrganizationUpdateDto,
 } from "@backend/directory/domain/organization";
-import { createOrganizationRepository } from "@backend/directory/repositories/organization.repository";
 import type {
   OrganizationDocumentChangedField,
   OrganizationDocumentSourceChange,
   UserDocumentSourceChange,
 } from "@backend/directory/source-changes";
 import type { DbTransaction } from "@backend/platform/db";
-import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { OrganizationStatus } from "@iam/contracts-core";
 import type { AuditActor, AuditLogInput } from "@iam/contracts-directory/audit";
+import { createOrganizationRecords } from "./internal/records";
 
 interface InternalOrganizationCommandDeps {
   uow: SourceUnitOfWork;
@@ -31,7 +31,7 @@ interface InternalOrganizationCommandDeps {
 
 export function createInternalOrganizationCommands(
   deps: InternalOrganizationCommandDeps,
-  bindRepository = (db: SqlSession) => createOrganizationRepository(db as DbTransaction),
+  bindRepository = createOrganizationRecords,
 ) {
   async function setOrganization(input: OrganizationCreateDto) {
     return await deps.uow.transaction(async (tx) => {

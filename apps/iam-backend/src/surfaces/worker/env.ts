@@ -1,4 +1,4 @@
-import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
+import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
 import {
   backendEnvFields,
   booleanString,

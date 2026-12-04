@@ -21,6 +21,8 @@ import type { Logger } from "pino";
 import type { CommandContext } from "./command-context";
 import { loadOpsEnvironment } from "./env";
 
+export { loadOpsEnvironment };
+
 const commands = {
   "user-document": {
     backfill: { load: () => import("./commands/user-document/user-document-backfill"), prefix: [] },
