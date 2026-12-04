@@ -110,6 +110,14 @@ jobs:
         run: pnpm test:unit
       - name: Build workspaces
         run: pnpm build
+      - name: Smoke-test the Ops image
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        run: docker build -f apps/ops/Dockerfile -t iam-ops:smoke . && docker run --rm iam-ops:smoke --help
+      - name: Validate the production app Compose configuration
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        env:
+          IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: '{"v1":"00"}'
+        run: docker compose --env-file docker/.env.prod.example -f docker/compose.prod.apps.yaml config --quiet
 
   integration:
     name: integration
@@ -128,7 +136,7 @@ jobs:
         run: pnpm test:infra:up
       - name: Run full integration suite
         env:
-          IAM_TEST_INTEGRATION_CONCURRENCY: "2"
+          IAM_TEST_INTEGRATION_CONCURRENCY: "3"
         run: pnpm test:integration
       - name: Upload integration task logs
         if: failure()
@@ -158,6 +166,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Playwright Chromium
         run: pnpm --filter @iam/e2e-system exec playwright install --with-deps chromium
       - uses: docker/setup-buildx-action@v3

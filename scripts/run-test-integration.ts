@@ -37,12 +37,12 @@ const localEndpoints = {
 const defaultTestTimeoutMs = process.env.CI ? 15_000 : 10_000;
 
 const taskPriority = [
-  "@iam/auth-api",
-  "@iam/sso-api",
-  "@iam/integration-api",
-  "@iam/admin-api",
   "@iam/ops",
+  "@iam/admin-api",
+  "@iam/integration-api",
+  "@iam/auth-api",
   "@iam/documents",
+  "@iam/sso-api",
   "@iam/worker",
   "@iam/gateway-apisix",
   "@iam/db",
