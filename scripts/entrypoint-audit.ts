@@ -10,16 +10,31 @@ import { collectWorkspaceGraph, type WorkspaceGraph } from "./workspace-graph.ts
 const loginSecurity = ["bcrypt", "bcrypt-ts", "sm-crypto", "@cap.js/server", "pngjs"];
 const backendSource = "apps/iam-backend/src";
 const protocolPaths = [`${backendSource}/protocols/oidc`, `${backendSource}/protocols/custom-sso`];
+export const oidcContinuationModules: ReadonlySet<string> = new Set([
+  "wechat-qr",
+  "continuation",
+  "errors",
+  "state",
+  "wire",
+]);
 
-const roles = {
+type AllowedPathRule = Readonly<{
+  prefix: string;
+  modules: ReadonlySet<string>;
+}>;
+
+type RoleAuditRule = Readonly<{
+  entry: string;
+  paths: readonly string[];
+  allowedPaths?: readonly AllowedPathRule[];
+  imports: readonly string[];
+}>;
+
+const roles: Record<string, RoleAuditRule> = {
   auth: {
     entry: `${backendSource}/entry/auth.ts`,
-    paths: [
-      `${backendSource}/directory/delegation`,
-      `${backendSource}/protocols/oidc/provider`,
-      `${backendSource}/protocols/oidc/signing`,
-      "worker-module",
-    ],
+    paths: [`${backendSource}/directory/delegation`, "worker-module"],
+    allowedPaths: [{ prefix: `${backendSource}/protocols/oidc`, modules: oidcContinuationModules }],
     imports: ["oidc-provider", "jose", "@trpc/server", "@bull-board/*"],
   },
   sso: {
@@ -137,7 +152,7 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
   const temp = mkdtempSync(join(tmpdir(), "iam-entrypoint-audit-"));
   try {
     const selected = Object.entries(roles).filter(([role]) => !backendOnly || role !== "gateway");
-    const reports = selected.map(([role, { entry, paths, imports }]) => {
+    const reports = selected.map(([role, { entry, paths, allowedPaths = [], imports }]) => {
       const report = (message: string) => ({
         ruleId: "entrypoint-reachability",
         file: entry,
@@ -151,6 +166,16 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
         for (const forbidden of paths) {
           const match = bundle.inputs.find((input) => matchesPath(input, forbidden));
           if (match) violations.push(report(`${forbidden} (bundled input ${match})`));
+        }
+        for (const { prefix, modules } of allowedPaths) {
+          for (const input of bundle.inputs) {
+            const modulePath = input.replace(/\.[cm]?[jt]sx?$/u, "");
+            if (!atOrBelow(modulePath, prefix)) continue;
+            const sub = modulePath === prefix ? "index" : modulePath.slice(prefix.length + 1);
+            if (!modules.has(sub)) {
+              violations.push(report(`${prefix}/${sub} (bundled input ${input} outside allowed modules)`));
+            }
+          }
         }
         for (const forbidden of imports) {
           const match = bundle.imports.find((specifier) => matchesImport(specifier, forbidden));

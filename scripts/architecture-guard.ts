@@ -3,7 +3,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
-import { analyzeEntrypointReachability } from "./entrypoint-audit.ts";
+import { analyzeEntrypointReachability, oidcContinuationModules } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
@@ -19,13 +19,20 @@ export type ArchitectureViolation = Readonly<{
   message: string;
 }>;
 
-type DependencyDecl = ts.ImportDeclaration | ts.ExportDeclaration | ts.CallExpression;
+type DependencyDecl =
+  | ts.ImportDeclaration
+  | ts.ExportDeclaration
+  | ts.ImportEqualsDeclaration
+  | ts.ImportTypeNode
+  | ts.CallExpression;
 type IndexedFile = Readonly<{
   file: string;
   sourceFile: ts.SourceFile;
   dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
 }>;
 type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
+type SelfPackageExport = Readonly<{ prefix: string; suffix: string; target: string; exact: boolean }>;
+type ModuleResolver = (file: string, specifier: string) => string | undefined;
 const excludedDirs = new Set([
   "__generated__",
   "__mocks__",
@@ -54,9 +61,11 @@ const browserContracts = new Map<string, ReadonlySet<string>>([
 ]);
 
 const backendSource = "apps/iam-backend/src";
+const authSource = `${backendSource}/surfaces/auth`;
+const authEntry = `${backendSource}/entry/auth.ts`;
 const oidcSource = `${backendSource}/protocols/oidc`;
+const oidcWechatQrModule = `${oidcSource}/wechat-qr`;
 const customSsoSource = `${backendSource}/protocols/custom-sso`;
-const oidcContinuationModules = new Set(["wechat-qr", "continuation", "errors", "state", "wire"]);
 const roleAssignmentSchema = `${backendSource}/platform/db/schema`;
 const roleAssignmentSchemaOwners = [
   `${backendSource}/directory/assignment-resolution/role-assignment`,
@@ -74,6 +83,11 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   const report = (ruleId: string, file: string, line: number, message: string) =>
     violations.push({ ruleId, file, line, message });
 
+  let resolveBackendModule: ModuleResolver = (file, specifier) => {
+    if (specifier.startsWith("@backend/")) return posix.join(backendSource, specifier.slice("@backend/".length));
+    if (isRelative(specifier)) return posix.join(posix.dirname(file), specifier);
+  };
+
   for (const workspace of workspaces.filter(hasProtectedSources)) {
     const sourceRoot = `${workspace.directory}/src`;
     const aliases = readWorkspacePathAliases(repoRoot, workspace);
@@ -84,7 +98,10 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
       continue;
     }
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
-    if (sourceRoot === backendSource) checkBackendModuleBoundaries(sources, report);
+    if (sourceRoot === backendSource) {
+      resolveBackendModule = createWorkspaceModuleResolver(workspace, aliases);
+      checkBackendModuleBoundaries(sources, resolveBackendModule, report);
+    }
   }
   checkProductionDependencies(graph, workspaces, report);
   checkDockerBuildClosure(repoRoot, graph, report);
@@ -92,7 +109,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   checkBunAsyncAssertions(repoRoot, workspaces, report);
   checkE2ESourceUnitTests(repoRoot, report);
   checkAdminAntdMocks(repoRoot, report);
-  checkIntegrationCoreTableSeeder(repoRoot, report);
+  checkIntegrationCoreTableSeeder(repoRoot, resolveBackendModule, report);
   for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
     try {
       validateIntegrationManifest(workspace);
@@ -139,6 +156,64 @@ function resolveAliasTarget(workspace: WorkspaceNode, specifier: string, aliases
   }
 }
 
+function extractExportTarget(entry: unknown): string | undefined {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return undefined;
+  const record = entry as Record<string, unknown>;
+  for (const key of ["default", "import", "bun", "types"]) {
+    const resolved = extractExportTarget(record[key]);
+    if (resolved) return resolved;
+  }
+}
+
+function readWorkspaceSelfExports(workspace: WorkspaceNode): SelfPackageExport[] {
+  const packageName = workspace.name;
+  if (!packageName) return [];
+  const manifest = JSON.parse(workspace.manifestText) as { exports?: unknown };
+  const exportsField = manifest.exports;
+  if (typeof exportsField === "string") {
+    return [{ prefix: packageName, suffix: "", target: exportsField, exact: true }];
+  }
+  if (!exportsField || typeof exportsField !== "object") return [];
+  return Object.entries(exportsField).flatMap<SelfPackageExport>(([subpath, value]) => {
+    const target = extractExportTarget(value);
+    if (!target) return [];
+    const fullSpec = subpath === "." ? packageName : `${packageName}${subpath.replace(/^\.\//u, "/")}`;
+    const starIndex = fullSpec.indexOf("*");
+    if (starIndex === -1) return [{ prefix: fullSpec, suffix: "", target, exact: true }];
+    return [{ prefix: fullSpec.slice(0, starIndex), suffix: fullSpec.slice(starIndex + 1), target, exact: false }];
+  });
+}
+
+function resolveSelfExportTarget(
+  workspace: WorkspaceNode,
+  specifier: string,
+  selfExports: readonly SelfPackageExport[],
+) {
+  for (const { prefix, suffix, target, exact } of selfExports) {
+    if (exact) {
+      if (specifier === prefix) return posix.join(workspace.directory, target);
+      continue;
+    }
+    if (
+      specifier.startsWith(prefix) &&
+      specifier.endsWith(suffix) &&
+      specifier.length >= prefix.length + suffix.length
+    ) {
+      const matched = specifier.slice(prefix.length, suffix.length > 0 ? -suffix.length : undefined);
+      return posix.join(workspace.directory, target.replace("*", matched));
+    }
+  }
+}
+
+function createWorkspaceModuleResolver(workspace: WorkspaceNode, aliases: readonly PathAlias[]): ModuleResolver {
+  const selfExports = readWorkspaceSelfExports(workspace);
+  return (file, specifier) =>
+    resolveAliasTarget(workspace, specifier, aliases) ??
+    resolveSelfExportTarget(workspace, specifier, selfExports) ??
+    (isRelative(specifier) ? posix.join(posix.dirname(file), specifier) : undefined);
+}
+
 function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile[] {
   const root = join(repoRoot, sourceRoot);
   if (!existsSync(root)) return [];
@@ -166,6 +241,18 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
         ts.isStringLiteral(node.moduleSpecifier)
       ) {
         dependencies.push({ declaration: node, moduleSpecifier: node.moduleSpecifier.text });
+      } else if (
+        ts.isImportEqualsDeclaration(node) &&
+        ts.isExternalModuleReference(node.moduleReference) &&
+        ts.isStringLiteralLike(node.moduleReference.expression)
+      ) {
+        dependencies.push({ declaration: node, moduleSpecifier: node.moduleReference.expression.text });
+      } else if (
+        ts.isImportTypeNode(node) &&
+        ts.isLiteralTypeNode(node.argument) &&
+        ts.isStringLiteralLike(node.argument.literal)
+      ) {
+        dependencies.push({ declaration: node, moduleSpecifier: node.argument.literal.text });
       } else if (
         ts.isCallExpression(node) &&
         (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
@@ -321,17 +408,28 @@ function checkAdminAntdMocks(repoRoot: string, report: Report) {
 const seededCoreTables = new Set(["users", "organizations", "positions", "employments", "roles", "clients"]);
 const rejectionWrappers = new Set(["captureRejection", "expectRejection"]);
 
-function collectCoreTableImports(sourceFile: ts.SourceFile) {
+function collectCoreTableImports(sourceFile: ts.SourceFile, resolveModule: ModuleResolver) {
   const directAliases = new Map<string, string>();
   const namespaceAliases = new Set<string>();
   const rejectionAliases = new Set<string>();
   for (const stmt of sourceFile.statements) {
+    if (
+      ts.isImportEqualsDeclaration(stmt) &&
+      ts.isExternalModuleReference(stmt.moduleReference) &&
+      ts.isStringLiteralLike(stmt.moduleReference.expression)
+    ) {
+      const target = resolveModule(sourceFile.fileName, stmt.moduleReference.expression.text);
+      if (target && isAtOrBelow(normalizeModuleTarget(target), `${backendSource}/platform/db/schema`)) {
+        namespaceAliases.add(stmt.name.text);
+      }
+      continue;
+    }
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.importClause) continue;
     const spec = stmt.moduleSpecifier.text;
     const bindings = stmt.importClause.namedBindings;
     if (!bindings) continue;
-    const target = backendModulePath(sourceFile.fileName, spec);
-    if (target && isAtOrBelow(target, `${backendSource}/platform/db/schema`)) {
+    const target = resolveModule(sourceFile.fileName, spec);
+    if (target && isAtOrBelow(normalizeModuleTarget(target), `${backendSource}/platform/db/schema`)) {
       if (ts.isNamespaceImport(bindings)) {
         namespaceAliases.add(bindings.name.text);
       } else if (ts.isNamedImports(bindings)) {
@@ -390,7 +488,7 @@ function resolveCoreTableArg(
   return undefined;
 }
 
-function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
+function checkIntegrationCoreTableSeeder(repoRoot: string, resolveModule: ModuleResolver, report: Report) {
   const files = globSync(
     [
       "apps/iam-backend/test-integration/admin/**/*.integration.test.ts",
@@ -405,7 +503,7 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, report: Report) {
       ts.ScriptTarget.Latest,
       true,
     );
-    const { directAliases, namespaceAliases, rejectionAliases } = collectCoreTableImports(sourceFile);
+    const { directAliases, namespaceAliases, rejectionAliases } = collectCoreTableImports(sourceFile, resolveModule);
     if (directAliases.size === 0 && namespaceAliases.size === 0) continue;
     const visit = (node: ts.Node) => {
       if (
@@ -560,13 +658,9 @@ function checkWorkspaceSourceDependencies(
   }
 }
 
-function backendModulePath(file: string, specifier: string) {
-  if (specifier.startsWith("@backend/")) return posix.join(backendSource, specifier.slice("@backend/".length));
-  if (isRelative(specifier)) return posix.join(posix.dirname(file), specifier);
-}
-
-function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: Report) {
+function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveModule: ModuleResolver, report: Report) {
   for (const { file, sourceFile, dependencies } of sources) {
+    const auth = isAtOrBelow(file, authSource) || file === authEntry;
     const oidc = isAtOrBelow(file, oidcSource);
     const customSso = isAtOrBelow(file, customSsoSource);
     const continuation = oidc && oidcContinuationModules.has(stripExt(file.slice(oidcSource.length + 1)));
@@ -575,10 +669,14 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: R
       ["core/index.ts", "public.ts", "role-assignments.ts"].some(
         (schemaFile) => file === `${roleAssignmentSchema}/${schemaFile}`,
       );
+    const canReadAggregateSchema =
+      file === `${roleAssignmentSchema}/index.ts` ||
+      isAtOrBelow(file, `${backendSource}/platform/db/relations`) ||
+      file === `${backendSource}/platform/db/schema-export-contract.typecheck.ts`;
     for (const { declaration, moduleSpecifier } of dependencies) {
-      const resolved = backendModulePath(file, moduleSpecifier);
+      const resolved = resolveModule(file, moduleSpecifier);
       if (!resolved) continue;
-      const target = stripExt(resolved);
+      const target = normalizeModuleTarget(resolved);
       const line = lineOf(sourceFile, declaration);
       if ((oidc && isAtOrBelow(target, customSsoSource)) || (customSso && isAtOrBelow(target, oidcSource))) {
         report(
@@ -586,6 +684,14 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: R
           file,
           line,
           `OIDC and Custom SSO must remain independent: "${moduleSpecifier}".`,
+        );
+      }
+      if (auth && isAtOrBelow(target, oidcSource) && target !== oidcWechatQrModule) {
+        report(
+          "oidc-continuation-boundary",
+          file,
+          line,
+          `Auth may only ${depOp(declaration)} the OIDC WeChat QR continuation module ("protocols/oidc/wechat-qr"): "${moduleSpecifier}".`,
         );
       }
       if (
@@ -610,6 +716,14 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: R
           file,
           line,
           `Only Role Assignment Resolver, Admin Role Management and formal initialization source owners may ${depOp(declaration)} the dedicated Role Assignment schema: "${moduleSpecifier}".`,
+        );
+      }
+      if (!canReadAggregateSchema && (target === roleAssignmentSchema || target === `${roleAssignmentSchema}/core`)) {
+        report(
+          "role-resolution-owner",
+          file,
+          line,
+          `Use "@backend/platform/db/schema/public" instead of the aggregate database schema entry that re-exports Role Assignments: "${moduleSpecifier}".`,
         );
       }
     }
@@ -776,6 +890,8 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
 }
 
 function hasValueDependency(declaration: DependencyDecl) {
+  if (ts.isImportTypeNode(declaration)) return false;
+  if (ts.isImportEqualsDeclaration(declaration)) return !declaration.isTypeOnly;
   if (ts.isExportDeclaration(declaration)) {
     if (declaration.isTypeOnly) return false;
     if (!declaration.exportClause || !ts.isNamedExports(declaration.exportClause)) return true;
@@ -796,7 +912,8 @@ const dependencyLine = (manifestText: string, name: string) =>
 const depOp = (decl: DependencyDecl) => (ts.isExportDeclaration(decl) ? "re-export" : "import");
 const isRelative = (spec: string) => /^\.{1,2}(?:\/|$)/u.test(spec);
 const modulePackageName = (spec: string) => spec.split("/", spec.startsWith("@") ? 2 : 1).join("/");
-const stripExt = (path: string) => path.replace(/\.[jt]sx?$|\.mts$/u, "");
+const stripExt = (path: string) => path.replace(/\.[cm]?[jt]sx?$/u, "");
+const normalizeModuleTarget = (path: string) => stripExt(path.replace(/\/+$/u, "")).replace(/\/index$/u, "");
 const isAtOrBelow = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 const lineOf = (sf: ts.SourceFile, node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

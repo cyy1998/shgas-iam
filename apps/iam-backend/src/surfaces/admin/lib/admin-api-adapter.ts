@@ -53,22 +53,9 @@ type AdminApiOperationDefinition<TSchema extends z.ZodTypeAny, TOutput> = Omit<
 function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
   config: AdminApiOperationDefinition<TSchema, TOutput>,
 ) {
-  async function authorize(operationInput: unknown, context: AdminApiOperationContext) {
-    await authorizeAdminOperationForContext(context.hono, {
-      operationId: config.operationId,
-      operationInput,
-    });
-  }
-
-  async function run(input: z.infer<TSchema>, context: AdminApiOperationContext) {
-    await authorize(input, context);
-    const parsedInput = config.input.parse(input);
-    return config.handler(parsedInput, context);
-  }
-
   const resolver = async (opts: { input: unknown; ctx: AdminApiOperationContext }) => {
     try {
-      return await run(opts.input as z.infer<TSchema>, opts.ctx);
+      return await config.handler(opts.input as z.infer<TSchema>, opts.ctx);
     } catch (err) {
       mapCustomErrorToTRPCError(err);
     }
@@ -76,7 +63,10 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
 
   const authorizedProcedure = publicProcedure.use(async (opts) => {
     try {
-      await authorize(await opts.getRawInput(), opts.ctx);
+      await authorizeAdminOperationForContext(opts.ctx.hono, {
+        operationId: config.operationId,
+        operationInput: await opts.getRawInput(),
+      });
     } catch (err) {
       mapCustomErrorToTRPCError(err);
     }
@@ -88,7 +78,6 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
     input: config.input,
     authorizedProcedure,
     resolver,
-    run,
   };
 }
 
