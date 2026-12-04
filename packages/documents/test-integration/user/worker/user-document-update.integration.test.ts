@@ -666,29 +666,35 @@ test("each source change registers and wakes only its affected users", async () 
   await seedAssociations();
   const context = runtime(scope);
   const versions = new Map<number, number>();
-  const readWork = () => pg.db.select().from(userDocumentRebuildStates).orderBy(userDocumentRebuildStates.userId);
   const pending = new Map<number, RebuildUserDocumentJobPayload>();
+  const readWork = () => pg.db.select().from(userDocumentRebuildStates).orderBy(userDocumentRebuildStates.userId);
+  const liveChanges = sources.filter(({ change }) => change.kind !== "role-assignment");
+  const removedAssignments = sources.filter(({ change }) => change.kind === "role-assignment");
 
-  for (const { label, change, userIds } of sources) {
-    if (change.kind === "role-assignment") await pg.db.delete(roleAssignments);
+  for (const changes of [liveChanges, removedAssignments]) {
+    if (changes === removedAssignments) await pg.db.delete(roleAssignments);
     const before = await readWork();
-    await context.record([change]);
-    expect(await readWork(), label).toEqual(before);
+    await context.record(changes.map(({ change }) => change));
+    expect(await readWork()).toEqual(before);
+    const outbox = context.jobs.splice(0);
+    expect(outbox).toHaveLength(changes.length);
 
-    const requests = await batchRequests(context);
-    for (const userId of userIds) versions.set(userId, (versions.get(userId) ?? 0) + 1);
-    expect(
-      requests.map(({ userId, version }) => ({ userId, version })),
-      label,
-    ).toEqual(userIds.map((userId) => ({ userId, version: String(versions.get(userId)) })));
-    for (const request of requests) pending.set(request.userId, request);
-    expect(
-      (await readWork()).map(({ userId, version }) => [userId, version]),
-      label,
-    ).toEqual(
-      [...versions].sort(([left], [right]) => left - right).map(([userId, version]) => [userId, String(version)]),
-    );
+    for (const [index, { label, userIds }] of changes.entries()) {
+      const job = outbox[index];
+      if (job?.kind !== "outbox") throw new Error(`Outbox wake missing for ${label}`);
+      await context.processor.processOutbox(job.payload);
+      const requests = await batchRequests(context);
+      for (const userId of userIds) versions.set(userId, (versions.get(userId) ?? 0) + 1);
+      expect(
+        requests.map(({ userId, version }) => ({ userId, version })),
+        label,
+      ).toEqual(userIds.map((userId) => ({ userId, version: String(versions.get(userId)) })));
+      for (const request of requests) pending.set(request.userId, request);
+    }
   }
+  expect((await readWork()).map(({ userId, version }) => [userId, version])).toEqual(
+    [...versions].sort(([left], [right]) => left - right).map(([userId, version]) => [userId, String(version)]),
+  );
 
   await context.processor.processBatch([...pending.values()]);
   for (const [userId, version] of versions) {

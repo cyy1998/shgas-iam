@@ -59,15 +59,21 @@ describe("User Document schema 2 PostgreSQL readiness", () => {
         '{"change":{"kind":"role","roleId":999}}','processed',NOW(),'[]')`;
     const historical = await verify();
     expect(historical.status).toBe("passed");
-    for (const status of ["pending", "failed", "processing"] as const) {
-      await harness.sql`UPDATE user_document_outbox SET status=${status},
-        processing_token=${status === "processing" ? "00000000-0000-4000-8000-000000000103" : null},
-        processing_started_at=${status === "processing" ? OBSERVED_AT.toISOString() : null}
-        WHERE id='00000000-0000-4000-8000-000000000101'`;
-      const incomplete = await verify();
-      expect(incomplete.failures).toContainEqual(outboxFailure("unprocessed-outbox"));
-    }
-    await harness.sql`UPDATE user_document_outbox SET status='processed',processing_token=NULL,processing_started_at=NULL`;
+    const statuses = ["pending", "failed", "processing"] as const;
+    const blockingIds = statuses.map((_, index) => `00000000-0000-4000-8000-00000000011${index}`);
+    await harness.sql`INSERT INTO user_document_outbox
+      (id,source,status,processing_token,processing_started_at)
+      SELECT id, '{"change":{"kind":"user","userId":1}}', status,
+        CASE WHEN status = 'processing' THEN gen_random_uuid() END,
+        CASE WHEN status = 'processing' THEN NOW() END
+      FROM unnest(${blockingIds}::uuid[], ${statuses}::text[]) AS work(id,status)`;
+    const incomplete = await verify();
+    expect(incomplete.failures).toContainEqual({
+      code: "unprocessed-outbox",
+      count: statuses.length,
+      samples: blockingIds.map((id) => `outbox:${id}`),
+    });
+    await harness.sql`DELETE FROM user_document_outbox WHERE id = ANY(${blockingIds}::uuid[])`;
     await harness.sql`UPDATE user_document_outbox SET rebuild_requests='[{"targetId":1,"version":"3"}]'
       WHERE id='00000000-0000-4000-8000-000000000101'`;
     const unfulfilled = await verify();

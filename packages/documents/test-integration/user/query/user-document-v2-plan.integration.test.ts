@@ -456,9 +456,9 @@ async function seedPlanRows(harness: DrizzlePostgresTestHarness) {
       ) ORDER BY depth)
       FROM unnest(facts.path_codes) WITH ORDINALITY AS node(code, depth)),
       jsonb_build_object('floor', id % 10, 'label', facts.name, 'active', false), facts.path_codes
-    FROM generate_series(1, 1200) AS id
+    FROM generate_series(1, 600) AS id
     CROSS JOIN LATERAL (SELECT 'ORG-' || id AS code, 'Organization ' || id || ' ' || md5(id::text) AS name,
-      ARRAY[CASE WHEN id % 200 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
+      ARRAY[CASE WHEN id % 100 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
   await sql`INSERT INTO user_document
     (user_id, subject_identifier, schema_version, source_version, published_at, search_visible, username,
       name, user_type, status, custom_attributes, public_employments, employment_roles,
@@ -468,14 +468,14 @@ async function seedPlanRows(harness: DrizzlePostgresTestHarness) {
       jsonb_build_array(jsonb_build_object(
         'isPrimary', true,
         'organization', jsonb_build_object('code', code, 'name', name, 'type', type, 'path', path, 'customAttributes', custom_attributes),
-        'position', jsonb_build_object('code', CASE WHEN organization_id % 200 = 0 THEN 'RARE-POS' ELSE 'POSITION-' || organization_id END,
+        'position', jsonb_build_object('code', CASE WHEN organization_id % 100 = 0 THEN 'RARE-POS' ELSE 'POSITION-' || organization_id END,
           'name', 'Position ' || organization_id, 'customAttributes', jsonb_build_object('grade', organization_id % 10, 'label', md5(code))),
         'responsibilities', '[]'::jsonb)),
       jsonb_build_object('global', '[["global:reader"]]'::jsonb,
         'clients', jsonb_build_object('c:bench', jsonb_build_array(jsonb_build_array(roles.client_role)))),
       path_codes, ARRAY['c:5:bench:' || roles.client_role, 'g:global:reader']
     FROM organization_document
-    CROSS JOIN LATERAL (SELECT CASE WHEN organization_id % 200 = 0 THEN 'rare-role' ELSE 'common-role' END AS client_role) AS roles WHERE search_visible`;
+    CROSS JOIN LATERAL (SELECT CASE WHEN organization_id % 100 = 0 THEN 'rare-role' ELSE 'common-role' END AS client_role) AS roles WHERE search_visible`;
   await sql`ANALYZE user_document`;
   await sql`ANALYZE organization_document`;
 }
