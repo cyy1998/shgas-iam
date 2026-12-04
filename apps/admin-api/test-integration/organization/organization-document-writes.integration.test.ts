@@ -24,6 +24,19 @@ import { mapUnitOfWork } from "@iam/unit-of-work";
 const getPg = useDrizzlePostgresTestHarness();
 const getRedis = useExclusiveRedisTestHarness();
 
+function createWriteResources(
+  redis: Parameters<typeof createOrganizationDocumentWriteResources>[0]["redis"],
+  prefix: string,
+) {
+  return createOrganizationDocumentWriteResources({
+    redis,
+    prefix: `${prefix}-${randomUUID()}`,
+    wakeUpTimeoutMs: 100,
+    retryStrategy: () => 25,
+    logger: { error() {} },
+  });
+}
+
 async function withDeadline<T>(pending: Promise<T>, milliseconds: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -105,13 +118,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
     const proxy = await createPausedRedisProxy();
     const closeProxy = getRedis().registerStopExecutor(() => proxy.close());
     lifecycle.registerCleanup(closeProxy);
-    const resources = createOrganizationDocumentWriteResources({
-      redis: proxy.redis,
-      wakeUpTimeoutMs: 100,
-      retryStrategy: () => 25,
-      prefix: `org-write-${randomUUID()}`,
-      logger: { error() {} },
-    });
+    const resources = createWriteResources(proxy.redis, "org-write");
     const closeResources = getRedis().registerStopExecutor(() => resources.close());
     lifecycle.registerCleanup(closeResources);
     const pending: Promise<unknown>[] = [];
@@ -156,11 +163,13 @@ test("a stalled real Redis wake preserves committed source work and the same que
         organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
       })),
     });
-    const writing = trackMutation(
-      service.setOrganization(
-        OrganizationCreateDtoSchema.parse({ orgCode: "OUTAGE", orgName: "Outage", orgType: OrganizationType.Company }),
-      ),
-    );
+    const createOrganization = (orgCode: string, orgName: string) =>
+      trackMutation(
+        service.setOrganization(
+          OrganizationCreateDtoSchema.parse({ orgCode, orgName, orgType: OrganizationType.Company }),
+        ),
+      );
+    const writing = createOrganization("OUTAGE", "Outage");
     const result = await withDeadline(writing, 3_500);
     expect(result).toMatchObject({ changed: true, result: { orgCode: "OUTAGE" } });
     const committed = await getPg().db.select().from(organizations);
@@ -171,32 +180,22 @@ test("a stalled real Redis wake preserves committed source work and the same que
 
     proxy.restore();
     await withDeadline(resources.queue.waitUntilReady(), 5_000);
-    const restored = await trackMutation(
-      service.setOrganization(
-        OrganizationCreateDtoSchema.parse({
-          orgCode: "RESTORED",
-          orgName: "Restored",
-          orgType: OrganizationType.Company,
-        }),
-      ),
-    );
-    expect(restored).toMatchObject({ changed: true, result: { orgCode: "RESTORED" } });
+    expect(await createOrganization("RESTORED", "Restored")).toMatchObject({
+      changed: true,
+      result: { orgCode: "RESTORED" },
+    });
     proxy.stall();
-    const interrupted = await withDeadline(
-      trackMutation(service.updateOrganization("RESTORED", { orgName: "After disconnect" })),
-      3_500,
-    );
-    expect(interrupted).toEqual({ changed: true, result: null });
+    expect(
+      await withDeadline(trackMutation(service.updateOrganization("RESTORED", { orgName: "After disconnect" })), 3_500),
+    ).toEqual({ changed: true, result: null });
     proxy.restore();
     const recoveredClient = await resources.queue.getBackend().client;
     if (recoveredClient.status !== "ready") {
       await withDeadline(new Promise<void>((resolve) => recoveredClient.once("ready", resolve)), 5_000);
     }
-    const recovered = await withDeadline(
-      trackMutation(service.updateOrganization("RESTORED", { orgName: "Recovered" })),
-      3_500,
-    );
-    expect(recovered).toEqual({ changed: true, result: null });
+    expect(
+      await withDeadline(trackMutation(service.updateOrganization("RESTORED", { orgName: "Recovered" })), 3_500),
+    ).toEqual({ changed: true, result: null });
     const changes = await getPg().db.select().from(organizationDocumentOutboxEntries);
     const jobs = await resources.queue.getJobs(["wait"]);
     expect(jobs.map((job) => job.data)).toContainEqual({ outboxId: changes.at(-1)!.id });
@@ -229,13 +228,7 @@ test("closes organization write resources while the first Redis connection has n
   await runWithOwnedTestResources(async (lifecycle) => {
     const proxy = await createPausedRedisProxy();
     lifecycle.registerCleanup(getRedis().registerStopExecutor(() => proxy.close()));
-    const resources = createOrganizationDocumentWriteResources({
-      redis: proxy.redis,
-      wakeUpTimeoutMs: 100,
-      retryStrategy: () => 25,
-      prefix: `org-close-${randomUUID()}`,
-      logger: { error() {} },
-    });
+    const resources = createWriteResources(proxy.redis, "org-close");
     const closeResources = getRedis().registerStopExecutor(() => resources.close());
     lifecycle.registerCleanup(closeResources);
     const wake = resources.jobProducer.enqueueOutboxEntries([{ outboxId: randomUUID() }]);
@@ -245,7 +238,6 @@ test("closes organization write resources while the first Redis connection has n
       }),
     );
     await withDeadline(closeResources(), 1_500);
-    const outcomes = await withDeadline(Promise.allSettled([wake]), 3_000);
-    expect(outcomes).toMatchObject([{ status: "rejected" }]);
+    expect(await withDeadline(Promise.allSettled([wake]), 3_000)).toMatchObject([{ status: "rejected" }]);
   });
 });

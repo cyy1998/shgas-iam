@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
-import { OrganizationLevel, OrganizationType } from "@iam/contracts";
-import { organizationClosures, organizations, positions, users } from "@iam/db/schema";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { OrganizationType } from "@iam/contracts";
+import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrgTree, seedPosition, seedUser } from "@iam/db/testing/seed";
 import { createInternalUserDocumentQueryRepository, createInternalUserDocumentQueryService } from "@iam/documents/user";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
@@ -13,46 +13,19 @@ import { mapUnitOfWork } from "@iam/unit-of-work";
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const clock = { nowDate: () => observedAt };
 const logger = { info() {}, warn() {}, error() {} };
-let pg: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
+const getHarness = useDrizzlePostgresTestHarness();
 
-beforeAll(async () => {
-  pg = await createDrizzlePostgresTestHarness();
-});
 beforeEach(async () => {
-  await pg.reset();
-  await pg.db.insert(users).values({ username: "holder", name: "Holder" });
-  const [ancestor, child] = await pg.db
-    .insert(organizations)
-    .values([
-      {
-        id: 10,
-        orgCode: "ANCESTOR",
-        orgName: "Old ancestor",
-        orgType: OrganizationType.Company,
-        level: OrganizationLevel.One,
-        path: "/10",
-      },
-      {
-        id: 11,
-        parentId: 10,
-        businessParentId: 10,
-        orgCode: "CHILD",
-        orgName: "Child",
-        orgType: OrganizationType.Department,
-        level: OrganizationLevel.Two,
-        path: "/10/11",
-      },
-    ])
-    .returning();
-  await pg.db.insert(organizationClosures).values([
-    { ancestorId: ancestor!.id, descendantId: ancestor!.id, depth: 0 },
-    { ancestorId: child!.id, descendantId: child!.id, depth: 0 },
-    { ancestorId: ancestor!.id, descendantId: child!.id, depth: 1 },
-  ]);
-  await pg.db.insert(positions).values({ posCode: "POSITION", posName: "Position" });
-});
-afterAll(async () => {
-  await pg?.close();
+  const { db } = getHarness();
+  await seedUser(db, { username: "holder", name: "Holder" });
+  await seedOrgTree(db, {
+    id: 10,
+    orgCode: "ANCESTOR",
+    orgName: "Old ancestor",
+    orgType: OrganizationType.Company,
+    children: [{ id: 11, businessParentId: 10, orgCode: "CHILD", orgName: "Child" }],
+  });
+  await seedPosition(db, { posCode: "POSITION", posName: "Position" });
 });
 
 function runtime(pause?: { reached: () => void; released: Promise<void> }) {
@@ -67,7 +40,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
   };
   const jobProducer = createUserDocumentJobProducer(queue);
   const uow = createAdminApiUnitOfWork({
-    db: pg.db,
+    db: getHarness().db,
     logger,
     clock,
     userDocumentJobProducer: jobProducer,
@@ -77,7 +50,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
       },
     },
   });
-  const repositories = createAdminApiRepositories(pg.db);
+  const repositories = createAdminApiRepositories(getHarness().db);
   const organization = createOrganizationService({
     organizationRepository: repositories.organization,
     customAttributeDefinitions: repositories.customAttribute,
@@ -110,7 +83,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
   });
   let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
   const worker = createUserDocumentWorkerModule({
-    db: pg.db,
+    db: getHarness().db,
     redis: { host: "localhost", port: 6379, db: 0 },
     subjectFactsRedis: {
       async eval() {
@@ -150,7 +123,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
       for (const job of consumed) await processJob!(job);
     },
     detail: createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(pg.db),
+      documentRepository: createInternalUserDocumentQueryRepository(getHarness().db),
     }),
   };
 }
