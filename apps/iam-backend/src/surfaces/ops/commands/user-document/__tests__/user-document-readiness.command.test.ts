@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/composition/user-document-readiness-command";
+import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import Redis from "ioredis";
 
 describe("User Document readiness command", () => {

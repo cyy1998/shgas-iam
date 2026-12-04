@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { EventEmitter } from "node:events";
 import { buildLoggerOptions } from "@backend/platform/runtime/logger";
-import { runOps } from "@backend/surfaces/ops";
+import { runOps } from "@backend/surfaces/ops/bootstrap";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
 import pino from "pino";
 

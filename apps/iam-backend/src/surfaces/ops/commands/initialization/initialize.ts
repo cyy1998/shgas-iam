@@ -1,5 +1,11 @@
 import { parseArgs } from "node:util";
 import {
+  InitializationInputSchema,
+  initializeSourceFacts,
+  resolveInitializationSecrets,
+  verifyInitializationSource,
+} from "@backend/directory/initialization/source";
+import {
   createOrganizationDocumentCommandComposition,
   createUserDocumentCommandComposition,
 } from "@backend/documents/jobs/documents/command";
@@ -10,8 +16,8 @@ import {
   createOfflineMaintenanceRedis,
   runMaintenanceCommandWithLifecycle,
 } from "@backend/platform/runtime/maintenance";
+import { completePublishedInitializationAccess } from "@backend/surfaces/ops/bootstrap";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
-import { completePublishedInitializationAccess } from "@backend/surfaces/ops/composition/initialization-access";
 import {
   parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
@@ -19,8 +25,6 @@ import {
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "@backend/surfaces/ops/env";
 import { parseCommandDeadline } from "../deadline-option";
-import { InitializationInputSchema, resolveInitializationSecrets } from "./initialization-input";
-import { initializeSourceFacts, verifyInitializationSource } from "./initialization-source";
 
 async function main(args: string[], context: CommandContext) {
   const { values, positionals } = parseArgs({

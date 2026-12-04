@@ -35,9 +35,7 @@ async function main(args: string[], context: CommandContext) {
     logFormat: env.log.format,
     sourceApp: LoggerSourceApp.Ops,
   });
-  const { createOrganizationDocumentVerifyCommandComposition } = await import(
-    "@backend/surfaces/ops/composition/organization-document-verify-command"
-  );
+  const { createOrganizationDocumentVerifyCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
   const composition = createOrganizationDocumentVerifyCommandComposition({
     logger,
     databaseUrl: env.databaseUrl,

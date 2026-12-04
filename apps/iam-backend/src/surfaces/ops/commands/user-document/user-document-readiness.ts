@@ -89,9 +89,7 @@ async function main(args: string[], context: CommandContext) {
   const batchSize = options.batchSize ?? env.userDocument.backfillBatchSize;
   requirePositiveSafeInteger(batchSize, "batchSize");
   const logger = await createReadinessLogger(context, env);
-  const { createUserDocumentReadinessCommandComposition } = await import(
-    "@backend/surfaces/ops/composition/user-document-readiness-command"
-  );
+  const { createUserDocumentReadinessCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
   let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,

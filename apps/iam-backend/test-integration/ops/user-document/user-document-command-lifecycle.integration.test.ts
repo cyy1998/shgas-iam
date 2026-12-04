@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/composition/user-document-readiness-command";
+import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { UserStatus } from "@iam/contracts-core";
 import { requireDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";

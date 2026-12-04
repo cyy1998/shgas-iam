@@ -6,11 +6,7 @@ import {
   SubjectClaim,
   UserType,
 } from "@iam/contracts-core";
-import {
-  type InitializationInput,
-  InitializationInputSchema,
-  resolveInitializationSecrets,
-} from "../initialization-input";
+import { type InitializationInput, InitializationInputSchema, resolveInitializationSecrets } from "../source";
 
 function input(url = "http://approved.test:18031/"): InitializationInput {
   return {

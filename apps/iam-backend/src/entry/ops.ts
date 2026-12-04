@@ -1,4 +1,4 @@
-import { runOps } from "@backend/surfaces/ops";
+import { runOps } from "@backend/surfaces/ops/bootstrap";
 import { loadOpsEnvironment } from "@backend/surfaces/ops/env";
 
 try {
