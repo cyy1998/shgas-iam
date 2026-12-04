@@ -91,24 +91,6 @@ export async function expectRpcMutationResult(
   expect(data).toEqual({ changed, result });
 }
 
-export async function readCreatedResourceId(response: Response, procedure: string): Promise<number> {
-  const data = await readRpcData(response, procedure);
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !("changed" in data) ||
-    data.changed !== true ||
-    !("result" in data) ||
-    typeof data.result !== "object" ||
-    data.result === null ||
-    !("id" in data.result) ||
-    typeof data.result.id !== "number"
-  ) {
-    throw new Error(`RPC response is missing the created resource ID for ${procedure}`);
-  }
-  return data.result.id;
-}
-
 async function readRpcData(response: Response | APIResponse, procedure: string): Promise<unknown> {
   expect(response.ok()).toBe(true);
   const procedureIndex = rpcProcedures(response.url()).indexOf(procedure);

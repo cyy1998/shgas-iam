@@ -18,6 +18,7 @@ test.each([
     redis: { host: "127.0.0.1", port: 6379, db: 0 },
     onError: () => {},
   });
+  expect(resources.wakeUpTimeoutMs).toBe(2_000);
   const backend = resources.queue.getBackend();
   const closeBackend = spyOn(backend, "close").mockImplementation(async () => {
     if (backendError) throw backendError;

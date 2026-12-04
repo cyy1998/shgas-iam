@@ -6,6 +6,7 @@ import {
   organizationDocuments,
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import { sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
@@ -13,6 +14,7 @@ import {
   type DocumentRebuildRequest,
   type PreparedDocumentPublication,
 } from "../../../src/update";
+import { resetOrganizationDocuments } from "../../support/documents-testkit";
 import { organizationPublicationFields } from "./publication.fixture";
 
 type Document = { name: string };
@@ -22,7 +24,8 @@ beforeAll(async () => {
   await harness.sql`CREATE TABLE rebuild_source (target_id integer PRIMARY KEY, name text NOT NULL)`;
 });
 beforeEach(async () => {
-  await harness.reset();
+  await resetOrganizationDocuments(harness);
+  await harness.sql`DELETE FROM rebuild_source`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -239,18 +242,15 @@ test("aborting after construction releases owned work before publication", async
 test("validates every input before claiming any work", async () => {
   await pending([1, 2]);
   const context = runtime();
-  let failure: unknown;
-  try {
-    await context.processor.processRebuildBatch(
+  const failure = await captureRejection(
+    context.processor.processRebuildBatch(
       [
         { targetId: 1, version: "1" },
         { targetId: 2, version: "invalid" },
       ],
       { batchSize: 1 },
-    );
-  } catch (error) {
-    failure = error;
-  }
+    ),
+  );
   const work = await harness.sql`SELECT status,attempts,processing_token FROM organization_document_rebuild_state`;
   expect(failure).toBeInstanceOf(TypeError);
   expect(work.every((row) => row.status === "pending" && row.attempts === 0 && row.processing_token === null)).toBe(

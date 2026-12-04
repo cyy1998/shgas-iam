@@ -1,15 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
-import type { AdminOrganizationAuthorization } from "@admin-api/services/admin-authorization/admin-organization-authorization.type";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
 import { organizationClosures, organizations } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { OrganizationNotFoundError } from "@iam/domain/organization";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { and, eq } from "drizzle-orm";
+import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
 
 let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 
@@ -29,7 +30,7 @@ afterAll(async () => {
 describe("HR Organization administration scope", () => {
   test("filters both roots before pagination and keeps search, selector, and detail inside a multi-root union", async () => {
     const service = createService();
-    const authorization = scopedAuthorization();
+    const authorization = await scopedAuthorization();
 
     const firstRootPage = await service.getOrganizationChildrenForAdmin(null, 1, 1, authorization);
     const secondRootPage = await service.getOrganizationChildrenForAdmin(null, 2, 1, authorization);
@@ -69,18 +70,13 @@ describe("HR Organization administration scope", () => {
     expect(selector.map((item) => item.orgCode)).toEqual(["ROOT-A", "ROOT-B"]);
     expect(detail.orgCode).toBe("ROOT-B");
 
-    let failure: unknown;
-    try {
-      await service.getOrganizationDetailByCodeForAdmin("OUTSIDE", authorization);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(service.getOrganizationDetailByCodeForAdmin("OUTSIDE", authorization));
     expect(failure).toBeInstanceOf(OrganizationNotFoundError);
   });
 
   test("commits in-scope child creation and approved updates while out-of-scope mutations write nothing", async () => {
     const service = createService();
-    const authorization = scopedAuthorization();
+    const authorization = await scopedAuthorization();
 
     const created = await service.setOrganization(
       {
@@ -119,9 +115,8 @@ describe("HR Organization administration scope", () => {
       { ancestorId: createdRows[0]!.id, depth: 0 },
     ]);
 
-    let createProbeFailure: unknown;
-    try {
-      await service.setOrganization(
+    const createProbeFailure = await captureRejection(
+      service.setOrganization(
         {
           orgCode: "OUTSIDE",
           orgName: "Probe Existing Code",
@@ -133,10 +128,8 @@ describe("HR Organization administration scope", () => {
         } as never,
         undefined,
         authorization,
-      );
-    } catch (error) {
-      createProbeFailure = error;
-    }
+      ),
+    );
     expect(createProbeFailure).toBeInstanceOf(OrganizationNotFoundError);
     const outsideAfterProbe = await harness.db
       .select({ orgName: organizations.orgName })
@@ -165,12 +158,9 @@ describe("HR Organization administration scope", () => {
       },
     ]);
 
-    let failure: unknown;
-    try {
-      await service.updateOrganization("OUTSIDE", { orgName: "Forbidden Rename" }, undefined, authorization);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      service.updateOrganization("OUTSIDE", { orgName: "Forbidden Rename" }, undefined, authorization),
+    );
     expect(failure).toBeInstanceOf(OrganizationNotFoundError);
     const outsideRows = await harness.db
       .select({ orgName: organizations.orgName })
@@ -250,17 +240,10 @@ function createService() {
   });
 }
 
-function scopedAuthorization(): AdminOrganizationAuthorization {
-  return {
-    kind: "scoped",
-    rootOrganizationIds: [10, 20],
-    organizationIds: [10, 11, 12, 20, 21],
-    getAllowedActions: mock() as never,
-    denyMutation(input) {
-      if (input.concealExistence) throw new OrganizationNotFoundError();
-      throw new Error(`denied: ${input.reason}`);
-    },
-  };
+async function scopedAuthorization() {
+  const { db } = harness;
+  const actor = await seedHrActor(db, [10, 20]);
+  return await createTestAdminPolicy(db).getOrganizationAuthorization(actor);
 }
 
 async function seedOrganizationForest(db: DbClient) {

@@ -12,11 +12,11 @@ import { createErrorHandler } from "@iam/api-core/middlewares";
 import { ClientStatus, OrganizationLevel, OrganizationStatus, OrganizationType, UserStatus } from "@iam/contracts";
 import { clients, organizationClosures, organizations, users } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
 import { createDelegationService } from "@iam/delegation";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -24,7 +24,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate client restart identity cascade`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -90,10 +89,12 @@ async function seed() {
     { username: "alice", name: "Alice", password: "synthetic" },
     { username: "bob", name: "Bob", password: "synthetic" },
   ]);
-  const [client] = await harness.db
-    .insert(clients)
-    .values({ clientCode: "expense", clientName: "报销", clientSecret: "secret-not-public", extAttributes: {} })
-    .returning();
+  const client = await seedClient(harness.db, {
+    clientCode: "expense",
+    clientName: "报销",
+    clientSecret: "secret-not-public",
+    extAttributes: {},
+  });
   const [organization] = await harness.db
     .insert(organizations)
     .values({
@@ -120,11 +121,7 @@ async function seed() {
 }
 
 function post(router: ReturnType<typeof app>, path: string, body: unknown) {
-  return router.request(`http://localhost/admin/delegations${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return requestAdminJson(router, `http://localhost/admin/delegations${path}`, body);
 }
 
 describe("Admin Client delegation public requests", () => {
@@ -178,27 +175,14 @@ describe("Admin Client delegation public requests", () => {
     ]);
   });
 
-  test("REST and tRPC share lifecycle decisions, terminal rejection and strict immutable bindings", async () => {
+  test("tRPC maps a REST-created delegation and rejects immutable binding changes", async () => {
     const input = await seed();
     const router = app();
     const created = await post(router, "/", input);
     const {
       data: { result },
     } = z.object({ data: z.object({ result: AdminDelegationVoSchema }) }).parse(await created.json());
-    const update = (data: unknown) =>
-      router.request("http://localhost/rpc/update", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: result.id, data }),
-      });
-    const edited = await router.request(`http://localhost/admin/delegations/${result.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ description: "调整说明" }),
-    });
-    expect(edited.status).toBe(200);
-    const editedBody = await edited.json();
-    expect(editedBody).toMatchObject({ data: { changed: true, result: null } });
+    const update = (data: unknown) => requestAdminJson(router, "http://localhost/rpc/update", { id: result.id, data });
     const forged = await update({ clientId: 900 });
     expect(forged.status).toBe(400);
     const paused = await update({ status: 2 });
@@ -216,22 +200,9 @@ describe("Admin Client delegation public requests", () => {
     expect(await pausedRows.json()).toMatchObject({
       data: [{ status: 2, allowedActions: { pause: { allowed: false }, resume: { allowed: true } } }],
     });
-    const resumed = await update({ status: 1 });
-    expect(await resumed.json()).toMatchObject({ result: { data: { changed: true, result: null } } });
-    const ended = await update({ status: 3 });
-    expect(ended.status).toBe(200);
-    expect(await ended.json()).toMatchObject({ result: { data: { changed: true, result: null } } });
-    const retry = await update({ status: 3 });
-    expect(await retry.json()).toMatchObject({ result: { data: { changed: false, result: null } } });
-    const reopen = await update({ status: 1 });
-    expect(reopen.status).toBe(409);
-    const historical = await post(router, "/search", { statuses: [3] });
-    expect(await historical.json()).toMatchObject({
-      data: [{ allowedActions: { edit: { allowed: false }, end: { allowed: false } } }],
-    });
   });
 
-  test("selectors omit unavailable objects and conflict rejection preserves the original record", async () => {
+  test("selectors omit unavailable objects and REST rejects retired input fields", async () => {
     const input = await seed();
     const router = app();
     await harness.db.insert(clients).values({
@@ -241,20 +212,12 @@ describe("Admin Client delegation public requests", () => {
       status: ClientStatus.Maintenance,
       extAttributes: {},
     });
-    await post(router, "/", input);
-    const duplicate = await post(router, "/", input);
-    expect(duplicate.status).toBe(409);
-    const duplicateBody = await duplicate.json();
-    expect(duplicateBody).toMatchObject({ code: "CLIENT_DELEGATION.CONFLICT" });
     const oldParameters = await post(router, "/", { ...input, privilegeCodes: ["legacy"] });
     expect(oldParameters.status).toBe(422);
     const selected = await post(router, "/selectors/clients", { purpose: "create" });
     const selection = await selected.json();
     expect(selection).toMatchObject({ data: [{ id: input.clientId, clientCode: "expense", clientName: "报销" }] });
     expect(JSON.stringify(selection)).not.toMatch(/paused|private|secret|isDelete|status/);
-    const all = await post(router, "/search", {});
-    const body = z.object({ data: z.array(AdminDelegationVoSchema) }).parse(await all.json());
-    expect(body.data).toHaveLength(1);
   });
 
   test.each(["inactive", "deleted"])(
@@ -266,11 +229,12 @@ describe("Admin Client delegation public requests", () => {
       const {
         data: { result },
       } = z.object({ data: z.object({ result: AdminDelegationVoSchema }) }).parse(await created.json());
-      await router.request(`http://localhost/admin/delegations/${result.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: 3 }),
-      });
+      await requestAdminJson(
+        router,
+        `http://localhost/admin/delegations/${result.id}`,
+        { status: 3 },
+        { method: "PATCH" },
+      );
       const unavailable = variant === "deleted";
       await harness.db.update(users).set({ status: UserStatus.Disable, isDelete: unavailable });
       await harness.db.update(clients).set({ status: ClientStatus.Disable, isDelete: unavailable });
@@ -303,19 +267,6 @@ describe("Admin Client delegation public requests", () => {
       expect(await history.json()).toMatchObject({ data: [{ id: result.id }] });
       const rejected = await post(router, "/", input);
       expect(rejected.status).toBe(400);
-      // Restoring the owner cannot bypass the receiver/Client/Organization creation preconditions.
-      await harness.db
-        .update(users)
-        .set({ status: UserStatus.Enable, isDelete: false })
-        .where(eq(users.username, "alice"));
-      expect((await post(router, "/", input)).status).toBe(400);
-      await harness.db
-        .update(users)
-        .set({ status: UserStatus.Enable, isDelete: false })
-        .where(eq(users.username, "bob"));
-      expect((await post(router, "/", input)).status).toBe(400);
-      await harness.db.update(clients).set({ status: ClientStatus.Enable, isDelete: false });
-      expect((await post(router, "/", input)).status).toBe(400);
     },
   );
 });

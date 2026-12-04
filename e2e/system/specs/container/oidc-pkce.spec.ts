@@ -10,9 +10,7 @@ import {
   saveUnchangedClientProtocolConfiguration,
   updateClientStatus,
 } from "../../src/journeys/admin-client-journey.ts";
-import { exerciseDatedEmployment } from "../../src/journeys/employment-journey.ts";
 import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
-import { exerciseUnifiedSession } from "../../src/journeys/unified-session-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
 
 test("public RP observes reversible Maintenance and permanent logout through real Admin control", async ({
@@ -26,9 +24,6 @@ test("public RP observes reversible Maintenance and permanent logout through rea
   const adminPassword = runtime.adminPassword;
   const clientId = runtime.references.oidcClientCode;
   const redirectUri = runtime.references.oidcRedirectUri;
-  const internalApiKey = runtime.internalApiKey;
-  const organizationCode = runtime.references.organizationCode;
-  const positionCode = runtime.references.globalPositionCode;
   const adminContext = await browser.newContext({ baseURL: origin });
   const adminPage = await adminContext.newPage();
   await loginToAdmin({
@@ -139,7 +134,7 @@ test("public RP observes reversible Maintenance and permanent logout through rea
     form: tokenForm,
   });
   expect(tokenResponse.status()).toBe(200);
-  let tokens = (await tokenResponse.json()) as Record<string, unknown>;
+  const tokens = (await tokenResponse.json()) as Record<string, unknown>;
   expect(tokens).toMatchObject({
     token_type: "Bearer",
     scope: "openid profile iam:employments",
@@ -154,18 +149,6 @@ test("public RP observes reversible Maintenance and permanent logout through rea
   expect(userInfoResponse.status()).toBe(200);
   const userInfo = (await userInfoResponse.json()) as Record<string, unknown>;
   expect(userInfo).toMatchObject({ preferred_username: adminUsername });
-  await test.step("Publish dated Employment and its responsibility through Internal and UserInfo", async () => {
-    await exerciseDatedEmployment({
-      adminPage,
-      adminUsername,
-      internalApiKey,
-      origin,
-      request,
-      organizationCode,
-      positionCode,
-      accessToken: String(tokens.access_token),
-    });
-  });
   expect(userInfo.sub).toEqual(expect.any(String));
   const idToken = readJwtClaims(String(tokens.id_token));
   expect(idToken).toMatchObject({
@@ -177,16 +160,6 @@ test("public RP observes reversible Maintenance and permanent logout through rea
   expect(idToken).not.toHaveProperty("iam:employments");
   expect(idToken).not.toHaveProperty("iam:authorization");
   expect(JSON.stringify(idToken)).not.toContain("responsibilit");
-
-  tokens = await exerciseUnifiedSession({
-    adminPage,
-    page,
-    origin,
-    clientId,
-    redirectUri,
-    originalCode: tokenForm.code,
-    originalAccessToken: String(tokens.access_token),
-  });
 
   await updateClientStatus(adminPage, clientId, "维护中");
   const maintenanceUserInfo = await request.get(`${origin}/oidc/me`, {

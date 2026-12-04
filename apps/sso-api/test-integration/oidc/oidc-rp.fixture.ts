@@ -16,13 +16,12 @@ import { eq } from "drizzle-orm";
 import { createSsoApiApp } from "../../src/app";
 import { parseSsoApiEnv } from "../../src/env";
 import { createEntryEnvironment } from "../support/api-env.fixture";
-import { apiRedis } from "../support/fixture-lifecycle";
-import { createTestUserSession } from "../support/test-user-session.fixture";
+import { createTestUserSession, type useSsoRedis } from "../support/sso-testkit";
 
 const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
 
-export async function createOidcRpFixture(redirectUri: string) {
+export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof useSsoRedis>>, redirectUri: string) {
   const redisUrl = apiRedis.url;
   const resources = createTestResourceCleanupStack();
   try {

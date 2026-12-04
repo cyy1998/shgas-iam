@@ -18,6 +18,7 @@ import {
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTargetOrganizationUnavailableError,
 } from "@iam/domain/organization-responsibility";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
@@ -141,13 +142,13 @@ describe("Create Organization Responsibility Assignment", () => {
   test("atomically creates, audits, and dirties an immediately enabled cross-tree assignment", async () => {
     const { clock, tx, useCase } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         employmentId: 11,
         targetOrganizationCode: "TARGET",
         typeCode: OrganizationResponsibilityTypeCode.Head,
       }),
-    ).resolves.toEqual({ changed: true, result: { id: 31 } });
+    ).toEqual({ changed: true, result: { id: 31 } });
 
     expect(clock.nowDate).toHaveBeenCalledTimes(1);
     expect(tx.assignmentStore.createAssignmentRecord).toHaveBeenCalledWith(
@@ -201,13 +202,15 @@ describe("Create Organization Responsibility Assignment", () => {
       isDelete: false,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 11,
-        targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityHolderEmploymentUnavailableError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 11,
+          targetOrganizationCode: "TARGET",
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityHolderEmploymentUnavailableError);
     expect(tx.assignmentStore.createAssignmentRecord).not.toHaveBeenCalled();
   });
 
@@ -215,24 +218,28 @@ describe("Create Organization Responsibility Assignment", () => {
     const missingHolder = createLifecycle();
     missingHolder.tx.employmentReader.getEmploymentForResponsibilityById.mockResolvedValueOnce(null);
 
-    await expect(
-      missingHolder.useCase.execute({
-        employmentId: 404,
-        targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentNotFoundError);
+    expect(
+      await captureRejection(
+        missingHolder.useCase.execute({
+          employmentId: 404,
+          targetOrganizationCode: "TARGET",
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentNotFoundError);
 
     const missingTarget = createLifecycle();
     missingTarget.tx.organizationReader.getOrganizationForResponsibilityByCode.mockResolvedValueOnce(null);
 
-    await expect(
-      missingTarget.useCase.execute({
-        employmentId: 11,
-        targetOrganizationCode: "MISSING",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(
+      await captureRejection(
+        missingTarget.useCase.execute({
+          employmentId: 11,
+          targetOrganizationCode: "MISSING",
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationNotFoundError);
   });
 
   test("rejects a target organization that is not enabled", async () => {
@@ -244,13 +251,15 @@ describe("Create Organization Responsibility Assignment", () => {
       isDelete: false,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 11,
-        targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityTargetOrganizationUnavailableError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 11,
+          targetOrganizationCode: "TARGET",
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityTargetOrganizationUnavailableError);
     expect(tx.assignmentStore.createAssignmentRecord).not.toHaveBeenCalled();
   });
 
@@ -262,13 +271,15 @@ describe("Create Organization Responsibility Assignment", () => {
       isManageable: true,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 11,
-        targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityAssignmentCardinalityConflictError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 11,
+          targetOrganizationCode: "TARGET",
+          typeCode: OrganizationResponsibilityTypeCode.Head,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityAssignmentCardinalityConflictError);
   });
 
   test("returns a stable safe conflict when an invisible assignment occupies the scoped slot", async () => {
@@ -313,12 +324,14 @@ describe("Create Organization Responsibility Assignment", () => {
       isManageable: true,
     });
 
-    await expect(
-      useCase.execute({
-        employmentId: 11,
-        targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationResponsibilityAssignmentDuplicateOpenError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          employmentId: 11,
+          targetOrganizationCode: "TARGET",
+          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationResponsibilityAssignmentDuplicateOpenError);
   });
 });

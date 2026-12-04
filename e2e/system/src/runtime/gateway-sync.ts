@@ -70,6 +70,20 @@ export async function publishGateway(
   const mobileHost = input.wecomMobile?.authority ?? input.variables.IAM_SSO_EXTERNAL_HOST;
   if (!mobileHost) throw new Error("E2E Gateway mobile authority is missing");
   variables.IAM_WECHAT_MOBILE_HOST = mobileHost;
+  source.routes.push({
+    key: "e2e-protected",
+    uri: "/e2e/protected",
+    vars: [["http_host", "==", `\${IAM_SSO_EXTERNAL_HOST}`]],
+    upstream: "e2e-stubs",
+    plugins: {
+      ...frontend.plugins,
+      "forward-auth": {
+        uri: `http://\${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_HOST}:\${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_PORT}/sso/authz`,
+        request_headers: ["Client", "Cookie"],
+        upstream_headers: ["X-User-Info"],
+      },
+    },
+  });
 
   if (input.wecomMobile) {
     const { authority, cert, privateKey } = input.wecomMobile;

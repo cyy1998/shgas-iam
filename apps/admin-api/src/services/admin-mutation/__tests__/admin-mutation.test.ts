@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AdminMutationCommittedError, createAdminMutation } from "@admin-api/services/admin-mutation/admin-mutation";
+import { captureRejection } from "@iam/test-support/assertions";
 import { AfterCommitRequiredTaskError, createUnitOfWork } from "@iam/unit-of-work";
 
 describe("Admin mutation failure boundary", () => {
@@ -45,19 +46,16 @@ describe("Admin mutation failure boundary", () => {
         logger: { error: () => undefined, warn: () => undefined },
       }),
     );
-    let failure: unknown;
-    try {
-      await mutation.locked(
+    const failure = await captureRejection(
+      mutation.locked(
         async () => null,
         () => missing,
         async () => {
           executed = true;
           return { changed: true, result: null };
         },
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
     expect(failure).toBe(missing);
     expect(failure).not.toBeInstanceOf(AfterCommitRequiredTaskError);
     expect(executed).toBe(false);

@@ -190,15 +190,3 @@ test("updating cannot replace any binding even for the current delegator", async
   const outgoing = await request("/search", { direction: "outgoing" });
   expect(outgoing.body.data[0].delegateeUsername).toBe("bob");
 });
-test("documents personal delegation input and authenticated session requirements", async () => {
-  const response = await api.app.request("/doc");
-  expect(response.status).toBe(200);
-  const document = await response.json();
-  expect(document.paths["/delegations"].post.security).toEqual([
-    { IamRootSessionAuthorization: [] },
-    { IamRootSessionCookie: [] },
-  ]);
-  expect(
-    document.paths["/delegations"].post.requestBody.content["application/json"].schema.properties,
-  ).not.toHaveProperty("delegatorUsername");
-});

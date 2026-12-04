@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { BullMqRedisConfig } from "./connection";
+import type { BullMqRedisConfig, CreateBullMqConnectionOptions } from "./connection";
 import { createJobQueue } from "./queue";
 
 export interface JobWakeUpQueuePort<Data, Name extends string = string> {
@@ -82,6 +82,7 @@ export function createJobProducerResources<Data = unknown, Name extends string =
   redis: BullMqRedisConfig;
   prefix?: string;
   wakeUpTimeoutMs?: number;
+  retryStrategy?: CreateBullMqConnectionOptions["retryStrategy"];
   onError: (error: Error) => void;
 }) {
   const wakeUpTimeoutMs = options.wakeUpTimeoutMs ?? 2_000;
@@ -95,6 +96,7 @@ export function createJobProducerResources<Data = unknown, Name extends string =
       enableOfflineQueue: false,
       connectTimeout: wakeUpTimeoutMs,
       socketTimeout: wakeUpTimeoutMs,
+      retryStrategy: options.retryStrategy,
     },
   });
   queue.on("error", options.onError);

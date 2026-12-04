@@ -181,7 +181,7 @@ test("application admission can reject a WeCom password binding login while pres
   const origin = runtime.internalOrigin;
   const adminOrigin = runtime.origin;
   const client = `${runtime.references.customSsoClientCode}-dual`;
-  const username = runtime.references.noScopeHrAdminUsername;
+  const username = runtime.references.unboundUsername;
   const adminUsername = runtime.references.adminUsername;
   const adminPassword = runtime.adminPassword;
   const admin = await browser.newContext({ baseURL: adminOrigin });

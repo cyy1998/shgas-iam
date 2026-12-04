@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import type { ClientSsoConfig } from "@iam/contracts";
 import {
@@ -9,11 +9,12 @@ import {
   OidcScope,
   SubjectClaim,
 } from "@iam/contracts";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture } from "./oidc.fixture";
+import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 test("joint HTTP original relationship rejects both protocols after a late Token race and missing-index root termination", async () => {
-  const f = await fixture({ withTokens: true, joint: true });
+  const f = await fixture(redisHarness(), { withTokens: true, joint: true });
   let release: (() => void) | undefined;
   let winner: Promise<Response> | undefined;
   try {
@@ -172,5 +173,3 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     await f.close();
   }
 }, 15000);
-
-afterEach(resetApiRedisTestDatabase);

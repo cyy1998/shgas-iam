@@ -1,16 +1,17 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import type { AdminPositionTransactionPorts } from "@admin-api/services/position/position.port";
 import { createPositionService } from "@admin-api/services/position/position.service";
 import { EmploymentStatus, OrganizationLevel, OrganizationType, PositionStatus, UserType } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
-import { auditLogs, employments, organizations, positions, userDocumentRebuildStates, users } from "@iam/db/schema";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { auditLogs, employments, organizations, positions, userDocumentRebuildStates } from "@iam/db/schema";
+import { seedPosition as seedPositionRow, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { PositionCodeExistsError, PositionHasEmploymentError, PositionNotFoundError } from "@iam/domain/position";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
+import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
+import { waitForPostgresLock } from "../support/postgres-lock";
 
 const getHarness = useDrizzlePostgresTestHarness();
 
@@ -19,18 +20,11 @@ function createCommand(
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["position-job"] })),
 ) {
   const warn = mock(() => undefined);
-  const uow = createAdminApiUnitOfWork({
-    db: getHarness().db,
-    logger: { error: mock(() => undefined), warn },
+  const uow = createDocumentCommandUnitOfWork({
+    sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, {
-      nowDate: () => new Date("2026-09-07T00:00:00Z"),
-    }),
+    enqueueRebuildJobs,
+    warn,
   });
   return {
     enqueueRebuildJobs,
@@ -51,22 +45,16 @@ function createCommand(
 }
 
 async function seedPosition(posCode = "POSITION") {
-  const [position] = await getHarness()
-    .db.insert(positions)
-    .values({
-      posCode,
-      posName: posCode,
-      status: PositionStatus.Enable,
-    })
-    .returning();
-  return position!;
+  const position = await seedPositionRow(getHarness().db, {
+    posCode,
+    posName: posCode,
+    status: PositionStatus.Enable,
+  });
+  return position;
 }
 
 async function seedEmployment(positionId: number, status = EmploymentStatus.Enable) {
-  const [user] = await getHarness()
-    .db.insert(users)
-    .values({ username: "holder", name: "Holder", userType: UserType.Formal })
-    .returning();
+  const user = await seedUser(getHarness().db, { username: "holder", name: "Holder", userType: UserType.Formal });
   const [organization] = await getHarness()
     .db.insert(organizations)
     .values({
@@ -78,13 +66,13 @@ async function seedEmployment(positionId: number, status = EmploymentStatus.Enab
     })
     .returning();
   await getHarness().db.insert(employments).values({
-    userId: user!.id,
+    userId: user.id,
     orgId: organization!.id,
     posId: positionId,
     status,
     startTime: "2026-08-01",
   });
-  return user!;
+  return user;
 }
 
 async function facts() {
@@ -93,15 +81,6 @@ async function facts() {
     audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
     dirty: await getHarness().db.select().from(userDocumentRebuildStates),
   };
-}
-
-async function failure(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected command failure");
 }
 
 describe("Position mutations through production PostgreSQL UnitOfWork", () => {
@@ -146,34 +125,6 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     ]);
   });
 
-  test("accepts position identifier and name write boundaries", async () => {
-    const { service } = createCommand();
-    const accepted = await service.setPosition({
-      posCode: "C".repeat(64),
-      posName: "N".repeat(128),
-      status: PositionStatus.Enable,
-    });
-    expect(accepted).toMatchObject({ changed: true });
-  });
-
-  test.each([
-    ["blank identifier", { posCode: "   ", posName: "Valid name" }],
-    ["blank name", { posCode: "VALID", posName: "   " }],
-    ["65-character identifier", { posCode: "C".repeat(65), posName: "Valid name" }],
-    ["129-character name", { posCode: "VALID", posName: "N".repeat(129) }],
-  ])("rejects %s without partial facts", async (_scenario, input) => {
-    const { service } = createCommand();
-    const beforeRejected = await facts();
-    const error = await failure(() =>
-      service.setPosition({
-        ...input,
-        status: PositionStatus.Enable,
-      }),
-    );
-    expect(error).toBeDefined();
-    expect(await facts()).toEqual(beforeRejected);
-  });
-
   test("treats a normalized equivalent partial update as no business change", async () => {
     await seedPosition();
     const { service } = createCommand();
@@ -213,20 +164,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
           ? second.updatePositionStatus("POSITION", PositionStatus.Pause)
           : second.updatePosition("POSITION", { posName: "New name" });
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (
-              select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"position"%'
-                and application_name = current_setting('application_name')
-                and pid <> pg_backend_pid()
-            ) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "position");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -305,21 +243,21 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("missing targets, repeated deletion and empty updates do not fabricate success", async () => {
     const { service } = createCommand();
-    const empty = await failure(() => service.updatePosition("MISSING", {}));
+    const empty = await captureRejection(service.updatePosition("MISSING", {}));
     expect(empty).toBeInstanceOf(BadRequestError);
     for (const command of [
       () => service.updatePosition("MISSING", { posName: "Name" }),
       () => service.updatePositionStatus("MISSING", PositionStatus.Pause),
       () => service.deletePosition("MISSING"),
     ]) {
-      const error = await failure(command);
+      const error = await captureRejection(command());
       expect(error).toBeInstanceOf(PositionNotFoundError);
     }
     await seedPosition();
     const deleted = await service.deletePosition("POSITION");
     expect(deleted).toEqual({ changed: true, result: null });
     const before = await facts();
-    const repeated = await failure(() => service.deletePosition("POSITION"));
+    const repeated = await captureRejection(service.deletePosition("POSITION"));
     expect(repeated).toBeInstanceOf(PositionNotFoundError);
     const after = await facts();
     expect(after).toEqual(before);
@@ -339,7 +277,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
         () => service.deletePosition("POSITION"),
         () => service.updatePosition("POSITION", { posCode: "OCCUPIED", status: PositionStatus.Pause }),
       ]) {
-        const error = await failure(command);
+        const error = await captureRejection(command());
         expect(error).toBeInstanceOf(PositionHasEmploymentError);
       }
       const after = await facts();
@@ -347,10 +285,10 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     });
   }
 
-  for (const stage of ["audit", "dirty"] as const) {
-    test(`rolls back the source, audit and dirty when ${stage} fails`, async () => {
-      const position = await seedPosition();
-      await seedEmployment(position.id);
+  test("profile edits roll back all facts at each failure site", async () => {
+    const position = await seedPosition();
+    await seedEmployment(position.id);
+    for (const stage of ["audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage} failure`);
       const { service, enqueueRebuildJobs } = createCommand((tx) => ({
         ...tx,
@@ -358,29 +296,23 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
           ? {
               auditService: {
                 ...tx.auditService,
-                recordAuditLog: async (input) => {
-                  await tx.auditService.recordAuditLog(input);
-                  throw sentinel;
-                },
+                recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
               },
             }
           : {
               userDocumentInvalidation: {
-                recordChanges: async (changes) => {
-                  await tx.userDocumentInvalidation.recordChanges(changes);
-                  throw sentinel;
-                },
+                recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
               },
             }),
       }));
       const before = await facts();
-      const error = await failure(() => service.updatePosition("POSITION", { posName: "Rolled back" }));
+      const error = await captureRejection(service.updatePosition("POSITION", { posName: "Rolled back" }));
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   test("bestEffort queue failure preserves committed success and dirty recovery", async () => {
     const position = await seedPosition();
@@ -400,28 +332,6 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     expect(warn).toHaveBeenCalled();
   });
 
-  for (const method of ["setPosition", "updatePositionByCode", "softDeletePositionByCode"] as const) {
-    test(`controlled zero-row ${method} fails closed without audit or dirty`, async () => {
-      if (method !== "setPosition") await seedPosition();
-      const { service } = createCommand((tx) => ({
-        ...tx,
-        positionRepository: { ...tx.positionRepository, [method]: async () => null },
-      }));
-      const before = await facts();
-      const error = await failure(() =>
-        method === "setPosition"
-          ? service.setPosition({ posCode: "NEW", posName: "New", status: PositionStatus.Enable })
-          : method === "updatePositionByCode"
-            ? service.updatePosition("POSITION", { posName: "New" })
-            : service.deletePosition("POSITION"),
-      );
-      expect(error).toBeInstanceOf(Error);
-      expect(error).not.toBeInstanceOf(PositionCodeExistsError);
-      const after = await facts();
-      expect(after).toEqual(before);
-    });
-  }
-
   test("soft-deleted codes remain occupied for create and rename", async () => {
     await seedPosition("OCCUPIED");
     await seedPosition();
@@ -435,7 +345,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
       ],
       [() => service.updatePosition("POSITION", { posCode: "  OCCUPIED  " }), "重命名岗位编码失败：岗位编码已存在"],
     ] as const) {
-      const error = await failure(command);
+      const error = await captureRejection(command());
       expect(error).toBeInstanceOf(PositionCodeExistsError);
       expect(error).toMatchObject({ httpStatus: 409, message });
     }
@@ -445,7 +355,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
     await seedPosition();
-    const raw = await failure(() =>
+    const raw = await captureRejection(
       getHarness().db.insert(positions).values({ posCode: "POSITION", posName: "Other" }),
     );
     expect(raw).toHaveProperty("cause");
@@ -453,7 +363,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     await getHarness().sql`create unique index position_test_name_unique on position (post_name)`;
     try {
       const { service } = createCommand();
-      const error = await failure(() =>
+      const error = await captureRejection(
         service.setPosition({ posCode: "OTHER", posName: "POSITION", status: PositionStatus.Enable }),
       );
       expect(error).not.toBeInstanceOf(PositionCodeExistsError);

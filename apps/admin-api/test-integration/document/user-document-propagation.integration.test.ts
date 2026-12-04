@@ -41,7 +41,9 @@ import {
   DocumentFactsCacheRecordSchema,
 } from "@iam/documents/user/subject-facts";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@iam/jobs/documents/user";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { captureRejection } from "@iam/test-support/assertions";
+import type { openOwnedRedisClient } from "@iam/test-support/external-test-resources";
+import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -50,7 +52,6 @@ import {
   addTestAdminAuthorizationMiddleware,
   testFullOrganizationResponsibilityAuthorization,
 } from "../../src/testing/admin-authorization";
-import { type AdminApiRedisTestScope, createAdminApiRedisTestHarness } from "../support/redis-test-harness";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
@@ -61,7 +62,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pg.reset();
-  await pg.sql`truncate role_assignment, role, client restart identity cascade`;
   await pg.db.insert(clients).values({
     id: 1,
     clientCode: "test-client",
@@ -96,7 +96,7 @@ afterAll(async () => {
 function runtime(
   decorateRole: (tx: AdminRoleTransactionPorts) => AdminRoleTransactionPorts = (tx) => tx,
   options: {
-    factsRedis?: AdminApiRedisTestScope["redis"];
+    factsRedis?: Awaited<ReturnType<typeof openOwnedRedisClient>>;
     pausePosition?: { reached: () => void; released: Promise<void> };
     pauseOrganization?: { reached: () => void; released: Promise<void> };
   } = {},
@@ -555,12 +555,7 @@ test("Role deletion rolls back its source fact and audit when Outbox registratio
       },
     },
   }));
-  let failure: unknown;
-  try {
-    await context.role.deleteRole("ROLE");
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(context.role.deleteRole("ROLE"));
   expect(failure).toBe(sentinel);
   const role = await context.role.getRoleDetailByCode("ROLE");
   const work = await pg.db.select().from(userDocumentOutboxEntries);
@@ -577,9 +572,9 @@ test.each([
   { targetType: RoleAssignmentTargetType.Organization, orgCode: "ROOT" },
 ] as const)("Admin publishes and revokes Global Roles through $targetType assignments", async (target) => {
   await runWithOwnedTestResources(async (lifecycle) => {
-    const redis = createAdminApiRedisTestHarness();
+    const redis = createExclusiveRedisTestHarness();
     lifecycle.registerCleanup(() => redis.close());
-    const scope = await redis.createScope();
+    const { clients: scope } = await redis.openScope("admin-api", ["redis", "observer"]);
     const context = runtime(undefined, { factsRedis: scope.redis });
     lifecycle.registerCleanup(() => context.worker.close());
     await context.worker.startConsumers();

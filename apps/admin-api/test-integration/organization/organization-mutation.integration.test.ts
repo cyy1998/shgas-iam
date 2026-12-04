@@ -1,7 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
-import type { AdminOrganizationAuthorization } from "@admin-api/services/admin-authorization/admin-organization-authorization.type";
 import type { AdminOrganizationTransactionPorts } from "@admin-api/services/organization/organization.port";
 import { createOrganizationService } from "@admin-api/services/organization/organization.service";
 import {
@@ -24,11 +22,10 @@ import {
   organizationDocuments,
   organizationResponsibilityAssignments,
   organizations,
-  positions,
   userDocumentRebuildStates,
-  users,
 } from "@iam/db/schema";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedPosition, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization as seedOrgChild } from "@iam/db/testing/seed";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -47,9 +44,16 @@ import {
   OrganizationUpdateDtoSchema,
 } from "@iam/domain/organization";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { eq } from "drizzle-orm";
-import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
+import {
+  createDocumentCommandUnitOfWork,
+  createTestAdminPolicy,
+  failAfter,
+  seedHrActor,
+} from "../support/admin-harness";
+import { waitForPostgresLock } from "../support/postgres-lock";
 
 const getHarness = useDrizzlePostgresTestHarness();
 
@@ -58,18 +62,11 @@ function createCommand(
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["organization-job"] })),
 ) {
   const warn = mock(() => undefined);
-  const uow = createAdminApiUnitOfWork({
-    db: getHarness().db,
-    logger: { error: mock(() => undefined), warn },
+  const uow = createDocumentCommandUnitOfWork({
+    sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, {
-      nowDate: () => new Date("2026-09-07T00:00:00Z"),
-    }),
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
+    enqueueRebuildJobs,
+    warn,
   });
   return {
     enqueueRebuildJobs,
@@ -131,12 +128,7 @@ test("an expired open direct Delegation blocks Organization deletion until expli
     })
     .returning();
   const command = createCommand();
-  let rejected: unknown;
-  try {
-    await command.service.deleteOrganization(organization.orgCode);
-  } catch (error) {
-    rejected = error;
-  }
+  const rejected = await captureRejection(command.service.deleteOrganization(organization.orgCode));
   expect(rejected).toMatchObject({ code: "ORG.HAS_OPEN_DELEGATION", httpStatus: 409 });
   await getHarness().db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const result = await command.service.deleteOrganization(organization.orgCode);
@@ -144,25 +136,19 @@ test("an expired open direct Delegation blocks Organization deletion until expli
 });
 
 async function seedEmployment(organizationId: number, status = EmploymentStatus.Enable) {
-  const [user] = await getHarness()
-    .db.insert(users)
-    .values({ username: "holder", name: "Holder", userType: UserType.Formal })
-    .returning();
-  const [position] = await getHarness()
-    .db.insert(positions)
-    .values({
-      posCode: "POSITION",
-      posName: "Position",
-    })
-    .returning();
+  const user = await seedUser(getHarness().db, { username: "holder", name: "Holder", userType: UserType.Formal });
+  const position = await seedPosition(getHarness().db, {
+    posCode: "POSITION",
+    posName: "Position",
+  });
   await getHarness().db.insert(employments).values({
-    userId: user!.id,
+    userId: user.id,
     orgId: organizationId,
-    posId: position!.id,
+    posId: position.id,
     status,
     startTime: "2026-08-01",
   });
-  return user!;
+  return user;
 }
 
 async function facts() {
@@ -210,15 +196,6 @@ async function searchOrganizations(codes: string[]) {
     select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
   });
   return items;
-}
-
-async function failure(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected command failure");
 }
 
 describe("Organization mutations through production PostgreSQL UnitOfWork", () => {
@@ -345,7 +322,10 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   for (const actor of ["scoped-outside", "full-outside", "scoped-inside"] as const) {
     test(`${actor} classifies a real code race after rollback without leaking an outside organization`, async () => {
       const parent = await seedOrganization("PARENT");
-      const other = await seedOrganization("OTHER");
+      const other =
+        actor === "scoped-inside"
+          ? await seedOrgChild(getHarness().db, { orgCode: "OTHER", parentId: parent.id })
+          : await seedOrganization("OTHER");
       const prechecked = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const service = createCommand((tx) => ({
@@ -366,19 +346,17 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         if (input.concealExistence) throw new OrganizationNotFoundError();
         throw new Error("Unexpected authorization denial");
       });
-      const authorization: AdminOrganizationAuthorization | undefined =
-        actor === "full-outside"
+      const db = getHarness().db;
+      const policy = createTestAdminPolicy(db);
+      const hr = actor === "full-outside" ? undefined : await seedHrActor(db, [parent.id]);
+      const authorization =
+        hr === undefined
           ? undefined
           : {
-              kind: "scoped",
-              rootOrganizationIds: [parent.id],
-              organizationIds: actor === "scoped-inside" ? [parent.id, other.id] : [parent.id],
-              getAllowedActions: () => {
-                throw new Error("UI policy is outside this command");
-              },
+              ...(await policy.getOrganizationAuthorization(hr)),
               denyMutation,
             };
-      const pending = failure(() =>
+      const pending = captureRejection(
         service.setOrganization(
           OrganizationCreateDtoSchema.parse({
             orgCode: "RACED",
@@ -477,69 +455,25 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     expect(after.audits).toHaveLength(2);
   });
 
-  test("persists normalized organization write fields", async () => {
+  test("persists normalized codes and names, permits case-sensitive codes and permits shared long names", async () => {
     const { service } = createCommand();
-    const result = await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "  ORGANIZATION  ",
-        orgName: "  Organization  ",
-        orgType: OrganizationType.Department,
-      }),
-    );
-    expect(result).toMatchObject({
-      changed: true,
-      result: { orgCode: "ORGANIZATION", orgName: "Organization" },
-    });
-    const after = await facts();
-    expect(after.organizations).toMatchObject([{ orgCode: "ORGANIZATION", orgName: "Organization" }]);
-    expect(after.audits).toHaveLength(1);
-  });
-
-  test("keeps organization code uniqueness case-sensitive", async () => {
-    const { service } = createCommand();
+    const orgName = `Organization-${"N".repeat(80)}`;
     for (const orgCode of ["CASE", "case"]) {
-      await service.setOrganization(
+      const result = await service.setOrganization(
         OrganizationCreateDtoSchema.parse({
-          orgCode,
-          orgName: `Organization ${orgCode}`,
+          orgCode: `  ${orgCode}  `,
+          orgName: `  ${orgName}  `,
           orgType: OrganizationType.Department,
         }),
       );
-    }
-    const after = await facts();
-    expect(after.organizations.map((row) => row.orgCode)).toEqual(["CASE", "case"]);
-  });
-
-  test("does not apply the organization code length limit to names", async () => {
-    const { service } = createCommand();
-    const longName = `Organization-${"N".repeat(80)}`;
-    await service.setOrganization(
-      OrganizationCreateDtoSchema.parse({
-        orgCode: "LONG-NAME",
-        orgName: longName,
-        orgType: OrganizationType.Department,
-      }),
-    );
-    const after = await facts();
-    expect(after.organizations).toMatchObject([{ orgCode: "LONG-NAME", orgName: longName }]);
-  });
-
-  test("allows distinct organization codes to share a name", async () => {
-    const { service } = createCommand();
-    for (const orgCode of ["FIRST", "SECOND"]) {
-      await service.setOrganization(
-        OrganizationCreateDtoSchema.parse({
-          orgCode,
-          orgName: "Shared name",
-          orgType: OrganizationType.Department,
-        }),
-      );
+      expect(result).toMatchObject({ changed: true, result: { orgCode, orgName } });
     }
     const after = await facts();
     expect(after.organizations).toMatchObject([
-      { orgCode: "FIRST", orgName: "Shared name" },
-      { orgCode: "SECOND", orgName: "Shared name" },
+      { orgCode: "CASE", orgName },
+      { orgCode: "case", orgName },
     ]);
+    expect(after.audits).toHaveLength(2);
   });
 
   test("keeps normalized organization updates as no-ops without new audit or dirty facts", async () => {
@@ -582,7 +516,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           ),
         () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
       ]) {
-        const error = await failure(command);
+        const error = await captureRejection(command());
         expect(error).toBeInstanceOf(OrganizationCodeExistsError);
       }
       const after = await facts();
@@ -598,7 +532,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       .db.insert(organizationClosures)
       .values({ ancestorId: target.id, descendantId: child.id, depth: 1 });
     const { service } = createCommand();
-    const childrenError = await failure(() => service.deleteOrganization("ORGANIZATION"));
+    const childrenError = await captureRejection(service.deleteOrganization("ORGANIZATION"));
     expect(childrenError).toBeInstanceOf(OrganizationHasChildrenError);
     const holder = await seedOrganization("HOLDER");
     await seedEmployment(holder.id);
@@ -622,7 +556,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         () => service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause),
         () => service.deleteOrganization("ORGANIZATION"),
       ]) {
-        const error = await failure(command);
+        const error = await captureRejection(command());
         expect(error).toBeInstanceOf(OrganizationHasOpenResponsibilityAssignmentError);
       }
       const after = await facts();
@@ -660,24 +594,13 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           : first.deleteOrganization("ORGANIZATION");
       await Promise.race([written.promise, firstPending]);
       const second = createCommand().service;
-      const secondPending = failure(() =>
+      const secondPending = captureRejection(
         firstOperation === "rename"
           ? second.deleteOrganization("ORGANIZATION")
           : second.updateOrganization("ORGANIZATION", { orgName: "Unexpected" }),
       );
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
-              and application_name = current_setting('application_name')
-              and pid <> pg_backend_pid()) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "organization");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -722,20 +645,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           ? second.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause)
           : second.updateOrganization("ORGANIZATION", { orgName: "New name" });
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (Date.now() < deadline && !blocked) {
-          const rows = await getHarness().sql<{ blocked: boolean }[]>`
-            select exists (
-              select 1 from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock' and query like '%"organization"%'
-                and application_name = current_setting('application_name')
-                and pid <> pg_backend_pid()
-            ) as blocked
-          `;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(getHarness().sql, "organization");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -823,21 +733,21 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("missing targets, repeated deletion and empty updates do not fabricate success", async () => {
     const { service } = createCommand();
-    const empty = await failure(() => service.updateOrganization("MISSING", {}));
+    const empty = await captureRejection(service.updateOrganization("MISSING", {}));
     expect(empty).toBeInstanceOf(BadRequestError);
     for (const command of [
       () => service.updateOrganization("MISSING", { orgName: "Name" }),
       () => service.updateOrganizationStatus("MISSING", OrganizationStatus.Pause),
       () => service.deleteOrganization("MISSING"),
     ]) {
-      const error = await failure(command);
+      const error = await captureRejection(command());
       expect(error).toBeInstanceOf(OrganizationNotFoundError);
     }
     await seedOrganization();
     const deleted = await service.deleteOrganization("ORGANIZATION");
     expect(deleted).toEqual({ changed: true, result: null });
     const before = await facts();
-    const repeated = await failure(() => service.deleteOrganization("ORGANIZATION"));
+    const repeated = await captureRejection(service.deleteOrganization("ORGANIZATION"));
     expect(repeated).toBeInstanceOf(OrganizationNotFoundError);
     const after = await facts();
     expect(after).toEqual(before);
@@ -855,7 +765,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         () => service.updateOrganizationStatus("ORGANIZATION", OrganizationStatus.Pause),
         () => service.deleteOrganization("ORGANIZATION"),
       ]) {
-        const error = await failure(command);
+        const error = await captureRejection(command());
         expect(error).toBeInstanceOf(OrganizationHasEmploymentError);
       }
       const after = await facts();
@@ -863,10 +773,10 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     });
   }
 
-  for (const stage of ["audit", "dirty", "search"] as const) {
-    test(`rolls back the source, audit and dirty when ${stage} fails`, async () => {
-      const organization = await seedOrganization();
-      await seedEmployment(organization.id);
+  test("profile edits roll back all facts at each failure site", async () => {
+    const organization = await seedOrganization();
+    await seedEmployment(organization.id);
+    for (const stage of ["audit", "dirty", "search"] as const) {
       const sentinel = new Error(`injected ${stage} failure`);
       const { service, enqueueRebuildJobs } = createCommand((tx) => ({
         ...tx,
@@ -874,38 +784,29 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           ? {
               auditService: {
                 ...tx.auditService,
-                recordAuditLog: async (input) => {
-                  await tx.auditService.recordAuditLog(input);
-                  throw sentinel;
-                },
+                recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
               },
             }
           : stage === "dirty"
             ? {
                 userDocumentInvalidation: {
-                  recordChanges: async (changes) => {
-                    await tx.userDocumentInvalidation.recordChanges(changes);
-                    throw sentinel;
-                  },
+                  recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
                 },
               }
             : {
                 organizationDocumentInvalidation: {
-                  recordChanges: async (changes) => {
-                    await tx.organizationDocumentInvalidation.recordChanges(changes);
-                    throw sentinel;
-                  },
+                  recordChanges: failAfter(tx.organizationDocumentInvalidation.recordChanges, sentinel),
                 },
               }),
       }));
       const before = await facts();
-      const error = await failure(() => service.updateOrganization("ORGANIZATION", { orgName: "Rolled back" }));
+      const error = await captureRejection(service.updateOrganization("ORGANIZATION", { orgName: "Rolled back" }));
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   test.each(["create", "delete"] as const)(
     "rolls back Admin %s source, closure, audit and search registration together",
@@ -922,7 +823,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         },
       }));
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         operation === "create"
           ? service.setOrganization(
               OrganizationCreateDtoSchema.parse({ orgCode: "NEW", orgName: "New", orgType: OrganizationType.Company }),
@@ -961,7 +862,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         organizationRepository: { ...tx.organizationRepository, [method]: async () => null },
       }));
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         method === "setOrganization"
           ? service.setOrganization({
               path: "",
@@ -1000,7 +901,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         }),
       () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
     ]) {
-      const error = await failure(command);
+      const error = await captureRejection(command());
       expect(error).toBeInstanceOf(OrganizationCodeExistsError);
     }
     const after = await facts();
@@ -1009,7 +910,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
     await seedOrganization();
-    const raw = await failure(() =>
+    const raw = await captureRejection(
       getHarness().db.insert(organizations).values({
         orgCode: "ORGANIZATION",
         orgName: "Other",
@@ -1023,7 +924,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     await getHarness().sql`create unique index organization_test_name_unique on organization (org_name)`;
     try {
       const { service } = createCommand();
-      const error = await failure(() =>
+      const error = await captureRejection(
         service.setOrganization({
           path: "",
           level: OrganizationLevel.One,

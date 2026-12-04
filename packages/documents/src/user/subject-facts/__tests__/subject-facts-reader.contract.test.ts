@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import type { ResolveClientSubjectInput } from "@iam/client-subject-projection";
 import {
   createPermittedClientSubjectProjectionService,
@@ -6,8 +6,10 @@ import {
 } from "@iam/client-subject-projection";
 import { userDocuments } from "@iam/db/schema";
 import { createSubjectAccessOperations, SubjectAccessPermissionRequiredError } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { DocumentFactsCacheRecord } from "../../subject-facts";
-import { createSubjectFactsReader, createSubjectFactsRedisCache } from "../../subject-facts";
+import { createSubjectFactsReader } from "../../subject-facts";
+import type { SubjectFactsReaderObservation } from "../subject-facts-observability.contract";
 
 const SUBJECT_IDENTIFIER = "46739d0b-cdda-48f5-af1f-1f90e2d81169";
 
@@ -47,389 +49,169 @@ function createPermittedProjectionFixture(
   };
 }
 
-describe("Subject Facts Reader", () => {
-  test("reads and compare-and-set publishes through the Subject-level Redis adapter", async () => {
-    const record = cacheRecord("6");
-    const get = mock(async () => JSON.stringify(record));
-    const evalScript = mock(async () => 1);
-    const cache = createSubjectFactsRedisCache({ get, eval: evalScript }, { keyPrefix: "facts:test:" });
+const projectionInput: ResolveClientSubjectInput = {
+  subjectIdentifier: SUBJECT_IDENTIFIER,
+  clientCode: "console",
+  selection: { catalogVersion: 3, optionalClaims: ["profile:name", "iam:authorization"] },
+};
 
-    const cached = await cache.read(SUBJECT_IDENTIFIER);
-    expect(cached).toBe(JSON.stringify(record));
-    const publication = await cache.publish(record);
-    expect(publication).toEqual({ status: "published" });
-    expect(get).toHaveBeenCalledWith(`facts:test:${SUBJECT_IDENTIFIER}`);
-    expect(evalScript).toHaveBeenCalledTimes(1);
-  });
-
-  test("uses a schema-valid cached record without querying PostgreSQL", async () => {
-    const select = mock(() => {
-      throw new Error("a cache hit must not query PostgreSQL");
-    });
-    const publish = mock(async () => ({ status: "published" as const }));
-    const reader = createSubjectFactsReader({
-      db: { select } as never,
-      cache: {
-        read: mock(async () => JSON.stringify(cacheRecord("7"))),
-        publish,
-      },
-    });
-
-    const facts = await reader.read(SUBJECT_IDENTIFIER);
-    expect(facts).toEqual({
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      sourceVersion: "7",
-      profile: {
-        username: "alice",
-        name: "Alice",
-        phone: "13800138000",
-      },
-      employments: [],
-    });
-    expect(select).toHaveBeenCalledTimes(0);
-    expect(publish).toHaveBeenCalledTimes(0);
-  });
-
-  test("observes a cache hit without exposing the Subject or Facts payload", async () => {
-    const observations: unknown[] = [];
-    const clockValues = [100, 107];
-    const reader = createSubjectFactsReader({
-      db: {
-        select: () => {
-          throw new Error("an observed cache hit must not query PostgreSQL");
-        },
-      } as never,
-      cache: {
-        read: async () => JSON.stringify(cacheRecord("7")),
-        publish: async () => ({ status: "published" as const }),
-      },
-      clock: {
-        now: () => clockValues.shift() ?? 107,
-      },
-      observability: {
-        record: (observation) => observations.push(observation),
-      },
-    });
-
-    await reader.read(SUBJECT_IDENTIFIER);
-
-    expect(observations).toEqual([
-      {
-        operation: "cache-read",
-        outcome: "hit",
-        durationMs: 7,
-      },
-    ]);
-    expect(JSON.stringify(observations)).not.toContain(SUBJECT_IDENTIFIER);
-    expect(JSON.stringify(observations)).not.toContain("alice");
-  });
-
-  test("observes a schema-valid record for another Subject as invalid before reloading", async () => {
-    const observations: Array<{
-      operation: string;
-      outcome: string;
-      durationMs: number;
-    }> = [];
-    const limit = mock(async () => [profileRow("8")]);
-    const reader = createSubjectFactsReader({
-      db: {
-        select: () => ({
-          from: () => ({
-            where: () => ({ limit }),
-          }),
-        }),
-      } as never,
-      cache: {
-        read: async () =>
-          JSON.stringify({
-            ...cacheRecord("7"),
-            subjectIdentifier: "f81d4fae-7dec-4f9f-a847-76c5d8b55232",
-          }),
-        publish: async () => ({ status: "published" as const }),
-      },
-      clock: { now: () => 100 },
-      observability: {
-        record: (observation) => observations.push(observation),
-      },
-    });
-
-    await reader.read(SUBJECT_IDENTIFIER);
-
-    expect(observations).toEqual([
-      { operation: "cache-read", outcome: "invalid", durationMs: 0 },
-      { operation: "document-load", outcome: "ready", durationMs: 0 },
-    ]);
-    expect(limit).toHaveBeenCalledTimes(1);
-  });
-
-  test("reloads one narrow user_document row when the cached record is corrupt", async () => {
-    const limit = mock(async () => [profileRow("8")]);
-    const where = mock(() => ({ limit }));
-    const from = mock((table: unknown) => {
+function readerFixture({
+  read,
+  load = async (): Promise<unknown[]> => [],
+  publish = async () => ({ status: "published" as const }),
+  now = () => 100,
+}: {
+  read: () => Promise<string | null>;
+  load?: () => Promise<unknown[]>;
+  publish?: Parameters<typeof createSubjectFactsReader>[0]["cache"]["publish"];
+  now?: () => number;
+}) {
+  const limit = mock(load);
+  const select = mock(() => ({
+    from(table: unknown) {
       expect(table).toBe(userDocuments);
-      return { where };
-    });
-    const select = mock((columns: Record<string, unknown>) => {
-      return { from };
-    });
-    const publish = mock(async () => ({ status: "published" as const }));
-    const reader = createSubjectFactsReader({
-      db: { select } as never,
-      cache: {
-        read: mock(async () => "{not-json"),
-        publish,
-      },
-    });
-
-    const facts = await reader.read(SUBJECT_IDENTIFIER);
-    expect(facts).toEqual({
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      sourceVersion: "8",
-      profile: {
-        username: "alice",
-        name: "Alice",
-        phone: "13800138000",
-      },
-      employments: [],
-    });
-    expect(select).toHaveBeenCalledTimes(1);
-    expect(limit).toHaveBeenCalledWith(1);
-    expect(publish).toHaveBeenCalledWith(cacheRecord("8"));
-  });
-
-  test("single-flights concurrent cache misses into one user_document row query and one CAS refill", async () => {
-    const limit = mock(async () => {
-      await Promise.resolve();
-      return [profileRow("9")];
-    });
-    const where = mock(() => ({ limit }));
-    const from = mock(() => ({ where }));
-    const select = mock(() => ({ from }));
-    const publish = mock(async () => ({ status: "published" as const }));
-    const reader = createSubjectFactsReader({
-      db: { select } as never,
-      cache: {
-        read: mock(async () => null),
-        publish,
-      },
-    });
-
-    const snapshots = await Promise.all(Array.from({ length: 16 }, () => reader.read(SUBJECT_IDENTIFIER)));
-
-    expect(snapshots).toEqual(
-      Array.from({ length: 16 }, () => ({
-        subjectIdentifier: SUBJECT_IDENTIFIER,
-        sourceVersion: "9",
-        profile: {
-          username: "alice",
-          name: "Alice",
-          phone: "13800138000",
-        },
-        employments: [],
-      })),
-    );
-    expect(select).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledTimes(1);
-  });
-
-  test("observes one document query and the joined single-flight wait for concurrent misses", async () => {
-    const observations: Array<{
-      operation: string;
-      outcome: string;
-      durationMs: number;
-    }> = [];
-    const limit = mock(async () => [profileRow("9")]);
-    const reader = createSubjectFactsReader({
-      db: {
-        select: () => ({
-          from: () => ({
-            where: () => ({ limit }),
-          }),
-        }),
-      } as never,
-      cache: {
-        read: async () => null,
-        publish: async () => ({ status: "published" as const }),
-      },
-      clock: { now: () => 200 },
-      observability: {
-        record: (observation) => observations.push(observation),
-      },
-    });
-
-    await Promise.all([reader.read(SUBJECT_IDENTIFIER), reader.read(SUBJECT_IDENTIFIER)]);
-
-    expect(observations.filter(({ operation }) => operation === "cache-read")).toEqual([
-      { operation: "cache-read", outcome: "miss", durationMs: 0 },
-      { operation: "cache-read", outcome: "miss", durationMs: 0 },
-    ]);
-    expect(observations.filter(({ operation }) => operation === "document-load")).toEqual([
-      { operation: "document-load", outcome: "ready", durationMs: 0 },
-    ]);
-    expect(observations.filter(({ operation }) => operation === "single-flight-wait")).toEqual([
-      { operation: "single-flight-wait", outcome: "joined", durationMs: 0 },
-    ]);
-    expect(limit).toHaveBeenCalledTimes(1);
-  });
-
-  test.each([
-    ["missing row", []],
-    ["invalid source version", [{ ...profileRow("10"), sourceVersion: "0" }]],
-    ["invalid Subject Facts", [{ ...profileRow("10"), publicEmployments: "legacy" }]],
-  ])("maps an unknown-schema cache and %s to stable Projection Not Ready", async (_, rows) => {
-    const limit = mock(async () => rows);
-    const reader = createSubjectFactsReader({
-      db: {
-        select: mock(() => ({
-          from: mock(() => ({
-            where: mock(() => ({ limit })),
-          })),
-        })),
-      } as never,
-      cache: {
-        read: mock(async () =>
-          JSON.stringify({
-            ...cacheRecord("10"),
-            schemaVersion: 999,
-          }),
-        ),
-        publish: mock(async () => ({ status: "published" as const })),
-      },
-    });
-    const projection = createPermittedProjectionFixture({
-      subjectFacts: reader,
-    });
-
-    const result = projection.resolve({
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      clientCode: "console",
-      selection: {
-        catalogVersion: 3,
-        optionalClaims: ["profile:name", "iam:authorization"],
-      },
-    });
-
-    const failure = await result.catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(SubjectProjectionNotReadyError);
-    expect(limit).toHaveBeenCalledTimes(1);
-  });
-
-  test("delivers published authorization from a cache hit without PostgreSQL", async () => {
-    const select = mock(() => {
-      throw new Error("cached authorization must not require PostgreSQL");
-    });
-    const reader = createSubjectFactsReader({
-      db: { select } as never,
-      cache: {
-        read: mock(async () => JSON.stringify(cacheRecord("11"))),
-        publish: mock(async () => ({ status: "published" as const })),
-      },
-    });
-    const projection = createPermittedProjectionFixture({
-      subjectFacts: reader,
-    });
-
-    const result = await projection.resolve({
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      clientCode: "console",
-      selection: {
-        catalogVersion: 3,
-        optionalClaims: ["iam:authorization"],
-      },
-    });
-    expect(result).toEqual({
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      authorization: {
-        employments: [],
-        roles: [],
-      },
-    });
-    expect(select).not.toHaveBeenCalled();
-  });
-
-  test.each([null, "{broken", JSON.stringify({ ...cacheRecord("8"), schemaVersion: 999 })])(
-    "delivers the published database authorization when cache is unusable (%s) even if refill fails",
-    async (cached) => {
-      const limit = mock(async () => [profileRow("8")]);
-      const reader = createSubjectFactsReader({
-        db: { select: () => ({ from: () => ({ where: () => ({ limit }) }) }) } as never,
-        cache: {
-          read: async () => cached,
-          publish: async () => {
-            throw new Error("refill failed");
-          },
-        },
-      });
-      const projection = createPermittedProjectionFixture({ subjectFacts: reader });
-      const result = await projection.resolve({
-        subjectIdentifier: SUBJECT_IDENTIFIER,
-        clientCode: "console",
-        selection: { catalogVersion: 3, optionalClaims: ["profile:name", "iam:authorization"] },
-      });
-      expect(result).toEqual({
-        subjectIdentifier: SUBJECT_IDENTIFIER,
-        name: "Alice",
-        authorization: { employments: [], roles: [] },
-      });
-      expect(limit).toHaveBeenCalledTimes(1);
+      return { where: () => ({ limit }) };
     },
-  );
+  }));
+  const refill = mock(publish);
+  const observations: SubjectFactsReaderObservation[] = [];
+  const reader = createSubjectFactsReader({
+    db: { select } as never,
+    cache: { read, publish: refill },
+    clock: { now },
+    observability: { record: (observation) => observations.push(observation) },
+  });
+  const projection = createPermittedProjectionFixture({ subjectFacts: reader });
+  return { reader, projection, limit, select, refill, observations };
+}
 
-  test("does not fall back to PostgreSQL on a Redis read error", async () => {
-    const cacheError = new Error("Redis unavailable");
-    const select = mock(() => {
-      throw new Error("unexpected database fallback");
-    });
-    const reader = createSubjectFactsReader({
-      db: { select } as never,
-      cache: {
-        read: async () => {
-          throw cacheError;
-        },
-        publish: async () => ({ status: "published" }),
+function facts(version: string) {
+  return {
+    subjectIdentifier: SUBJECT_IDENTIFIER,
+    sourceVersion: version,
+    profile: { username: "alice", name: "Alice", phone: "13800138000" },
+    employments: [],
+  };
+}
+
+const authorization = { employments: [], roles: [] };
+
+test("a cache hit supplies Facts and authorization and records only bounded diagnostics", async () => {
+  const times = [100, 107];
+  const { reader, projection, select, refill, observations } = readerFixture({
+    read: async () => JSON.stringify(cacheRecord("7")),
+    now: () => times.shift() ?? 107,
+  });
+  expect(await reader.read(SUBJECT_IDENTIFIER)).toEqual(facts("7"));
+  expect(observations).toEqual([{ operation: "cache-read", outcome: "hit", durationMs: 7 }]);
+  const result = await projection.resolve({
+    ...projectionInput,
+    selection: { catalogVersion: 3, optionalClaims: ["iam:authorization"] },
+  });
+  expect(result).toEqual({ subjectIdentifier: SUBJECT_IDENTIFIER, authorization });
+  expect(select).not.toHaveBeenCalled();
+  expect(refill).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["malformed record", "{not-json"],
+  [
+    "record for a different subject",
+    JSON.stringify({ ...cacheRecord("7"), subjectIdentifier: "f81d4fae-7dec-4f9f-a847-76c5d8b55232" }),
+  ],
+] as const)("%s reloads one publication and refills the cache", async (_, cached) => {
+  const { reader, select, limit, refill, observations } = readerFixture({
+    read: async () => cached,
+    load: async () => [profileRow("8")],
+  });
+  expect(await reader.read(SUBJECT_IDENTIFIER)).toEqual(facts("8"));
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(limit).toHaveBeenCalledTimes(1);
+  expect(limit).toHaveBeenCalledWith(1);
+  expect(refill).toHaveBeenCalledWith(cacheRecord("8"));
+  expect(observations).toEqual([
+    { operation: "cache-read", outcome: "invalid", durationMs: 0 },
+    { operation: "document-load", outcome: "ready", durationMs: 0 },
+  ]);
+});
+
+test("concurrent cache misses share one PostgreSQL read and one CAS refill", async () => {
+  const { reader, select, refill, observations } = readerFixture({
+    read: async () => null,
+    load: async () => [profileRow("9")],
+  });
+  const count = 16;
+  const snapshots = await Promise.all(Array.from({ length: count }, () => reader.read(SUBJECT_IDENTIFIER)));
+  expect(snapshots).toEqual(Array.from({ length: count }, () => facts("9")));
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(refill).toHaveBeenCalledTimes(1);
+  const expected = [
+    [{ operation: "cache-read", outcome: "miss", durationMs: 0 }, count],
+    [{ operation: "document-load", outcome: "ready", durationMs: 0 }, 1],
+    [{ operation: "single-flight-wait", outcome: "joined", durationMs: 0 }, count - 1],
+  ] as const satisfies readonly (readonly [SubjectFactsReaderObservation, number])[];
+  for (const [event, expectedCount] of expected) {
+    expect(observations.filter((row) => row.operation === event.operation)).toEqual(
+      Array.from({ length: expectedCount }, () => event),
+    );
+  }
+});
+
+test.each([
+  ["missing row", []],
+  ["invalid source version", [{ ...profileRow("10"), sourceVersion: "0" }]],
+  ["invalid Subject Facts", [{ ...profileRow("10"), publicEmployments: "legacy" }]],
+] as const)("maps an unknown-schema cache and %s to Projection Not Ready", async (_, rows) => {
+  const { projection, limit, refill } = readerFixture({
+    read: async () => JSON.stringify({ ...cacheRecord("10"), schemaVersion: 999 }),
+    load: async () => [...rows],
+  });
+  expect(await captureRejection(projection.resolve(projectionInput))).toBeInstanceOf(SubjectProjectionNotReadyError);
+  expect(limit).toHaveBeenCalledTimes(1);
+  expect(refill).not.toHaveBeenCalled();
+});
+
+test.each([null, "{broken", JSON.stringify({ ...cacheRecord("8"), schemaVersion: 999 })])(
+  "uses published database authorization when the cache is unusable (%s) and refill fails",
+  async (cached) => {
+    const { projection, limit, refill } = readerFixture({
+      read: async () => cached,
+      load: async () => [profileRow("8")],
+      publish: async () => {
+        throw new Error("refill failed");
       },
     });
-    let failure: unknown;
-    try {
-      await reader.read(SUBJECT_IDENTIFIER);
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBe(cacheError);
-    expect(select).not.toHaveBeenCalled();
-  });
-
-  test("preserves a database read error and its observation on cache miss", async () => {
-    const databaseError = new Error("PostgreSQL unavailable");
-    const observations: unknown[] = [];
-    const reader = createSubjectFactsReader({
-      db: {
-        select: () => ({
-          from: () => ({
-            where: () => ({
-              limit: async () => {
-                throw databaseError;
-              },
-            }),
-          }),
-        }),
-      } as never,
-      cache: { read: async () => null, publish: async () => ({ status: "published" }) },
-      clock: { now: () => 100 },
-      observability: { record: (observation) => observations.push(observation) },
+    expect(await projection.resolve(projectionInput)).toEqual({
+      subjectIdentifier: SUBJECT_IDENTIFIER,
+      name: "Alice",
+      authorization,
     });
-    let failure: unknown;
-    try {
-      await reader.read(SUBJECT_IDENTIFIER);
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBe(databaseError);
+    expect(limit).toHaveBeenCalledTimes(1);
+    expect(refill).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["Redis", "PostgreSQL"] as const)("propagates a %s read error", async (source) => {
+  const failure = new Error(`${source} unavailable`);
+  const { reader, select, refill, observations } = readerFixture({
+    read: async () => {
+      if (source === "Redis") throw failure;
+      return null;
+    },
+    load: async () => {
+      throw failure;
+    },
+  });
+  expect(await captureRejection(reader.read(SUBJECT_IDENTIFIER))).toBe(failure);
+  expect(refill).not.toHaveBeenCalled();
+  if (source === "Redis") {
+    expect(select).not.toHaveBeenCalled();
+  } else {
     expect(observations).toEqual([
       { operation: "cache-read", outcome: "miss", durationMs: 0 },
       { operation: "document-load", outcome: "error", durationMs: 0 },
     ]);
-  });
+  }
 });
 
 function cacheRecord(sourceVersion: string): Extract<DocumentFactsCacheRecord, { kind: "document" }> {

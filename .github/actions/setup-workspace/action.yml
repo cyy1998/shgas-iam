@@ -29,4 +29,4 @@ runs:
     - shell: bash
       env:
         HUSKY: "0"
-      run: pnpm install --frozen-lockfile
+      run: pnpm install --frozen-lockfile --registry=https://registry.npmjs.org

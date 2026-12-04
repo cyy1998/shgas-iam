@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createAuthApiRepositories } from "@auth-api/composition/repositories";
 import { createAuthApiUnitOfWork } from "@auth-api/composition/tx";
 import { createSmsChallengeService } from "@auth-api/services/sms-challenge/sms-challenge.service";
@@ -12,11 +12,10 @@ import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { UserNotFoundError } from "@iam/domain/user";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import Redis from "ioredis";
-import { authTestEnv } from "../support/auth-env.fixture";
-import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
+import { authTestEnv, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetAuthApiRedisTestDatabase);
+const getRedis = useAuthRedis();
 
 function unused(): never {
   throw new Error("Unused mobile-binding test dependency");
@@ -120,8 +119,8 @@ function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], re
 }
 
 function createSmsFixture() {
-  const redis = new Redis(authRedis.url, { lazyConnect: true, maxRetriesPerRequest: 0 });
-  const closeRedis = authRedis.registerClient(redis);
+  const redis = new Redis(getRedis().url, { lazyConnect: true, maxRetriesPerRequest: 0 });
+  const closeRedis = getRedis().registerClient(redis);
   const smsChallenge = createSmsChallengeService({
     redis,
     sender: { sendVerificationMessage: async () => true },

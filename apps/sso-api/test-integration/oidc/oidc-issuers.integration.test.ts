@@ -1,16 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { ClientSsoProtocol, OidcClientType } from "@iam/contracts";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
-import { resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture } from "./oidc.fixture";
+import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 type Entry = "internal" | "external";
 const entries: Entry[] = ["internal", "external"];
 const other = (entry: Entry): Entry => (entry === "internal" ? "external" : "internal");
 async function multiIssuerFixture({ peerIssuer = "https://iam.internal/oidc" } = {}) {
-  const f = await fixture({ withTokens: true });
+  const f = await fixture(redisHarness(), { withTokens: true });
   try {
     const peer = f.startIssuer(peerIssuer);
     return { ...f, instances: { internal: peer, external: f } };
@@ -389,99 +390,100 @@ test("instances with the same issuer share continuation, Token, UserInfo and log
   }
 });
 
-for (const entry of entries) {
-  for (const failure of [
-    "secret",
-    "issuer",
-    "format",
-    "owner",
-    "missing",
-    "expired",
-    "replay",
-    "consume-before",
-    "consume-after",
-    "revoke-before",
-    "revoke-after",
-  ] as const) {
-    test(`${entry} cross-issuer ${failure} preserves the authentication/location gates and distinct consumption/revocation reports`, async () => {
-      const f = await multiIssuerFixture();
-      try {
-        const confidential = failure === "secret" || failure === "issuer";
-        if (confidential) {
-          await f.setClient((value) => ({
-            ...value,
-            ssoConfig:
-              value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
-                ? { ...value.ssoConfig, clientType: OidcClientType.Confidential }
-                : null,
-          }));
-        }
-        await f.login();
-        const issued = await authorize(f, entry);
-        let code = issued.code;
-        const extra: Record<string, string> = {};
-        if (failure === "format") code = "unparseable";
-        if (failure === "owner") {
-          const differentClient = `other-${randomUUID()}`;
-          f.addClient(differentClient);
-          extra.client_id = differentClient;
-        }
-        if (failure === "missing")
-          code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
-        if (failure === "expired") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
-        if (failure === "replay") {
-          const first = await exchange(f, entry, code);
-          expect(first.status).toBe(200);
-        }
-        if (failure.startsWith("consume-")) f.oidcState.failNext("takeCode", failure === "consume-after");
-        if (failure.startsWith("revoke-")) f.scope.failNext("revoke", failure === "revoke-after");
-        const signatures = f.state.signatures;
-        const response = await exchange(
-          f,
-          other(entry),
-          code,
-          extra,
-          confidential ? { Authorization: basic(f.clientId, failure === "secret" ? "wrong" : "current secret:+") } : {},
-        );
-        expect(response.status).toBe(failure === "secret" ? 401 : failure.startsWith("consume-") ? 503 : 400);
-        expect(response.headers.getSetCookie()).toEqual([]);
-        expect(f.state.signatures).toBe(signatures);
-        const inspected = await f.scope.inspect(issued.target);
-        const gateFailure = ["secret", "format", "owner"].includes(failure);
-        if (gateFailure) {
-          expect(f.reports).toEqual([]);
-          const record = await f.oidcState.readCode(f.clientId, issued.code);
-          expect(record).toEqual(issued.record);
-          expect(inspected.record?.state).toBe("active");
-          const valid = await exchange(
-            f,
-            entry,
-            issued.code,
-            {},
-            confidential ? { Authorization: basic(f.clientId) } : {},
-          );
-          expect(valid.status).toBe(200);
-        } else {
-          expect(f.reports.at(-1)).toMatchObject({
-            consumption: failure.startsWith("consume-")
-              ? "unknown"
-              : ["missing", "replay"].includes(failure)
-                ? "missing"
-                : "consumed",
-            revocation: { status: failure.startsWith("revoke-") ? "unknown" : "terminated", target: issued.target },
-          });
-          expect(inspected.record?.state).toBe(failure === "revoke-before" ? "active" : "terminated");
-          const rootResult = await root(f);
-          expect(rootResult.status).toBe("resolved");
-          const originalCode = await f.oidcState.readCode(f.clientId, issued.code);
-          expect(Boolean(originalCode)).toBe(["missing", "consume-before"].includes(failure));
-        }
-      } finally {
-        await f.close();
-      }
-    });
-  }
+const crossIssuerFailures = [
+  "secret",
+  "issuer",
+  "format",
+  "owner",
+  "missing",
+  "expired",
+  "replay",
+  "consume-before",
+  "consume-after",
+  "revoke-before",
+  "revoke-after",
+] as const;
 
+async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssuerFailures)[number]) {
+  const f = await multiIssuerFixture();
+  try {
+    const confidential = failure === "secret" || failure === "issuer";
+    if (confidential) {
+      await f.setClient((value) => ({
+        ...value,
+        ssoConfig:
+          value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
+            ? { ...value.ssoConfig, clientType: OidcClientType.Confidential }
+            : null,
+      }));
+    }
+    await f.login();
+    const issued = await authorize(f, entry);
+    let code = issued.code;
+    const extra: Record<string, string> = {};
+    if (failure === "format") code = "unparseable";
+    if (failure === "owner") {
+      const differentClient = `other-${randomUUID()}`;
+      f.addClient(differentClient);
+      extra.client_id = differentClient;
+    }
+    if (failure === "missing")
+      code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
+    if (failure === "expired") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
+    if (failure === "replay") {
+      const first = await exchange(f, entry, code);
+      expect(first.status).toBe(200);
+    }
+    if (failure.startsWith("consume-")) f.oidcState.failNext("takeCode", failure === "consume-after");
+    if (failure.startsWith("revoke-")) f.scope.failNext("revoke", failure === "revoke-after");
+    const signatures = f.state.signatures;
+    const response = await exchange(
+      f,
+      other(entry),
+      code,
+      extra,
+      confidential ? { Authorization: basic(f.clientId, failure === "secret" ? "wrong" : "current secret:+") } : {},
+    );
+    expect(response.status).toBe(failure === "secret" ? 401 : failure.startsWith("consume-") ? 503 : 400);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(f.state.signatures).toBe(signatures);
+    const inspected = await f.scope.inspect(issued.target);
+    const gateFailure = ["secret", "format", "owner"].includes(failure);
+    if (gateFailure) {
+      expect(f.reports).toEqual([]);
+      const record = await f.oidcState.readCode(f.clientId, issued.code);
+      expect(record).toEqual(issued.record);
+      expect(inspected.record?.state).toBe("active");
+      const valid = await exchange(f, entry, issued.code, {}, confidential ? { Authorization: basic(f.clientId) } : {});
+      expect(valid.status).toBe(200);
+    } else {
+      expect(f.reports.at(-1)).toMatchObject({
+        consumption: failure.startsWith("consume-")
+          ? "unknown"
+          : ["missing", "replay"].includes(failure)
+            ? "missing"
+            : "consumed",
+        revocation: { status: failure.startsWith("revoke-") ? "unknown" : "terminated", target: issued.target },
+      });
+      expect(inspected.record?.state).toBe(failure === "revoke-before" ? "active" : "terminated");
+      const rootResult = await root(f);
+      expect(rootResult.status).toBe("resolved");
+      const originalCode = await f.oidcState.readCode(f.clientId, issued.code);
+      expect(Boolean(originalCode)).toBe(["missing", "consume-before"].includes(failure));
+    }
+  } finally {
+    await f.close();
+  }
+}
+
+test.each(crossIssuerFailures)("cross-issuer %s across both entry directions", async (failure) => {
+  const checks = await Promise.allSettled(entries.map((entry) => expectCrossIssuerFailure(entry, failure)));
+  for (const check of checks) {
+    if (check.status === "rejected") throw check.reason;
+  }
+});
+
+for (const entry of entries) {
   for (const winnerEntry of [entry, other(entry)]) {
     test(`${entry} Code concurrent requests with ${winnerEntry} consuming first never deliver an online Token to the wrong issuer`, async () => {
       const f = await multiIssuerFixture();
@@ -556,5 +558,3 @@ test("issuer mismatch revocation deadline remains bounded and its late exact eff
     await f.close();
   }
 });
-
-afterEach(resetApiRedisTestDatabase);

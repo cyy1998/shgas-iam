@@ -7,6 +7,8 @@ import {
   ClientStatus,
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentStatus,
+  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   PositionStatus,
@@ -302,4 +304,49 @@ export const hrAdminUserDetail = {
 export const adminEmploymentSearchResult = {
   result: adminEmployments,
   total: adminEmployments.length,
+};
+
+export function responsibilityAllowedActions(status: OrganizationResponsibilityAssignmentStatus) {
+  const allowed = { allowed: true, reason: null } as const;
+  const unavailable = {
+    allowed: false,
+    reason: "RESOURCE_STATE_NOT_ACTIONABLE",
+  } as const;
+  return {
+    pause: status === OrganizationResponsibilityAssignmentStatus.Enable ? allowed : unavailable,
+    resume: status === OrganizationResponsibilityAssignmentStatus.Pause ? allowed : unavailable,
+    end: status === OrganizationResponsibilityAssignmentStatus.Disable ? unavailable : allowed,
+  };
+}
+
+export const responsibilityAssignment = {
+  id: 101,
+  typeCode: OrganizationResponsibilityTypeCode.Head,
+  targetOrganization: {
+    id: 4,
+    orgCode: "FIN",
+    orgName: "财务部",
+    fullPath: [
+      { id: 1, orgCode: "ROOT", orgName: "集团" },
+      { id: 4, orgCode: "FIN", orgName: "财务部" },
+    ],
+  },
+  holder: {
+    employmentId: 42,
+    user: { id: 7, name: "张三", username: "zhangsan" },
+    organization: {
+      id: 3,
+      orgCode: "OPS",
+      orgName: "运营部",
+      fullPath: [
+        { id: 1, orgCode: "ROOT", orgName: "集团" },
+        { id: 3, orgCode: "OPS", orgName: "运营部" },
+      ],
+    },
+    position: { id: 8, posCode: "OPS-LEAD", posName: "运营负责人" },
+  },
+  status: OrganizationResponsibilityAssignmentStatus.Enable,
+  startTime: "2026-08-20T00:00:00.000Z",
+  endTime: null,
+  allowedActions: responsibilityAllowedActions(OrganizationResponsibilityAssignmentStatus.Enable),
 };

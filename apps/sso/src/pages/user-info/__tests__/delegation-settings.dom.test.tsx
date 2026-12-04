@@ -2,36 +2,20 @@ import { ClientDelegationStatus } from "@iam/delegation/wire";
 import DelegationSettings from "@sso/pages/user-info/_components/DelegationSettings";
 import { HttpResponse, http } from "msw";
 import { expect, test } from "vitest";
+import { ok } from "~sso/test/mocks/auth";
 import { delegationRecord } from "~sso/test/mocks/delegation";
 import { server } from "~sso/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~sso/test/render";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
 
 registerMswLifecycle();
-test("switching to received delegations requests that direction and removes every management action", async () => {
-  const directions: unknown[] = [];
-  server.use(
-    http.post("*/api/iam/delegations/search", async ({ request }) => {
-      directions.push(await request.json());
-      return HttpResponse.json({ code: 200, data: [delegationRecord] });
-    }),
-  );
-  render(<DelegationSettings />);
-  await screen.findByRole("button", { name: "编辑" });
-  fireEvent.click(screen.getByRole("tab", { name: "委托给我的" }));
-  await waitFor(() => expect(directions).toEqual([{ direction: "outgoing" }, { direction: "incoming" }]));
-  expect(screen.queryByRole("button", { name: "新建委托" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "暂停" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "结束" })).not.toBeInTheDocument();
-});
 test("creates a delegation with selected safe identities and refreshes the managed list", async () => {
   let submitted: Record<string, unknown> | undefined;
-  let searches = 0;
+  const searches: unknown[] = [];
   server.use(
-    http.post("*/api/iam/delegations/search", () => {
-      searches += 1;
-      return HttpResponse.json({ code: 200, data: submitted ? [delegationRecord] : [] });
+    http.post("*/api/iam/delegations/search", async ({ request }) => {
+      searches.push(await request.json());
+      return ok(submitted ? [delegationRecord] : []);
     }),
     http.get("*/api/iam/delegations/choices/clients", () =>
       HttpResponse.json({ code: 200, data: [{ id: 7, clientCode: "expenses", clientName: "报销系统" }] }),
@@ -81,62 +65,53 @@ test("creates a delegation with selected safe identities and refreshes the manag
   });
   expect(submitted).not.toHaveProperty("delegatorUsername");
   expect(submitted).not.toHaveProperty("delegatorUserId");
-  expect(searches).toBe(2);
+  expect(searches).toEqual([{ direction: "outgoing" }, { direction: "outgoing" }]);
+  fireEvent.click(screen.getByRole("tab", { name: "委托给我的" }));
+  await waitFor(() => expect(searches.at(-1)).toEqual({ direction: "incoming" }));
+  for (const name of ["新建委托", "编辑", "暂停", "结束"]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
 });
-test("editing changes only the period and description and refreshes the current row", async () => {
-  let submitted: Record<string, unknown> | undefined;
+test("edits only mutable fields at full precision, then pauses, resumes and ends", async () => {
+  let current = {
+    ...delegationRecord,
+    startTime: "2000-01-01T00:01:23.456Z",
+    endTime: "2050-01-01T00:02:34.567Z",
+  };
+  const patches: unknown[] = [];
   server.use(
-    http.post("*/api/iam/delegations/search", () =>
-      HttpResponse.json({ code: 200, data: [{ ...delegationRecord, description: submitted?.description ?? "出差" }] }),
-    ),
-    http.patch("*/api/iam/delegations/42", async ({ request }) => {
-      submitted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ code: 200, data: { changed: true, result: { ...delegationRecord, ...submitted } } });
+    http.post("*/api/iam/delegations/search", () => ok([current])),
+    http.patch<never, Partial<typeof current>>("*/api/iam/delegations/42", async ({ request }) => {
+      const patch = await request.json();
+      patches.push(patch);
+      current = { ...current, ...patch };
+      return ok({ changed: true, result: current });
     }),
   );
   render(<DelegationSettings />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).queryByLabelText("应用")).not.toBeInTheDocument();
-  expect(within(dialog).queryByLabelText("受托人")).not.toBeInTheDocument();
-  fireEvent.change(within(dialog).getByLabelText("说明"), { target: { value: "延期代办" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存委托" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.queryByLabelText("应用")).not.toBeInTheDocument();
+  expect(dialog.queryByLabelText("受托人")).not.toBeInTheDocument();
+  fireEvent.change(dialog.getByLabelText("说明"), { target: { value: "延期代办" } });
+  fireEvent.click(dialog.getByRole("button", { name: "保存委托" }));
   await screen.findByText("延期代办");
-  expect(Object.keys(submitted!)).toEqual(["startTime", "endTime", "description"]);
-});
-test("pause and resume refresh available actions, and ending removes further management", async () => {
-  let status = ClientDelegationStatus.Enable;
-  const patches: unknown[] = [];
-  server.use(
-    http.post("*/api/iam/delegations/search", () =>
-      HttpResponse.json({
-        code: 200,
-        data: [{ ...delegationRecord, startTime: "2000-01-01T00:00:00Z", endTime: "2050-01-01T00:00:00Z", status }],
-      }),
-    ),
-    http.patch("*/api/iam/delegations/42", async ({ request }) => {
-      const patch = (await request.json()) as { status: ClientDelegationStatus };
-      patches.push(patch);
-      status = patch.status;
-      return HttpResponse.json({ code: 200, data: { changed: true, result: { ...delegationRecord, status } } });
-    }),
-  );
-  render(<DelegationSettings />);
-  fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
-  await screen.findByText("暂停（期间内）");
-  expect(screen.queryByText("暂停（生效中）")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+  expect(await screen.findByText("暂停（期间内）")).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "恢复" }));
   await screen.findByRole("button", { name: "暂停" });
-  expect(screen.getByText("生效中")).toBeInTheDocument();
+  expect(screen.getByText("生效中")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "结束" }));
   fireEvent.click(await screen.findByRole("button", { name: "确认结束" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument());
   expect(patches).toEqual([
+    { startTime: "2000-01-01T00:01:23.456Z", endTime: "2050-01-01T00:02:34.567Z", description: "延期代办" },
     { status: ClientDelegationStatus.Pause },
     { status: ClientDelegationStatus.Enable },
     { status: ClientDelegationStatus.Disable },
   ]);
 });
+
 test("history filters keep expired open records manageable and ended records read-only", async () => {
   server.use(
     http.post("*/api/iam/delegations/search", () =>
@@ -175,74 +150,42 @@ test("history filters keep expired open records manageable and ended records rea
   expect(screen.getByRole("button", { name: "编辑" })).toBeEnabled();
   expect(screen.queryByText("未来委托")).not.toBeInTheDocument();
 });
-test("a rejected write stays visible and manual refresh reads facts without replaying the command", async () => {
-  let patches = 0;
-  let ended = false;
-  server.use(
-    http.post("*/api/iam/delegations/search", () =>
-      HttpResponse.json({
-        code: 200,
-        data: [{ ...delegationRecord, status: ended ? ClientDelegationStatus.Disable : ClientDelegationStatus.Enable }],
-      }),
-    ),
-    http.patch("*/api/iam/delegations/42", () => {
-      patches += 1;
-      ended = true;
-      return HttpResponse.json({ code: "ENDED", message: "委托已结束，不能修改" }, { status: 409 });
-    }),
-  );
-  render(<DelegationSettings />);
-  fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
-  await screen.findByText("委托已结束，不能修改");
-  fireEvent.click(screen.getByRole("button", { name: "刷新委托" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument());
-  expect(patches).toBe(1);
-  expect(screen.getByText("委托已结束，不能修改")).toBeInTheDocument();
-});
-test("editing a description preserves the original period precision", async () => {
-  const precise = { ...delegationRecord, startTime: "2026-10-20T00:01:23.456Z", endTime: "2026-10-30T00:02:34.567Z" };
-  let submitted: Record<string, unknown> | undefined;
-  server.use(
-    http.post("*/api/iam/delegations/search", () => HttpResponse.json({ code: 200, data: [precise] })),
-    http.patch("*/api/iam/delegations/42", async ({ request }) => {
-      submitted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ code: 200, data: { changed: true, result: precise } });
-    }),
-  );
-  render(<DelegationSettings />);
-  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-  fireEvent.change(await screen.findByLabelText("说明"), { target: { value: "只改说明" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存委托" }));
-  await waitFor(() => expect(submitted).toBeDefined());
-  expect(submitted?.startTime).toBe("2026-10-20T00:01:23.456Z");
-  expect(submitted?.endTime).toBe("2026-10-30T00:02:34.567Z");
-});
-test("a pending or unknown write cannot be automatically replayed and can be followed by an explicit read", async () => {
-  let release!: () => void;
-  const responseReady = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+test.each([false, true])("keeps a pending write locked and refreshes manually after rejection=%s", async (rejected) => {
+  const pending = Promise.withResolvers<void>();
   let patches = 0;
   let searches = 0;
+  const notice = rejected ? "委托已结束，不能修改" : "操作结果未确认，请刷新列表确认后再操作";
   server.use(
-    http.post("*/api/iam/delegations/search", () => {
-      searches += 1;
-      return HttpResponse.json({ code: 200, data: [delegationRecord] });
-    }),
+    http.post("*/api/iam/delegations/search", () =>
+      ok([
+        {
+          ...delegationRecord,
+          status: ++searches === 2 && rejected ? ClientDelegationStatus.Disable : ClientDelegationStatus.Enable,
+        },
+      ]),
+    ),
     http.patch("*/api/iam/delegations/42", async () => {
       patches += 1;
-      await responseReady;
-      return HttpResponse.error();
+      await pending.promise;
+      return rejected ? HttpResponse.json({ code: "ENDED", message: notice }, { status: 409 }) : HttpResponse.error();
     }),
   );
   render(<DelegationSettings />);
   fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
-  await waitFor(() => expect(patches).toBe(1));
-  expect(screen.getByRole("button", { name: "暂停" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "暂停" }));
-  release();
-  await screen.findByText("操作结果未确认，请刷新列表确认后再操作");
+  try {
+    await waitFor(() => expect(patches).toBe(1));
+    expect(screen.getByRole("button", { name: "暂停" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+  } finally {
+    pending.resolve();
+  }
+  expect(await screen.findByText(notice)).toBeVisible();
+  expect(searches).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "刷新委托" }));
   await waitFor(() => expect(searches).toBe(2));
+  if (rejected) {
+    await waitFor(() => expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument());
+    expect(screen.getByText(notice)).toBeVisible();
+  }
   expect(patches).toBe(1);
 });

@@ -1,14 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
+import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import type { AdminEmploymentAuthorization } from "@admin-api/services/admin-authorization/admin-employment-authorization.type";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
-import { createChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
-import { createEndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";
-import { createManagePrimaryEmploymentUseCase } from "@admin-api/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
-import { createTransferEmploymentUseCase } from "@admin-api/use-cases/employment/transfer-employment/transfer-employment.use-case";
-import { createUpdateEmploymentUseCase } from "@admin-api/use-cases/employment/update-employment/update-employment.use-case";
+import { createRoleAssignmentResolver } from "@iam/assignment-resolution/role-assignment";
 import {
   EmploymentStatus,
   OrganizationLevel,
@@ -33,10 +28,14 @@ import {
 } from "@iam/db/schema";
 import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@iam/domain/employment";
-import { mapUnitOfWork } from "@iam/unit-of-work";
+import { captureRejection } from "@iam/test-support/assertions";
 import { asc, eq } from "drizzle-orm";
-import { createTestHrEmploymentAuthorization } from "../../src/testing/hr-employment-authorization";
-import { createUserDocumentSourceConsumer } from "../support/user-document-workflow";
+import {
+  createDocumentCommandUnitOfWork,
+  createTestAdminPolicy,
+  grantAdminRoleToEmployment,
+  seedHrActor,
+} from "../support/admin-harness";
 
 let harness: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;
 let seeded: Awaited<ReturnType<typeof seedEmploymentGraph>>;
@@ -84,12 +83,7 @@ describe("HR Employment administration scope", () => {
     expect(detail.id).toBe(seeded.inScopeEnabledId);
 
     for (const id of [seeded.outOfScopeId, seeded.tombstoneId]) {
-      let failure: unknown;
-      try {
-        await service.getEmploymentDetailByIdForAdmin(id, authorization);
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(service.getEmploymentDetailByIdForAdmin(id, authorization));
       expect(failure).toBeInstanceOf(EmploymentNotFoundError);
     }
   });
@@ -109,15 +103,9 @@ describe("HR Employment administration scope", () => {
       .where(eq(employments.id, seeded.inScopeEnabledId));
     expect(updatedRows).toEqual([{ description: "HR approved" }]);
 
-    let deniedUpdate: unknown;
-    try {
-      await updateEmployment.execute(
-        { employmentId: seeded.outOfScopeId, description: "forbidden" },
-        { authorization },
-      );
-    } catch (error) {
-      deniedUpdate = error;
-    }
+    const deniedUpdate = await captureRejection(
+      updateEmployment.execute({ employmentId: seeded.outOfScopeId, description: "forbidden" }, { authorization }),
+    );
     expect(deniedUpdate).toBeInstanceOf(EmploymentNotFoundError);
     const outOfScopeRows = await harness.db
       .select({ description: employments.description })
@@ -145,19 +133,16 @@ describe("HR Employment administration scope", () => {
       },
     ]);
 
-    let deniedCreate: unknown;
-    try {
-      await createEmployment.execute(
+    const deniedCreate = await captureRejection(
+      createEmployment.execute(
         {
           username: "outside-candidate",
           orgCode: "OUT",
           posCode: "GLOBAL",
         },
         { authorization },
-      );
-    } catch (error) {
-      deniedCreate = error;
-    }
+      ),
+    );
     expect(deniedCreate).toBeInstanceOf(EmploymentNotFoundError);
     const deniedCreateRows = await harness.db
       .select({ id: employments.id })
@@ -165,19 +150,16 @@ describe("HR Employment administration scope", () => {
       .where(eq(employments.userId, seeded.outsideCandidateUserId));
     expect(deniedCreateRows).toEqual([]);
 
-    let duplicate: unknown;
-    try {
-      await createEmployment.execute(
+    const duplicate = await captureRejection(
+      createEmployment.execute(
         {
           username: "candidate",
           orgCode: "IN",
           posCode: "GLOBAL",
         },
         { authorization },
-      );
-    } catch (error) {
-      duplicate = error;
-    }
+      ),
+    );
     expect(duplicate).toBeInstanceOf(EmploymentAlreadyExistsError);
     const candidateRows = await harness.db
       .select({ id: employments.id })
@@ -220,12 +202,9 @@ describe("HR Employment administration scope", () => {
       [1, seeded.outOfScopeId],
       [2, seeded.tombstoneId],
     ] as const) {
-      let failure: unknown;
-      try {
-        await changeEmploymentAvailability.execute({ command: "pause", employmentId }, { authorization });
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(
+        changeEmploymentAvailability.execute({ command: "pause", employmentId }, { authorization }),
+      );
       expect(failure).toBeInstanceOf(EmploymentNotFoundError);
       expect(denyMutation).toHaveBeenNthCalledWith(callIndex, {
         operationId: "admin.employment.pause",
@@ -235,12 +214,9 @@ describe("HR Employment administration scope", () => {
       });
     }
 
-    let outOfScopeFailure: unknown;
-    try {
-      await endEmployment.execute({ employmentId: seeded.outOfScopeId }, { authorization });
-    } catch (error) {
-      outOfScopeFailure = error;
-    }
+    const outOfScopeFailure = await captureRejection(
+      endEmployment.execute({ employmentId: seeded.outOfScopeId }, { authorization }),
+    );
     expect(outOfScopeFailure).toBeInstanceOf(EmploymentNotFoundError);
 
     const paused = await changeEmploymentAvailability.execute(
@@ -324,13 +300,9 @@ describe("HR Employment administration scope", () => {
 
   test("transfers across authorized roots while both out-of-scope directions remain no-write", async () => {
     const { transferEmployment } = createSubject();
-    const authorization = await createTestHrEmploymentAuthorization({
-      rootOrganizationIds: [seeded.inScopeOrgId, seeded.secondScopeOrgId],
-      organizationIds: [seeded.inScopeOrgId, seeded.inScopeChildOrgId, seeded.secondScopeOrgId],
-      denyMutation: () => {
-        throw new EmploymentNotFoundError();
-      },
-    });
+    const { db } = harness;
+    const actor = await seedHrActor(db, [seeded.inScopeOrgId, seeded.secondScopeOrgId]);
+    const authorization = await createTestAdminPolicy(db).getEmploymentAuthorization(actor);
     await harness.db.insert(organizationResponsibilityAssignments).values({
       employmentId: seeded.inScopeEnabledId,
       targetOrganizationId: seeded.outOfScopeOrgId,
@@ -349,9 +321,8 @@ describe("HR Employment administration scope", () => {
       .from(employments)
       .orderBy(asc(employments.id));
 
-    let destinationFailure: unknown;
-    try {
-      await transferEmployment.execute(
+    const destinationFailure = await captureRejection(
+      transferEmployment.execute(
         {
           employmentId: seeded.inScopeEnabledId,
           newOrgCode: "OUT",
@@ -360,15 +331,12 @@ describe("HR Employment administration scope", () => {
           isPrimary: false,
         },
         { authorization },
-      );
-    } catch (error) {
-      destinationFailure = error;
-    }
+      ),
+    );
     expect(destinationFailure).toBeInstanceOf(EmploymentNotFoundError);
 
-    let sourceFailure: unknown;
-    try {
-      await transferEmployment.execute(
+    const sourceFailure = await captureRejection(
+      transferEmployment.execute(
         {
           employmentId: seeded.outOfScopeId,
           newOrgCode: "IN_TWO",
@@ -377,10 +345,8 @@ describe("HR Employment administration scope", () => {
           isPrimary: false,
         },
         { authorization },
-      );
-    } catch (error) {
-      sourceFailure = error;
-    }
+      ),
+    );
     expect(sourceFailure).toBeInstanceOf(EmploymentNotFoundError);
     const employmentFactsAfterDenials = await harness.db
       .select({
@@ -537,18 +503,15 @@ describe("HR Employment administration scope", () => {
       ]),
     );
 
-    let oldPrimaryFailure: unknown;
-    try {
-      await managePrimaryEmployment.execute(
+    const oldPrimaryFailure = await captureRejection(
+      managePrimaryEmployment.execute(
         {
           command: "set",
           employmentId: seeded.outOfScopeOldPrimaryId,
         },
         { authorization },
-      );
-    } catch (error) {
-      oldPrimaryFailure = error;
-    }
+      ),
+    );
     expect(oldPrimaryFailure).toBeInstanceOf(EmploymentNotFoundError);
 
     const cleared = await managePrimaryEmployment.execute(
@@ -584,95 +547,32 @@ describe("HR Employment administration scope", () => {
 function createSubject() {
   const repositories = createAdminApiRepositories(harness.db);
   const clock = { nowDate: () => new Date("2026-08-24T00:00:00Z") };
-  const unitOfWork = createAdminApiUnitOfWork({
-    db: harness.db,
-    logger: { error: mock(() => undefined), warn: mock(() => undefined) },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(
-      harness.db,
-      async () => ({ enqueued: 0, jobIds: [] }),
-      clock,
-    ),
+  const unitOfWork = createDocumentCommandUnitOfWork({
+    sourceDb: harness.db,
     clock,
+    enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
   });
   const service = createEmploymentService({
     employmentRepository: repositories.employment,
-    roleAssignmentResolver: {
-      resolveEffectiveRoles: mock(async () => new Map()),
-    },
+    roleAssignmentResolver: createRoleAssignmentResolver(harness.db),
     roleRepository: repositories.role,
   });
-  const updateEmployment = createUpdateEmploymentUseCase({
+  const { employment } = createAdminApiUseCases({
     clock,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
+    unitOfWork,
+    userReader: repositories.user,
+    sessionRevocation: {
+      prepareUserSessionRevocation: async () => {
+        throw new Error("unexpected session revocation");
+      },
+    },
+    subjectAccessLifecycle: {
+      run: async () => {
+        throw new Error("unexpected Subject Access transition");
+      },
+    },
   });
-  const createEmployment = createCreateEmploymentUseCase({
-    clock,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const changeEmploymentAvailability = createChangeEmploymentAvailabilityUseCase({
-    clock,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const endEmployment = createEndEmploymentUseCase({
-    clock,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const transferEmployment = createTransferEmploymentUseCase({
-    clock,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const managePrimaryEmployment = createManagePrimaryEmploymentUseCase({
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  return {
-    changeEmploymentAvailability,
-    createEmployment,
-    endEmployment,
-    managePrimaryEmployment,
-    service,
-    transferEmployment,
-    updateEmployment,
-  };
+  return { ...employment, service };
 }
 
 function query(pageNum: number, pageSize: number, statuses?: EmploymentStatus[]) {
@@ -686,16 +586,15 @@ function query(pageNum: number, pageSize: number, statuses?: EmploymentStatus[])
   };
 }
 
-function scopedAuthorization(
-  denyMutation: AdminEmploymentAuthorization["denyMutation"] = () => {
-    throw new EmploymentNotFoundError();
-  },
-): Promise<AdminEmploymentAuthorization> {
-  return createTestHrEmploymentAuthorization({
-    rootOrganizationIds: [seeded.inScopeOrgId],
-    organizationIds: [seeded.inScopeOrgId],
-    denyMutation,
+async function scopedAuthorization(denyMutation?: AdminEmploymentAuthorization["denyMutation"]) {
+  const { db } = harness;
+  await grantAdminRoleToEmployment(db, seeded.inScopeEnabledId, "iam:hr-admin");
+  const authorization = await createTestAdminPolicy(db).getEmploymentAuthorization({
+    userId: seeded.inScopeEnabledUserId,
+    username: "enabled",
+    roles: ["iam:hr-admin"],
   });
+  return denyMutation === undefined ? authorization : { ...authorization, denyMutation };
 }
 
 async function seedEmploymentGraph(db: DbClient) {
@@ -713,10 +612,20 @@ async function seedEmploymentGraph(db: DbClient) {
       ...organization("IN_CHILD", "In Scope Child"),
       parentId: inScopeOrg!.id,
       businessParentId: inScopeOrg!.id,
-      path: "/IN/IN_CHILD",
+      path: "",
       level: OrganizationLevel.Two,
     })
     .returning({ id: organizations.id });
+  for (const node of [inScopeOrg, secondScopeOrg, outOfScopeOrg]) {
+    await db
+      .update(organizations)
+      .set({ path: `/${node!.id}` })
+      .where(eq(organizations.id, node!.id));
+  }
+  await db
+    .update(organizations)
+    .set({ path: `/${inScopeOrg!.id}/${inScopeChildOrg!.id}` })
+    .where(eq(organizations.id, inScopeChildOrg!.id));
   await db.insert(organizationClosures).values([
     { ancestorId: inScopeOrg!.id, descendantId: inScopeOrg!.id, depth: 0 },
     { ancestorId: inScopeChildOrg!.id, descendantId: inScopeChildOrg!.id, depth: 0 },
@@ -788,7 +697,7 @@ function organization(orgCode: string, orgName: string) {
     orgName,
     parentId: -1,
     businessParentId: -1,
-    path: `/${orgCode}`,
+    path: "",
     level: OrganizationLevel.One,
     orgType: OrganizationType.Department,
     status: OrganizationStatus.Enable,

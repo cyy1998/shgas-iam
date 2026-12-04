@@ -5,21 +5,16 @@ import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import type { AdminUserAuthorization } from "@admin-api/services/admin-authorization/admin-user-authorization.type";
 import { createUserService } from "@admin-api/services/user/user.service";
-import {
-  EmploymentStatus,
-  OrganizationLevel,
-  OrganizationStatus,
-  OrganizationType,
-  PositionStatus,
-  UserStatus,
-  UserType,
-} from "@iam/contracts";
+import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts";
 import type { DbClient } from "@iam/db";
-import { auditLogs, employments, organizations, positions, users } from "@iam/db/schema";
+import { auditLogs, employments, positions, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization } from "@iam/db/testing/seed";
 import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@iam/subject-access";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray, notLike } from "drizzle-orm";
+import { createTestHrScopeResolver, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
 
 type AdminSessionRevocationPort = ReturnType<typeof createAdminLifecycleRevocation>;
 
@@ -149,12 +144,9 @@ describe("User administration PostgreSQL authorization", () => {
     const beforeUsers = await getHarness().db.select().from(users);
     const beforeEmployments = await getHarness().db.select().from(employments);
     const beforeAudits = await getHarness().db.select().from(auditLogs);
-    let failure: unknown;
-    try {
-      await fixture.service.updateUserStatus("mixed-paused", UserStatus.Enable, undefined, authorization);
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      fixture.service.updateUserStatus("mixed-paused", UserStatus.Enable, undefined, authorization),
+    );
     expect(failure).toMatchObject({ httpStatus: 403 });
     const afterUsers = await getHarness().db.select().from(users);
     const afterEmployments = await getHarness().db.select().from(employments);
@@ -219,6 +211,7 @@ describe("User administration PostgreSQL authorization", () => {
     const persistedUsers = await getHarness()
       .db.select({ username: users.username, name: users.name, password: users.password })
       .from(users)
+      .where(notLike(users.username, `${hrFixtureUsernamePrefix}%`))
       .orderBy(asc(users.username));
     const persistedAudits = await getHarness().db.select().from(auditLogs);
 
@@ -345,27 +338,17 @@ function revokeSummary() {
 }
 
 async function scopedAuthorization(inScopeOrganizationId: number): Promise<AdminUserAuthorization> {
+  const db = getHarness().db;
   const policy = createAdminAuthorizationPolicy({
-    logger: { warn: mock(() => undefined) },
-    hrAdministrationScopeResolver: {
-      resolveForActor: async () => ({
-        rootOrganizationIds: [inScopeOrganizationId],
-        organizationIds: [inScopeOrganizationId],
-      }),
-    },
+    logger: { warn: mock() },
+    hrAdministrationScopeResolver: createTestHrScopeResolver(db),
   });
-  return await policy.getUserAuthorization({
-    userId: 999,
-    username: "hr-admin",
-    roles: ["iam:hr-admin"],
-  });
+  return await policy.getUserAuthorization(await seedHrActor(db, [inScopeOrganizationId]));
 }
 
 async function seedUserAdministrationGraph(db: DbClient) {
-  const [inScopeOrganization, outsideOrganization] = await db
-    .insert(organizations)
-    .values([organization("IN", "In Scope"), organization("OUT", "Outside")])
-    .returning({ id: organizations.id });
+  const inScopeOrganization = await seedOrganization(db, { orgCode: "IN" });
+  const outsideOrganization = await seedOrganization(db, { orgCode: "OUT" });
   const [position] = await db
     .insert(positions)
     .values({
@@ -404,19 +387,6 @@ async function seedUserAdministrationGraph(db: DbClient) {
   return {
     inScopeOrganizationId: inScopeOrganization!.id,
     statusHistoryUserId: userId("status-history"),
-  };
-}
-
-function organization(orgCode: string, orgName: string) {
-  return {
-    orgCode,
-    orgName,
-    parentId: -1,
-    businessParentId: -1,
-    path: `/${orgCode}`,
-    level: OrganizationLevel.One,
-    orgType: OrganizationType.Department,
-    status: OrganizationStatus.Enable,
   };
 }
 

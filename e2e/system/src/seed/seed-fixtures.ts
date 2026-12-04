@@ -2,19 +2,15 @@ import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
-  EmploymentStatus,
   OidcClientType,
   OidcScope,
-  PositionStatus,
-  RoleAssignmentTargetType,
-  RoleStatus,
   SubjectClaim,
   UserStatus,
 } from "@iam/contracts";
 import type { clients } from "@iam/db/schema";
 import { smsBindingMobile, smsBindingUsername } from "../stubs/sms-provider";
 import { wecomBoundMember, wecomUnlinkMember } from "../stubs/wecom-provider";
-import type { E2EScenarioOwner, E2EScenarioSeedReferences } from "./seed.ts";
+import type { E2EScenarioOwner, E2EScenarioReferences } from "./seed.ts";
 import type { CreateProductionE2EScenarioOwnerInput } from "./seed-owner.ts";
 
 type SeedClient = typeof clients.$inferInsert;
@@ -143,21 +139,7 @@ export function createSeedClients(
   ];
 }
 
-export function createSeedPositions(scenario: E2EScenarioSeedReferences) {
-  const fixtures = [
-    [scenario.positionCode, "Position"],
-    [scenario.responsibilityHolderPositionCode, "Responsibility Holder"],
-    [scenario.globalPositionCode, "Global Position"],
-    [scenario.outsideResponsibilityHolderPositionCode, "Outside Responsibility Holder"],
-  ] as const;
-  return fixtures.map(([posCode, name]) => ({
-    posCode,
-    posName: `E2E ${name} ${scenario.runId}`,
-    status: PositionStatus.Enable,
-  }));
-}
-
-export function createSeedUsers(scenario: E2EScenarioSeedReferences, passwordHash: string) {
+export function createSeedUsers(scenario: E2EScenarioReferences, passwordHash: string) {
   const { runId } = scenario;
   return [
     {
@@ -165,13 +147,6 @@ export function createSeedUsers(scenario: E2EScenarioSeedReferences, passwordHas
       username: scenario.adminUsername,
       name: `E2E Admin ${runId}`,
       wxId: wecomBoundMember,
-      password: passwordHash,
-      status: UserStatus.Enable,
-    },
-    {
-      subjectIdentifier: scenario.hrAdminSubjectIdentifier,
-      username: scenario.hrAdminUsername,
-      name: `E2E HR Admin ${runId}`,
       password: passwordHash,
       status: UserStatus.Enable,
     },
@@ -184,18 +159,6 @@ export function createSeedUsers(scenario: E2EScenarioSeedReferences, passwordHas
       status: UserStatus.Enable,
     },
     {
-      subjectIdentifier: scenario.pausedSubjectIdentifier,
-      username: scenario.pausedUsername,
-      name: `E2E Paused User ${runId}`,
-      status: UserStatus.Pause,
-    },
-    {
-      subjectIdentifier: scenario.disabledSubjectIdentifier,
-      username: scenario.disabledUsername,
-      name: `E2E Disabled User ${runId}`,
-      status: UserStatus.Disable,
-    },
-    {
       subjectIdentifier: scenario.smsBindingSubjectIdentifier,
       username: smsBindingUsername,
       name: "E2E WeCom SMS User",
@@ -204,32 +167,11 @@ export function createSeedUsers(scenario: E2EScenarioSeedReferences, passwordHas
       status: UserStatus.Enable,
     },
     {
-      subjectIdentifier: scenario.noScopeHrAdminSubjectIdentifier,
-      username: scenario.noScopeHrAdminUsername,
-      name: `E2E No Scope HR Admin ${runId}`,
+      subjectIdentifier: scenario.unboundSubjectIdentifier,
+      username: scenario.unboundUsername,
+      name: `E2E Unbound User ${runId}`,
       password: passwordHash,
       status: UserStatus.Enable,
     },
   ];
 }
-
-export const seedEmployment = (
-  userId: number,
-  orgId: number,
-  posId: number,
-  options: { isPrimary?: boolean; status?: EmploymentStatus } = {},
-) => ({ userId, orgId, posId, isPrimary: false, status: EmploymentStatus.Enable, ...options });
-
-export const seedRole = (roleCode: string, name: string, clientId: number, runId: string) => ({
-  roleCode,
-  roleName: `E2E ${name} Role ${runId}`,
-  clientId,
-  status: RoleStatus.Enable,
-});
-
-export const seedEmploymentRoleAssignment = (roleId: number, targetId: number) => ({
-  roleId,
-  targetType: RoleAssignmentTargetType.Employment,
-  targetId,
-  includeDescendants: false,
-});

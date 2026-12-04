@@ -1,5 +1,4 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import { createGenericClientCache } from "@iam/client-snapshot/generic-cache";
@@ -7,6 +6,10 @@ import {
   ClientStatus,
   OrganizationLevel,
   OrganizationType,
+  RoleAssignmentTargetType,
+  RoleKind,
+  RoleStatus,
+  RoleType,
   UserDocumentSchema,
   UserStatus,
   UserType,
@@ -18,12 +21,16 @@ import {
   organizationClosures,
   organizations,
   positions,
+  roleInclusions,
+  roles,
   UserDocumentWorkStatus,
   userDocumentOutboxEntries,
   userDocuments,
   users,
 } from "@iam/db/schema";
+import { roleAssignments } from "@iam/db/schema/role-assignments";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedRole, seedRoleAssignment } from "@iam/db/testing/seed";
 import { userDocumentPublicationValues } from "@iam/documents/testing";
 import {
   createInternalUserDocumentQueryRepository,
@@ -48,26 +55,28 @@ import {
 } from "@iam/documents/user/worker";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@iam/domain/client";
-import { runCommand, spawnOwnedProcessTree } from "@iam/test-support/process-smoke-harness";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { createDatabaseResource } from "@integration-api/composition/resources";
 import { createInternalMiddlewares } from "@integration-api/routes/internal/_middleware";
 import { createUserHandlers } from "@integration-api/routes/internal/user/user.handlers";
 import { createUserRoute } from "@integration-api/routes/internal/user/user.index";
 import appConfig from "@integration-api/testing/internal-http.config";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
+import { testReadTimeouts } from "../support/resources.fixture";
 
 const now = new Date("2026-10-26T10:00:00Z");
-const adminRoot = fileURLToPath(new URL("../../../admin-api/", import.meta.url));
 let pg: DrizzlePostgresTestHarness;
 let query: ReturnType<typeof createDatabaseResource>;
 let request: ReturnType<typeof createUserRequest>;
 beforeAll(async () => {
   pg = await createDrizzlePostgresTestHarness();
-  query = createDatabaseResource(pg.databaseUrl, "test-user-query", true);
+  query = createDatabaseResource(pg.databaseUrl, "test-user-query", {
+    readOnly: true,
+    statementTimeoutMs: testReadTimeouts.statementTimeoutMs,
+  });
   request = createUserRequest();
 });
 beforeEach(async () => {
@@ -602,14 +611,23 @@ function createCompositeRolePublicationFixture() {
   }
 
   async function seed() {
-    await pg.db.insert(clients).values(
-      ["alpha", "beta"].map((client) => ({
-        clientCode: client,
-        clientName: client,
-        clientSecret: client,
-        extAttributes: {},
-      })),
-    );
+    const seededClients = await pg.db
+      .insert(clients)
+      .values(
+        ["alpha", "beta"].map((client) => ({
+          clientCode: client,
+          clientName: client,
+          clientSecret: client,
+          extAttributes: {},
+        })),
+      )
+      .returning({ id: clients.id, code: clients.clientCode });
+    const clientIds = new Map(seededClients.map(({ id, code }) => [code, id]));
+    function clientId(code: string) {
+      const id = clientIds.get(code);
+      if (id === undefined) throw new Error(`Missing fixture Client ${code}`);
+      return id;
+    }
     await pg.db.insert(users).values({ id: 1, subjectIdentifier, username: "user-1", name: "Role holder" });
     await pg.db.insert(organizations).values([
       {
@@ -645,14 +663,127 @@ function createCompositeRolePublicationFixture() {
       { id: 2, userId: 1, orgId: 1, posId: 2, startTime },
     ]);
 
-    await runAdminRoleWrite("grant", "1", "2");
+    await fixture.uow.transaction(async ({ db, invalidation }) => {
+      const alpha = clientId("alpha");
+      const beta = clientId("beta");
+      const reader = await seedRole(db, { roleCode: "alpha:reader", roleType: RoleType.Client, clientId: alpha });
+      const editor = await seedRole(db, { roleCode: "beta:editor", roleType: RoleType.Client, clientId: beta });
+      const root = await seedRole(db, {
+        roleCode: "beta:root",
+        roleType: RoleType.Client,
+        clientId: beta,
+        roleKind: RoleKind.Composite,
+      });
+      const bridge = await seedRole(db, {
+        roleCode: "beta:bridge",
+        roleType: RoleType.Client,
+        clientId: beta,
+        roleKind: RoleKind.Composite,
+      });
+      await seedRole(db, {
+        roleCode: "beta:ancestor",
+        roleType: RoleType.Client,
+        clientId: beta,
+        roleKind: RoleKind.Composite,
+      });
+      await seedRole(db, { roleCode: globalRole });
+      await seedRole(db, { roleCode: "alpha:approver", roleType: RoleType.Client, clientId: alpha });
+      await db.insert(roleInclusions).values({ containerRoleId: root.id, memberRoleId: bridge.id });
+      for (const [roleId, targetId] of [
+        [reader.id, 1],
+        [editor.id, 2],
+        [root.id, 1],
+      ] as const) {
+        await seedRoleAssignment(db, { roleId, targetId, targetType: RoleAssignmentTargetType.Employment });
+      }
+      await invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+    });
   }
 
-  return { ...fixture, request, searchPage, readRedisFacts, seed };
+  async function setInclusions(container: string, change: "add" | "remove", ...members: string[]) {
+    await fixture.uow.transaction(async ({ db, invalidation }) => {
+      const rows = await db
+        .select()
+        .from(roles)
+        .where(inArray(roles.roleCode, [container, ...members]));
+      const owner = rows.find(({ roleCode }) => roleCode === container);
+      if (!owner || rows.length !== members.length + 1) throw new Error("Missing fixture Role");
+      const memberIds = rows.filter(({ id }) => id !== owner.id).map(({ id }) => id);
+      if (change === "add") {
+        await db
+          .insert(roleInclusions)
+          .values(memberIds.map((memberRoleId) => ({ containerRoleId: owner.id, memberRoleId })));
+      } else {
+        await db
+          .delete(roleInclusions)
+          .where(and(eq(roleInclusions.containerRoleId, owner.id), inArray(roleInclusions.memberRoleId, memberIds)));
+      }
+      await invalidation.recordChanges([{ kind: "role", roleId: owner.id }]);
+    });
+  }
+
+  async function setBridgeStatus(status: RoleStatus) {
+    await fixture.uow.transaction(async ({ db, invalidation }) => {
+      const [bridge] = await db.update(roles).set({ status }).where(eq(roles.roleCode, "beta:bridge")).returning();
+      if (!bridge) throw new Error("Missing fixture Role");
+      await invalidation.recordChanges([{ kind: "role", roleId: bridge.id }]);
+    });
+  }
+
+  async function updateAssignment(targetType: RoleAssignmentTargetType, change: "assign" | "narrow" | "revoke") {
+    await fixture.uow.transaction(async ({ db, invalidation }) => {
+      const [root] = await db.select().from(roles).where(eq(roles.roleCode, "beta:root"));
+      if (!root) throw new Error("Missing fixture Role");
+      const targetId = 1;
+      const condition = and(
+        eq(roleAssignments.roleId, root.id),
+        eq(roleAssignments.targetType, targetType),
+        eq(roleAssignments.targetId, targetId),
+      );
+      if (change === "assign") {
+        await seedRoleAssignment(db, { roleId: root.id, targetType, targetId, includeDescendants: true });
+      } else if (change === "narrow") {
+        await db.update(roleAssignments).set({ includeDescendants: false }).where(condition);
+      } else {
+        await db.delete(roleAssignments).where(condition);
+      }
+      await invalidation.recordChanges([{ kind: "role-assignment", targetId, targetType }]);
+    });
+  }
+
+  async function deleteBridge() {
+    await fixture.uow.transaction(async ({ db, invalidation }) => {
+      const [bridge] = await db
+        .update(roles)
+        .set({ isDelete: true })
+        .where(eq(roles.roleCode, "beta:bridge"))
+        .returning();
+      if (!bridge) throw new Error("Missing fixture Role");
+      const removed = await db
+        .delete(roleInclusions)
+        .where(or(eq(roleInclusions.memberRoleId, bridge.id), eq(roleInclusions.containerRoleId, bridge.id)))
+        .returning();
+      const affected = new Set([bridge.id, ...removed.map(({ containerRoleId }) => containerRoleId)]);
+      await invalidation.recordChanges([...affected].map((roleId) => ({ kind: "role", roleId })));
+    });
+  }
+
+  return {
+    ...fixture,
+    request,
+    searchPage,
+    readRedisFacts,
+    seed,
+    setInclusions,
+    setBridgeStatus,
+    updateAssignment,
+    deleteBridge,
+  };
 }
 
-test("Admin changes to nested Roles publish employment-scoped visibility to both authenticated Clients", async () => {
-  const { close, drain, request, searchPage, readRedisFacts, seed } = createCompositeRolePublicationFixture();
+test("Changes to nested Roles publish employment-scoped visibility to both authenticated Clients", async () => {
+  const { close, drain, request, searchPage, readRedisFacts, seed, setInclusions, setBridgeStatus } =
+    createCompositeRolePublicationFixture();
   const visible = [
     {
       client: "alpha",
@@ -676,7 +807,7 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
     expect(unpublished.status).toBe(404);
     await drain();
     const baseline = await readRedisFacts();
-    await runAdminRoleWrite("inclusions", "beta:bridge", "add", ...alphaInheritedRoles);
+    await setInclusions("beta:bridge", "add", ...alphaInheritedRoles);
     const beforeAdd = await searchPage("alpha", role(globalRole));
     expect(beforeAdd.body.data.total).toBe(0);
     await drain();
@@ -705,7 +836,7 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
       expect(together.body.data.total).toBe(client === "alpha" ? 1 : 0);
     }
 
-    await runAdminRoleWrite("status", "beta:bridge", "pause");
+    await setBridgeStatus(RoleStatus.Pause);
     const stillPublished = await searchPage("alpha", role(globalRole));
     expect(stillPublished.body.data.total).toBe(1);
     await drain();
@@ -723,7 +854,7 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
       expect(ownMatch.body.data).toEqual({ items: [{ employments }], total: 1, page: 1, pageSize: 1 });
     }
 
-    await runAdminRoleWrite("status", "beta:bridge", "enable");
+    await setBridgeStatus(RoleStatus.Enable);
     await drain();
     const restored = await searchPage("alpha", role(globalRole));
     expect(restored.body.data.items).toEqual([{ employments: [{ roles: alphaInheritedRoles }, { roles: [] }] }]);
@@ -733,22 +864,31 @@ test("Admin changes to nested Roles publish employment-scoped visibility to both
 }, 30_000);
 
 test("recovered, replayed and late Role Inclusion work converges to the newer published facts", async () => {
-  const { close, drain, recoverOutbox, preparePendingRebuild, processor, searchPage, readRedisFacts, seed } =
-    createCompositeRolePublicationFixture();
+  const {
+    close,
+    drain,
+    recoverOutbox,
+    preparePendingRebuild,
+    processor,
+    searchPage,
+    readRedisFacts,
+    seed,
+    setInclusions,
+  } = createCompositeRolePublicationFixture();
   try {
     await seed();
-    await runAdminRoleWrite("inclusions", "beta:bridge", "add", ...alphaInheritedRoles);
+    await setInclusions("beta:bridge", "add", ...alphaInheritedRoles);
     await drain();
     const inherited = await searchPage("alpha", role(globalRole));
     expect(inherited.body.data.items).toEqual([{ employments: [{ roles: alphaInheritedRoles }, { roles: [] }] }]);
 
     // This rebuild still holds the inherited grants when the later removals commit.
-    await runAdminRoleWrite("inclusions", "beta:bridge", "remove", "alpha:reader");
+    await setInclusions("beta:bridge", "remove", "alpha:reader");
     const olderDocument = await preparePendingRebuild();
-    await runAdminRoleWrite("inclusions", "beta:bridge", "remove", globalRole, "alpha:approver");
+    await setInclusions("beta:bridge", "remove", globalRole, "alpha:approver");
     const [memberRemoval] = await recoverOutbox();
     if (!memberRemoval) throw new Error("Repair did not recover the member removal");
-    await runAdminRoleWrite("inclusions", "beta:root", "remove", "beta:bridge");
+    await setInclusions("beta:root", "remove", "beta:bridge");
     const [rootRemoval] = (await recoverOutbox()).filter(({ outboxId }) => outboxId !== memberRemoval.outboxId);
     if (!rootRemoval) throw new Error("Repair did not recover the root removal");
     await processor.processOutbox(rootRemoval);
@@ -771,25 +911,25 @@ test("recovered, replayed and late Role Inclusion work converges to the newer pu
 }, 30_000);
 
 test("narrowing and revoking an organization Role Assignment publishes the remaining grants", async () => {
-  const { close, drain, searchPage, seed } = createCompositeRolePublicationFixture();
+  const { close, drain, searchPage, seed, setInclusions, updateAssignment } = createCompositeRolePublicationFixture();
   try {
     await seed();
-    await runAdminRoleWrite("inclusions", "beta:bridge", "add", ...alphaInheritedRoles);
-    await runAdminRoleWrite("assign-organization");
-    await runAdminRoleWrite("revoke-employment");
+    await setInclusions("beta:bridge", "add", ...alphaInheritedRoles);
+    await updateAssignment(RoleAssignmentTargetType.Organization, "assign");
+    await updateAssignment(RoleAssignmentTargetType.Employment, "revoke");
     await drain();
     const subtree = await searchPage("alpha", role(globalRole));
     expect(subtree.body.data.items).toEqual([
       { employments: [{ roles: alphaInheritedRoles }, { roles: alphaInheritedRoles }] },
     ]);
 
-    await runAdminRoleWrite("narrow-organization");
+    await updateAssignment(RoleAssignmentTargetType.Organization, "narrow");
     await drain();
     const narrowed = await searchPage("alpha", role(globalRole));
     expect(narrowed.body.data.items).toEqual([
       { employments: [{ roles: ["alpha:reader"] }, { roles: alphaInheritedRoles }] },
     ]);
-    await runAdminRoleWrite("revoke-organization");
+    await updateAssignment(RoleAssignmentTargetType.Organization, "revoke");
     await drain();
     const revoked = await searchPage("alpha", role(globalRole));
     expect(revoked.body.data.total).toBe(0);
@@ -799,15 +939,16 @@ test("narrowing and revoking an organization Role Assignment publishes the remai
 }, 30_000);
 
 test("deleting a nested bridge Role withdraws its published grants and retains alternate paths", async () => {
-  const { close, drain, request, searchPage, readRedisFacts, seed } = createCompositeRolePublicationFixture();
+  const { close, drain, request, searchPage, readRedisFacts, seed, setInclusions, updateAssignment, deleteBridge } =
+    createCompositeRolePublicationFixture();
   try {
     await seed();
-    await runAdminRoleWrite("inclusions", "beta:bridge", "add", ...alphaInheritedRoles);
-    await runAdminRoleWrite("inclusions", "beta:root", "remove", "beta:bridge");
-    await runAdminRoleWrite("inclusions", "beta:root", "add", "beta:ancestor");
-    await runAdminRoleWrite("inclusions", "beta:ancestor", "add", "beta:bridge", "alpha:approver");
-    await runAdminRoleWrite("assign-organization");
-    await runAdminRoleWrite("revoke-employment");
+    await setInclusions("beta:bridge", "add", ...alphaInheritedRoles);
+    await setInclusions("beta:root", "remove", "beta:bridge");
+    await setInclusions("beta:root", "add", "beta:ancestor");
+    await setInclusions("beta:ancestor", "add", "beta:bridge", "alpha:approver");
+    await updateAssignment(RoleAssignmentTargetType.Organization, "assign");
+    await updateAssignment(RoleAssignmentTargetType.Employment, "revoke");
     await drain();
     const beforeDeletion = await searchPage("alpha", role(globalRole));
     expect(beforeDeletion.body.data.items).toEqual([
@@ -815,7 +956,7 @@ test("deleting a nested bridge Role withdraws its published grants and retains a
     ]);
     const factsBeforeDeletion = await readRedisFacts();
 
-    await runAdminRoleWrite("delete-role", "beta:bridge");
+    await deleteBridge();
     const whilePending = await searchPage("alpha", role(globalRole));
     expect(whilePending.body.data).toEqual(beforeDeletion.body.data);
     await drain();
@@ -845,27 +986,6 @@ test("deleting a nested bridge Role withdraws its published grants and retains a
     await close();
   }
 }, 30_000);
-
-async function runAdminRoleWrite(...args: string[]) {
-  await runCommand({
-    label: "Admin role writes for User Document",
-    start: () =>
-      spawnOwnedProcessTree({
-        executable: process.execPath,
-        args: [
-          "--no-env-file",
-          "run",
-          "test-integration/role/user-document-role-writes.fixture.ts",
-          now.toISOString(),
-          ...args,
-        ],
-        cwd: adminRoot,
-        env: { ...process.env, NODE_ENV: "test", IAM_TEST_POSTGRES_URL: pg.databaseUrl },
-      }),
-    expectedExitCode: 0,
-    completionTimeoutMs: 10_000,
-  });
-}
 
 test("authenticated Client controls both role matching and detail serialization", async () => {
   const row = publication(1);
@@ -1058,13 +1178,14 @@ test("real PostgreSQL timeouts are sanitized for search and detail", async () =>
     await release.promise;
   });
   try {
-    await locked.promise;
-    for (const result of [
-      await search({ field: "username", op: "eq", value: "user-1" }),
-      await request("/search-dsl", { paginate: true }),
-      await request("/search-dsl", { paginate: true, page: Number.MAX_SAFE_INTEGER, pageSize: 1 }),
-      await request("/user-1"),
-    ]) {
+    await Promise.race([locked.promise, transaction]);
+    const results = await Promise.all([
+      search({ field: "username", op: "eq", value: "user-1" }),
+      request("/search-dsl", { paginate: true }),
+      request("/search-dsl", { paginate: true, page: Number.MAX_SAFE_INTEGER, pageSize: 1 }),
+      request("/user-1"),
+    ]);
+    for (const result of results) {
       expect(result.status).toBe(503);
       expect(result.body).toMatchObject({ code: "USER_SEARCH_UNAVAILABLE", data: null });
       expect(JSON.stringify(result.body)).not.toContain("statement timeout");

@@ -6,10 +6,13 @@ import { ApiErrorCode, UserDocumentSchema, UserStatus, UserType } from "@iam/con
 import { relations } from "@iam/db/relations";
 import { userDocuments, users } from "@iam/db/schema";
 import { createFilterEngine, searchCollection, searchObject, searchScalar } from "@iam/filter-engine";
+import { captureRejection } from "@iam/test-support/assertions";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { z } from "zod";
+import { publication } from "../../../src/user/__tests__/document-fixture";
+import { and, is, not, or, predicate, within } from "../../../src/user/__tests__/filter-fixture";
 import {
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
@@ -18,18 +21,19 @@ import {
 } from "../../../src/user/index";
 import { createUserDocumentRowRepository } from "../../../src/user/publication/user-document-row.repository";
 import { createUserDocumentBuilder } from "../../../src/user/worker";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const now = new Date("2026-08-22T12:00:00.000Z");
-let harness: PostgresTestHarness | undefined;
+let harness: PostgresTestHarness;
 
 beforeAll(async () => {
   harness = await createPostgresTestHarness();
 });
 
 beforeEach(async () => {
-  await harness!.reset();
+  await resetUserDocuments(harness);
 });
 
 afterAll(async () => {
@@ -61,23 +65,10 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
     record: { identifier: "root", chain: [{ identifier: "root" }] },
     entries: [{ code: "A", active: true }],
   };
-  const filter = engine.filterSchema.parse({
-    and: [
-      { exists: { path: "record.chain", where: { field: "identifier", op: "eq", value: "root" } } },
-      {
-        exists: {
-          path: "entries",
-          where: {
-            and: [
-              { field: "code", op: "eq", value: "A" },
-              { field: "active", op: "eq", value: true },
-            ],
-          },
-        },
-      },
-    ],
-  });
-  const rows = await harness!.db.execute(sql`SELECT
+  const filter = engine.filterSchema.parse(
+    and(within("record.chain", is("identifier", "root")), within("entries", and(is("code", "A"), is("active", true)))),
+  );
+  const rows = await harness.db.execute(sql`SELECT
     ${engine.compile(filter, sql`${JSON.stringify(first)}::jsonb`)} AS first,
     ${engine.compile(filter, sql`${JSON.stringify(second)}::jsonb`)} AS second
   `);
@@ -85,184 +76,64 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
 });
 
 describe("User Document User scalar tracer", () => {
-  test("builds, persists, and queries the public User Search Document by subject identifier", async () => {
-    await harness!.db.insert(users).values({
-      id: 1,
-      subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
+  test("publishes scalar facts and preserves exact, normalized and null search semantics", async () => {
+    const subject = "5ee46272-9123-4ec3-9d8d-8a7a6ac7f881";
+    const wxId = "w".repeat(255);
+    const bobMobile = "13800000002";
+    const alice = {
+      subjectIdentifier: subject,
       username: "alice",
       name: "Alice",
       mobile: null,
-      wxId: "wx-alice",
-      userType: UserType.Formal,
-      orderNum: 10,
-      status: UserStatus.Pause,
-    });
-    const { builder, candidatePersistence, query } = createTracer();
-
-    const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
-    expect(candidate).not.toBeNull();
-    expect(candidate?.schemaVersion).toBe(USER_DOCUMENT_SCHEMA_VERSION);
-    expect(candidate?.document).toEqual({
-      subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
-      username: "alice",
-      name: "Alice",
-      mobile: null,
-      wxId: "wx-alice",
+      wxId,
       userType: UserType.Formal,
       status: UserStatus.Pause,
-      employments: [],
-    });
-    await candidatePersistence.upsert(candidate!);
-
-    const persisted = await harness!.db
-      .select({ schemaVersion: userDocuments.schemaVersion })
-      .from(userDocuments)
-      .where(eq(userDocuments.userId, 1));
-    const { items: bases } = await query.searchDocuments(
+    };
+    await harness.db.insert(users).values([
+      { id: 1, ...alice, orderNum: 10 },
+      { id: 2, username: "bob", name: "Bob", mobile: bobMobile, userType: UserType.Informal },
       {
-        select: Object.keys(UserDocumentSchema.shape),
-        filter: {
-          field: "subjectIdentifier",
-          op: "eq",
-          value: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
-        },
-      },
-      "internal",
-    );
-
-    expect(persisted).toEqual([{ schemaVersion: USER_DOCUMENT_SCHEMA_VERSION }]);
-    expect(bases).toEqual([{ ...candidate!.document!, employments: [] }]);
-  });
-
-  test("applies exact scalar eq, normalized in, and binary not semantics", async () => {
-    await harness!.db.insert(users).values([
-      user({
-        id: 1,
-        subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f881",
-        username: "alice",
-        name: "Alice",
-        mobile: null,
-        wxId: "wx-alice",
-        userType: UserType.Formal,
-        status: UserStatus.Pause,
-      }),
-      user({
-        id: 2,
-        subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f882",
-        username: "bob",
-        name: "Bob",
-        mobile: "13800000002",
-        wxId: null,
-        userType: UserType.Informal,
-        status: UserStatus.Enable,
-      }),
-      user({
         id: 3,
-        subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f883",
         username: "carol",
         name: "Carol",
         mobile: "13900000003",
         wxId: "wx-carol",
         userType: UserType.External,
         status: UserStatus.Disable,
-      }),
+      },
     ]);
     const { builder, candidatePersistence, query } = createTracer();
-    const candidates = await builder.buildMany([
-      { userId: 1, sourceVersion: "1" },
-      { userId: 2, sourceVersion: "1" },
-      { userId: 3, sourceVersion: "1" },
-    ]);
-    for (const candidate of candidates) await candidatePersistence.upsert(candidate);
+    const publications = await builder.buildMany([1, 2, 3].map((userId) => ({ userId, sourceVersion: "1" })));
+    expect(publications[0]).toMatchObject({ userId: 1, schemaVersion: USER_DOCUMENT_SCHEMA_VERSION });
+    expect(publications[0]?.document).toEqual({ ...alice, employments: [] });
+    await candidatePersistence.upsertMany(publications);
 
-    const normalized = UserDocumentSearchRequestSchema.parse({
-      filter: {
-        field: "mobile",
-        op: "in",
-        value: ["13800000002", "13800000002"],
-      },
-    });
-    const { items: formalWithoutBobMobile } = await query.searchDocuments(
-      {
-        select: Object.keys(UserDocumentSchema.shape),
-        filter: {
-          and: [
-            {
-              field: "status",
-              op: "in",
-              value: [UserStatus.Pause, UserStatus.Pause, UserStatus.Enable],
-            },
-            { field: "userType", op: "eq", value: UserType.Formal },
-            {
-              not: {
-                field: "mobile",
-                op: "eq",
-                value: "13800000002",
-              },
-            },
-          ],
-        },
-      },
+    const full = await query.searchDocuments(
+      { select: Object.keys(UserDocumentSchema.shape), filter: is("subjectIdentifier", subject) },
       "internal",
     );
-    const { items: aliceOrBob } = await query.searchDocuments(
-      {
-        select: Object.keys(UserDocumentSchema.shape),
-        filter: {
-          or: [
-            { field: "name", op: "eq", value: "Alice" },
-            { field: "username", op: "eq", value: "bob" },
-          ],
-        },
-      },
-      "internal",
+    expect(full.items).toEqual([{ ...alice, employments: [] }]);
+    const mobile = predicate("mobile", "in", [bobMobile, bobMobile]);
+    expect<unknown>(UserDocumentSearchRequestSchema.parse({ filter: mobile }).filter).toEqual(
+      predicate("mobile", "in", [bobMobile]),
     );
-    const { items: wrongCase } = await query.searchDocuments(
-      { select: Object.keys(UserDocumentSchema.shape), filter: { field: "name", op: "eq", value: "alice" } },
-      "internal",
-    );
-    const { items: nullableIn } = await query.searchDocuments(
-      { ...normalized, select: Object.keys(UserDocumentSchema.shape) },
-      "internal",
-    );
-
-    expect<unknown>(normalized.filter).toEqual({
-      field: "mobile",
-      op: "in",
-      value: ["13800000002"],
-    });
-    expect(formalWithoutBobMobile.map((base) => base.username)).toEqual(["alice"]);
-    expect(aliceOrBob.map((base) => base.username)).toEqual(["alice", "bob"]);
-    expect(wrongCase).toEqual([]);
-    expect(nullableIn.map((base) => base.username)).toEqual(["bob"]);
-  });
-
-  test("preserves a legal 255-character wxId while enforcing the 128-character query budget", async () => {
-    const wxId = "w".repeat(255);
-    await harness!.db.insert(users).values(
-      user({
-        id: 1,
-        subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f881",
-        username: "alice",
-        name: "Alice",
-        mobile: null,
-        wxId,
-        userType: UserType.Formal,
-        status: UserStatus.Enable,
-      }),
-    );
-    const { builder, candidatePersistence, query } = createTracer();
-
-    const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
-    expect(candidate?.document?.wxId).toBe(wxId);
-    await candidatePersistence.upsert(candidate!);
-    const error = await query
-      .searchDocuments(
-        { select: Object.keys(UserDocumentSchema.shape), filter: { field: "wxId", op: "eq", value: "w".repeat(129) } },
-        "internal",
-      )
-      .catch((error) => error);
-
+    for (const [filter, expected] of [
+      [
+        and(
+          predicate("status", "in", [UserStatus.Pause, UserStatus.Pause, UserStatus.Enable]),
+          is("userType", UserType.Formal),
+          not(is("mobile", bobMobile)),
+        ),
+        ["alice"],
+      ],
+      [or(is("name", "Alice"), is("username", "bob")), ["alice", "bob"]],
+      [is("name", "alice"), []],
+      [mobile, ["bob"]],
+    ] as const) {
+      const { items } = await query.searchDocuments({ filter, select: ["username"] }, "internal");
+      expect(items.map(({ username }) => username)).toEqual([...expected]);
+    }
+    const error = await captureRejection(query.searchDocuments({ filter: is("wxId", "w".repeat(129)) }, "internal"));
     expect(error).toMatchObject({
       code: ApiErrorCode.ValidationFailed,
       httpStatus: 422,
@@ -276,27 +147,15 @@ describe("User Document User scalar tracer", () => {
       nestedNot(8),
       filterWithNodeCount64(),
       {
-        and: Array.from({ length: 16 }, () => ({
-          field: "username",
-          op: "eq",
-          value: "alice",
-        })),
+        and: Array.from({ length: 16 }, () => is("username", "alice")),
       },
-      {
-        field: "username",
-        op: "in",
-        value: Array.from({ length: 50 }, (_, index) => `user-${index}`),
-      },
-      {
-        field: "name",
-        op: "eq",
-        value: "n".repeat(128),
-      },
-      {
-        field: "username",
-        op: "in",
-        value: Array.from({ length: 500 }).fill("alice"),
-      },
+      predicate(
+        "username",
+        "in",
+        Array.from({ length: 50 }, (_, index) => `user-${index}`),
+      ),
+      is("name", "n".repeat(128)),
+      predicate("username", "in", Array.from({ length: 500 }).fill("alice")),
     ];
 
     for (const filter of boundaryFilters) {
@@ -309,7 +168,7 @@ describe("User Document User scalar tracer", () => {
   });
 
   test("fails search when selection traverses a malformed published container", async () => {
-    await harness!.db.insert(users).values(
+    await harness.db.insert(users).values(
       user({
         id: 1,
         subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f881",
@@ -324,7 +183,7 @@ describe("User Document User scalar tracer", () => {
     const { builder, candidatePersistence, query } = createTracer();
     const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
     await candidatePersistence.upsert(candidate!);
-    await harness!.db
+    await harness.db
       .update(userDocuments)
       .set({
         publicEmployments: [false],
@@ -336,11 +195,7 @@ describe("User Document User scalar tracer", () => {
       .searchDocuments(
         {
           select: Object.keys(UserDocumentSchema.shape),
-          filter: {
-            field: "username",
-            op: "eq",
-            value: "alice",
-          },
+          filter: is("username", "alice"),
         },
         "internal",
       )
@@ -354,7 +209,7 @@ describe("User Document User scalar tracer", () => {
   });
 
   test("maps a real PostgreSQL statement timeout to one sanitized unavailable error", async () => {
-    await harness!.db.insert(users).values(
+    await harness.db.insert(users).values(
       user({
         id: 1,
         subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f880",
@@ -370,7 +225,7 @@ describe("User Document User scalar tracer", () => {
     const candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
     await candidatePersistence.upsert(candidate!);
 
-    const timeoutSql = postgres(harness!.databaseUrl, {
+    const timeoutSql = postgres(harness.databaseUrl, {
       connection: {
         application_name: "iam-user-document-timeout-test",
         statement_timeout: 50,
@@ -388,7 +243,7 @@ describe("User Document User scalar tracer", () => {
     const locked = new Promise<void>((resolve) => {
       reportLocked = resolve;
     });
-    const tableLock = harness!.sql.begin(async (tx) => {
+    const tableLock = harness.sql.begin(async (tx) => {
       await tx.unsafe("LOCK TABLE user_document IN ACCESS EXCLUSIVE MODE");
       reportLocked();
       await releaseGate;
@@ -400,11 +255,7 @@ describe("User Document User scalar tracer", () => {
         .searchDocuments(
           {
             select: Object.keys(UserDocumentSchema.shape),
-            filter: {
-              field: "username",
-              op: "eq",
-              value: "alice",
-            },
+            filter: is("username", "alice"),
           },
           "internal",
         )
@@ -427,34 +278,18 @@ describe("User Document User scalar tracer", () => {
   });
 
   test("returns 500 profiles in user ID order and rejects the 501st match without a partial result", async () => {
-    await harness!.db.insert(users).values(
-      Array.from({ length: 501 }, (_, index) =>
-        user({
-          id: index + 1,
-          subjectIdentifier: `00000000-0000-4000-8000-${(index + 1).toString().padStart(12, "0")}`,
-          username: `user-${index + 1}`,
-          name: `User ${index + 1}`,
-          mobile: null,
-          wxId: null,
-          userType: index === 500 ? UserType.External : UserType.Formal,
-          status: UserStatus.Enable,
-        }),
-      ),
-    );
-    const { builder, candidatePersistence, query } = createTracer();
-    const candidates = await builder.buildMany(
-      Array.from({ length: 501 }, (_, index) => ({
-        userId: index + 1,
-        sourceVersion: "1",
-      })),
-    );
+    const { candidatePersistence, query } = createTracer();
+    const candidates = Array.from({ length: 501 }, (_, index) => {
+      const row = publication(index + 1);
+      return { ...row, document: { ...row.document, userType: index === 500 ? UserType.External : UserType.Formal } };
+    });
     const persisted = await candidatePersistence.upsertMany(candidates);
     expect(persisted).toHaveLength(501);
 
     const { items: exactLimit } = await query.searchDocuments(
       {
         select: Object.keys(UserDocumentSchema.shape),
-        filter: { field: "userType", op: "eq", value: UserType.Formal },
+        filter: is("userType", UserType.Formal),
       },
       "internal",
     );
@@ -466,11 +301,7 @@ describe("User Document User scalar tracer", () => {
       .searchDocuments(
         {
           select: Object.keys(UserDocumentSchema.shape),
-          filter: {
-            field: "userType",
-            op: "in",
-            value: [UserType.Formal, UserType.External],
-          },
+          filter: predicate("userType", "in", [UserType.Formal, UserType.External]),
         },
         "internal",
       )
@@ -486,17 +317,17 @@ describe("User Document User scalar tracer", () => {
 
 function createTracer() {
   const builder = createUserDocumentBuilder({
-    db: harness!.db,
-    roleAssignmentResolver: createRoleAssignmentResolver(harness!.db),
-    responsibilityResolver: createOrganizationResponsibilityResolver(harness!.db),
+    db: harness.db,
+    roleAssignmentResolver: createRoleAssignmentResolver(harness.db),
+    responsibilityResolver: createOrganizationResponsibilityResolver(harness.db),
     clock: { nowDate: () => now },
     config: { batchSize: 100 },
   });
   return {
     builder,
-    candidatePersistence: createUserDocumentRowRepository(harness!.db),
+    candidatePersistence: createUserDocumentRowRepository(harness.db),
     query: createUserDocumentSearchService({
-      documentRepository: createUserDocumentSearchRepository(harness!.db),
+      documentRepository: createUserDocumentSearchRepository(harness.db),
     }),
   };
 }
@@ -518,18 +349,14 @@ function user(input: {
 }
 
 function nestedNot(depth: number): unknown {
-  if (depth === 1) return { field: "username", op: "eq", value: "alice" };
-  return { not: nestedNot(depth - 1) };
+  if (depth === 1) return is("username", "alice");
+  return not(nestedNot(depth - 1));
 }
 
 function filterWithNodeCount64() {
   return {
     and: [15, 15, 15, 14].map((childCount) => ({
-      and: Array.from({ length: childCount }, () => ({
-        field: "username",
-        op: "eq",
-        value: "alice",
-      })),
+      and: Array.from({ length: childCount }, () => is("username", "alice")),
     })),
   };
 }

@@ -1,17 +1,18 @@
+import ClientEditPage from "@admin/pages/clients/edit";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { ApiErrorCode, UserType } from "@iam/contracts";
 import { expect, it } from "vitest";
 import { adminClientDetail, adminUsers } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, screen, waitFor } from "~admin/test/render";
-import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
+import { fireEvent, render, screen, waitFor } from "~admin/test/render";
+import { registerAdminAppLifecycle } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
 
-const path = "/iam-admin/clients/expense/edit";
+const path = "/clients/expense/edit";
 const allowedActions = { save: true, preview: true, setEnabled: true };
 const sso: ClientSsoDetail = {
   ...adminClientDetail,
@@ -21,7 +22,10 @@ const sso: ClientSsoDetail = {
 };
 
 function open(section = "admission") {
-  const app = renderAdminApp(`${path}?section=${section}`);
+  const app = render(<ClientEditPage />, {
+    path: "/clients/:clientCode/edit",
+    initialEntry: `${path}?section=${section}`,
+  });
   return {
     ...app,
     async choose(field: string, option: string, index = 0) {

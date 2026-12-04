@@ -35,30 +35,7 @@ function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 
-it("preserves leading and trailing spaces in the password login credential", async () => {
-  const replace = observeContinuation();
-  const password = "  secret 123  ";
-  const testPrivateKey = "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65";
-  const submittedPasswords: string[] = [];
-  server.use(
-    http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
-      const { credential } = await request.json();
-      const { payload } = decryptLoginCredential(credential, { [LOGIN_CREDENTIAL_KID]: testPrivateKey });
-      submittedPasswords.push(payload.password);
-      return ok({ isMobileSet: true });
-    }),
-  );
-
-  const { user } = renderSsoApp(loginPath);
-  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), password);
-  await user.click(screen.getByRole("button", { name: /安全登录/ }));
-
-  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-  expect(submittedPasswords).toEqual([password]);
-});
-
-it("binds a phone with a six-digit code after password login", async () => {
+it.each([false, true])("continues the original login after the mobile binding step (skip=%s)", async (skip) => {
   const replace = observeContinuation();
   const phoneNumber = "13900000001";
   const sends: unknown[] = [];
@@ -78,44 +55,27 @@ it("binds a phone with a six-digit code after password login", async () => {
       return ok(true);
     }),
   );
-
-  const { user } = renderSsoApp(loginPath);
+  renderSsoApp(loginPath);
   fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
   fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  await user.click(screen.getByRole("button", { name: /安全登录/ }));
+  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+  const skipButton = await screen.findByRole("button", { name: "跳过" });
   expect(replace).not.toHaveBeenCalled();
   expect(screen.queryByRole("tab", { name: "手机登录" })).not.toBeInTheDocument();
-  fill(await screen.findByPlaceholderText("请输入手机号"), phoneNumber);
-  await user.click(screen.getByRole("button", { name: "获取验证码" }));
-  expect(await screen.findByRole("button", { name: "42 s" })).toBeDisabled();
-  expect(sends).toEqual([{ phoneNumber }]);
-  const input = screen.getByPlaceholderText("验证码");
-  expect(input).toHaveAttribute("autocomplete", "one-time-code");
-  fill(input, "004217");
-  await user.click(screen.getByRole("button", { name: /绑定手机号/ }));
+  if (skip) {
+    fireEvent.click(skipButton);
+  } else {
+    fill(screen.getByPlaceholderText("请输入手机号"), phoneNumber);
+    fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+    expect(await screen.findByRole("button", { name: "42 s" })).toBeDisabled();
+    const code = screen.getByPlaceholderText("验证码");
+    expect(code).toHaveAttribute("autocomplete", "one-time-code");
+    fill(code, "004217");
+    fireEvent.click(screen.getByRole("button", { name: /绑定手机号/ }));
+  }
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
-  expect(writes).toEqual([{ phoneNumber, code: "004217" }]);
-});
-
-it("continues the original login when the user skips binding a phone", async () => {
-  const replace = observeContinuation();
-  const bind = vi.fn(() => ok(true));
-  const send = vi.fn(() => ok({ retryAfterSeconds: 40 }));
-  server.use(
-    http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })),
-    http.post("*/api/iam/auth/account/mobile", bind),
-    http.post("*/api/iam/auth/account/mobile/send-code", send),
-  );
-  const { user } = renderSsoApp(loginPath);
-  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  await user.click(screen.getByRole("button", { name: /安全登录/ }));
-  const skip = await screen.findByRole("button", { name: "跳过" });
-  expect(replace).not.toHaveBeenCalled();
-  await user.click(skip);
-  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
-  expect(send).not.toHaveBeenCalled();
-  expect(bind).not.toHaveBeenCalled();
+  expect(sends).toEqual(skip ? [] : [{ phoneNumber }]);
+  expect(writes).toEqual(skip ? [] : [{ phoneNumber, code: "004217" }]);
 });
 
 it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
@@ -144,32 +104,51 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
   expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
 });
 
-it("uses the Custom SSO guard application name and resumes the handle after password login", async () => {
+it("uses the Custom SSO guard label and resumes after submitting a whitespace-sensitive password", async () => {
   const replace = observeContinuation();
+  const password = "  secret 123  ";
+  const privateKey = "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65";
+  const submitted: string[] = [];
+  const pendingDiscovery = Promise.withResolvers<void>();
   const clientStatus = vi.fn(() => new HttpResponse(null, { status: 503 }));
   server.use(
     http.get("*/sso/login-guard", () =>
       ok(loginGuardResult(LoginPageGuardDecision.Login, { clientCode: "expense", clientName: "费用报销" })),
     ),
     http.get("*/api/iam/auth/client/status", clientStatus),
+    http.get("*/sso/.well-known/authentication-configuration", async () => {
+      await pendingDiscovery.promise;
+      return new HttpResponse(null, { status: 503 });
+    }),
+    http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
+      const { credential } = await request.json();
+      submitted.push(decryptLoginCredential(credential, { [LOGIN_CREDENTIAL_KID]: privateKey }).payload.password);
+      return ok({ isMobileSet: true });
+    }),
   );
   const { user } = renderSsoApp(loginPath);
-  expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
-  fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  await user.click(screen.getByRole("button", { name: /安全登录/ }));
-
-  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  try {
+    expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
+    fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
+    fill(screen.getByPlaceholderText(passwordPlaceholder), password);
+    await user.click(screen.getByRole("button", { name: /安全登录/ }));
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  } finally {
+    pendingDiscovery.resolve();
+  }
+  expect(submitted).toEqual([password]);
   expect(clientStatus).not.toHaveBeenCalled();
 });
 
 it.each(["", "BMN"])("continues a verified Custom SSO session with loginType=%s", async (loginType) => {
   const replace = observeContinuation();
   const guard = mockLoginGuard("continue");
-  server.use(guard.handler);
+  const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));
+  server.use(guard.handler, http.get("*/sso/.well-known/authentication-configuration", discovery));
   renderSsoApp(`${loginPath}&loginType=${loginType}`);
 
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(discovery).toHaveBeenCalledOnce();
   expect(guard.requests.map(({ search }) => search)).toEqual([`?ssoReturn=${ssoReturn}`]);
   expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
   expect(screen.queryByText("您的账号尚未绑定手机号")).not.toBeInTheDocument();
@@ -201,6 +180,7 @@ it.each([
 it("uses history replacement for OIDC continuation without mounting the login form", async () => {
   const replace = observeContinuation();
   const oidcReturn = "a".repeat(43);
+  const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));
   const formSelector = `input[placeholder="${usernamePlaceholder}"]`;
   const mountedForm = vi.fn();
   const observer = new MutationObserver((records) => {
@@ -212,12 +192,14 @@ it("uses history replacement for OIDC continuation without mounting the login fo
   });
   observer.observe(document.body, { childList: true, subtree: true });
   server.use(
+    http.get("*/sso/.well-known/authentication-configuration", discovery),
     http.get("*/oidc/login-guard", () => HttpResponse.json(loginGuardResult(LoginPageGuardDecision.Continue))),
     http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
   );
   try {
     renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}`);
     await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
+    expect(discovery).toHaveBeenCalledOnce();
     expect(mountedForm).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "企业微信扫码登录" })).not.toBeInTheDocument();

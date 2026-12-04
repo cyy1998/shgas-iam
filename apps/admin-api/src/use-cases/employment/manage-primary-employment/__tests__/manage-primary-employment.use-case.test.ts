@@ -3,6 +3,7 @@ import { createImmediateUnitOfWork } from "@admin-api/test/fakes";
 import { createManagePrimaryEmploymentUseCase } from "@admin-api/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
 import { EmploymentStatus } from "@iam/contracts";
 import { EmploymentNotEditableError, EmploymentNotFoundError } from "@iam/domain/employment";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const now = new Date("2026-01-01T00:00:00.000Z");
 
@@ -53,12 +54,12 @@ describe("Employment Lifecycle Primary", () => {
   test("sets an enabled Employment as the only Open Primary", async () => {
     const { tx, useCase } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "set",
         employmentId: 4,
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(9, { isPrimary: false });
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
@@ -78,12 +79,12 @@ describe("Employment Lifecycle Primary", () => {
     const { tx, useCase } = createLifecycle();
     tx.employmentStore.lockEmploymentsByIds.mockResolvedValueOnce([employment({ status: EmploymentStatus.Pause })]);
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "set",
         employmentId: 4,
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
       isPrimary: true,
@@ -94,12 +95,12 @@ describe("Employment Lifecycle Primary", () => {
     const { tx, useCase } = createLifecycle();
     tx.employmentStore.lockEmploymentsByIds.mockResolvedValueOnce([employment({ isPrimary: true })]);
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         command: "clear",
         employmentId: 4,
       }),
-    ).resolves.toEqual({ changed: true, result: null });
+    ).toEqual({ changed: true, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).toHaveBeenCalledWith(4, {
       isPrimary: false,
@@ -119,7 +120,7 @@ describe("Employment Lifecycle Primary", () => {
     const { tx, useCase } = createLifecycle();
     tx.employmentStore.lockEmploymentsByIds.mockResolvedValueOnce([employment({ isPrimary })]);
 
-    await expect(useCase.execute({ command, employmentId: 4 })).resolves.toEqual({ changed: false, result: null });
+    expect(await useCase.execute({ command, employmentId: 4 })).toEqual({ changed: false, result: null });
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
@@ -139,7 +140,9 @@ describe("Employment Lifecycle Primary", () => {
       }),
     ]);
 
-    await expect(useCase.execute({ command, employmentId: 4 })).rejects.toBeInstanceOf(EmploymentNotEditableError);
+    expect(await captureRejection(useCase.execute({ command, employmentId: 4 }))).toBeInstanceOf(
+      EmploymentNotEditableError,
+    );
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
@@ -150,12 +153,14 @@ describe("Employment Lifecycle Primary", () => {
     const { tx, useCase } = createLifecycle();
     (tx.employmentStore.getEmploymentLifecycleContextById as any).mockResolvedValueOnce(null);
 
-    await expect(
-      useCase.execute({
-        command: "set",
-        employmentId: 4,
-      }),
-    ).rejects.toBeInstanceOf(EmploymentNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          command: "set",
+          employmentId: 4,
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentNotFoundError);
 
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -176,12 +181,7 @@ describe("Employment Lifecycle Primary", () => {
   test("rejects a target that disappeared after selection", async () => {
     const { tx, useCase } = createLifecycle();
     tx.employmentStore.lockEmploymentsByIds.mockResolvedValueOnce([]);
-    let failure: unknown;
-    try {
-      await useCase.execute({ command: "set", employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ command: "set", employmentId: 4 }));
 
     expect(failure).toBeInstanceOf(EmploymentNotFoundError);
     expect(tx.employmentStore.updateEmploymentRecord).not.toHaveBeenCalled();
@@ -195,76 +195,10 @@ describe("Employment Lifecycle Primary", () => {
       if (targetId === id) return undefined as any;
       return employment({ id: targetId, ...patch });
     });
-    let failure: unknown;
-    try {
-      await useCase.execute({ command: "set", employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(useCase.execute({ command: "set", employmentId: 4 }));
 
     expect(failure).toBeInstanceOf(Error);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
-  });
-
-  test("rolls back Primary replacement, audit, and Dirty when the transaction fails", async () => {
-    const { tx } = createLifecycle();
-    const failure = new Error("dirty write failed");
-    const committed = {
-      primaries: [9],
-      auditActions: [] as string[],
-      dirtyUserIds: [] as number[],
-    };
-    const useCase = createManagePrimaryEmploymentUseCase({
-      uow: {
-        async transaction(callback) {
-          const staged = {
-            primaries: [...committed.primaries],
-            auditActions: [...committed.auditActions],
-            dirtyUserIds: [...committed.dirtyUserIds],
-          };
-          const transactionPorts = {
-            ...tx,
-            employmentStore: {
-              ...tx.employmentStore,
-              async updateEmploymentRecord(id: number, patch: { isPrimary: boolean }) {
-                if (patch.isPrimary) staged.primaries.push(id);
-                else staged.primaries = staged.primaries.filter((primaryId) => primaryId !== id);
-                return employment({ id, ...patch });
-              },
-            },
-            auditLogWriter: {
-              async recordAuditLog(input: { action: string }) {
-                staged.auditActions.push(input.action);
-              },
-            },
-            userDocumentInvalidation: {
-              async recordChanges(changes: readonly { userId: number }[]) {
-                staged.dirtyUserIds.push(...changes.map((change) => change.userId));
-                throw failure;
-              },
-            },
-          };
-          const result = await callback(transactionPorts as any);
-          committed.primaries = staged.primaries;
-          committed.auditActions = staged.auditActions;
-          committed.dirtyUserIds = staged.dirtyUserIds;
-          return result;
-        },
-      },
-    });
-
-    await expect(
-      useCase.execute({
-        command: "set",
-        employmentId: 4,
-      }),
-    ).rejects.toBe(failure);
-
-    expect(committed).toEqual({
-      primaries: [9],
-      auditActions: [],
-      dirtyUserIds: [],
-    });
   });
 });

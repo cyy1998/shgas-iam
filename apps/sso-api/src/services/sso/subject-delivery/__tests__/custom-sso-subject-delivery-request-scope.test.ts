@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@sso-api/services/sso/subject-delivery/custom-sso-subject-delivery-request-scope";
 
 describe("Custom SSO subject delivery request scope", () => {
@@ -17,12 +18,12 @@ describe("Custom SSO subject delivery request scope", () => {
 
     await Promise.all([
       scope.runWithCapability(firstRequest, { resolveUserInfo: firstResolve }, async () => {
-        await expect(scope.resolveUserInfoForRequest(firstRequest)).resolves.toMatchObject({
+        expect(await scope.resolveUserInfoForRequest(firstRequest)).toMatchObject({
           subjectIdentifier: "00000000-0000-4000-8000-000000001001",
         });
       }),
       scope.runWithCapability(secondRequest, { resolveUserInfo: secondResolve }, async () => {
-        await expect(scope.resolveUserInfoForRequest(secondRequest)).resolves.toMatchObject({
+        expect(await scope.resolveUserInfoForRequest(secondRequest)).toMatchObject({
           subjectIdentifier: "00000000-0000-4000-8000-000000001002",
         });
       }),
@@ -30,8 +31,12 @@ describe("Custom SSO subject delivery request scope", () => {
 
     expect(firstResolve).toHaveBeenCalledTimes(1);
     expect(secondResolve).toHaveBeenCalledTimes(1);
-    await expect(scope.resolveUserInfoForRequest(firstRequest)).rejects.toThrow("request-scoped");
-    await expect(scope.resolveUserInfoForRequest(secondRequest)).rejects.toThrow("request-scoped");
+    expect(await captureRejection(scope.resolveUserInfoForRequest(firstRequest))).toMatchObject({
+      message: expect.stringContaining("request-scoped"),
+    });
+    expect(await captureRejection(scope.resolveUserInfoForRequest(secondRequest))).toMatchObject({
+      message: expect.stringContaining("request-scoped"),
+    });
   });
 
   test("rejects rebinding the same live request", async () => {
@@ -45,8 +50,8 @@ describe("Custom SSO subject delivery request scope", () => {
     };
 
     await scope.runWithCapability(request, capability, async () => {
-      await expect(scope.runWithCapability(request, capability, async () => undefined)).rejects.toThrow(
-        "already bound",
+      expect(await captureRejection(scope.runWithCapability(request, capability, async () => undefined))).toMatchObject(
+        { message: expect.stringContaining("already bound") },
       );
     });
   });

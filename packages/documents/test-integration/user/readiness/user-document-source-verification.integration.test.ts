@@ -1,27 +1,28 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   EmploymentStatus,
-  OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
-  OrganizationStatus,
-  OrganizationType,
   PositionStatus,
   UserStatus,
 } from "@iam/contracts";
 import { extractPostgresError } from "@iam/db/postgres-error";
 import {
   employments,
-  organizationClosures,
   organizationResponsibilityAssignments,
-  organizations,
   positions,
+  UserDocumentWorkStatus,
+  userDocumentRebuildStates,
+  userDocuments,
   users,
 } from "@iam/db/schema";
+import { seedOrganization, seedOrgTree } from "@iam/db/testing/seed";
+import { userDocumentPublicationValues } from "@iam/documents/testing";
 import {
   createCurrentUserDocumentPostgresReadiness,
   createCurrentUserDocumentProjectionBundle,
 } from "../../../src/user/worker";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const OBSERVED_AT = new Date("2026-08-22T06:00:00.000Z");
@@ -34,7 +35,7 @@ describe("User Document source verification", () => {
   });
 
   beforeEach(async () => {
-    await harness.reset();
+    await resetUserDocuments(harness);
   });
 
   afterAll(async () => {
@@ -68,17 +69,7 @@ describe("User Document source verification", () => {
         status: PositionStatus.Enable,
       })),
     );
-    await harness.db.insert(organizations).values({
-      id: 20,
-      orgCode: "HOLDER",
-      orgName: "Holder",
-      orgType: OrganizationType.Department,
-      status: OrganizationStatus.Enable,
-      level: OrganizationLevel.One,
-      path: "20",
-      parentId: -1,
-    });
-    await harness.db.insert(organizationClosures).values({ ancestorId: 20, descendantId: 20, depth: 0 });
+    await seedOrganization(harness.db, { id: 20, orgCode: "HOLDER", orgName: "Holder" });
     await harness.db.insert(employments).values(
       ids.map((id) => ({
         id: 1000 + id,
@@ -96,13 +87,17 @@ describe("User Document source verification", () => {
     const publications = await projection
       .createBuilder({ db: harness.db, clock: { nowDate: () => OBSERVED_AT }, batchSize: 10 })
       .buildMany(Array.from({ length: count }, (_, index) => ({ userId: index + 1, sourceVersion: "1" })));
-    for (const publication of publications) {
-      await projection.createRowRepository(harness.db).upsert(publication);
-      await harness.sql`INSERT INTO user_document_rebuild_state
-        (user_id,version,status,processed_at,post_publication_version,
-         post_publication_status,post_publication_completed_at)
-        VALUES (${publication.userId},1,'processed',NOW(),1,'processed',NOW())`;
-    }
+    await harness.db.insert(userDocuments).values(publications.map(userDocumentPublicationValues));
+    await harness.db.insert(userDocumentRebuildStates).values(
+      publications.map(({ userId }) => ({
+        userId,
+        status: UserDocumentWorkStatus.Processed,
+        processedAt: OBSERVED_AT,
+        postPublicationVersion: "1",
+        postPublicationStatus: "processed" as const,
+        postPublicationCompletedAt: OBSERVED_AT,
+      })),
+    );
   }
 
   test("aggregates source integrity and schema failures while checking healthy users in the same and later pages", async () => {
@@ -127,33 +122,12 @@ describe("User Document source verification", () => {
 
   test("isolates a source integrity error raised by a batch reader and continues checking unaffected users", async () => {
     await seedUsers(3);
-    await harness.db.insert(organizations).values([
-      {
-        id: 30,
-        orgCode: "TARGET-ROOT",
-        orgName: "Target root",
-        orgType: OrganizationType.Department,
-        status: OrganizationStatus.Enable,
-        level: OrganizationLevel.One,
-        path: "30",
-        parentId: -1,
-      },
-      {
-        id: 31,
-        orgCode: "TARGET",
-        orgName: "Target",
-        orgType: OrganizationType.Department,
-        status: OrganizationStatus.Enable,
-        level: OrganizationLevel.Two,
-        path: "30/31",
-        parentId: 30,
-      },
-    ]);
-    await harness.db.insert(organizationClosures).values([
-      { ancestorId: 30, descendantId: 30, depth: 0 },
-      { ancestorId: 31, descendantId: 31, depth: 0 },
-      { ancestorId: 30, descendantId: 31, depth: 1 },
-    ]);
+    await seedOrgTree(harness.db, {
+      id: 30,
+      orgCode: "TARGET-PARENT",
+      orgName: "Target Parent",
+      children: [{ id: 31, orgCode: "TARGET", orgName: "Target" }],
+    });
     await harness.db.insert(organizationResponsibilityAssignments).values({
       employmentId: 1001,
       typeCode: OrganizationResponsibilityTypeCode.Head,

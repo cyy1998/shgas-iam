@@ -72,6 +72,7 @@ function fixture(capturePage: CaptureSessions) {
   });
   return {
     revoke: () => revocation.revokeForPasswordReset(subjectIdentifier),
+    execute: revocation.executeCapturedSessions,
     captureSessions,
     executeCapturedSessions,
   };
@@ -131,3 +132,30 @@ test.each([
     }
   },
 );
+
+function capturedRoots(count: number) {
+  return rootPage(
+    ...Array.from({ length: count }, (_, index) => `40000000-0000-4000-8000-${String(index).padStart(12, "0")}`),
+  ).targets;
+}
+
+test("deduplicates captured sessions before applying the 10,000 target budget", async () => {
+  const { execute, executeCapturedSessions } = fixture(async () => rootPage());
+  const targets = capturedRoots(10_000);
+
+  const result = await execute([...targets, ...targets], laterRootId);
+
+  expect(result.userSessionsTerminated).toBe(10_000);
+  expect(executeCapturedSessions.mock.calls.flatMap(([input]) => input.targets)).toEqual(targets);
+  expect(executeCapturedSessions).toHaveBeenCalledTimes(10);
+  expect(executeCapturedSessions.mock.calls.every(([input]) => input.excludeUserSessionId === laterRootId)).toBe(true);
+});
+
+test("rejects more than 10,000 distinct captured sessions before any execution", async () => {
+  const { execute, executeCapturedSessions } = fixture(async () => rootPage());
+
+  const error = await execute(capturedRoots(10_001)).catch((failure: unknown) => failure);
+
+  expect(error).toEqual(new Error("Session capture exceeds the request budget"));
+  expect(executeCapturedSessions).not.toHaveBeenCalled();
+});

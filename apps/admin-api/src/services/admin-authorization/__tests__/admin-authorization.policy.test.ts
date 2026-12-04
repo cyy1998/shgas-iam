@@ -11,6 +11,14 @@ import {
 } from "@iam/contracts";
 import { OrganizationResponsibilityAssignmentNotFoundError } from "@iam/domain/organization-responsibility";
 import { SystemLogEvent } from "@iam/runtime/logger";
+import { captureRejection } from "@iam/test-support/assertions";
+
+const allowed = { allowed: true, reason: null } as const;
+const denied = <Reason extends string>(reason: Reason) => ({ allowed: false, reason }) as const;
+const ungranted = denied("ACTION_NOT_GRANTED");
+const wrongState = denied("RESOURCE_STATE_NOT_ACTIONABLE");
+const unmanaged = denied("USER_NOT_HR_MANAGED");
+const outOfScope = denied("USER_HAS_OUT_OF_SCOPE_OPEN_EMPLOYMENT");
 
 function actor(roles: string[]) {
   return {
@@ -53,18 +61,18 @@ describe("Admin Authorization Policy", () => {
       "audit",
     ]);
     expect(summary.collectionActions).toEqual({
-      delegation: { create: { allowed: true, reason: null } },
-      user: { create: { allowed: true, reason: null } },
-      employment: { create: { allowed: true, reason: null } },
-      organization: { createRoot: { allowed: true, reason: null } },
+      delegation: { create: allowed },
+      user: { create: allowed },
+      employment: { create: allowed },
+      organization: { createRoot: allowed },
       organizationResponsibility: {
-        create: { allowed: true, reason: null },
+        create: allowed,
       },
       position: {
-        create: { allowed: true, reason: null },
-        edit: { allowed: true, reason: null },
-        changeStatus: { allowed: true, reason: null },
-        delete: { allowed: true, reason: null },
+        create: allowed,
+        edit: allowed,
+        changeStatus: allowed,
+        delete: allowed,
       },
     });
     expect((await policy.getCapabilitySummary(actor(["configured:admin"]))).visibleModules).toEqual([]);
@@ -84,42 +92,27 @@ describe("Admin Authorization Policy", () => {
           status: OrganizationResponsibilityAssignmentStatus.Enable,
         }),
       ).toEqual({
-        pause: { allowed: true, reason: null },
-        resume: {
-          allowed: false,
-          reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-        },
-        end: { allowed: true, reason: null },
+        pause: allowed,
+        resume: wrongState,
+        end: allowed,
       });
       expect(
         authorization.getAllowedActions({
           status: OrganizationResponsibilityAssignmentStatus.Pause,
         }),
       ).toEqual({
-        pause: {
-          allowed: false,
-          reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-        },
-        resume: { allowed: true, reason: null },
-        end: { allowed: true, reason: null },
+        pause: wrongState,
+        resume: allowed,
+        end: allowed,
       });
       expect(
         authorization.getAllowedActions({
           status: OrganizationResponsibilityAssignmentStatus.Disable,
         }),
       ).toEqual({
-        pause: {
-          allowed: false,
-          reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-        },
-        resume: {
-          allowed: false,
-          reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-        },
-        end: {
-          allowed: false,
-          reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-        },
+        pause: wrongState,
+        resume: wrongState,
+        end: wrongState,
       });
     }
 
@@ -136,12 +129,9 @@ describe("Admin Authorization Policy", () => {
         status: OrganizationResponsibilityAssignmentStatus.Enable,
       }),
     ).toEqual({
-      pause: { allowed: true, reason: null },
-      resume: {
-        allowed: false,
-        reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-      },
-      end: { allowed: true, reason: null },
+      pause: allowed,
+      resume: wrongState,
+      end: allowed,
     });
   });
 
@@ -197,14 +187,8 @@ describe("Admin Authorization Policy", () => {
       allowed: true,
       reason: null,
     });
-    expect(summary.collectionActions.user.create).toEqual({
-      allowed: false,
-      reason: "ACTION_NOT_GRANTED",
-    });
-    expect(summary.collectionActions.organization.createRoot).toEqual({
-      allowed: false,
-      reason: "ACTION_NOT_GRANTED",
-    });
+    expect(summary.collectionActions.user.create).toEqual(ungranted);
+    expect(summary.collectionActions.organization.createRoot).toEqual(ungranted);
     const allowedOperationIds = [
       "admin.authorization.capabilitySummary",
       "admin.user.search",
@@ -249,7 +233,7 @@ describe("Admin Authorization Policy", () => {
           actor: actor(["iam:hr-admin"]),
           operationId,
         }),
-      ).toEqual({ allowed: true, reason: null });
+      ).toEqual(allowed);
     }
     for (const operationId of Object.keys(ADMIN_OPERATION_REGISTRY)) {
       if (allowedOperationIds.includes(operationId as (typeof allowedOperationIds)[number])) continue;
@@ -258,7 +242,7 @@ describe("Admin Authorization Policy", () => {
           actor: actor(["iam:hr-admin"]),
           operationId,
         }),
-      ).toEqual({ allowed: false, reason: "ACTION_NOT_GRANTED" });
+      ).toEqual(ungranted);
     }
   });
 
@@ -273,18 +257,12 @@ describe("Admin Authorization Policy", () => {
         endedEmploymentOrganizationIds: [],
       }),
     ).toEqual({
-      editProfile: { allowed: true, reason: null },
-      resetPassword: { allowed: true, reason: null },
-      unlinkWecom: { allowed: false, reason: "ACTION_NOT_GRANTED" },
-      changeStatus: {
-        allowed: false,
-        reason: "USER_HAS_OUT_OF_SCOPE_OPEN_EMPLOYMENT",
-      },
-      delete: { allowed: false, reason: "ACTION_NOT_GRANTED" },
-      resign: {
-        allowed: false,
-        reason: "USER_HAS_OUT_OF_SCOPE_OPEN_EMPLOYMENT",
-      },
+      editProfile: allowed,
+      resetPassword: allowed,
+      unlinkWecom: ungranted,
+      changeStatus: outOfScope,
+      delete: ungranted,
+      resign: outOfScope,
     });
     expect(
       authorization.getAllowedActions({
@@ -294,8 +272,8 @@ describe("Admin Authorization Policy", () => {
         endedEmploymentOrganizationIds: [],
       }),
     ).toMatchObject({
-      editProfile: { allowed: true, reason: null },
-      resetPassword: { allowed: false, reason: "USER_NOT_ENABLED" },
+      editProfile: allowed,
+      resetPassword: denied("USER_NOT_ENABLED"),
     });
     expect(
       authorization.getAllowedActions({
@@ -305,8 +283,8 @@ describe("Admin Authorization Policy", () => {
         endedEmploymentOrganizationIds: [],
       }),
     ).toMatchObject({
-      editProfile: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      resetPassword: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
+      editProfile: unmanaged,
+      resetPassword: unmanaged,
     });
     expect(
       authorization.getAllowedActions({
@@ -316,120 +294,50 @@ describe("Admin Authorization Policy", () => {
         endedEmploymentOrganizationIds: [],
       }),
     ).toMatchObject({
-      editProfile: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      resetPassword: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
+      editProfile: unmanaged,
+      resetPassword: unmanaged,
     });
   });
 
   test("allows HR resignation only for an all-in-scope first execution or a completed retry", async () => {
     const authorization = await createPolicy(hrScope).getUserAuthorization(actor(["iam:hr-admin"]));
 
-    const cases = [
-      {
-        facts: {
-          status: UserStatus.Enable,
-          isDelete: false,
-          openEmploymentOrganizationIds: [10, 11],
-          endedEmploymentOrganizationIds: [],
-        },
-        expected: { allowed: true, reason: null },
-      },
-      {
-        facts: {
-          status: UserStatus.Pause,
-          isDelete: false,
-          openEmploymentOrganizationIds: [10, 20],
-          endedEmploymentOrganizationIds: [],
-        },
-        expected: {
-          allowed: false,
-          reason: "USER_HAS_OUT_OF_SCOPE_OPEN_EMPLOYMENT",
-        },
-      },
-      {
-        facts: {
-          status: UserStatus.Disable,
-          isDelete: false,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [10, 20],
-        },
-        expected: { allowed: true, reason: null },
-      },
-      {
-        facts: {
-          status: UserStatus.Enable,
-          isDelete: false,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [10],
-        },
-        expected: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      },
-      {
-        facts: {
-          status: UserStatus.Pause,
-          isDelete: false,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [10],
-        },
-        expected: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      },
-      {
-        facts: {
-          status: UserStatus.Disable,
-          isDelete: false,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [20],
-        },
-        expected: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      },
-      {
-        facts: {
-          status: UserStatus.Disable,
-          isDelete: true,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [10],
-        },
-        expected: { allowed: false, reason: "USER_NOT_HR_MANAGED" },
-      },
-    ] as const;
-
-    for (const { facts, expected } of cases) expect(authorization.getAllowedActions(facts).resign).toEqual(expected);
+    for (const [status, open, ended, isDelete, expected] of [
+      [UserStatus.Enable, [10, 11], [], false, allowed],
+      [UserStatus.Pause, [10, 20], [], false, outOfScope],
+      [UserStatus.Disable, [], [10, 20], false, allowed],
+      [UserStatus.Enable, [], [10], false, unmanaged],
+      [UserStatus.Pause, [], [10], false, unmanaged],
+      [UserStatus.Disable, [], [20], false, unmanaged],
+      [UserStatus.Disable, [], [10], true, unmanaged],
+    ] as const) {
+      const actions = authorization.getAllowedActions({
+        status,
+        isDelete,
+        openEmploymentOrganizationIds: open,
+        endedEmploymentOrganizationIds: ended,
+      });
+      expect(actions.resign).toEqual(expected);
+    }
   });
 
   test("allows HR User status changes only when every Open Employment is in scope", async () => {
     const authorization = await createPolicy(hrScope).getUserAuthorization(actor(["iam:hr-admin"]));
 
     for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
-      expect(
-        authorization.getAllowedActions({
+      for (const [organizationIds, expected] of [
+        [[10, 11], allowed],
+        [[10, 20], outOfScope],
+        [[], unmanaged],
+      ] as const) {
+        const actions = authorization.getAllowedActions({
           status,
           isDelete: false,
-          openEmploymentOrganizationIds: [10, 11],
+          openEmploymentOrganizationIds: organizationIds,
           endedEmploymentOrganizationIds: [],
-        }).changeStatus,
-      ).toEqual({ allowed: true, reason: null });
-      expect(
-        authorization.getAllowedActions({
-          status,
-          isDelete: false,
-          openEmploymentOrganizationIds: [10, 20],
-          endedEmploymentOrganizationIds: [],
-        }).changeStatus,
-      ).toEqual({
-        allowed: false,
-        reason: "USER_HAS_OUT_OF_SCOPE_OPEN_EMPLOYMENT",
-      });
-      expect(
-        authorization.getAllowedActions({
-          status,
-          isDelete: false,
-          openEmploymentOrganizationIds: [],
-          endedEmploymentOrganizationIds: [],
-        }).changeStatus,
-      ).toEqual({
-        allowed: false,
-        reason: "USER_NOT_HR_MANAGED",
-      });
+        });
+        expect(actions.changeStatus).toEqual(expected);
+      }
     }
   });
 
@@ -472,16 +380,13 @@ describe("Admin Authorization Policy", () => {
       { params: { username: "target" }, query: {}, body: { wxId: null } },
       { params: { username: "target" }, query: {}, body: { unexpected: true } },
     ]) {
-      let failure: unknown;
-      try {
-        await policy.assertOperationAllowed({
+      const failure = await captureRejection(
+        policy.assertOperationAllowed({
           actor: hrActor,
           operationId: "admin.user.update",
           operationInput,
-        });
-      } catch (error) {
-        failure = error;
-      }
+        }),
+      );
       expect(failure).toMatchObject({ httpStatus: 403 });
     }
     expect(warn).toHaveBeenCalledTimes(8);
@@ -494,97 +399,39 @@ describe("Admin Authorization Policy", () => {
       const enabled = authorization.getAllowedActions({ ...open, userStatus: UserStatus.Enable });
       const paused = authorization.getAllowedActions({ ...open, userStatus: UserStatus.Pause });
       const disabled = authorization.getAllowedActions({ ...open, userStatus: UserStatus.Disable });
-      expect(enabled.transfer).toEqual({ allowed: true, reason: null });
+      expect(enabled.transfer).toEqual(allowed);
       expect(paused).toEqual(enabled);
-      expect(disabled).toEqual({ ...enabled, transfer: { allowed: false, reason: "USER_DISABLED" } });
+      expect(disabled).toEqual({ ...enabled, transfer: denied("USER_DISABLED") });
     });
   }
 
   test("projects the complete Employment action map for HR and full administrators", async () => {
     const policy = createPolicy(hrScope);
-    const hrAuthorization = await policy.getEmploymentAuthorization(actor(["iam:hr-admin"]));
-    const fullAuthorization = await policy.getEmploymentAuthorization(actor(["iam:admin"]));
-
-    expect(
-      hrAuthorization.getAllowedActions({
-        userStatus: UserStatus.Enable,
-        status: EmploymentStatus.Enable,
-        isPrimary: false,
-      }),
-    ).toEqual({
-      editDescription: { allowed: true, reason: null },
-      editPeriod: { allowed: true, reason: null },
-      pause: { allowed: true, reason: null },
-      resume: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      end: { allowed: true, reason: null },
-      transfer: { allowed: true, reason: null },
-      setPrimary: { allowed: true, reason: null },
-      clearPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-    });
-    expect(
-      hrAuthorization.getAllowedActions({
-        userStatus: UserStatus.Enable,
-        status: EmploymentStatus.Pause,
-        isPrimary: false,
-      }),
-    ).toEqual({
-      editDescription: { allowed: true, reason: null },
-      editPeriod: { allowed: true, reason: null },
-      pause: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      resume: { allowed: true, reason: null },
-      end: { allowed: true, reason: null },
-      transfer: { allowed: true, reason: null },
-      setPrimary: { allowed: true, reason: null },
-      clearPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-    });
-    expect(
-      hrAuthorization.getAllowedActions({
-        userStatus: UserStatus.Enable,
-        status: EmploymentStatus.Enable,
-        isPrimary: true,
-      }),
-    ).toEqual({
-      editDescription: { allowed: true, reason: null },
-      editPeriod: { allowed: true, reason: null },
-      pause: { allowed: true, reason: null },
-      resume: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      end: { allowed: true, reason: null },
-      transfer: { allowed: true, reason: null },
-      setPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      clearPrimary: { allowed: true, reason: null },
-    });
-    expect(
-      hrAuthorization.getAllowedActions({
-        userStatus: UserStatus.Enable,
-        status: EmploymentStatus.Disable,
-        isPrimary: false,
-      }),
-    ).toEqual({
-      editDescription: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      editPeriod: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      pause: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      resume: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      end: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      transfer: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      setPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      clearPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-    });
-    expect(
-      fullAuthorization.getAllowedActions({
-        userStatus: UserStatus.Enable,
-        status: EmploymentStatus.Pause,
-        isPrimary: true,
-      }),
-    ).toEqual({
-      editDescription: { allowed: true, reason: null },
-      editPeriod: { allowed: true, reason: null },
-      pause: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      resume: { allowed: true, reason: null },
-      end: { allowed: true, reason: null },
-      transfer: { allowed: true, reason: null },
-      setPrimary: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      clearPrimary: { allowed: true, reason: null },
-    });
+    const editable = { editDescription: allowed, editPeriod: allowed, end: allowed, transfer: allowed };
+    const enabled = { ...editable, pause: allowed, resume: wrongState };
+    const paused = { ...editable, pause: wrongState, resume: allowed };
+    const primary = { setPrimary: wrongState, clearPrimary: allowed };
+    const secondary = { setPrimary: allowed, clearPrimary: wrongState };
+    const ended = {
+      editDescription: wrongState,
+      editPeriod: wrongState,
+      end: wrongState,
+      transfer: wrongState,
+      pause: wrongState,
+      resume: wrongState,
+      setPrimary: wrongState,
+      clearPrimary: wrongState,
+    };
+    for (const [role, status, isPrimary, expected] of [
+      ["iam:hr-admin", EmploymentStatus.Enable, false, { ...enabled, ...secondary }],
+      ["iam:hr-admin", EmploymentStatus.Pause, false, { ...paused, ...secondary }],
+      ["iam:hr-admin", EmploymentStatus.Enable, true, { ...enabled, ...primary }],
+      ["iam:hr-admin", EmploymentStatus.Disable, false, ended],
+      ["iam:admin", EmploymentStatus.Pause, true, { ...paused, ...primary }],
+    ] as const) {
+      const authorization = await policy.getEmploymentAuthorization(actor([role]));
+      expect(authorization.getAllowedActions({ userStatus: UserStatus.Enable, status, isPrimary })).toEqual(expected);
+    }
   });
 
   test("reuses the HR scope resolved while authorizing an Employment operation", async () => {
@@ -625,7 +472,7 @@ describe("Admin Authorization Policy", () => {
           actor: actor(roles),
           operationId: "admin.user.updateStatus",
         }),
-      ).toEqual({ allowed: false, reason: "ACTION_NOT_GRANTED" });
+      ).toEqual(ungranted);
     }
   });
 
@@ -645,12 +492,12 @@ describe("Admin Authorization Policy", () => {
             endedEmploymentOrganizationIds: [],
           }),
         ).toEqual({
-          editProfile: { allowed: true, reason: null },
-          resetPassword: { allowed: true, reason: null },
-          unlinkWecom: { allowed: true, reason: null },
-          changeStatus: { allowed: true, reason: null },
-          delete: { allowed: true, reason: null },
-          resign: { allowed: true, reason: null },
+          editProfile: allowed,
+          resetPassword: allowed,
+          unlinkWecom: allowed,
+          changeStatus: allowed,
+          delete: allowed,
+          resign: allowed,
         });
       }
     }
@@ -669,7 +516,7 @@ describe("Admin Authorization Policy", () => {
         actor: actor(["iam:admin"]),
         operationId: "admin.future.unregistered",
       }),
-    ).toEqual({ allowed: false, reason: "ACTION_NOT_GRANTED" });
+    ).toEqual(ungranted);
   });
 
   test("logs a structured mutation denial without resolved scope", async () => {
@@ -681,16 +528,13 @@ describe("Admin Authorization Policy", () => {
       },
     });
 
-    let failure: unknown;
-    try {
-      await policy.assertOperationAllowed({
+    const failure = await captureRejection(
+      policy.assertOperationAllowed({
         actor: actor(["iam:user"]),
         operationId: "admin.user.delete",
         operationInput: { username: "zhangsan" },
-      });
-    } catch (error) {
-      failure = error;
-    }
+      }),
+    );
     expect(failure).toMatchObject({
       httpStatus: 403,
       message: "无管理端操作权限",
@@ -807,10 +651,10 @@ describe("Admin Authorization Policy", () => {
         hasUnmanageableOpenResponsibilityAssignment: false,
       }),
     ).toEqual({
-      createChild: { allowed: true, reason: null },
-      edit: { allowed: true, reason: null },
-      changeStatus: { allowed: true, reason: null },
-      delete: { allowed: false, reason: "INTEGRITY_GUARD_BLOCKED" },
+      createChild: allowed,
+      edit: allowed,
+      changeStatus: allowed,
+      delete: denied("INTEGRITY_GUARD_BLOCKED"),
     });
     expect(
       authorization.getAllowedActions({
@@ -822,10 +666,10 @@ describe("Admin Authorization Policy", () => {
         hasUnmanageableOpenResponsibilityAssignment: false,
       }),
     ).toEqual({
-      createChild: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
-      edit: { allowed: true, reason: null },
-      changeStatus: { allowed: false, reason: "INTEGRITY_GUARD_BLOCKED" },
-      delete: { allowed: false, reason: "INTEGRITY_GUARD_BLOCKED" },
+      createChild: wrongState,
+      edit: allowed,
+      changeStatus: denied("INTEGRITY_GUARD_BLOCKED"),
+      delete: denied("INTEGRITY_GUARD_BLOCKED"),
     });
     expect(
       authorization.getAllowedActions({
@@ -837,14 +681,8 @@ describe("Admin Authorization Policy", () => {
         hasUnmanageableOpenResponsibilityAssignment: true,
       }),
     ).toMatchObject({
-      changeStatus: {
-        allowed: false,
-        reason: "UNMANAGEABLE_RESPONSIBILITY_BLOCKED",
-      },
-      delete: {
-        allowed: false,
-        reason: "UNMANAGEABLE_RESPONSIBILITY_BLOCKED",
-      },
+      changeStatus: denied("UNMANAGEABLE_RESPONSIBILITY_BLOCKED"),
+      delete: denied("UNMANAGEABLE_RESPONSIBILITY_BLOCKED"),
     });
   });
 

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import {
   ApiErrorCode,
@@ -15,11 +15,11 @@ import { publishUserDocument } from "@iam/documents/testing";
 import { createApplicationAdmissionEvaluator } from "@iam/documents/user/admission";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { fixture } from "./custom-sso.fixture";
+import { customSsoFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetApiRedisTestDatabase);
 
 const client = "expense";
 const redirectUrl = "https://app.example/callback";
@@ -31,16 +31,16 @@ const policy = {
 
 async function admissionFixture({ callbackType = ClientSsoCallbackType.Business, admissionEnabled = true } = {}) {
   const resources = createTestResourceCleanupStack();
-  const close = apiRedis.registerStopExecutor(resources.close);
+  const close = redisHarness().registerStopExecutor(resources.close);
   try {
     const { db } = getDatabase();
-    const scope = await apiRedis.openScope("custom-sso-admission", ["snapshots"]);
+    const scope = await redisHarness().openScope("custom-sso-admission", ["snapshots"]);
     resources.registerCleanup(scope.close);
     const snapshots = createClientSnapshots({
       redis: scope.clients.snapshots,
       source: createClientSnapshotRepository(db),
     });
-    const f = await fixture({
+    const f = await fixture(redisHarness(), {
       admission: createApplicationAdmissionEvaluator(db),
       clients: snapshots.client,
     });
@@ -131,7 +131,7 @@ test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
       expect(granted.status).toBe(302);
       const callback = new URL(granted.headers.get("location")!);
       expect(callback.pathname).toBe(callbackType === ClientSsoCallbackType.Business ? "/callback" : "/sso/callback");
-      expect(callback.searchParams.get("code")).toBeTruthy();
+      expect(callback.searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
       expect(await f.scope.countRecords()).toBe(2);
     } finally {
       await f.close();

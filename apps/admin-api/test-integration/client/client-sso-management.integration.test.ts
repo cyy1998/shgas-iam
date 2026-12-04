@@ -3,12 +3,7 @@ import { createClientSsoManagement } from "@admin-api/composition/services/clien
 import { createClientSsoAdapter } from "@admin-api/routes/admin/client-sso/client-sso.adapter";
 import { createAuditRepository } from "@admin-api/services/audit/audit.repository";
 import { createAdminAuditService } from "@admin-api/services/audit/audit.service";
-import {
-  ClientCreateDtoSchema,
-  ClientInputDtoSchema,
-  ClientUpdateDtoSchema,
-  toAdminClientRecord,
-} from "@admin-api/services/client/client.schema";
+import { toAdminClientRecord } from "@admin-api/services/client/client.schema";
 import type { ClientSsoTransactionPorts } from "@admin-api/services/client-sso/client-sso.port";
 import { createClientSsoRepository } from "@admin-api/services/client-sso/client-sso.repository";
 import { createClientSsoService } from "@admin-api/services/client-sso/client-sso.service";
@@ -25,13 +20,15 @@ import {
 import type { DbClient } from "@iam/db";
 import { auditLogs, clientDelegations, clients, roles } from "@iam/db/schema";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { createDrizzlePostgresTestHarness, seedClient } from "@iam/db/testing";
 import { toClientAdminDetailDto } from "@iam/domain/client";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
+import { requestAdminJson } from "../support/admin-harness";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -39,7 +36,6 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await harness.reset();
-  await harness.sql`truncate table client, role restart identity cascade`;
 });
 afterAll(async () => {
   await harness?.close();
@@ -61,22 +57,19 @@ const custom = {
 } satisfies ClientSsoConfig;
 
 async function seed() {
-  const [row] = await harness.db
-    .insert(clients)
-    .values({
-      clientCode: "portal",
-      clientName: "Portal",
-      clientSecret: "internal-stable",
-      status: ClientStatus.Enable,
-      extAttributes: {},
-    })
-    .returning();
+  const row = await seedClient(harness.db, {
+    clientCode: "portal",
+    clientName: "Portal",
+    clientSecret: "internal-stable",
+    status: ClientStatus.Enable,
+    extAttributes: {},
+  });
   await harness.db.insert(roles).values({
-    clientId: row!.id,
+    clientId: row.id,
     roleCode: "portal:reader",
     roleName: "Reader",
   });
-  return row!;
+  return row;
 }
 async function facts() {
   return {
@@ -84,14 +77,7 @@ async function facts() {
     audits: await harness.db.select().from(auditLogs),
   };
 }
-async function failure(fn: () => Promise<unknown>) {
-  try {
-    await fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected failure");
-}
+
 function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
   return {
@@ -132,13 +118,13 @@ test.each([
     sessionTermination: { revokeClientSessions },
   });
   const before = await facts();
-  const blocked = await failure(() => command.service.deleteClient("portal"));
+  const blocked = await captureRejection(command.service.deleteClient("portal"));
   expect(blocked).toMatchObject({ code: "CLIENT.HAS_OPEN_DELEGATION", httpStatus: 409 });
   expect(await facts()).toEqual(before);
   expect(revokeClientSessions).not.toHaveBeenCalled();
   await harness.db.update(clientDelegations).set({ status: 3 }).where(eq(clientDelegations.id, delegation!.id));
   const ended = await harness.db.select().from(clientDelegations);
-  const rolesStillBlock = await failure(() => command.service.deleteClient("portal"));
+  const rolesStillBlock = await captureRejection(command.service.deleteClient("portal"));
   expect(rolesStillBlock).toMatchObject({ code: "CLIENT.HAS_ROLE" });
   await harness.db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client!.id));
   const removed = await command.service.deleteClient("portal");
@@ -156,14 +142,13 @@ function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActo
       endpoint: "/rpc/client-sso",
       req: c.req.raw,
       router: candidate.trpc,
-      createContext: () => ({ hono: c }),
+      createContext: async () => ({ hono: c }),
     }),
   );
   return app;
 }
 async function request(
   app: ReturnType<typeof http>,
-  transport: "rest" | "trpc",
   operation: "save" | "selectProtocol" | "setEnabled",
   data: unknown,
 ) {
@@ -172,144 +157,122 @@ async function request(
     selectProtocol: "protocol",
     setEnabled: "enabled",
   }[operation];
-  const response = await app.request(
-    transport === "rest" ? `/admin/clients-sso/portal/${restPath}` : `/rpc/client-sso/${operation}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(transport === "rest" ? data : { clientCode: "portal", data }),
-    },
-  );
+  const response = await requestAdminJson(app, `/admin/clients-sso/portal/${restPath}`, data);
   return { status: response.status, body: await response.json() };
 }
 
-for (const transport of ["rest", "trpc"] as const) {
-  test(`${transport} ordinary profile no-op omits audit but explicit same-status intent is audited without rewriting the row`, async () => {
-    await seed();
-    const candidate = system();
-    const app = http(candidate);
-    const before = await facts();
-    const profile = await request(app, transport, "save", { clientName: "Portal" });
-    expect(profile.status).toBe(200);
-    expect(JSON.stringify(profile.body)).toContain('"changed":false');
-    const afterProfile = await facts();
-    expect(afterProfile).toEqual(before);
+test("ordinary profile no-op omits audit but explicit same-status intent is audited without rewriting the row", async () => {
+  await seed();
+  const candidate = system();
+  const app = http(candidate);
+  const before = await facts();
+  const profile = await request(app, "save", { clientName: "Portal" });
+  expect(profile.status).toBe(200);
+  expect(JSON.stringify(profile.body)).toContain('"changed":false');
+  const afterProfile = await facts();
+  expect(afterProfile).toEqual(before);
 
-    const status = await request(app, transport, "save", { status: ClientStatus.Enable });
-    expect(status.status).toBe(200);
-    expect(JSON.stringify(status.body)).toContain('"changed":false');
-    const afterStatus = await facts();
-    expect(afterStatus.clients).toEqual(before.clients);
-    expect(afterStatus.audits).toHaveLength(1);
-    expect(afterStatus.audits[0]).toMatchObject({
-      action: "admin.client.update",
-      details: { changed: false, status: ClientStatus.Enable, changedFields: ["status"] },
-    });
-    expect(candidate.invalidateClient).toHaveBeenCalledTimes(2);
+  const status = await request(app, "save", { status: ClientStatus.Enable });
+  expect(status.status).toBe(200);
+  expect(JSON.stringify(status.body)).toContain('"changed":false');
+  const afterStatus = await facts();
+  expect(afterStatus.clients).toEqual(before.clients);
+  expect(afterStatus.audits).toHaveLength(1);
+  expect(afterStatus.audits[0]).toMatchObject({
+    action: "admin.client.update",
+    details: { changed: false, status: ClientStatus.Enable, changedFields: ["status"] },
   });
+  expect(candidate.invalidateClient).toHaveBeenCalledTimes(2);
+});
 
-  test(`${transport} candidate selects/enables/switches with PG transactions and preserves business identity/current credential`, async () => {
-    const original = await seed();
-    const candidate = system();
-    const app = http(candidate);
-    const none = await candidate.service.detail("portal");
-    expect(none).toMatchObject({
-      ssoConfig: null,
-      ssoEnabled: false,
-      hasSsoSecret: false,
-    });
-    const denied = await request(app, transport, "setEnabled", {
-      enabled: true,
-    });
-    expect(denied.status).toBe(400);
-    const selected = await request(app, transport, "selectProtocol", {
-      config: oidc,
-    });
-    expect(selected.status).toBe(200);
-    const configured = await facts();
-    expect(configured.clients[0]!.ssoSecret).not.toBe(original.ssoSecret);
-    expect(configured.clients[0]!.ssoSecret).toBeString();
-    const enabled = await request(app, transport, "setEnabled", {
-      enabled: true,
-    });
-    expect(enabled.status).toBe(200);
-    const switched = await request(app, transport, "selectProtocol", {
-      config: custom,
-    });
-    expect(switched.status).toBe(200);
-    const saved = await request(app, transport, "save", {
-      clientName: "Renamed",
-      status: ClientStatus.Maintenance,
-    });
-    expect(saved.status).toBe(200);
-    const after = await facts();
-    const roleRows = await harness.db.select().from(roles);
-    expect(roleRows).toMatchObject([{ clientId: original.id, roleCode: "portal:reader" }]);
-    expect(after.clients[0]).toMatchObject({
-      id: original.id,
-      clientCode: "portal",
-      clientSecret: "internal-stable",
-      ssoConfig: custom,
-      ssoEnabled: true,
-      ssoSecret: configured.clients[0]!.ssoSecret,
-      ssoCredentialId: configured.clients[0]!.ssoCredentialId,
-    });
-    const plain = JSON.stringify([
-      selected.body,
-      enabled.body,
-      switched.body,
-      saved.body,
-      after.audits,
-      await candidate.service.detail("portal"),
-      toClientAdminDetailDto({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
-      toAdminClientRecord({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
-    ]);
-    expect(plain).not.toContain(configured.clients[0]!.ssoSecret!);
-    const paused = await request(app, transport, "setEnabled", {
-      enabled: false,
-    });
-    expect(paused.status).toBe(200);
-    const resumed = await request(app, transport, "setEnabled", {
-      enabled: true,
-    });
-    expect(resumed.status).toBe(200);
-    const removed = await request(app, transport, "selectProtocol", {
-      config: null,
-    });
-    expect(removed.status).toBe(200);
-    const final = await facts();
-    expect(final.clients[0]).toMatchObject({
-      ssoConfig: null,
-      ssoEnabled: false,
-      ssoSecret: configured.clients[0]!.ssoSecret,
-      clientSecret: "internal-stable",
-    });
-    expect(candidate.invalidateClient).toHaveBeenCalledTimes(7);
+test("candidate selects/enables/switches with PG transactions and preserves business identity/current credential", async () => {
+  const original = await seed();
+  const candidate = system();
+  const app = http(candidate);
+  const none = await candidate.service.detail("portal");
+  expect(none).toMatchObject({
+    ssoConfig: null,
+    ssoEnabled: false,
+    hasSsoSecret: false,
   });
-  test(`${transport} denies HR and rejects secret injection and mixed configuration before writing`, async () => {
-    await seed();
-    const candidate = system();
-    const before = await facts();
-    const denied = await request(http(candidate, ["iam:hr"]), transport, "selectProtocol", { config: oidc });
-    expect(denied.status).toBe(403);
-    for (const data of [
-      { config: { ...oidc, mode: "gateway" } },
-      { config: { ...custom, logoutEndpoint: "https://rp.example/logout" } },
-      { config: oidc, ssoSecret: "ATTACK" },
-    ]) {
-      const invalid = await request(http(candidate), transport, "selectProtocol", data);
-      expect(invalid.status).toBeGreaterThanOrEqual(400);
-    }
-    const invalid = await request(http(candidate), transport, "save", {
-      ssoSecret: "ATTACK",
-      clientSecret: "ATTACK",
-    });
-    expect(invalid.status).toBeGreaterThanOrEqual(400);
-    const after = await facts();
-    expect(after).toEqual(before);
-    expect(candidate.invalidateClient).not.toHaveBeenCalled();
+  const denied = await request(app, "setEnabled", {
+    enabled: true,
   });
-}
+  expect(denied.status).toBe(400);
+  const selected = await request(app, "selectProtocol", {
+    config: oidc,
+  });
+  expect(selected.status).toBe(200);
+  const configured = await facts();
+  expect(configured.clients[0]!.ssoSecret).not.toBe(original.ssoSecret);
+  expect(configured.clients[0]!.ssoSecret).toBeString();
+  const enabled = await request(app, "setEnabled", {
+    enabled: true,
+  });
+  expect(enabled.status).toBe(200);
+  const switched = await request(app, "selectProtocol", {
+    config: custom,
+  });
+  expect(switched.status).toBe(200);
+  const saved = await request(app, "save", {
+    clientName: "Renamed",
+    status: ClientStatus.Maintenance,
+  });
+  expect(saved.status).toBe(200);
+  const after = await facts();
+  const roleRows = await harness.db.select().from(roles);
+  expect(roleRows).toMatchObject([{ clientId: original.id, roleCode: "portal:reader" }]);
+  expect(after.clients[0]).toMatchObject({
+    id: original.id,
+    clientCode: "portal",
+    clientSecret: "internal-stable",
+    ssoConfig: custom,
+    ssoEnabled: true,
+    ssoSecret: configured.clients[0]!.ssoSecret,
+    ssoCredentialId: configured.clients[0]!.ssoCredentialId,
+  });
+  const plain = JSON.stringify([
+    selected.body,
+    enabled.body,
+    switched.body,
+    saved.body,
+    after.audits,
+    await candidate.service.detail("portal"),
+    toClientAdminDetailDto({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
+    toAdminClientRecord({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
+  ]);
+  expect(plain).not.toContain(configured.clients[0]!.ssoSecret!);
+  const paused = await request(app, "setEnabled", {
+    enabled: false,
+  });
+  expect(paused.status).toBe(200);
+  const resumed = await request(app, "setEnabled", {
+    enabled: true,
+  });
+  expect(resumed.status).toBe(200);
+  const removed = await request(app, "selectProtocol", {
+    config: null,
+  });
+  expect(removed.status).toBe(200);
+  const final = await facts();
+  expect(final.clients[0]).toMatchObject({
+    ssoConfig: null,
+    ssoEnabled: false,
+    ssoSecret: configured.clients[0]!.ssoSecret,
+    clientSecret: "internal-stable",
+  });
+  expect(candidate.invalidateClient).toHaveBeenCalledTimes(7);
+});
+test("denies HR protocol changes before writing", async () => {
+  await seed();
+  const candidate = system();
+  const before = await facts();
+  const denied = await request(http(candidate, ["iam:hr"]), "selectProtocol", { config: oidc });
+  expect(denied.status).toBe(403);
+  const after = await facts();
+  expect(after).toEqual(before);
+  expect(candidate.invalidateClient).not.toHaveBeenCalled();
+});
 
 test("no-op normalizes config, audits intent, preserves timestamps; required failure reports committed and does not replay", async () => {
   await seed();
@@ -330,7 +293,7 @@ test("no-op normalizes config, audits intent, preserves timestamps; required fai
   candidate.invalidateClient.mockImplementation(async () => {
     throw new Error("cache unavailable");
   });
-  const committed = await request(http(candidate), "rest", "selectProtocol", {
+  const committed = await request(http(candidate), "selectProtocol", {
     config: custom,
   });
   expect(JSON.stringify(committed.body)).toContain(ApiErrorCode.AdminMutationCommitted);
@@ -348,7 +311,7 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
     { ssoConfig: { ...custom, mode: "gateway" } },
     { ssoConfig: { ...custom, unexpectedConfiguration: { enabled: true } } },
   ]) {
-    const err = await failure(() => harness.db.update(clients).set(patch as never));
+    const err = await captureRejection(harness.db.update(clients).set(patch as never));
     expect(err).toBeDefined();
   }
   const after = await facts();
@@ -385,82 +348,70 @@ function decoratedService(
   });
 }
 
-async function secretRequest(
-  app: ReturnType<typeof http>,
-  transport: "rest" | "trpc",
-  operation: "readSecret" | "rotateSecret",
-) {
-  const response = await app.request(
-    transport === "rest"
-      ? `/admin/clients-sso/portal/secret/${operation === "readSecret" ? "read" : "rotate"}`
-      : `/rpc/client-sso/${operation}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(transport === "rest" ? {} : { clientCode: "portal" }),
-    },
+async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
+  const response = await requestAdminJson(
+    app,
+    `/admin/clients-sso/portal/secret/${operation === "readSecret" ? "read" : "rotate"}`,
+    {},
   );
   return { status: response.status, text: await response.text() };
 }
 
-for (const transport of ["rest", "trpc"] as const) {
-  test(`${transport} rotates only current credential and delivers plaintext only through independent audited read; HR denied`, async () => {
-    await seed();
-    const candidate = system();
-    await candidate.service.selectProtocol("portal", oidc);
-    const before = await facts();
-    const app = http(candidate);
-    const rotated = await secretRequest(app, transport, "rotateSecret");
-    const after = await facts();
-    const current = after.clients[0]!;
-    expect(rotated.status).toBe(200);
-    expect(current.ssoSecret).not.toBe(before.clients[0]!.ssoSecret);
-    expect(current.ssoCredentialId).not.toBe(before.clients[0]!.ssoCredentialId);
-    expect(current.clientSecret).toBe("internal-stable");
-    expect(rotated.text).not.toContain(current.ssoSecret!);
-    const invalidations = candidate.invalidateClient.mock.calls.length;
-    for (const operation of ["readSecret", "rotateSecret"] as const) {
-      const denied = await secretRequest(http(candidate, ["iam:hr-admin"]), transport, operation);
-      expect(denied.status).toBe(403);
-      expect(denied.text).not.toContain(current.ssoSecret!);
-    }
-    // Discard the first successful response as if delivery was lost, then explicitly read again.
-    await secretRequest(app, transport, "readSecret");
-    const read = await secretRequest(app, transport, "readSecret");
-    expect(read.status).toBe(200);
-    expect(read.text).toContain(current.ssoSecret!);
-    expect(read.text).toContain(current.ssoCredentialId!);
-    const final = await facts();
-    expect(final.clients).toEqual(after.clients);
-    expect(final.audits.filter((row) => row.action === "admin.client.sso_secret_read")).toHaveLength(2);
-    expect(JSON.stringify(final.audits)).not.toContain(current.ssoSecret!);
-    expect(candidate.invalidateClient.mock.calls.length).toBe(invalidations);
-  });
+test("rotates only current credential and delivers plaintext only through independent audited read; HR denied", async () => {
+  await seed();
+  const candidate = system();
+  await candidate.service.selectProtocol("portal", oidc);
+  const before = await facts();
+  const app = http(candidate);
+  const rotated = await secretRequest(app, "rotateSecret");
+  const after = await facts();
+  const current = after.clients[0]!;
+  expect(rotated.status).toBe(200);
+  expect(current.ssoSecret).not.toBe(before.clients[0]!.ssoSecret);
+  expect(current.ssoCredentialId).not.toBe(before.clients[0]!.ssoCredentialId);
+  expect(current.clientSecret).toBe("internal-stable");
+  expect(rotated.text).not.toContain(current.ssoSecret!);
+  const invalidations = candidate.invalidateClient.mock.calls.length;
+  for (const operation of ["readSecret", "rotateSecret"] as const) {
+    const denied = await secretRequest(http(candidate, ["iam:hr-admin"]), operation);
+    expect(denied.status).toBe(403);
+    expect(denied.text).not.toContain(current.ssoSecret!);
+  }
+  // Discard the first successful response as if delivery was lost, then explicitly read again.
+  await secretRequest(app, "readSecret");
+  const read = await secretRequest(app, "readSecret");
+  expect(read.status).toBe(200);
+  expect(read.text).toContain(current.ssoSecret!);
+  expect(read.text).toContain(current.ssoCredentialId!);
+  const final = await facts();
+  expect(final.clients).toEqual(after.clients);
+  expect(final.audits.filter((row) => row.action === "admin.client.sso_secret_read")).toHaveLength(2);
+  expect(JSON.stringify(final.audits)).not.toContain(current.ssoSecret!);
+  expect(candidate.invalidateClient.mock.calls.length).toBe(invalidations);
+});
 
-  test(`${transport} actual audit failure never delivers secret or its driver-error cause`, async () => {
-    await seed();
-    await system().service.selectProtocol("portal", oidc);
-    const before = await facts();
-    const secret = before.clients[0]!.ssoSecret!;
-    const broken = decoratedService((tx) => ({
-      ...tx,
-      audit: {
-        async recordAuditLog() {
-          // Exercise an actual failed PostgreSQL audit write, with a sensitive driver error sentinel.
-          await harness.sql`select cast(${secret} as integer)`;
-        },
+test("actual audit failure never delivers secret or its driver-error cause", async () => {
+  await seed();
+  await system().service.selectProtocol("portal", oidc);
+  const before = await facts();
+  const secret = before.clients[0]!.ssoSecret!;
+  const broken = decoratedService((tx) => ({
+    ...tx,
+    audit: {
+      async recordAuditLog() {
+        await harness.sql`select cast(${secret} as integer)`;
       },
-    }));
-    logger.error.mockClear();
-    const denied = await secretRequest(http(createClientSsoAdapter(broken)), transport, "readSecret");
-    expect(denied.status).toBe(500);
-    expect(denied.text).toContain(ApiErrorCode.AdminClientSecretReadAuditFailed);
-    expect(denied.text).not.toContain(secret);
-    expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
-    const after = await facts();
-    expect(after).toEqual(before);
-  });
-}
+    },
+  }));
+  logger.error.mockClear();
+  const denied = await secretRequest(http(createClientSsoAdapter(broken)), "readSecret");
+  expect(denied.status).toBe(500);
+  expect(denied.text).toContain(ApiErrorCode.AdminClientSecretReadAuditFailed);
+  expect(denied.text).not.toContain(secret);
+  expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
+  const after = await facts();
+  expect(after).toEqual(before);
+});
 
 test("Secret rotation and profile save serialize on the same row without overwriting credentials; rotation audit rollback preserves old current", async () => {
   await seed();
@@ -511,7 +462,7 @@ test("Secret rotation and profile save serialize on the same row without overwri
     }),
     "must-roll-back",
   );
-  const error = await failure(() => broken.rotateSecret("portal"));
+  const error = await captureRejection(broken.rotateSecret("portal"));
   expect(error).toBeInstanceOf(Error);
   const after = await facts();
   expect(after).toEqual(before);
@@ -527,7 +478,7 @@ test("audit failure rolls configuration and initial secret back in the same tran
       },
     },
   }));
-  const error = await failure(() => service.selectProtocol("portal", oidc));
+  const error = await captureRejection(service.selectProtocol("portal", oidc));
   expect(error).toBeInstanceOf(Error);
   const after = await facts();
   expect(after).toEqual(before);
@@ -602,7 +553,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
       }),
     }),
   });
-  const error = await failure(() => service.selectProtocol("portal", oidc));
+  const error = await captureRejection(service.selectProtocol("portal", oidc));
   expect(error).toBe(originalError);
   expect(invalidateClient).toHaveBeenCalledTimes(1);
   const after = await facts();

@@ -1,13 +1,19 @@
 import OrganizationsPage from "@admin/pages/organizations";
-import { ApiErrorCode, OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts";
-import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmModal, fillField } from "~admin/test/mocks/factories";
-import { adminCapabilitySummary, currentAdminUser } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
+import { ApiErrorCode, OrganizationStatus, OrganizationType } from "@iam/contracts";
+import { message } from "antd";
+import { expect, it } from "vitest";
+import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { adminCapabilitySummary, currentAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
+import {
+  mockAdminRpc,
+  mockCurrentAdminUser,
+  mutationCommitted,
+  type RpcResolvers,
+  rpcFailure,
+} from "~admin/test/mocks/rpc";
 import { mockScopedManagement, scopedOrganizationRoots } from "~admin/test/mocks/scoped-management";
 import { server } from "~admin/test/mocks/server";
-import { render, screen, setTestAccess, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
@@ -74,8 +80,25 @@ it("warns about the subtree check and retains detail after a 409 for open respon
 
 it("shows granted roots and disables status changes in the HR edit dialog", async () => {
   const rpc = mockScopedManagement({
+    "admin.organization.update": () => done,
     "admin.organization.children": ({ parentOrgCode }) => children(parentOrgCode),
-    "admin.organization.detail": () => organizationDetail(false),
+    "admin.authorization.capabilitySummary": () => ({
+      ...hrAdminCapabilitySummary,
+      visibleModules: hrAdminCapabilitySummary.visibleModules.filter(
+        (module) => module !== "organizationResponsibility",
+      ),
+    }),
+    "admin.organization.detail": () => {
+      const detail = organizationDetail(false);
+      return {
+        ...detail,
+        allowedActions: {
+          ...detail.allowedActions,
+          createChild: { allowed: false, reason: "RESOURCE_STATE_NOT_ACTIONABLE" },
+          changeStatus: { allowed: false, reason: "UNMANAGEABLE_RESPONSIBILITY_BLOCKED" },
+        },
+      };
+    },
   });
   const { user } = renderAdminApp(path);
   const firstRoot = await screen.findByText("授权根 A", { exact: true });
@@ -83,346 +106,220 @@ it("shows granted roots and disables status changes in the HR edit dialog", asyn
   expect(screen.queryByText("范围外根")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /新建根组织/ })).not.toBeInTheDocument();
   await user.click(firstRoot);
-  expect(await screen.findByRole("button", { name: /下级组织/ })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: /下级组织/ })).toBeDisabled();
+  expect(screen.queryByRole("tab", { name: "责任任命" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /状\s*态/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /删\s*除/ })).toBeDisabled();
+  await user.hover(screen.getByRole("button", { name: /状\s*态/ }));
+  expect(await screen.findByText("存在当前管理员不可管理的开放责任任命，请联系完整管理员处理")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByLabelText(/^状态/)).toBeDisabled();
-  await user.click(dialog.getByRole("button", { name: /取\s*消/ }));
-  expect(rpc.collectMutationRequests()).toEqual([]);
+  fillField(dialog.getByRole("textbox", { name: "组织名称" }), "范围内重命名");
+  await user.click(dialog.getByRole("button", { name: /确\s*定/ }));
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
+    { orgCode: root.orgCode, data: { orgName: "范围内重命名", orgType: OrganizationType.Company } },
+  ]);
 });
 
-describe("Organization mutations", () => {
-  const allowed = { allowed: true, reason: null } as const;
-  const organization = {
-    id: 10,
-    orgCode: "ROOT-A",
-    orgName: "Root A",
-    parentId: -1,
-    businessParentId: -1,
-    path: "/10",
-    level: OrganizationLevel.One,
-    orgType: OrganizationType.Company,
-    orderNum: 0,
-    isVirtual: false,
-    isEntity: true,
-    status: OrganizationStatus.Enable,
-    isDelete: false,
-    createTime: "2026-01-01T00:00:00Z",
-    updateTime: "2026-01-01T00:00:00Z",
-    isLeaf: true,
-    parentCode: null,
-    parentName: null,
-    statusText: "正常",
-    childrenCount: 0,
-    employmentCount: 0,
-    allowedActions: {
-      createChild: allowed,
-      edit: allowed,
-      changeStatus: allowed,
-      delete: allowed,
-    },
-  };
-  const reads = { detail: vi.fn(), children: vi.fn() };
-  let fullPath: { orgCode: string; orgName: string }[];
-  const costCenter = {
-    entityType: "organization",
-    code: "cost_center",
-    displayName: "成本中心",
-    description: null,
-    orderNum: 0,
-    enabled: true,
-    valueType: "text",
-    options: [],
-  } as const;
-  let definitions: Array<typeof costCenter>;
-  let detailAttributes: Record<string, string>;
+const done = { changed: true, result: null };
+const organization = {
+  ...organizationDetail(true),
+  allowedActions: {
+    ...organizationDetail(true).allowedActions,
+    delete: { allowed: true, reason: null } as const,
+  },
+};
+const costCenter = {
+  entityType: "organization",
+  code: "cost_center",
+  displayName: "成本中心",
+  valueType: "text",
+  description: null,
+  orderNum: 0,
+  enabled: true,
+  options: [],
+} as const;
 
-  let currentName: string;
-  beforeEach(() => {
-    setTestAccess({ canCreateOrganizationRoot: true });
-    currentName = organization.orgName;
-    fullPath = [organization];
-    definitions = [];
-    detailAttributes = {};
-    reads.detail.mockReset();
-    reads.children.mockReset();
-
-    server.use(
-      mockCurrentAdminUser(),
-      mockAdminRpc({
-        "admin.organization.detail": () => {
-          reads.detail();
-          return {
-            ...organization,
-            orgName: currentName,
-            customAttributeDefinitions: definitions,
-            customAttributes: detailAttributes,
-          };
-        },
-        "admin.customAttribute.list": () => definitions,
-        "admin.organization.selector": () => [{ ...organization, fullPath }],
-        "admin.organization.children": ({ parentOrgCode }) => {
-          reads.children();
-          const result = parentOrgCode === null ? [organization] : [];
-          return { result, total: result.length, pageNum: 1, pageSize: 50 };
-        },
-        "admin.organizationResponsibility.listAssignments": () => ({ items: [], total: 0, nextCursor: null }),
-      }).handler,
-    );
-  });
-  function mutation(procedure: string, changed = true, status?: number, committed = false) {
-    const requests: unknown[] = [];
-    server.use(
-      http.post(`*/rpc/admin.organization.${procedure}`, async ({ request }) => {
-        requests.push(await request.json());
-        if (committed) currentName = "已提交的组织名称";
-        return status
-          ? HttpResponse.json(
-              [
-                {
-                  error: {
-                    message: status === 409 ? "组织冲突" : "组织不存在",
-                    code: -32603,
-                    data: {
-                      httpStatus: status,
-                      ...(committed ? { serviceCode: ApiErrorCode.AdminMutationCommitted } : {}),
-                    },
-                  },
-                },
-              ],
-              { status },
-            )
-          : HttpResponse.json([
-              {
-                result: {
-                  data: {
-                    changed,
-                    result: procedure === "create" ? organization : null,
-                  },
-                },
-              },
-            ]);
-      }),
-    );
-    return requests;
-  }
-
-  async function page() {
-    const view = render(<OrganizationsPage />);
-    await view.user.click(await screen.findByText("(ROOT-A)"));
-    await screen.findByRole("button", { name: /编\s*辑/ });
-    return view;
-  }
-  it("creates an organization attribute definition and applies it to the creation form", async () => {
-    const creationRequests = mutation("create");
-    const definitionRequests: unknown[] = [];
-    server.use(
-      http.post("*/rpc/admin.customAttribute.create", async ({ request }) => {
-        definitionRequests.push(await request.json());
-        definitions = [costCenter];
-        return HttpResponse.json([{ result: { data: { changed: true, result: costCenter } } }]);
-      }),
-    );
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: "自定义属性" }));
-    const drawer = within(await screen.findByRole("dialog", { name: "自定义属性定义" }));
-    await user.click(await drawer.findByRole("button", { name: "新建属性定义" }));
-    fillField(drawer.getByRole("textbox", { name: /属性编码/ }), "cost_center");
-    fillField(drawer.getByRole("textbox", { name: /显示名称/ }), "成本中心");
-    await user.click(drawer.getByRole("button", { name: "保存定义" }));
-    expect(await drawer.findByText("成本中心")).toBeInTheDocument();
-    expect(definitionRequests).toMatchObject([{ "0": { entityType: "organization", code: "cost_center" } }]);
-    await user.click(drawer.getByRole("button", { name: "关闭" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "新建根组织" }));
-    const form = within(await screen.findByRole("dialog"));
-    fillField(form.getByRole("textbox", { name: "组织编码" }), "NEW");
-    fillField(form.getByRole("textbox", { name: "组织名称" }), "新组织");
-    fillField(await form.findByRole("textbox", { name: "成本中心" }), "FIN-2");
-    await user.click(form.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    expect(creationRequests).toMatchObject([{ "0": { customAttributes: { cost_center: "FIN-2" } } }]);
-  });
-
-  it("shows the current organization value in details and submits a clear from edit", async () => {
-    const requests = mutation("update");
-    definitions = [costCenter];
-    detailAttributes = { cost_center: "FIN-1" };
-    const { user } = await page();
-    expect(await screen.findByText("FIN-1")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const form = within(await screen.findByRole("dialog", { name: "编辑组织" }));
-    const costCenterField = await form.findByRole("textbox", { name: "成本中心" });
-    expect(costCenterField).toHaveValue("FIN-1");
-    await user.clear(costCenterField);
-    await user.click(form.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([{ "0": { data: { customAttributes: { cost_center: null } } } }]);
-  });
-  it.each([
-    [[organization], "ROOT-A（Root A）"],
-    [
-      [{ orgCode: "GROUP", orgName: "集团" }, { orgCode: "COMPANY", orgName: "公司" }, organization],
-      "GROUP（集团） / COMPANY（公司） / ROOT-A（Root A）",
-    ],
-  ])("shows organization codes and names for the full path", async (nodes, label) => {
-    fullPath = nodes;
-    await page();
-    expect(await screen.findByText(label)).toBeInTheDocument();
-    expect(screen.queryByText("/10")).not.toBeInTheDocument();
-  });
-
-  it("creates only an enabled organization and refreshes the tree", async () => {
-    const requests = mutation("create");
-    const { user } = await page();
-    const initialReads = reads.children.mock.calls.length;
-    await user.click(screen.getByRole("button", { name: "新建根组织" }));
-    const dialog = within(await screen.findByRole("dialog"));
-    fillField(dialog.getAllByRole("textbox")[0], "  NEW  ");
-    fillField(dialog.getAllByRole("textbox")[1], "  新组织  ");
-    await user.click(dialog.getAllByRole("combobox")[1]);
-    expect(
-      screen.queryByText("暂停", {
-        selector: ".ant-select-item-option-content",
-      }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("停用", {
-        selector: ".ant-select-item-option-content",
-      }),
-    ).not.toBeInTheDocument();
-    await user.click(dialog.getByRole("textbox", { name: "组织名称" }));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("创建成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([
-      {
-        "0": {
-          orgCode: "NEW",
-          orgName: "新组织",
-          status: OrganizationStatus.Enable,
-        },
-      },
-    ]);
-    await waitFor(() => expect(reads.children.mock.calls.length).toBeGreaterThan(initialReads));
-  });
-  it.each([true, false])("reports edit changed=%s and omits untouched status", async (changed) => {
-    const requests = mutation("update", changed);
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText(changed ? "更新成功" : "无需修改")).toBeInTheDocument();
-    expect(requests).toEqual([
-      {
-        "0": {
-          orgCode: "ROOT-A",
-          data: { orgName: "Root A", orgType: OrganizationType.Company },
-        },
-      },
-    ]);
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-  });
-  it("normalizes an edited organization name before submitting", async () => {
-    const requests = mutation("update");
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    const nameInput = dialog.getByRole("textbox", { name: "组织名称" });
-    fillField(nameInput, "  Renamed organization  ");
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([
-      {
-        "0": {
-          orgCode: "ROOT-A",
-          data: { orgName: "Renamed organization" },
-        },
-      },
-    ]);
-  });
-  it("includes an explicitly changed edit status", async () => {
-    const requests = mutation("update");
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("combobox", { name: "状态" }));
-    await user.click(
-      await screen.findByText("暂停", {
-        selector: ".ant-select-item-option-content",
-      }),
-    );
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("更新成功")).toBeInTheDocument();
-    expect(requests).toMatchObject([{ "0": { data: { status: OrganizationStatus.Pause } } }]);
-  });
-  it.each([404, 409])("keeps a rejected edit open for HTTP %s", async (status) => {
-    const requests = mutation("update", false, status);
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText(status === 409 ? "组织冲突" : "组织不存在")).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-  });
-  it("refreshes committed facts without replay and retains the repair warning", async () => {
-    const requests = mutation("update", false, 500, true);
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-    expect(await screen.findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect((await screen.findAllByText("已提交的组织名称", { exact: true }))[0]).toBeVisible();
-  });
-  it.each([true, false])("reports status changed=%s and refreshes the selected detail", async (changed) => {
-    const requests = mutation("updateStatus", changed);
-    const { user } = await page();
-    await user.hover(screen.getByRole("button", { name: /状\s*态/ }));
-    await user.click(await screen.findByText("切为「暂停」"));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确认变更" }));
-    expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-  });
-  it("clears the selected detail after deletion", async () => {
-    const requests = mutation("delete");
-    const { user } = await page();
-    await user.click(screen.getByRole("button", { name: /删\s*除/ }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "确 定" }));
-    expect(await screen.findByText("已删除")).toBeInTheDocument();
-    expect(await screen.findByText("请选择左侧组织查看详情")).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-  });
-});
-
-it("retains the selected organization after a rejected delete without replaying the operation", async () => {
-  const blocked = "组织中有待处理的任命";
-  const rpc = mockScopedManagement({
-    "admin.authorization.capabilitySummary": () => adminCapabilitySummary,
+async function mountOrganization(overrides: RpcResolvers) {
+  const rpc = mockAdminRpc({
+    "admin.organization.detail": () => organization,
     "admin.organization.children": ({ parentOrgCode }) => children(parentOrgCode),
-    "admin.organization.detail": () => {
-      const detail = organizationDetail(true);
-      return { ...detail, allowedActions: { ...detail.allowedActions, delete: { allowed: true, reason: null } } };
-    },
-    "admin.organization.delete": () =>
-      rpcFailure(409, ApiErrorCode.OrganizationHasOpenResponsibilityAssignment, blocked),
+    "admin.organization.selector": () => [{ ...root, fullPath: [root] }],
+    ...overrides,
   });
-  server.use(mockCurrentAdminUser());
-  const { user } = renderAdminApp(path);
-  await user.click(await screen.findByText("授权根 A", { exact: true }));
-  await user.click(await screen.findByRole("button", { name: /删\s*除/ }));
-  expect(rpc.collectMutationRequests()).toEqual([]);
-  await confirmModal("删除组织 授权根 A？");
+  server.use(rpc.handler);
+  const view = render(<OrganizationsPage />);
+  fireEvent.click(await screen.findByText("(ROOT-A)"));
+  await screen.findByRole("button", { name: /编\s*辑/ });
+  return {
+    ...view,
+    inputs: (action: string) => rpc.requests.filter(({ procedure }) => procedure === action).map(({ input }) => input),
+  };
+}
+
+async function editOrganization() {
+  fireEvent.click(await screen.findByRole("button", { name: /编\s*辑/ }));
+  return findModal("编辑组织");
+}
+
+it("creates with a configured attribute, then clears the persisted value", async () => {
+  let defined = false;
+  let value: string | null = null;
+  const { user, inputs } = await mountOrganization({
+    "admin.organization.selector": () => [
+      {
+        ...root,
+        fullPath: [{ orgCode: "GROUP", orgName: "集团" }, { orgCode: "COMPANY", orgName: "公司" }, root],
+      },
+    ],
+    "admin.customAttribute.list": () => (defined ? [costCenter] : []),
+    "admin.customAttribute.create": () => {
+      defined = true;
+      return { changed: true, result: costCenter };
+    },
+    "admin.organization.create": () => {
+      value = "FIN-2";
+      return { changed: true, result: organization };
+    },
+    "admin.organization.detail": () => ({
+      ...organization,
+      customAttributeDefinitions: defined ? [costCenter] : [],
+      customAttributes: { cost_center: value },
+    }),
+    "admin.organization.update": () => {
+      value = null;
+      return done;
+    },
+  });
+  expect(await screen.findByText("GROUP（集团） / COMPANY（公司） / ROOT-A（授权根 A）")).toBeVisible();
+  expect(screen.queryByText("/10")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "自定义属性" }));
+  const drawer = await findModal("自定义属性定义");
+  fireEvent.click(await drawer.findByRole("button", { name: "新建属性定义" }));
+  fillField(drawer.getByRole("textbox", { name: /属性编码/ }), costCenter.code);
+  fillField(drawer.getByRole("textbox", { name: /显示名称/ }), costCenter.displayName);
+  fireEvent.click(drawer.getByRole("button", { name: "保存定义" }));
+  expect(await drawer.findByText(costCenter.displayName)).toBeVisible();
+  expect(inputs("admin.customAttribute.create")).toMatchObject([{ entityType: "organization", code: costCenter.code }]);
+  await user.click(drawer.getByRole("button", { name: "关闭" }));
+  await user.click(screen.getByRole("button", { name: "新建根组织" }));
+  const form = await findModal("新建根组织");
+  fillField(form.getByRole("textbox", { name: "组织编码" }), "  NEW  ");
+  fillField(form.getByRole("textbox", { name: "组织名称" }), "  新组织  ");
+  fillField(await form.findByRole("textbox", { name: costCenter.displayName }), "FIN-2");
+  await user.click(form.getByRole("combobox", { name: /^状态/ }));
+  expect(screen.queryByText("暂停", { selector: ".ant-select-item-option-content" })).not.toBeInTheDocument();
+  expect(screen.queryByText("停用", { selector: ".ant-select-item-option-content" })).not.toBeInTheDocument();
+  await user.click(form.getByRole("textbox", { name: "组织名称" }));
+  const before = inputs("admin.organization.children").length;
+  fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  expect(await screen.findByText("创建成功")).toBeVisible();
+  await waitFor(() => expect(inputs("admin.organization.children").length).toBeGreaterThan(before));
+  expect(inputs("admin.organization.create")).toMatchObject([
+    {
+      orgCode: "NEW",
+      orgName: "新组织",
+      status: OrganizationStatus.Enable,
+      customAttributes: { cost_center: "FIN-2" },
+    },
+  ]);
+  expect(await screen.findByText("FIN-2")).toBeVisible();
+  const edit = await editOrganization();
+  const field = await edit.findByRole("textbox", { name: costCenter.displayName });
+  expect(field).toHaveValue("FIN-2");
+  fillField(field, "");
+  fireEvent.click(edit.getByRole("button", { name: /确\s*定/ }));
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  expect(inputs("admin.organization.update")).toMatchObject([{ data: { customAttributes: { cost_center: null } } }]);
+});
+
+it("keeps rejected drafts, omits untouched status and rereads committed changes", async () => {
+  let attempts = 0;
+  let name = root.orgName;
+  let status = root.status;
+  const { inputs } = await mountOrganization({
+    "admin.organization.detail": () => ({ ...organization, orgName: name, status }),
+    "admin.organization.update": ({ data }) => {
+      attempts++;
+      if (attempts === 1) return rpcFailure(404, undefined, "组织不存在");
+      if (attempts === 2) return rpcFailure(409, undefined, "组织冲突");
+      if (attempts === 3) return { ...done, changed: false };
+      if (attempts === 4) {
+        status = data.status ?? status;
+        return done;
+      }
+      name = data.orgName ?? name;
+      return mutationCommitted;
+    },
+  });
+  expect(await screen.findByText("ROOT-A（授权根 A）")).toBeVisible();
+  let form = await editOrganization();
+  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  for (const error of ["组织不存在", "组织冲突"]) {
+    save();
+    expect(await screen.findByText(error)).toBeVisible();
+    expect(form.getByRole("textbox", { name: "组织名称" })).toHaveValue(name);
+    expect(inputs("admin.organization.detail")).toHaveLength(1);
+  }
+  save();
+  expect(await screen.findByText("无需修改")).toBeVisible();
+  await waitFor(() => expect(inputs("admin.organization.detail")).toHaveLength(2));
+  const input = { orgCode: root.orgCode, data: { orgName: root.orgName, orgType: root.orgType } };
+  expect(inputs("admin.organization.update")).toEqual([input, input, input]);
+  form = await editOrganization();
+  await selectAntdOption(form.getByRole("combobox", { name: /^状态/ }), "暂停");
+  save();
+  expect(await screen.findByText("更新成功")).toBeVisible();
+  expect(inputs("admin.organization.update").at(-1)).toMatchObject({ data: { status: OrganizationStatus.Pause } });
+  await waitFor(() => expect(inputs("admin.organization.detail")).toHaveLength(3));
+  form = await editOrganization();
+  fillField(form.getByRole("textbox", { name: "组织名称" }), "  已提交的组织名称  ");
+  save();
+  expect(await screen.findByText(/操作已生效，但后续处理失败/)).toBeVisible();
+  expect((await screen.findAllByText("已提交的组织名称"))[0]).toBeVisible();
+  expect(inputs("admin.organization.detail")).toHaveLength(4);
+  expect(inputs("admin.organization.update").at(-1)).toEqual({
+    ...input,
+    data: { ...input.data, orgName: "已提交的组织名称" },
+  });
+  expect(inputs("admin.organization.update")).toHaveLength(5);
+});
+
+it.each([true, false])("reports status changes=%s and keeps detail after a deletion rejection", async (changed) => {
+  const blocked = "组织中有待处理的任命";
+  let deleteAttempts = 0;
+  const { inputs, user } = await mountOrganization({
+    "admin.organization.updateStatus": () => ({ ...done, changed }),
+    "admin.organization.delete": () =>
+      ++deleteAttempts === 1
+        ? rpcFailure(409, ApiErrorCode.OrganizationHasOpenResponsibilityAssignment, blocked)
+        : done,
+  });
+  await user.hover(screen.getByRole("button", { name: /状\s*态/ }));
+  await user.click(await screen.findByText("切为「暂停」"));
+  fireEvent.click(await screen.findByRole("button", { name: "确认变更" }));
+  expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeVisible();
+  await waitFor(() => expect(inputs("admin.organization.detail")).toHaveLength(2));
+  expect(inputs("admin.organization.updateStatus")).toEqual([
+    { orgCode: root.orgCode, status: OrganizationStatus.Pause },
+  ]);
+  if (!changed) return;
+  await act(async () => message.destroy());
+  const remove = () => fireEvent.click(screen.getByRole("button", { name: /删\s*除/ }));
+  const title = `删除组织 ${root.orgName}？`;
+  remove();
+  expect(inputs("admin.organization.delete")).toEqual([]);
+  await confirmModal(title);
   expect(await screen.findByText(blocked)).toBeVisible();
   expect(screen.getByRole("tab", { name: "责任任命" })).toBeVisible();
-  expect(rpc.collectMutationRequests().map(({ procedure, input }) => ({ procedure, input }))).toEqual([
-    { procedure: "admin.organization.delete", input: { orgCode: root.orgCode } },
-  ]);
+  expect(screen.queryByText(/已删除|操作已生效，但后续处理失败/)).not.toBeInTheDocument();
+  expect(inputs("admin.organization.detail")).toHaveLength(2);
+  expect(inputs("admin.organization.delete")).toEqual([{ orgCode: root.orgCode }]);
+  remove();
+  await confirmModal(title);
+  expect(await screen.findByText("已删除")).toBeVisible();
+  expect(await screen.findByText("请选择左侧组织查看详情")).toBeVisible();
+  expect(inputs("admin.organization.delete")).toHaveLength(2);
 });

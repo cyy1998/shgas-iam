@@ -11,16 +11,17 @@ ARG https_proxy
 ARG no_proxy
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ENV NODE_USE_ENV_PROXY=1
-ENV COREPACK_NPM_REGISTRY="https://registry.npmmirror.com"
-ENV NPM_CONFIG_REGISTRY="https://registry.npmmirror.com"
-ENV npm_config_registry="https://registry.npmmirror.com"
+ARG NPM_REGISTRY="https://registry.npmmirror.com"
+ENV COREPACK_NPM_REGISTRY="${NPM_REGISTRY}"
+ENV NPM_CONFIG_REGISTRY="${NPM_REGISTRY}"
+ENV npm_config_registry="${NPM_REGISTRY}"
 RUN corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm --version
 
 WORKDIR /app
 COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./
 # Keep the package store in this layer for offline builds after a cache restore.
 RUN --mount=type=cache,id=iam-pnpm-v12-cache,target=/pnpm/cache \
-    PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --config.ignore-scripts=true
+    PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --config.ignore-scripts=true --registry="${NPM_REGISTRY}"
 
 FROM deps AS builder
 ENV HUSKY=0

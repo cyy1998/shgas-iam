@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import {
@@ -36,19 +36,18 @@ import {
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
+import { userInfoFixture, useSsoRedis } from "../support/sso-testkit";
 
-import { userInfoFixture } from "./oidc-userinfo.fixture";
+const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetApiRedisTestDatabase);
 
 test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallback and transient I/O boundaries", async () => {
   const resources = createTestResourceCleanupStack();
-  const close = apiRedis.registerStopExecutor(resources.close);
+  const close = redisHarness().registerStopExecutor(resources.close);
   try {
     const pg = getDatabase();
-    const scope = await apiRedis.openScope("oidc-userinfo", ["reader", "cleanup"]);
+    const scope = await redisHarness().openScope("oidc-userinfo", ["reader", "cleanup"]);
     resources.registerCleanup(scope.close);
     const { reader: redis, cleanup } = scope.clients;
     const ownedKeys = new Set<string>();
@@ -75,7 +74,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       }),
       cache,
     });
-    const f = await userInfoFixture({ subjectFacts: reader });
+    const f = await userInfoFixture(redisHarness(), { subjectFacts: reader });
     resources.registerCleanup(() => f.close());
     const otherClientCode = "other-app";
     f.addClient(otherClientCode);

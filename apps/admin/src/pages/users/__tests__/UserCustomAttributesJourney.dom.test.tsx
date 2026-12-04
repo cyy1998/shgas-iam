@@ -4,67 +4,55 @@ import {
   type CustomAttributeValues,
   CustomAttributeValuesSchema,
 } from "@iam/contracts/custom-attributes";
-import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
-import { adminUserDetail, adminUserSearchResult } from "~admin/test/mocks/fixtures";
+import { adminUserDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
-import { locationAttribute, registerUserMutations, renderPage } from "./user-journey";
+import { locationAttribute, renderUsers } from "./user-journey";
 
 registerMswLifecycle();
 
-describe("User custom attributes", () => {
-  registerUserMutations();
-  it("creates, edits, and disables a user attribute definition", async () => {
-    const requests: unknown[] = [];
-    let definitions: Array<
-      Omit<typeof locationAttribute, "displayName" | "enabled"> & { displayName: string; enabled: boolean }
-    > = [];
-    server.use(
-      http.get("*/rpc/admin.customAttribute.list", () => HttpResponse.json([{ result: { data: definitions } }])),
-      http.post("*/rpc/admin.customAttribute.create", async ({ request }) => {
-        requests.push(await request.json());
-        definitions = [{ ...locationAttribute }];
-        return HttpResponse.json([{ result: { data: { changed: true, result: definitions[0] } } }]);
-      }),
-      http.post("*/rpc/admin.customAttribute.update", async ({ request }) => {
-        requests.push(await request.json());
-        definitions = [{ ...locationAttribute, displayName: "办公区域" }];
-        return HttpResponse.json([{ result: { data: { changed: true, result: null } } }]);
-      }),
-      http.post("*/rpc/admin.customAttribute.setEnabled", async ({ request }) => {
-        requests.push(await request.json());
-        definitions = [{ ...locationAttribute, displayName: "办公区域", enabled: false }];
-        return HttpResponse.json([{ result: { data: { changed: true, result: null } } }]);
-      }),
-    );
-    const { user } = renderPage();
-    await screen.findByText(adminUserSearchResult.result[0].name);
-    await user.click(screen.getByRole("button", { name: "自定义属性" }));
-    const drawer = await findModal("自定义属性定义");
-    await drawer.findByText("暂无自定义属性定义");
-    await user.click(drawer.getByRole("button", { name: "新建属性定义" }));
-    fillField(drawer.getByRole("textbox", { name: /属性编码/ }), "office_location");
-    fillField(drawer.getByRole("textbox", { name: /显示名称/ }), "办公地点");
-    await user.click(drawer.getByRole("button", { name: "保存定义" }));
-    expect(await drawer.findByText("办公地点")).toBeInTheDocument();
-    await user.click(drawer.getByRole("button", { name: "编辑定义" }));
-    expect(drawer.getByRole("textbox", { name: /属性编码/ })).toBeDisabled();
-    const label = drawer.getByRole("textbox", { name: /显示名称/ });
-    fillField(label, "办公区域");
-    await user.click(drawer.getByRole("button", { name: "保存定义" }));
-    expect(await drawer.findByText("办公区域")).toBeInTheDocument();
-    await user.click(drawer.getByRole("button", { name: "停用" }));
-    expect(await drawer.findByText("已停用")).toBeInTheDocument();
-    expect(requests).toMatchObject([
-      { "0": { entityType: "user", code: "office_location", valueType: "text", displayName: "办公地点" } },
-      { "0": { entityType: "user", code: "office_location", patch: { displayName: "办公区域" } } },
-      { "0": { entityType: "user", code: "office_location", enabled: false } },
-    ]);
+it("creates, edits, and disables a user attribute definition", async () => {
+  let definitions: CustomAttributeDefinition[] = [];
+  const { user, collectMutationRequests } = renderUsers({
+    "admin.customAttribute.list": () => definitions,
+    "admin.customAttribute.create": () => {
+      definitions = [{ ...locationAttribute, options: [] }];
+      return { changed: true, result: definitions[0] };
+    },
+    "admin.customAttribute.update": () => {
+      definitions = [{ ...definitions[0], displayName: "办公区域" }];
+      return { changed: true, result: null };
+    },
+    "admin.customAttribute.setEnabled": () => {
+      definitions = [{ ...definitions[0], enabled: false }];
+      return { changed: true, result: null };
+    },
   });
+  await user.click(screen.getByRole("button", { name: "自定义属性" }));
+  const drawer = await findModal("自定义属性定义");
+  await drawer.findByText("暂无自定义属性定义");
+  await user.click(drawer.getByRole("button", { name: "新建属性定义" }));
+  fillField(drawer.getByRole("textbox", { name: /属性编码/ }), "office_location");
+  fillField(drawer.getByRole("textbox", { name: /显示名称/ }), "办公地点");
+  await user.click(drawer.getByRole("button", { name: "保存定义" }));
+  expect(await drawer.findByText("办公地点")).toBeInTheDocument();
+  await user.click(drawer.getByRole("button", { name: "编辑定义" }));
+  expect(drawer.getByRole("textbox", { name: /属性编码/ })).toBeDisabled();
+  const label = drawer.getByRole("textbox", { name: /显示名称/ });
+  fillField(label, "办公区域");
+  await user.click(drawer.getByRole("button", { name: "保存定义" }));
+  expect(await drawer.findByText("办公区域")).toBeInTheDocument();
+  await user.click(drawer.getByRole("button", { name: "停用" }));
+  expect(await drawer.findByText("已停用")).toBeInTheDocument();
+  expect(collectMutationRequests().map(({ input }) => input)).toMatchObject([
+    { entityType: "user", code: "office_location", valueType: "text", displayName: "办公地点" },
+    { entityType: "user", code: "office_location", patch: { displayName: "办公区域" } },
+    { entityType: "user", code: "office_location", enabled: false },
+  ]);
 });
 
 it("edits complex custom attributes and shows the persisted values on reread", async () => {

@@ -13,13 +13,14 @@ import type { UserRouteHandler } from "./user.type";
 export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_USER_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateUserHandlersDeps {
+  handlerBudgetMs?: number;
   registerPurveyorContact: Pick<RegisterPurveyorContactUseCase, "execute">;
   userDocumentSearch: Pick<UserDocumentSearchService, "searchParsedDocuments">;
   internalUserDocumentQuery: Pick<InternalUserDocumentQueryService, "getDetailByUsername">;
 }
 
 export function createUserHandlers(deps: CreateUserHandlersDeps) {
-  const runWithinBudget = createInternalHandlerBudget();
+  const runWithinBudget = createInternalHandlerBudget(deps.handlerBudgetMs);
 
   const userInfo: UserRouteHandler<"userInfo"> = async (c) => {
     const { username } = c.req.valid("param");

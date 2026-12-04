@@ -20,6 +20,7 @@ import {
 import { UserDocumentSourceIntegrityError } from "../../../src/user/build/document-build.error";
 import { createDocumentBuildRepository } from "../../../src/user/build/document-build.repository";
 import { createUserDocumentBuilder } from "../../../src/user/build/user-document-builder";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
 const at = new Date("2026-08-20T12:00:00.000Z");
@@ -32,7 +33,7 @@ describe("User Document build repository", () => {
   });
 
   beforeEach(async () => {
-    await harness.reset();
+    await resetUserDocuments(harness);
     await seedResponsibility(harness);
   });
 

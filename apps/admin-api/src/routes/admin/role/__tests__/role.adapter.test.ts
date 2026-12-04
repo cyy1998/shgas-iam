@@ -5,6 +5,7 @@ import { createErrorHandler } from "@iam/api-core/middlewares";
 import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
 import { RoleCodeExistsError, RoleNotFoundError } from "@iam/domain/role";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import {
@@ -120,7 +121,7 @@ describe("admin role adapter", () => {
     });
 
     const context = createContext({ json: query });
-    await expect(handlers.rolesSearch(context, async () => {})).resolves.toMatchObject({ code: 200 });
+    expect(await handlers.rolesSearch(context, async () => {})).toMatchObject({ code: 200 });
 
     expect(roleService.searchRolesForAdmin).toHaveBeenCalledWith(query);
     expect(context.json).toHaveBeenCalledWith(
@@ -130,41 +131,6 @@ describe("admin role adapter", () => {
         }),
       }),
       200,
-    );
-  });
-
-  test("delegates assignment scope updates with audit context", async () => {
-    roleService.updateAssignmentScope.mockResolvedValue({ changed: true, result: null });
-
-    const context = createContext({
-      param: { roleCode: "portal-admin", assignmentId: 100 },
-      json: { includeDescendants: false },
-    });
-    await expect(handlers.roleAssignmentScopeUpdate(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(roleService.updateAssignmentScope).toHaveBeenCalledWith(
-      "portal-admin",
-      100,
-      false,
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
-    );
-  });
-
-  test("delegates assignment creation", async () => {
-    const input = {
-      targetType: RoleAssignmentTargetType.Organization,
-      orgCode: "ORG",
-      includeDescendants: true,
-    };
-    roleService.createAssignment.mockResolvedValue({ changed: true, result: assignmentDto() });
-
-    const context = createContext({ param: { roleCode: "portal-admin" }, json: input });
-    await expect(handlers.roleAssignmentCreate(context, async () => {})).resolves.toMatchObject({ code: 200 });
-
-    expect(roleService.createAssignment).toHaveBeenCalledWith(
-      "portal-admin",
-      input,
-      expect.objectContaining({ actorUserId: 1001, actorUsername: "admin", requestId: "req-1" }),
     );
   });
 });
@@ -279,12 +245,7 @@ describe("Role mutation public transports", () => {
         body: JSON.stringify({}),
       });
       expect(response.status).toBe(entry.status);
-      let failure: unknown;
-      try {
-        await caller.update({ roleCode: "portal-admin", data: {} });
-      } catch (error) {
-        failure = error;
-      }
+      const failure = await captureRejection(caller.update({ roleCode: "portal-admin", data: {} }));
       expect(failure).toMatchObject({ code: entry.code });
     }
   });

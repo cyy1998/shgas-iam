@@ -2,21 +2,13 @@ import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
 import type { AdminApiTxPorts } from "@admin-api/composition/tx";
-import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
+import { createAdminApiUseCases } from "@admin-api/composition/use-cases";
 import { createEmploymentAdapter } from "@admin-api/routes/admin/employment/employment.adapter";
 import { createEmploymentRoute } from "@admin-api/routes/admin/employment/employment.index";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
 import { AdminMutationCommittedError } from "@admin-api/services/admin-mutation/admin-mutation";
 import { EmploymentAdminPaginationQueryDtoSchema } from "@admin-api/services/employment/employment.schema";
 import { createEmploymentService } from "@admin-api/services/employment/employment.service";
-import { createChangeEmploymentAvailabilityUseCase } from "@admin-api/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import { createCreateEmploymentUseCase } from "@admin-api/use-cases/employment/create-employment/create-employment.use-case";
-import { createEndEmploymentUseCase } from "@admin-api/use-cases/employment/end-employment/end-employment.use-case";
-import { createManagePrimaryEmploymentUseCase } from "@admin-api/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
-import { createResignUserUseCase } from "@admin-api/use-cases/employment/resign-user/resign-user.use-case";
-import { createTransferEmploymentUseCase } from "@admin-api/use-cases/employment/transfer-employment/transfer-employment.use-case";
-import { createUpdateEmploymentUseCase } from "@admin-api/use-cases/employment/update-employment/update-employment.use-case";
-import { createManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@admin-api/use-cases/organization-responsibility/manage-assignment-lifecycle/manage-assignment-lifecycle.use-case";
 import { createErrorHandler } from "@iam/api-core/middlewares";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
@@ -43,22 +35,29 @@ import {
   users,
 } from "@iam/db/schema";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
-import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedPosition, seedUser, useDrizzlePostgresTestHarness } from "@iam/db/testing";
+import { seedOrganization } from "@iam/db/testing/seed";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createSubjectAccessBarrier } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@iam/subject-access/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { TransactionContext } from "@iam/unit-of-work";
 import { mapUnitOfWork } from "@iam/unit-of-work";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { eq } from "drizzle-orm";
+import { eq, like, notInArray, notLike } from "drizzle-orm";
 import { Hono } from "hono";
 import { withTestFullOrganizationResponsibilityAuthorization } from "../../src/testing/admin-authorization";
 import {
-  createUserDocumentSourceConsumer,
-  expectCompletedUserDocumentSources,
-} from "../support/user-document-workflow";
+  createDocumentCommandUnitOfWork,
+  createTestHrScopeResolver,
+  failAfter,
+  hrFixtureUsernamePrefix,
+  requestAdminJson,
+  seedHrActor,
+} from "../support/admin-harness";
+import { waitForPostgresLock } from "../support/postgres-lock";
+import { expectCompletedUserDocumentSources } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
 const now = new Date("2026-09-06T16:00:00Z");
@@ -73,26 +72,9 @@ function commands(
 ) {
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["employment-job"] }));
   const uow = mapUnitOfWork(
-    createAdminApiUnitOfWork({
-      db: getHarness().db,
-      clock,
-      logger: { error: mock(() => undefined), warn: mock(() => undefined) },
-      organizationDocumentJobProducer: {
-        async enqueueOutboxEntries() {
-          return { enqueued: 0 };
-        },
-      },
-      userDocumentJobProducer: createUserDocumentSourceConsumer(getHarness().db, enqueueRebuildJobs, clock),
-    }),
+    createDocumentCommandUnitOfWork({ sourceDb: getHarness().db, clock, enqueueRebuildJobs }),
     decorate,
   );
-  const lifecycle = mapUnitOfWork(uow, (tx) => ({
-    employmentStore: tx.repositories.employment,
-    organizationReader: tx.repositories.organization,
-    auditLogWriter: tx.auditService,
-    responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-    userDocumentInvalidation: tx.userDocumentInvalidation,
-  }));
   const repositories = createAdminApiRepositories(getHarness().db);
   const store = createInMemorySubjectAccessStore(
     initialSubjectIdentifier
@@ -112,88 +94,63 @@ function commands(
   const revokeUserSessions = mock(async () => {
     if (revocationError) throw revocationError;
   });
+  const useCases = createAdminApiUseCases({
+    clock,
+    unitOfWork: uow,
+    userReader: repositories.user,
+    sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
+    subjectAccessLifecycle: createSubjectAccessLifecycle({
+      barrier: prepareRepairError
+        ? {
+            ...barrier,
+            prepareRepair: async () => {
+              throw prepareRepairError;
+            },
+          }
+        : barrier,
+      logger: { warn: mock(() => undefined) },
+      random,
+      transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
+    }),
+  });
+  const {
+    changeEmploymentAvailability: availability,
+    createEmployment: create,
+    endEmployment: end,
+    managePrimaryEmployment: primary,
+    resignUser: resign,
+    transferEmployment: transfer,
+    updateEmployment: update,
+  } = useCases.employment;
   return {
     revokeUserSessions,
-    resign: createResignUserUseCase({
-      clock,
-      userReader: repositories.user,
-      sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke: revokeUserSessions }) },
-      subjectAccessLifecycle: createSubjectAccessLifecycle({
-        barrier: prepareRepairError
-          ? {
-              ...barrier,
-              prepareRepair: async () => {
-                throw prepareRepairError;
-              },
-            }
-          : barrier,
-        logger: { warn: mock(() => undefined) },
-        random,
-        transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
-      }),
-      uow: mapUnitOfWork(uow, (tx) => ({
-        employmentStore: tx.repositories.employment,
-        userStore: tx.repositories.user,
-        subjectAccessMutation: tx.subjectAccessMutation,
-        auditLogWriter: tx.auditService,
-        responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
     enqueueRebuildJobs,
-    primary: createManagePrimaryEmploymentUseCase({
-      uow: mapUnitOfWork(uow, (tx) => ({
-        employmentStore: tx.repositories.employment,
-        auditLogWriter: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
-    transfer: createTransferEmploymentUseCase({
-      clock,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        employmentStore: tx.repositories.employment,
-        organizationReader: tx.repositories.organization,
-        positionReader: tx.repositories.position,
-        userReader: tx.repositories.user,
-        auditLogWriter: tx.auditService,
-        responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
-    availability: createChangeEmploymentAvailabilityUseCase({ clock, uow: lifecycle }),
-    end: createEndEmploymentUseCase({ clock, uow: lifecycle }),
-    create: createCreateEmploymentUseCase({
-      clock,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        employmentStore: tx.repositories.employment,
-        organizationReader: tx.repositories.organization,
-        positionReader: tx.repositories.position,
-        userReader: tx.repositories.user,
-        auditLogWriter: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
+    availability,
+    create,
+    end,
+    primary,
+    resign,
+    transfer,
+    update,
     profile: createEmploymentService({
       employmentRepository: repositories.employment,
       roleRepository: repositories.role,
 
       roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
     }),
-    update: createUpdateEmploymentUseCase({ clock, uow: lifecycle }),
     assignment: withTestFullOrganizationResponsibilityAuthorization(
-      createManageOrganizationResponsibilityAssignmentLifecycleUseCase({
-        clock,
-        uow: mapUnitOfWork(uow, (tx) => ({
-          assignmentStore: tx.repositories.organizationResponsibility,
-          auditLogWriter: tx.auditService,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        })),
-      }),
+      useCases.organizationResponsibility.manageAssignmentLifecycle,
     ),
   };
 }
 
-function employmentApp(subject: ReturnType<typeof commands>, actorUserId: number, scopedOrganizationId?: number) {
+async function employmentApp(subject: ReturnType<typeof commands>, actorUserId: number, scopedOrganizationId?: number) {
+  const db = getHarness().db;
+  const scopedActor = scopedOrganizationId === undefined ? undefined : await seedHrActor(db, [scopedOrganizationId]);
+  const policy = createAdminAuthorizationPolicy({
+    logger: { warn: mock() },
+    hrAdministrationScopeResolver: createTestHrScopeResolver(db),
+  });
   const adapter = createEmploymentAdapter({
     employmentService: subject.profile,
     createEmployment: subject.create,
@@ -213,60 +170,30 @@ function employmentApp(subject: ReturnType<typeof commands>, actorUserId: number
     };
   }>();
   app.use("*", async (context, next) => {
-    context.set("userId", actorUserId);
-    context.set("username", "actor");
-    context.set("userDetailDto", { roles: [scopedOrganizationId === undefined ? "iam:admin" : "iam:hr-admin"] });
-    context.set(
-      "adminAuthorizationPolicy",
-      createAdminAuthorizationPolicy({
-        logger: { warn: mock() },
-        hrAdministrationScopeResolver: {
-          resolveForActor: async () =>
-            scopedOrganizationId === undefined
-              ? null
-              : {
-                  rootOrganizationIds: [scopedOrganizationId],
-                  organizationIds: [scopedOrganizationId],
-                },
-        },
-      }),
-    );
+    context.set("userId", scopedActor?.userId ?? actorUserId);
+    context.set("username", scopedActor?.username ?? "actor");
+    context.set("userDetailDto", { roles: scopedActor?.roles ?? ["iam:admin"] });
+    context.set("adminAuthorizationPolicy", policy);
     await next();
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
   app.route("/admin", createEmploymentRoute(adapter));
-  app.all("/rpc/*", (context) =>
-    fetchRequestHandler({
-      endpoint: "/rpc",
-      req: context.req.raw,
-      router: adapter.employmentAdminRouter,
-      createContext: () => ({ hono: context }),
-    }),
-  );
   return app;
 }
 
 async function employmentAuthorization(organizationId: number, scoped: boolean) {
-  return createAdminAuthorizationPolicy({
+  const db = getHarness().db;
+  const policy = createAdminAuthorizationPolicy({
     logger: { warn: mock() },
-    hrAdministrationScopeResolver: {
-      resolveForActor: async () => ({
-        rootOrganizationIds: [organizationId],
-        organizationIds: [organizationId],
-      }),
-    },
-  }).getEmploymentAuthorization({
-    userId: 99,
-    username: "actor",
-    roles: [scoped ? "iam:hr-admin" : "iam:admin"],
+    hrAdministrationScopeResolver: createTestHrScopeResolver(db),
   });
+  return await policy.getEmploymentAuthorization(
+    scoped ? await seedHrActor(db, [organizationId]) : { userId: 99, username: "actor", roles: ["iam:admin"] },
+  );
 }
 
 async function seed(withEmployment = true) {
-  const [user] = await getHarness()
-    .db.insert(users)
-    .values({ username: "holder", name: "Holder", userType: UserType.Formal })
-    .returning();
+  const user = await seedUser(getHarness().db, { username: "holder", name: "Holder", userType: UserType.Formal });
   const [org] = await getHarness()
     .db.insert(organizations)
     .values({
@@ -278,21 +205,18 @@ async function seed(withEmployment = true) {
     })
     .returning();
   await getHarness().db.insert(organizationClosures).values({ ancestorId: org!.id, descendantId: org!.id, depth: 0 });
-  const [position] = await getHarness()
-    .db.insert(positions)
-    .values({ posCode: "POS", posName: "Position" })
-    .returning();
+  const position = await seedPosition(getHarness().db, { posCode: "POS", posName: "Position" });
   const value = {
-    userId: user!.id,
+    userId: user.id,
     orgId: org!.id,
-    posId: position!.id,
+    posId: position.id,
     startTime: "2026-01-01",
     status: EmploymentStatus.Enable,
   };
   const employment = withEmployment
     ? (await getHarness().db.insert(employments).values(value).returning())[0]!
     : undefined;
-  return { user: user!, org: org!, position: position!, employment, value };
+  return { user: user, org: org!, position: position, employment, value };
 }
 async function seedAssignments(employmentId: number, targetOrganizationId: number) {
   return await getHarness()
@@ -317,48 +241,42 @@ async function seedAssignments(employmentId: number, targetOrganizationId: numbe
 }
 async function facts() {
   return {
-    users: await getHarness().db.select().from(users).orderBy(users.id),
-    employments: await getHarness().db.select().from(employments).orderBy(employments.id),
+    users: await getHarness()
+      .db.select()
+      .from(users)
+      .where(notLike(users.username, `${hrFixtureUsernamePrefix}%`))
+      .orderBy(users.id),
+    employments: await getHarness()
+      .db.select()
+      .from(employments)
+      .where(
+        notInArray(
+          employments.userId,
+          getHarness()
+            .db.select({ id: users.id })
+            .from(users)
+            .where(like(users.username, `${hrFixtureUsernamePrefix}%`)),
+        ),
+      )
+      .orderBy(employments.id),
     assignments: await getHarness().db.select().from(assignments).orderBy(assignments.id),
     audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
     dirty: await getHarness().db.select().from(userDocumentRebuildStates),
     outbox: await getHarness().db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
   };
 }
-async function failure(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected command failure");
-}
-async function waitForLock(table: string, minimum = 1) {
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline) {
-    const rows = await getHarness().sql<{ blocked: boolean }[]>`select count(*) >= ${minimum} as blocked
-      from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
-      and application_name = current_setting('application_name') and pid <> pg_backend_pid()
-      and query like ${`%${table}%`}`;
-    if (rows[0]!.blocked) return;
-  }
-  throw new Error(`No blocked PostgreSQL query for ${table}`);
-}
 
 describe("Employment lifecycle reads through production PostgreSQL", () => {
   test("filters users independently from broad employment keywords before counting and paging", async () => {
     const fixture = await seed();
-    const [otherUser] = await getHarness()
-      .db.insert(users)
-      .values({
-        username: "other_account%7",
-        name: "Other User",
-        userType: UserType.Formal,
-      })
-      .returning();
+    const otherUser = await seedUser(getHarness().db, {
+      username: "other_account%7",
+      name: "Other User",
+      userType: UserType.Formal,
+    });
     await getHarness()
       .db.insert(employments)
-      .values({ ...fixture.value, userId: otherUser!.id });
+      .values({ ...fixture.value, userId: otherUser.id });
     const repository = createAdminApiRepositories(getHarness().db).employment;
     const search = (userText: string, exactConditions = {}) =>
       repository.searchEmploymentsFuzzyForAdminPaged(
@@ -381,7 +299,7 @@ describe("Employment lifecycle reads through production PostgreSQL", () => {
     for (const text of ["%", "_"]) {
       const literal = await search(text);
       expect(literal.total).toBe(1);
-      expect(literal.rows[0]?.user.username).toBe(otherUser!.username);
+      expect(literal.rows[0]?.user.username).toBe(otherUser.username);
     }
     const outsideScope = await repository.searchEmploymentsFuzzyForAdminPaged(
       EmploymentAdminPaginationQueryDtoSchema.parse({
@@ -443,223 +361,212 @@ describe("Employment lifecycle reads through production PostgreSQL", () => {
   });
 });
 
-function updateThroughProtocol(
-  app: ReturnType<typeof employmentApp>,
-  protocol: "REST" | "tRPC",
+function updateEmploymentRequest(
+  app: Awaited<ReturnType<typeof employmentApp>>,
   id: number,
   data: Record<string, unknown>,
 ) {
-  return app.request(protocol === "REST" ? `/admin/employments/${id}` : "/rpc/update", {
-    method: protocol === "REST" ? "PUT" : "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(protocol === "REST" ? data : { id, data }),
-  });
+  return requestAdminJson(app, `/admin/employments/${id}`, data, { method: "PUT" });
 }
 
 async function expectEmploymentDetail(
-  app: ReturnType<typeof employmentApp>,
-  protocol: "REST" | "tRPC",
+  app: Awaited<ReturnType<typeof employmentApp>>,
   id: number,
   detail: Record<string, unknown>,
 ) {
-  const path =
-    protocol === "REST"
-      ? `/admin/employments/${id}`
-      : `/rpc/detail?input=${encodeURIComponent(JSON.stringify({ id }))}`;
+  const path = `/admin/employments/${id}`;
   const response = await app.request(path);
   expect(response.status).toBe(200);
   const payload = await response.json();
-  expect(payload).toMatchObject(protocol === "REST" ? { data: detail } : { result: { data: detail } });
+  expect(payload).toMatchObject({ data: detail });
 }
 
 describe("Employment period edits through production PostgreSQL UnitOfWork", () => {
-  for (const protocol of ["REST", "tRPC"] as const) {
-    test.each([
-      { input: { startTime: "2026-09-08", endTime: "2026-09-10" }, calculated: EmploymentStatus.Pending },
-      { input: { startTime: today, endTime: "2026-09-08" }, calculated: EmploymentStatus.Enable },
-      { input: { startTime: "2026-09-01", endTime: today }, calculated: EmploymentStatus.Disable },
-    ])(`${protocol} calculates state for every open Employment with period %#`, async ({ input, calculated }) => {
-      const fixture = await seed();
-      const app = employmentApp(commands(), fixture.user.id);
-      for (const status of [EmploymentStatus.Enable, EmploymentStatus.Pending, EmploymentStatus.Pause] as const) {
-        const [position] = await getHarness()
-          .db.insert(positions)
-          .values({
-            posCode: `EDIT-${status}`,
-            posName: "Date edit",
-          })
-          .returning();
-        const [employment] = await getHarness()
-          .db.insert(employments)
-          .values({
-            ...fixture.value,
-            posId: position!.id,
-            startTime: status === EmploymentStatus.Pending ? "2026-10-01" : "2026-01-01",
-            status,
-          })
-          .returning();
-        const response = await updateThroughProtocol(app, protocol, employment!.id, input);
-        expect(response.status).toBe(200);
-        const expectedStatus =
-          status === EmploymentStatus.Pause && calculated !== EmploymentStatus.Disable
-            ? EmploymentStatus.Pause
-            : calculated;
-        await expectEmploymentDetail(app, protocol, employment!.id, { ...input, status: expectedStatus });
-      }
-    });
-
-    test(`${protocol} rejects invalid, concealed, and ended period updates before side effects`, async () => {
-      const fixture = await seed();
-      const id = fixture.employment!.id;
-      const subject = commands();
-      const full = employmentApp(subject, fixture.user.id);
-      const outside = employmentApp(subject, fixture.user.id, fixture.org.id + 100);
-      await seedAssignments(id, fixture.org.id);
-      const before = await facts();
-      for (const [input, schemaRejected] of [
-        [{ startTime: "2026-02-30" }, true],
-        [{ startTime: "2026-09-02", endTime: "2026-09-02" }, false],
-        [{ startTime: "2026-09-03", endTime: "2026-09-02" }, false],
-        [{ endTime: fixture.employment!.startTime }, false],
-      ] as const) {
-        const invalid = await updateThroughProtocol(full, protocol, id, { ...input, description: "Do not write" });
-        expect(invalid.status).toBe(protocol === "REST" && schemaRejected ? 422 : 400);
-      }
-      for (const attemptedId of [id, id + 100]) {
-        const denied = await updateThroughProtocol(outside, protocol, attemptedId, { endTime: today });
-        expect(denied.status).toBe(404);
-      }
-      const afterDenials = await facts();
-      expect(afterDenials).toEqual(before);
-      await subject.end.execute({ employmentId: id });
-      const ended = await facts();
-      const response = await updateThroughProtocol(full, protocol, id, { startTime: null, endTime: null });
-      expect(response.status).toBe(409);
-      const after = await facts();
-      expect(after).toEqual(ended);
-    });
-
-    test(`${protocol} clears dates and never restores a responsibility paused by a date edit`, async () => {
-      const fixture = await seed();
-      const id = fixture.employment!.id;
-      const [outside] = await getHarness()
-        .db.insert(organizations)
+  test.each([
+    { input: { startTime: "2026-09-08", endTime: "2026-09-10" }, calculated: EmploymentStatus.Pending },
+    { input: { startTime: today, endTime: "2026-09-08" }, calculated: EmploymentStatus.Enable },
+    { input: { startTime: "2026-09-01", endTime: today }, calculated: EmploymentStatus.Disable },
+  ])(`calculates state for every open Employment with period %#`, async ({ input, calculated }) => {
+    const fixture = await seed();
+    const app = await employmentApp(commands(), fixture.user.id);
+    for (const status of [EmploymentStatus.Enable, EmploymentStatus.Pending, EmploymentStatus.Pause] as const) {
+      const position = await seedPosition(getHarness().db, {
+        posCode: `EDIT-${status}`,
+        posName: "Date edit",
+      });
+      const [employment] = await getHarness()
+        .db.insert(employments)
         .values({
-          orgCode: "OUTSIDE",
-          orgName: "Outside HR",
-          path: "/OUTSIDE",
-          level: OrganizationLevel.One,
-          orgType: OrganizationType.Department,
+          ...fixture.value,
+          posId: position.id,
+          startTime: status === EmploymentStatus.Pending ? "2026-10-01" : "2026-01-01",
+          status,
         })
         .returning();
-      const children = await seedAssignments(id, outside!.id);
-      await getHarness()
-        .db.update(assignments)
-        .set({ status: AssignmentStatus.Pause })
-        .where(eq(assignments.id, children[1]!.id));
-      const app = employmentApp(commands(), fixture.user.id, fixture.org.id);
-      const future = await updateThroughProtocol(app, protocol, id, { startTime: "2026-09-08", endTime: "2026-09-09" });
-      expect(future.status).toBe(200);
-      await expectEmploymentDetail(app, protocol, id, { status: EmploymentStatus.Pending });
-      const deferred = await facts();
-      expect(deferred.assignments.map(({ status }) => status)).toEqual([
-        AssignmentStatus.Pause,
-        AssignmentStatus.Pause,
-      ]);
-      expect(deferred.audits.map(({ action, targetId, eventTime }) => ({ action, targetId, eventTime }))).toEqual([
-        { action: "admin.organization_responsibility_assignment.pause", targetId: children[0]!.id, eventTime: now },
-        { action: "admin.employment.update", targetId: id, eventTime: now },
-      ]);
-      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-        "employment",
-        "organization-responsibility-assignment",
-      ]);
-
-      const clearEnd = await updateThroughProtocol(app, protocol, id, { endTime: null });
-      expect(clearEnd.status).toBe(200);
-      await expectEmploymentDetail(app, protocol, id, {
-        startTime: "2026-09-08",
-        endTime: null,
-        status: EmploymentStatus.Pending,
-      });
-      const clearStart = await updateThroughProtocol(app, protocol, id, { startTime: null });
-      expect(clearStart.status).toBe(200);
-      await expectEmploymentDetail(app, protocol, id, {
-        startTime: null,
-        endTime: null,
-        status: EmploymentStatus.Enable,
-      });
-      const after = await facts();
-      expect(after.assignments).toEqual(deferred.assignments);
-      const noop = await updateThroughProtocol(app, protocol, id, { startTime: null, endTime: null });
-      expect(noop.status).toBe(200);
-      const result = { changed: false, result: null };
-      const payload = await noop.json();
-      expect(payload).toMatchObject(protocol === "REST" ? { data: result } : { result: { data: result } });
-      const afterNoop = await facts();
-      expect(afterNoop).toEqual(after);
-    });
-
-    test(`${protocol} HR edit ends an in-scope Employment and uses the submitted start and actual cutoff day`, async () => {
-      const fixture = await seed();
-      const id = fixture.employment!.id;
-      await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
-      const children = await seedAssignments(id, fixture.org.id);
-      await getHarness()
-        .db.update(assignments)
-        .set({ status: AssignmentStatus.Pause })
-        .where(eq(assignments.id, children[1]!.id));
-      const app = employmentApp(commands(), fixture.user.id, fixture.org.id);
-
-      const response = await updateThroughProtocol(app, protocol, id, {
-        startTime: "2026-08-30",
-        endTime: "2026-09-03",
-        description: "Final note",
-      });
+      const response = await updateEmploymentRequest(app, employment!.id, input);
       expect(response.status).toBe(200);
-      const payload = await response.json();
-      const result = { changed: true, result: null };
-      expect(payload).toMatchObject(protocol === "REST" ? { data: result } : { result: { data: result } });
-      await expectEmploymentDetail(app, protocol, id, {
-        status: EmploymentStatus.Disable,
-        isPrimary: false,
-        startTime: "2026-08-30",
-        endTime: today,
-        description: "Final note",
-        allowedActions: { editPeriod: { allowed: false } },
-      });
-      const after = await facts();
-      expect(after.assignments.map(({ status, endTime }) => ({ status, endTime }))).toEqual([
-        { status: AssignmentStatus.Disable, endTime: now },
-        { status: AssignmentStatus.Disable, endTime: now },
-      ]);
-      expect(after.audits.find(({ action }) => action === "admin.employment.update")).toMatchObject({
-        actorUserId: fixture.user.id,
-        actorUsername: "actor",
-        details: {
-          fromStatus: EmploymentStatus.Enable,
-          toStatus: EmploymentStatus.Disable,
-          previousPeriod: { startTime: fixture.employment!.startTime, endTime: null },
-          finalPeriod: { startTime: "2026-08-30", endTime: today },
-        },
-      });
-      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-        "employment",
-        "organization-responsibility-assignment",
-      ]);
+      const expectedStatus =
+        status === EmploymentStatus.Pause && calculated !== EmploymentStatus.Disable
+          ? EmploymentStatus.Pause
+          : calculated;
+      await expectEmploymentDetail(app, employment!.id, { ...input, status: expectedStatus });
+    }
+  });
+
+  test(`rejects invalid, concealed, and ended period updates before side effects`, async () => {
+    const fixture = await seed();
+    const id = fixture.employment!.id;
+    const subject = commands();
+    const full = await employmentApp(subject, fixture.user.id);
+    const outside = await employmentApp(subject, fixture.user.id, (await seedOrganization(getHarness().db)).id);
+    await seedAssignments(id, fixture.org.id);
+    const before = await facts();
+    for (const [input, schemaRejected] of [
+      [{ startTime: "2026-02-30" }, true],
+      [{ startTime: "2026-09-02", endTime: "2026-09-02" }, false],
+      [{ startTime: "2026-09-03", endTime: "2026-09-02" }, false],
+      [{ endTime: fixture.employment!.startTime }, false],
+    ] as const) {
+      const invalid = await updateEmploymentRequest(full, id, { ...input, description: "Do not write" });
+      expect(invalid.status).toBe(schemaRejected ? 422 : 400);
+    }
+    for (const attemptedId of [id, id + 100]) {
+      const denied = await updateEmploymentRequest(outside, attemptedId, { endTime: today });
+      expect(denied.status).toBe(404);
+    }
+    const afterDenials = await facts();
+    expect(afterDenials).toEqual(before);
+    await subject.end.execute({ employmentId: id });
+    const ended = await facts();
+    const response = await updateEmploymentRequest(full, id, { startTime: null, endTime: null });
+    expect(response.status).toBe(409);
+    const after = await facts();
+    expect(after).toEqual(ended);
+  });
+
+  test(`clears dates and never restores a responsibility paused by a date edit`, async () => {
+    const fixture = await seed();
+    const id = fixture.employment!.id;
+    const [outside] = await getHarness()
+      .db.insert(organizations)
+      .values({
+        orgCode: "OUTSIDE",
+        orgName: "Outside HR",
+        path: "/OUTSIDE",
+        level: OrganizationLevel.One,
+        orgType: OrganizationType.Department,
+      })
+      .returning();
+    const children = await seedAssignments(id, outside!.id);
+    await getHarness()
+      .db.update(assignments)
+      .set({ status: AssignmentStatus.Pause })
+      .where(eq(assignments.id, children[1]!.id));
+    const app = await employmentApp(commands(), fixture.user.id, fixture.org.id);
+    const future = await updateEmploymentRequest(app, id, { startTime: "2026-09-08", endTime: "2026-09-09" });
+    expect(future.status).toBe(200);
+    await expectEmploymentDetail(app, id, { status: EmploymentStatus.Pending });
+    const deferred = await facts();
+    expect(deferred.assignments.map(({ status }) => status)).toEqual([AssignmentStatus.Pause, AssignmentStatus.Pause]);
+    expect(deferred.audits.map(({ action, targetId, eventTime }) => ({ action, targetId, eventTime }))).toEqual([
+      { action: "admin.organization_responsibility_assignment.pause", targetId: children[0]!.id, eventTime: now },
+      { action: "admin.employment.update", targetId: id, eventTime: now },
+    ]);
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
+      "employment",
+      "organization-responsibility-assignment",
+    ]);
+
+    const clearEnd = await updateEmploymentRequest(app, id, { endTime: null });
+    expect(clearEnd.status).toBe(200);
+    await expectEmploymentDetail(app, id, {
+      startTime: "2026-09-08",
+      endTime: null,
+      status: EmploymentStatus.Pending,
     });
-  }
+    const clearStart = await updateEmploymentRequest(app, id, { startTime: null });
+    expect(clearStart.status).toBe(200);
+    await expectEmploymentDetail(app, id, {
+      startTime: null,
+      endTime: null,
+      status: EmploymentStatus.Enable,
+    });
+    const after = await facts();
+    expect(after.assignments).toEqual(deferred.assignments);
+    const noop = await updateEmploymentRequest(app, id, { startTime: null, endTime: null });
+    expect(noop.status).toBe(200);
+    const result = { changed: false, result: null };
+    const payload = await noop.json();
+    expect(payload).toMatchObject({ data: result });
+    const afterNoop = await facts();
+    expect(afterNoop).toEqual(after);
+  });
+
+  test(`HR edit ends an in-scope Employment and uses the submitted start and actual cutoff day`, async () => {
+    const fixture = await seed();
+    const id = fixture.employment!.id;
+    await getHarness().db.update(employments).set({ isPrimary: true }).where(eq(employments.id, id));
+    const children = await seedAssignments(id, fixture.org.id);
+    await getHarness()
+      .db.update(assignments)
+      .set({ status: AssignmentStatus.Pause })
+      .where(eq(assignments.id, children[1]!.id));
+    const app = await employmentApp(commands(), fixture.user.id, fixture.org.id);
+
+    const response = await updateEmploymentRequest(app, id, {
+      startTime: "2026-08-30",
+      endTime: "2026-09-03",
+      description: "Final note",
+    });
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    const result = { changed: true, result: null };
+    expect(payload).toMatchObject({ data: result });
+    await expectEmploymentDetail(app, id, {
+      status: EmploymentStatus.Disable,
+      isPrimary: false,
+      startTime: "2026-08-30",
+      endTime: today,
+      description: "Final note",
+      allowedActions: { editPeriod: { allowed: false } },
+    });
+    const after = await facts();
+    expect(after.assignments.map(({ status, endTime }) => ({ status, endTime }))).toEqual([
+      { status: AssignmentStatus.Disable, endTime: now },
+      { status: AssignmentStatus.Disable, endTime: now },
+    ]);
+    const [actor] = await getHarness()
+      .db.select()
+      .from(users)
+      .where(like(users.username, `${hrFixtureUsernamePrefix}%`));
+    expect(actor).toBeDefined();
+    expect(after.audits.find(({ action }) => action === "admin.employment.update")).toMatchObject({
+      actorUserId: actor?.id,
+      actorUsername: actor?.username,
+      details: {
+        fromStatus: EmploymentStatus.Enable,
+        toStatus: EmploymentStatus.Disable,
+        previousPeriod: { startTime: fixture.employment!.startTime, endTime: null },
+        finalPeriod: { startTime: "2026-08-30", endTime: today },
+      },
+    });
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
+      "employment",
+      "organization-responsibility-assignment",
+    ]);
+  });
+
   test("A note edit leaves an overdue Enable Employment and its responsibilities unchanged", async () => {
     const fixture = await seed();
     const id = fixture.employment!.id;
     await getHarness().db.update(employments).set({ endTime: today }).where(eq(employments.id, id));
     await seedAssignments(id, fixture.org.id);
-    const app = employmentApp(commands(), fixture.user.id);
+    const app = await employmentApp(commands(), fixture.user.id);
     const before = await facts();
 
-    const note = await updateThroughProtocol(app, "REST", id, { description: "Overdue note" });
+    const note = await updateEmploymentRequest(app, id, { description: "Overdue note" });
     expect(note.status).toBe(200);
-    await expectEmploymentDetail(app, "REST", id, {
+    await expectEmploymentDetail(app, id, {
       status: EmploymentStatus.Enable,
       endTime: today,
       description: "Overdue note",
@@ -668,23 +575,23 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     expect(after.assignments).toEqual(before.assignments);
     expect(after.audits).toMatchObject([{ details: { patch: { description: "Overdue note" } } }]);
 
-    const samePeriod = await updateThroughProtocol(app, "REST", id, { endTime: today });
+    const samePeriod = await updateEmploymentRequest(app, id, { endTime: today });
     expect(samePeriod.status).toBe(200);
     const samePeriodBody = await samePeriod.json();
     expect(samePeriodBody).toMatchObject({ data: { changed: false, result: null } });
     expect(await facts()).toEqual(after);
 
-    const changedPeriod = await updateThroughProtocol(app, "REST", id, { startTime: "2026-09-01", endTime: today });
+    const changedPeriod = await updateEmploymentRequest(app, id, { startTime: "2026-09-01", endTime: today });
     expect(changedPeriod.status).toBe(200);
-    await expectEmploymentDetail(app, "REST", id, { status: EmploymentStatus.Disable, endTime: today });
+    await expectEmploymentDetail(app, id, { status: EmploymentStatus.Disable, endTime: today });
   });
 
-  for (const stage of ["cascade", "audit", "outbox"] as const) {
-    test(`Period edit rolls back Employment, selected responsibilities and publication on ${stage} failure`, async () => {
-      const fixture = await seed();
-      const id = fixture.employment!.id;
-      const children = await seedAssignments(id, fixture.org.id);
-      const before = await facts();
+  test("period edit rolls back Employment, selected responsibilities and publication at each failure site", async () => {
+    const fixture = await seed();
+    const id = fixture.employment!.id;
+    const children = await seedAssignments(id, fixture.org.id);
+    const before = await facts();
+    for (const stage of ["cascade", "audit", "outbox"] as const) {
       const sentinel = new Error(`period ${stage} failure`);
       const subject = commands((tx) => ({
         ...tx,
@@ -702,29 +609,27 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         },
         auditService: {
           ...tx.auditService,
-          recordAuditLog: async (input) => {
-            await tx.auditService.recordAuditLog(input);
-            if (stage === "audit" && input.action === "admin.employment.update") throw sentinel;
-          },
+          recordAuditLog: failAfter(
+            tx.auditService.recordAuditLog,
+            sentinel,
+            (input) => stage === "audit" && input.action === "admin.employment.update",
+          ),
         },
         userDocumentInvalidation: {
           ...tx.userDocumentInvalidation,
-          recordChanges: async (changes) => {
-            await tx.userDocumentInvalidation.recordChanges(changes);
-            if (stage === "outbox") throw sentinel;
-          },
+          recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel, () => stage === "outbox"),
         },
       }));
 
-      const error = await failure(() =>
+      const error = await captureRejection(
         subject.update.execute({ employmentId: id, endTime: today, description: "Abort" }),
       );
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   for (const command of ["pause", "end"] as const) {
     test(`A concurrent period edit rechecks Employment after ${command} commits`, async () => {
@@ -749,10 +654,10 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
           ? first.availability.execute({ employmentId: id, command: "pause" })
           : first.end.execute({ employmentId: id });
       await Promise.race([entered.promise, firstPending]);
-      const app = employmentApp(commands(), fixture.user.id);
-      const secondPending = updateThroughProtocol(app, "REST", id, { startTime: today, endTime: null });
+      const app = await employmentApp(commands(), fixture.user.id);
+      const secondPending = updateEmploymentRequest(app, id, { startTime: today, endTime: null });
       try {
-        await waitForLock("employment");
+        await waitForPostgresLock(getHarness().sql, "employment");
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -762,7 +667,6 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       expect(response.status).toBe(command === "pause" ? 200 : 409);
       await expectEmploymentDetail(
         app,
-        "REST",
         id,
         command === "pause"
           ? { status: EmploymentStatus.Pause, startTime: today, endTime: null }
@@ -799,7 +703,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       let instant = new Date("2026-09-07T15:59:59Z");
       const clock = { nowDate: () => instant };
       const subject = commands(undefined, undefined, undefined, undefined, clock);
-      const app = employmentApp(subject, fixture.user.id);
+      const app = await employmentApp(subject, fixture.user.id);
       const otherTransaction = getHarness().sql.begin(async (tx) => {
         await tx`select id from organization_responsibility_assignment where id = ${children[1]!.id} for update`;
         locked.resolve();
@@ -810,22 +714,17 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       await Promise.race([locked.promise, otherTransaction]);
       const pending =
         command === "resume"
-          ? app.request(`/admin/employments/${id}/resume`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ expectedAncestorOrgCode: "ORG" }),
-            })
-          : updateThroughProtocol(
+          ? requestAdminJson(app, `/admin/employments/${id}/resume`, { expectedAncestorOrgCode: "ORG" })
+          : updateEmploymentRequest(
               app,
-              "REST",
               id,
               command === "initially future edit"
                 ? { startTime: "2026-09-08", endTime: "2026-09-09" }
                 : { endTime: today },
             );
       try {
-        await waitForLock("organization_responsibility_assignment");
-        const lockedEmployment = await failure(() =>
+        await waitForPostgresLock(getHarness().sql, "organization_responsibility_assignment");
+        const lockedEmployment = await captureRejection(
           getHarness().sql.begin(async (tx) => {
             await tx`select id from employment where id = ${id} for update nowait`;
           }),
@@ -839,7 +738,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       await otherTransaction;
       const response = await pending;
       expect(response.status).toBe(200);
-      await expectEmploymentDetail(app, "REST", id, {
+      await expectEmploymentDetail(app, id, {
         status: EmploymentStatus.Disable,
         endTime: command === "initially future edit" ? "2026-09-09" : "2026-09-08",
       });
@@ -863,282 +762,244 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       });
       return tx;
     });
-    const app = employmentApp(subject, fixture.user.id);
-    const response = await updateThroughProtocol(app, "tRPC", id, { startTime: "2026-09-09" });
+    const app = await employmentApp(subject, fixture.user.id);
+    const response = await updateEmploymentRequest(app, id, { startTime: "2026-09-09" });
     expect(response.status).toBe(500);
     const payload = await response.json();
-    expect(payload).toMatchObject({ error: { data: { serviceCode: "ADMIN_MUTATION_COMMITTED" } } });
-    await expectEmploymentDetail(app, "tRPC", id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
+    expect(payload).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED" });
+    await expectEmploymentDetail(app, id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
     const after = await facts();
     expect(after.audits).toMatchObject([{ action: "admin.employment.update", details: { changed: true } }]);
     await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id);
   });
 });
 describe("Employment mutations through production PostgreSQL UnitOfWork", () => {
-  for (const protocol of ["REST", "tRPC"] as const) {
-    const createPath = protocol === "REST" ? "/admin/employments" : "/rpc/create";
-    const createInput = { username: "holder", orgCode: "ORG", posCode: "POS" };
-    const tomorrow = "2026-09-08";
+  const createPath = "/admin/employments";
+  const createInput = { username: "holder", orgCode: "ORG", posCode: "POS" };
+  const tomorrow = "2026-09-08";
 
-    async function command(
-      app: ReturnType<typeof employmentApp>,
-      operation: "pause" | "resume" | "end" | "transfer" | "setPrimary",
-      id: number,
-      data: Record<string, unknown> = {},
-    ) {
-      const restOperation = operation === "setPrimary" ? "set-primary" : operation;
-      const path = protocol === "REST" ? "/admin/employments/" + id + "/" + restOperation : "/rpc/" + operation;
-      const body = protocol === "REST" ? data : operation === "transfer" ? { id, data } : { id, ...data };
-      const response = await app.request(path, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return { status: response.status, body: await response.json() };
+  async function command(
+    app: Awaited<ReturnType<typeof employmentApp>>,
+    operation: "pause" | "resume" | "end" | "transfer" | "setPrimary",
+    id: number,
+    data: Record<string, unknown> = {},
+  ) {
+    const restOperation = operation === "setPrimary" ? "set-primary" : operation;
+    const path = "/admin/employments/" + id + "/" + restOperation;
+    const body = data;
+    const response = await requestAdminJson(app, path, body);
+    return { status: response.status, body: await response.json() };
+  }
+
+  test.each([
+    { startTime: tomorrow, endTime: null, target: EmploymentStatus.Pending },
+    { startTime: today, endTime: tomorrow, target: EmploymentStatus.Enable },
+    { startTime: "2026-09-01", endTime: today, target: EmploymentStatus.Disable },
+  ])("pauses an open Employment and resumes it to state $target", async ({ startTime, endTime, target }) => {
+    const fixture = await seed(false);
+    const initiallyPending = target === EmploymentStatus.Pending;
+    const [row] = await getHarness()
+      .db.insert(employments)
+      .values({
+        ...fixture.value,
+        startTime,
+        endTime,
+        isPrimary: true,
+        status: initiallyPending ? EmploymentStatus.Pending : EmploymentStatus.Enable,
+      })
+      .returning();
+    const id = row!.id;
+    if (!initiallyPending) await seedAssignments(id, fixture.org.id);
+    const app = await employmentApp(commands(), fixture.user.id, fixture.org.id);
+    if (initiallyPending) {
+      const before = await facts();
+      const rejected = await command(app, "resume", id, { expectedAncestorOrgCode: "ORG" });
+      expect(rejected.status).toBe(409);
+      expect(await facts()).toEqual(before);
     }
 
-    test.each([
-      { startTime: tomorrow, endTime: null, target: EmploymentStatus.Pending },
-      { startTime: today, endTime: tomorrow, target: EmploymentStatus.Enable },
-      { startTime: "2026-09-01", endTime: today, target: EmploymentStatus.Disable },
-    ])(
-      protocol + " pauses an open Employment and resumes it to state $target",
-      async ({ startTime, endTime, target }) => {
-        const fixture = await seed(false);
-        const initiallyPending = target === EmploymentStatus.Pending;
-        const [row] = await getHarness()
-          .db.insert(employments)
-          .values({
-            ...fixture.value,
-            startTime,
-            endTime,
-            isPrimary: true,
-            status: initiallyPending ? EmploymentStatus.Pending : EmploymentStatus.Enable,
-          })
-          .returning();
-        const id = row!.id;
-        if (!initiallyPending) await seedAssignments(id, fixture.org.id);
-        const app = employmentApp(commands(), fixture.user.id, fixture.org.id);
-        if (initiallyPending) {
-          const before = await facts();
-          const rejected = await command(app, "resume", id, { expectedAncestorOrgCode: "ORG" });
-          expect(rejected.status).toBe(409);
-          expect(await facts()).toEqual(before);
-        }
-
-        const paused = await command(app, "pause", id);
-        expect(paused.status).toBe(200);
-        const afterPause = await facts();
-        expect(afterPause.employments[0]).toMatchObject({
-          status: EmploymentStatus.Pause,
-          startTime,
-          endTime,
-          isPrimary: true,
-        });
-        expect(afterPause.assignments.every((item) => item.status === AssignmentStatus.Pause)).toBe(true);
-
-        const resumed = await command(app, "resume", id, { expectedAncestorOrgCode: "ORG" });
-        expect(resumed.status).toBe(200);
-        const after = await facts();
-        const ended = target === EmploymentStatus.Disable;
-        expect(after.employments[0]).toMatchObject({ status: target, startTime, endTime, isPrimary: !ended });
-        expect(
-          after.assignments.every(
-            (item) => item.status === (ended ? AssignmentStatus.Disable : AssignmentStatus.Pause),
-          ),
-        ).toBe(true);
-        expect(after.audits.find((item) => item.action === "admin.employment.resume")?.details).toMatchObject({
-          changed: true,
-          fromStatus: EmploymentStatus.Pause,
-          toStatus: target,
-          previousPeriod: { startTime, endTime },
-          finalPeriod: { startTime, endTime },
-        });
-        if (ended) {
-          expect(after.audits).toContainEqual(
-            expect.objectContaining({
-              details: expect.objectContaining({ cause: { kind: "employment", action: "resume", employmentId: id } }),
-            }),
-          );
-        }
-        if (initiallyPending) {
-          const end = await command(app, "end", id);
-          expect(end.status).toBe(200);
-          expect((await facts()).employments[0]).toMatchObject({
-            status: EmploymentStatus.Disable,
-            startTime: null,
-            endTime: today,
-            isPrimary: false,
-          });
-        }
-      },
-    );
-
-    test(protocol + " transfers a Pending Employment immediately with an independent cutoff date", async () => {
-      const fixture = await seed(false);
-      const [row] = await getHarness()
-        .db.insert(employments)
-        .values({
-          ...fixture.value,
-          startTime: tomorrow,
-          endTime: "2026-09-15",
-          isPrimary: true,
-          status: EmploymentStatus.Pending,
-        })
-        .returning();
-      await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
-      const app = employmentApp(commands(), fixture.user.id);
-      const data = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: false };
-      const before = await facts();
-      for (const endTime of [today, "2026-09-06"]) {
-        const invalid = await command(app, "transfer", row!.id, { ...data, endTime });
-        expect(invalid.status).toBe(400);
-        expect(await facts()).toEqual(before);
-      }
-      const transferred = await command(app, "transfer", row!.id, { ...data, endTime: tomorrow });
-      expect(transferred.status).toBe(200);
-      const after = await facts();
-      expect(after.employments).toMatchObject([
-        { id: row!.id, status: EmploymentStatus.Disable, startTime: null, endTime: today, isPrimary: false },
-        { status: EmploymentStatus.Enable, startTime: today, endTime: tomorrow, isPrimary: false },
-      ]);
+    const paused = await command(app, "pause", id);
+    expect(paused.status).toBe(200);
+    const afterPause = await facts();
+    expect(afterPause.employments[0]).toMatchObject({
+      status: EmploymentStatus.Pause,
+      startTime,
+      endTime,
+      isPrimary: true,
     });
+    expect(afterPause.assignments.every((item) => item.status === AssignmentStatus.Pause)).toBe(true);
 
-    test(protocol + " lets HR set an in-scope Pending Primary and includes it in resignation", async () => {
-      const fixture = await seed();
-      const [position] = await getHarness()
-        .db.insert(positions)
-        .values({ posCode: "SECOND", posName: "Second" })
-        .returning();
-      await getHarness()
-        .db.update(employments)
-        .set({ isPrimary: true })
-        .where(eq(employments.id, fixture.employment!.id));
-      const [pending] = await getHarness()
-        .db.insert(employments)
-        .values({
-          ...fixture.value,
-          posId: position!.id,
-          startTime: tomorrow,
-          status: EmploymentStatus.Pending,
-        })
-        .returning();
-      const subject = commands();
-      const app = employmentApp(subject, fixture.user.id, fixture.org.id);
-      const result = await command(app, "setPrimary", pending!.id);
-      expect(result.status).toBe(200);
-      expect((await facts()).employments.map(({ isPrimary }) => isPrimary)).toEqual([false, true]);
-
-      const resigned = await app.request(
-        protocol === "REST" ? "/admin/employments/users/holder/resign" : "/rpc/resignUser",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ username: "holder" }),
-        },
+    const resumed = await command(app, "resume", id, { expectedAncestorOrgCode: "ORG" });
+    expect(resumed.status).toBe(200);
+    const after = await facts();
+    const ended = target === EmploymentStatus.Disable;
+    expect(after.employments[0]).toMatchObject({ status: target, startTime, endTime, isPrimary: !ended });
+    expect(
+      after.assignments.every((item) => item.status === (ended ? AssignmentStatus.Disable : AssignmentStatus.Pause)),
+    ).toBe(true);
+    expect(after.audits.find((item) => item.action === "admin.employment.resume")?.details).toMatchObject({
+      changed: true,
+      fromStatus: EmploymentStatus.Pause,
+      toStatus: target,
+      previousPeriod: { startTime, endTime },
+      finalPeriod: { startTime, endTime },
+    });
+    if (ended) {
+      expect(after.audits).toContainEqual(
+        expect.objectContaining({
+          details: expect.objectContaining({ cause: { kind: "employment", action: "resume", employmentId: id } }),
+        }),
       );
-      expect(resigned.status).toBe(200);
-      const after = await facts();
-      expect(after.employments).toMatchObject([
-        { status: EmploymentStatus.Disable, isPrimary: false, endTime: today },
-        { status: EmploymentStatus.Disable, isPrimary: false, startTime: null, endTime: today },
-      ]);
-      expect(after.users[0]?.status).toBe(UserStatus.Disable);
-    });
-
-    test(protocol + " conceals a Pending Employment outside HR scope without writing", async () => {
-      const fixture = await seed(false);
-      const [row] = await getHarness()
-        .db.insert(employments)
-        .values({
-          ...fixture.value,
-          startTime: tomorrow,
-          status: EmploymentStatus.Pending,
-        })
-        .returning();
-      const app = employmentApp(commands(), fixture.user.id, fixture.org.id + 100);
-      const before = await facts();
-      const denied = await command(app, "pause", row!.id);
-      expect(denied.status).toBe(404);
-      expect(await facts()).toEqual(before);
-    });
-    const periods = [
-      { input: {}, startTime: today, endTime: null, status: EmploymentStatus.Enable },
-      { input: { startTime: today }, startTime: today, endTime: null, status: EmploymentStatus.Enable },
-      {
-        input: { startTime: "2026-09-06", endTime: "2026-09-08" },
-        startTime: "2026-09-06",
-        endTime: "2026-09-08",
-        status: EmploymentStatus.Enable,
-      },
-      {
-        input: { startTime: "2026-09-08", endTime: null },
-        startTime: "2026-09-08",
-        endTime: null,
-        status: EmploymentStatus.Pending,
-      },
-      {
-        input: { startTime: null, endTime: "2026-09-08" },
+    }
+    if (initiallyPending) {
+      const end = await command(app, "end", id);
+      expect(end.status).toBe(200);
+      expect((await facts()).employments[0]).toMatchObject({
+        status: EmploymentStatus.Disable,
         startTime: null,
-        endTime: "2026-09-08",
-        status: EmploymentStatus.Enable,
-      },
-    ];
-    test.each(periods)(
-      protocol + " creates and reads the committed period %#",
-      async ({ input, startTime, endTime, status }) => {
-        const fixture = await seed(false);
-        const app = employmentApp(commands(), fixture.user.id);
-        const response = await app.request(createPath, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...createInput, ...input }),
-        });
-        const created = await response.json();
-        expect(response.status).toBe(200);
-        const [row] = (await facts()).employments;
-        const id = row!.id;
-        const result = { changed: true, result: { id } };
-        expect(created).toMatchObject(protocol === "REST" ? { data: result } : { result: { data: result } });
-        const detailPath =
-          protocol === "REST"
-            ? "/admin/employments/" + id
-            : "/rpc/detail?input=" + encodeURIComponent(JSON.stringify({ id }));
-        const detailResponse = await app.request(detailPath);
-        const detail = await detailResponse.json();
-        expect(detailResponse.status).toBe(200);
-        const dates = { startTime, endTime, status };
-        expect(detail).toMatchObject(protocol === "REST" ? { data: dates } : { result: { data: dates } });
-        expect(row).toMatchObject(dates);
-      },
-    );
-
-    test.each([
-      { startTime: "2026-02-30" },
-      { startTime: "0000-01-01" },
-      { startTime: "2026-09-07T00:00:00Z" },
-      { startTime: today, endTime: today },
-      { startTime: "2026-09-08", endTime: today },
-      { endTime: today },
-      { endTime: "2026-09-06" },
-    ])(protocol + " rejects an invalid or expired creation period %#", async (period) => {
-      const fixture = await seed(false);
-      const app = employmentApp(commands(), fixture.user.id);
-      const before = await facts();
-      const response = await app.request(createPath, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...createInput, ...period, isPrimary: true }),
+        endTime: today,
+        isPrimary: false,
       });
-      const schemaRejected =
-        period.startTime === "2026-02-30" ||
-        period.startTime === "0000-01-01" ||
-        period.startTime === "2026-09-07T00:00:00Z";
-      expect(response.status).toBe(protocol === "REST" && schemaRejected ? 422 : 400);
-      const after = await facts();
-      expect(after).toEqual(before);
-    });
-  }
+    }
+  });
+
+  test("transfers a Pending Employment immediately with an independent cutoff date", async () => {
+    const fixture = await seed(false);
+    const [row] = await getHarness()
+      .db.insert(employments)
+      .values({
+        ...fixture.value,
+        startTime: tomorrow,
+        endTime: "2026-09-15",
+        isPrimary: true,
+        status: EmploymentStatus.Pending,
+      })
+      .returning();
+    await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+    const app = await employmentApp(commands(), fixture.user.id);
+    const data = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: false };
+    const before = await facts();
+    for (const endTime of [today, "2026-09-06"]) {
+      const invalid = await command(app, "transfer", row!.id, { ...data, endTime });
+      expect(invalid.status).toBe(400);
+      expect(await facts()).toEqual(before);
+    }
+    const transferred = await command(app, "transfer", row!.id, { ...data, endTime: tomorrow });
+    expect(transferred.status).toBe(200);
+    const after = await facts();
+    expect(after.employments).toMatchObject([
+      { id: row!.id, status: EmploymentStatus.Disable, startTime: null, endTime: today, isPrimary: false },
+      { status: EmploymentStatus.Enable, startTime: today, endTime: tomorrow, isPrimary: false },
+    ]);
+  });
+
+  test("lets HR set an in-scope Pending Primary and includes it in resignation", async () => {
+    const fixture = await seed();
+    const position = await seedPosition(getHarness().db, { posCode: "SECOND", posName: "Second" });
+    await getHarness()
+      .db.update(employments)
+      .set({ isPrimary: true })
+      .where(eq(employments.id, fixture.employment!.id));
+    const [pending] = await getHarness()
+      .db.insert(employments)
+      .values({
+        ...fixture.value,
+        posId: position.id,
+        startTime: tomorrow,
+        status: EmploymentStatus.Pending,
+      })
+      .returning();
+    const subject = commands();
+    const app = await employmentApp(subject, fixture.user.id, fixture.org.id);
+    const result = await command(app, "setPrimary", pending!.id);
+    expect(result.status).toBe(200);
+    expect((await facts()).employments.map(({ isPrimary }) => isPrimary)).toEqual([false, true]);
+
+    const resigned = await requestAdminJson(app, "/admin/employments/users/holder/resign", { username: "holder" });
+    expect(resigned.status).toBe(200);
+    const after = await facts();
+    expect(after.employments).toMatchObject([
+      { status: EmploymentStatus.Disable, isPrimary: false, endTime: today },
+      { status: EmploymentStatus.Disable, isPrimary: false, startTime: null, endTime: today },
+    ]);
+    expect(after.users[0]?.status).toBe(UserStatus.Disable);
+  });
+
+  test("conceals a Pending Employment outside HR scope without writing", async () => {
+    const fixture = await seed(false);
+    const [row] = await getHarness()
+      .db.insert(employments)
+      .values({
+        ...fixture.value,
+        startTime: tomorrow,
+        status: EmploymentStatus.Pending,
+      })
+      .returning();
+    const app = await employmentApp(commands(), fixture.user.id, (await seedOrganization(getHarness().db)).id);
+    const before = await facts();
+    const denied = await command(app, "pause", row!.id);
+    expect(denied.status).toBe(404);
+    expect(await facts()).toEqual(before);
+  });
+  const periods = [
+    { input: {}, startTime: today, endTime: null, status: EmploymentStatus.Enable },
+    { input: { startTime: today }, startTime: today, endTime: null, status: EmploymentStatus.Enable },
+    {
+      input: { startTime: "2026-09-06", endTime: "2026-09-08" },
+      startTime: "2026-09-06",
+      endTime: "2026-09-08",
+      status: EmploymentStatus.Enable,
+    },
+    {
+      input: { startTime: "2026-09-08", endTime: null },
+      startTime: "2026-09-08",
+      endTime: null,
+      status: EmploymentStatus.Pending,
+    },
+    {
+      input: { startTime: null, endTime: "2026-09-08" },
+      startTime: null,
+      endTime: "2026-09-08",
+      status: EmploymentStatus.Enable,
+    },
+  ];
+  test.each(periods)("creates and reads the committed period %#", async ({ input, startTime, endTime, status }) => {
+    const fixture = await seed(false);
+    const app = await employmentApp(commands(), fixture.user.id);
+    const response = await requestAdminJson(app, createPath, { ...createInput, ...input });
+    const created = await response.json();
+    expect(response.status).toBe(200);
+    const [row] = (await facts()).employments;
+    const id = row!.id;
+    const result = { changed: true, result: { id } };
+    expect(created).toMatchObject({ data: result });
+    const detailPath = "/admin/employments/" + id;
+    const detailResponse = await app.request(detailPath);
+    const detail = await detailResponse.json();
+    expect(detailResponse.status).toBe(200);
+    const dates = { startTime, endTime, status };
+    expect(detail).toMatchObject({ data: dates });
+    expect(row).toMatchObject(dates);
+  });
+
+  test("rejects malformed dates and invalid or expired periods without creating an Employment", async () => {
+    const { user } = await seed(false);
+    const app = await employmentApp(commands(), user.id);
+    const before = await facts();
+    for (const [period, status] of [
+      [{ startTime: "2026-02-30" }, 422],
+      [{ startTime: "0000-01-01" }, 422],
+      [{ startTime: "2026-09-07T00:00:00Z" }, 422],
+      [{ startTime: today, endTime: today }, 400],
+      [{ startTime: "2026-09-08", endTime: today }, 400],
+      [{ endTime: today }, 400],
+      [{ endTime: "2026-09-06" }, 400],
+    ] as const) {
+      const response = await requestAdminJson(app, createPath, { ...createInput, ...period, isPrimary: true });
+      expect(response.status).toBe(status);
+      expect(await facts()).toEqual(before);
+    }
+  });
 
   for (const scoped of [false, true]) {
     for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
@@ -1154,7 +1015,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             { authorization },
           );
         if (status === UserStatus.Disable) {
-          const error = await failure(operation);
+          const error = await captureRejection(operation());
           expect(error).toMatchObject({ httpStatus: 409, message: "用户已停用，不能新增任职或转岗" });
           const after = await facts();
           expect(after).toEqual(before);
@@ -1212,7 +1073,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const authorization = await employmentAuthorization(fixture.org.id, scoped);
       const subject = commands();
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         subject.transfer.execute(
           { employmentId: id, newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true },
           { authorization },
@@ -1260,7 +1121,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         isPrimary: false,
       });
       expect(before.assignments.every((row) => row.status === AssignmentStatus.Disable)).toBe(true);
-      const error = await failure(() =>
+      const error = await captureRejection(
         subject.availability.execute(
           { employmentId: id, command: "resume", expectedAncestorOrgCode: "ORG" },
           { authorization },
@@ -1272,196 +1133,171 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
   }
 
-  for (const protocol of ["REST", "tRPC"] as const) {
-    test(`${protocol} ends, transfers and resigns using the same Beijing date and retains original dates in audit`, async () => {
-      const fixture = await seed();
-      const original = fixture.employment;
-      const [secondPosition] = await getHarness()
-        .db.insert(positions)
-        .values([
-          { posCode: "SECOND", posName: "Second" },
-          { posCode: "DEST", posName: "Destination" },
-        ])
-        .returning();
-      if (!original || !secondPosition) throw new Error("Missing Employment fixture");
-      const [second] = await getHarness()
-        .db.insert(employments)
-        .values({ ...fixture.value, posId: secondPosition.id, isPrimary: true, startTime: today })
-        .returning();
-      if (!second) throw new Error("Missing second Employment fixture");
-      await getHarness()
-        .db.update(employments)
-        .set({ startTime: "2026-10-01", endTime: "2026-10-31" })
-        .where(eq(employments.id, original.id));
-      await seedAssignments(original.id, fixture.org.id);
-      const subject = commands(undefined, undefined, undefined, fixture.user.subjectIdentifier);
-      const app = employmentApp(subject, fixture.user.id);
-      const detailPath =
-        protocol === "REST"
-          ? `/admin/employments/${original.id}`
-          : `/rpc/detail?input=${encodeURIComponent(JSON.stringify({ id: original.id }))}`;
-      async function expectPeriod(startTime: string | null, endTime: string | null, status: EmploymentStatus) {
-        const response = await app.request(detailPath);
-        const detail = await response.json();
-        expect(response.status).toBe(200);
-        const dates = { startTime, endTime, status };
-        expect(detail).toMatchObject(protocol === "REST" ? { data: dates } : { result: { data: dates } });
+  test(`ends, transfers and resigns using the same Beijing date and retains original dates in audit`, async () => {
+    const fixture = await seed();
+    const original = fixture.employment;
+    const [secondPosition] = await getHarness()
+      .db.insert(positions)
+      .values([
+        { posCode: "SECOND", posName: "Second" },
+        { posCode: "DEST", posName: "Destination" },
+      ])
+      .returning();
+    if (!original || !secondPosition) throw new Error("Missing Employment fixture");
+    const [second] = await getHarness()
+      .db.insert(employments)
+      .values({ ...fixture.value, posId: secondPosition.id, isPrimary: true, startTime: today })
+      .returning();
+    if (!second) throw new Error("Missing second Employment fixture");
+    await getHarness()
+      .db.update(employments)
+      .set({ startTime: "2026-10-01", endTime: "2026-10-31" })
+      .where(eq(employments.id, original.id));
+    await seedAssignments(original.id, fixture.org.id);
+    const subject = commands(undefined, undefined, undefined, fixture.user.subjectIdentifier);
+    const app = await employmentApp(subject, fixture.user.id);
+    const detailPath = `/admin/employments/${original.id}`;
+    async function expectPeriod(startTime: string | null, endTime: string | null, status: EmploymentStatus) {
+      const response = await app.request(detailPath);
+      const detail = await response.json();
+      expect(response.status).toBe(200);
+      const dates = { startTime, endTime, status };
+      expect(detail).toMatchObject({ data: dates });
+    }
+    await expectPeriod("2026-10-01", "2026-10-31", EmploymentStatus.Enable);
+    const transferInput = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
+    const actions = [
+      {
+        rest: { path: `/admin/employments/${original.id}/end` },
+        result: null,
+      },
+      {
+        rest: { path: `/admin/employments/${second.id}/transfer`, input: transferInput },
+        result: { id: expect.any(Number) },
+      },
+      {
+        rest: { path: "/admin/employments/users/holder/resign" },
+        result: null,
+      },
+    ];
+    for (const action of actions) {
+      const { path, input } = action.rest;
+      const response = await requestAdminJson(app, path, input);
+      const result = await response.json();
+      expect(response.status).toBe(200);
+      const mutation = { changed: true, result: action.result };
+      expect(result).toMatchObject({ data: mutation });
+      if (action !== actions[2]) {
+        const [user] = await getHarness().db.select().from(users).where(eq(users.id, fixture.user.id));
+        expect(user?.status).toBe(UserStatus.Enable);
+        expect(subject.revokeUserSessions).not.toHaveBeenCalled();
       }
-      await expectPeriod("2026-10-01", "2026-10-31", EmploymentStatus.Enable);
-      const transferInput = { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
-      const actions = [
-        {
-          rest: { path: `/admin/employments/${original.id}/end` },
-          rpc: { path: "/rpc/end", input: { id: original.id } },
-          result: null,
-        },
-        {
-          rest: { path: `/admin/employments/${second.id}/transfer`, input: transferInput },
-          rpc: { path: "/rpc/transfer", input: { id: second.id, data: transferInput } },
-          result: { id: expect.any(Number) },
-        },
-        {
-          rest: { path: "/admin/employments/users/holder/resign" },
-          rpc: { path: "/rpc/resignUser", input: { username: "holder" } },
-          result: null,
-        },
-      ];
-      for (const action of actions) {
-        const { path, input } = protocol === "REST" ? action.rest : action.rpc;
-        const response = await app.request(path, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(input),
-        });
-        const result = await response.json();
-        expect(response.status).toBe(200);
-        const mutation = { changed: true, result: action.result };
-        expect(result).toMatchObject(protocol === "REST" ? { data: mutation } : { result: { data: mutation } });
-        if (action !== actions[2]) {
-          const [user] = await getHarness().db.select().from(users).where(eq(users.id, fixture.user.id));
-          expect(user?.status).toBe(UserStatus.Enable);
-          expect(subject.revokeUserSessions).not.toHaveBeenCalled();
-        }
-        if (action === actions[1]) {
-          const [created] = await getHarness()
-            .db.select()
-            .from(employments)
-            .where(eq(employments.status, EmploymentStatus.Enable));
-          expect(created).toMatchObject({ startTime: today, endTime: null, isPrimary: true });
-        }
+      if (action === actions[1]) {
+        const [created] = await getHarness()
+          .db.select()
+          .from(employments)
+          .where(eq(employments.status, EmploymentStatus.Enable));
+        expect(created).toMatchObject({ startTime: today, endTime: null, isPrimary: true });
       }
-      await expectPeriod(null, today, EmploymentStatus.Disable);
-      const after = await facts();
-      expect(after.users[0]?.status).toBe(UserStatus.Disable);
-      expect(subject.revokeUserSessions).toHaveBeenCalledTimes(1);
-      expect(
-        after.employments.map(({ status, isPrimary, startTime, endTime }) => ({
-          status,
-          isPrimary,
-          startTime,
-          endTime,
-        })),
-      ).toEqual(
-        Array.from({ length: 3 }, () => ({
-          status: EmploymentStatus.Disable,
-          isPrimary: false,
-          startTime: null,
-          endTime: today,
-        })),
-      );
-      const finalPeriod = { startTime: null, endTime: today };
-      expect(after.audits.map(({ action, eventTime }) => ({ action, eventTime }))).toEqual(
-        [
-          "admin.organization_responsibility_assignment.end",
-          "admin.organization_responsibility_assignment.end",
-          "admin.employment.end",
-          "admin.employment.transfer",
-          "admin.employment.resign_user",
-        ].map((action) => ({ action, eventTime: now })),
-      );
-      expect(after.audits.find((entry) => entry.action === "admin.employment.end")?.details).toMatchObject({
-        previousPeriod: { startTime: "2026-10-01", endTime: "2026-10-31" },
-        finalPeriod,
-      });
-      expect(after.audits.find((entry) => entry.action === "admin.employment.transfer")?.details).toMatchObject({
-        previousPeriod: { startTime: today, endTime: null },
-        finalPeriod,
-      });
-      expect(after.audits.find((entry) => entry.action === "admin.employment.resign_user")?.details).toMatchObject({
-        endedEmployments: [{ previousPeriod: { startTime: today, endTime: null }, finalPeriod }],
-      });
-      expect(after.assignments.map(({ status, endTime }) => ({ status, endTime }))).toEqual([
-        { status: AssignmentStatus.Disable, endTime: now },
-        { status: AssignmentStatus.Disable, endTime: now },
-      ]);
-      await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-        "employment",
-        "organization-responsibility-assignment",
-        "user",
-      ]);
+    }
+    await expectPeriod(null, today, EmploymentStatus.Disable);
+    const after = await facts();
+    expect(after.users[0]?.status).toBe(UserStatus.Disable);
+    expect(subject.revokeUserSessions).toHaveBeenCalledTimes(1);
+    expect(
+      after.employments.map(({ status, isPrimary, startTime, endTime }) => ({
+        status,
+        isPrimary,
+        startTime,
+        endTime,
+      })),
+    ).toEqual(
+      Array.from({ length: 3 }, () => ({
+        status: EmploymentStatus.Disable,
+        isPrimary: false,
+        startTime: null,
+        endTime: today,
+      })),
+    );
+    const finalPeriod = { startTime: null, endTime: today };
+    expect(after.audits.map(({ action, eventTime }) => ({ action, eventTime }))).toEqual(
+      [
+        "admin.organization_responsibility_assignment.end",
+        "admin.organization_responsibility_assignment.end",
+        "admin.employment.end",
+        "admin.employment.transfer",
+        "admin.employment.resign_user",
+      ].map((action) => ({ action, eventTime: now })),
+    );
+    expect(after.audits.find((entry) => entry.action === "admin.employment.end")?.details).toMatchObject({
+      previousPeriod: { startTime: "2026-10-01", endTime: "2026-10-31" },
+      finalPeriod,
     });
+    expect(after.audits.find((entry) => entry.action === "admin.employment.transfer")?.details).toMatchObject({
+      previousPeriod: { startTime: today, endTime: null },
+      finalPeriod,
+    });
+    expect(after.audits.find((entry) => entry.action === "admin.employment.resign_user")?.details).toMatchObject({
+      endedEmployments: [{ previousPeriod: { startTime: today, endTime: null }, finalPeriod }],
+    });
+    expect(after.assignments.map(({ status, endTime }) => ({ status, endTime }))).toEqual([
+      { status: AssignmentStatus.Disable, endTime: now },
+      { status: AssignmentStatus.Disable, endTime: now },
+    ]);
+    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
+      "employment",
+      "organization-responsibility-assignment",
+      "user",
+    ]);
+  });
 
-    test(`${protocol} uses the current User status for stale create/transfer requests and returns a stable rejection`, async () => {
-      const fixture = await seed();
-      await seedAssignments(fixture.employment!.id, fixture.org.id);
-      await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
-      const subject = commands();
-      const app = employmentApp(subject, fixture.user.id);
-      const visible = await app.request(`/admin/employments/${fixture.employment!.id}`);
-      const visibleBody = await visible.json();
-      expect(visibleBody).toMatchObject({ data: { allowedActions: { transfer: { allowed: true } } } });
-      await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
-      const before = await facts();
-      for (const command of ["create", "transfer"] as const) {
-        const body =
-          command === "create"
-            ? { username: "holder", orgCode: "ORG", posCode: "DEST", isPrimary: true }
-            : { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
-        const path =
-          protocol === "REST"
-            ? command === "create"
-              ? "/admin/employments"
-              : `/admin/employments/${fixture.employment!.id}/transfer`
-            : `/rpc/${command}`;
-        const response = await app.request(path, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(
-            protocol === "tRPC" && command === "transfer" ? { id: fixture.employment!.id, data: body } : body,
-          ),
-        });
-        const result = await response.json();
-        expect(response.status).toBe(409);
-        expect(result).toMatchObject(
-          protocol === "REST"
-            ? { code: "EMPLOYMENT.USER_DISABLED" }
-            : { error: { data: { code: "CONFLICT", serviceCode: "EMPLOYMENT.USER_DISABLED" } } },
-        );
-        const after = await facts();
-        expect(after).toEqual(before);
-      }
-      const refreshed = await app.request(`/admin/employments/${fixture.employment!.id}`);
-      const refreshedBody = await refreshed.json();
-      expect(refreshedBody).toMatchObject({
-        data: {
-          allowedActions: {
-            transfer: { allowed: false, reason: "USER_DISABLED" },
-            pause: { allowed: true },
-            end: { allowed: true },
-            setPrimary: { allowed: true },
-          },
+  test(`uses the current User status for stale create/transfer requests and returns a stable rejection`, async () => {
+    const fixture = await seed();
+    await seedAssignments(fixture.employment!.id, fixture.org.id);
+    await getHarness().db.insert(positions).values({ posCode: "DEST", posName: "Destination" });
+    const subject = commands();
+    const app = await employmentApp(subject, fixture.user.id);
+    const visible = await app.request(`/admin/employments/${fixture.employment!.id}`);
+    const visibleBody = await visible.json();
+    expect(visibleBody).toMatchObject({ data: { allowedActions: { transfer: { allowed: true } } } });
+    await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.user.id));
+    const before = await facts();
+    for (const command of ["create", "transfer"] as const) {
+      const body =
+        command === "create"
+          ? { username: "holder", orgCode: "ORG", posCode: "DEST", isPrimary: true }
+          : { newOrgCode: "ORG", newPosCode: "DEST", isPrimary: true };
+      const path =
+        command === "create" ? "/admin/employments" : `/admin/employments/${fixture.employment!.id}/transfer`;
+      const response = await requestAdminJson(app, path, body);
+      const result = await response.json();
+      expect(response.status).toBe(409);
+      expect(result).toMatchObject({ code: "EMPLOYMENT.USER_DISABLED" });
+      const after = await facts();
+      expect(after).toEqual(before);
+    }
+    const refreshed = await app.request(`/admin/employments/${fixture.employment!.id}`);
+    const refreshedBody = await refreshed.json();
+    expect(refreshedBody).toMatchObject({
+      data: {
+        allowedActions: {
+          transfer: { allowed: false, reason: "USER_DISABLED" },
+          pause: { allowed: true },
+          end: { allowed: true },
+          setPrimary: { allowed: true },
         },
-      });
+      },
     });
-  }
+  });
 
   test("creates an enabled Employment with both dates unset when the Admin command clears the start date", async () => {
     const fixture = await seed(false);
-    const app = employmentApp(commands(), fixture.user.id);
-    const response = await app.request("/admin/employments", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "holder", orgCode: "ORG", posCode: "POS", startTime: null }),
+    const app = await employmentApp(commands(), fixture.user.id);
+    const response = await requestAdminJson(app, "/admin/employments", {
+      username: "holder",
+      orgCode: "ORG",
+      posCode: "POS",
+      startTime: null,
     });
     expect(response.status).toBe(200);
     const created = await facts();
@@ -1527,7 +1363,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             });
       let opposite: Promise<unknown> | undefined;
       try {
-        await waitForLock("employment");
+        await waitForPostgresLock(getHarness().sql, "employment");
         // If the command locks its URL target first, this real NOWAIT fails.
         await getHarness().sql.begin(async (tx) => {
           await tx`select id from employment where id = ${higher!.id} for update nowait`;
@@ -1536,7 +1372,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           await tx`select id from position where id in (${otherPosition!.id}, ${destination!.id}) for update nowait`;
         });
         opposite = commands().primary.execute({ command: "clear", employmentId: lowId });
-        await waitForLock("employment", 2);
+        await waitForPostgresLock(getHarness().sql, "employment", 2);
       } finally {
         release.resolve();
         await Promise.allSettled([blocker, pending, ...(opposite ? [opposite] : [])]);
@@ -1588,14 +1424,14 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
     let transferPending: ReturnType<typeof subject.transfer.execute> | undefined;
     try {
-      await waitForLock("employment");
+      await waitForPostgresLock(getHarness().sql, "employment");
       transferPending = subject.transfer.execute({
         employmentId: higher!.id,
         newOrgCode: "ORG",
         newPosCode: "TRANSFER",
         isPrimary: true,
       });
-      await waitForLock("employment", 2);
+      await waitForPostgresLock(getHarness().sql, "employment", 2);
       // Both commands selected the same two existing rows. Neither may prelock the higher row.
       await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${higher!.id} for update nowait`;
@@ -1653,26 +1489,22 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const release = Promise.withResolvers<void>();
       let instant = new Date("2026-09-07T15:59:59Z");
       const subject = commands(undefined, undefined, undefined, undefined, { nowDate: () => instant });
-      const app = employmentApp(subject, fixture.user.id);
+      const app = await employmentApp(subject, fixture.user.id);
       const blocker = getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${id} for update`;
         entered.resolve();
         await release.promise;
       });
       await Promise.race([entered.promise, blocker]);
-      const pending = app.request("/admin/employments", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          username: "holder",
-          orgCode: "ORG",
-          posCode: "NEW",
-          isPrimary: true,
-          ...(expired ? { endTime: "2026-09-08" } : {}),
-        }),
+      const pending = requestAdminJson(app, "/admin/employments", {
+        username: "holder",
+        orgCode: "ORG",
+        posCode: "NEW",
+        isPrimary: true,
+        ...(expired ? { endTime: "2026-09-08" } : {}),
       });
       try {
-        await waitForLock("employment");
+        await waitForPostgresLock(getHarness().sql, "employment");
         instant = new Date("2026-09-07T16:00:00Z");
       } finally {
         release.resolve();
@@ -1695,43 +1527,46 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     },
   );
 
-  for (const command of ["set", "clear"] as const) {
-    test(`Primary ${command} audit failure leaves no committed business, audit or dirty changes`, async () => {
-      const fixture = await seed();
-      const sentinel = new Error("primary audit failure");
-      const subject = commands((tx) => ({
-        ...tx,
-        auditService: {
-          ...tx.auditService,
-          recordAuditLog: async (input) => {
-            await tx.auditService.recordAuditLog(input);
-            throw sentinel;
-          },
-        },
-      }));
-      const before = await facts();
-      const error = await failure(() => subject.primary.execute({ command, employmentId: fixture.employment!.id }));
+  test("Primary creation, set, and clear roll back Employment, audit and publication when audit fails", async () => {
+    const fixture = await seed();
+    await getHarness().db.insert(positions).values({ posCode: "NEW", posName: "New position" });
+    const sentinel = new Error("primary audit failure");
+    const subject = commands((tx) => ({
+      ...tx,
+      auditService: {
+        ...tx.auditService,
+        recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
+      },
+    }));
+    const before = await facts();
+    const employmentId = fixture.employment!.id;
+    for (const command of [
+      () => subject.primary.execute({ command: "set", employmentId }),
+      () => subject.primary.execute({ command: "clear", employmentId }),
+      () => subject.create.execute({ username: "holder", orgCode: "ORG", posCode: "NEW", isPrimary: true }),
+    ]) {
+      const error = await captureRejection(command());
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
-  for (const stage of ["audit", "dirty", "unique"] as const) {
-    test(`Transfer ${stage} failure rolls back old tenure, responsibilities, prior Primary, audit and dirty`, async () => {
-      const fixture = await seed();
-      await seedAssignments(fixture.employment!.id, fixture.org.id);
-      const [primaryPosition, destination] = await getHarness()
-        .db.insert(positions)
-        .values([
-          { posCode: "PRIMARY", posName: "Primary" },
-          { posCode: "DEST", posName: "Destination" },
-        ])
-        .returning();
-      await getHarness()
-        .db.insert(employments)
-        .values({ ...fixture.value, posId: primaryPosition!.id, isPrimary: true });
+  test("Transfer rolls back the old tenure, responsibilities, previous Primary, audit and publication at each failure site", async () => {
+    const fixture = await seed();
+    await seedAssignments(fixture.employment!.id, fixture.org.id);
+    const [primaryPosition, destination] = await getHarness()
+      .db.insert(positions)
+      .values([
+        { posCode: "PRIMARY", posName: "Primary" },
+        { posCode: "DEST", posName: "Destination" },
+      ])
+      .returning();
+    await getHarness()
+      .db.insert(employments)
+      .values({ ...fixture.value, posId: primaryPosition!.id, isPrimary: true });
+    for (const stage of ["audit", "dirty", "unique"] as const) {
       const sentinel = new Error(`transfer ${stage}`);
       let contenderId: number | undefined;
       const subject = commands((tx) => ({
@@ -1740,20 +1575,18 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           ? {
               auditService: {
                 ...tx.auditService,
-                recordAuditLog: async (input) => {
-                  await tx.auditService.recordAuditLog(input);
-                  if (input.action === "admin.employment.transfer") throw sentinel;
-                },
+                recordAuditLog: failAfter(
+                  tx.auditService.recordAuditLog,
+                  sentinel,
+                  (input) => input.action === "admin.employment.transfer",
+                ),
               },
             }
           : {}),
         ...(stage === "dirty"
           ? {
               userDocumentInvalidation: {
-                recordChanges: async (changes) => {
-                  await tx.userDocumentInvalidation.recordChanges(changes);
-                  throw sentinel;
-                },
+                recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
               },
             }
           : {}),
@@ -1778,7 +1611,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           : {}),
       }));
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         subject.transfer.execute({
           employmentId: fixture.employment!.id,
           newOrgCode: "ORG",
@@ -1791,8 +1624,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const after = await facts();
       expect({ ...after, employments: after.employments.filter((row) => row.id !== contenderId) }).toEqual(before);
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   test("Transfer retains already ended responsibility time and cannot rewrite the old tenure on retry", async () => {
     const fixture = await seed();
@@ -1827,7 +1660,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.assignments.map((row) => row.endTime)).toEqual([historicalEnd, now]);
     expect(after.audits).toHaveLength(2);
     await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
-    const retry = await failure(() => subject.transfer.execute(input));
+    const retry = await captureRejection(subject.transfer.execute(input));
     expect(retry).toBeInstanceOf(EmploymentNotEditableError);
     const afterRetry = await facts();
     expect(afterRetry).toEqual(after);
@@ -1860,7 +1693,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             ? second.end.execute({ employmentId: id })
             : second.availability.execute({ employmentId: id, command: "pause" });
       try {
-        await waitForLock("employment");
+        await waitForPostgresLock(getHarness().sql, "employment");
         await getHarness().sql.begin(async (tx) => {
           await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
           await tx`select id from organization where id = ${fixture.org.id} for update nowait`;
@@ -1890,7 +1723,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const id = fixture.employment!.id;
     const subject = commands();
     const initial = await facts();
-    const empty = await failure(() => subject.update.execute({ employmentId: id }));
+    const empty = await captureRejection(subject.update.execute({ employmentId: id }));
     expect(empty).toBeInstanceOf(BadRequestError);
     const edit = await subject.update.execute({ employmentId: id, description: null });
     expect(edit).toEqual({ changed: false, result: null });
@@ -1915,7 +1748,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.dirty).toEqual(ended.dirty);
     expect(after.audits.at(-1)!.details).toMatchObject({ changed: false });
     for (const command of ["resume", "pause"] as const) {
-      const error = await failure(() =>
+      const error = await captureRejection(
         subject.availability.execute({ employmentId: id, command, expectedAncestorOrgCode: "ORG" }),
       );
       expect(error).toBeInstanceOf(EmploymentNotEditableError);
@@ -1924,10 +1757,10 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(afterInvalid).toEqual(after);
   });
 
-  for (const stage of ["cascade", "audit", "dirty"] as const) {
-    test(`${stage} failure rolls back Employment, selected children, audit and dirty`, async () => {
-      const fixture = await seed();
-      await seedAssignments(fixture.employment!.id, fixture.org.id);
+  test("ending Employment rolls back selected responsibilities, audit and publication at each failure site", async () => {
+    const fixture = await seed();
+    await seedAssignments(fixture.employment!.id, fixture.org.id);
+    for (const stage of ["cascade", "audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage}`);
       const subject = commands((tx) => {
         if (stage === "cascade") {
@@ -1947,31 +1780,25 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             ...tx,
             auditService: {
               ...tx.auditService,
-              recordAuditLog: async (input) => {
-                await tx.auditService.recordAuditLog(input);
-                throw sentinel;
-              },
+              recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
             },
           };
         }
         return {
           ...tx,
           userDocumentInvalidation: {
-            recordChanges: async (changes) => {
-              await tx.userDocumentInvalidation.recordChanges(changes);
-              throw sentinel;
-            },
+            recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
           },
         };
       });
       const before = await facts();
-      const error = await failure(() => subject.end.execute({ employmentId: fixture.employment!.id }));
+      const error = await captureRejection(subject.end.execute({ employmentId: fixture.employment!.id }));
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   for (const parentCommand of ["end", "transfer", "resign"] as const) {
     test(`${parentCommand} locks Employment then children in ID order before any parent write and rechecks a direct End winner`, async () => {
@@ -1979,13 +1806,10 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const children = await seedAssignments(fixture.employment!.id, fixture.org.id);
       let secondEmploymentId: number | undefined;
       if (parentCommand === "resign") {
-        const [position] = await getHarness()
-          .db.insert(positions)
-          .values({ posCode: "SECOND", posName: "Second" })
-          .returning();
+        const position = await seedPosition(getHarness().db, { posCode: "SECOND", posName: "Second" });
         const [second] = await getHarness()
           .db.insert(employments)
-          .values({ ...fixture.value, posId: position!.id })
+          .values({ ...fixture.value, posId: position.id })
           .returning();
         secondEmploymentId = second!.id;
         await getHarness()
@@ -2035,7 +1859,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
                 isPrimary: false,
               });
       try {
-        await waitForLock("organization_responsibility_assignment");
+        await waitForPostgresLock(getHarness().sql, "organization_responsibility_assignment");
         for (const query of [
           () =>
             getHarness().sql.begin(async (tx) => {
@@ -2046,11 +1870,11 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
               await tx`select id from organization_responsibility_assignment where id = ${children[0]!.id} for update nowait`;
             }),
         ]) {
-          const blocked = await failure(query);
+          const blocked = await captureRejection(query());
           expect(extractPostgresError(blocked)?.code).toBe("55P03");
         }
         if (secondEmploymentId !== undefined) {
-          const blocked = await failure(() =>
+          const blocked = await captureRejection(
             getHarness().sql.begin(async (tx) => {
               await tx`select id from employment where id = ${secondEmploymentId} for update nowait`;
             }),
@@ -2106,13 +1930,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const authorization = scoped
         ? await createAdminAuthorizationPolicy({
             logger: { warn: mock() },
-            hrAdministrationScopeResolver: {
-              resolveForActor: async () => ({
-                rootOrganizationIds: [fixture.org.id],
-                organizationIds: [fixture.org.id],
-              }),
-            },
-          }).getUserAuthorization({ userId: 99, username: "hr", roles: ["iam:hr-admin"] })
+            hrAdministrationScopeResolver: createTestHrScopeResolver(getHarness().db),
+          }).getUserAuthorization(await seedHrActor(getHarness().db, [fixture.org.id]))
         : undefined;
       const subject = commands(undefined, undefined, new Error("session failure"), fixture.user.subjectIdentifier);
       const first = await subject.resign.execute({ username: "holder" }, { authorization });
@@ -2138,10 +1957,10 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
   }
 
-  for (const stage of ["audit", "dirty"] as const) {
-    test(`Resignation ${stage} failure rolls back User, every tenure, responsibilities, audit and dirty`, async () => {
-      const fixture = await seed();
-      await seedAssignments(fixture.employment!.id, fixture.org.id);
+  test("Resignation rolls back User, tenures, responsibilities, audit and publication at each failure site", async () => {
+    const fixture = await seed();
+    await seedAssignments(fixture.employment!.id, fixture.org.id);
+    for (const stage of ["audit", "dirty"] as const) {
       const sentinel = new Error(stage);
       const subject = commands((tx) => ({
         ...tx,
@@ -2149,30 +1968,28 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
           ? {
               auditService: {
                 ...tx.auditService,
-                recordAuditLog: async (input) => {
-                  await tx.auditService.recordAuditLog(input);
-                  if (input.action === "admin.employment.resign_user") throw sentinel;
-                },
+                recordAuditLog: failAfter(
+                  tx.auditService.recordAuditLog,
+                  sentinel,
+                  (input) => input.action === "admin.employment.resign_user",
+                ),
               },
             }
           : {
               userDocumentInvalidation: {
-                recordChanges: async (changes) => {
-                  await tx.userDocumentInvalidation.recordChanges(changes);
-                  throw sentinel;
-                },
+                recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
               },
             }),
       }));
       const before = await facts();
-      const error = await failure(() => subject.resign.execute({ username: "holder" }));
+      const error = await captureRejection(subject.resign.execute({ username: "holder" }));
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(subject.revokeUserSessions).not.toHaveBeenCalled();
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   test("Resignation reports a required afterCommit failure as committed while retaining the business result", async () => {
     await seed();
@@ -2182,7 +1999,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       });
       return tx;
     });
-    const error = await failure(() => subject.resign.execute({ username: "holder" }));
+    const error = await captureRejection(subject.resign.execute({ username: "holder" }));
     expect(error).toBeInstanceOf(AdminMutationCommittedError);
     const after = await facts();
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
@@ -2194,7 +2011,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
   test("Resignation reports confirmed lifecycle failure after committing", async () => {
     await seed();
     const subject = commands(undefined, new Error("prepare repair failed"));
-    const error = await failure(() => subject.resign.execute({ username: "holder" }));
+    const error = await captureRejection(subject.resign.execute({ username: "holder" }));
     expect(error).toBeInstanceOf(AdminMutationCommittedError);
     const after = await facts();
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
@@ -2215,7 +2032,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const subject = commands();
     const pending = subject.resign.execute({ username: "holder" });
     try {
-      await waitForLock('"user"');
+      await waitForPostgresLock(getHarness().sql, '"user"');
       await getHarness().sql.begin(async (tx) => {
         await tx`select id from employment where id = ${fixture.employment!.id} for update nowait`;
       });
@@ -2234,13 +2051,10 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
 
   test("Resignation locks User then all Employments in ascending order before writing", async () => {
     const fixture = await seed();
-    const [position] = await getHarness()
-      .db.insert(positions)
-      .values({ posCode: "SECOND", posName: "Second" })
-      .returning();
+    const position = await seedPosition(getHarness().db, { posCode: "SECOND", posName: "Second" });
     const [higher] = await getHarness()
       .db.insert(employments)
-      .values({ ...fixture.value, posId: position!.id, status: EmploymentStatus.Pause })
+      .values({ ...fixture.value, posId: position.id, status: EmploymentStatus.Pause })
       .returning();
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -2253,8 +2067,8 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const subject = commands();
     const pending = subject.resign.execute({ username: "holder" });
     try {
-      await waitForLock("employment");
-      const userBlocked = await failure(() =>
+      await waitForPostgresLock(getHarness().sql, "employment");
+      const userBlocked = await captureRejection(
         getHarness().sql.begin(async (tx) => {
           await tx`select id from "user" where id = ${fixture.user.id} for update nowait`;
         }),
@@ -2307,7 +2121,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.employments).toMatchObject([{ status: EmploymentStatus.Pending }]);
     expect(after.audits).toMatchObject([{ details: { changed: true } }]);
     await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
-    const raw = await failure(() => getHarness().db.insert(employments).values(fixture.value));
+    const raw = await captureRejection(getHarness().db.insert(employments).values(fixture.value));
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)).toEqual({
       code: "23505",

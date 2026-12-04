@@ -67,6 +67,7 @@
     "typescript": "npm:@typescript/typescript6@6.0.2"
   },
   "iamTest": {
+    "integrationShards": 3,
     "integration": {
       "postgres": true,
       "redis": true

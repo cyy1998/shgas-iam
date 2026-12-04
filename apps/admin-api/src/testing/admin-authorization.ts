@@ -48,11 +48,15 @@ export function getTestAdminAuthorizationValue(key: string) {
   return undefined;
 }
 
-export function addTestAdminAuthorizationMiddleware(app: Hono, roles: string[] = ["iam:admin"]) {
+export function addTestAdminAuthorizationMiddleware(
+  app: Hono,
+  roles: string[] = ["iam:admin"],
+  actor?: { userId: number; username: string },
+) {
   app.use("*", async (c, next) => {
     c.set("adminAuthorizationPolicy" as never, testAdminAuthorizationPolicy as never);
-    c.set("userId" as never, (c.get("userId" as never) ?? 1) as never);
-    c.set("username" as never, (c.get("username" as never) ?? "admin") as never);
+    c.set("userId" as never, (actor?.userId ?? c.get("userId" as never) ?? 1) as never);
+    c.set("username" as never, (actor?.username ?? c.get("username" as never) ?? "admin") as never);
     const user = c.get("userDetailDto" as never) as Record<string, unknown> | undefined;
     c.set("userDetailDto" as never, { ...user, roles } as never);
     await next();

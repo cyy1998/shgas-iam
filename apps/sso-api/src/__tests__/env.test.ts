@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { signingKeys } from "@iam/oidc/testing";
+import { captureRejection } from "@iam/test-support/assertions";
+import { createSsoApiApp } from "../app";
 import { parseSsoApiEnv } from "../env";
 
 const minimum = {
@@ -177,5 +180,26 @@ test("SSO API reports invalid configuration fields without exposing credentials 
   for (const key of Object.keys(invalid)) expect(diagnostic).toContain(key);
   for (const secret of ["database-secret", "redis-secret", "current-jwk-secret", "previous-jwk-secret"]) {
     expect(diagnostic).not.toContain(secret);
+  }
+});
+
+test("SSO API reports signing configuration errors without exposing private key material", async () => {
+  const current = signingKeys();
+  const privateMarker = "SyntheticPrivateJwkMarker";
+  const invalid = `{"d":${privateMarker}}`;
+  for (const [currentKey, previousKey, slot, reason] of [
+    [invalid, current, "CURRENT", "must be a valid RSA private signing JWK"],
+    [current, invalid, "PREVIOUS", "must be a valid RSA private signing JWK"],
+    [current, current, "PREVIOUS", "must have a different kid from the current signing key"],
+  ]) {
+    const env = parseSsoApiEnv({
+      ...minimum,
+      IAM_SSO_API_OIDC_CURRENT_JWK_JSON: currentKey,
+      IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON: previousKey,
+    });
+    const rejection = await captureRejection(createSsoApiApp({ env }));
+    expect(rejection).toMatchObject({
+      message: `Invalid SSO API configuration: IAM_SSO_API_OIDC_${slot}_JWK_JSON ${reason}`,
+    });
   }
 });

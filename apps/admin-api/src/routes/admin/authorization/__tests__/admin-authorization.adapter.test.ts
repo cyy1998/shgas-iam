@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createAdminAuthorizationAdapter } from "@admin-api/routes/admin/authorization/authorization.adapter";
 import { createAdminAuthorizationPolicy } from "@admin-api/services/admin-authorization/admin-authorization.policy";
+import { captureRejection } from "@iam/test-support/assertions";
 import type { Context } from "hono";
 
 function createContext(roles: string[]) {
@@ -43,12 +44,9 @@ test("denies the capability contract to a role with no Admin capability", async 
   const adapter = createAdminAuthorizationAdapter();
   const context = createContext(["iam:user"]);
 
-  let failure: unknown;
-  try {
-    await adapter.authorizationAdminRouter.createCaller({ hono: context }).capabilitySummary({});
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(
+    adapter.authorizationAdminRouter.createCaller({ hono: context }).capabilitySummary({}),
+  );
 
   expect(failure).toMatchObject({ code: "FORBIDDEN" });
 });

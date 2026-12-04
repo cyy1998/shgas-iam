@@ -22,6 +22,7 @@ import { createOrganizationRoute } from "@integration-api/routes/internal/organi
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
+import { testReadTimeouts } from "../support/resources.fixture";
 
 const now = new Date("2026-10-14T00:00:00.000Z");
 const internalClient: GenericClientRuntimeDto = {
@@ -39,21 +40,22 @@ const internalClient: GenericClientRuntimeDto = {
 };
 let harness: DrizzlePostgresTestHarness;
 let queryResource: ReturnType<typeof createDatabaseResource>;
-let server: ReturnType<typeof Bun.serve>;
+let app: ReturnType<typeof createOrganizationApp>;
 const requestLog: string[] = [];
 
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
-  queryResource = createDatabaseResource(harness.databaseUrl, "test-organization-query", true);
-  const app = createOrganizationApp();
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+  queryResource = createDatabaseResource(harness.databaseUrl, "test-organization-query", {
+    readOnly: true,
+    statementTimeoutMs: testReadTimeouts.statementTimeoutMs,
+  });
+  app = createOrganizationApp();
 });
 beforeEach(async () => {
   requestLog.length = 0;
   await harness.reset();
 });
 afterAll(async () => {
-  await server?.stop(true);
   await queryResource?.close();
   await harness?.close();
 });
@@ -635,7 +637,7 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     expect(matches.body.data.total).toBe(2);
   });
 
-  test("maps the independent two-second PostgreSQL statement deadline before the handler budget", async () => {
+  test("maps the PostgreSQL statement deadline before the HTTP handler budget", async () => {
     await seedTree();
     await publishAll();
     const locked = Promise.withResolvers<void>();
@@ -657,8 +659,7 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
       const elapsedMs = performance.now() - startedAt;
       expect(timedOut.status).toBe(503);
       expect(timedOut.body).toMatchObject({ code: "ORGANIZATION_DOCUMENT_UNAVAILABLE", data: null });
-      // A held lock cannot produce a result; completion before five seconds proves the DB deadline fired.
-      expect(elapsedMs).toBeLessThan(4_500);
+      expect(elapsedMs).toBeLessThan(1_500);
       expect(requestLog.map((line) => JSON.parse(line))).toContainEqual(
         expect.objectContaining({
           event: "api.error.handled",
@@ -884,7 +885,7 @@ async function search(filter: unknown, secret = internalClient.clientSecret) {
   return await searchRequest({ filter, select: Object.keys(OrganizationDocumentSchema.shape) }, secret);
 }
 async function searchRequest(body: unknown, secret = internalClient.clientSecret) {
-  const response = await fetch(new URL("/internal/organizations/search-dsl", server.url), {
+  const response = await app.request("/internal/organizations/search-dsl", {
     method: "POST",
     headers: { apikey: secret, Client: internalClient.clientCode, "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -893,7 +894,7 @@ async function searchRequest(body: unknown, secret = internalClient.clientSecret
 }
 
 async function detail(code: string) {
-  const response = await fetch(new URL(`/internal/organizations/${code}`, server.url), {
+  const response = await app.request(`/internal/organizations/${code}`, {
     headers: { apikey: internalClient.clientSecret, Client: internalClient.clientCode },
   });
   return { status: response.status, body: await response.json() };

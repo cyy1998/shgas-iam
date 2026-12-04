@@ -51,32 +51,7 @@ const excludedDirs = new Set([
   "tests",
 ]);
 const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
-const bunAsyncAssertionLockedUnitWorkspaces = new Set([
-  "@iam/test-support",
-  "@iam/db",
-  "@iam/subject-access",
-  "@iam/documents",
-  "@iam/assignment-resolution",
-  "@iam/jobs",
-  "@iam/custom-sso",
-  "@iam/oidc",
-  "@iam/delegation",
-  "@iam/api-core",
-  "@iam/domain",
-  "@iam/session-kernel",
-  "@iam/client-subject-projection",
-  "@iam/contracts",
-  "@iam/runtime",
-  "@iam/client-snapshot",
-  "@iam/filter-engine",
-  "@iam/unit-of-work",
-  "@iam/login-restriction",
-  "@iam/login-credential",
-  "@iam/sms",
-  "@iam/ops",
-  "@iam/worker",
-  "@iam/gateway-apisix",
-]);
+const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions", "./fakes"];
 const loginIntegrationPackages = ["bcrypt", "bcrypt-ts", "@cap.js/server", "pngjs"];
 const publicApiForbiddenPackages = new Map<string, readonly string[]>([
@@ -200,6 +175,8 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   checkDockerBuildClosure(repoRoot, graph, report);
   checkRunnerAgnosticTestSupport(repoRoot, graph.byName.get("@iam/test-support"), report);
   checkBunAsyncAssertions(repoRoot, workspaces, report);
+  checkE2ESourceUnitTests(repoRoot, report);
+  checkAdminAntdMocks(repoRoot, report);
   for (const workspace of discoverIntegrationWorkspaces(repoRoot, graph)) {
     try {
       validateIntegrationManifest(workspace);
@@ -301,13 +278,13 @@ function checkRunnerAgnosticTestSupport(repoRoot: string, workspace: WorkspaceNo
     visited.add(file);
     const source = readFileSync(file, "utf8");
     for (const { fileName: specifier, pos } of ts.preProcessFile(source, true, true).importedFiles) {
-      if (specifier === "bun:test") {
+      if (specifier === "bun" || specifier.startsWith("bun:")) {
         const line = source.slice(0, pos).split(/\r\n?|\n/u).length;
         report(
           ruleId,
           relative(repoRoot, file).split(sep).join("/"),
           line,
-          'Runner-agnostic test support must not import or re-export "bun:test".',
+          `Runner-agnostic test support must not import or re-export "${specifier}".`,
         );
         continue;
       }
@@ -340,12 +317,13 @@ function checkRunnerAgnosticTestSupport(repoRoot: string, workspace: WorkspaceNo
 
 function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly WorkspaceNode[], report: Report) {
   const patterns = ["e2e/system/src/**/*.ts"];
-  for (const { name, directory, iamWorkspace } of workspaces) {
+  for (const { directory, iamWorkspace } of workspaces) {
     if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
-    patterns.push(`${directory}/test-integration/**/*.ts`);
-    if (name && bunAsyncAssertionLockedUnitWorkspaces.has(name)) {
-      patterns.push(`${directory}/src/**/__tests__/**/*.ts`);
-    }
+    patterns.push(
+      `${directory}/test-integration/**/*.ts`,
+      `${directory}/src/**/__tests__/**/*.ts`,
+      `${directory}/src/**/*.test.ts`,
+    );
   }
   for (const file of globSync(patterns, { cwd: repoRoot, exclude: ["**/node_modules"] })) {
     const sourceFile = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest);
@@ -358,6 +336,57 @@ function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly Workspac
           lineOf(sourceFile, node),
           `Bun tests must await the result or catch the rejection before asserting instead of using ${matcher}.`,
         );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+}
+
+function checkE2ESourceUnitTests(repoRoot: string, report: Report) {
+  const root = join(repoRoot, "e2e/system/src/__tests__");
+  if (!existsSync(root)) return;
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() || (entry.parentPath === root && e2eSourceUnitTests.has(entry.name))) continue;
+    report(
+      "e2e-source-unit-test-allowlist",
+      relative(repoRoot, join(entry.parentPath, entry.name)),
+      1,
+      "E2E source unit tests are limited to managed-iam-input.test.ts and e2e-stubs-server.test.ts.",
+    );
+  }
+}
+
+function checkAdminAntdMocks(repoRoot: string, report: Report) {
+  const files = globSync(
+    [
+      "apps/admin/**/*.{spec,test}.{ts,tsx,mts}",
+      "apps/admin/**/__tests__/**/*.{ts,tsx,mts}",
+      "apps/admin/test/**/*.{ts,tsx,mts}",
+    ],
+    { cwd: repoRoot, exclude: ["**/node_modules", "**/dist", "**/.turbo"] },
+  );
+  for (const file of files) {
+    const sourceFile = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest);
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const { expression, name } = node.expression;
+        const [target] = node.arguments;
+        if (
+          ts.isIdentifier(expression) &&
+          expression.text === "vi" &&
+          (name.text === "mock" || name.text === "doMock") &&
+          target &&
+          ts.isStringLiteralLike(target) &&
+          target.text === "antd"
+        ) {
+          report(
+            "admin-antd-mock",
+            file,
+            lineOf(sourceFile, node),
+            'Admin tests must use real Ant Design components instead of vi.mock("antd").',
+          );
+        }
       }
       ts.forEachChild(node, visit);
     };

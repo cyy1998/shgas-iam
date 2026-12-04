@@ -3,16 +3,15 @@ import type { RoleDetailVo, RoleSearchParams } from "@admin/services/role";
 import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts";
 import { describe, expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
-import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
-import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
+import { registerAdminAppLifecycle } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 import { editRole, mutation, page, profile, reads, registerRoleMutationFixture, role } from "./role-journey";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
-const path = "/iam-admin/roles";
 const client = { id: 1, clientCode: "portal", clientName: "门户应用", status: ClientStatus.Enable };
 const base = {
   description: null,
@@ -46,9 +45,9 @@ it("filters the drawer's assignments by target type, keyword and scope and reset
     "admin.role.detail": () => composite,
     "admin.role.assignments.search": () => ({ result: [], total: 0 }),
   });
-  server.use(mockCurrentAdminUser(), rpc.handler);
-  const { user } = renderAdminApp(path);
-  await user.click(await screen.findByRole("button", { name: "编辑" }));
+  server.use(rpc.handler);
+  const { user } = render(<RolesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
   const panel = within(await screen.findByRole("region", { name: "分配对象" }));
   await user.click(panel.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByTitle("组织", { exact: true }));
@@ -96,9 +95,9 @@ it("corrects a rejected Global Composite Role creation without losing form choic
       return { changed: true, result: role };
     },
   });
-  server.use(mockCurrentAdminUser(), rpc.handler);
-  const { user } = renderAdminApp(path);
-  await user.click(await screen.findByRole("button", { name: /新建角色/ }));
+  server.use(rpc.handler);
+  const { user } = render(<RolesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /新建角色/ }));
   const form = within(await screen.findByRole("dialog"));
   await user.click(await form.findByRole("combobox", { name: "角色形态" }));
   await user.click(await screen.findByTitle("组合角色", { exact: true }));
@@ -111,12 +110,12 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   await user.paste("global:reviewer");
   fill(form.getByRole("textbox", { name: "角色名称" }), "审核职责");
   const submit = form.getByRole("button", { name: /确\s*定/ });
-  await user.click(submit);
+  fireEvent.click(submit);
   expect(await screen.findByText("角色编码已存在")).toBeVisible();
   expect(form.queryByRole("combobox", { name: "所属应用" })).not.toBeInTheDocument();
   expect(form.getByRole("textbox", { name: "角色名称" })).toHaveValue("审核职责");
   fill(code, "review-duty");
-  await user.click(submit);
+  fireEvent.click(submit);
   await screen.findByRole("row", { name: /global:review-duty.*详情/ });
   const detail = within(await screen.findByRole("region", { name: "基本信息" }));
   expect(detail.getByText("组合角色", { exact: true })).toBeVisible();
@@ -184,11 +183,11 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
       return { changed: true, result: null };
     },
   });
-  server.use(mockCurrentAdminUser(), rpc.handler);
+  server.use(rpc.handler);
   const app = render(<RolesPage />);
   const { user } = app;
   const editContainer = async () =>
-    app.user.click(
+    fireEvent.click(
       within(await screen.findByRole("row", { name: /global:work.*详情/ })).getByRole("button", { name: "编辑" }),
     );
   await editContainer();
@@ -212,22 +211,22 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     }),
   );
   expect(direct.getByText(/启用后/)).toBeInTheDocument();
-  const save = () => user.click(drawer.getByRole("button", { name: /保\s*存/ }));
-  await save();
+  const save = () => fireEvent.click(drawer.getByRole("button", { name: /保\s*存/ }));
+  save();
   expect(await screen.findByText("角色包含关系不能形成循环")).toBeVisible();
   expect(direct.getByRole("button", { name: /移除.*工单审核/ })).toBeVisible();
-  await save();
+  save();
   await waitFor(() => expect(direct.queryByRole("combobox", { name: "添加直接成员" })).not.toBeInTheDocument());
   const persisted = within(await drawer.findByRole("region", { name: "直接成员" }));
   expect(await persisted.findByText("工单审核", { exact: true })).toBeVisible();
 
-  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const memberRow = within(await screen.findByRole("row", { name: /portal:reviewer.*详情/ }));
   await app.user.click(memberRow.getByRole("button", { name: "详情" }));
   expect(within(await screen.findByRole("region", { name: "直接包含方" })).getByText(container.roleName)).toBeVisible();
 
-  await user.click(await screen.findByRole("button", { name: "关闭" }));
+  fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await editContainer();
   const reopened = within(await screen.findByRole("region", { name: "直接成员" }));
@@ -309,13 +308,18 @@ describe("Role mutations", () => {
   it("keeps a rejected role visible and confirms deletion again on retry", async () => {
     const { user } = await page();
     for (const rejected of [true, false]) {
+      const before = reads.search.mock.calls.length;
       const requests = mutation("delete", true, rejected ? 409 : undefined);
       await user.click(screen.getByRole("button", { name: "删除" }));
       expect(requests).toEqual([]);
       await confirmModal("删除角色 阅读角色？");
       expect(await screen.findByText(rejected ? "角色写入失败" : "角色已删除")).toBeVisible();
       expect(requests).toEqual([{ "0": { roleCode: role.roleCode } }]);
-      if (rejected) expect(screen.getByText(role.roleName)).toBeVisible();
+      if (rejected) {
+        expect(screen.getByText(role.roleName)).toBeVisible();
+        expect(screen.queryByText(/角色已删除|操作已生效，但后续处理失败/)).not.toBeInTheDocument();
+        expect(reads.search).toHaveBeenCalledTimes(before);
+      }
     }
   });
 

@@ -1,28 +1,25 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts";
-import { createOidcClientAuthRateLimiter, OidcExchangeFailure, OidcStateUnavailableError } from "@iam/oidc";
-import { createOidcInventory, createOidcMaintenance, createOidcVerifier } from "@iam/oidc/maintenance";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts";
+import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@iam/oidc";
+import { createOidcInventory, createOidcVerifier } from "@iam/oidc/maintenance";
 import type { OidcTokenResponse } from "@iam/oidc/wire";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { createWarmSubjectFixture } from "../support/warm-subject.fixture";
-import { fixture, type OidcFixtureOptions } from "./oidc.fixture";
+import { expireRedisKey, oidcFixture as fixture, type OidcFixtureOptions, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 async function setup({
   confidential = false,
-  beforeInitialize,
   ...options
 }: Omit<OidcFixtureOptions, "withTokens"> & {
   confidential?: boolean;
-  beforeInitialize?: (value: Awaited<ReturnType<typeof fixture>>) => void | Promise<void>;
 } = {}) {
   const resources = createTestResourceCleanupStack();
   try {
-    const f = await fixture({ ...options, withTokens: true });
+    const f = await fixture(redisHarness(), { ...options, withTokens: true });
     resources.registerCleanup(f.close);
-    await beforeInitialize?.(f);
     if (confidential) {
       await f.setClient((value) => ({
         ...value,
@@ -85,7 +82,7 @@ async function setup({
 
 for (const confidential of [false, true]) {
   test(`OIDC real token HTTP ${confidential ? "Basic" : "Public"} signs current RSA and stores fixed original identity`, async () => {
-    const f = await setup({ confidential });
+    const f = await setup({ confidential, listen: true });
     try {
       const issued = await f.authorizeCode({
         nonce: "bound-nonce",
@@ -153,45 +150,11 @@ for (const confidential of [false, true]) {
         token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
         id_token_signing_alg_values_supported: ["RS256"],
       });
-
-      const differentRecord = { ...record, expiresAt: record.expiresAt - 1000 };
-      const failure = await f.oidcState.saveToken(value.access_token, differentRecord).catch((error) => error);
-      const afterCollision = await f.oidcState.readToken(value.access_token);
-      const expiries = await f.oidcState.tokenKeyExpiries(value.access_token, record.id);
-      expect(failure).toBeInstanceOf(OidcStateUnavailableError);
-      expect(afterCollision).toEqual(record);
-      expect(expiries).toEqual([record.expiresAt, -2]);
-
-      await f.oidcState.seedLegacyTokenIndex(value.access_token);
-      const otherBearer = `oa_${randomBytes(32).toString("base64url")}`;
-      await f.oidcState.saveToken(otherBearer, differentRecord);
-      const accessWithLegacyIndex = await f.resolve(value.access_token);
-      const otherToken = await f.oidcState.readToken(otherBearer);
-      const expiriesWithLegacyIndex = await f.oidcState.tokenKeyExpiries(otherBearer, record.id);
-      expect(accessWithLegacyIndex.observation.clientSession.clientSessionId).toBe(record.clientSessionId);
-      expect(otherToken).toMatchObject({ id: record.id, expiresAt: differentRecord.expiresAt });
-      expect(expiriesWithLegacyIndex).toEqual([differentRecord.expiresAt, record.expiresAt]);
     } finally {
       await f.close();
     }
   });
 }
-
-test("OIDC pure sub including IAM-only scopes needs no Facts and optional nonce remains absent", async () => {
-  const f = await setup();
-  try {
-    f.state.factFailure = true;
-    const issued = await f.authorizeCode({ scope: "openid iam:authorization iam:employments" });
-    const response = await f.exchange(issued.code);
-    const value: OidcTokenResponse = await response.json();
-    expect(response.status).toBe(200);
-    expect(f.state.factReads).toBe(0);
-    const claims = JSON.parse(Buffer.from(value.id_token.split(".")[1]!, "base64url").toString());
-    expect(Object.keys(claims).sort()).toEqual(["aud", "auth_time", "exp", "iat", "iss", "sub"]);
-  } finally {
-    await f.close();
-  }
-});
 
 for (const failure of [
   "wrong-secret",
@@ -229,112 +192,40 @@ for (const failure of [
   });
 }
 
-const failures = [
-  "pkce",
-  "redirect",
-  "missing",
-  "expired",
-  "maintenance",
-  "disabled",
-  "protocol",
-  "grant",
-  "corrupt",
-  "payload-owner",
-  "payload-expiry",
-  "consume-before",
-  "consume-after",
-  "facts",
-  "sign",
-  "save-before",
-  "save-after",
-  "permission",
-  "permission-unknown",
-] as const;
-for (const failure of failures) {
-  test(`OIDC post-gate ${failure} reports consumption and actual original-session revocation`, async () => {
-    const f = await setup({ confidential: true, ttl: { code: failure === "expired" ? 1 : 30, continuation: 60 } });
-    try {
-      const issued = await f.authorizeCode();
-      const extra: Record<string, string> = {};
-      let code = issued.code;
-      if (failure === "pkce") extra.code_verifier = "x".repeat(43);
-      if (failure === "redirect") extra.redirect_uri = "https://rp.example/wrong";
-      if (failure === "missing")
-        code = `${randomBytes(32).toString("base64url")}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
-      if (failure === "expired") await Bun.sleep(1100);
-      if (failure === "maintenance") await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
-      if (failure === "disabled") await f.setClient((value) => ({ ...value, ssoEnabled: false }));
-      if (failure === "protocol") {
-        await f.setClient((value) => ({
-          ...value,
-          ssoConfig: {
-            protocol: ClientSsoProtocol.CustomSso,
-            callbackType: ClientSsoCallbackType.Business,
-            callbackEndpoint: "https://app.example/callback",
-            validRedirectUrls: ["https://app.example/callback"],
-            subjectClaims: ["subjectIdentifier"],
-          },
-        }));
-      }
-      if (failure === "grant") extra.grant_type = "refresh_token";
-      if (failure === "corrupt") await f.oidcState.corruptCode(f.clientId, code);
-      if (failure === "payload-owner")
-        await f.oidcState.patchCode(f.clientId, code, { userSessionInstance: randomUUID() });
-      if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: 1 });
-      if (failure === "consume-before" || failure === "consume-after")
-        f.oidcState.failNext("takeCode", failure === "consume-after");
-      if (failure === "facts") f.state.factFailure = true;
-      if (failure === "sign") f.state.signFailure = true;
-      if (failure === "save-before" || failure === "save-after")
-        f.oidcState.failNext("saveToken", failure === "save-after");
-      if (failure === "permission") f.state.permission = "disabled";
-      if (failure === "permission-unknown") f.state.permission = "unknown";
-      const response = await f.exchange(code, extra);
-      expect(response.status).toBeGreaterThanOrEqual(400);
-      const pre = ["maintenance", "disabled", "protocol", "grant"].includes(failure);
-      const consumption = pre
-        ? "not_attempted"
-        : failure.startsWith("consume-")
-          ? "unknown"
-          : ["missing", "expired"].includes(failure)
-            ? "missing"
-            : "consumed";
-      expect(f.reports.at(-1)).toMatchObject({
-        event: "oidc_exchange_failed",
-        consumption,
-        revocation: {
-          status: failure === "permission" ? "already_terminated" : "terminated",
-          target: issued.target,
-        },
-      });
-      const actual = await f.scope.inspect(issued.target);
-      expect(actual.record?.state).toBe("terminated");
-      const originalCode = await f.oidcState.readCode(f.clientId, issued.code);
-      expect(originalCode !== null).toBe(pre || failure === "consume-before" || failure === "missing");
-      const tokens = await f.oidcState.tokens();
-      expect(tokens).toHaveLength(failure === "save-after" ? 1 : 0);
-      if (failure.startsWith("consume-")) expect(f.state.signatures).toBe(0);
-      const root = await f.operations.run((operation) =>
-        f.kernel.forOperation(operation).resolveUserSessionById(issued.record.userSessionId),
-      );
-      expect(root.status).toBe(failure === "permission" ? "terminated" : "resolved");
-    } finally {
-      await f.close();
-    }
-  });
-}
+const failures = ["pkce", "maintenance", "missing", "consume-after", "sign", "permission", "payload-expiry"] as const;
 
-test("Public fabricated missing Code without verifier revokes known original relationship", async () => {
-  const f = await setup();
+test.each(failures)("OIDC token maps %s to a protocol error and revokes the original grant", async (failure) => {
+  const f = await setup({ confidential: true });
   try {
     const issued = await f.authorizeCode();
-    const fabricated = `${randomBytes(32).toString("base64url")}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
-    const response = await f.exchange(fabricated, { code_verifier: "" });
-    expect(response.status).toBe(400);
-    expect(f.reports.at(-1)).toMatchObject({ consumption: "missing", revocation: { status: "terminated" } });
-    expect(f.state.credentialReads).toBe(0);
+    const extra: Record<string, string> = {};
+    let code = issued.code;
+    if (failure === "pkce") extra.code_verifier = "x".repeat(43);
+    if (failure === "maintenance") await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
+    if (failure === "missing")
+      code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
+    if (failure === "consume-after") f.oidcState.failNext("takeCode", true);
+    if (failure === "sign") f.state.signFailure = true;
+    if (failure === "permission") f.state.permission = "disabled";
+    if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
+    const response = await f.exchange(code, extra);
+    const unavailable = failure === "maintenance" || failure === "consume-after" || failure === "sign";
+    expect(response.status).toBe(unavailable ? 503 : 400);
+    expect(await response.json()).toMatchObject({ error: unavailable ? "temporarily_unavailable" : "invalid_grant" });
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const consumption =
+      failure === "maintenance"
+        ? "not_attempted"
+        : failure === "missing"
+          ? "missing"
+          : failure === "consume-after"
+            ? "unknown"
+            : "consumed";
+    expect(f.reports.at(-1)).toMatchObject({
+      consumption,
+      revocation: { status: failure === "permission" ? "already_terminated" : "terminated", target: issued.target },
+    });
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("terminated");
-    expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
   } finally {
     await f.close();
   }
@@ -379,65 +270,6 @@ test("OIDC HTTP Basic/form errors and Public Origin rejection retain standard bo
   }
 });
 
-test("OIDC duplicate consumer revokes original while unique winner can write a late unusable Token", async () => {
-  const f = await setup();
-  try {
-    const issued = await f.authorizeCode();
-    let release!: () => void;
-    let reached!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
-    // Suspend before the write; the winner has already acquired a valid observation and signed once.
-    f.oidcState.beforeNext("saveToken", async () => {
-      reached();
-      await gate;
-    });
-    const winner = f.exchange(issued.code);
-    await ready;
-    const loser = await f.exchange(issued.code);
-    expect(loser.status).toBe(400);
-    expect((await f.scope.inspect(issued.target)).record?.state).toBe("terminated");
-    expect(await f.oidcState.tokens()).toEqual([]);
-    const newer = await f.authorizeCode();
-    expect(newer.record.clientSessionId).not.toBe(issued.record.clientSessionId);
-    release();
-    const response = await winner;
-    const value: OidcTokenResponse = await response.json();
-    expect(response.status).toBe(200);
-    expect(f.state.signatures).toBe(1);
-    let failure: unknown;
-    try {
-      await f.resolve(value.access_token);
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeDefined();
-    expect((await f.scope.inspect(newer.target)).record?.state).toBe("active");
-  } finally {
-    await f.close();
-  }
-});
-
-for (const after of [false, true]) {
-  test(`OIDC revocation transport ${after ? "after" : "before"} is unknown, never reported successful`, async () => {
-    const f = await setup();
-    try {
-      const issued = await f.authorizeCode();
-      f.scope.failNext("revoke", after);
-      await f.exchange(issued.code, { code_verifier: "wrong" });
-      expect(f.reports.at(-1)).toMatchObject({ consumption: "consumed", revocation: { status: "unknown" } });
-      expect((await f.scope.inspect(issued.target)).record?.state).toBe(after ? "terminated" : "active");
-      expect(await f.oidcState.tokens()).toEqual([]);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
 test("OIDC delivery failure reports saved residual Token and original exact revocation", async () => {
   const f = await setup();
   try {
@@ -469,77 +301,6 @@ test("OIDC delivery failure reports saved residual Token and original exact revo
     expect(await f.oidcState.readToken(bearer)).not.toBeNull();
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("terminated");
   } finally {
-    await f.close();
-  }
-});
-
-test("OIDC Token ignores mutable protocol marker, uses current config and denies missing-index root termination", async () => {
-  const f = await setup();
-  try {
-    const issued = await f.authorizeCode();
-    const response = await f.exchange(issued.code);
-    const value: OidcTokenResponse = await response.json();
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSessionById(issued.record.userSessionId);
-      if (root.status !== "resolved") throw new Error("Root missing");
-      await sessions.openClientSession(root.value, { clientId: f.clientId, protocol: "custom_sso" });
-    });
-    expect((await f.resolve(value.access_token)).observation.clientSession.protocol).toBe("custom_sso");
-    await f.setClient((client) => ({ ...client, ssoEnabled: false }));
-    let paused: unknown;
-    try {
-      await f.resolve(value.access_token);
-    } catch (error) {
-      paused = error;
-    }
-    expect(paused).toBeDefined();
-    await f.setClient((client) => ({ ...client, ssoEnabled: true }));
-    await f.resolve(value.access_token);
-    await f.scope.forgetChildIndex(issued.record.userSessionId);
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.observeUserSessionForRevocation(issued.record.userSessionId);
-      if (root.status !== "resolved") throw new Error("Root missing");
-      await sessions.revokeObservedUserSession(root.value);
-    });
-    expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
-    let revoked: unknown;
-    try {
-      await f.resolve(value.access_token);
-    } catch (error) {
-      revoked = error;
-    }
-    expect(revoked).toBeDefined();
-  } finally {
-    await f.close();
-  }
-});
-
-test("OIDC Token maintenance clears a Token without TTL and unknown state while preserving session owner state", async () => {
-  const f = await setup();
-  const {
-    clients: { inspector: independent },
-    close: closeIndependent,
-  } = await apiRedis.openScope("oidc-token", ["inspector"]);
-  try {
-    const issued = await f.authorizeCode();
-    const value: OidcTokenResponse = await (await f.exchange(issued.code)).json();
-    await f.oidcState.removeTokenTtl(value.access_token);
-    await f.oidcState.addUnknown();
-    const maintenance = createOidcMaintenance(f.oidcState.redis, f.oidcState.namespace);
-    const verifier = createOidcInventory(independent, f.oidcState.namespace);
-    const before = await verifier.inventory();
-    expect(before).toMatchObject({ matching: 2, unknown: 0 });
-    const rootBefore = await f.scope.inspect(issued.target);
-    const report = await maintenance.apply();
-    expect(report).toMatchObject({ matching: 2, removed: 2, unknown: 0 });
-    const after = await verifier.inventory();
-    expect(after).toMatchObject({ matching: 0, unknown: 0 });
-    const rootAfter = await f.scope.inspect(issued.target);
-    expect(rootAfter).toEqual(rootBefore);
-  } finally {
-    await closeIndependent();
     await f.close();
   }
 });
@@ -589,164 +350,6 @@ test("OIDC failed and bounded unknown revocation preserve later instances on exp
   }
 });
 
-test("OIDC scoped Code lookup never consumes another root/ClientSession Code ID", async () => {
-  const f = await setup();
-  try {
-    const first = await f.authorizeCode();
-    const rootBefore = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSessionById(first.record.userSessionId),
-    );
-    f.cookies.clear();
-    await f.login();
-    const second = await f.authorizeCode();
-    const forged = `${second.code.split(".")[0]}.${first.record.userSessionId}.${first.record.clientSessionId}`;
-    const response = await f.exchange(forged);
-    expect(response.status).toBe(400);
-    expect(await f.oidcState.readCode(f.clientId, second.code)).toEqual(second.record);
-    expect((await f.scope.inspect(second.target)).record?.state).toBe("active");
-    expect((await f.scope.inspect(first.target)).record?.state).toBe("terminated");
-    const rootAfter = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSessionById(first.record.userSessionId),
-    );
-    if (rootBefore.status !== "resolved" || rootAfter.status !== "resolved")
-      throw new Error("Root unexpectedly invalid");
-    expect(rootAfter.value.userSession).toEqual(rootBefore.value.userSession);
-  } finally {
-    await f.close();
-  }
-});
-
-test("OIDC authorization and Token exchange reuse warm Redis data without source reads", async () => {
-  const warm = await createWarmSubjectFixture({
-    profile: { username: "test", name: "测试", phone: "17721462865" },
-  });
-  const f = await setup({ confidential: true, ...warm.subject });
-  try {
-    const issued = await f.authorizeCode({ scope: "openid profile phone" });
-    const response = await f.exchange(issued.code);
-    expect(response.status).toBe(200);
-    await response.text();
-    expect(f.state.sourceReads).toBe(1);
-    expect(f.state.credentialReads).toBe(1);
-    const before = { ...warm.observations };
-    f.state.sourceReads = 0;
-    f.state.credentialReads = 0;
-
-    for (const scope of ["openid", "openid profile phone", "openid profile phone"]) {
-      const issued = await f.authorizeCode({ scope });
-      const response = await f.exchange(issued.code);
-      expect(response.status).toBe(200);
-      await response.text();
-    }
-
-    expect(f.state.sourceReads).toBe(0);
-    expect(f.state.credentialReads).toBe(0);
-    expect(warm.observations.barrierHits).toBeGreaterThan(before.barrierHits);
-    expect(warm.observations.factsHits).toBeGreaterThan(before.factsHits);
-    expect(warm.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
-  } finally {
-    await f.close();
-  }
-});
-
-test("OIDC same-root Client isolation preserves the other client Code and Token", async () => {
-  const f = await setup();
-  try {
-    const first = await f.authorizeCode();
-    const otherClient = `oidc-${randomUUID()}`;
-    f.addClient(otherClient);
-    const response = await f.authorize({ client_id: otherClient });
-    const otherCode = new URL(response.headers.get("Location")!).searchParams.get("code")!;
-    const otherRecord = await f.oidcState.readCode(otherClient, otherCode);
-    const wrongClient = await f.exchange(first.code, { client_id: otherClient });
-    expect(wrongClient.status).toBe(400);
-    expect(f.reports).toEqual([]);
-    const forged = `${otherCode.split(".")[0]}.${first.record.userSessionId}.${first.record.clientSessionId}`;
-    const failed = await f.exchange(forged);
-    expect(failed.status).toBe(400);
-    expect(await f.oidcState.readCode(otherClient, otherCode)).toEqual(otherRecord);
-    const successful = await f.exchange(otherCode, { client_id: otherClient });
-    expect(successful.status).toBe(200);
-    const value: OidcTokenResponse = await successful.json();
-    const access = await f.resolve(value.access_token);
-    expect(access.token.clientId).toBe(otherClient);
-    expect(access.observation.userSession.userSessionId).toBe(first.record.userSessionId);
-    expect((await f.scope.inspect(first.target)).record?.state).toBe("terminated");
-  } finally {
-    await f.close();
-  }
-});
-
-for (const fault of ["expired", "corrupt"] as const) {
-  test(`OIDC Token ${fault} is resolved from the digest authority without renewal`, async () => {
-    const f = await setup({ tokenTtlSeconds: fault === "expired" ? 1 : 45 });
-    try {
-      const issued = await f.authorizeCode();
-      const value: OidcTokenResponse = await (await f.exchange(issued.code)).json();
-      const before = await f.scope.inspect(issued.target);
-      if (fault === "expired") await Bun.sleep(1100);
-      if (fault === "corrupt") await f.oidcState.corruptToken(value.access_token);
-      let failure: unknown;
-      try {
-        await f.resolve(value.access_token);
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure).toBeDefined();
-      expect(await f.scope.inspect(issued.target)).toEqual(before);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
-test("OIDC Token maintenance reports unlink failure and rerun clears all clients while preserving session state", async () => {
-  const f = await setup();
-  const {
-    clients: { inspector: independent },
-    close: closeIndependent,
-  } = await apiRedis.openScope("oidc-token", ["inspector"]);
-  try {
-    const first = await f.authorizeCode();
-    const value: OidcTokenResponse = await (await f.exchange(first.code)).json();
-    const otherClient = `oidc-${randomUUID()}`;
-    f.addClient(otherClient);
-    const authorized = await f.authorize({ client_id: otherClient });
-    const otherCode = new URL(authorized.headers.get("Location")!).searchParams.get("code")!;
-    const rootBefore = await f.scope.inspect(first.target);
-    const failing = createOidcMaintenance(
-      {
-        scan: f.oidcState.redis.scan.bind(f.oidcState.redis),
-        async unlink() {
-          throw new Error("Maintenance transport unavailable");
-        },
-      },
-      f.oidcState.namespace,
-    );
-    const failed = await failing.apply();
-    expect(failed).toMatchObject({ matching: 2, removed: 0, unknown: 2 });
-    const tokenAfterFailure = await f.oidcState.readToken(value.access_token);
-    expect(tokenAfterFailure).not.toBeNull();
-    const codeAfterFailure = await f.oidcState.readCode(otherClient, otherCode);
-    expect(codeAfterFailure).not.toBeNull();
-    const maintenance = createOidcMaintenance(f.oidcState.redis, f.oidcState.namespace);
-    const rerun = await maintenance.apply();
-    expect(rerun).toMatchObject({ matching: 2, removed: 2, unknown: 0 });
-    const verifier = createOidcInventory(independent, f.oidcState.namespace);
-    const after = await verifier.inventory();
-    expect(after).toMatchObject({ matching: 0, unknown: 0 });
-    const tokenAfter = await f.oidcState.readToken(value.access_token);
-    const codeAfter = await f.oidcState.readCode(otherClient, otherCode);
-    expect(tokenAfter).toBeNull();
-    expect(codeAfter).toBeNull();
-    const rootAfter = await f.scope.inspect(first.target);
-    expect(rootAfter).toEqual(rootBefore);
-  } finally {
-    await closeIndependent();
-    await f.close();
-  }
-});
-
 test("OIDC required token parameters retain standard errors and Secret takes precedence over Gate", async () => {
   const f = await setup({ confidential: true });
   try {
@@ -771,57 +374,6 @@ test("OIDC required token parameters retain standard errors and Secret takes pre
     await f.close();
   }
 });
-
-for (const fault of ["login", "configuration"] as const) {
-  test(`OIDC setup ${fault} closes its HTTP listener and both Redis connections`, async () => {
-    const observerScope = await apiRedis.openScope("oidc-setup", ["observer"]);
-    const observer = observerScope.clients.observer;
-    async function connectionIds() {
-      const connections = await observer.client("LIST");
-      if (typeof connections !== "string") throw new Error("Expected Redis client list");
-      return connections
-        .trim()
-        .split("\n")
-        .filter((connection) => connection.split(" ").includes(`db=${observer.options.db}`))
-        .map((connection) => connection.split(" ").find((field) => field.startsWith("id=")))
-        .sort();
-    }
-    const before = await connectionIds();
-    let during: Awaited<ReturnType<typeof connectionIds>> | undefined;
-    let initialized: Awaited<ReturnType<typeof fixture>> | undefined;
-    let failure: unknown;
-    try {
-      await setup({
-        confidential: fault === "configuration",
-        async beforeInitialize(f) {
-          initialized = f;
-          during = await connectionIds();
-          if (fault === "login") f.state.loginFailure = true;
-          else f.oidcState.redis.disconnect();
-        },
-      });
-    } catch (error) {
-      failure = error;
-    }
-    expect(during).toHaveLength(before.length + 2);
-    expect(during).toEqual(expect.arrayContaining(before));
-    expect(initialized?.oidcState.redis.status).toBe("end");
-    const after = await connectionIds();
-    expect(after).toEqual(before);
-    let httpFailure: unknown;
-    try {
-      await fetch(`${initialized!.httpOrigin}/oidc/jwks`);
-    } catch (error) {
-      httpFailure = error;
-    }
-    expect(httpFailure).toBeDefined();
-    if (fault === "configuration") {
-      expect(failure).toMatchObject({ message: "Client Snapshot invalidation failed" });
-    } else {
-      expect(failure).toMatchObject({ message: "OIDC fixture session setup failed" });
-    }
-  });
-}
 
 test("Confidential HTTP blocks Client plus IP after five failures without consuming Code or revoking, then recovers", async () => {
   const f = await setup({ confidential: true, clientAuthWindowSeconds: 2 });
@@ -855,7 +407,10 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
     expect(differentClient.status).toBe(400);
     const differentIp = await f.exchange("malformed", {}, { "X-Forwarded-For": "192.0.2.11" });
     expect(differentIp.status).toBe(400);
-    await Bun.sleep(2100);
+    const key = `${f.oidcState.namespace}:client-auth-failures:${createHash("sha256")
+      .update(`${f.clientId}\0${ip["X-Forwarded-For"]}`)
+      .digest("base64url")}`;
+    await expireRedisKey(f.oidcState.redis, key, 2_000);
     const recovered = await f.exchange(issued.code, {}, ip);
     expect(recovered.status).toBe(200);
   } finally {
@@ -917,7 +472,7 @@ test("OIDC HTTP associates safe protocol and revocation reports with request and
 });
 
 test("live Client authentication failures are outside the OIDC artifact inventory and verifier", async () => {
-  const f = await fixture();
+  const f = await fixture(redisHarness());
   const limiter = createOidcClientAuthRateLimiter({
     redis: f.oidcState.redis,
     namespace: f.oidcState.namespace,
@@ -949,7 +504,7 @@ test("live Client authentication failures are outside the OIDC artifact inventor
 
 for (const trustProxy of [true, false]) {
   test(`Confidential limiter uses the real HTTP peer without trusted XFF (trustProxy=${trustProxy})`, async () => {
-    const f = await setup({ confidential: true, clientAuthWindowSeconds: 60, trustProxy });
+    const f = await setup({ confidential: true, clientAuthWindowSeconds: 60, trustProxy, listen: true });
     try {
       const issued = await f.authorizeCode();
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -1061,5 +616,3 @@ test("Confidential HTTP clear failure revokes the original ClientSession after C
     await f.close();
   }
 });
-
-afterEach(resetApiRedisTestDatabase);

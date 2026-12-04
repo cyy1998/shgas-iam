@@ -1,13 +1,15 @@
-import type { ClientSearchParams } from "@admin/services/client";
+import ClientsPage from "@admin/pages/clients";
+import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
+import ClientEditPage from "@admin/pages/clients/edit";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { ApiErrorCode, ClientSsoProtocol, ClientStatus } from "@iam/contracts";
 import { message } from "antd";
-import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
+import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminClientDetail, adminClientSearchResult } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { act, fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
@@ -25,16 +27,6 @@ const defaultSso: ClientSsoDetail = {
 function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
-
-it("opens the unified editor from the single list edit link", async () => {
-  server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
-  const { user, router } = renderAdminApp(listPath);
-  const edit = await screen.findByRole("link", { name: "编辑" });
-  expect(screen.queryByRole("link", { name: "SSO 启用" })).not.toBeInTheDocument();
-  await user.click(edit);
-  expect(await screen.findByRole("tab", { name: "基础信息" })).toHaveAttribute("aria-selected", "true");
-  expect(router.state.location).toMatchObject({ pathname: editPath, search: "?section=basic" });
-});
 
 it.each([false, true])("opens the created editor with persisted facts (committed failure %s)", async (committed) => {
   const rpc = mockAdminRpc({
@@ -68,7 +60,10 @@ it("guards a credential draft across tabs, history, and closing the document", a
   const rpc = mockAdminRpc({ "admin.clientSso.detail": () => defaultSso });
   server.use(mockCurrentAdminUser(), rpc.handler);
   const { user, router } = renderAdminApp(listPath);
+  expect(screen.queryByRole("link", { name: "SSO 启用" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("link", { name: "编辑" }));
+  expect(await screen.findByRole("tab", { name: "基础信息" })).toHaveAttribute("aria-selected", "true");
+  expect(router.state.location).toMatchObject({ pathname: editPath, search: "?section=basic" });
   fill(await screen.findByLabelText("通用应用密钥"), "unsaved-secret");
 
   const beforeUnload = new Event("beforeunload", { cancelable: true });
@@ -125,8 +120,9 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
-  const path = `${listPath}/iam-admin/sso`;
-  let app = renderAdminApp(path);
+  const reopen = () =>
+    render(<ClientSsoPage />, { path: "/clients/:clientCode/sso", initialEntry: "/clients/iam-admin/sso" });
+  let app = reopen();
   const choose = async (label: string, option: string) => {
     await app.user.click(await screen.findByLabelText(label, { exact: true }));
     await app.user.click(await screen.findByTitle(option, { exact: true }));
@@ -152,7 +148,7 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
   );
 
   app.unmount();
-  app = renderAdminApp(path);
+  app = reopen();
   await screen.findByLabelText("回调类型");
   expect(screen.queryByLabelText("回调地址")).not.toBeInTheDocument();
   await choose("回调类型", "业务回调");
@@ -166,7 +162,7 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
   );
 
   app.unmount();
-  app = renderAdminApp(path);
+  app = reopen();
   expect(await screen.findByLabelText("回调地址")).toHaveValue("https://app.test/sso/callback");
   await choose("回调类型", "托管回调");
   await save();
@@ -174,7 +170,7 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
   expect(current.ssoConfig).not.toHaveProperty("callbackEndpoint");
 
   app.unmount();
-  app = renderAdminApp(path);
+  app = reopen();
   await choose("回调类型", "业务回调");
   const callback = screen.getByLabelText("回调地址");
   expect(callback).toHaveValue("");
@@ -193,143 +189,230 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
   expect(rpc.collectMutationRequests()).toHaveLength(4);
 });
 
-describe("Client list and basic editor", () => {
-  beforeEach(() => {
-    server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
+function renderEditor() {
+  return render(<ClientEditPage />, {
+    path: "/clients/:clientCode/edit",
+    initialEntry: "/clients/iam-admin/edit?section=basic",
   });
-  function success(data: unknown) {
-    return HttpResponse.json([{ result: { data } }]);
-  }
+}
 
-  function failure(status: number, serviceCode?: string) {
-    return HttpResponse.json(
-      [{ error: { message: "private operation details", code: -32603, data: { httpStatus: status, serviceCode } } }],
-      { status },
-    );
-  }
-
-  it("submits structured protocol and enable filters and displays only the matching result", async () => {
-    const inputs: ClientSearchParams[] = [];
-    server.use(
-      http.get("*/rpc/admin.client.search", ({ request }) => {
-        const batch: Record<string, ClientSearchParams> = JSON.parse(
-          new URL(request.url).searchParams.get("input") ?? "{}",
-        );
-        const input = batch["0"];
-        inputs.push(input);
-        const exact = input.conditions?.exactConditions;
-        return success(
-          exact?.ssoProtocols?.[0] === ClientSsoProtocol.CustomSso && exact.ssoEnabled === false
-            ? adminClientSearchResult
-            : { result: [], total: 0 },
-        );
-      }),
-    );
-    const { user } = renderAdminApp(listPath);
-    await waitFor(() => expect(inputs).toHaveLength(1));
-    expect(screen.queryByText("IAM 管理后台")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("combobox", { name: "全局状态" }));
-    await user.click(await screen.findByTitle("维护中"));
-    await user.click(screen.getByRole("combobox", { name: "SSO 协议" }));
-    await user.click(await screen.findByTitle("Custom SSO"));
-    await user.click(screen.getByRole("combobox", { name: "SSO 启用" }));
-    await user.click(await screen.findByTitle("已停用"));
-    await waitFor(() =>
-      expect(inputs.at(-1)).toMatchObject({
-        conditions: {
-          exactConditions: {
-            statuses: [ClientStatus.Maintenance],
-            ssoProtocols: [ClientSsoProtocol.CustomSso],
-            ssoEnabled: false,
-          },
-        },
-      }),
-    );
-    expect(await screen.findByText("IAM 管理后台")).toBeVisible();
-    expect(within(screen.getByRole("table")).getByText("已停用")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /重\s*置/ }));
-    await waitFor(() => expect(inputs.at(-1)?.conditions.exactConditions).toEqual({}));
-  });
-
-  it("keeps the loading state until the actual detail request completes", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get("*/rpc/admin.client.detail", async () => {
-        await gate;
-        return success(adminClientDetail);
-      }),
-    );
-    renderAdminApp(`${listPath}/iam-admin/edit?section=basic`);
-    try {
-      expect(await screen.findByTestId("client-edit-loading")).toBeVisible();
-    } finally {
-      release();
-    }
-    expect(await screen.findByRole("tab", { name: "基础信息" })).toBeVisible();
-    expect(screen.queryByTestId("client-edit-loading")).not.toBeInTheDocument();
-  });
-
-  it.each([
-    [404, "应用不存在"],
-    [500, "应用详情加载失败"],
-  ] as const)("maps detail HTTP %s to the editor result and allows explicit recovery", async (status, title) => {
-    let reads = 0;
-    server.use(
-      http.get("*/rpc/admin.client.detail", () => {
-        reads++;
-        return failure(status, status === 404 ? ApiErrorCode.ClientNotFound : undefined);
-      }),
-    );
-    const { user, router } = renderAdminApp(`${listPath}/iam-admin/edit?section=basic`);
-    expect(await screen.findByText(title)).toBeVisible();
-    expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
-    expect(reads).toBe(1);
-    if (status === 500) {
-      server.use(http.get("*/rpc/admin.client.detail", () => success(adminClientDetail)));
-      await user.click(screen.getByRole("button", { name: /重\s*试/ }));
-      expect(await screen.findByRole("tab", { name: "基础信息" })).toBeVisible();
-    } else {
-      await user.click(screen.getByRole("button", { name: "返回应用列表" }));
-      await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/clients"));
-    }
-  });
-
-  it.each(["update", "delete"] as const)(
-    "uses refreshed facts after a committed %s failure and keeps the repair warning without replay",
-    async (operation) => {
-      const reads: unknown[] = [];
-      const writes: unknown[] = [];
-      server.use(
-        http.get("*/rpc/admin.client.detail", ({ request }) => {
-          reads.push(JSON.parse(new URL(request.url).searchParams.get("input") ?? "{}"));
-          if (operation === "delete" && writes.length) return failure(404, ApiErrorCode.ClientNotFound);
-          return success({ ...adminClientDetail, clientName: writes.length ? "已提交的应用" : "IAM 管理后台" });
-        }),
-        http.post(`*/rpc/admin.client.${operation}`, async ({ request }) => {
-          writes.push(await request.json());
-          return failure(500, ApiErrorCode.AdminMutationCommitted);
-        }),
-      );
-      const { user, router } = renderAdminApp(`${listPath}/iam-admin/edit?section=basic`);
-      await screen.findByRole("tab", { name: "基础信息" });
-      if (operation === "update") {
-        await user.click(screen.getByRole("button", { name: "保存基础信息" }));
-        await waitFor(() => expect(screen.getByLabelText("应用名称")).toHaveValue("已提交的应用"));
-      } else {
-        await user.click(screen.getByRole("button", { name: "删除应用" }));
-        const dialog = await screen.findByRole("dialog");
-        await user.click(within(dialog).getByRole("button", { name: /确\s*定/ }));
-        expect(await screen.findByText("应用不存在")).toBeVisible();
-        expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
-      }
-      expect(screen.getByRole("alert")).toHaveTextContent("详情可读不代表传播已恢复");
-      expect(writes).toHaveLength(1);
-      expect(writes[0]).toMatchObject({ "0": { clientCode: "iam-admin" } });
-      expect(reads).toEqual([{ "0": { clientCode: "iam-admin" } }, { "0": { clientCode: "iam-admin" } }]);
-      expect(router.state.location.pathname).toBe("/iam-admin/clients/iam-admin/edit");
+it("submits structured protocol and enable filters and displays only the matching result", async () => {
+  const rpc = mockAdminRpc({
+    "admin.client.search": ({ conditions }) => {
+      const exact = conditions?.exactConditions;
+      return exact?.ssoProtocols?.[0] === ClientSsoProtocol.CustomSso && exact.ssoEnabled === false
+        ? adminClientSearchResult
+        : { result: [], total: 0 };
     },
+  });
+  server.use(rpc.handler);
+  const { user } = render(<ClientsPage />);
+  const last = () => rpc.requests.filter(({ procedure }) => procedure === "admin.client.search").at(-1)?.input;
+  await waitFor(() => expect(last()).toBeDefined());
+  expect(screen.queryByText("IAM 管理后台")).not.toBeInTheDocument();
+  for (const [name, label] of [
+    ["全局状态", "维护中"],
+    ["SSO 协议", "Custom SSO"],
+    ["SSO 启用", "已停用"],
+  ]) {
+    await selectAntdOption(screen.getByRole("combobox", { name }), label);
+  }
+  expect(await screen.findByText("IAM 管理后台")).toBeVisible();
+  expect(within(screen.getByRole("table")).getByText("已停用")).toBeVisible();
+  expect(last()).toMatchObject({
+    conditions: {
+      exactConditions: {
+        statuses: [ClientStatus.Maintenance],
+        ssoProtocols: [ClientSsoProtocol.CustomSso],
+        ssoEnabled: false,
+      },
+    },
+  });
+  await user.click(screen.getByRole("button", { name: /重\s*置/ }));
+  await waitFor(() => expect(last()).toMatchObject({ conditions: { exactConditions: {} } }));
+});
+
+it("keeps loading until reads settle and distinguishes temporary failure from a missing client", async () => {
+  const pending = Promise.withResolvers<void>();
+  let reads = 0;
+  server.use(
+    mockAdminRpc({
+      "admin.client.detail": async () => {
+        if (++reads === 1) {
+          await pending.promise;
+          return rpcFailure(500);
+        }
+        return adminClientDetail;
+      },
+    }).handler,
   );
+  const { user } = renderEditor();
+  try {
+    expect(await screen.findByTestId("client-edit-loading")).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
+  expect(await screen.findByText("应用详情加载失败")).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
+  expect(reads).toBe(1);
+  await user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  expect(await screen.findByRole("tab", { name: "基础信息" })).toBeVisible();
+  expect(screen.queryByTestId("client-edit-loading")).not.toBeInTheDocument();
+  expect(reads).toBe(2);
+});
+
+it.each(["update", "delete"] as const)(
+  "rereads committed %s without replay and retains its repair warning",
+  async (operation) => {
+    let wrote = false;
+    const rpc = mockAdminRpc({
+      "admin.client.detail": () => {
+        if (wrote && operation === "delete") return rpcFailure(404, ApiErrorCode.ClientNotFound);
+        return { ...adminClientDetail, clientName: wrote ? "已提交的应用" : adminClientDetail.clientName };
+      },
+      "admin.client.update": () => {
+        wrote = true;
+        return mutationCommitted;
+      },
+      "admin.client.delete": () => {
+        wrote = true;
+        return mutationCommitted;
+      },
+    });
+    server.use(rpc.handler);
+    const { router, user } = renderEditor();
+    const path = router.state.location.pathname;
+    const secret = await screen.findByLabelText("通用应用密钥");
+    if (operation === "update") {
+      fill(secret, "retained-draft");
+      fireEvent.click(screen.getByRole("button", { name: "保存基础信息" }));
+      await waitFor(() => expect(screen.getByLabelText("应用名称")).toHaveValue("已提交的应用"));
+      expect(secret).toHaveValue("retained-draft");
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "删除应用" }));
+      await confirmModal("删除应用 IAM 管理后台？");
+      expect(await screen.findByText("应用不存在")).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("alert")).toHaveTextContent("详情可读不代表传播已恢复");
+    expect(rpc.collectMutationRequests()).toMatchObject([
+      { procedure: `admin.client.${operation}`, input: { clientCode: "iam-admin" } },
+    ]);
+    expect(
+      rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail").map(({ input }) => input),
+    ).toEqual([{ clientCode: "iam-admin" }, { clientCode: "iam-admin" }]);
+    expect(router.state.location.pathname).toBe(path);
+    if (operation === "delete") {
+      await user.click(screen.getByRole("button", { name: "返回应用列表" }));
+      await waitFor(() => expect(router.state.location.pathname).toBe("/clients"));
+    }
+  },
+);
+
+it("writes profile, credentials and global status separately and refreshes each outcome", async () => {
+  let client = { ...adminClientDetail };
+  let statusAttempts = 0;
+  const rpc = mockAdminRpc({
+    "admin.client.detail": () => client,
+    "admin.client.update": ({ data }) => {
+      const changed = data.clientSecret !== undefined || data.clientName !== client.clientName;
+      client = {
+        ...client,
+        clientName: data.clientName ?? client.clientName,
+        clientSecret: data.clientSecret ?? client.clientSecret,
+      };
+      return { changed, result: null };
+    },
+    "admin.client.updateStatus": ({ status }) => {
+      statusAttempts++;
+      if (statusAttempts === 2) return { changed: false, result: null };
+      client = { ...client, status: statusAttempts === 3 ? ClientStatus.Enable : status };
+      return statusAttempts === 3 ? mutationCommitted : { changed: true, result: null };
+    },
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { router } = renderEditor();
+  const clientCode = adminClientDetail.clientCode;
+  const inputs = (procedure: string) =>
+    rpc.requests.filter((request) => request.procedure === `admin.client.${procedure}`).map(({ input }) => input);
+  const secret = await screen.findByLabelText("通用应用密钥");
+  const name = screen.getByLabelText("应用名称");
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "保存基础信息" }));
+  const statusSubmit = () => screen.getByRole("button", { name: "更新全局状态" });
+  const changeStatus = async (label: string) => {
+    await selectAntdOption(screen.getByRole("combobox", { name: "全局状态" }), label);
+    fireEvent.click(statusSubmit());
+  };
+  fill(secret, "explicit-new-secret");
+  fill(name, "新的应用名称");
+  client = { ...client, status: ClientStatus.Disable };
+  save();
+  expect(await screen.findByText("基础信息已保存")).toBeVisible();
+  expect(secret).toHaveValue("explicit-new-secret");
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "全局状态" }).closest(".ant-select")).toHaveTextContent("停用"),
+  );
+  expect(inputs("update")).toEqual([
+    {
+      clientCode,
+      data: {
+        clientName: "新的应用名称",
+        url: adminClientDetail.url,
+        description: adminClientDetail.description,
+        extAttributes: {},
+      },
+    },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "保存内部 API 凭据" }));
+  expect(await screen.findByText("内部 API 凭据已保存")).toBeVisible();
+  expect(inputs("update").at(-1)).toEqual({ clientCode, data: { clientSecret: "explicit-new-secret" } });
+  await act(async () => message.destroy());
+  save();
+  expect(await screen.findByText("无需修改")).toBeVisible();
+  await waitFor(() => expect(inputs("detail")).toHaveLength(4));
+
+  await changeStatus("维护中");
+  expect(await screen.findByText("全局状态已更新")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(inputs("detail")).toHaveLength(5));
+  await act(async () => message.destroy());
+  await changeStatus("停用");
+  expect(inputs("updateStatus")).toHaveLength(1);
+  await confirmModal("更新应用全局状态？");
+  expect(await screen.findByText("无需修改")).toBeVisible();
+  expect(screen.queryByText("全局状态已更新")).not.toBeInTheDocument();
+  await waitFor(() => expect(inputs("detail")).toHaveLength(6));
+  await changeStatus("停用");
+  await confirmModal("更新应用全局状态？");
+  expect(await screen.findByText(/详情可读不代表传播已恢复/)).toBeVisible();
+  await waitFor(() => expect(statusSubmit()).toBeDisabled());
+  expect(screen.getByRole("combobox", { name: "全局状态" }).closest(".ant-select")).toHaveTextContent("正常");
+  expect(inputs("updateStatus")).toEqual(
+    [ClientStatus.Maintenance, ClientStatus.Disable, ClientStatus.Disable].map((status) => ({ clientCode, status })),
+  );
+  expect(inputs("detail")).toHaveLength(7);
+  await act(async () => router.navigate("/clients"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/clients"));
+  expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+});
+
+it("keeps a Role-blocked Client editable without a success toast or stale read", async () => {
+  const blocked = "应用仍存在未删除的角色，请先处理角色分配并删除角色后再删除应用";
+  const rpc = mockAdminRpc({
+    "admin.client.delete": () => rpcFailure(409, ApiErrorCode.ClientHasRole, blocked),
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { router } = renderEditor();
+  fireEvent.click(await screen.findByRole("button", { name: "删除应用" }));
+  expect(rpc.collectMutationRequests()).toEqual([]);
+  await confirmModal("删除应用 IAM 管理后台？");
+  expect(await screen.findByText(blocked)).toBeVisible();
+  expect(screen.queryByText("已删除", { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByText(/详情可读不代表传播已恢复/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("应用名称")).toBeEnabled();
+  expect(router.state.location.pathname).toBe("/clients/iam-admin/edit");
+  expect(rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail")).toHaveLength(1);
+  expect(rpc.collectMutationRequests()).toMatchObject([
+    { procedure: "admin.client.delete", input: { clientCode: "iam-admin" } },
+  ]);
 });

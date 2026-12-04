@@ -1,10 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts";
 import { auditLogs, clients, users } from "@iam/db/schema";
 import { useDrizzlePostgresTestHarness } from "@iam/db/testing";
 import { publishUserDocument } from "@iam/documents/testing";
-import { signingKeys } from "@iam/oidc/testing";
 import { createSessionKernel } from "@iam/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -16,27 +15,27 @@ import { createSsoApiApp } from "@sso-api/app";
 import { createProtocolOperations } from "@sso-api/composition/sessions";
 import { parseSsoApiEnv } from "@sso-api/env";
 import { eq } from "drizzle-orm";
-import { apiRedis, resetApiRedisTestDatabase } from "../support/fixture-lifecycle";
-import { createTestUserSession } from "../support/test-user-session.fixture";
+import { createTestUserSession, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
+
+const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
-afterEach(resetApiRedisTestDatabase);
 
 test("standalone managed login appends an audit and serves the two canonical delivery routes", async () => {
   const { databaseUrl, db } = getDatabase();
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
     IAM_SSO_API_DATABASE_URL: databaseUrl,
-    IAM_SSO_API_REDIS_URL: apiRedis.url,
+    IAM_SSO_API_REDIS_URL: redisHarness().url,
     IAM_SSO_API_SSO_ORIGIN: "https://iam.example",
-    IAM_SSO_API_OIDC_CURRENT_JWK_JSON: signingKeys(),
+    IAM_SSO_API_OIDC_CURRENT_JWK_JSON: ssoSigningKeyJson().currentJwkJson,
     IAM_SSO_API_LOG_LEVEL: "silent",
   });
   const {
     clients: { session: redis },
-  } = await apiRedis.openScope("sso-protocol-delivery", ["session"]);
+  } = await redisHarness().openScope("sso-protocol-delivery", ["session"]);
   const { app, close } = await createSsoApiApp({ env });
-  apiRedis.registerStopExecutor(close);
+  redisHarness().registerStopExecutor(close);
 
   const subjectIdentifier = randomUUID();
   const clientCode = "managed-delivery";

@@ -2,7 +2,7 @@ import SessionsPage from "@admin/pages/sessions";
 import type { LoginRestrictionListItem, SessionListItem } from "@admin/services/session-management";
 import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { render, screen } from "~admin/test/render";
+import { fireEvent, render, screen } from "~admin/test/render";
 import { renderAdminApp } from "~admin/test/render-app";
 
 export const firstPageSessions = [
@@ -147,8 +147,8 @@ export function open(overrides: RpcResolvers, { inShell = false } = {}) {
         .filter(({ procedure }) => procedure === `admin.sessionManagement.${name}`)
         .map(({ input }) => input);
     },
-    click: async (name: string | RegExp) => app.user.click(await screen.findByRole("button", { name })),
-    tab: async (name: string) => app.user.click(await screen.findByRole("tab", { name })),
+    click: async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name })),
+    tab: async (name: string) => fireEvent.click(await screen.findByRole("tab", { name })),
   };
 }
 

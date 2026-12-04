@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts";
+import { captureRejection } from "@iam/test-support/assertions";
 import { organization, publication } from "../../../src/user/__tests__/document-fixture";
 import type { PublishedUserDocument } from "../../../src/user/document";
 import { createUserDocumentRowRepository } from "../../../src/user/publication/user-document-row.repository";
+import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness, type PostgresTestHarness } from "../support/postgres-test-harness";
 
 let harness: PostgresTestHarness;
@@ -10,7 +12,7 @@ beforeAll(async () => {
   harness = await createPostgresTestHarness();
 });
 beforeEach(async () => {
-  await harness.reset();
+  await resetUserDocuments(harness);
 });
 afterAll(async () => {
   await harness?.close();
@@ -43,12 +45,7 @@ test("bulk upsert reports only inserted or monotonic publications with exact big
 
 test("bulk validation rejects conflicting targets before writing any document", async () => {
   const repository = createUserDocumentRowRepository(harness.db);
-  let failure: unknown;
-  try {
-    await repository.upsertMany([tombstone(1, "1"), tombstone(1, "2")]);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(repository.upsertMany([tombstone(1, "1"), tombstone(1, "2")]));
   const documents = await harness.sql`SELECT user_id FROM user_document`;
   expect(failure).toBeInstanceOf(Error);
   expect([...documents]).toEqual([]);

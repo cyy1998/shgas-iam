@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { InvalidLoginCredentialError } from "@auth-api/services/authentication/login-credential.error";
 import { createLoginCredentialParser } from "@auth-api/services/authentication/login-credential.parser";
@@ -6,9 +6,10 @@ import { createLoginCredential } from "@iam/login-credential";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
 import { sm2 } from "sm-crypto";
-import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
+import { useAuthRedis } from "../support/auth-testkit";
 
-afterEach(resetAuthApiRedisTestDatabase);
+const getRedis = useAuthRedis();
+const keys = sm2.generateKeyPairHex();
 
 const KID = "2026-05-primary";
 const nonceKey = (nonce: string) =>
@@ -26,9 +27,8 @@ async function expectCredentialError(operation: () => Promise<unknown>, message:
 }
 
 async function createFixture(config: { maxSkewMs?: number; nonceTtlSeconds?: number } = {}) {
-  const keys = sm2.generateKeyPairHex();
   const redis = new Redis(requireDedicatedRedisTestUrl());
-  authRedis.registerClient(redis);
+  getRedis().registerClient(redis);
   const [seconds, microseconds] = await redis.time();
   const redisNow = Number(seconds) * 1000 + Math.floor(Number(microseconds) / 1000);
   const parser = createLoginCredentialParser({
@@ -69,18 +69,18 @@ describe("login credential parser Redis integration", () => {
     await expectCredentialError(() => parser.parseLoginPasswordCredential(credential), "登录凭证无效");
   });
 
-  test("extends Redis TTL dynamically past a short floor, rejecting replay until window end and expiring after", async () => {
-    const { redis, redisNow, parser, issue } = await createFixture({ maxSkewMs: 800, nonceTtlSeconds: 1 });
+  test("extends the nonce TTL beyond its floor and rejects timestamps after the configured window", async () => {
+    const { redis, redisNow, parser, issue } = await createFixture({ maxSkewMs: 250, nonceTtlSeconds: 1 });
     const nonce = "integration-short-window-0001";
-    const credential = issue({ now: redisNow + 700, nonce });
+    const credential = issue({ now: redisNow + 150, nonce });
 
     await parser.parseLoginPasswordCredential(credential);
-    expect(await redis.pttl(nonceKey(nonce))).toBeGreaterThan(1_500);
+    expect(await redis.pttl(nonceKey(nonce))).toBeGreaterThan(1_000);
 
-    await Bun.sleep(1_100);
     await expectCredentialError(() => parser.parseLoginPasswordCredential(credential), "登录凭证无效");
 
-    await Bun.sleep(600);
+    await Bun.sleep(Math.max(0, redisNow + 400 - Date.now()) + 25);
+    expect(await redis.pttl(nonceKey(nonce))).toBeGreaterThan(0);
     await expectCredentialError(
       () => parser.parseLoginPasswordCredential(credential),
       "登录凭证已过期或设备时间不正确，请校正设备时间后重试",

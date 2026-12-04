@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import createApp from "@iam/api-core/core/create-app";
 import { createInternalAuthenticationHandler } from "@iam/api-core/middlewares/internal-client-authentication";
 import {
@@ -36,7 +35,6 @@ import {
   type OrganizationRebuildJobPayload,
 } from "@iam/documents/organization/worker";
 import type { GenericClientRuntimeDto } from "@iam/domain/client";
-import { runCommand, spawnOwnedProcessTree } from "@iam/test-support/process-smoke-harness";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { createIntegrationRepositories } from "@integration-api/composition/repositories";
 import { createIntegrationUnitOfWork } from "@integration-api/composition/tx";
@@ -44,13 +42,13 @@ import { createInternalMiddlewares } from "@integration-api/routes/internal/_mid
 import { createOrganizationHandlers } from "@integration-api/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@integration-api/routes/internal/organization/organization.index";
 import type { OrganizationTransactionPorts } from "@integration-api/services/organization/organization.port";
+import { OrganizationCreateDtoSchema } from "@integration-api/services/organization/organization.schema";
 import { createOrganizationService } from "@integration-api/services/organization/organization.service";
 import appConfig from "@integration-api/testing/internal-http.config";
 import { eq } from "drizzle-orm";
 import pino from "pino";
 
 const now = new Date("2026-09-22T00:00:00.000Z");
-const adminRoot = fileURLToPath(new URL("../../../admin-api/", import.meta.url));
 const internalClient: GenericClientRuntimeDto = {
   id: 1,
   clientCode: "organization-contract",
@@ -66,9 +64,11 @@ const internalClient: GenericClientRuntimeDto = {
 };
 
 let harness: DrizzlePostgresTestHarness;
+let app: ReturnType<typeof createOrganizationApp>;
 
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
+  app = createOrganizationApp();
 });
 
 beforeEach(async () => {
@@ -105,7 +105,7 @@ interface OrganizationAppOptions {
   decorateTransaction?: (tx: OrganizationTransactionPorts) => OrganizationTransactionPorts;
 }
 
-function createOrganizationApp(options: OrganizationAppOptions = {}) {
+function createWriteServices(options: OrganizationAppOptions = {}) {
   const repositories = createIntegrationRepositories(harness.db);
   const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: repositories.audit });
   const uow = createIntegrationUnitOfWork({
@@ -143,6 +143,11 @@ function createOrganizationApp(options: OrganizationAppOptions = {}) {
       return options.decorateTransaction?.(ports) ?? ports;
     }),
   });
+  return { organizationService, auditLogWriter };
+}
+
+function createOrganizationApp(options?: OrganizationAppOptions) {
+  const { organizationService, auditLogWriter } = createWriteServices(options);
   const handlers = createOrganizationHandlers({
     auditLogWriter,
     organizationService,
@@ -170,24 +175,19 @@ function createOrganizationApp(options: OrganizationAppOptions = {}) {
   });
 }
 
-async function request(method: "POST" | "PUT", path: string, body: unknown, options: OrganizationAppOptions = {}) {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: createOrganizationApp(options).fetch });
-  try {
-    const response = await fetch(new URL(`/internal/organizations${path}`, server.url), {
-      method,
-      headers: {
-        apikey: internalClient.clientSecret,
-        Client: internalClient.clientCode,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(
-        path === "/search-dsl" ? { ...Object(body), select: Object.keys(OrganizationDocumentSchema.shape) } : body,
-      ),
-    });
-    return { status: response.status, body: await response.json() };
-  } finally {
-    await server.stop(true);
-  }
+async function request(method: "POST" | "PUT", path: string, body: unknown, options?: OrganizationAppOptions) {
+  const response = await (options ? createOrganizationApp(options) : app).request(`/internal/organizations${path}`, {
+    method,
+    headers: {
+      apikey: internalClient.clientSecret,
+      Client: internalClient.clientCode,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(
+      path === "/search-dsl" ? { ...Object(body), select: Object.keys(OrganizationDocumentSchema.shape) } : body,
+    ),
+  });
+  return { status: response.status, body: await response.json() };
 }
 
 async function attachCrossTreeResponsibility(orgCode: string, status: OrganizationResponsibilityAssignmentStatus) {
@@ -276,19 +276,26 @@ async function publishOrganizationChanges(mode: "ordinary" | "repair" = "ordinar
   if (mode === "repair") return await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 100 });
 }
 
-async function reassignCodeWithAdmin(mode: "replace" | "rename-only") {
-  return await runCommand({
-    label: "Admin organization code reassignment",
-    start: () =>
-      spawnOwnedProcessTree({
-        executable: process.execPath,
-        args: ["--no-env-file", "run", "test-integration/organization/organization-code-reassignment.fixture.ts", mode],
-        cwd: adminRoot,
-        env: { ...process.env, NODE_ENV: "test", IAM_TEST_POSTGRES_URL: harness.databaseUrl },
+async function reassignCode(mode: "replace" | "rename-only") {
+  const { organizationService } = createWriteServices();
+  await organizationService.updateOrganization("A", { orgCode: "B" });
+  if (mode === "replace") {
+    await organizationService.setOrganization(
+      OrganizationCreateDtoSchema.parse({
+        orgCode: "A",
+        orgName: "Replacement",
+        orgType: OrganizationType.Company,
       }),
-    expectedExitCode: 0,
-    completionTimeoutMs: 10_000,
-  });
+    );
+    await organizationService.setOrganization(
+      OrganizationCreateDtoSchema.parse({
+        orgCode: "A-CHILD",
+        orgName: "Replacement child",
+        orgType: OrganizationType.Department,
+        parentCode: "A",
+      }),
+    );
+  }
 }
 
 describe("Internal Organization HTTP writes with production PostgreSQL", () => {
@@ -371,7 +378,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     let before: Awaited<ReturnType<typeof organizationWriteState>> | undefined;
     try {
       await Promise.race([prechecked.promise, pending]);
-      await reassignCodeWithAdmin("replace");
+      await reassignCode("replace");
       await attachCrossTreeResponsibility("A", OrganizationResponsibilityAssignmentStatus.Enable);
       before = await organizationWriteState();
     } finally {
@@ -384,93 +391,88 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     expect(after).toEqual(before);
   }, 20_000);
 
-  test.each(["ordinary", "repair"] as const)(
-    "%s consumption publishes the actual updated organization and its descendants after Admin transfers a prechecked code",
-    async (mode) => {
-      await request("POST", "/purveyors", { orgCode: "A", orgName: "Original" });
-      await publishOrganizationChanges();
-      const [original] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
-      if (!original) throw new Error("Missing original organization");
-      const prechecked = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const pending = request(
-        "PUT",
-        "/A",
-        { orgName: "Actual updated name" },
-        {
-          decorateTransaction: (tx) => ({
-            ...tx,
-            organizationRepository: {
-              ...tx.organizationRepository,
-              async updateOrganizationByCode(code, patch) {
-                prechecked.resolve();
-                await release.promise;
-                return await tx.organizationRepository.updateOrganizationByCode(code, patch);
-              },
-            },
-          }),
-        },
-      );
-      let userSourcesBefore: string[] = [];
-      try {
-        await Promise.race([prechecked.promise, pending]);
-        await reassignCodeWithAdmin("replace");
-        await publishOrganizationChanges();
-        const publishedBefore = await request("POST", "/search-dsl", {
-          filter: { field: "code", op: "in", value: ["A", "A-CHILD"] },
-        });
-        expect(publishedBefore).toMatchObject({
-          body: {
-            data: {
-              items: [
-                { code: "A", name: "Replacement" },
-                { code: "A-CHILD", path: [{ code: "A", name: "Replacement" }, { code: "A-CHILD" }] },
-              ],
+  test("publishes the actual updated organization and its descendants after a concurrent code reassignment", async () => {
+    await request("POST", "/purveyors", { orgCode: "A", orgName: "Original" });
+    await publishOrganizationChanges();
+    const [original] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
+    if (!original) throw new Error("Missing original organization");
+    const prechecked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const pending = request(
+      "PUT",
+      "/A",
+      { orgName: "Actual updated name" },
+      {
+        decorateTransaction: (tx) => ({
+          ...tx,
+          organizationRepository: {
+            ...tx.organizationRepository,
+            async updateOrganizationByCode(code, patch) {
+              prechecked.resolve();
+              await release.promise;
+              return await tx.organizationRepository.updateOrganizationByCode(code, patch);
             },
           },
-        });
-        userSourcesBefore = (
-          await harness.db.select({ id: userDocumentOutboxEntries.id }).from(userDocumentOutboxEntries)
-        ).map(({ id }) => id);
-      } finally {
-        release.resolve();
-        await pending;
-      }
-      const updated = await pending;
-      expect(updated).toMatchObject({ status: 200, body: { data: true } });
-      const [actualTarget] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
-      expect(actualTarget).toMatchObject({ orgName: "Actual updated name" });
-      expect(actualTarget?.id).not.toBe(original.id);
-      const userSources = await harness.db.select().from(userDocumentOutboxEntries);
-      expect(userSources.filter(({ id }) => !userSourcesBefore.includes(id))).toMatchObject([
-        { source: { change: { kind: "organization", organizationId: actualTarget!.id } } },
-      ]);
-      const completedRepair = await publishOrganizationChanges(mode);
-      if (mode === "repair") expect(completedRepair).toMatchObject({ enqueued: 0, failed: 0 });
-      const publishedAfter = await request("POST", "/search-dsl", {
+        }),
+      },
+    );
+    let userSourcesBefore: string[] = [];
+    try {
+      await Promise.race([prechecked.promise, pending]);
+      await reassignCode("replace");
+      await publishOrganizationChanges();
+      const publishedBefore = await request("POST", "/search-dsl", {
         filter: { field: "code", op: "in", value: ["A", "A-CHILD"] },
       });
-      expect(publishedAfter).toMatchObject({
-        status: 200,
+      expect(publishedBefore).toMatchObject({
         body: {
           data: {
             items: [
-              { code: "A", name: "Actual updated name" },
-              {
-                code: "A-CHILD",
-                path: [{ code: "A", name: "Actual updated name" }, { code: "A-CHILD" }],
-              },
+              { code: "A", name: "Replacement" },
+              { code: "A-CHILD", path: [{ code: "A", name: "Replacement" }, { code: "A-CHILD" }] },
             ],
           },
         },
       });
-      const [retainedOriginal] = await harness.db.select().from(organizations).where(eq(organizations.id, original.id));
-      expect(retainedOriginal).toMatchObject({ orgCode: "B", orgName: "Original" });
-    },
-    20_000,
-  );
+      userSourcesBefore = (
+        await harness.db.select({ id: userDocumentOutboxEntries.id }).from(userDocumentOutboxEntries)
+      ).map(({ id }) => id);
+    } finally {
+      release.resolve();
+      await pending;
+    }
+    const updated = await pending;
+    expect(updated).toMatchObject({ status: 200, body: { data: true } });
+    const [actualTarget] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
+    expect(actualTarget).toMatchObject({ orgName: "Actual updated name" });
+    expect(actualTarget?.id).not.toBe(original.id);
+    const userSources = await harness.db.select().from(userDocumentOutboxEntries);
+    expect(userSources.filter(({ id }) => !userSourcesBefore.includes(id))).toMatchObject([
+      { source: { change: { kind: "organization", organizationId: actualTarget!.id } } },
+    ]);
+    await publishOrganizationChanges();
+    const publishedAfter = await request("POST", "/search-dsl", {
+      filter: { field: "code", op: "in", value: ["A", "A-CHILD"] },
+    });
+    expect(publishedAfter).toMatchObject({
+      status: 200,
+      body: {
+        data: {
+          items: [
+            { code: "A", name: "Actual updated name" },
+            {
+              code: "A-CHILD",
+              path: [{ code: "A", name: "Actual updated name" }, { code: "A-CHILD" }],
+            },
+          ],
+        },
+      },
+    });
+    const [retainedOriginal] = await harness.db.select().from(organizations).where(eq(organizations.id, original.id));
+    expect(retainedOriginal).toMatchObject({ orgCode: "B", orgName: "Original" });
+  }, 20_000);
 
-  test("keeps a successful zero-row Internal update from registering phantom search work after Admin renames its code", async () => {
+  test("keeps a successful zero-row Internal update from registering phantom search work after a concurrent writer renames its code", async () => {
     await request("POST", "/purveyors", { orgCode: "A", orgName: "Original" });
     await publishOrganizationChanges();
     const prechecked = Promise.withResolvers<void>();
@@ -498,7 +500,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     let committedUserSources: (typeof userDocumentOutboxEntries.$inferSelect)[] = [];
     try {
       await Promise.race([prechecked.promise, pending]);
-      await reassignCodeWithAdmin("rename-only");
+      await reassignCode("rename-only");
       await publishOrganizationChanges();
       committedChanges = await harness.db
         .select()

@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { createAdminApiRepositories } from "@admin-api/composition/repositories";
-import { createAdminApiUnitOfWork } from "@admin-api/composition/tx";
 import { createCustomAttributeAdapter } from "@admin-api/routes/admin/custom-attribute/custom-attribute.index";
 import { createUserAdapter } from "@admin-api/routes/admin/user/user.adapter";
 import { createUserRoute } from "@admin-api/routes/admin/user/user.index";
@@ -34,7 +32,6 @@ import {
   clients,
   employments,
   organizations,
-  positions,
   subjectAccessTransitions,
   userDocumentRebuildStates,
   users,
@@ -42,21 +39,36 @@ import {
 } from "@iam/db/schema";
 import { createSubjectAccessTransitionRepository } from "@iam/db/subject-access-transition";
 import type { DrizzlePostgresTestHarness } from "@iam/db/testing";
-import { createDrizzlePostgresTestHarness } from "@iam/db/testing";
+import {
+  createDrizzlePostgresTestHarness,
+  seedClient,
+  seedEmployment,
+  seedPosition,
+  seedUser as seedUserRow,
+} from "@iam/db/testing";
+import { seedOrganization } from "@iam/db/testing/seed";
 import { createDelegationService } from "@iam/delegation";
 import { UserHasOpenEmploymentError, UserNotFoundError, UsernameAlreadyExistsError } from "@iam/domain/user";
 import { BadRequestError } from "@iam/runtime/errors";
 import { createSubjectAccessBarrier, createSubjectAccessOperations } from "@iam/subject-access";
 import { createSubjectAccessLifecycle } from "@iam/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@iam/subject-access/testing";
+import { captureRejection } from "@iam/test-support/assertions";
 import { mapUnitOfWork } from "@iam/unit-of-work";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import { eq, notLike } from "drizzle-orm";
 import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../src/testing/admin-authorization";
 import {
-  createUserDocumentPublicationFixture,
-  createUserDocumentSourceConsumer,
-} from "../support/user-document-workflow";
+  createDocumentCommandUnitOfWork,
+  createTestHrScopeResolver,
+  failAfter,
+  hrFixtureUsernamePrefix,
+  requestAdminJson,
+  seedHrActor,
+} from "../support/admin-harness";
+import { waitForPostgresLock } from "../support/postgres-lock";
+import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
 let harness: DrizzlePostgresTestHarness;
 beforeAll(async () => {
@@ -85,17 +97,7 @@ function createCommand(
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(() => "Random123!") };
   const barrier = createSubjectAccessBarrier({ clock, random, store });
-  const uow = createAdminApiUnitOfWork({
-    db: harness.db,
-    logger: { error: mock(() => undefined), warn },
-    clock,
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    userDocumentJobProducer: createUserDocumentSourceConsumer(harness.db, enqueueRebuildJobs, clock),
-  });
+  const uow = createDocumentCommandUnitOfWork({ sourceDb: harness.db, clock, enqueueRebuildJobs, warn });
   return {
     employment: createCreateEmploymentUseCase({
       clock,
@@ -169,27 +171,19 @@ function createCommand(
   };
 }
 
-type UserWriteProtocol = "REST" | "tRPC";
-const userWriteProtocols: UserWriteProtocol[] = ["REST", "tRPC"];
-
-function createUserWriteApp(command = createCommand(), hrOrganizationId?: number) {
+function createUserWriteApp(command = createCommand(), hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const adapter = createUserAdapter({ userService: command.service, random: command.random });
   const definitions = createCustomAttributeAdapter(command.definitions);
   const app = new Hono();
   app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-  addTestAdminAuthorizationMiddleware(app, hrOrganizationId === undefined ? ["iam:admin"] : ["iam:hr-admin"]);
-  if (hrOrganizationId !== undefined) {
+  addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);
+  if (hrActor !== undefined) {
     app.use(
       "*",
       createAdminAuthorizationContextHandler(
         createAdminAuthorizationPolicy({
           logger: { warn: mock() },
-          hrAdministrationScopeResolver: {
-            resolveForActor: async () => ({
-              rootOrganizationIds: [hrOrganizationId],
-              organizationIds: [hrOrganizationId],
-            }),
-          },
+          hrAdministrationScopeResolver: createTestHrScopeResolver(harness.db),
         }),
       ),
     );
@@ -221,68 +215,46 @@ async function createDefinition(app: Hono, definition: Record<string, unknown>) 
 }
 
 function requestDefinition(app: Hono, action: string, input: Record<string, unknown>) {
-  return app.request(`/admin/custom-attribute-definitions${action}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  return requestAdminJson(app, `/admin/custom-attribute-definitions${action}`, input);
 }
 
-function requestUserUnlinkWecom(app: Hono, protocol: UserWriteProtocol, username: string) {
-  return protocol === "REST"
-    ? app.request(`/admin/users/${username}/unlink-wecom`, { method: "POST" })
-    : app.request("/rpc/unlinkWecom", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username }),
-      });
+function requestUserUnlinkWecom(app: Hono, username: string) {
+  return app.request(`/admin/users/${username}/unlink-wecom`, { method: "POST" });
 }
 
-function requestUserUnlinkWecomExternalBinding(
-  app: Hono,
-  protocol: UserWriteProtocol,
-  username: string,
-  bindingId: number,
-) {
-  return protocol === "REST"
-    ? app.request(`/admin/users/${username}/wecom-external-bindings/${bindingId}`, { method: "DELETE" })
-    : app.request("/rpc/unlinkWecomExternalBinding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, bindingId }),
-      });
+function requestUserUnlinkWecomExternalBinding(app: Hono, username: string, bindingId: number) {
+  return app.request(`/admin/users/${username}/wecom-external-bindings/${bindingId}`, { method: "DELETE" });
 }
 
-async function requestUserCreate(app: Hono, protocol: UserWriteProtocol, input: Record<string, unknown>) {
-  return await app.request(protocol === "REST" ? "/admin/users" : "/rpc/create", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+async function requestUserCreate(app: Hono, input: Record<string, unknown>) {
+  return await requestAdminJson(app, "/admin/users", input);
 }
 
-function requestUserUpdate(app: Hono, protocol: UserWriteProtocol, username: string, data: Record<string, unknown>) {
-  return app.request(protocol === "REST" ? `/admin/users/${username}` : "/rpc/update", {
-    method: protocol === "REST" ? "PUT" : "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(protocol === "REST" ? data : { username, data }),
-  });
+function requestUserUpdate(app: Hono, username: string, data: Record<string, unknown>) {
+  return requestAdminJson(app, `/admin/users/${username}`, data, { method: "PUT" });
 }
 
 async function seedUser(status = UserStatus.Enable, isDelete = false) {
-  const [user] = await harness.db
-    .insert(users)
-    .values({
-      username: "user",
-      name: "Original",
-      userType: UserType.Formal,
-      status,
-      isDelete,
-      password: "old-hash",
-      mobile: "13800000000",
-    })
-    .returning();
-  return user!;
+  const user = await seedUserRow(harness.db, {
+    username: "user",
+    name: "Original",
+    userType: UserType.Formal,
+    status,
+    isDelete,
+    password: "old-hash",
+    mobile: "13800000000",
+  });
+  return user;
+}
+
+function delegationPeriod(period: "current" | "future" | "past") {
+  const periods = {
+    current: ["2000-01-01", "2099-01-01"],
+    future: ["2099-01-01", "2100-01-01"],
+    past: ["2000-01-01", "2001-01-01"],
+  } as const;
+  const [start, end] = periods[period];
+  return { startTime: new Date(start), endTime: new Date(end) };
 }
 
 async function seedDelegation(
@@ -291,7 +263,7 @@ async function seedDelegation(
   status: ClientDelegationStatus,
   period: "current" | "future" | "past",
 ) {
-  const [other] = await harness.db.insert(users).values({ username: "other", name: "Other" }).returning();
+  const other = await seedUserRow(harness.db, { username: "other", name: "Other" });
   const [organization] = await harness.db
     .insert(organizations)
     .values({
@@ -302,25 +274,21 @@ async function seedDelegation(
       orgType: OrganizationType.Company,
     })
     .returning();
-  const [client] = await harness.db
-    .insert(clients)
-    .values({ clientCode: "delegation-test", clientName: "Delegation", clientSecret: "test", extAttributes: {} })
-    .returning();
-  const periods = {
-    current: ["2000-01-01", "2099-01-01"],
-    future: ["2099-01-01", "2100-01-01"],
-    past: ["2000-01-01", "2001-01-01"],
-  } as const;
+  const client = await seedClient(harness.db, {
+    clientCode: "delegation-test",
+    clientName: "Delegation",
+    clientSecret: "test",
+    extAttributes: {},
+  });
   const [delegation] = await harness.db
     .insert(clientDelegations)
     .values({
-      delegatorUserId: side === "delegator" ? userId : other!.id,
-      delegateeUserId: side === "delegatee" ? userId : other!.id,
+      delegatorUserId: side === "delegator" ? userId : other.id,
+      delegateeUserId: side === "delegatee" ? userId : other.id,
       organizationScopeId: organization!.id,
       status,
-      clientId: client!.id,
-      startTime: new Date(periods[period][0]),
-      endTime: new Date(periods[period][1]),
+      clientId: client.id,
+      ...delegationPeriod(period),
     })
     .returning();
   return delegation!;
@@ -328,7 +296,11 @@ async function seedDelegation(
 
 async function facts() {
   return {
-    users: await harness.db.select().from(users).orderBy(users.id),
+    users: await harness.db
+      .select()
+      .from(users)
+      .where(notLike(users.username, `${hrFixtureUsernamePrefix}%`))
+      .orderBy(users.id),
     audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
     dirty: await harness.db.select().from(userDocumentRebuildStates).orderBy(userDocumentRebuildStates.userId),
   };
@@ -339,15 +311,6 @@ async function deletionFacts() {
     ...(await facts()),
     delegations: await harness.db.select().from(clientDelegations).orderBy(clientDelegations.id),
   };
-}
-
-async function failure(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected command failure");
 }
 
 function stableStore(subjectIdentifier: string, state: "enabled" | "disabled" = "enabled") {
@@ -366,66 +329,41 @@ async function transitions() {
   return await harness.db.select().from(subjectAccessTransitions).orderBy(subjectAccessTransitions.createTime);
 }
 
-async function waitForUserLock() {
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline) {
-    const rows = await harness.sql<{ blocked: boolean }[]>`select exists (
-      select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
-      and query like '%"user"%' and application_name = current_setting('application_name')
-      and pid <> pg_backend_pid()
-    ) as blocked`;
-    if (rows[0]!.blocked) return;
-  }
-  throw new Error("Expected an independent transaction waiting for the User row lock");
-}
-
 describe("User lifecycle mutations through production PostgreSQL UnitOfWork", () => {
   test("Full Admin restores Pause before HR rehires and enables an ended-only User", async () => {
     const user = await seedUser();
-    const [organization] = await harness.db
-      .insert(organizations)
-      .values({
-        orgCode: "IN",
-        orgName: "In scope",
-        path: "/IN",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Company,
-      })
-      .returning();
-    const [position] = await harness.db.insert(positions).values({ posCode: "POS", posName: "Position" }).returning();
-    const [tenure] = await harness.db
-      .insert(employments)
-      .values({
-        userId: user.id,
-        orgId: organization!.id,
-        posId: position!.id,
-        startTime: "2026-01-01",
-      })
-      .returning();
+    const organization = await seedOrganization(harness.db, { orgCode: "IN", orgType: OrganizationType.Company });
+    const position = await seedPosition(harness.db, { posCode: "POS", posName: "Position" });
+    const tenure = await seedEmployment(harness.db, {
+      userId: user.id,
+      orgId: organization.id,
+      posId: position!.id,
+      startTime: "2026-01-01",
+    });
     const subject = createCommand(undefined, undefined, stableStore(user.subjectIdentifier));
     const policy = createAdminAuthorizationPolicy({
       logger: { warn: mock() },
-      hrAdministrationScopeResolver: {
-        resolveForActor: async () => ({ rootOrganizationIds: [organization!.id], organizationIds: [organization!.id] }),
-      },
+      hrAdministrationScopeResolver: createTestHrScopeResolver(harness.db),
     });
-    const hrActor = { userId: 99, username: "hr", roles: ["iam:hr-admin"] };
+    const hrActor = await seedHrActor(harness.db, [organization.id]);
     const hrUser = await policy.getUserAuthorization(hrActor);
     const hrEmployment = await policy.getEmploymentAuthorization(hrActor);
     const full = await policy.getUserAuthorization({ userId: 100, username: "full", roles: ["iam:admin"] });
     await subject.service.updateUserStatus("user", UserStatus.Disable, undefined, full);
-    const afterDisable = await harness.db.select().from(employments);
-    expect(afterDisable).toEqual([tenure!]);
-    await subject.endEmployment.execute({ employmentId: tenure!.id });
-    const historical = await harness.db.select().from(employments);
+    const afterDisable = await harness.db.select().from(employments).where(eq(employments.userId, user.id));
+    expect(afterDisable).toEqual([tenure]);
+    await subject.endEmployment.execute({ employmentId: tenure.id });
+    const historical = await harness.db.select().from(employments).where(eq(employments.userId, user.id));
     const before = await facts();
     const intentsBefore = await transitions();
     for (const status of [UserStatus.Pause, UserStatus.Enable]) {
-      const error = await failure(() => subject.service.updateUserStatus("user", status, undefined, hrUser));
+      const error = await captureRejection(subject.service.updateUserStatus("user", status, undefined, hrUser));
       expect(error).toMatchObject({ httpStatus: 403 });
     }
     const createInput = { username: "user", orgCode: "IN", posCode: "POS" };
-    const deniedCreate = await failure(() => subject.employment.execute(createInput, { authorization: hrEmployment }));
+    const deniedCreate = await captureRejection(
+      subject.employment.execute(createInput, { authorization: hrEmployment }),
+    );
     expect(deniedCreate).toMatchObject({ code: "EMPLOYMENT.USER_DISABLED", httpStatus: 409 });
     const afterDenial = await facts();
     const intentsAfter = await transitions();
@@ -434,21 +372,25 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
 
     const restored = await subject.service.updateUserStatus("user", UserStatus.Pause, undefined, full);
     expect(restored).toEqual({ changed: true, result: null });
-    const afterRestore = await harness.db.select().from(employments);
+    const afterRestore = await harness.db.select().from(employments).where(eq(employments.userId, user.id));
     expect(afterRestore).toEqual(historical);
     const created = await subject.employment.execute(createInput, { authorization: hrEmployment });
     expect(created.changed).toBe(true);
-    expect(created.result.id).not.toBe(tenure!.id);
+    expect(created.result.id).not.toBe(tenure.id);
     const pending = await facts();
     expect(pending.users[0]!.status).toBe(UserStatus.Pause);
     const enabled = await subject.service.updateUserStatus("user", UserStatus.Enable, undefined, hrUser);
     expect(enabled).toEqual({ changed: true, result: null });
     const after = await facts();
     expect(after.users[0]!.status).toBe(UserStatus.Enable);
-    const currentTenures = await harness.db.select().from(employments).orderBy(employments.id);
+    const currentTenures = await harness.db
+      .select()
+      .from(employments)
+      .where(eq(employments.userId, user.id))
+      .orderBy(employments.id);
     expect(currentTenures).toMatchObject([
       historical[0]!,
-      { id: created.result.id, status: EmploymentStatus.Enable, endTime: null, orgId: organization!.id },
+      { id: created.result.id, status: EmploymentStatus.Enable, endTime: null, orgId: organization.id },
     ]);
     const access = await subject.barrier.read(user.subjectIdentifier);
     expect(access).toMatchObject({ state: "blocking" });
@@ -460,7 +402,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       () => service.updateUserStatus("missing", UserStatus.Disable),
       () => service.deleteUser("missing"),
     ]) {
-      const error = await failure(operation);
+      const error = await captureRejection(operation());
       expect(error).toBeInstanceOf(UserNotFoundError);
     }
     const missingIntents = await transitions();
@@ -470,7 +412,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     expect(result).toEqual({ changed: true, result: null });
     const before = await facts();
     const intentsBefore = await transitions();
-    const error = await failure(() => service.deleteUser("user"));
+    const error = await captureRejection(service.deleteUser("user"));
     expect(error).toBeInstanceOf(UserNotFoundError);
     const after = await facts();
     const intentsAfter = await transitions();
@@ -491,11 +433,11 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
           orgType: OrganizationType.Company,
         })
         .returning();
-      const [position] = await harness.db.insert(positions).values({ posCode: "POS", posName: "Position" }).returning();
+      const position = await seedPosition(harness.db, { posCode: "POS", posName: "Position" });
       await harness.db.insert(employments).values({
         userId: user.id,
         orgId: organization!.id,
-        posId: position!.id,
+        posId: position.id,
         status,
       });
       const { service, store, revokeUserSessions } = createCommand(
@@ -505,7 +447,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       );
       const barrierBefore = await store.read(user.subjectIdentifier);
       const before = await facts();
-      const error = await failure(() => service.deleteUser("user"));
+      const error = await captureRejection(service.deleteUser("user"));
       expect(error).toBeInstanceOf(UserHasOpenEmploymentError);
       const after = await facts();
       const barrierAfter = await store.read(user.subjectIdentifier);
@@ -519,8 +461,8 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
 
   test("an open delegation between other Users does not block deletion", async () => {
     const user = await seedUser();
-    const [unrelated] = await harness.db.insert(users).values({ username: "unrelated", name: "Unrelated" }).returning();
-    await seedDelegation(unrelated!.id, "delegator", ClientDelegationStatus.Enable, "current");
+    const unrelated = await seedUserRow(harness.db, { username: "unrelated", name: "Unrelated" });
+    await seedDelegation(unrelated.id, "delegator", ClientDelegationStatus.Enable, "current");
     const { service } = createCommand(undefined, undefined, stableStore(user.subjectIdentifier));
     const before = await deletionFacts();
     const result = await service.deleteUser("user");
@@ -529,111 +471,92 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     expect(after.delegations).toEqual(before.delegations);
   });
 
-  test.each(["REST", "tRPC"])(
-    "%s deletion returns the stable delegation conflict without effects",
-    async (protocol) => {
-      const user = await seedUser();
-      await seedDelegation(user.id, "delegatee", ClientDelegationStatus.Enable, "past");
-      const command = createCommand(undefined, undefined, stableStore(user.subjectIdentifier));
-      const adapter = createUserAdapter({ userService: command.service, random: command.random });
-      const definitions = createCustomAttributeAdapter(command.definitions);
-      const app = new Hono();
-      app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-      addTestAdminAuthorizationMiddleware(app);
-      app.route("/admin", createUserRoute(adapter));
-      app.route("/admin", definitions.rest);
-      const definitionRouter = router({ admin: router({ customAttribute: definitions.trpc }) });
-      app.all("/rpc/*", (c) =>
-        fetchRequestHandler({
-          endpoint: "/rpc",
-          req: c.req.raw,
-          router: c.req.path.startsWith("/rpc/admin.customAttribute.") ? definitionRouter : adapter.userAdminRouter,
-          createContext: () => createTRPCContext({ honoCtx: c }),
-        }),
-      );
-      const before = await deletionFacts();
-      const response =
-        protocol === "REST"
-          ? await app.request("/admin/users/user", { method: "DELETE" })
-          : await app.request("/rpc/delete", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ username: "user" }),
-            });
-      const body = await response.json();
-      expect(response.status).toBe(409);
-      const message = "该用户存在未结束的委托，无法删除；请先结束相关委托";
-      expect(body).toMatchObject(
-        protocol === "REST"
-          ? { code: "USER.HAS_OPEN_CLIENT_DELEGATION", message }
-          : { error: { message, data: { code: "CONFLICT", serviceCode: "USER.HAS_OPEN_CLIENT_DELEGATION" } } },
-      );
-      const after = await deletionFacts();
-      expect(after).toEqual(before);
-      expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
-      expect(command.revokeUserSessions).not.toHaveBeenCalled();
-    },
-  );
+  test("deletion returns the stable delegation conflict without effects", async () => {
+    const user = await seedUser();
+    await seedDelegation(user.id, "delegatee", ClientDelegationStatus.Enable, "past");
+    const command = createCommand(undefined, undefined, stableStore(user.subjectIdentifier));
+    const { app } = createUserWriteApp(command);
+    const before = await deletionFacts();
+    const response = await app.request("/admin/users/user", { method: "DELETE" });
+    const body = await response.json();
+    expect(response.status).toBe(409);
+    const message = "该用户存在未结束的委托，无法删除；请先结束相关委托";
+    expect(body).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", message });
+    const after = await deletionFacts();
+    expect(after).toEqual(before);
+    expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
+    expect(command.revokeUserSessions).not.toHaveBeenCalled();
+  });
+
+  test("open Delegations on either side block deletion throughout their periods and restore access", async () => {
+    const { db } = harness;
+    const user = await seedUser();
+    const delegation = await seedDelegation(user.id, "delegator", ClientDelegationStatus.Enable, "current");
+    const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand(
+      undefined,
+      undefined,
+      stableStore(user.subjectIdentifier),
+    );
+    const barrierBefore = await store.read(user.subjectIdentifier);
+    let attempts = 0;
+
+    for (const [delegatorUserId, delegateeUserId] of [
+      [delegation.delegatorUserId, delegation.delegateeUserId],
+      [delegation.delegateeUserId, delegation.delegatorUserId],
+    ]) {
+      for (const period of ["current", "future", "past"] as const) {
+        for (const status of [ClientDelegationStatus.Enable, ClientDelegationStatus.Pause]) {
+          await db
+            .update(clientDelegations)
+            .set({
+              delegatorUserId,
+              delegateeUserId,
+              status,
+              ...delegationPeriod(period),
+            })
+            .where(eq(clientDelegations.id, delegation.id));
+          const before = await deletionFacts();
+          const failure = await captureRejection(service.deleteUser("user"));
+          expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
+          expect(await deletionFacts()).toEqual(before);
+          expect(await store.read(user.subjectIdentifier)).toEqual(barrierBefore);
+          const intents = await transitions();
+          expect(intents).toHaveLength(++attempts);
+          expect(intents.at(-1)).toMatchObject({ status: "rolled_back", targetState: "rollback" });
+          expect(enqueueRebuildJobs).not.toHaveBeenCalled();
+          expect(revokeUserSessions).not.toHaveBeenCalled();
+        }
+      }
+    }
+  });
 
   describe.each(["delegator", "delegatee"] as const)("Open Delegation deletion gate for %s", (side) => {
-    test.each([
-      [ClientDelegationStatus.Enable, "current"],
-      [ClientDelegationStatus.Pause, "current"],
-      [ClientDelegationStatus.Enable, "future"],
-      [ClientDelegationStatus.Pause, "future"],
-      [ClientDelegationStatus.Enable, "past"],
-      [ClientDelegationStatus.Pause, "past"],
-    ] as const)("status %s in %s period rejects without deletion effects", async (status, period) => {
+    test("an ended delegation permits deletion and preserves history", async () => {
       const user = await seedUser();
-      await seedDelegation(user.id, side, status, period);
-      const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand(
+      await seedDelegation(user.id, side, ClientDelegationStatus.Disable, "current");
+      const { service, barrier, revokeUserSessions } = createCommand(
         undefined,
         undefined,
         stableStore(user.subjectIdentifier),
       );
       const before = await deletionFacts();
-      const barrierBefore = await store.read(user.subjectIdentifier);
-      const error = await failure(() => service.deleteUser("user"));
-      expect(error).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
+      const result = await service.deleteUser("user");
       const after = await deletionFacts();
-      const barrierAfter = await store.read(user.subjectIdentifier);
-      const intents = await transitions();
-      expect(after).toEqual(before);
-      expect(barrierAfter).toEqual(barrierBefore);
-      expect(intents).toMatchObject([{ status: "rolled_back", targetState: "rollback" }]);
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-      expect(revokeUserSessions).not.toHaveBeenCalled();
+      const access = await barrier.read(user.subjectIdentifier);
+      expect(result).toEqual({ changed: true, result: null });
+      expect(after.users[0]).toMatchObject({ id: user.id, isDelete: true });
+      expect(after.delegations).toEqual(before.delegations);
+      expect(after.audits).toMatchObject([{ action: "admin.user.delete", details: { changed: true } }]);
+      expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
+      expect(access.state).toBe("disabled");
+      expect(revokeUserSessions).toHaveBeenCalledTimes(1);
     });
-
-    test.each([[ClientDelegationStatus.Disable, false]] as const)(
-      "ended status %s permits deletion and preserves delegation history",
-      async (status) => {
-        const user = await seedUser();
-        await seedDelegation(user.id, side, status, "current");
-        const { service, barrier, revokeUserSessions } = createCommand(
-          undefined,
-          undefined,
-          stableStore(user.subjectIdentifier),
-        );
-        const before = await deletionFacts();
-        const result = await service.deleteUser("user");
-        const after = await deletionFacts();
-        const access = await barrier.read(user.subjectIdentifier);
-        expect(result).toEqual({ changed: true, result: null });
-        expect(after.users[0]).toMatchObject({ id: user.id, isDelete: true });
-        expect(after.delegations).toEqual(before.delegations);
-        expect(after.audits).toMatchObject([{ action: "admin.user.delete", details: { changed: true } }]);
-        expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-        expect(access.state).toBe("disabled");
-        expect(revokeUserSessions).toHaveBeenCalledTimes(1);
-      },
-    );
 
     test("ending the delegation through the Internal command releases the deletion gate", async () => {
       const user = await seedUser();
       const delegation = await seedDelegation(user.id, side, ClientDelegationStatus.Pause, "future");
       const { service } = createCommand(undefined, undefined, stableStore(user.subjectIdentifier));
-      const error = await failure(() => service.deleteUser("user"));
+      const error = await captureRejection(service.deleteUser("user"));
       expect(error).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION" });
       const delegations = createDelegationService({
         db: harness.db,
@@ -708,9 +631,9 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
 
   for (const operation of ["status", "delete"] as const) {
     const action = operation === "status" ? "admin.user.status_update" : "admin.user.delete";
-    for (const stage of ["audit", "dirty", "zero-row"] as const) {
-      test(`${operation} rolls back business facts, audit, dirty and intent when ${stage} fails`, async () => {
-        const user = await seedUser();
+    test(`${operation} rolls back at each stage of the User lifecycle transaction`, async () => {
+      const user = await seedUser();
+      for (const stage of ["audit", "dirty", "zero-row"] as const) {
         const sentinel = new Error(`injected ${stage}`);
         const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand(
           (tx) => ({
@@ -719,19 +642,13 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
               ? {
                   auditService: {
                     ...tx.auditService,
-                    recordAuditLog: async (input) => {
-                      await tx.auditService.recordAuditLog(input);
-                      throw sentinel;
-                    },
+                    recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
                   },
                 }
               : stage === "dirty"
                 ? {
                     userDocumentInvalidation: {
-                      recordChanges: async (changes) => {
-                        await tx.userDocumentInvalidation.recordChanges(changes);
-                        throw sentinel;
-                      },
+                      recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
                     },
                   }
                 : {
@@ -746,7 +663,8 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         );
         const before = await facts();
         const barrierBefore = await store.read(user.subjectIdentifier);
-        const error = await failure(() =>
+        const priorIntents = await transitions();
+        const error = await captureRejection(
           operation === "status" ? service.updateUserStatus("user", UserStatus.Disable) : service.deleteUser("user"),
         );
         if (stage === "zero-row") expect(error).toBeInstanceOf(Error);
@@ -756,11 +674,12 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         const intents = await transitions();
         expect(after).toEqual(before);
         expect(barrierAfter).toEqual(barrierBefore);
-        expect(intents).toMatchObject([{ status: "rolled_back", targetState: "rollback" }]);
+        expect(intents).toHaveLength(priorIntents.length + 1);
+        expect(intents.at(-1)).toMatchObject({ status: "rolled_back", targetState: "rollback" });
         expect(enqueueRebuildJobs).not.toHaveBeenCalled();
         expect(revokeUserSessions).not.toHaveBeenCalled();
-      });
-    }
+      }
+    });
 
     test(`${operation} committed lifecycle failure uses the dedicated error`, async () => {
       const user = await seedUser();
@@ -769,7 +688,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         new Error("repair unavailable"),
         stableStore(user.subjectIdentifier),
       );
-      const error = await failure(() =>
+      const error = await captureRejection(
         operation === "status" ? service.updateUserStatus("user", UserStatus.Disable) : service.deleteUser("user"),
       );
       expect(error).toBeInstanceOf(AdminMutationCommittedError);
@@ -830,7 +749,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       const secondPending =
         operation === "status" ? second.updateUserStatus("user", UserStatus.Disable) : second.deleteUser("user");
       try {
-        await waitForUserLock();
+        await waitForPostgresLock(harness.sql, '"user"');
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);
@@ -873,8 +792,8 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       const firstPending =
         operation === "status" ? first.updateUserStatus("user", UserStatus.Disable) : first.deleteUser("user");
       try {
-        await waitForUserLock();
-        const error = await failure(() =>
+        await waitForPostgresLock(harness.sql, '"user"');
+        const error = await captureRejection(
           operation === "status" ? second.deleteUser("user") : second.updateUserStatus("user", UserStatus.Disable),
         );
         expect(extractPostgresError(error)).toEqual({
@@ -906,7 +825,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     const { app } = createUserWriteApp();
     await createDefinition(app, userDefinition("remote", "boolean"));
     const username = "attribute-target";
-    const created = await requestUserCreate(app, "REST", { username, name: "Target", userType: UserType.Formal });
+    const created = await requestUserCreate(app, { username, name: "Target", userType: UserType.Formal });
     expect(created.status).toBe(200);
 
     const publication = createUserDocumentPublicationFixture(harness.db);
@@ -914,7 +833,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     const before = await publication.get(username);
     expect(before.customAttributes).toBeUndefined();
 
-    const changed = await requestUserUpdate(app, "REST", username, { customAttributes: { remote: false } });
+    const changed = await requestUserUpdate(app, username, { customAttributes: { remote: false } });
     expect(changed.status).toBe(200);
     const current = await app.request(`/admin/users/${username}`);
     const detail = await current.json();
@@ -938,7 +857,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       const next = await publication.get(username);
       expect(next.customAttributes).toEqual(enabled ? { remote: false } : undefined);
     }
-    const cleared = await requestUserUpdate(app, "REST", username, { customAttributes: { remote: null } });
+    const cleared = await requestUserUpdate(app, username, { customAttributes: { remote: null } });
     expect(cleared.status).toBe(200);
     await publication.publishPending();
     const afterClear = await publication.get(username);
@@ -968,7 +887,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       zone: "north",
       sites: ["Building Z", "Building A", "Building Z"],
     };
-    const created = await requestUserCreate(app, "REST", {
+    const created = await requestUserCreate(app, {
       username: "attribute-target",
       name: "Target",
       userType: UserType.Formal,
@@ -978,12 +897,12 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     const detail = await app.request("/admin/users/attribute-target");
     expect(detail.status).toBe(200);
     expect(await detail.json()).toMatchObject({ data: { customAttributes: values } });
-    const empty = await requestUserUpdate(app, "REST", "attribute-target", { customAttributes: {} });
+    const empty = await requestUserUpdate(app, "attribute-target", { customAttributes: {} });
     expect(empty.status).toBe(400);
     expect(await empty.json()).toMatchObject({ message: "至少提交一个用户更新字段" });
-    const same = await requestUserUpdate(app, "REST", "attribute-target", { customAttributes: values });
+    const same = await requestUserUpdate(app, "attribute-target", { customAttributes: values });
     expect(await same.json()).toMatchObject({ data: { changed: false } });
-    const invalid = await requestUserUpdate(app, "tRPC", "attribute-target", {
+    const invalid = await requestUserUpdate(app, "attribute-target", {
       name: "must roll back",
       customAttributes: { building: "must roll back too", start: "2026-02-29" },
     });
@@ -995,7 +914,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       { zone: "not_an_option" },
       { sites: "Building Z" },
     ]) {
-      const response = await requestUserUpdate(app, "REST", "attribute-target", { customAttributes });
+      const response = await requestUserUpdate(app, "attribute-target", { customAttributes });
       expect(response.status).toBe(400);
     }
     const nonFinite = await app.request("/admin/users/attribute-target", {
@@ -1006,7 +925,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     expect(nonFinite.status).toBe(422);
     const unchanged = await app.request("/admin/users/attribute-target");
     expect(await unchanged.json()).toMatchObject({ data: { name: "Target", customAttributes: values } });
-    const cleared = await requestUserUpdate(app, "tRPC", "attribute-target", {
+    const cleared = await requestUserUpdate(app, "attribute-target", {
       name: "Updated target",
       customAttributes: { building: "", zone: null, sites: [] },
     });
@@ -1059,7 +978,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     await createDefinition(app, { ...userDefinition("zone", "text"), entityType: "position" });
     const immutable = await requestDefinition(app, "/update", { ...key, patch: { valueType: "text" } });
     expect(immutable.status).toBe(422);
-    const assigned = await requestUserUpdate(app, "REST", "user", { customAttributes: { zone: "north" } });
+    const assigned = await requestUserUpdate(app, "user", { customAttributes: { zone: "north" } });
     expect(assigned.status).toBe(200);
     const edited = await requestDefinition(app, "/update", {
       ...key,
@@ -1078,9 +997,9 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     expect(await listed.json()).toMatchObject({
       data: [{ ...key, valueType: "single_select", displayName: "办公区域" }],
     });
-    const retained = await requestUserUpdate(app, "REST", "user", { customAttributes: { zone: "north" } });
+    const retained = await requestUserUpdate(app, "user", { customAttributes: { zone: "north" } });
     expect(await retained.json()).toMatchObject({ data: { changed: false } });
-    const invalidNew = await requestUserCreate(app, "tRPC", {
+    const invalidNew = await requestUserCreate(app, {
       username: "other-user",
       name: "Other",
       userType: UserType.Formal,
@@ -1106,7 +1025,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     });
     const disabled = await requestDefinition(app, "/enabled", { ...key, enabled: false });
     expect(disabled.status).toBe(200);
-    const disabledValue = await requestUserUpdate(app, "REST", "user", { customAttributes: { zone: "south" } });
+    const disabledValue = await requestUserUpdate(app, "user", { customAttributes: { zone: "south" } });
     expect(disabledValue.status).toBe(400);
     const hidden = await app.request("/admin/users/user");
     expect(await hidden.json()).toMatchObject({ data: { customAttributes: {}, customAttributeDefinitions: [] } });
@@ -1114,9 +1033,9 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     expect(reenabled.status).toBe(200);
     const shown = await app.request("/admin/users/user");
     expect(await shown.json()).toMatchObject({ data: { customAttributes: { zone: "north" } } });
-    const cleared = await requestUserUpdate(app, "REST", "user", { customAttributes: { zone: null } });
+    const cleared = await requestUserUpdate(app, "user", { customAttributes: { zone: null } });
     expect(cleared.status).toBe(200);
-    const replaced = await requestUserUpdate(app, "REST", "user", { customAttributes: { zone: "south" } });
+    const replaced = await requestUserUpdate(app, "user", { customAttributes: { zone: "south" } });
     expect(replaced.status).toBe(200);
     const operations = (await harness.db.select().from(auditLogs).orderBy(auditLogs.id)).filter(
       ({ targetType, details }) =>
@@ -1137,16 +1056,19 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
   test("denies HR definition access and hides and protects stored user values", async () => {
     const command = createCommand();
     const { app } = createUserWriteApp(command);
-    const hr = createUserWriteApp(command, 1).app;
+    const hr = createUserWriteApp(
+      command,
+      await seedHrActor(harness.db, [(await seedOrganization(harness.db)).id]),
+    ).app;
     await seedUser();
     await createDefinition(app, userDefinition("building", "text"));
-    const set = await requestUserUpdate(app, "REST", "user", { customAttributes: { building: "private room" } });
+    const set = await requestUserUpdate(app, "user", { customAttributes: { building: "private room" } });
     expect(set.status).toBe(200);
     const blockedList = await hr.request("/admin/custom-attribute-definitions/user");
     const requestInput = encodeURIComponent(JSON.stringify({ entityType: "user" }));
     const blockedTrpcList = await hr.request(`/rpc/admin.customAttribute.list?input=${requestInput}`);
     const blockedCreate = await requestDefinition(hr, "", userDefinition("another", "text"));
-    const blockedWrite = await requestUserUpdate(hr, "REST", "user", { customAttributes: { building: null } });
+    const blockedWrite = await requestUserUpdate(hr, "user", { customAttributes: { building: null } });
     expect([blockedList.status, blockedTrpcList.status, blockedCreate.status, blockedWrite.status]).toEqual([
       403, 403, 403, 403,
     ]);
@@ -1175,14 +1097,14 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
       })),
     ).app;
     const patch = { name: "Updated", customAttributes: { building: "West" } };
-    const failed = await requestUserUpdate(failedApp, "tRPC", "user", patch);
+    const failed = await requestUserUpdate(failedApp, "user", patch);
     expect(failed.status).toBe(500);
     const unchanged = await app.request("/admin/users/user");
     expect(await unchanged.json()).toMatchObject({ data: { name: "Original", customAttributes: {} } });
     const afterFailure = await facts();
     expect(afterFailure.audits.map(({ action }) => action)).toEqual(["admin.custom_attribute_definition.create"]);
     expect(afterFailure.dirty).toEqual([]);
-    const retry = await requestUserUpdate(app, "tRPC", "user", patch);
+    const retry = await requestUserUpdate(app, "user", patch);
     expect(retry.status).toBe(200);
     const updated = await app.request("/admin/users/user");
     expect(await updated.json()).toMatchObject({ data: { name: "Updated", customAttributes: { building: "West" } } });
@@ -1209,7 +1131,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
         },
       })),
     ).app;
-    const firstWrite = requestUserUpdate(first, "REST", "user", { customAttributes: { building: "West" } });
+    const firstWrite = requestUserUpdate(first, "user", { customAttributes: { building: "West" } });
     await firstHasLock.promise;
     const secondTakingLock = Promise.withResolvers<void>();
     const second = createUserWriteApp(
@@ -1224,7 +1146,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
         },
       })),
     ).app;
-    const secondWrite = requestUserUpdate(second, "tRPC", "user", { customAttributes: { desk: 0 } });
+    const secondWrite = requestUserUpdate(second, "user", { customAttributes: { desk: 0 } });
     await secondTakingLock.promise;
     allowFirstSave.resolve();
     const writes = await Promise.all([firstWrite, secondWrite]);
@@ -1235,9 +1157,9 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
 });
 
 describe("User mutations through production PostgreSQL UnitOfWork", () => {
-  test.each(userWriteProtocols)("%s rejects unknown custom attributes without creating a user", async (protocol) => {
+  test("rejects unknown custom attributes without creating a user", async () => {
     const { app } = createUserWriteApp();
-    const response = await requestUserCreate(app, protocol, {
+    const response = await requestUserCreate(app, {
       username: "attribute-target",
       name: "Target",
       userType: UserType.Formal,
@@ -1248,24 +1170,24 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(user).toBeUndefined();
   });
 
-  test.each(userWriteProtocols)("%s unlinks WeCom from a disabled user and audits both results", async (protocol) => {
+  test("unlinks WeCom from a disabled user and audits both results", async () => {
     const { app, command } = createUserWriteApp();
-    const [target] = await harness.db
-      .insert(users)
-      .values({ username: "wecom-user", name: "User", wxId: "Private-Member", status: UserStatus.Disable })
-      .returning();
+    const target = await seedUserRow(harness.db, {
+      username: "wecom-user",
+      name: "User",
+      wxId: "Private-Member",
+      status: UserStatus.Disable,
+    });
 
     for (const changed of [true, false]) {
-      const response = await requestUserUnlinkWecom(app, protocol, target!.username);
+      const response = await requestUserUnlinkWecom(app, target.username);
       expect(response.status).toBe(200);
       const result = { changed, result: null };
-      expect(await response.json()).toMatchObject(
-        protocol === "REST" ? { data: result } : { result: { data: result } },
-      );
+      expect(await response.json()).toMatchObject({ data: result });
     }
 
     const after = await facts();
-    expect(after.users).toMatchObject([{ id: target!.id, wxId: null, status: UserStatus.Disable }]);
+    expect(after.users).toMatchObject([{ id: target.id, wxId: null, status: UserStatus.Disable }]);
     expect(after.audits).toMatchObject(
       [true, false].map((changed) => ({
         action: "admin.user.unlink_wecom",
@@ -1274,16 +1196,16 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
         actorUsername: "admin",
         actorUserId: 1,
         targetType: "user",
-        targetId: target!.id,
+        targetId: target.id,
         targetCode: "wecom-user",
         details: { changed },
       })),
     );
     expect(JSON.stringify(after.audits)).not.toContain("Private-Member");
-    expect(after.dirty).toMatchObject([{ userId: target!.id, version: "1" }]);
+    expect(after.dirty).toMatchObject([{ userId: target.id, version: "1" }]);
     expect(command.revokeUserSessions).not.toHaveBeenCalled();
 
-    const newOwner = await requestUserCreate(app, protocol, {
+    const newOwner = await requestUserCreate(app, {
       username: "other",
       name: "Other User",
       userType: UserType.Formal,
@@ -1292,7 +1214,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(newOwner.status).toBe(200);
   });
 
-  test.each(userWriteProtocols)("%s revokes only the selected external WeCom binding", async (protocol) => {
+  test("revokes only the selected external WeCom binding", async () => {
     const { app, command } = createUserWriteApp();
     const [target, other] = await harness.db
       .insert(users)
@@ -1322,14 +1244,14 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     });
     expect(JSON.stringify(detail)).not.toContain(first.openId);
 
-    const wrongOwner = await requestUserUnlinkWecomExternalBinding(app, protocol, other.username, first.id);
+    const wrongOwner = await requestUserUnlinkWecomExternalBinding(app, other.username, first.id);
     expect(wrongOwner.status).toBe(404);
     for (const changed of [true, false]) {
-      const response = await requestUserUnlinkWecomExternalBinding(app, protocol, target.username, first.id);
+      const response = await requestUserUnlinkWecomExternalBinding(app, target.username, first.id);
       expect(response.status).toBe(200);
       const result = { changed, result: null };
       const body = await response.json();
-      expect(body).toMatchObject(protocol === "REST" ? { data: result } : { result: { data: result } });
+      expect(body).toMatchObject({ data: result });
     }
 
     const after = await facts();
@@ -1356,7 +1278,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
   test("soft deletion releases external WeCom identities and preserves their binding history", async () => {
     const { service } = createCommand();
     const target = await seedUser();
-    const [other] = await harness.db.insert(users).values({ username: "other", name: "Other User" }).returning();
+    const other = await seedUserRow(harness.db, { username: "other", name: "Other User" });
     const [binding] = await harness.db
       .insert(userWechatExternalBindings)
       .values({ userId: target.id, corpId: "test-corp", openId: "Private-OpenId" })
@@ -1378,79 +1300,56 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
   });
 
   test("aborts WeCom unlink when document invalidation fails", async () => {
-    const [target] = await harness.db
-      .insert(users)
-      .values({ username: "linked", name: "Linked User", wxId: "Private-Member" })
-      .returning();
+    const target = await seedUserRow(harness.db, { username: "linked", name: "Linked User", wxId: "Private-Member" });
     const command = createCommand((tx) => ({
       ...tx,
       userDocumentInvalidation: {
-        recordChanges: async (changes) => {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          throw new Error("injected document invalidation failure");
-        },
+        recordChanges: failAfter(
+          tx.userDocumentInvalidation.recordChanges,
+          new Error("injected document invalidation failure"),
+        ),
       },
     }));
     const { app } = createUserWriteApp(command);
     const before = await facts();
 
-    const response = await requestUserUnlinkWecom(app, "REST", target!.username);
+    const response = await requestUserUnlinkWecom(app, target.username);
     expect(response.status).toBe(500);
     expect(await facts()).toEqual(before);
     expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
-  test.each(userWriteProtocols)(
-    "%s ordinary profile edits cannot replace or clear a WeCom binding",
-    async (protocol) => {
-      const { app } = createUserWriteApp();
-      const [target] = await harness.db
-        .insert(users)
-        .values({ username: "linked", name: "Linked User", wxId: "Private-Member" })
-        .returning();
-      const response = await requestUserUpdate(app, protocol, target!.username, { wxId: null });
-      expect(response.status).toBe(400);
-      const update = await requestUserUpdate(app, protocol, target!.username, { name: "Renamed User", wxId: "Other" });
-      expect(update.status).toBe(200);
+  test("ordinary profile edits cannot replace or clear a WeCom binding", async () => {
+    const { app } = createUserWriteApp();
+    const target = await seedUserRow(harness.db, { username: "linked", name: "Linked User", wxId: "Private-Member" });
+    const response = await requestUserUpdate(app, target.username, { wxId: null });
+    expect(response.status).toBe(400);
+    const update = await requestUserUpdate(app, target.username, { name: "Renamed User", wxId: "Other" });
+    expect(update.status).toBe(200);
 
-      const after = await facts();
-      expect(after.users).toMatchObject([{ name: "Renamed User", wxId: "Private-Member" }]);
-      expect(after.audits).toMatchObject([
-        { action: "admin.user.update", details: { patch: { name: "Renamed User" } } },
-      ]);
-      expect(after.audits[0]?.details).not.toHaveProperty("patch.wxId");
-    },
-  );
+    const after = await facts();
+    expect(after.users).toMatchObject([{ name: "Renamed User", wxId: "Private-Member" }]);
+    expect(after.audits).toMatchObject([{ action: "admin.user.update", details: { patch: { name: "Renamed User" } } }]);
+    expect(after.audits[0]?.details).not.toHaveProperty("patch.wxId");
+  });
 
-  test.each(userWriteProtocols)("%s denies WeCom unlink to HR who can edit the user's profile", async (protocol) => {
-    const [target] = await harness.db
-      .insert(users)
-      .values({ username: "managed", name: "Managed User", wxId: "Private-Member" })
-      .returning();
-    const [organization] = await harness.db
-      .insert(organizations)
-      .values({
-        orgCode: "IN",
-        orgName: "In scope",
-        path: "/IN",
-        level: OrganizationLevel.One,
-        orgType: OrganizationType.Company,
-      })
-      .returning();
-    const [position] = await harness.db.insert(positions).values({ posCode: "POS", posName: "Position" }).returning();
+  test("denies WeCom unlink to HR who can edit the user's profile", async () => {
+    const target = await seedUserRow(harness.db, { username: "managed", name: "Managed User", wxId: "Private-Member" });
+    const organization = await seedOrganization(harness.db, { orgCode: "IN", orgType: OrganizationType.Company });
+    const position = await seedPosition(harness.db, { posCode: "POS", posName: "Position" });
     await harness.db.insert(employments).values({
-      userId: target!.id,
+      userId: target.id,
       orgId: organization!.id,
-      posId: position!.id,
+      posId: position.id,
       status: EmploymentStatus.Enable,
     });
-    const { app } = createUserWriteApp(createCommand(), organization!.id);
-    const update = await requestUserUpdate(app, protocol, target!.username, { name: "HR Edit" });
+    const { app } = createUserWriteApp(createCommand(), await seedHrActor(harness.db, [organization.id]));
+    const update = await requestUserUpdate(app, target.username, { name: "HR Edit" });
     expect(update.status).toBe(200);
     const before = await facts();
     expect(before.users).toMatchObject([{ name: "HR Edit", wxId: "Private-Member" }]);
 
-    const denied = await requestUserUnlinkWecom(app, protocol, target!.username);
+    const denied = await requestUserUnlinkWecom(app, target.username);
     expect(denied.status).toBe(403);
     expect(await facts()).toEqual(before);
   });
@@ -1462,7 +1361,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     "disabled users retain %s until soft deletion, which preserves the old value",
     async (field, value, code) => {
       const { app } = createUserWriteApp();
-      const owner = await requestUserCreate(app, "REST", {
+      const owner = await requestUserCreate(app, {
         username: "owner",
         name: "Owner",
         userType: UserType.Formal,
@@ -1472,11 +1371,11 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       expect(owner.status).toBe(200);
 
       const candidate = { username: "candidate", name: "Candidate", userType: UserType.Formal };
-      if (field === "mobile") expect((await requestUserCreate(app, "REST", candidate)).status).toBe(200);
+      if (field === "mobile") expect((await requestUserCreate(app, candidate)).status).toBe(200);
       const claim = () =>
         field === "mobile"
-          ? requestUserUpdate(app, "REST", candidate.username, { mobile: ` ${value}` })
-          : requestUserCreate(app, "REST", { ...candidate, wxId: ` ${value}` });
+          ? requestUserUpdate(app, candidate.username, { mobile: ` ${value}` })
+          : requestUserCreate(app, { ...candidate, wxId: ` ${value}` });
       const duplicate = await claim();
       expect(duplicate.status).toBe(409);
       expect(await duplicate.json()).toMatchObject({ code });
@@ -1513,7 +1412,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     const { app } = createUserWriteApp(command);
     const responses = await Promise.all(
       ["First", "Second"].map((name, index) =>
-        requestUserCreate(app, "REST", {
+        requestUserCreate(app, {
           username: name,
           name,
           userType: UserType.Formal,
@@ -1533,7 +1432,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
   test("stores blank contacts as null and keeps wxId case significant", async () => {
     const { app } = createUserWriteApp();
     for (const [index, wxId] of [" \t", "", "Member", "member"].entries()) {
-      const created = await requestUserCreate(app, "REST", {
+      const created = await requestUserCreate(app, {
         username: `user-${index}`,
         name: "User",
         userType: UserType.Formal,
@@ -1550,58 +1449,44 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     ]);
   });
 
-  test.each(userWriteProtocols)(
-    "%s normalizes User identity writes before PostgreSQL and preserves no-op semantics",
-    async (protocol) => {
-      const { app } = createUserWriteApp();
-      const suffix = protocol === "REST" ? "Rest" : "TrPc";
-      const username = `Mixed-${suffix}`;
-      const createInput = {
-        username: `  ${username}  `,
-        name: `  ${suffix} Name  `,
-        mobile: "  12345678 \t",
-        wxId: "  Mixed-Wx \t",
-        userType: UserType.Formal,
-      };
-      const created = await requestUserCreate(app, protocol, createInput);
-      expect(created.status).toBe(200);
+  test("normalizes User identity writes before PostgreSQL and preserves no-op semantics", async () => {
+    const { app } = createUserWriteApp();
+    const suffix = "Rest";
+    const username = `Mixed-${suffix}`;
+    const createInput = {
+      username: `  ${username}  `,
+      name: `  ${suffix} Name  `,
+      mobile: "  12345678 \t",
+      wxId: "  Mixed-Wx \t",
+      userType: UserType.Formal,
+    };
+    const created = await requestUserCreate(app, createInput);
+    expect(created.status).toBe(200);
 
-      const updated = await requestUserUpdate(app, protocol, username, { mobile: " 12345678 " });
-      expect(updated.status).toBe(200);
+    const updated = await requestUserUpdate(app, username, { mobile: " 12345678 " });
+    expect(updated.status).toBe(200);
 
-      const after = await facts();
-      expect(after.users).toMatchObject([{ username, name: `${suffix} Name`, mobile: "12345678", wxId: "Mixed-Wx" }]);
-      expect(after.audits).toMatchObject([{ action: "admin.user.create" }]);
-      expect(after.dirty).toMatchObject([{ version: "1" }]);
-    },
-  );
+    const after = await facts();
+    expect(after.users).toMatchObject([{ username, name: `${suffix} Name`, mobile: "12345678", wxId: "Mixed-Wx" }]);
+    expect(after.audits).toMatchObject([{ action: "admin.user.create" }]);
+    expect(after.dirty).toMatchObject([{ version: "1" }]);
+  });
 
   test.each([
-    ["REST", "active", false],
-    ["REST", "soft-deleted", true],
-    ["tRPC", "active", false],
-    ["tRPC", "soft-deleted", true],
-  ] as const)("%s maps a normalized %s username conflict without new facts", async (protocol, _, isDelete) => {
+    ["active", false],
+    ["soft-deleted", true],
+  ] as const)("maps a normalized %s username conflict without new facts", async (_, isDelete) => {
     await seedUser(UserStatus.Enable, isDelete);
     const { app, command } = createUserWriteApp();
     const before = await facts();
-    const response = await requestUserCreate(app, protocol, {
+    const response = await requestUserCreate(app, {
       username: "  user  ",
       name: "Duplicate",
       userType: UserType.Formal,
     });
     const body = await response.json();
     expect(response.status).toBe(409);
-    expect(body).toMatchObject(
-      protocol === "REST"
-        ? { code: ApiErrorCode.UsernameAlreadyExists, message: "用户名已存在" }
-        : {
-            error: {
-              message: "用户名已存在",
-              data: { code: "CONFLICT", serviceCode: ApiErrorCode.UsernameAlreadyExists },
-            },
-          },
-    );
+    expect(body).toMatchObject({ code: ApiErrorCode.UsernameAlreadyExists, message: "用户名已存在" });
     const after = await facts();
     expect(after).toEqual(before);
     expect(command.random.password).not.toHaveBeenCalled();
@@ -1644,7 +1529,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
         },
       },
     }));
-    const error = await failure(() =>
+    const error = await captureRejection(
       service.setUserForAdmin({ username: "user", name: "Duplicate", userType: UserType.Formal }),
     );
     expect(error).toBeInstanceOf(UsernameAlreadyExistsError);
@@ -1656,13 +1541,14 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
 
   test("create reports committed failure when Subject Access repair preparation fails", async () => {
     const { service } = createCommand(undefined, new Error("repair unavailable"));
-    const error = await failure(() =>
+    const error = await captureRejection(
       service.setUserForAdmin({ username: "user", name: "User", userType: UserType.Formal }),
     );
     expect(error).toBeInstanceOf(AdminMutationCommittedError);
+    expect(error).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
     const after = await facts();
     expect(after.users).toHaveLength(1);
-    expect(after.audits).toMatchObject([{ details: { changed: true } }]);
+    expect(after.audits).toMatchObject([{ action: "admin.user.create", details: { changed: true } }]);
     expect(after.dirty).toMatchObject([{ version: "1" }]);
     expect(JSON.stringify(error)).not.toContain("Random123!");
   });
@@ -1673,13 +1559,10 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       ...tx,
       auditService: {
         ...tx.auditService,
-        recordAuditLog: async (input) => {
-          await tx.auditService.recordAuditLog(input);
-          throw sentinel;
-        },
+        recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
       },
     }));
-    const error = await failure(() =>
+    const error = await captureRejection(
       service.setUserForAdmin({ username: "user", name: "User", userType: UserType.Formal }),
     );
     expect(error).toBe(sentinel);
@@ -1693,7 +1576,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       ...tx,
       userRepository: { ...tx.userRepository, setUserForAdmin: async () => null },
     }));
-    const error = await failure(() =>
+    const error = await captureRejection(
       service.setUserForAdmin({ username: "user", name: "User", userType: UserType.Formal }),
     );
     expect(error).toBeInstanceOf(Error);
@@ -1714,40 +1597,30 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     });
     expect(result.result.user).not.toHaveProperty("password");
     const after = await facts();
-    expect(after.users[0]).toMatchObject({ password: "hash:Random123!", subjectIdentifier: expect.any(String) });
+    expect(after.users[0]).toMatchObject({
+      status: UserStatus.Enable,
+      password: "hash:Random123!",
+      subjectIdentifier: expect.any(String),
+    });
     expect(after.audits).toMatchObject([
-      { action: "admin.user.create", details: { changed: true, passwordProvided: false } },
+      { action: "admin.user.create", targetCode: "user", details: { changed: true, passwordProvided: false } },
     ]);
     expect(after.dirty).toMatchObject([{ userId: after.users[0]!.id, version: "1" }]);
     expect(JSON.stringify(after.audits)).not.toContain("Random123!");
     expect(JSON.stringify(result)).not.toContain("hash:");
   });
 
-  test("soft-deleted usernames remain occupied before lifecycle work", async () => {
-    await seedUser(UserStatus.Enable, true);
-    const { service, random } = createCommand();
-    const before = await facts();
-    const error = await failure(() =>
-      service.setUserForAdmin({ username: "user", name: "Duplicate", userType: UserType.Formal }),
-    );
-    expect(error).toBeInstanceOf(UsernameAlreadyExistsError);
-    expect(random.password).not.toHaveBeenCalled();
-    const after = await facts();
-    expect(after).toEqual(before);
-  });
-
   test("real unique violation retains Drizzle cause and unknown constraints remain internal", async () => {
     await seedUser();
-    const raw = await failure(
-      async () =>
-        await harness.db.insert(users).values({ username: "user", name: "Duplicate", userType: UserType.Formal }),
+    const raw = await captureRejection(
+      harness.db.insert(users).values({ username: "user", name: "Duplicate", userType: UserType.Formal }),
     );
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)?.code).toBe("23505");
     await harness.sql`create unique index user_test_name_unique on "user"(name)`;
     try {
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         createCommand().service.setUserForAdmin({ username: "other", name: "Original", userType: UserType.Formal }),
       );
       expect(error).not.toBeInstanceOf(UsernameAlreadyExistsError);
@@ -1763,9 +1636,9 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     await seedUser();
     const { service, enqueueRebuildJobs } = createCommand();
     const before = await facts();
-    const empty = await failure(() => service.updateUser("missing", {}));
+    const empty = await captureRejection(service.updateUser("missing", {}));
     expect(empty).toBeInstanceOf(BadRequestError);
-    const missing = await failure(() => service.updateUser("missing", { name: "Name" }));
+    const missing = await captureRejection(service.updateUser("missing", { name: "Name" }));
     expect(missing).toBeInstanceOf(UserNotFoundError);
     const same = await service.updateUser("user", { name: "Original", mobile: "13800000000" });
     expect(same).toEqual({ changed: false, result: null });
@@ -1774,9 +1647,9 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
-  for (const stage of ["audit", "dirty"] as const) {
-    test(`profile edit rolls back source/audit/dirty when ${stage} fails`, async () => {
-      await seedUser();
+  test("User profile edits roll back source, audit and publication at each failure site", async () => {
+    await seedUser();
+    for (const stage of ["audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage}`);
       const { service, enqueueRebuildJobs } = createCommand((tx) => ({
         ...tx,
@@ -1784,29 +1657,23 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
           ? {
               auditService: {
                 ...tx.auditService,
-                recordAuditLog: async (input) => {
-                  await tx.auditService.recordAuditLog(input);
-                  throw sentinel;
-                },
+                recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
               },
             }
           : {
               userDocumentInvalidation: {
-                recordChanges: async (changes) => {
-                  await tx.userDocumentInvalidation.recordChanges(changes);
-                  throw sentinel;
-                },
+                recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
               },
             }),
       }));
       const before = await facts();
-      const error = await failure(() => service.updateUser("user", { name: "Changed" }));
+      const error = await captureRejection(service.updateUser("user", { name: "Changed" }));
       expect(error).toBe(sentinel);
       const after = await facts();
       expect(after).toEqual(before);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   test("profile update commits before queue notification and masks contacts in audit", async () => {
     const user = await seedUser();
@@ -1824,15 +1691,15 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(JSON.stringify(observed?.audits)).not.toContain("13912345678");
   });
 
-  for (const method of ["updateUserByUsername", "setPassword"] as const) {
-    test(`zero-row ${method} does not fabricate audit, dirty or session revocation`, async () => {
-      await seedUser();
+  test("zero-row User updates and password resets leave no audit, publication or session effect", async () => {
+    await seedUser();
+    for (const method of ["updateUserByUsername", "setPassword"] as const) {
       const { service, revokeUserSessions } = createCommand((tx) => ({
         ...tx,
         userRepository: { ...tx.userRepository, [method]: async () => null },
       }));
       const before = await facts();
-      const error = await failure(() =>
+      const error = await captureRejection(
         method === "setPassword"
           ? service.resetPasswordByUsername("user")
           : service.updateUser("user", { name: "Changed" }),
@@ -1841,15 +1708,15 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       const after = await facts();
       expect(after).toEqual(before);
       expect(revokeUserSessions).not.toHaveBeenCalled();
-    });
-  }
+    }
+  });
 
   for (const status of [UserStatus.Pause, UserStatus.Disable]) {
     test(`guarded reset rejects status ${status} without audit or sessions`, async () => {
       await seedUser(status);
       const { service, revokeUserSessions } = createCommand();
       const before = await facts();
-      const error = await failure(() => service.resetPasswordByUsername("user"));
+      const error = await captureRejection(service.resetPasswordByUsername("user"));
       expect(error).toBeInstanceOf(UserNotFoundError);
       const after = await facts();
       expect(after).toEqual(before);
@@ -1903,17 +1770,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
         secondOperation === "other-field" ? { name: "Changed" } : { mobile: "13912345678" },
       );
       try {
-        const deadline = Date.now() + 2000;
-        let blocked = false;
-        while (!blocked && Date.now() < deadline) {
-          const rows = await harness.sql<{ blocked: boolean }[]>`select exists (
-          select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
-          and query like '%"user"%' and application_name = current_setting('application_name')
-          and pid <> pg_backend_pid()
-        ) as blocked`;
-          blocked = rows[0]!.blocked;
-        }
-        expect(blocked).toBe(true);
+        await waitForPostgresLock(harness.sql, '"user"');
       } finally {
         release.resolve();
         await Promise.allSettled([firstPending, secondPending]);

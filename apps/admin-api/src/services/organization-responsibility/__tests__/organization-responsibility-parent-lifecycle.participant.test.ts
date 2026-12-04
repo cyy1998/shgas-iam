@@ -4,6 +4,7 @@ import { createOrganizationResponsibilityParentLifecycleParticipant } from "@adm
 import type { OrganizationResponsibilityAssignmentWriteTarget } from "@iam/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@iam/domain/organization";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const assignmentStartTime = new Date("2026-01-01T00:00:00.000Z");
 const transactionTime = new Date("2026-02-01T00:00:00.000Z");
@@ -221,8 +222,8 @@ describe("Organization Responsibility parent lifecycle participant", () => {
       traceId: "trace-resign",
     };
 
-    await expect(
-      participant.endOpenAssignmentsForUserResignation({
+    expect(
+      await participant.endOpenAssignmentsForUserResignation({
         auditContext,
         endTime: transactionTime,
         userId: 9,
@@ -234,7 +235,7 @@ describe("Organization Responsibility parent lifecycle participant", () => {
           },
         ],
       }),
-    ).resolves.toBe(true);
+    ).toBe(true);
 
     expect(assignmentStore.updateLockedAssignmentLifecycle).toHaveBeenCalledTimes(1);
     expect(auditLogWriter.recordAuditLog).toHaveBeenCalledWith(
@@ -260,10 +261,12 @@ describe("Organization Responsibility parent lifecycle participant", () => {
       auditLogWriter: { recordAuditLog: mock(async () => undefined) },
     });
 
-    await expect(
-      participant.assertNoOpenAssignmentsTargetingOrganizationSubtree({
-        organizationId: 3,
-      }),
-    ).rejects.toBeInstanceOf(OrganizationHasOpenResponsibilityAssignmentError);
+    expect(
+      await captureRejection(
+        participant.assertNoOpenAssignmentsTargetingOrganizationSubtree({
+          organizationId: 3,
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationHasOpenResponsibilityAssignmentError);
   });
 });

@@ -1,9 +1,10 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { createAuthApiApp } from "@auth-api/app";
 import { createAuthApiComposition } from "@auth-api/composition";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
 import { getWechatLoginLogPath } from "@auth-api/routes/sso/wechat-login-log-path";
+import { mobileCodeCooldownKey } from "@auth-api/services/mobile/mobile-code-cooldown";
 import createApp from "@iam/api-core/core/create-app";
 import { createClientSnapshots } from "@iam/client-snapshot/composition";
 import {
@@ -46,8 +47,7 @@ import Redis from "ioredis";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
 import appConfig from "~auth-api/app.config";
-import { authTestEnv, ssoOrigin } from "../support/auth-env.fixture";
-import { authRedis, resetAuthApiRedisTestDatabase } from "../support/redis.fixture";
+import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
 const logger = pino({ enabled: false });
@@ -56,7 +56,8 @@ const qrMobileOrigin = "https://sso.example:8443";
 const qrCallback = `${qrMobileOrigin}/sso/wechat-qr/mobile/callback`;
 const password = "WeCom-fixture-2026!";
 const mobile = "17721462865";
-afterEach(resetAuthApiRedisTestDatabase);
+const getRedis = useAuthRedis();
+const keys = sm2.generateKeyPairHex();
 
 function cookie(response: Response, name: string) {
   const value = response.headers
@@ -122,7 +123,6 @@ async function setup(
 ) {
   const { continuationOrigin = ssoOrigin, suspendWake, continuationTtlSeconds = 90, environment } = fixture;
   const pg = getDatabase();
-  const keys = sm2.generateKeyPairHex();
   const env = authTestEnv(pg.databaseUrl, {
     IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: qrMobileOrigin,
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
@@ -131,7 +131,7 @@ async function setup(
     ...environment,
   });
   const redis = new Redis(env.redis);
-  authRedis.registerClient(redis);
+  getRedis().registerClient(redis);
   const messages: string[] = [];
   const options = {
     env,
@@ -148,26 +148,15 @@ async function setup(
     },
   };
   const auth = suspendWake ? await createAuthWithWakeBarrier(options, suspendWake) : await createAuthApiApp(options);
-  authRedis.registerStopExecutor(auth.close);
-  const subjectIdentifier = randomUUID();
-  const [user] = await pg.db
-    .insert(users)
-    .values({
-      username: "test-qr-user",
-      name: "QR User",
-      subjectIdentifier,
-      status: UserStatus.Enable,
-      mobile,
-      wxId: bindAccount ? null : "qr-member",
-      password: await createApiPasswordHasher(4).hashPassword(password),
-    })
-    .returning({ id: users.id });
-  if (!user) throw new Error("Expected fixture account");
-  await publishUserDocument(pg.db, user.id);
-  await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
+  getRedis().registerStopExecutor(auth.close);
+  const user = await seedAuthUser(pg.db, redis, {
+    username: "test-qr-user",
+    name: "QR User",
+    status: UserStatus.Enable,
+    mobile,
+    wxId: bindAccount ? null : "qr-member",
+    password,
+  });
   const clientCode = "qr-client";
   await pg.db.insert(clientTable).values({
     clientCode,
@@ -399,7 +388,7 @@ test("five invalid WeCom binding codes restrict SMS send and verification for th
 });
 
 test("resending a WeCom binding code preserves the original QR expiry", async () => {
-  const f = await setup("custom_sso", true, { continuationTtlSeconds: 4 });
+  const f = await setup("custom_sso", true, { continuationTtlSeconds: 1 });
   if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
   const qr = await startQr(f);
   await confirmOnPhone(f, qr.mobileUrl);
@@ -408,9 +397,7 @@ test("resending a WeCom binding code preserves the original QR expiry", async ()
   const cooldown = await bindSms(f, qr.requestId);
   expect(cooldown.status).toBe(429);
   expect(Number(cooldown.headers.get("Retry-After"))).toBeGreaterThan(0);
-  // Advance only the test phone's cooldown so the original QR stays close to expiry.
-  await f.redis.pexpire(`mobile-code-cooldown:${mobile}`, 1);
-  await Bun.sleep(25);
+  await expireRedisKey(f.redis, mobileCodeCooldownKey(mobile), 60_000);
   const resent = await bindSms(f, qr.requestId);
   expect(await resent.json()).toMatchObject({ data: { decision: "sent" } });
   expect(f.messages).toHaveLength(2);
@@ -427,7 +414,7 @@ test("resending a WeCom binding code preserves the original QR expiry", async ()
     `北京时间 ${chinaDeadline.slice(5, 10).replace("-", "/")} ${chinaDeadline.slice(11, 19)} 前使用`,
   );
 
-  await Bun.sleep(Math.max(0, qr.expiresAt - Date.now()) + 100);
+  await Bun.sleep(Math.max(0, qr.expiresAt - Date.now()) + 25);
   const expired = await bindSms(f, qr.requestId, code);
   expect(expired.status).toBe(400);
   expect(expired.headers.getSetCookie()).toEqual([]);
@@ -625,7 +612,7 @@ test.each([
 });
 
 test("desktop-only WeCom issues a QR for the configured mobile origin and leaves local mobile routes unmounted", async () => {
-  const mobileOrigin = "https://mobile.example.test";
+  const mobileOrigin = qrMobileOrigin;
   const f = await setup("custom_sso", false, {
     environment: {
       IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: mobileOrigin,
@@ -637,6 +624,9 @@ test("desktop-only WeCom issues a QR for the configured mobile origin and leaves
   expect(capabilities.status).toBe(200);
   expect(await capabilities.json()).toMatchObject({ data: { wechatQrEnabled: true } });
 
+  const denied = await desktop(f, "", { method: "POST", headers: { Origin: mobileOrigin } });
+  expect(denied.status).toBe(400);
+  expect(await denied.json()).toMatchObject({ code: ApiErrorCode.BadRequest, message: "登录请求无效" });
   const qr = await startQr(f);
   expect(qr.mobileUrl).toBe(`${mobileOrigin}/sso/wechat-qr/mobile/${qr.requestId}`);
   const mobile = await f.auth.app.request(`/sso/wechat-qr/mobile/${qr.requestId}`);
@@ -656,13 +646,6 @@ test("mobile-only WeCom serves the callback and leaves desktop routes unmounted"
   const callback = await f.auth.app.request(qrCallback);
   expect(callback.status).toBe(400);
   expect(await callback.text()).toContain("扫码请求已失效");
-});
-
-test("WeCom desktop start rejects a POST from another origin on the same hostname", async () => {
-  const f = await setup("custom_sso", false);
-  const result = await desktop(f, "", { method: "POST", headers: { Origin: qrMobileOrigin } });
-  expect(result.status).toBe(400);
-  expect(await result.json()).toMatchObject({ code: ApiErrorCode.BadRequest, message: "登录请求无效" });
 });
 
 for (const protocol of ["custom_sso", "oidc"] as const) {
@@ -910,6 +893,27 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     400: { headers: { [IMAGE_CAPTCHA_TICKET_HEADER]: { schema: { type: "string" } } } },
     503: { content: { "application/json": expect.any(Object) } },
   });
+  const security = [{ IamRootSessionCookie: [] }, { IamRootSessionAuthorization: [] }];
+  expect(authDocument.paths["/auth/account/mobile"].post).toMatchObject({
+    security,
+    requestBody: {
+      content: {
+        "application/json": {
+          schema: {
+            properties: { code: { type: "string", pattern: "^[0-9]{6}$" } },
+          },
+        },
+      },
+    },
+  });
+  expect(authDocument.paths["/auth/account/mobile/send-code"].post).toMatchObject({
+    security,
+    responses: { "429": { headers: { "Retry-After": { schema: { type: "integer" } } } } },
+  });
+  expect(authDocument.components.securitySchemes.IamRootSessionCookie).toMatchObject({
+    in: "cookie",
+    name: "global_session",
+  });
   const bindingSend = authDocument.paths["/auth/account/mobile/send-code"].post.responses;
   const wecomSend = authDocument.paths["/auth/wechat-qr/{requestId}/bind/sms/send"].post.responses;
   for (const status of [429, 500, 503]) expect(wecomSend[status]).toEqual(bindingSend[status]);
@@ -938,9 +942,6 @@ test("development OpenAPI includes canonical authentication and both WeCom route
     "/auth/recovery/password-reset": { post: expect.any(Object) },
     "/auth/account/password": { post: expect.any(Object) },
     "/auth/account/mobile": { post: expect.any(Object) },
-    "/auth/account/mobile/send-code": {
-      post: { security: [{ IamRootSessionCookie: [] }, { IamRootSessionAuthorization: [] }] },
-    },
     "/auth/wechat-qr": { post: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/status": { get: expect.any(Object) },
     "/auth/wechat-qr/{requestId}/events": { get: expect.any(Object) },

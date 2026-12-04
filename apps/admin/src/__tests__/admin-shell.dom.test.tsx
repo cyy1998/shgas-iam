@@ -13,12 +13,13 @@ registerAdminAppLifecycle();
 
 const emptyCapabilities = { ...hrAdminCapabilitySummary, visibleModules: [] };
 
-it.each(["unknown", "system-logs"])("redirects the unavailable /%s route to the forbidden page", async (path) => {
+it("routes unavailable links to forbidden and omits the retired system-log item", async () => {
   server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
-  const { router } = renderAdminApp(`/iam-admin/${path}`);
+  const { router } = renderAdminApp("/iam-admin/unknown");
   await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/403"));
-  const menu = await screen.findByRole("menu");
-  const destinations = within(menu)
+  await act(async () => router.navigate("/system-logs"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/403"));
+  const destinations = within(await screen.findByRole("menu"))
     .getAllByRole("link")
     .map((link) => link.getAttribute("href"));
   expect(destinations).toContain("/iam-admin/audit-logs");
@@ -153,20 +154,14 @@ it.each([emptyCapabilities, rpcFailure(503)])(
   async (result) => {
     const { handler, requests } = mockAdminRpc({ "admin.authorization.capabilitySummary": () => result });
     server.use(mockCurrentAdminUser(), handler);
-    const { router, user, unmount } = renderAdminApp("/iam-admin/help/hr-admin#organizations");
+    const { router, user } = renderAdminApp("/iam-admin/help/hr-admin#organizations");
     await screen.findByRole("navigation", { name: "说明书目录" });
     expect(chapter("organizations")).toHaveAttribute("aria-current", "page");
     await user.click(chapter("users"));
     expect(chapter("users")).toHaveAttribute("aria-current", "page");
-    const path = router.state.location.pathname + router.state.location.hash;
-    unmount();
-
-    const reopened = renderAdminApp(path);
-    await screen.findByRole("navigation", { name: "说明书目录" });
-    expect(chapter("users")).toHaveAttribute("aria-current", "page");
-    await act(async () => reopened.router.navigate("/users"));
+    await act(async () => router.navigate("/users"));
     await screen.findByText("无访问权限");
-    expect(reopened.router.state.location.pathname).toBe("/iam-admin/403");
+    expect(router.state.location.pathname).toBe("/iam-admin/403");
     expect(requests.every(({ procedure }) => procedure === "admin.authorization.capabilitySummary")).toBe(true);
   },
 );

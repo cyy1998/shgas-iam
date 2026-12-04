@@ -2,10 +2,10 @@ import { describe, expect, mock, test } from "bun:test";
 import { createApiPasswordHasher } from "@auth-api/composition/runtime/password-hasher";
 import { createUserService } from "@auth-api/services/user/user.service";
 import { createUserPasswordHelper } from "@auth-api/services/user/user-password.helper";
-import { createImmediateUnitOfWork } from "@auth-api/testing/fakes";
 import { UserStatus } from "@iam/contracts";
 import { UserNotFoundError, UserPasswordUnchangedError } from "@iam/domain/user";
 import type { SubjectAccessMutationReceipt } from "@iam/subject-access";
+import { createImmediateUnitOfWork } from "@iam/unit-of-work/testing";
 
 const EXISTING_BCRYPT_TS_8_HASH = "$2b$04$ZwwFh9CSK/owUc7IdLKdFOPiqfxmljguVbVqfGRZq8J9tkkdrcxH2";
 const subjectAccessMutationReceipt: SubjectAccessMutationReceipt = {

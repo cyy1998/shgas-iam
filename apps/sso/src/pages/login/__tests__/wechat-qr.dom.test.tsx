@@ -18,44 +18,13 @@ const capabilitiesPath = "*/api/iam/auth/capabilities";
 const qrSwitch = { name: "企业微信扫码登录" };
 
 async function openWechatSmsBinding() {
-  const sources = stubEventSource();
-  server.use(
-    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
-    http.post(`*${basePath}`, () =>
-      HttpResponse.json({
-        data: {
-          decision: "scan",
-          requestId,
-          expiresAt: Date.now() + 300_000,
-          mobileUrl: "https://wecom.example.test/scan",
-        },
-      }),
-    ),
-  );
-  const params = new URLSearchParams({
-    ssoReturn: "b".repeat(43),
-  });
-  const { user } = renderSsoApp(`/portal/login?${params}`);
-  await user.click(await screen.findByRole("button", qrSwitch));
+  server.use(http.post(`*${basePath}`, () => scan()));
+  const { sources } = await startQr();
   await waitFor(() => expect(sources).toHaveLength(1));
-  const [source] = sources;
-  if (!source) throw new Error("Expected a WeCom event stream");
-  await act(async () => source.emit({ status: "binding_required" }));
-  await user.click(await screen.findByRole("button", { name: "使用短信验证" }));
-  await user.type(screen.getByLabelText("IAM 已登记的手机号"), "13800005558");
-  return user;
+  await act(async () => sources[0].emit({ status: "binding_required" }));
+  fireEvent.click(await screen.findByRole("button", { name: "使用短信验证" }));
+  fireEvent.change(screen.getByLabelText("IAM 已登记的手机号"), { target: { value: "13800005558" } });
 }
-
-it("uses the server cooldown after sending a WeCom binding code", async () => {
-  server.use(
-    http.post(`*${basePath}/${requestId}/bind/sms/send`, () =>
-      HttpResponse.json({ data: { decision: "sent", retryAfterSeconds: 37 } }),
-    ),
-  );
-  const user = await openWechatSmsBinding();
-  await user.click(screen.getByRole("button", { name: "获取验证码" }));
-  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
-});
 
 it.each([
   {
@@ -69,20 +38,11 @@ it.each([
 ])("completes WeCom QR and resumes the original $protocol request", async ({ protocol, query, resume }) => {
   const params = new URLSearchParams(Object.entries(query));
   const requests: Request[] = [];
-  const sources = stubEventSource();
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(
-    http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })),
     http.post(`*${basePath}`, ({ request }) => {
       requests.push(request);
-      return HttpResponse.json({
-        data: {
-          decision: "scan",
-          requestId,
-          expiresAt: Date.now() + 300_000,
-          mobileUrl: "https://wecom.example.test/scan",
-        },
-      });
+      return scan();
     }),
     http.post(`*${basePath}/${requestId}/complete`, ({ request }) => {
       requests.push(request);
@@ -90,8 +50,7 @@ it.each([
     }),
   );
 
-  const { user, unmount } = renderSsoApp(`/portal/login?${params}`);
-  await user.click(await screen.findByRole("button", qrSwitch));
+  const { sources, unmount } = await startQr(`/portal/login?${params}`);
   await waitFor(() => expect(sources).toHaveLength(1));
 
   const [source] = sources;
@@ -178,7 +137,12 @@ it("rejects malformed WeCom codes and submits a six-digit string with leading ze
     }),
   );
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  const user = await openWechatSmsBinding();
+  server.use(
+    http.post(`*${basePath}/${requestId}/bind/sms/send`, () => ok({ decision: "sent", retryAfterSeconds: 37 })),
+  );
+  await openWechatSmsBinding();
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
   const code = screen.getByLabelText("短信验证码", { exact: true });
   const form = code.closest("form");
   if (!form) throw new Error("Expected a WeCom binding form");
@@ -192,9 +156,8 @@ it("rejects malformed WeCom codes and submits a six-digit string with leading ze
   expect(code).toHaveAttribute("inputmode", "numeric");
   expect(code).toHaveAttribute("autocomplete", "one-time-code");
 
-  await user.clear(code);
-  await user.type(code, "004567");
-  await user.click(submit);
+  fireEvent.change(code, { target: { value: "004567" } });
+  fireEvent.click(submit);
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
   expect(attempts).toEqual([{ phoneNumber: "13800005558", code: "004567" }]);
 });
@@ -208,8 +171,8 @@ it.each([
       HttpResponse.json({ code, message }, { status: 429, headers: { "Retry-After": wait } }),
     ),
   );
-  const user = await openWechatSmsBinding();
-  await user.click(screen.getByRole("button", { name: "获取验证码" }));
+  await openWechatSmsBinding();
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("button", { name: `${wait} s` })).toBeDisabled();
 });
@@ -226,10 +189,10 @@ function scan(id = requestId) {
   });
 }
 
-async function startQr() {
+async function startQr(entry = login) {
   const sources = stubEventSource();
   server.use(http.get(capabilitiesPath, () => ok({ wechatQrEnabled: true })));
-  const view = renderSsoApp(login);
+  const view = renderSsoApp(entry);
   fireEvent.click(await screen.findByRole("button", qrSwitch));
   return { ...view, sources };
 }

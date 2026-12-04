@@ -20,6 +20,7 @@ import type { OrganizationRouteHandler } from "./organization.type";
 export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateOrganizationHandlersDeps {
+  handlerBudgetMs?: number;
   auditLogWriter: AuditLogWriterPort;
   organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
   organizationService: Pick<
@@ -29,7 +30,7 @@ export interface CreateOrganizationHandlersDeps {
 }
 
 export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps) {
-  const runWithinBudget = createInternalHandlerBudget();
+  const runWithinBudget = createInternalHandlerBudget(deps.handlerBudgetMs);
 
   const organizationsSearchDsl: OrganizationRouteHandler<"organizationsSearchDsl"> = async (c) => {
     const input = c.req.valid("json");

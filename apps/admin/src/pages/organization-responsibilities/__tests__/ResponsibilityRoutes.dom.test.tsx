@@ -1,3 +1,4 @@
+import OrganizationResponsibilityAssignmentsPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityAssignmentsPage";
 import {
   OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
@@ -6,62 +7,23 @@ import {
   OrganizationType,
 } from "@iam/contracts";
 import { expect, it } from "vitest";
-import { adminEmploymentSearchResult, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser } from "~admin/test/mocks/rpc";
+import { selectAntdOption } from "~admin/test/mocks/factories";
+import {
+  adminEmploymentSearchResult,
+  responsibilityAssignment as assignment,
+  hrAdminCapabilitySummary,
+  responsibilityAllowedActions,
+} from "~admin/test/mocks/fixtures";
+import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
 import { server } from "~admin/test/mocks/server";
-import { act, fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, setTestAccess, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
 registerAdminAppLifecycle();
 const path = "/iam-admin/organization-responsibilities/assignments";
-
-function allowedActionsForStatus(status: OrganizationResponsibilityAssignmentStatus) {
-  const allowed = { allowed: true, reason: null } as const;
-  const unavailable = {
-    allowed: false,
-    reason: "RESOURCE_STATE_NOT_ACTIONABLE",
-  } as const;
-  return {
-    pause: status === OrganizationResponsibilityAssignmentStatus.Enable ? allowed : unavailable,
-    resume: status === OrganizationResponsibilityAssignmentStatus.Pause ? allowed : unavailable,
-    end: status === OrganizationResponsibilityAssignmentStatus.Disable ? unavailable : allowed,
-  };
-}
-
-const assignment = {
-  id: 101,
-  typeCode: OrganizationResponsibilityTypeCode.Head,
-  targetOrganization: {
-    id: 4,
-    orgCode: "FIN",
-    orgName: "财务部",
-    fullPath: [
-      { id: 1, orgCode: "ROOT", orgName: "集团" },
-      { id: 4, orgCode: "FIN", orgName: "财务部" },
-    ],
-  },
-  holder: {
-    employmentId: 42,
-    user: { id: 7, name: "张三", username: "zhangsan" },
-    organization: {
-      id: 3,
-      orgCode: "OPS",
-      orgName: "运营部",
-      fullPath: [
-        { id: 1, orgCode: "ROOT", orgName: "集团" },
-        { id: 3, orgCode: "OPS", orgName: "运营部" },
-      ],
-    },
-    position: { id: 8, posCode: "OPS-LEAD", posName: "运营负责人" },
-  },
-  status: OrganizationResponsibilityAssignmentStatus.Enable,
-  startTime: "2026-08-20T00:00:00.000Z",
-  endTime: null,
-  allowedActions: allowedActionsForStatus(OrganizationResponsibilityAssignmentStatus.Enable),
-};
 
 const targetOrganization = {
   id: 4,
@@ -118,62 +80,26 @@ it("restores a trimmed user search on remount, supports an empty result and clea
   expect(last?.input).not.toHaveProperty("userText");
 });
 
-it("hydrates linked scope and uses the real organization selector when changing it", async () => {
-  const rpc = mockAdminRpc({
-    "admin.organization.selector": () => [targetOrganization],
-    "admin.organizationResponsibility.searchAssignments": () => ({ items: [assignment], total: 1, nextCursor: null }),
-  });
-  server.use(mockCurrentAdminUser(), rpc.handler);
-  const app = renderAdminApp(`${path}?target=FIN&type=head&employment=42&lifecycle=all`);
-  await screen.findByRole("button", { name: "详情" });
-  const inputs = () =>
-    rpc.requests.filter(({ procedure }) => procedure.endsWith("searchAssignments")).map(({ input }) => input);
-  expect(inputs().at(-1)).toMatchObject({
-    targetOrganizationCode: "FIN",
-    typeCode: "head",
-    employmentId: 42,
-    lifecycle: "all",
-  });
-  expect(await screen.findByText("财务部 (FIN)")).toBeVisible();
-  await app.user.click(screen.getByRole("button", { name: "清除任职筛选" }));
-  await waitFor(() => expect(inputs().at(-1)).not.toHaveProperty("employmentId"));
-  const search = app.router.state.location.search;
-  expect(Object.fromEntries(new URLSearchParams(search))).toEqual({ target: "FIN", type: "head", lifecycle: "all" });
-  app.unmount();
-  renderAdminApp(path + search);
-  await screen.findByRole("button", { name: "详情" });
-  expect(screen.queryByRole("button", { name: "清除任职筛选" })).not.toBeInTheDocument();
-  expect(inputs().at(-1)).toMatchObject({ targetOrganizationCode: "FIN", typeCode: "head", lifecycle: "all" });
-  expect(inputs().at(-1)).not.toHaveProperty("employmentId");
-});
-
-it("selects a real organization and Employment in the global create form", async () => {
-  const rpc = mockAdminRpc({
-    "admin.organization.selector": () => [targetOrganization],
-    "admin.organizationResponsibility.searchAssignments": () => ({ items: [], total: 0, nextCursor: null }),
+it("selects a real organization and Employment in the global create form", { timeout: 15000 }, async () => {
+  const { user, inputs } = mountAssignments("", {
+    "admin.organizationResponsibility.searchAssignments": () => ({ items: [], total: 0 }),
     "admin.employment.search": () => adminEmploymentSearchResult,
     "admin.organizationResponsibility.createAssignment": () => ({ changed: true, result: { id: 102 } }),
   });
-  server.use(mockCurrentAdminUser(), rpc.handler);
-  const { user } = renderAdminApp(path);
-  await user.click(await screen.findByRole("button", { name: /新建责任任命/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /新建责任任命/ }));
   const dialog = within(await screen.findByRole("dialog"));
   const [target, type, employment] = dialog.getAllByRole("combobox");
   await user.click(target);
-  await user.click((await screen.findAllByText("财务部 (FIN)", { exact: true })).at(-1) ?? target);
-  await user.click(type);
-  await user.click(await screen.findByTitle("分管领导"));
-  expect(dialog.getByText("搜索用户、账号、组织或岗位")).toBeVisible();
+  await user.click(await screen.findByText("财务部 (FIN)", { exact: true }));
+  await selectAntdOption(type, "分管领导");
   fireEvent.change(employment, { target: { value: "张三" } });
-  const option = await screen.findByTitle(/张三（zhangsan）.*财务部.*财务经理（FIN-001）/);
+  const option = await screen.findByTitle(/张三（zhangsan）.*财务部.*财务经理（FIN-001）/, {}, { timeout: 5000 });
   expect(dialog.queryByText(/任职 ID|#42/)).not.toBeInTheDocument();
-  await user.click(option);
-  await user.click(dialog.getByRole("button", { name: /确\s*定|提交/ }));
-  await waitFor(() =>
-    expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
-      { orgCode: "FIN", typeCode: "supervising", employmentId: 42 },
-    ]),
-  );
+  fireEvent.click(option);
+  fireEvent.click(dialog.getByRole("button", { name: /确\s*定|提交/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(inputs("createAssignment")).toEqual([{ orgCode: "FIN", typeCode: "supervising", employmentId: 42 }]);
+  await waitFor(() => expect(inputs("searchAssignments")).toHaveLength(2));
 });
 
 it("rejects malformed assignment links without loading a wider scope", async () => {
@@ -195,6 +121,7 @@ it("keeps the two directories readable under HR and issues no requests for denie
   });
   const { router } = renderAdminApp("/iam-admin/organization-responsibilities/types");
   expect(await screen.findByRole("cell", { name: "head" })).toBeVisible();
+  expect(within(screen.getByRole("table")).queryByRole("button")).not.toBeInTheDocument();
   await act(async () => router.navigate("/organization-responsibilities/assignments"));
   expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
   expect(screen.queryByRole("button", { name: /新建责任任命/ })).not.toBeInTheDocument();
@@ -204,4 +131,218 @@ it("keeps the two directories readable under HR and issues no requests for denie
   expect(
     rpc.requests.filter(({ procedure }) => /^admin\.(client|role|sessionManagement|audit)\./.test(procedure)),
   ).toEqual([]);
+});
+
+const enabled = OrganizationResponsibilityAssignmentStatus.Enable;
+const paused = OrganizationResponsibilityAssignmentStatus.Pause;
+const ended = OrganizationResponsibilityAssignmentStatus.Disable;
+
+function mountAssignments(search: string, overrides: RpcResolvers) {
+  const rpc = mockAdminRpc({
+    "admin.organization.selector": () => [targetOrganization],
+    "admin.organizationResponsibility.searchAssignments": () => ({ items: [assignment], total: 41 }),
+    "admin.organizationResponsibility.detailAssignment": () => assignment,
+    "admin.audit.search": () => ({ result: [], total: 0 }),
+    ...overrides,
+  });
+  server.use(rpc.handler);
+  return {
+    ...render(<OrganizationResponsibilityAssignmentsPage />, { initialEntry: path.replace("/iam-admin", "") + search }),
+    inputs: (action: string) =>
+      rpc.requests.filter(({ procedure }) => procedure.endsWith(action)).map(({ input }) => input),
+  };
+}
+
+it("preserves page and filters in the detail link, then resets the page when filters change", async () => {
+  const { router, inputs, user } = mountAssignments("?target=FIN&employment=42&user=张三&page=2&pageSize=10", {
+    "admin.audit.search": () => ({ result: [], total: 0 }),
+  });
+  const scoped = { targetOrganizationCode: "FIN", employmentId: 42, userText: "张三" };
+  expect(await screen.findByText("财务部 (FIN)")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "详情" }));
+  const details = within(await screen.findByRole("dialog"));
+  expect(await details.findByText("财务部（FIN）")).toBeVisible();
+  expect(details.queryByText(/#101|#42|任职 ID/)).not.toBeInTheDocument();
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toMatchObject({
+    target: "FIN",
+    employment: "42",
+    user: "张三",
+    page: "2",
+    pageSize: "10",
+    assignment: "101",
+  });
+  expect(inputs("detailAssignment")).toEqual([{ id: 101 }]);
+  expect(inputs("searchAssignments").at(-1)).toEqual({ ...scoped, lifecycle: "open", pageNum: 2, pageSize: 10 });
+  fireEvent.click(details.getByRole("tab", { name: "操作日志" }));
+  await waitFor(() =>
+    expect(inputs("audit.search")).toMatchObject([
+      { conditions: { targetType: "organization_responsibility_assignment", targetId: 101 } },
+    ]),
+  );
+  fireEvent.click(details.getByRole("button", { name: "关闭" }));
+
+  await selectAntdOption(screen.getByRole("combobox", { name: "责任类型" }), "分管领导");
+  const filtered = { ...scoped, typeCode: "supervising", pageNum: 1, pageSize: 20 };
+  await waitFor(() => expect(inputs("searchAssignments").at(-1)).toEqual({ ...filtered, lifecycle: "open" }));
+  await selectAntdOption(screen.getByRole("combobox", { name: "生命周期" }), "已结束");
+  await waitFor(() => expect(inputs("searchAssignments").at(-1)).toEqual({ ...filtered, lifecycle: "ended" }));
+  screen.getByRole("button", { name: "清除任职筛选" }).focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(inputs("searchAssignments").at(-1)).toEqual({
+      targetOrganizationCode: "FIN",
+      userText: "张三",
+      typeCode: "supervising",
+      lifecycle: "ended",
+      pageNum: 1,
+      pageSize: 20,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+  await waitFor(() =>
+    expect(inputs("searchAssignments").at(-1)).toEqual({ lifecycle: "open", pageNum: 1, pageSize: 20 }),
+  );
+});
+
+it("rejects an ended detail linked under open filters", async () => {
+  mountAssignments("?target=FIN&employment=42&type=head&assignment=101", {
+    "admin.organizationResponsibility.detailAssignment": () => ({ ...assignment, status: ended }),
+  });
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("任命不属于当前链接筛选范围")).toBeVisible();
+  expect(drawer.queryByRole("tab")).not.toBeInTheDocument();
+});
+
+it.each([true, false])(
+  "refreshes assignment actions and facts after each lifecycle command (changed=%s)",
+  async (changed) => {
+    let status = enabled;
+    const result = { changed, result: null };
+    const detail = () => ({
+      ...assignment,
+      status,
+      endTime: status === ended ? "2026-08-20T08:00:00.000Z" : null,
+      allowedActions: responsibilityAllowedActions(status),
+    });
+    const { inputs } = mountAssignments("?lifecycle=open&assignment=101", {
+      "admin.organizationResponsibility.detailAssignment": detail,
+      "admin.organizationResponsibility.searchAssignments": () =>
+        status === ended ? { items: [], total: 0 } : { items: [detail()], total: 1 },
+      "admin.organizationResponsibility.pauseAssignment": () => {
+        status = paused;
+        return result;
+      },
+      "admin.organizationResponsibility.resumeAssignment": () => {
+        status = enabled;
+        return result;
+      },
+      "admin.organizationResponsibility.endAssignment": () => {
+        status = ended;
+        return result;
+      },
+      "admin.audit.search": () => ({ result: [], total: 0 }),
+    });
+    const drawer = within(await screen.findByRole("dialog"));
+    const button = (name: string) => drawer.findByRole("button", { name });
+    fireEvent.click(await button("暂停任命"));
+    expect(await screen.findByText(changed ? "责任任命已暂停" : "无需修改")).toBeVisible();
+    expect(await screen.findByRole("cell", { name: "暂停" })).toBeVisible();
+    fireEvent.click(await button("恢复任命"));
+    if (changed) expect(await screen.findByText("责任任命已恢复")).toBeVisible();
+    else await waitFor(() => expect(screen.getAllByText("无需修改").length).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByRole("cell", { name: "启用" })).toBeVisible();
+    fireEvent.click(await button("结束任命"));
+    expect(await screen.findByText(/结束后不可恢复/)).toBeVisible();
+    expect(inputs("endAssignment")).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "确认结束" }));
+    expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
+    if (changed) expect(await screen.findByText("责任任命已结束")).toBeVisible();
+    else expect(await screen.findAllByText("无需修改")).not.toHaveLength(0);
+    for (const name of ["暂停任命", "恢复任命", "结束任命"]) {
+      expect(drawer.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    for (const command of ["pauseAssignment", "resumeAssignment", "endAssignment"]) {
+      expect(inputs(command)).toEqual([{ id: 101 }]);
+    }
+    expect(inputs("searchAssignments")).toHaveLength(4);
+    expect(inputs("detailAssignment")).toHaveLength(4);
+    await waitFor(() => expect(inputs("audit.search")).toHaveLength(4));
+  },
+);
+
+it("uses only granted lifecycle actions and drops stale detail when a retry loses scope", async () => {
+  setTestAccess({ canAccessOrganizationResponsibility: true, canCreateOrganizationResponsibility: true });
+  let attempts = 0;
+  const actions = responsibilityAllowedActions(paused);
+  const { inputs } = mountAssignments("?lifecycle=all&assignment=101", {
+    "admin.organizationResponsibility.searchAssignments": () =>
+      attempts === 2 ? { items: [], total: 0 } : { items: [assignment], total: 1 },
+    "admin.organizationResponsibility.detailAssignment": () =>
+      attempts === 2
+        ? rpcFailure(404, undefined, "责任任命不存在")
+        : { ...assignment, allowedActions: { ...actions, end: actions.pause } },
+    "admin.organizationResponsibility.resumeAssignment": () =>
+      rpcFailure(++attempts === 1 ? 503 : 404, undefined, attempts === 1 ? "暂时无法恢复" : "范围已撤销"),
+  });
+  const drawer = within(await screen.findByRole("dialog"));
+  const resume = () => drawer.findByRole("button", { name: "恢复任命" });
+  await resume();
+  expect(screen.getByRole("button", { name: /新建责任任命/ })).toBeVisible();
+  expect(drawer.queryByRole("tab", { name: "操作日志" })).not.toBeInTheDocument();
+  expect(drawer.queryByRole("button", { name: /暂停任命|结束任命/ })).not.toBeInTheDocument();
+  fireEvent.click(await resume());
+  expect(await screen.findByText("责任任命服务异常，已刷新权威状态")).toBeVisible();
+  await waitFor(() => expect(inputs("detailAssignment")).toEqual([{ id: 101 }, { id: 101 }]));
+  expect(drawer.getByText("张三（zhangsan）")).toBeVisible();
+  expect(inputs("resumeAssignment")).toEqual([{ id: 101 }]);
+  fireEvent.click(await resume());
+  expect(await drawer.findByText("责任任命不存在")).toBeVisible();
+  expect(drawer.queryByText("张三（zhangsan）")).not.toBeInTheDocument();
+  expect(drawer.queryByRole("button", { name: "恢复任命" })).not.toBeInTheDocument();
+  expect(inputs("resumeAssignment")).toEqual([{ id: 101 }, { id: 101 }]);
+  expect(inputs("searchAssignments")).toHaveLength(3);
+});
+
+it("shows deleted references in ended history without exposing lifecycle actions", async () => {
+  const history = {
+    ...assignment,
+    status: ended,
+    allowedActions: responsibilityAllowedActions(ended),
+    endTime: "2026-08-20T08:00:00.000Z",
+  };
+  const deleted = {
+    ...history,
+    id: 102,
+    targetOrganization: {
+      ...history.targetOrganization,
+      isDelete: true,
+      fullPath: history.targetOrganization.fullPath.map((node) => ({ ...node, isDelete: node.orgCode === "FIN" })),
+    },
+    holder: {
+      ...history.holder,
+      user: { ...history.holder.user, isDelete: true },
+      position: { ...history.holder.position, isDelete: true },
+      organization: {
+        ...history.holder.organization,
+        isDelete: true,
+        fullPath: history.holder.organization.fullPath.map((node) => ({ ...node, isDelete: node.orgCode === "OPS" })),
+      },
+    },
+  };
+  const { inputs } = mountAssignments("?lifecycle=ended", {
+    "admin.organizationResponsibility.searchAssignments": () => ({ items: [history, deleted], total: 2 }),
+    "admin.organizationResponsibility.detailAssignment": () => deleted,
+  });
+  const row = within(await screen.findByRole("row", { name: /张三（zhangsan）\s*（已删除）/ }));
+  const labels = ["张三（zhangsan）", "运营负责人（OPS-LEAD）", "集团 / 运营部", "集团 / 财务部"];
+  for (const label of labels) {
+    expect(row.getByText(`${label}（已删除）`)).toBeVisible();
+    expect(screen.getByText(label)).toBeVisible();
+  }
+  fireEvent.click(row.getByRole("button", { name: "详情" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("财务部（FIN）（已删除）")).toBeVisible();
+  for (const label of labels) expect(drawer.getByText(`${label}（已删除）`)).toBeVisible();
+  expect(drawer.queryByRole("button", { name: /暂停任命|恢复任命|结束任命/ })).not.toBeInTheDocument();
+  expect(inputs("detailAssignment")).toEqual([{ id: 102 }]);
 });

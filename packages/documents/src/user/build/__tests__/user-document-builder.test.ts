@@ -10,6 +10,7 @@ import {
   UserStatus,
   UserType,
 } from "@iam/contracts";
+import { captureRejection } from "@iam/test-support/assertions";
 import { organization } from "../../__tests__/document-fixture";
 import { UserDocumentEmploymentIntegrityError } from "../document-builder.core";
 import { createDocumentBuilder } from "../document-builder.service";
@@ -18,57 +19,32 @@ import { at, builder, dataset, employment, org, position, user } from "./documen
 const observedAt = new Date("2026-10-26T10:00:00.000Z");
 
 test("builds one canonical document without management or duplicated business fields", async () => {
-  const builder = createDocumentBuilder({
-    buildRepository: {
-      async loadByUserIds() {
-        return {
-          users: [
-            {
-              id: 1,
-              subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
-              username: "alice",
-              name: "Alice",
-              mobile: null,
-              wxId: null,
-              userType: UserType.Formal,
-              status: UserStatus.Pause,
-              isDelete: false,
-              password: "must-not-publish",
-              customAttributes: { building: "must-not-publish-before-projection" },
-              orderNum: 9,
-              createTime: observedAt,
-              updateTime: observedAt,
-            },
-          ],
-          employments: [],
-          positions: [],
-          orgPathRows: [],
-          roleRows: [],
-          responsibilityRows: [],
-          customAttributeDefinitions: [],
-        };
-      },
-    },
-    clock: { nowDate: () => observedAt },
-    config: { batchSize: 10 },
+  const profile = {
+    subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
+    username: "alice",
+    name: "Alice",
+    mobile: null,
+    wxId: null,
+    userType: UserType.Formal,
+    status: UserStatus.Pause,
+  };
+  const source = dataset({
+    users: [
+      user(1, {
+        ...profile,
+        password: "must-not-publish",
+        customAttributes: { building: "must-not-publish-before-projection" },
+      }),
+    ],
   });
-  const publication = await builder.buildOne({ userId: 1, sourceVersion: "9007199254740993" });
+  const publication = await builder(source).buildOne({ userId: 1, sourceVersion: "9007199254740993" });
   expect(publication).toEqual({
     userId: 1,
-    subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
+    subjectIdentifier: profile.subjectIdentifier,
     schemaVersion: 2,
     sourceVersion: "9007199254740993",
-    publishedAt: observedAt,
-    document: {
-      subjectIdentifier: "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888",
-      username: "alice",
-      name: "Alice",
-      mobile: null,
-      wxId: null,
-      userType: UserType.Formal,
-      status: UserStatus.Pause,
-      employments: [],
-    },
+    publishedAt: at,
+    document: { ...profile, employments: [] },
   });
 });
 
@@ -301,12 +277,9 @@ test.each([
   { users: [user(1), user(1)], reason: "duplicate" },
   { users: [user(1), user(3)], reason: "unexpected" },
 ])("rejects $reason source users rather than accepting ambiguous coverage", async ({ users }) => {
-  let failure: unknown;
-  try {
-    await builder(dataset({ users: [...users] })).buildManyResults([{ userId: 1, sourceVersion: "8" }]);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(
+    builder(dataset({ users: [...users] })).buildManyResults([{ userId: 1, sourceVersion: "8" }]),
+  );
   expect(failure).toBeInstanceOf(Error);
 });
 
@@ -351,15 +324,12 @@ test("propagates shared source read failures without issuing more queries", asyn
     clock: { nowDate: () => observedAt },
     config: { batchSize: 10 },
   });
-  let failure: unknown;
-  try {
-    await subject.buildManyResults([
+  const failure = await captureRejection(
+    subject.buildManyResults([
       { userId: 1, sourceVersion: "8" },
       { userId: 2, sourceVersion: "9" },
-    ]);
-  } catch (error) {
-    failure = error;
-  }
+    ]),
+  );
   expect(failure).toBe(databaseFailure);
   expect(reads).toBe(1);
 });
@@ -422,12 +392,7 @@ test.each([
     clock: { nowDate: () => observedAt },
     config: { batchSize: 10 },
   });
-  let failure: unknown;
-  try {
-    await subject.buildManyResults([...targets]);
-  } catch (error) {
-    failure = error;
-  }
+  const failure = await captureRejection(subject.buildManyResults([...targets]));
   expect(failure).toBeInstanceOf(Error);
   expect(reads).toBe(0);
 });

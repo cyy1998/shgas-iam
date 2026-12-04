@@ -14,6 +14,7 @@ import {
 } from "@iam/contracts";
 import { EmploymentNotEditableError } from "@iam/domain/employment";
 import { BadRequestError } from "@iam/runtime/errors";
+import { captureRejection, expectRejection } from "@iam/test-support/assertions";
 import { createTestHrEmploymentAuthorization } from "../../../testing/hr-employment-authorization";
 
 const now = new Date("2026-01-01T00:00:00Z");
@@ -184,12 +185,9 @@ describe("createEmploymentService", () => {
     const { update, tx } = createService();
     const authorization = await scopedAuthorization([99]);
 
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4, description: "forbidden" }, { authorization });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(
+      update.execute({ employmentId: 4, description: "forbidden" }, { authorization }),
+    );
 
     expect(failure).toBeDefined();
     expect(authorization.denyMutation).toHaveBeenCalledWith({
@@ -233,7 +231,11 @@ describe("createEmploymentService", () => {
     const { service, deps } = createService();
     deps.employmentRepository.getEmploymentByIdForAdmin.mockResolvedValueOnce(null);
 
-    await expect(service.getEmploymentDetailByIdForAdmin(404)).rejects.toThrow();
+    await expectRejection(service.getEmploymentDetailByIdForAdmin(404), (error) =>
+      expect(() => {
+        throw error;
+      }).toThrow(),
+    );
 
     expect(deps.roleAssignmentResolver.resolveEffectiveRoles).not.toHaveBeenCalled();
   });
@@ -241,7 +243,7 @@ describe("createEmploymentService", () => {
   test("updates an employment and marks its existing user dirty", async () => {
     const { update, tx } = createService();
 
-    await expect(update.execute({ employmentId: 4, description: "updated" })).resolves.toEqual({
+    expect(await update.execute({ employmentId: 4, description: "updated" })).toEqual({
       changed: true,
       result: null,
     });
@@ -258,7 +260,7 @@ describe("createEmploymentService", () => {
       employment({ status: EmploymentStatus.Disable, endTime: "2026-01-02", isPrimary: false }),
     );
 
-    await expect(update.execute({ employmentId: 4, description: "rewritten" })).rejects.toBeInstanceOf(
+    expect(await captureRejection(update.execute({ employmentId: 4, description: "rewritten" }))).toBeInstanceOf(
       EmploymentNotEditableError,
     );
 
@@ -268,12 +270,7 @@ describe("createEmploymentService", () => {
   });
   test("rejects an empty description update before audit or dirty", async () => {
     const { update, tx } = createService();
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4 });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(update.execute({ employmentId: 4 }));
     expect(failure).toBeInstanceOf(BadRequestError);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();
@@ -291,12 +288,7 @@ describe("createEmploymentService", () => {
   test("fails closed when the locked update returns no row", async () => {
     const { update, tx } = createService();
     tx.employmentStore.updateEmploymentRecord.mockResolvedValueOnce(null);
-    let failure: unknown;
-    try {
-      await update.execute({ employmentId: 4, description: "changed" });
-    } catch (error) {
-      failure = error;
-    }
+    const failure = await captureRejection(update.execute({ employmentId: 4, description: "changed" }));
     expect(failure).toBeInstanceOf(Error);
     expect(tx.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
     expect(tx.userDocumentInvalidation.recordChanges).not.toHaveBeenCalled();

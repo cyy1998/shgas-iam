@@ -45,6 +45,10 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
         });
       }
 
+      if (url.pathname === "/e2e/protected") {
+        return Response.json({ userInfo: request.headers.get("x-user-info") });
+      }
+
       if (url.pathname === "/test-sms") {
         return sms.handle(request);
       }

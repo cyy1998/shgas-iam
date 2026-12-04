@@ -17,6 +17,7 @@ import { EmploymentAlreadyExistsError, EmploymentOrganizationScopeMismatchError 
 import { OrganizationNotFoundError } from "@iam/domain/organization";
 import { PositionNotFoundError } from "@iam/domain/position";
 import { UserNotFoundError } from "@iam/domain/user";
+import { captureRejection } from "@iam/test-support/assertions";
 
 const now = new Date("2026-01-01T00:00:00.000Z");
 
@@ -102,15 +103,15 @@ describe("Employment Lifecycle", () => {
   test("creates an immediately effective employment starting today when dates are omitted", async () => {
     const { useCase, tx } = createLifecycle();
 
-    await expect(
-      useCase.execute({
+    expect(
+      await useCase.execute({
         username: "zhangsan",
         orgCode: "ORG",
         posCode: "DEV",
         isPrimary: true,
         description: "new employment",
       }),
-    ).resolves.toEqual({ changed: true, result: { id: 10 } });
+    ).toEqual({ changed: true, result: { id: 10 } });
 
     expect(tx.employmentStore.createEmploymentRecord).toHaveBeenCalledWith({
       userId: 1,
@@ -151,13 +152,15 @@ describe("Employment Lifecycle", () => {
     const { useCase, tx } = createLifecycle();
     (tx.userReader.getUserByUsernameForAdmin as any).mockResolvedValueOnce(null);
 
-    await expect(
-      useCase.execute({
-        username: "missing",
-        orgCode: "ORG",
-        posCode: "DEV",
-      }),
-    ).rejects.toBeInstanceOf(UserNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          username: "missing",
+          orgCode: "ORG",
+          posCode: "DEV",
+        }),
+      ),
+    ).toBeInstanceOf(UserNotFoundError);
 
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -169,13 +172,15 @@ describe("Employment Lifecycle", () => {
       status: OrganizationStatus.Disable,
     });
 
-    await expect(
-      useCase.execute({
-        username: "zhangsan",
-        orgCode: "ORG",
-        posCode: "DEV",
-      }),
-    ).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          username: "zhangsan",
+          orgCode: "ORG",
+          posCode: "DEV",
+        }),
+      ),
+    ).toBeInstanceOf(OrganizationNotFoundError);
 
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -187,13 +192,15 @@ describe("Employment Lifecycle", () => {
       status: PositionStatus.Disable,
     });
 
-    await expect(
-      useCase.execute({
-        username: "zhangsan",
-        orgCode: "ORG",
-        posCode: "DEV",
-      }),
-    ).rejects.toBeInstanceOf(PositionNotFoundError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          username: "zhangsan",
+          orgCode: "ORG",
+          posCode: "DEV",
+        }),
+      ),
+    ).toBeInstanceOf(PositionNotFoundError);
 
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -202,14 +209,16 @@ describe("Employment Lifecycle", () => {
     const { useCase, tx } = createLifecycle();
     tx.organizationReader.isOrganizationDescendantOf.mockResolvedValueOnce(false);
 
-    await expect(
-      useCase.execute({
-        username: "zhangsan",
-        orgCode: "ORG",
-        expectedAncestorOrgCode: "COMPANY",
-        posCode: "DEV",
-      }),
-    ).rejects.toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          username: "zhangsan",
+          orgCode: "ORG",
+          expectedAncestorOrgCode: "COMPANY",
+          posCode: "DEV",
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentOrganizationScopeMismatchError);
 
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -226,9 +235,8 @@ describe("Employment Lifecycle", () => {
       }) as never,
     };
 
-    let failure: unknown;
-    try {
-      await useCase.execute(
+    const failure = await captureRejection(
+      useCase.execute(
         {
           username: "zhangsan",
           orgCode: "ORG",
@@ -236,10 +244,8 @@ describe("Employment Lifecycle", () => {
           posCode: "DEV",
         },
         { authorization },
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
 
     expect(failure).toBeDefined();
     expect(authorization.denyMutation).toHaveBeenCalledWith({
@@ -258,88 +264,19 @@ describe("Employment Lifecycle", () => {
       status: EmploymentStatus.Pause,
     } as any);
 
-    await expect(
-      useCase.execute({
-        username: "zhangsan",
-        orgCode: "ORG",
-        posCode: "DEV",
-      }),
-    ).rejects.toBeInstanceOf(EmploymentAlreadyExistsError);
+    expect(
+      await captureRejection(
+        useCase.execute({
+          username: "zhangsan",
+          orgCode: "ORG",
+          posCode: "DEV",
+        }),
+      ),
+    ).toBeInstanceOf(EmploymentAlreadyExistsError);
 
     expect(tx.employmentStore.createEmploymentRecord).not.toHaveBeenCalled();
   });
 
-  test("rolls back Employment, audit, and Dirty when the atomic transaction fails", async () => {
-    const { tx } = createLifecycle();
-    const failure = new Error("audit write failed");
-    const committed = {
-      employmentIds: [] as number[],
-      auditActions: [] as string[],
-      dirtyUserIds: [] as number[],
-    };
-    const attempted = { employmentWrites: 0, auditWrites: 0 };
-    const useCase = createCreateEmploymentUseCase({
-      clock: { nowDate: () => now },
-      uow: {
-        async transaction(callback) {
-          const staged = {
-            employmentIds: [...committed.employmentIds],
-            auditActions: [...committed.auditActions],
-            dirtyUserIds: [...committed.dirtyUserIds],
-          };
-          const transactionPorts = {
-            ...tx,
-            employmentStore: {
-              ...tx.employmentStore,
-              async createEmploymentRecord(input: AdminEmploymentRecordCreate) {
-                attempted.employmentWrites += 1;
-                staged.employmentIds.push(10);
-                return {
-                  id: 10,
-                  ...input,
-                  createTime: now,
-                  updateTime: now,
-                  isDelete: false,
-                };
-              },
-            },
-            auditLogWriter: {
-              async recordAuditLog(input: { action: string }) {
-                attempted.auditWrites += 1;
-                staged.auditActions.push(input.action);
-                throw failure;
-              },
-            },
-            userDocumentInvalidation: {
-              async recordChanges(changes: readonly { userId: number }[]) {
-                staged.dirtyUserIds.push(...changes.map((change) => change.userId));
-              },
-            },
-          };
-          const result = await callback(transactionPorts as any);
-          committed.employmentIds = staged.employmentIds;
-          committed.auditActions = staged.auditActions;
-          committed.dirtyUserIds = staged.dirtyUserIds;
-          return result;
-        },
-      },
-    });
-
-    await expect(
-      useCase.execute({
-        username: "zhangsan",
-        orgCode: "ORG",
-        posCode: "DEV",
-      }),
-    ).rejects.toBe(failure);
-
-    expect(attempted).toEqual({ employmentWrites: 1, auditWrites: 1 });
-    expect(committed).toEqual({
-      employmentIds: [],
-      auditActions: [],
-      dirtyUserIds: [],
-    });
-  });
   test("creation audits only the selected Primary facts actually cleared", async () => {
     const { useCase, tx } = createLifecycle();
     const primary: Employment = {

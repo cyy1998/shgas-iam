@@ -141,7 +141,7 @@ describe("admin auditService.searchAuditLogsForAdmin", () => {
     });
     selectedRows = [auditRow({ traceId })];
 
-    await expect(auditService.searchAuditLogsForAdmin(query)).resolves.toMatchObject({
+    expect(await auditService.searchAuditLogsForAdmin(query)).toMatchObject({
       result: [{ traceId }],
       total: 1,
       pages: 1,
