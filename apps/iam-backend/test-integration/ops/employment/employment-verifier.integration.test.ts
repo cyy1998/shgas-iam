@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readEmploymentInventory } from "@backend/directory/repositories/employment.repository";
+import { readEmploymentInventory } from "@backend/directory/employment/internal/inventory";
+import { createEmploymentVerifier } from "@backend/directory/employment/verify";
 import type { Database } from "@backend/platform/db";
-import { createEmploymentVerifier } from "@backend/surfaces/ops/commands/employment/employment-verifier";
 import { EmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 

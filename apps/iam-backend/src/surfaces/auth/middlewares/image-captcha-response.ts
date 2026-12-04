@@ -1,4 +1,4 @@
-import { HumanVerificationRequiredError } from "@backend/surfaces/auth/services/human-verification/human-verification.error";
+import { HumanVerificationRequiredError } from "@backend/identity/authentication/human-verification";
 import { IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import type { Context } from "hono";
 

@@ -16,7 +16,6 @@ import {
 } from "../../update";
 import type { PublishedUserDocument } from "../document";
 import {
-  expandUserDocumentSource,
   type UserDocumentOutboxSource,
   UserDocumentOutboxSourceSchema,
   userDocumentSourceReason,
@@ -31,6 +30,7 @@ import {
   RebuildUserDocumentJobPayloadSchema,
   type UserDocumentOutboxJobPayload,
 } from "../work.types";
+import { expandUserDocumentSource } from "./expand-user-document-source";
 import { createUserDocumentMaintenanceRepository } from "./user-document-maintenance.repository";
 import { createUserDocumentPostPublicationProcessor } from "./user-document-post-publication.processor";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";

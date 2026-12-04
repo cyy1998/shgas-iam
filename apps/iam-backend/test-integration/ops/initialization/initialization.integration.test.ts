@@ -1,8 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import {
-  initializeSourceFacts,
-  verifyInitializationSource,
-} from "@backend/surfaces/ops/commands/initialization/initialization-source";
+import { initializeSourceFacts, verifyInitializationSource } from "@backend/directory/initialization/source";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 import { fixtureInput } from "./fixtures";
 

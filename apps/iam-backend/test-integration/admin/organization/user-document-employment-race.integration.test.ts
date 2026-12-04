@@ -1,4 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
+import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
@@ -6,11 +8,7 @@ import {
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createCreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
@@ -42,11 +40,11 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
     async close() {},
   };
   const jobProducer = createUserDocumentJobProducer(queue);
-  const uow = createAdminApiUnitOfWork({
+  const source = createAdminDirectoryCommandDependencies({
     db: getHarness().db,
     logger,
     clock,
-    userDocumentJobProducer: jobProducer,
+    jobProducer,
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries(entries) {
         return { enqueued: entries.length };
@@ -54,36 +52,16 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
     },
   });
   const repositories = createAdminApiRepositories(getHarness().db);
-  const organization = createOrganizationService({
+  const organization = createOrganizationCommands({
     organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      userDocumentInvalidation: {
-        async recordChanges(changes) {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          pause?.reached();
-          await pause?.released;
-        },
-      },
-    })),
+    ...source,
+    async recordUserDocumentChanges(tx, changes) {
+      await source.recordUserDocumentChanges(tx, changes);
+      pause?.reached();
+      await pause?.released;
+    },
   });
-  const employment = createCreateEmploymentUseCase({
-    clock,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      employmentStore: tx.repositories.employment,
-      organizationReader: tx.repositories.organization,
-      positionReader: tx.repositories.position,
-      userReader: tx.repositories.user,
-      auditLogWriter: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+  const employment = createCreateEmploymentUseCase(source);
   let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
   const worker = createUserDocumentWorkerModule({
     db: getHarness().db,

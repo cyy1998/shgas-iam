@@ -5,7 +5,7 @@ import { createCustomSsoState } from "./protocol/state";
 import { createCustomSsoTokenState, tokenDigest } from "./protocol/token-state";
 
 export * from "./internal/audit";
-export * from "./internal/redirect-url.validator";
+export * from "./redirect-url.validator";
 
 export async function createCustomSsoRedisTestScope(url: string, trackStop?: (stop: () => Promise<void>) => void) {
   const redis = new Redis(url, { maxRetriesPerRequest: 0, retryStrategy: () => null });

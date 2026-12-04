@@ -7,7 +7,7 @@ import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam
 import { ClientSsoCallbackType } from "@iam/contracts-core";
 import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
-import type { createSsoRedirectUrlValidator } from "../internal/redirect-url.validator";
+import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 import { createCustomSsoAuthorizationContext, type LoginContinuationInput } from "./continuation";
 import type { AcceptedAuthorization, CustomSsoStateRedis } from "./state";
 import { CustomSsoStateUnavailableError, randomHandle } from "./state";

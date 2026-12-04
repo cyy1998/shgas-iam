@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
 import type { DbClient } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
@@ -191,7 +190,7 @@ describe("HR Organization administration scope", () => {
 
 function createService() {
   const repositories = createAdminApiRepositories(getPg().db);
-  const unitOfWork = createAdminApiUnitOfWork({
+  const source = createAdminDirectoryCommandDependencies({
     db: getPg().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
     organizationDocumentJobProducer: {
@@ -199,24 +198,19 @@ function createService() {
         return { enqueued: 0 };
       },
     },
-    userDocumentJobProducer: {
+    jobProducer: {
       enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })),
     } as never,
     clock: { nowDate: () => new Date("2026-08-23T00:00:00Z") },
   });
-  return createOrganizationService({
-    organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-    })),
-  });
+  return {
+    ...createOrganizationQueries({
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
+    }),
+    ...createOrganizationCommands({ ...source, organizationRepository: repositories.organization }),
+  };
 }
 
 async function scopedAuthorization() {

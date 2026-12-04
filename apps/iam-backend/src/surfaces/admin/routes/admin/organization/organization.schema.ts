@@ -1,4 +1,4 @@
-import { OrganizationDtoSchema as BaseOrganizationDtoSchema } from "@backend/surfaces/admin/services/organization/organization.schema";
+import { OrganizationDtoSchema as BaseOrganizationDtoSchema } from "@backend/directory/domain/organization";
 import { CustomAttributeDefinitionSchema, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 import { AdminOrganizationAllowedActionsSchema } from "@iam/contracts-directory";
 import { z } from "zod";

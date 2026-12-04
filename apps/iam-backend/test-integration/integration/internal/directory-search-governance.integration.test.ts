@@ -7,8 +7,7 @@ import {
 import { organizationDocuments, userDocuments } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
-import { createDatabaseResource } from "@backend/surfaces/integration/composition/resources";
+import { createDatabaseResource, createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { INTERNAL_QUERY_POOL_MAX } from "@backend/surfaces/integration/database-pool-limits";
 import { createInternalHandlerBudget } from "@backend/surfaces/integration/routes/internal/_handler-budget";
 import { OrganizationStatus, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createResolveClientDelegationsUseCase } from "@backend/directory/delegation/resolve";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import createApp from "@backend/platform/http/core/create-app";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
@@ -6,7 +7,6 @@ import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/
 import { createDelegationHandlers } from "@backend/surfaces/integration/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@backend/surfaces/integration/routes/internal/delegation/delegation.index";
 import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
-import { createResolveClientDelegationsUseCase } from "@backend/surfaces/integration/use-cases/internal/resolve-client-delegations/resolve-client-delegations.use-case";
 import { ClientStatus } from "@iam/contracts-core";
 import pino, { type Logger } from "pino";
 
@@ -37,16 +37,16 @@ function createResolutionApp(
   options: {
     clock?: { nowDate: () => Date };
     logger?: Logger;
-    resolution?: Parameters<typeof createResolveClientDelegationsUseCase>[0]["resolution"];
+    resolveCurrent?: Parameters<typeof createResolveClientDelegationsUseCase>[0]["resolveCurrent"];
   } = {},
 ) {
   const resolver = createResolveClientDelegationsUseCase({
     clock: options.clock ?? { nowDate: () => observedAt },
-    resolution: options.resolution ?? {
-      async resolveCurrent() {
+    resolveCurrent:
+      options.resolveCurrent ??
+      (async () => {
         throw new Error("pure route validation must not resolve persistence");
-      },
-    },
+      }),
   });
   const logger = options.logger ?? pino({ enabled: false });
   const handlers = createDelegationHandlers({
@@ -152,10 +152,8 @@ test("maps persistence, statement, and handler timeouts to one sanitized contrac
     const result = await requestResolution(
       createResolutionApp({
         logger: createMemoryLogger(logs),
-        resolution: {
-          async resolveCurrent() {
-            throw failure.error;
-          },
+        async resolveCurrent() {
+          throw failure.error;
         },
       }),
       {
@@ -197,9 +195,7 @@ test("maps persistence, statement, and handler timeouts to one sanitized contrac
     handlerTimeoutResult = await requestResolution(
       createResolutionApp({
         logger: createMemoryLogger(handlerLogs),
-        resolution: {
-          resolveCurrent: () => new Promise(() => {}),
-        },
+        resolveCurrent: () => new Promise(() => {}),
       }),
       {
         usernames: ["alice"],

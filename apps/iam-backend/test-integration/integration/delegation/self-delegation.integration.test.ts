@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import { users } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedOrganization, seedUser } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
+import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { ClientStatus, OrganizationStatus, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";

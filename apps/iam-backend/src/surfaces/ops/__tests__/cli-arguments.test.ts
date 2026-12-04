@@ -1,6 +1,6 @@
 import { expect, mock, spyOn, test } from "bun:test";
+import { runOps } from "../bootstrap";
 import { parseCommandDeadline } from "../commands/deadline-option";
-import { runOps } from "../index";
 
 const operations = [
   ["user-document", "backfill"],

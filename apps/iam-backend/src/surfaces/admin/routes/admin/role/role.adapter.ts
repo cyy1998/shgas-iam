@@ -1,9 +1,5 @@
-import {
-  defineAdminApiMutationOperation,
-  defineAdminApiQueryOperation,
-} from "@backend/surfaces/admin/lib/admin-api-adapter";
-import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { RoleCommands } from "@backend/directory/role/admin-commands";
+import type { RoleQueries } from "@backend/directory/role/admin-queries";
 import {
   RoleAssignmentCreateDtoSchema,
   RoleAssignmentPaginationQueryDtoSchema,
@@ -12,25 +8,18 @@ import {
   RolePaginationQueryDtoSchema,
   RoleStatusUpdateDtoSchema,
   RoleUpdateDtoSchema,
-} from "@backend/surfaces/admin/services/role/role.schema";
-import type { RoleService } from "@backend/surfaces/admin/services/role/role.service";
+} from "@backend/directory/role/admin-schema";
+import {
+  defineAdminApiMutationOperation,
+  defineAdminApiQueryOperation,
+} from "@backend/surfaces/admin/lib/admin-api-adapter";
+import { router } from "@backend/surfaces/admin/lib/trpc";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";
 
 export interface CreateRoleAdapterDeps {
-  roleService: Pick<
-    RoleService,
-    | "createAssignment"
-    | "createRole"
-    | "deleteAssignment"
-    | "deleteRole"
-    | "getRoleDetailByCode"
-    | "searchAssignments"
-    | "searchRolesForAdmin"
-    | "updateAssignmentScope"
-    | "updateRole"
-    | "updateRoleStatus"
-  >;
+  roleService: RoleCommands & RoleQueries;
 }
 
 export function createRoleAdapter(deps: CreateRoleAdapterDeps) {

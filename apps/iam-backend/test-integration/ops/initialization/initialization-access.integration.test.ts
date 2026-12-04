@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { initializeSourceFacts } from "@backend/directory/initialization/source";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import { DocumentFactsCacheRecordSchema } from "@backend/documents/core/user/subject-facts";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
@@ -8,8 +9,7 @@ import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/c
 import { SubjectAccessRecordSchema } from "@backend/identity/subject-access";
 import { SUBJECT_ACCESS_REDIS_KEY_PREFIX } from "@backend/identity/subject-access/redis";
 import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@backend/platform/db/schema/public";
-import { initializeSourceFacts } from "@backend/surfaces/ops/commands/initialization/initialization-source";
-import { completePublishedInitializationAccess } from "@backend/surfaces/ops/composition/initialization-access";
+import { completePublishedInitializationAccess } from "@backend/surfaces/ops/bootstrap";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { withOwnedTemporaryDirectory } from "@iam/test-support/process-smoke-harness";
 import type Redis from "ioredis";

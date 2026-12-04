@@ -7,6 +7,8 @@ pnpm --filter @iam/backend iam-ops --help
 pnpm --filter @iam/backend iam-ops <group> --help
 ```
 
+[bootstrap.ts](bootstrap.ts) 注册命令并装配维护资源。命令适配器负责参数、退出码和结果呈现，业务操作由各核心模块提供。
+
 ## 环境与隔离约定
 
 - 按 [.env.example](../../../env/ops/.env.example) 准备私有 `apps/iam-backend/env/ops/.env`；CLI 统一使用 `IAM_OPS_*` 前缀（已有进程变量优先），**不读取 Worker 的 `.env`**，私有配置不得提交到 Git 或进入镜像。
@@ -15,7 +17,7 @@ pnpm --filter @iam/backend iam-ops <group> --help
 
 ## 任职只读诊断
 
-`iam-ops employment verify` 在 PostgreSQL 只读事务中全库核对任职状态、父岗位/组织完整性、日期区间、已结束截止日、重复开放任职与多条开放主任职（无范围或自动修复选项）；`passed` 退出 0，存在阻断项退出 1 并按类别列出 ID。历史墓碑单独计数且不因缺少结束时间阻断；异常须经正式管理入口修复后重验。
+`iam-ops employment verify` 调用[任职校验](../../directory/employment/verify.ts)，在 PostgreSQL 只读事务中全库核对任职状态、父岗位/组织完整性、日期区间、已结束截止日、重复开放任职与多条开放主任职（无范围或自动修复选项）；`passed` 退出 0，存在阻断项退出 1 并按类别列出 ID。历史墓碑单独计数且不因缺少结束时间阻断；异常须经正式管理入口修复后重验。
 
 ## 审计规范化
 

@@ -1,6 +1,15 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { ClientNotFoundError } from "@backend/directory/domain/client";
+import { bindRoleParticipants, createRoleCommands } from "@backend/directory/role/admin-commands";
+import { createRoleQueries } from "@backend/directory/role/admin-queries";
+import {
+  RoleAssignmentExistsError,
+  RoleAssignmentTargetNotFoundError,
+  RoleCodeExistsError,
+  RoleHasAssignmentError,
+  RoleNotFoundError,
+} from "@backend/directory/role/admin-schema";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -25,18 +34,8 @@ import {
 import { seedClient, seedOrganization, seedRole as seedRoleRow } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
-import {
-  RoleAssignmentExistsError,
-  RoleAssignmentTargetNotFoundError,
-  RoleCodeExistsError,
-  RoleHasAssignmentError,
-  RoleNotFoundError,
-} from "@backend/surfaces/admin/services/role/contracts";
-import type { AdminRoleTransactionPorts } from "@backend/surfaces/admin/services/role/role.service";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -56,17 +55,19 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
+import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
+
+type RoleParticipants = ReturnType<typeof bindRoleParticipants>;
 
 const now = new Date("2026-09-07T00:00:00Z");
 const getPg = useDrizzlePostgresTestHarness();
 
 type RolePortOverrides = {
-  [K in "roleRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<AdminRoleTransactionPorts[K]>;
+  [K in "roleRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<RoleParticipants[K]>;
 };
 
-function decorateRolePorts(ports: AdminRoleTransactionPorts, patch: RolePortOverrides) {
+function decorateRolePorts(ports: RoleParticipants, patch: RolePortOverrides) {
   return {
     ...ports,
     roleRepository: { ...ports.roleRepository, ...patch.roleRepository },
@@ -88,29 +89,25 @@ function pauseAfter<Args extends unknown[], Result>(
   };
 }
 
-function createCommand(decorate: (tx: AdminRoleTransactionPorts) => RolePortOverrides = () => ({})) {
+function createCommand(decorate: (tx: RoleParticipants) => RolePortOverrides = () => ({})) {
   const enqueueRebuildJobs = mock(async () => ({
     enqueued: 1,
     jobIds: ["role-job"],
   }));
-  const uow = createDocumentCommandUnitOfWork({
+  const uow = createTestSourceCommandDependencies({
     sourceDb: getPg().db,
     clock: { nowDate: () => now },
     enqueueRebuildJobs,
   });
   return {
     enqueueRebuildJobs,
-    service: createRoleService({
-      roleRepository: createAdminApiRepositories(getPg().db).role,
-      uow: mapUnitOfWork(uow, (tx) => {
-        const ports = {
-          roleRepository: tx.repositories.role,
-          auditService: tx.auditService,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        };
+    service: {
+      ...createRoleQueries(createAdminApiRepositories(getPg().db).role),
+      ...createRoleCommands(uow, (tx, source) => {
+        const ports = bindRoleParticipants(tx, source);
         return decorateRolePorts(ports, decorate(ports));
       }),
-    }),
+    },
   };
 }
 
@@ -1163,7 +1160,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
           }),
       ],
     ] satisfies ReadonlyArray<
-      readonly [keyof AdminRoleTransactionPorts["roleRepository"], (service: Command) => Promise<unknown>]
+      readonly [keyof RoleParticipants["roleRepository"], (service: Command) => Promise<unknown>]
     >) {
       if (method === "softDeleteRoleByCode") await getPg().db.delete(roleAssignments);
       const { service } = createCommand(() => ({ roleRepository: { [method]: async () => null } }));

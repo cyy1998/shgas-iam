@@ -7,10 +7,10 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createSsoApiApp } from "@backend/surfaces/sso/app";
-import { createProtocolOperations } from "@backend/surfaces/sso/composition/sessions";
+import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
@@ -39,7 +39,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
       clientSessionTtlSeconds: 86400,
       assertOperationActive: requireSubjectAccessOperation,
     });
-    const operations = createProtocolOperations(
+    const { operations } = createSubjectAccessRuntime(
       kernel,
       createSubjectAccessBarrier({
         clock: { nowDate: () => new Date() },

@@ -1,3 +1,10 @@
-export type * from "./delegation.port";
-export type { DelegationService } from "./delegation.service";
-export { createDelegationService } from "./delegation.service";
+export {
+  createDelegationService,
+  type DelegationAuditEvent,
+  type DelegationCommandContext,
+  type DelegationReadScope,
+  type DelegationSelectorQuery,
+  type DelegationService,
+  type DelegationServiceDependencies,
+  type DelegationWriteScope,
+} from "./delegation.service";

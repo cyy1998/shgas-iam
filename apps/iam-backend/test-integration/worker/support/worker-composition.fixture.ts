@@ -1,6 +1,6 @@
 import { relations } from "@backend/platform/db/relations";
 import { buildLoggerOptions, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { createWorkerComposition } from "@backend/surfaces/worker/composition";
+import { createWorkerComposition } from "@backend/surfaces/worker/bootstrap";
 import { parseWorkerEnv } from "@backend/surfaces/worker/env";
 import { drizzle } from "drizzle-orm/postgres-js";
 import pino from "pino";

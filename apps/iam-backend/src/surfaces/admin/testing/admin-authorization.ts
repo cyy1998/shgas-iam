@@ -1,11 +1,11 @@
 import { mock } from "bun:test";
-import {
-  createAdminAuthorizationPolicy,
-  getOrganizationResponsibilityAllowedActions,
-} from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import type { AdminOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
-import type { AdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminAuditContext } from "@backend/directory/admin/audit";
+import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
+import { testFullOrganizationResponsibilityAuthorization } from "@backend/directory/organization-responsibility/__tests__/authorization-fixture";
 import type { Env, Hono } from "hono";
+
+export { testFullOrganizationResponsibilityAuthorization };
 
 export const testAdminAuthorizationPolicy = createAdminAuthorizationPolicy({
   hrAdministrationScopeResolver: {
@@ -13,15 +13,6 @@ export const testAdminAuthorizationPolicy = createAdminAuthorizationPolicy({
   },
   logger: { warn: mock() },
 });
-
-export const testFullOrganizationResponsibilityAuthorization = {
-  kind: "full",
-  readScope: { kind: "full" },
-  getAllowedActions: getOrganizationResponsibilityAllowedActions,
-  denyMutation: () => {
-    throw new Error("mutation denial is outside full-administrator tests");
-  },
-} as const satisfies AdminOrganizationResponsibilityAuthorization;
 
 export function withTestFullOrganizationResponsibilityAuthorization<TInput, TResult>(useCase: {
   execute: (

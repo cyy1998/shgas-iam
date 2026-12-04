@@ -1,7 +1,4 @@
-import {
-  InitializationInputSchema,
-  resolveInitializationSecrets,
-} from "@backend/surfaces/ops/commands/initialization/initialization-input";
+import { InitializationInputSchema, resolveInitializationSecrets } from "@backend/directory/initialization/source";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,

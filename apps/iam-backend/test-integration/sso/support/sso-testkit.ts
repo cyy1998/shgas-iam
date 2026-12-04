@@ -17,21 +17,23 @@ import {
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { relations } from "@backend/platform/db/relations";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso";
+import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
+import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/protocol/authorization";
 import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
-import type { OidcAuthorizationOptions } from "@backend/protocols/oidc";
-import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@backend/protocols/oidc";
+import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
+import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
+import { createOidcSigningKeys } from "@backend/protocols/oidc/signing";
 import { createOidcRedisTestScope, signingKeys } from "@backend/protocols/oidc/testing";
 import type { OidcTokenResponse } from "@backend/protocols/oidc/wire";
 import {
   type CustomSsoCompositionOptions,
   createCustomSsoComposition,
-} from "@backend/surfaces/sso/composition/custom-sso";
-import { createOidcComposition, type OidcCompositionOptions } from "@backend/surfaces/sso/composition/oidc";
-import { createProtocolOperations } from "@backend/surfaces/sso/composition/sessions";
-import { createCustomSsoClientAuthRateLimiter } from "@backend/surfaces/sso/services/sso/client-auth-rate-limit";
+  createOidcComposition,
+  type OidcCompositionOptions,
+} from "@backend/surfaces/sso/bootstrap";
 import {
   ClientSsoCallbackType,
   ClientSsoProtocol,
@@ -259,7 +261,7 @@ export async function customSsoFixture(
       },
     };
     const loggerOptions = { logger, loginEndpoint: "/portal/login", retryAfterSeconds: 3 };
-    const operations = createProtocolOperations(
+    const { operations } = createSubjectAccessRuntime(
       kernel,
       barrier ?? {
         async readCommittedTransitionId() {
@@ -508,7 +510,7 @@ export async function oidcFixture(
         protocolReports.push(report);
       },
     };
-    const operations = createProtocolOperations(
+    const { operations } = createSubjectAccessRuntime(
       kernel,
       barrier ?? {
         async readCommittedTransitionId() {

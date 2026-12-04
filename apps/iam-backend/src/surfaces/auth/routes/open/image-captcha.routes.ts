@@ -1,3 +1,5 @@
+import type { ImageCaptchaService } from "@backend/identity/authentication/human-verification";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { commonErrorResponses } from "@backend/platform/http/core/openapi/helpers/common-error-responses";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
@@ -5,8 +7,6 @@ import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/jso
 import createSuccessResponseSchema from "@backend/platform/http/core/openapi/schemas/create-success-schema";
 import { StandardErrorResponseSchema } from "@backend/platform/http/core/openapi/schemas/error-response-schema";
 import { sensitiveNoStore } from "@backend/platform/http/http";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type { ImageCaptchaService } from "@backend/surfaces/auth/services/human-verification/image-captcha.service";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ImageCaptchaAnswerSchema, ImageCaptchaChallengeSchema } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
@@ -57,12 +57,12 @@ export function createImageCaptchaRoutes(service: Pick<ImageCaptchaService, "cre
   return createRouter()
     .openapi(imageChallenge, async (c) => {
       const { ticket } = c.req.valid("json");
-      const { ip } = getApiAuditRequestContext(c);
+      const { ip } = getAuditRequestContext(c, "auth-api");
       return c.json(resp.ok(await service.createChallenge(ticket, ip ?? undefined)), OK);
     })
     .openapi(imageAnswer, async (c) => {
       const { ticket, challengeId, answer } = c.req.valid("json");
-      const { ip } = getApiAuditRequestContext(c);
+      const { ip } = getAuditRequestContext(c, "auth-api");
       return c.json(resp.ok(await service.verifyAnswer(ticket, challengeId, answer, ip ?? undefined)), OK);
     });
 }

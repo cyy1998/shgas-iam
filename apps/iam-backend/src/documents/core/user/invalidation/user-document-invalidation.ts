@@ -1,5 +1,5 @@
-import type { DbClient } from "@backend/platform/db";
 import { userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { createDocumentOutboxWakeUp, type DocumentOutboxJob, persistDocumentOutboxEntries } from "../../update";
 import {
   type UserDocumentOutboxSource,
@@ -10,7 +10,7 @@ import {
 export type { UserDocumentSourceChange } from "./user-document-source";
 
 export interface CreateUserDocumentInvalidationDeps {
-  db: DbClient;
+  db: Pick<SqlSession, "insert">;
   jobProducer: { enqueueOutboxEntries: (inputs: DocumentOutboxJob[]) => Promise<{ enqueued: number }> };
   lifecycle: {
     afterCommit: { bestEffort: (name: string, callback: () => Promise<void> | void) => void };
@@ -43,7 +43,7 @@ export function createUserDocumentInvalidation(deps: CreateUserDocumentInvalidat
 export type UserDocumentInvalidation = ReturnType<typeof createUserDocumentInvalidation>;
 
 export async function persistUserDocumentSources(
-  db: DbClient,
+  db: Pick<SqlSession, "insert">,
   sources: readonly UserDocumentOutboxSource[],
   createdAt: Date,
 ) {

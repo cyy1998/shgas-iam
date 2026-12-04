@@ -1,17 +1,16 @@
 import {
   createOrganizationDocumentWorkerModule,
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/organization";
+} from "@backend/documents/jobs/documents/organization/worker-module";
 import {
   createUserDocumentWorkerModule,
   USER_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/user";
+} from "@backend/documents/jobs/documents/user/worker-module";
 import type { SubjectAccessRepair } from "@backend/identity/subject-access/recovery";
-import type { Database } from "@backend/platform/db";
-import type { WorkerRuntime } from "@backend/surfaces/worker/composition/runtime";
+import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
 
 type WorkerModuleDependencies = {
-  db: Database;
+  db: Parameters<typeof createUserDocumentWorkerModule>[0]["db"];
   runtime: WorkerRuntime;
   subjectAccessRepair: SubjectAccessRepair;
 };

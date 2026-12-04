@@ -8,8 +8,10 @@ import {
 } from "@backend/identity/subject-access";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createCustomSsoAuthorization, createSsoRedirectUrlValidator, InvalidRedirectUriError } from "../index";
+import { InvalidRedirectUriError } from "../authorization.error";
+import { createCustomSsoAuthorization } from "../protocol/authorization";
 import { parseBusinessCode } from "../protocol/state";
+import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 
 const redirectUrl = "https://rp.example:8443/orders/view?tab=open";
 const callbackEndpoint = "https://business.example/redeem";

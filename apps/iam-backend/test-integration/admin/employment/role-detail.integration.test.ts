@@ -1,6 +1,14 @@
 import { expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
-import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
+import {
+  createAdminAuthorizationPolicy,
+  createHrAdministrationScopeResolver,
+} from "@backend/directory/authorization/admin";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { createRoleCommands } from "@backend/directory/role/admin-commands";
+import { createRoleQueries } from "@backend/directory/role/admin-queries";
+import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
+import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
@@ -12,20 +20,9 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
-import type {
-  AdminUserServiceDeps,
-  AdminUserTransactionPorts,
-} from "@backend/surfaces/admin/services/user/user.service";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
 import {
   mountAdminRpc,
   readAdminResult,
@@ -233,71 +230,51 @@ test("inherited Admin roles change later requests and HR scope follows only the 
 function createSubjects() {
   const repositories = createAdminApiRepositories(getHarness().db);
   const roleAssignmentResolver = createRoleAssignmentResolver(getHarness().db);
-  const unitOfWork = createAdminApiUnitOfWork({
+  const source = createAdminDirectoryCommandDependencies({
     db: getHarness().db,
     logger: { error: mock(() => undefined), warn: mock(() => undefined) },
+    clock: { nowDate: () => new Date("2026-09-22T00:00:00Z") },
+    jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries() {
         return { enqueued: 0 };
       },
     },
-    userDocumentJobProducer: {
-      enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })),
-    } as never,
-    clock: { nowDate: () => new Date("2026-09-22T00:00:00Z") },
   });
   const employmentService = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver,
     roleRepository: repositories.role,
   });
-  const subjectAccessLifecycle: AdminUserServiceDeps["subjectAccessLifecycle"] = {
+  const subjectAccessLifecycle = {
     async run() {
       throw new Error("Subject Access lifecycle is not used by detail queries");
     },
   };
-  const userService = createUserService({
-    userRepository: repositories.user,
-    customAttributeDefinitions: repositories.customAttribute,
-    employmentRepository: repositories.employment,
-    roleAssignmentResolver,
-    roleRepository: repositories.role,
-
-    passwordHasher: { hashPassword: async (password) => password },
-    random: {
-      password: () => "unused-password",
-      uuid: () => "10000000-0000-4000-8000-000000000001",
-    },
-    sessionRevocation: { revokeUserSessions: async () => ({}) },
-    subjectAccessLifecycle,
-    uow: mapUnitOfWork(
-      unitOfWork,
-      (tx) =>
-        ({
-          userRepository: tx.repositories.user,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          subjectAccessMutation: {
-            async runMutation<T>(
-              _receipt: SubjectAccessMutationReceipt,
-              mutation: () => Promise<T>,
-              _resolveTarget: (result: T) => SubjectAccessTransitionTarget,
-            ) {
-              return await mutation();
-            },
-          },
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        }) satisfies AdminUserTransactionPorts,
-    ),
-  });
-  const roleService = createRoleService({
-    roleRepository: repositories.role,
-    uow: mapUnitOfWork(unitOfWork, (tx) => ({
-      roleRepository: tx.repositories.role,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
+  const userService = {
+    ...createAdminUserQueries({
+      userRepository: repositories.user,
+      customAttributeDefinitions: repositories.customAttribute,
+      employmentRepository: repositories.employment,
+      roleAssignmentResolver,
+      roleRepository: repositories.role,
+    }),
+    ...createAdminUserCommands({
+      ...source,
+      userRepository: repositories.user,
+      passwordHasher: { hashPassword: async (password) => password },
+      random: {
+        password: () => "unused-password",
+        uuid: () => "10000000-0000-4000-8000-000000000001",
+      },
+      sessionRevocation: { revokeUserSessions: async () => ({}) },
+      subjectAccessLifecycle,
+    }),
+  };
+  const roleService = {
+    ...createRoleQueries(repositories.role),
+    ...createRoleCommands(source),
+  };
   return { employmentService, userService, roleService };
 }
 

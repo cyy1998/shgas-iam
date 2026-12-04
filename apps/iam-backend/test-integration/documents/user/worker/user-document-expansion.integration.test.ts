@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createUserDocumentAffectedUserRepository } from "@backend/documents/core/user/invalidation/affected-user.repository";
 import type { RebuildUserDocumentJobPayload } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
+import { createUserDocumentAffectedUserRepository } from "@backend/documents/core/user/worker/affected-user.repository";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";

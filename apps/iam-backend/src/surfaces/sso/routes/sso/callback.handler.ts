@@ -2,8 +2,8 @@ import type { createSubjectAccessOperations } from "@backend/identity/subject-ac
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { customSsoLocalSessionCookieName, mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
-import type { CustomSsoOperations } from "@backend/protocols/custom-sso";
-import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso";
+import type { CustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
+import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso/protocol/operations";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { getCookie } from "hono/cookie";
 import { serialize } from "hono/utils/cookie";

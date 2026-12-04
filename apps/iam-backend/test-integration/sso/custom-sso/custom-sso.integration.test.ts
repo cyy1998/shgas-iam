@@ -4,7 +4,7 @@ import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso";
+import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso/protocol/operations";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoCallbackType,

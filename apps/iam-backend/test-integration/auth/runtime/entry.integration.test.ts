@@ -38,7 +38,7 @@ test.each([
             ? [
                 "--no-env-file",
                 "--eval",
-                'import { startAuthApi } from "./src/surfaces/auth/server"; await startAuthApi({ hostname: "127.0.0.1" });',
+                'import { startAuthApi } from "./src/surfaces/auth/bootstrap"; await startAuthApi({ hostname: "127.0.0.1" });',
               ]
             : ["--no-env-file", "src/entry/auth.ts"],
           cwd: fileURLToPath(new URL("../../../", import.meta.url)),

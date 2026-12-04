@@ -462,3 +462,5 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   };
 }
 export type CustomSsoOperations = ReturnType<typeof createCustomSsoOperations>;
+
+export type CustomSso = ReturnType<CustomSsoOperations["forOperation"]>;

@@ -31,8 +31,9 @@ type IndexedFile = Readonly<{
   dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
 }>;
 type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
-type SelfPackageExport = Readonly<{ prefix: string; suffix: string; target: string; exact: boolean }>;
+type SelfPackageExport = Readonly<{ prefix: string; suffix: string; targets: readonly string[]; exact: boolean }>;
 type ModuleResolver = (file: string, specifier: string) => string | undefined;
+type BackendModuleResolver = (file: string, specifier: string) => readonly string[];
 const excludedDirs = new Set([
   "__generated__",
   "__mocks__",
@@ -49,7 +50,7 @@ const excludedDirs = new Set([
   "testing",
   "tests",
 ]);
-const testFilePattern = /\.(?:spec|test)\.(?:ts|tsx|mts)$/u;
+const testFilePattern = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions"];
 const contractWorkspaces = new Set(["@iam/contracts-core", "@iam/contracts-auth", "@iam/contracts-directory"]);
@@ -69,9 +70,211 @@ const customSsoSource = `${backendSource}/protocols/custom-sso`;
 const roleAssignmentSchema = `${backendSource}/platform/db/schema`;
 const roleAssignmentSchemaOwners = [
   `${backendSource}/directory/assignment-resolution/role-assignment`,
-  `${backendSource}/surfaces/admin/services/role`,
-  `${backendSource}/surfaces/ops/commands/initialization`,
+  `${backendSource}/directory/role`,
+  `${backendSource}/directory/initialization`,
 ];
+
+const backendDependencies = new Map<string, readonly string[]>([
+  ["entry", []],
+  ["surfaces", ["directory", "documents", "identity", "platform", "protocols"]],
+  ["documents", ["directory", "identity", "platform"]],
+  ["protocols", ["directory", "identity", "platform"]],
+  ["identity", ["directory", "platform"]],
+  ["directory", ["platform"]],
+  ["platform", []],
+]);
+const protocolDirectoryNamedInterfaces = new Set([`${backendSource}/directory/domain/client/index.ts`]);
+const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
+const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
+const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
+const sourceExtensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
+const sourceExtensionSubstitutions: Readonly<Record<string, readonly string[]>> = {
+  ".js": [".ts", ".tsx"],
+  ".jsx": [".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+};
+const backendRoles = ["admin", "auth", "integration", "sso", "worker", "ops"];
+const namedInterfacesByOwner = {
+  directory: [
+    "admin/audit.ts",
+    "admin/mutation.ts",
+    "admin/pagination.ts",
+    "admin/source-command.ts",
+    "assignment-resolution/organization-responsibility/index.ts",
+    "assignment-resolution/role-assignment/index.ts",
+    "authorization/admin.ts",
+    "client/admin-commands.ts",
+    "client/admin-queries.ts",
+    "client/admin-schema.ts",
+    "client/admission-admin.ts",
+    "client/sso-admin.ts",
+    "client/sso-schema.ts",
+    "custom-attribute/admin-commands.ts",
+    "custom-attribute/admin-queries.ts",
+    "custom-attribute/admin-schema.ts",
+    "delegation/delegation.service.ts",
+    "delegation/index.ts",
+    "delegation/resolve.ts",
+    "domain/audit/index.ts",
+    "domain/client/index.ts",
+    "domain/custom-attributes/custom-attribute.rules.ts",
+    "domain/employment/employment-date.ts",
+    "domain/organization/index.ts",
+    "domain/user/index.ts",
+    "employment/admin-commands.ts",
+    "employment/admin-queries.ts",
+    "employment/admin-schema.ts",
+    "employment/resignation.ts",
+    "employment/sweep.ts",
+    "employment/verify.ts",
+    "initialization/source.ts",
+    "organization-responsibility/admin-commands.ts",
+    "organization-responsibility/admin-queries.ts",
+    "organization-responsibility/admin-schema.ts",
+    "organization/admin-commands.ts",
+    "organization/admin-queries.ts",
+    "organization/admin-schema.ts",
+    "organization/internal-commands.ts",
+    "organization/internal-queries.ts",
+    "position/admin-commands.ts",
+    "position/admin-queries.ts",
+    "position/admin-schema.ts",
+    "role/admin-commands.ts",
+    "role/admin-queries.ts",
+    "role/admin-schema.ts",
+    "source-changes.ts",
+    "user/admin-queries.ts",
+    "user/auth-facts.ts",
+    "user/facts.ts",
+    "user/purveyor-facts.ts",
+  ],
+  identity: [
+    "account-lifecycle/admin-commands.ts",
+    "account-lifecycle/admin-queries.ts",
+    "account-lifecycle/initialization.ts",
+    "account-lifecycle/purveyor-registration.ts",
+    "authentication/human-verification.ts",
+    "authentication/login.ts",
+    "authentication/sms-challenge.ts",
+    "authentication/wechat-qr.ts",
+    "client-snapshot/composition.ts",
+    "client-snapshot/credentials.ts",
+    "client-snapshot/generic-cache.ts",
+    "client-snapshot/index.ts",
+    "client-snapshot/maintenance.ts",
+    "credentials/password-hasher.ts",
+    "credentials/recovery.ts",
+    "credentials/self-commands.ts",
+    "login-restriction/login-restriction.ts",
+    "login-restriction/redis-login-restriction-store.ts",
+    "session-kernel/index.ts",
+    "session-kernel/maintenance.ts",
+    "session-management/admin-commands.ts",
+    "session-management/admin-queries.ts",
+    "session-management/admin-schema.ts",
+    "session-management/offline.ts",
+    "sms/index.ts",
+    "subject-access/index.ts",
+    "subject-access/lifecycle.ts",
+    "subject-access/recovery/index.ts",
+    "subject-access/redis.ts",
+    "subject-access/session-kernel.ts",
+  ],
+  documents: [
+    "core/organization/index.ts",
+    "core/organization/maintenance.ts",
+    "core/organization/producer/index.ts",
+    "core/user/admission.ts",
+    "core/user/index.ts",
+    "core/user/maintenance/index.ts",
+    "core/user/producer.ts",
+    "core/user/query/index.ts",
+    "core/user/subject-facts/index.ts",
+    "filter-engine/index.ts",
+    "jobs/documents/command/index.ts",
+    "jobs/documents/organization/worker-module.ts",
+    "jobs/documents/organization/write-resources.ts",
+    "jobs/documents/user/worker-module.ts",
+    "jobs/documents/user/write-resources.ts",
+    "jobs/options.ts",
+  ],
+  protocols: [
+    "custom-sso/authorization.error.ts",
+    "custom-sso/client-auth-rate-limit.ts",
+    "custom-sso/custom-sso.port.ts",
+    "custom-sso/protocol-validation.error.ts",
+    "custom-sso/protocol/authorization.ts",
+    "custom-sso/protocol/operations.ts",
+    "custom-sso/redirect-url.validator.ts",
+    "custom-sso/root-session.ts",
+    "custom-sso/subject-delivery.ts",
+    "custom-sso/wechat-qr.ts",
+    "oidc/authorization.ts",
+    "oidc/client-auth-rate-limit.ts",
+    "oidc/errors.ts",
+    "oidc/logout.ts",
+    "oidc/signing.ts",
+    "oidc/tokens.ts",
+    "oidc/userinfo.ts",
+    "oidc/wechat-qr.ts",
+    "oidc/wire.ts",
+  ],
+  platform: [
+    "db/audit/index.ts",
+    "db/client-snapshot.ts",
+    "db/index.ts",
+    "db/maintenance.ts",
+    "db/postgres-error.ts",
+    "db/query-utils.ts",
+    "db/schema/public.ts",
+    "db/schema/role-assignments.ts",
+    "db/sql.ts",
+    "db/subject-access-transition.ts",
+    "http/audit-request-context.ts",
+    "http/core/create-app.ts",
+    "http/core/create-router.ts",
+    "http/core/define-config.ts",
+    "http/core/openapi/helpers/common-error-responses.ts",
+    "http/core/openapi/helpers/json-content-required.ts",
+    "http/core/openapi/helpers/json-content.ts",
+    "http/core/openapi/schemas/create-success-schema.ts",
+    "http/core/openapi/schemas/error-response-schema.ts",
+    "http/core/request-context.ts",
+    "http/http/custom-sso-delivery.openapi.ts",
+    "http/http/index.ts",
+    "http/http/subject-access.ts",
+    "http/middlewares/public-authentication.ts",
+    "http/types/lib.ts",
+    "runtime/env-schema.ts",
+    "runtime/errors/index.ts",
+    "runtime/logger/index.ts",
+    "runtime/maintenance/index.ts",
+    "runtime/observability/index.ts",
+    "runtime/password-hasher.ts",
+    "runtime/process/owned-process-tree.ts",
+    "runtime/redis/config.ts",
+    "runtime/redis/connection.ts",
+    "runtime/runtime-primitives.ts",
+    "unit-of-work/index.ts",
+  ],
+  surfaces: backendRoles.map((role) => `${role}/bootstrap.ts`),
+};
+const namedInterfaceFiles = new Set(
+  Object.entries(namedInterfacesByOwner).flatMap(([owner, files]) =>
+    files.map((file) => `${backendSource}/${owner}/${file}`),
+  ),
+);
+const wildcardExportExceptions = new Set([
+  `${roleAssignmentSchema}/public.ts`,
+  `${roleAssignmentSchema}/role-assignments.ts`,
+  `${backendSource}/documents/core/organization/index.ts`,
+  `${backendSource}/documents/core/user/index.ts`,
+]);
+const backendPorts = new Set([
+  `${backendSource}/identity/subject-access/operation.port.ts`,
+  `${backendSource}/protocols/custom-sso/custom-sso.port.ts`,
+]);
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);
@@ -99,8 +302,10 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     }
     checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
     if (sourceRoot === backendSource) {
-      resolveBackendModule = createWorkspaceModuleResolver(workspace, aliases);
-      checkBackendModuleBoundaries(sources, resolveBackendModule, report);
+      const resolveModules = createBackendModuleResolver(workspace, aliases);
+      resolveBackendModule = (file, specifier) => resolveModules(file, specifier)[0];
+      checkModularBackend(sources, resolveModules, report);
+      checkBackendModuleBoundaries(sources, resolveModules, report);
     }
   }
   checkProductionDependencies(graph, workspaces, report);
@@ -156,14 +361,10 @@ function resolveAliasTarget(workspace: WorkspaceNode, specifier: string, aliases
   }
 }
 
-function extractExportTarget(entry: unknown): string | undefined {
-  if (typeof entry === "string") return entry;
-  if (!entry || typeof entry !== "object") return undefined;
-  const record = entry as Record<string, unknown>;
-  for (const key of ["default", "import", "bun", "types"]) {
-    const resolved = extractExportTarget(record[key]);
-    if (resolved) return resolved;
-  }
+function exportTargets(entry: unknown): string[] {
+  if (typeof entry === "string") return [entry];
+  if (!entry || typeof entry !== "object") return [];
+  return Object.values(entry).flatMap(exportTargets);
 }
 
 function readWorkspaceSelfExports(workspace: WorkspaceNode): SelfPackageExport[] {
@@ -171,28 +372,32 @@ function readWorkspaceSelfExports(workspace: WorkspaceNode): SelfPackageExport[]
   if (!packageName) return [];
   const manifest = JSON.parse(workspace.manifestText) as { exports?: unknown };
   const exportsField = manifest.exports;
-  if (typeof exportsField === "string") {
-    return [{ prefix: packageName, suffix: "", target: exportsField, exact: true }];
+  const entries = exportsField && typeof exportsField === "object" ? Object.entries(exportsField) : [];
+  if (!entries.some(([key]) => key.startsWith("."))) {
+    return [{ prefix: packageName, suffix: "", targets: exportTargets(exportsField), exact: true }];
   }
-  if (!exportsField || typeof exportsField !== "object") return [];
-  return Object.entries(exportsField).flatMap<SelfPackageExport>(([subpath, value]) => {
-    const target = extractExportTarget(value);
-    if (!target) return [];
-    const fullSpec = subpath === "." ? packageName : `${packageName}${subpath.replace(/^\.\//u, "/")}`;
-    const starIndex = fullSpec.indexOf("*");
-    if (starIndex === -1) return [{ prefix: fullSpec, suffix: "", target, exact: true }];
-    return [{ prefix: fullSpec.slice(0, starIndex), suffix: fullSpec.slice(starIndex + 1), target, exact: false }];
-  });
+  return entries
+    .map<SelfPackageExport>(([subpath, value]) => {
+      const targets = exportTargets(value);
+      const fullSpec = subpath === "." ? packageName : `${packageName}${subpath.replace(/^\.\//u, "/")}`;
+      const starIndex = fullSpec.indexOf("*");
+      if (starIndex === -1) return { prefix: fullSpec, suffix: "", targets, exact: true };
+      return { prefix: fullSpec.slice(0, starIndex), suffix: fullSpec.slice(starIndex + 1), targets, exact: false };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.exact) - Number(a.exact) || b.prefix.length - a.prefix.length || b.suffix.length - a.suffix.length,
+    );
 }
 
-function resolveSelfExportTarget(
+function resolveSelfExportTargets(
   workspace: WorkspaceNode,
   specifier: string,
   selfExports: readonly SelfPackageExport[],
 ) {
-  for (const { prefix, suffix, target, exact } of selfExports) {
+  for (const { prefix, suffix, targets, exact } of selfExports) {
     if (exact) {
-      if (specifier === prefix) return posix.join(workspace.directory, target);
+      if (specifier === prefix) return targets.map((target) => posix.join(workspace.directory, target));
       continue;
     }
     if (
@@ -201,29 +406,33 @@ function resolveSelfExportTarget(
       specifier.length >= prefix.length + suffix.length
     ) {
       const matched = specifier.slice(prefix.length, suffix.length > 0 ? -suffix.length : undefined);
-      return posix.join(workspace.directory, target.replace("*", matched));
+      return targets.map((target) => posix.join(workspace.directory, target.replaceAll("*", matched)));
     }
   }
+  return [];
 }
 
-function createWorkspaceModuleResolver(workspace: WorkspaceNode, aliases: readonly PathAlias[]): ModuleResolver {
+function createBackendModuleResolver(workspace: WorkspaceNode, aliases: readonly PathAlias[]): BackendModuleResolver {
   const selfExports = readWorkspaceSelfExports(workspace);
-  return (file, specifier) =>
-    resolveAliasTarget(workspace, specifier, aliases) ??
-    resolveSelfExportTarget(workspace, specifier, selfExports) ??
-    (isRelative(specifier) ? posix.join(posix.dirname(file), specifier) : undefined);
+  return (file, specifier) => {
+    const alias = resolveAliasTarget(workspace, specifier, aliases);
+    if (alias) return [alias];
+    if (isRelative(specifier)) return [posix.join(posix.dirname(file), specifier)];
+    return [...new Set(resolveSelfExportTargets(workspace, specifier, selfExports))];
+  };
 }
 
 function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile[] {
   const root = join(repoRoot, sourceRoot);
   if (!existsSync(root)) return [];
   const files: string[] = [];
+  const sourceFilePattern = sourceRoot === backendSource ? /\.[cm]?[jt]sx?$/u : /\.(?:ts|tsx|mts)$/u;
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareText(a.name, b.name))) {
       const fullPath = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!excludedDirs.has(entry.name)) walk(fullPath);
-      } else if (entry.isFile() && /\.(?:ts|tsx|mts)$/u.test(entry.name) && !testFilePattern.test(entry.name)) {
+      } else if (entry.isFile() && sourceFilePattern.test(entry.name) && !testFilePattern.test(entry.name)) {
         files.push(fullPath);
       }
     }
@@ -253,12 +462,8 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
         ts.isStringLiteralLike(node.argument.literal)
       ) {
         dependencies.push({ declaration: node, moduleSpecifier: node.argument.literal.text });
-      } else if (
-        ts.isCallExpression(node) &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-          (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-      ) {
-        const [specifier] = node.arguments;
+      } else if (isModuleLoad(node)) {
+        const specifier = node.arguments[0] && unwrapExpression(node.arguments[0]);
         if (specifier && ts.isStringLiteralLike(specifier)) {
           dependencies.push({ declaration: node, moduleSpecifier: specifier.text });
         }
@@ -268,6 +473,25 @@ function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile
     visit(sourceFile);
     return { file, sourceFile, dependencies };
   });
+}
+
+function isModuleLoad(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrapExpression(node.expression);
+  return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require");
+}
+
+function unwrapExpression(expression: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isTypeAssertionExpression(expression) ||
+    ts.isSatisfiesExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
+    expression = expression.expression;
+  }
+  return expression;
 }
 
 type Report = (ruleId: string, file: string, line: number, message: string) => void;
@@ -658,14 +882,209 @@ function checkWorkspaceSourceDependencies(
   }
 }
 
-function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveModule: ModuleResolver, report: Report) {
-  for (const { file, sourceFile, dependencies } of sources) {
+function resolveBackendDependencies(source: IndexedFile, resolveModules: BackendModuleResolver) {
+  return source.dependencies.flatMap((dependency) => {
+    const targets = resolveModules(source.file, dependency.moduleSpecifier);
+    return (targets.length === 0 ? [undefined] : targets).map((resolved) => ({ ...dependency, resolved }));
+  });
+}
+
+function checkModularBackend(sources: readonly IndexedFile[], resolveModules: BackendModuleResolver, report: Report) {
+  const dbPath = `${backendSource}/platform/db`;
+  const httpPath = `${backendSource}/platform/http`;
+  const sourceFiles = new Set(sources.map(({ file }) => file));
+  for (const file of namedInterfaceFiles) {
+    if (!sourceFiles.has(file)) report("named-interface-file", file, 1, "Registered Named Interface file is missing.");
+  }
+
+  for (const source of sources) {
+    const { file, sourceFile } = source;
+    checkBackendSourceSyntax(file, sourceFile, report);
+    const [owner = "", role = "", ...surfacePath] = file.slice(backendSource.length + 1).split("/");
+    const allowedOwners = backendDependencies.get(owner);
+    if (!allowedOwners) {
+      report("backend-module-matrix", file, 1, "Unknown top-level backend owner.");
+      continue;
+    }
+
+    const businessModule = owner !== "entry" && owner !== "surfaces" && owner !== "platform";
+    const surface = owner === "surfaces";
+    const bootstrap = file === `${backendSource}/surfaces/${role}/bootstrap.ts`;
+    if (!surface && owner !== "entry" && file === `${backendSource}/${owner}/index.ts`) {
+      report("named-interface-privacy", file, 1, "Expose focused Named Interfaces instead of a module root barrel.");
+    }
+    if (file.endsWith(".port.ts") && !backendPorts.has(file)) {
+      report(
+        "backend-port-hygiene",
+        file,
+        1,
+        "Use the owning module's interface. Reserve ports for multiple adapters.",
+      );
+    }
+    if (
+      surface &&
+      (surfacePath.slice(0, -1).some((part) => forbiddenSurfaceDirectories.has(part)) ||
+        /\.(?:port|repository|service|use-case)\.ts$/u.test(file))
+    ) {
+      report("surface-adapter-purity", file, 1, "Keep business logic and storage in their owning backend modules.");
+    }
+
+    for (const { declaration, moduleSpecifier, resolved } of resolveBackendDependencies(source, resolveModules)) {
+      const line = lineOf(sourceFile, declaration);
+      const target = resolved === undefined ? "" : normalizeModuleTarget(resolved);
+      const npmPackage = modulePackageName(moduleSpecifier);
+
+      if (businessModule && (backendHttpPackages.has(npmPackage) || isAtOrBelow(target, httpPath))) {
+        report("backend-http-boundary", file, line, `Use a framework-neutral interface: "${moduleSpecifier}".`);
+      }
+      if (
+        surface &&
+        (surfaceStoragePackages.has(npmPackage) ||
+          isAtOrBelow(target, `${dbPath}/schema`) ||
+          isAtOrBelow(target, `${dbPath}/relations`) ||
+          target === `${dbPath}/sql` ||
+          target === `${dbPath}/query-utils` ||
+          (!bootstrap && isAtOrBelow(target, dbPath)))
+      ) {
+        report("surface-adapter-purity", file, line, `Use the owning module's operation: "${moduleSpecifier}".`);
+      }
+      if (!isAtOrBelow(target, backendSource)) continue;
+
+      const [targetOwner = "", targetRole] = target.slice(backendSource.length + 1).split("/");
+      const sameOwner = owner === targetOwner && (owner !== "surfaces" || role === targetRole);
+      const targetFile = resolved === undefined ? undefined : resolveBackendSourceFile(resolved, sourceFiles);
+      if (!sameOwner && resolved !== undefined) {
+        if (!targetFile || targetFile.split("/").includes("internal") || !namedInterfaceFiles.has(targetFile)) {
+          report(
+            "named-interface-privacy",
+            file,
+            line,
+            `Use a Named Interface for "${moduleSpecifier}" (resolved to "${targetFile ?? resolved}").`,
+          );
+        }
+      }
+      const allowed =
+        owner === "entry"
+          ? targetOwner === "surfaces" && targetRole === stripExt(role)
+          : owner === "protocols" && targetOwner === "directory"
+            ? targetFile !== undefined && protocolDirectoryNamedInterfaces.has(targetFile)
+            : sameOwner || allowedOwners.includes(targetOwner);
+      if (!allowed) {
+        report("backend-module-matrix", file, line, `Invalid backend dependency: "${moduleSpecifier}".`);
+      }
+    }
+  }
+}
+
+function resolveBackendSourceFile(target: string, sourceFiles: ReadonlySet<string>) {
+  if (sourceFiles.has(target)) return target;
+  const stem = stripExt(target);
+  if (stem !== target) {
+    const extension = target.slice(stem.length);
+    const replacements = sourceExtensionSubstitutions[extension] ?? [];
+    return replacements.map((suffix) => stem + suffix).find((file) => sourceFiles.has(file));
+  }
+  const directory = target.replace(/\/+$/u, "");
+  return [target, `${directory}/index`]
+    .flatMap((path) => sourceExtensions.map((extension) => path + extension))
+    .find((file) => sourceFiles.has(file));
+}
+
+function checkBackendSourceSyntax(file: string, sourceFile: ts.SourceFile, report: Report) {
+  const explicitExports = namedInterfaceFiles.has(file) && !wildcardExportExceptions.has(file);
+  const namespaceImports = new Set<string>();
+  if (explicitExports) {
+    for (const statement of sourceFile.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        statement.importClause?.namedBindings &&
+        ts.isNamespaceImport(statement.importClause.namedBindings)
+      ) {
+        namespaceImports.add(statement.importClause.namedBindings.name.text);
+      }
+    }
+  }
+  const visit = (node: ts.Node) => {
+    if (isModuleLoad(node)) {
+      const [specifier] = node.arguments;
+      if (!specifier || !ts.isStringLiteralLike(unwrapExpression(specifier))) {
+        report(
+          "named-interface-privacy",
+          file,
+          lineOf(sourceFile, node),
+          "Use a literal module specifier in import() and require().",
+        );
+      }
+    }
+    if (explicitExports && ts.isExportDeclaration(node)) {
+      const reexportsNamespace =
+        !node.exportClause ||
+        ts.isNamespaceExport(node.exportClause) ||
+        (!node.moduleSpecifier &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.some((element) =>
+            namespaceImports.has((element.propertyName ?? element.name).text),
+          ));
+      if (reexportsNamespace) {
+        report(
+          "named-interface-exports",
+          file,
+          lineOf(sourceFile, node),
+          "List the Named Interface's exports explicitly.",
+        );
+      }
+    }
+    if (explicitExports && ts.isExportAssignment(node)) {
+      const exported = unwrapExpression(node.expression);
+      if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+        report(
+          "named-interface-exports",
+          file,
+          lineOf(sourceFile, node),
+          "List the Named Interface's exports explicitly.",
+        );
+      }
+    }
+    if (
+      explicitExports &&
+      ts.isVariableStatement(node) &&
+      node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      for (const declaration of node.declarationList.declarations) {
+        if (!declaration.initializer) continue;
+        const exported = unwrapExpression(declaration.initializer);
+        if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+          report(
+            "named-interface-exports",
+            file,
+            lineOf(sourceFile, declaration),
+            "List the Named Interface's exports explicitly.",
+          );
+        }
+      }
+    }
+    if (ts.isIdentifier(node) && node.text === "mapUnitOfWork") {
+      report("backend-port-hygiene", file, lineOf(sourceFile, node), "Pass the shared SourceTx directly.");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+
+function checkBackendModuleBoundaries(
+  sources: readonly IndexedFile[],
+  resolveModules: BackendModuleResolver,
+  report: Report,
+) {
+  for (const source of sources) {
+    const { file, sourceFile } = source;
     const auth = isAtOrBelow(file, authSource) || file === authEntry;
     const oidc = isAtOrBelow(file, oidcSource);
     const customSso = isAtOrBelow(file, customSsoSource);
     const continuation = oidc && oidcContinuationModules.has(stripExt(file.slice(oidcSource.length + 1)));
+    const ownsRoleAssignmentAccess = roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(file, dir));
     const canReadRoleAssignments =
-      roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(file, dir)) ||
+      ownsRoleAssignmentAccess ||
       ["core/index.ts", "public.ts", "role-assignments.ts"].some(
         (schemaFile) => file === `${roleAssignmentSchema}/${schemaFile}`,
       );
@@ -673,8 +1092,8 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveMo
       file === `${roleAssignmentSchema}/index.ts` ||
       isAtOrBelow(file, `${backendSource}/platform/db/relations`) ||
       file === `${backendSource}/platform/db/schema-export-contract.typecheck.ts`;
-    for (const { declaration, moduleSpecifier } of dependencies) {
-      const resolved = resolveModule(file, moduleSpecifier);
+    const roleAssignmentBindings = new Set<string>();
+    for (const { declaration, moduleSpecifier, resolved } of resolveBackendDependencies(source, resolveModules)) {
       if (!resolved) continue;
       const target = normalizeModuleTarget(resolved);
       const line = lineOf(sourceFile, declaration);
@@ -706,11 +1125,10 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveMo
           `OIDC continuation must remain independent of the full OIDC runtime: "${moduleSpecifier}".`,
         );
       }
-      if (
-        !canReadRoleAssignments &&
-        (target === `${roleAssignmentSchema}/role-assignments` ||
-          target === `${roleAssignmentSchema}/core/role-assignments`)
-      ) {
+      const dedicatedSchema =
+        target === `${roleAssignmentSchema}/role-assignments` ||
+        target === `${roleAssignmentSchema}/core/role-assignments`;
+      if (dedicatedSchema && !canReadRoleAssignments) {
         report(
           "role-resolution-owner",
           file,
@@ -725,6 +1143,55 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], resolveMo
           line,
           `Use "@backend/platform/db/schema/public" instead of the aggregate database schema entry that re-exports Role Assignments: "${moduleSpecifier}".`,
         );
+      }
+      if (dedicatedSchema && ownsRoleAssignmentAccess) {
+        if (ts.isExportDeclaration(declaration) && exportsRoleAssignments(declaration.exportClause)) {
+          report("named-interface-exports", file, line, "Keep the Role Assignment table private to its schema owners.");
+        }
+        collectRoleAssignmentBindings(declaration, roleAssignmentBindings);
+      }
+    }
+    if (roleAssignmentBindings.size > 0) {
+      for (const statement of sourceFile.statements) {
+        if (
+          ts.isExportDeclaration(statement) &&
+          !statement.moduleSpecifier &&
+          statement.exportClause &&
+          ts.isNamedExports(statement.exportClause) &&
+          statement.exportClause.elements.some((element) =>
+            roleAssignmentBindings.has((element.propertyName ?? element.name).text),
+          )
+        ) {
+          report(
+            "named-interface-exports",
+            file,
+            lineOf(sourceFile, statement),
+            "Keep the Role Assignment table private to its schema owners.",
+          );
+        }
+      }
+    }
+  }
+}
+
+function exportsRoleAssignments(clause: ts.ExportDeclaration["exportClause"]) {
+  return (
+    !clause ||
+    ts.isNamespaceExport(clause) ||
+    clause.elements.some((element) => (element.propertyName ?? element.name).text === "roleAssignments")
+  );
+}
+
+function collectRoleAssignmentBindings(declaration: DependencyDecl, bindings: Set<string>) {
+  if (ts.isImportEqualsDeclaration(declaration)) {
+    bindings.add(declaration.name.text);
+  } else if (ts.isImportDeclaration(declaration)) {
+    const imports = declaration.importClause?.namedBindings;
+    if (imports && ts.isNamespaceImport(imports)) {
+      bindings.add(imports.name.text);
+    } else if (imports) {
+      for (const element of imports.elements) {
+        if ((element.propertyName ?? element.name).text === "roleAssignments") bindings.add(element.name.text);
       }
     }
   }

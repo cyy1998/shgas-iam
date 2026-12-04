@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createSsoApiApp } from "@backend/surfaces/sso/app";
+import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { createEntryEnvironment } from "../support/api-env.fixture";
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Database, DbClient, DbTransaction } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { createDocumentBatchRebuilder, type DocumentBuildResult } from "./batch-rebuild";
@@ -86,10 +87,10 @@ export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): Doc
 }
 
 export async function persistDocumentOutboxEntries<Source>(
-  db: DbClient,
+  db: Pick<SqlSession, "insert">,
   sources: readonly Source[],
   persistEntries: (
-    db: DbClient,
+    db: Pick<SqlSession, "insert">,
     entries: readonly { readonly id: string; readonly source: Source; readonly createdAt: Date }[],
   ) => Promise<void>,
   createdAt: Date,

@@ -5,13 +5,13 @@ import type {
   OidcAuthorization,
   OidcAuthorizationResult,
   OidcBrowserInput,
-  OidcClientAuthRateLimiter,
-  OidcLogout,
-  OidcLogoutEffect,
-  OidcTokens,
-  OidcUserInfo,
-} from "@backend/protocols/oidc";
-import { OidcExchangeFailure, OidcLogoutFailure, OidcProtocolError } from "@backend/protocols/oidc";
+} from "@backend/protocols/oidc/authorization";
+import type { OidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
+import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/errors";
+import type { OidcLogout, OidcLogoutEffect } from "@backend/protocols/oidc/logout";
+import { OidcLogoutFailure } from "@backend/protocols/oidc/logout";
+import type { OidcTokens } from "@backend/protocols/oidc/tokens";
+import type { OidcUserInfo } from "@backend/protocols/oidc/userinfo";
 import type { OidcAuthorizationResponse } from "@backend/protocols/oidc/wire";
 import {
   OidcAuthorizationResponseSchema,

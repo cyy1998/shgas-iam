@@ -1,11 +1,11 @@
+import {
+  CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
+  CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE,
+} from "@backend/directory/delegation/resolve";
 import { commonErrorResponses } from "@backend/platform/http/core/openapi/helpers/common-error-responses";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
 import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/json-content-required";
 import createSuccessResponseSchema from "@backend/platform/http/core/openapi/schemas/create-success-schema";
-import {
-  CLIENT_DELEGATION_RESOLUTION_INPUT_NOT_FOUND_MESSAGE,
-  CLIENT_DELEGATION_RESOLUTION_UNAVAILABLE_MESSAGE,
-} from "@backend/surfaces/integration/use-cases/internal/resolve-client-delegations/resolve-client-delegations.error";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   DelegationCreateSchema,

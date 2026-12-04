@@ -1,6 +1,6 @@
-import type { DbClient } from "@backend/platform/db";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type {
@@ -13,7 +13,7 @@ const OPEN_ASSIGNMENT_STATUSES = [
   OrganizationResponsibilityAssignmentStatus.Pause,
 ] as const;
 
-export function createOrganizationResponsibilityAssignmentLifecycleStore(db: DbClient) {
+export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pick<SqlSession, "select" | "update">) {
   async function lockAssignmentsByIds(
     ids: readonly number[],
   ): Promise<OrganizationResponsibilityAssignmentWriteTarget[]> {

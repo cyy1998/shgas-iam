@@ -22,6 +22,19 @@ export {
   jsonbPathEqualsAny,
   textArray,
 } from "./filter-sql";
-export * from "./filter-transport";
-export * from "./schema-structure";
-export * from "./structure";
+export { createFilterTransportSchemas } from "./filter-transport";
+export { searchStructureFromSchema } from "./schema-structure";
+export {
+  createDocumentSchema,
+  FILTER_MAX_STRING_LENGTH,
+  type SearchCollectionFact,
+  type SearchFact,
+  type SearchFactShape,
+  type SearchObjectFact,
+  type SearchScalarArrayFact,
+  type SearchScalarFact,
+  searchCollection,
+  searchObject,
+  searchScalar,
+  searchScalarArray,
+} from "./structure";

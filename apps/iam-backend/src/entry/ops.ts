@@ -1,5 +1,4 @@
-import { runOps } from "@backend/surfaces/ops";
-import { loadOpsEnvironment } from "@backend/surfaces/ops/env";
+import { loadOpsEnvironment, runOps } from "@backend/surfaces/ops/bootstrap";
 
 try {
   await runOps(process.argv.slice(2), process, () =>

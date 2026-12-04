@@ -2,9 +2,13 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/composition/user-document-readiness-command";
+import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { UserStatus } from "@iam/contracts-core";
-import { requireDedicatedRedisTestUrl, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  requireDedicatedRedisTestUrl,
+  resetRedisTestDatabase,
+  runWithOwnedTestResources,
+} from "@iam/test-support/external-test-resources";
 import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
 import { createHangingRedisServer } from "../support/hanging-redis-server";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
@@ -33,7 +37,11 @@ beforeEach(async () => {
     VALUES ('00000000-0000-4000-8000-000000000101','{"change":{"kind":"user","userId":1}}')`;
 });
 afterAll(async () => {
-  await harness?.close();
+  try {
+    await resetRedisTestDatabase([]);
+  } finally {
+    await harness?.close();
+  }
 });
 
 test("the actual User Document verification deadline cancels only its owned blocked read and never reports partial success", async () => {

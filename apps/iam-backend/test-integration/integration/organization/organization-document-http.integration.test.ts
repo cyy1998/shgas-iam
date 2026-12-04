@@ -14,7 +14,7 @@ import { customAttributeDefinitions, organizationDocuments, organizations } from
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedOrgTree } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createDatabaseResource } from "@backend/surfaces/integration/composition/resources";
+import { createDatabaseResource } from "@backend/surfaces/integration/bootstrap";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";

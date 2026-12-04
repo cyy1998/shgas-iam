@@ -1,11 +1,21 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
+import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
+import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
   UserHasOpenEmploymentError,
   UserNotFoundError,
   UsernameAlreadyExistsError,
 } from "@backend/directory/domain/user";
+import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
+import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
+import { createAdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
+import {
+  type AdminUserParticipants,
+  bindAdminUserParticipants,
+} from "@backend/identity/account-lifecycle/internal/admin-user-participants";
 import { createSubjectAccessBarrier, createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
@@ -23,16 +33,10 @@ import {
 import { seedOrganization } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
-import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
-import type { AdminUserTransactionPorts } from "@backend/surfaces/admin/services/user/user.service";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -49,8 +53,8 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestSourceCommandDependencies,
   failAfter,
   hrFixtureUsernamePrefix,
   seedHrActor,
@@ -61,10 +65,10 @@ import { createUserDocumentPublicationFixture } from "../support/user-document-w
 const getPg = useDrizzlePostgresTestHarness();
 
 type UserPortOverrides = {
-  [K in "userRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<AdminUserTransactionPorts[K]>;
+  [K in "userRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<AdminUserParticipants[K]>;
 };
 
-function decorateUserPorts(ports: AdminUserTransactionPorts, patch: UserPortOverrides) {
+function decorateUserPorts(ports: AdminUserParticipants, patch: UserPortOverrides) {
   return {
     ...ports,
     userRepository: { ...ports.userRepository, ...patch.userRepository },
@@ -91,7 +95,7 @@ function createCommand({
   prepareRepairError,
   store = createInMemorySubjectAccessStore(),
 }: {
-  decorate?: (tx: AdminUserTransactionPorts) => UserPortOverrides;
+  decorate?: (tx: AdminUserParticipants) => UserPortOverrides;
   prepareRepairError?: Error;
   store?: ReturnType<typeof createInMemorySubjectAccessStore>;
 } = {}) {
@@ -104,7 +108,6 @@ function createCommand({
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(() => "Random123!") };
   const barrier = createSubjectAccessBarrier({ clock, random, store });
-  const uow = createDocumentCommandUnitOfWork({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
   const subjectAccessLifecycle = createSubjectAccessLifecycle({
     barrier: prepareRepairError
       ? {
@@ -118,9 +121,9 @@ function createCommand({
     random,
     transitionIntent: createSubjectAccessTransitionRepository(getPg().db),
   });
-  const { employment } = createAdminApiUseCases({
-    clock,
-    unitOfWork: uow,
+  const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
+  const { employment } = createAdminApiCommands({
+    source,
     userReader: repositories.user,
     sessionRevocation: {
       prepareUserSessionRevocation: async () => {
@@ -128,6 +131,13 @@ function createCommand({
       },
     },
     subjectAccessLifecycle,
+  });
+  const queries = createAdminUserQueries({
+    userRepository: repositories.user,
+    customAttributeDefinitions: repositories.customAttribute,
+    employmentRepository: repositories.employment,
+    roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
+    roleRepository: repositories.role,
   });
   return {
     employment: employment.createEmployment,
@@ -138,37 +148,31 @@ function createCommand({
     revokeUserSessions,
     warn,
     random,
-    definitions: createCustomAttributeDefinitionService({
-      reader: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        definitions: tx.repositories.customAttribute,
-        audit: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      })),
-    }),
-    service: createUserService({
-      userRepository: repositories.user,
-      customAttributeDefinitions: repositories.customAttribute,
-      employmentRepository: repositories.employment,
-      roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
-      roleRepository: repositories.role,
-
-      passwordHasher: { hashPassword: async (password) => `hash:${password}` },
-      random,
-      sessionRevocation: { revokeUserSessions },
-      subjectAccessLifecycle,
-      uow: mapUnitOfWork(uow, (tx) => {
-        const ports = {
-          userRepository: tx.repositories.user,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          subjectAccessMutation: tx.subjectAccessMutation,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        };
-        return decorateUserPorts(ports, decorate(ports));
+    definitions: {
+      ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
+      ...createCustomAttributeDefinitionCommands(source),
+    },
+    service: {
+      ...queries,
+      ...createAdminAccountQueries({
+        getUserDetailForAdmin: queries.getUserDetailForAdmin,
+        getUserBySubjectIdentifierForPermittedAdmin: repositories.user.getUserBySubjectIdentifierForPermittedAdmin,
       }),
-    }),
+      ...createAdminUserCommands(
+        {
+          ...source,
+          userRepository: repositories.user,
+          passwordHasher: { hashPassword: async (password) => `hash:${password}` },
+          random,
+          sessionRevocation: { revokeUserSessions },
+          subjectAccessLifecycle,
+        },
+        (tx, recordUserDocumentChanges) => {
+          const participants = bindAdminUserParticipants(tx, recordUserDocumentChanges);
+          return decorateUserPorts(participants, decorate(participants));
+        },
+      ),
+    },
   };
 }
 

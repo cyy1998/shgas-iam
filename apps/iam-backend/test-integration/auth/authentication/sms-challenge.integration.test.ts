@@ -1,13 +1,15 @@
 import { expect, mock, test } from "bun:test";
-import { createSmsClient } from "@backend/surfaces/auth/lib/integrations/sms";
-import { mobileCodeCooldownKey } from "@backend/surfaces/auth/services/mobile/mobile-code-cooldown";
-import { activateScript } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.redis";
-import { createSmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
+import { activateScript } from "@backend/identity/authentication/internal/sms-challenge/sms-challenge.redis";
 import type {
   SmsChallengeConfig,
   SmsChallengeRedisPort,
   SmsChallengeScope,
-} from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.type";
+} from "@backend/identity/authentication/sms-challenge";
+import {
+  createSmsChallengeService,
+  createSmsClient,
+  mobileCodeCooldownKey,
+} from "@backend/identity/authentication/sms-challenge";
 import { expireRedisKey, useAuthRedis } from "../support/auth-testkit";
 
 const getRedis = useAuthRedis();

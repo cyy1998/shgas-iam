@@ -1,17 +1,17 @@
 import { parseArgs } from "node:util";
+import { InitializationInputSchema, resolveInitializationSecrets } from "@backend/directory/initialization/source";
 import {
   createOrganizationDocumentCommandComposition,
   createUserDocumentCommandComposition,
 } from "@backend/documents/jobs/documents/command";
-import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
 import { LoggerSourceApp } from "@backend/platform/runtime/logger";
 import {
   closeMaintenanceResources,
   createOfflineMaintenanceRedis,
   runMaintenanceCommandWithLifecycle,
 } from "@backend/platform/runtime/maintenance";
+import { createInitializationCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
-import { completePublishedInitializationAccess } from "@backend/surfaces/ops/composition/initialization-access";
 import {
   parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
@@ -19,8 +19,6 @@ import {
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "@backend/surfaces/ops/env";
 import { parseCommandDeadline } from "../deadline-option";
-import { InitializationInputSchema, resolveInitializationSecrets } from "./initialization-input";
-import { initializeSourceFacts, verifyInitializationSource } from "./initialization-source";
 
 async function main(args: string[], context: CommandContext) {
   const { values, positionals } = parseArgs({
@@ -48,8 +46,8 @@ async function main(args: string[], context: CommandContext) {
     shutdown: (reason) =>
       closeMaintenanceResources(shutdowns.map((shutdown) => Promise.resolve().then(() => shutdown(reason)))),
     async run(signal) {
-      const postgres = createMaintenancePostgresResources({ databaseUrl: env.databaseUrl, deadlineMs, scope: "user" });
-      shutdowns.push(postgres.close);
+      const initialization = createInitializationCommandComposition({ databaseUrl: env.databaseUrl, deadlineMs });
+      shutdowns.push(initialization.close);
       if (operation === "source") {
         const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
         const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
@@ -67,7 +65,7 @@ async function main(args: string[], context: CommandContext) {
           deadlineMs,
         });
         shutdowns.push(organization.shutdown);
-        const source = await initializeSourceFacts(postgres.db, input, secrets);
+        const source = await initialization.initializeSource(input, secrets);
         signal.throwIfAborted();
         if (!user.maintenance) throw new Error("initialization-backfill-unavailable");
         const userDocument = await user.maintenance.backfillAllUsers({
@@ -83,10 +81,9 @@ async function main(args: string[], context: CommandContext) {
 
       const redis = createOfflineMaintenanceRedis(parseOfflineMaintenanceEnv(context.env, context.stderr), signal);
       shutdowns.push(() => redis.close());
-      const source = await verifyInitializationSource(postgres.db, input, secrets);
+      const source = await initialization.verifySource(input, secrets);
       await redis.connect();
-      const access = await completePublishedInitializationAccess({
-        db: postgres.db,
+      const access = await initialization.completePublishedAccess({
         runtime: { redis: redis.redis, clock: { nowDate: () => new Date(), now: Date.now } },
         source,
         username: input.admin.username,

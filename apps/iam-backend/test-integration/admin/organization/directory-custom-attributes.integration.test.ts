@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test";
+import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
+import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
+import { createPositionCommands } from "@backend/directory/position/admin-commands";
+import { createPositionQueries } from "@backend/directory/position/admin-queries";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -18,16 +24,11 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
+import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { createCustomAttributeDefinitionService } from "@backend/surfaces/admin/services/custom-attribute/custom-attribute.service";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -56,47 +57,32 @@ function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const logger = { info() {}, warn() {}, error() {} };
   const deferJobs = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) };
-  const uow = createAdminApiUnitOfWork({
+  const uow = createAdminDirectoryCommandDependencies({
     db: getHarness().db,
     logger,
     clock: { nowDate: () => new Date("2026-11-22T00:00:00Z") },
-    userDocumentJobProducer: deferJobs,
+    jobProducer: deferJobs,
     organizationDocumentJobProducer: deferJobs,
   });
-  const organization = createOrganizationService({
-    organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-    })),
-  });
-  const position = createPositionService({
-    positionRepository: repositories.position,
-    customAttributeDefinitions: repositories.customAttribute,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      positionRepository: tx.repositories.position,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-    })),
-  });
-  const definitions = createCustomAttributeAdapter(
-    createCustomAttributeDefinitionService({
-      reader: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        definitions: tx.repositories.customAttribute,
-        audit: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-        organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      })),
+  const organization = {
+    ...createOrganizationQueries({
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
     }),
-  );
+    ...createOrganizationCommands({ ...uow, organizationRepository: repositories.organization }),
+  };
+  const position = {
+    ...createPositionQueries({
+      positionRepository: repositories.position,
+      customAttributeDefinitions: repositories.customAttribute,
+    }),
+    ...createPositionCommands(uow),
+  };
+  const definitions = createCustomAttributeAdapter({
+    ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
+    ...createCustomAttributeDefinitionCommands(uow),
+  });
   const app = new Hono();
   app.onError(createErrorHandler(logger));
   addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);

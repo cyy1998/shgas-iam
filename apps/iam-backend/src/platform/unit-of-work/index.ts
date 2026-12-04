@@ -6,13 +6,21 @@ export type {
   AfterCommitTaskFailure,
   AfterCommitTaskMode,
 } from "./after-commit";
-export { AfterCommitRequiredTaskError } from "./errors";
+export { AfterCommitRequiredTaskError, NestedUnitOfWorkError } from "./errors";
 export type {
   CreateUnitOfWorkOptions,
+  SourcePorts,
+  SourceTx,
+  SourceUnitOfWork,
+  SqlSession,
   TransactionalDbPort,
   TransactionContext,
   UnitOfWorkPort,
   UnitOfWorkTransactionLifecycle,
   UnitOfWorkTransactionOptions,
 } from "./unit-of-work";
-export { consumeTransactionRollbackConfirmation, createUnitOfWork, mapUnitOfWork } from "./unit-of-work";
+export {
+  consumeTransactionRollbackConfirmation,
+  createSourceUnitOfWork,
+  createUnitOfWork,
+} from "./unit-of-work";

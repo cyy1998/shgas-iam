@@ -1,6 +1,5 @@
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
-import type { HrAdministrationScope } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
+import type { AdminEmploymentAuthorization, HrAdministrationScope } from "@backend/directory/authorization/admin";
+import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 
 const hrActor = {
   userId: 7,

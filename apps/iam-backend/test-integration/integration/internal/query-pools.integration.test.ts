@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
-import { createIntegrationApiApp } from "@backend/surfaces/integration/app";
+import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import pino from "pino";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
 import { testEnvironment, testReadTimeouts } from "../support/resources.fixture";

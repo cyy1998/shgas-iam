@@ -1,6 +1,6 @@
 import type { DelegationService } from "@backend/directory/delegation";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { getApiAuditRequestContext } from "@backend/surfaces/integration/services/audit/audit.context";
+import { getApiAuditRequestContext } from "@backend/surfaces/integration/middlewares/audit-context";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { PublicDelegationRouteHandler } from "./delegation.type";

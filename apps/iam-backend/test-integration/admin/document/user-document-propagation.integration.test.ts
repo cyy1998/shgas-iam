@@ -1,4 +1,8 @@
 import { beforeEach, expect, mock, test } from "bun:test";
+import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createPositionCommands } from "@backend/directory/position/admin-commands";
+import { bindRoleParticipants, createRoleCommands } from "@backend/directory/role/admin-commands";
+import { createRoleQueries } from "@backend/directory/role/admin-queries";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import {
   createSubjectFactsReader,
@@ -17,15 +21,12 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import {
+  createAdminApiCommands,
+  createAdminApiRepositories,
+  createAdminDirectoryCommandDependencies,
+} from "@backend/surfaces/admin/bootstrap";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
-import type { AdminRoleTransactionPorts } from "@backend/surfaces/admin/services/role/role.service";
-import { createRoleService } from "@backend/surfaces/admin/services/role/role.service";
 import {
   addTestAdminAuthorizationMiddleware,
   testFullOrganizationResponsibilityAuthorization,
@@ -44,6 +45,8 @@ import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+
+type RoleParticipants = ReturnType<typeof bindRoleParticipants>;
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
@@ -76,7 +79,7 @@ beforeEach(async () => {
 });
 
 function runtime(
-  decorateRole: (tx: AdminRoleTransactionPorts) => AdminRoleTransactionPorts = (tx) => tx,
+  decorateRole: (tx: RoleParticipants) => RoleParticipants = (tx) => tx,
   options: {
     factsRedis?: Awaited<ReturnType<typeof openOwnedRedisClient>>;
     pausePosition?: { reached: () => void; released: Promise<void> };
@@ -95,11 +98,11 @@ function runtime(
     async close() {},
   };
   const jobProducer = createUserDocumentJobProducer(queue);
-  const uow = createAdminApiUnitOfWork({
+  const source = createAdminDirectoryCommandDependencies({
     db: getPg().db,
     logger,
     clock: runtimeClock,
-    userDocumentJobProducer: jobProducer,
+    jobProducer,
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries(entries) {
         return { enqueued: entries.length };
@@ -107,35 +110,20 @@ function runtime(
     },
   });
   const repositories = createAdminApiRepositories(getPg().db);
-  const role = createRoleService({
-    roleRepository: repositories.role,
-    uow: mapUnitOfWork(uow, (tx) =>
-      decorateRole({
-        roleRepository: tx.repositories.role,
-        auditService: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      }),
-    ),
+  const role = {
+    ...createRoleQueries(repositories.role),
+    ...createRoleCommands(source, (tx, deps) => decorateRole(bindRoleParticipants(tx, deps))),
+  };
+  const position = createPositionCommands({
+    ...source,
+    async recordUserDocumentChanges(tx, changes) {
+      await source.recordUserDocumentChanges(tx, changes);
+      options.pausePosition?.reached();
+      await options.pausePosition?.released;
+    },
   });
-  const position = createPositionService({
-    positionRepository: repositories.position,
-    customAttributeDefinitions: repositories.customAttribute,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      positionRepository: tx.repositories.position,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      userDocumentInvalidation: {
-        async recordChanges(changes) {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          options.pausePosition?.reached();
-          await options.pausePosition?.released;
-        },
-      },
-    })),
-  });
-  const { employment, organizationResponsibility } = createAdminApiUseCases({
-    clock: runtimeClock,
-    unitOfWork: uow,
+  const { employment, organizationResponsibility } = createAdminApiCommands({
+    source,
     userReader: repositories.user,
     sessionRevocation: {
       prepareUserSessionRevocation: async () => {
@@ -148,24 +136,14 @@ function runtime(
       },
     },
   });
-  const organization = createOrganizationService({
+  const organization = createOrganizationCommands({
     organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-    uow: mapUnitOfWork(uow, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      userDocumentInvalidation: {
-        async recordChanges(changes) {
-          await tx.userDocumentInvalidation.recordChanges(changes);
-          options.pauseOrganization?.reached();
-          await options.pauseOrganization?.released;
-        },
-      },
-    })),
+    ...source,
+    async recordUserDocumentChanges(tx, changes) {
+      await source.recordUserDocumentChanges(tx, changes);
+      options.pauseOrganization?.reached();
+      await options.pauseOrganization?.released;
+    },
   });
   let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
   const worker = createUserDocumentWorkerModule({

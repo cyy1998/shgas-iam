@@ -8,7 +8,12 @@ export type {
   SubjectFactsReaderCachePort,
 } from "./document-facts.reader";
 export { createDocumentFactsReader, createSubjectFactsReader } from "./document-facts.reader";
-export * from "./subject-facts-observability";
+export {
+  createSubjectFactsLoggerObservability,
+  type SubjectFactsObservabilityLogger,
+  type SubjectFactsReaderObservabilityPort,
+  type SubjectFactsReaderObservation,
+} from "./subject-facts-observability";
 export {
   createSubjectFactsRedisCache,
   createSubjectFactsRedisInspector,

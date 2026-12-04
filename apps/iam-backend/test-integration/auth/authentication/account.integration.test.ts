@@ -1,6 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
+import { createImageCaptchaService } from "@backend/identity/authentication/human-verification";
+import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
@@ -19,18 +22,11 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
-import {
-  createCustomSsoAuthorization,
-  createCustomSsoOperations,
-  createSsoRedirectUrlValidator,
-} from "@backend/protocols/custom-sso";
-import { createAuthApiApp } from "@backend/surfaces/auth/app";
+import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import appConfig from "@backend/surfaces/auth/app.config";
-import { createAuthApiComposition } from "@backend/surfaces/auth/composition";
-import { createUserSessionAuthenticationAdapter } from "@backend/surfaces/auth/services/authentication/user-session.adapter";
-import { createImageCaptchaService } from "@backend/surfaces/auth/services/human-verification/image-captcha.service";
-import { mobileCodeCooldownKey } from "@backend/surfaces/auth/services/mobile/mobile-code-cooldown";
-import { createSmsChallengeService } from "@backend/surfaces/auth/services/sms-challenge/sms-challenge.service";
+import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";

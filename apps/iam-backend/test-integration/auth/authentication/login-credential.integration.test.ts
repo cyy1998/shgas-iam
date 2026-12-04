@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { InvalidLoginCredentialError } from "@backend/surfaces/auth/services/authentication/login-credential.error";
-import { createLoginCredentialParser } from "@backend/surfaces/auth/services/authentication/login-credential.parser";
+import { createLoginCredentialParser, InvalidLoginCredentialError } from "@backend/identity/authentication/login";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";

@@ -1,6 +1,6 @@
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { DbClient } from "@backend/platform/db";
+import type { DbClient, DbTransaction } from "@backend/platform/db";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
 import {
   clients,
@@ -27,6 +27,7 @@ import {
   DelegationSearchSchema,
   DelegationUpdateSchema,
 } from "@iam/contracts-core/delegation";
+import type { AuditActorType, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { and, desc, eq, exists, getTableColumns, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
@@ -35,13 +36,35 @@ import {
   ClientDelegationNotFoundError,
   validateClientDelegationCandidate,
 } from "./client-delegation";
-import type {
-  DelegationCommandContext,
-  DelegationReadScope,
-  DelegationSelectorQuery,
-  DelegationServiceDependencies,
-  DelegationWriteScope,
-} from "./delegation.port";
+export type DelegationWriteScope =
+  | { kind: "all" }
+  | { kind: "client"; clientId: number }
+  | { kind: "delegator"; userId: number };
+export type DelegationReadScope = DelegationWriteScope | { kind: "delegatee"; userId: number };
+export type DelegationSelectorQuery = { purpose: "create" | "filter"; search?: string };
+export type DelegationCommandContext = {
+  actionPrefix: "admin" | "sso" | "internal";
+  actor: {
+    actorType: AuditActorType;
+    actorUserId?: number | null;
+    actorUsername?: string | null;
+    actorClientCode?: string | null;
+    actorSystemKey?: string | null;
+  };
+  requestContext?: Partial<AuditRequestContext> | null;
+};
+export type DelegationAuditEvent = DelegationCommandContext["actor"] &
+  Partial<AuditRequestContext> & {
+    action: string;
+    outcome: "success";
+    targetType: "delegation";
+    targetId: number;
+    details: Record<string, unknown>;
+  };
+export interface DelegationServiceDependencies {
+  db: DbClient;
+  recordAudit: (tx: DbTransaction, event: DelegationAuditEvent) => Promise<void>;
+}
 
 function invalid(message: string): never {
   throw new DomainBusinessError(message, { code: CommonErrorCode.BadRequest, httpStatus: DomainHttpStatus.BadRequest });

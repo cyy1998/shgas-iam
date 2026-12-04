@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import {
+  AuditLogPaginationQueryDtoSchema,
+  createAdminAuditService,
+  createAuditRepository,
+} from "@backend/directory/admin/audit";
 import { runAuditActionMaintenance } from "@backend/platform/db/audit";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
-import { AuditLogPaginationQueryDtoSchema } from "@backend/surfaces/admin/services/audit/audit.schema";
-import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
 
 describe("Admin audit queries after historical action normalization", () => {
   const getHarness = useDrizzlePostgresTestHarness();

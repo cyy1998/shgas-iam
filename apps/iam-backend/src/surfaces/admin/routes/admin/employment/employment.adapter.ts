@@ -1,3 +1,21 @@
+import type { AdminOperationId } from "@backend/directory/authorization/admin";
+import type {
+  ChangeEmploymentAvailabilityUseCase,
+  CreateEmploymentUseCase,
+  EndEmployment,
+  ManagePrimaryEmploymentUseCase,
+  TransferEmploymentUseCase,
+  UpdateEmploymentUseCase,
+} from "@backend/directory/employment/admin-commands";
+import type { EmploymentService } from "@backend/directory/employment/admin-queries";
+import {
+  EmploymentAdminCreateDtoSchema,
+  EmploymentAdminPaginationQueryDtoSchema,
+  EmploymentResumeDtoSchema,
+  EmploymentTransferDtoSchema,
+  EmploymentUpdateDtoSchema,
+} from "@backend/directory/employment/admin-schema";
+import type { ResignUser } from "@backend/identity/account-lifecycle/admin-commands";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -7,24 +25,8 @@ import {
   authorizeAdminOperationForContext,
   getAdminAuthorizationContext,
   resolveAdminUserAuthorizationForContext,
-} from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import type { AdminOperationId } from "@backend/surfaces/admin/services/admin-authorization/admin-operation.registry";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  EmploymentAdminCreateDtoSchema,
-  EmploymentAdminPaginationQueryDtoSchema,
-  EmploymentResumeDtoSchema,
-  EmploymentTransferDtoSchema,
-  EmploymentUpdateDtoSchema,
-} from "@backend/surfaces/admin/services/employment/employment.schema";
-import type { EmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
-import type { ChangeEmploymentAvailabilityUseCase } from "@backend/surfaces/admin/use-cases/employment/change-employment-availability/change-employment-availability.use-case";
-import type { CreateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/create-employment/create-employment.use-case";
-import type { EndEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/end-employment/end-employment.use-case";
-import type { ManagePrimaryEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/manage-primary-employment/manage-primary-employment.use-case";
-import type { ResignUserUseCase } from "@backend/surfaces/admin/use-cases/employment/resign-user/resign-user.use-case";
-import type { TransferEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/transfer-employment/transfer-employment.use-case";
-import type { UpdateEmploymentUseCase } from "@backend/surfaces/admin/use-cases/employment/update-employment/update-employment.use-case";
+} from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 import { toEmploymentDetailVo, toEmploymentVo } from "./employment.schema";
 
@@ -33,10 +35,10 @@ const idInput = z.object({ id: z.coerce.number().int().positive() });
 export interface CreateEmploymentAdapterDeps {
   changeEmploymentAvailability: Pick<ChangeEmploymentAvailabilityUseCase, "execute">;
   createEmployment: Pick<CreateEmploymentUseCase, "execute">;
-  endEmployment: Pick<EndEmploymentUseCase, "execute">;
+  endEmployment: Pick<EndEmployment, "execute">;
   employmentService: Pick<EmploymentService, "getEmploymentDetailByIdForAdmin" | "searchEmploymentsFuzzyForAdmin">;
   managePrimaryEmployment: Pick<ManagePrimaryEmploymentUseCase, "execute">;
-  resignUser: Pick<ResignUserUseCase, "execute">;
+  resignUser: Pick<ResignUser, "execute">;
   transferEmployment: Pick<TransferEmploymentUseCase, "execute">;
   updateEmployment: Pick<UpdateEmploymentUseCase, "execute">;
 }

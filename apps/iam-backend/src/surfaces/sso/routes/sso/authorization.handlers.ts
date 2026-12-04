@@ -3,7 +3,8 @@ import { getRequestId, getTraceId } from "@backend/platform/http/core/request-co
 import { expireCustomSsoCookies, mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@backend/protocols/custom-sso";
+import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
+import type { CustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import { appendNavigationParameters } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";

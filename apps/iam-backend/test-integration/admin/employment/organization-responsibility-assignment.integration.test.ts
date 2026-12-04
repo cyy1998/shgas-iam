@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@backend/directory/domain/organization";
 import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,
@@ -7,6 +8,28 @@ import {
   OrganizationResponsibilityAssignmentNotFoundError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
 } from "@backend/directory/domain/organization-responsibility";
+import {
+  bindChangeEmploymentAvailabilityParticipants,
+  createChangeEmploymentAvailabilityUseCase,
+} from "@backend/directory/employment/admin-commands";
+import {
+  bindOrganizationParticipants,
+  createOrganizationCommands,
+} from "@backend/directory/organization/admin-commands";
+import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
+import {
+  bindCreateOrganizationResponsibilityAssignmentParticipants,
+  bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
+  createCreateOrganizationResponsibilityAssignmentUseCase,
+  createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
+} from "@backend/directory/organization-responsibility/admin-commands";
+import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
+import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/directory/organization-responsibility/admin-schema";
+import { createPositionCommands } from "@backend/directory/position/admin-commands";
+import {
+  bindResignationParticipants,
+  createAdminUserCommands,
+} from "@backend/identity/account-lifecycle/admin-commands";
 import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
@@ -33,16 +56,7 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { mapUnitOfWork, type TransactionContext, type UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import type { AdminApiTxPorts } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import type { AdminOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-organization-responsibility-authorization.type";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
-import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility.schema";
-import { createOrganizationResponsibilityService } from "@backend/surfaces/admin/services/organization-responsibility/organization-responsibility.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
-import { createUserService } from "@backend/surfaces/admin/services/user/user.service";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   testFullOrganizationResponsibilityAuthorization,
   withTestFullOrganizationResponsibilityAuthorization,
@@ -60,8 +74,8 @@ import {
 import { captureRejection } from "@iam/test-support/assertions";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestSourceCommandDependencies,
   failAfter,
   grantAdminRole,
   runInRollback,
@@ -346,11 +360,10 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const unitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
     const sentinel = new Error("force rollback after all pre-commit writes");
     const command = withTestFullOrganizationResponsibilityAuthorization(
-      directoryCommands(fixture.now, unitOfWork, {
-        overrides: (tx) => ({
-          userDocumentInvalidation: { recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel) },
-        }),
-      }).organizationResponsibility.createAssignment,
+      createCreateOrganizationResponsibilityAssignmentUseCase({
+        ...unitOfWork.source,
+        recordUserDocumentChanges: failAfter(unitOfWork.source.recordUserDocumentChanges, sentinel),
+      }),
     );
     expect(await captureRejection(command.execute(assignmentInput(fixture.employmentId, AssignmentType.Head)))).toBe(
       sentinel,
@@ -551,15 +564,19 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const { fixture, producer: enqueueRebuildJobs, assignmentId } = await createHeadScenario();
     await clearAssignmentEffects(enqueueRebuildJobs);
     const expected = new Error("parent audit unavailable");
-    const parentPause = availabilityCommand(fixture.now, createUnitOfWork(fixture.now, enqueueRebuildJobs), (tx) => ({
-      auditService: {
-        ...tx.auditService,
-        recordAuditLog: async (input) => {
-          if (input.action === "admin.employment.pause") throw expected;
-          await tx.auditService.recordAuditLog(input);
+    const parentPause = availabilityCommand(createUnitOfWork(fixture.now, enqueueRebuildJobs), (tx) => {
+      const participants = bindChangeEmploymentAvailabilityParticipants(tx);
+      return {
+        ...participants,
+        auditLogWriter: {
+          ...participants.auditLogWriter,
+          recordAuditLog: async (input) => {
+            if (input.action === "admin.employment.pause") throw expected;
+            await participants.auditLogWriter.recordAuditLog(input);
+          },
         },
-      },
-    }));
+      };
+    });
 
     expect(await captureRejection(parentPause.execute({ command: "pause", employmentId: fixture.employmentId }))).toBe(
       expected,
@@ -580,16 +597,20 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const directEndReachedAudit = Promise.withResolvers<void>();
     const releaseDirectEnd = Promise.withResolvers<void>();
     const directEnd = withTestFullOrganizationResponsibilityAuthorization(
-      assignmentLifecycleCommand(fixture.now, createUnitOfWork(fixture.now, enqueueRebuildJobs), (tx) => ({
-        auditService: {
-          ...tx.auditService,
-          recordAuditLog: async (input) => {
-            directEndReachedAudit.resolve();
-            await releaseDirectEnd.promise;
-            await tx.auditService.recordAuditLog(input);
+      assignmentLifecycleCommand(createUnitOfWork(fixture.now, enqueueRebuildJobs), (tx) => {
+        const participants = bindManageOrganizationResponsibilityAssignmentLifecycleParticipants(tx);
+        return {
+          ...participants,
+          auditLogWriter: {
+            ...participants.auditLogWriter,
+            recordAuditLog: async (input) => {
+              directEndReachedAudit.resolve();
+              await releaseDirectEnd.promise;
+              await participants.auditLogWriter.recordAuditLog(input);
+            },
           },
-        },
-      })),
+        };
+      }),
     );
     const parentPause = createEmploymentAvailabilityUseCase(fixture.now, enqueueRebuildJobs);
 
@@ -992,16 +1013,20 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const gated = withTestFullOrganizationResponsibilityAuthorization(
-      assignmentLifecycleCommand(fixture.now, createUnitOfWork(fixture.now, producer), (tx) => ({
-        auditService: {
-          ...tx.auditService,
-          recordAuditLog: async (input) => {
-            await tx.auditService.recordAuditLog(input);
-            entered.resolve();
-            await release.promise;
+      assignmentLifecycleCommand(createUnitOfWork(fixture.now, producer), (tx) => {
+        const participants = bindManageOrganizationResponsibilityAssignmentLifecycleParticipants(tx);
+        return {
+          ...participants,
+          auditLogWriter: {
+            ...participants.auditLogWriter,
+            recordAuditLog: async (input) => {
+              await participants.auditLogWriter.recordAuditLog(input);
+              entered.resolve();
+              await release.promise;
+            },
           },
-        },
-      })),
+        };
+      }),
     );
     const resume = gated.execute({ id: assignmentId, command: "resume" });
     let pause: ReturnType<typeof lifecycle.execute> | undefined;
@@ -1040,18 +1065,22 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const parentReachedAudit = Promise.withResolvers<void>();
     const releaseParent = Promise.withResolvers<void>();
     const parentUnitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const parentPause = availabilityCommand(fixture.now, parentUnitOfWork, (tx) => ({
-      auditService: {
-        ...tx.auditService,
-        recordAuditLog: async (input) => {
-          if (input.action === "admin.employment.pause") {
-            parentReachedAudit.resolve();
-            await releaseParent.promise;
-          }
-          await tx.auditService.recordAuditLog(input);
+    const parentPause = availabilityCommand(parentUnitOfWork, (tx) => {
+      const participants = bindChangeEmploymentAvailabilityParticipants(tx);
+      return {
+        ...participants,
+        auditLogWriter: {
+          ...participants.auditLogWriter,
+          recordAuditLog: async (input) => {
+            if (input.action === "admin.employment.pause") {
+              parentReachedAudit.resolve();
+              await releaseParent.promise;
+            }
+            await participants.auditLogWriter.recordAuditLog(input);
+          },
         },
-      },
-    }));
+      };
+    });
 
     const parent = parentPause.execute({ command: "pause", employmentId: fixture.employmentId });
     try {
@@ -1188,14 +1217,18 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     await clearAssignmentEffects(enqueueRebuildJobs);
     const auditFailure = new Error("audit unavailable");
     const unitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const lifecycle = assignmentLifecycleCommand(fixture.now, unitOfWork, (tx) => ({
-      auditService: {
-        ...tx.auditService,
-        recordAuditLog: async () => {
-          throw auditFailure;
+    const lifecycle = assignmentLifecycleCommand(unitOfWork, (tx) => {
+      const participants = bindManageOrganizationResponsibilityAssignmentLifecycleParticipants(tx);
+      return {
+        ...participants,
+        auditLogWriter: {
+          ...participants.auditLogWriter,
+          recordAuditLog: async () => {
+            throw auditFailure;
+          },
         },
-      },
-    }));
+      };
+    });
     const authorization = await authorizeBothEndpoints(fixture);
 
     expect(
@@ -1213,12 +1246,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const before = await assignmentFacts();
     producer.mockClear();
     const sentinel = new Error("fail after real dirty write");
+    const { source } = createUnitOfWork(fixture.now, producer);
     const command = withTestFullOrganizationResponsibilityAuthorization(
-      assignmentLifecycleCommand(fixture.now, createUnitOfWork(fixture.now, producer), (tx) => ({
-        userDocumentInvalidation: {
-          recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, sentinel),
-        },
-      })),
+      createManageOrganizationResponsibilityAssignmentLifecycleUseCase({
+        ...source,
+        recordUserDocumentChanges: failAfter(source.recordUserDocumentChanges, sentinel),
+      }),
     );
     expect(await captureRejection(command.execute({ id: assignmentId, command: "end" }))).toBe(sentinel);
     expect(await assignmentFacts()).toEqual(before);
@@ -1902,20 +1935,15 @@ function createUnitOfWork(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = getHarness().db,
 ) {
-  return createDocumentCommandUnitOfWork({
-    sourceDb: getHarness().db,
-    db,
-    clock: { nowDate: () => now },
-    enqueueRebuildJobs,
-    warn,
-  });
+  const options = { sourceDb: getHarness().db, clock: { nowDate: () => now }, enqueueRebuildJobs, warn };
+  return {
+    source: createTestSourceCommandDependencies(options),
+  };
 }
 
-type UnitOfWorkPorts<Uow> = Uow extends UnitOfWorkPort<infer Ports> ? Ports : never;
-
-type TxOverrides = (tx: TransactionContext<AdminApiTxPorts>) => Partial<AdminApiTxPorts>;
+type ResignationParticipants = ReturnType<typeof bindResignationParticipants>;
+type TxOverrides = (tx: ResignationParticipants) => Partial<ResignationParticipants>;
 
 function directoryCommands(
   now: Date,
@@ -1930,45 +1958,55 @@ function directoryCommands(
     overrides?: TxOverrides;
   } = {},
 ) {
-  return createAdminApiUseCases({
-    clock: { nowDate: () => now },
-    unitOfWork: mapUnitOfWork(uow, (tx) => ({ ...tx, ...overrides(tx) })),
-    userReader: createAdminApiRepositories(getHarness().db).user,
-    subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(subjectIdentifier, now),
-    sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke }) },
-  });
+  return createAdminApiCommands(
+    {
+      source: uow.source,
+      userReader: createAdminApiRepositories(getHarness().db).user,
+      subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(subjectIdentifier, now),
+      sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke }) },
+    },
+    (tx, recordUserDocumentChanges) => {
+      const participants = bindResignationParticipants(tx, recordUserDocumentChanges);
+      return { ...participants, ...overrides(participants) };
+    },
+  );
 }
 
-function availabilityCommand(now: Date, uow: ReturnType<typeof createUnitOfWork>, overrides?: TxOverrides) {
-  return directoryCommands(now, uow, { overrides }).employment.changeEmploymentAvailability;
+function availabilityCommand(
+  uow: ReturnType<typeof createUnitOfWork>,
+  bind?: typeof bindChangeEmploymentAvailabilityParticipants,
+) {
+  return createChangeEmploymentAvailabilityUseCase(uow.source, bind);
 }
 
-function assignmentLifecycleCommand(now: Date, uow: ReturnType<typeof createUnitOfWork>, overrides?: TxOverrides) {
-  return directoryCommands(now, uow, { overrides }).organizationResponsibility.manageAssignmentLifecycle;
+function assignmentLifecycleCommand(
+  uow: ReturnType<typeof createUnitOfWork>,
+  bind?: typeof bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
+) {
+  return createManageOrganizationResponsibilityAssignmentLifecycleUseCase(uow.source, bind);
 }
 
 function createOrganizationCommand(
   uow: ReturnType<typeof createUnitOfWork>,
   overrides: (
-    tx: TransactionContext<AdminApiTxPorts>,
-  ) => Partial<UnitOfWorkPorts<Parameters<typeof createOrganizationService>[0]["uow"]>> = () => ({}),
+    tx: ReturnType<typeof bindOrganizationParticipants>,
+  ) => Partial<ReturnType<typeof bindOrganizationParticipants>> = () => ({}),
 ) {
   const repositories = createAdminApiRepositories(getHarness().db);
-  return createOrganizationService({
-    organizationRepository: repositories.organization,
-    customAttributeDefinitions: repositories.customAttribute,
-    responsibilityReader: repositories.organizationResponsibility,
-
-    uow: mapUnitOfWork(uow, (tx) => ({
-      organizationRepository: tx.repositories.organization,
-      customAttributeDefinitions: tx.repositories.customAttribute,
-      auditService: tx.auditService,
-      responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-      userDocumentInvalidation: tx.userDocumentInvalidation,
-      organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-      ...overrides(tx),
-    })),
-  });
+  return {
+    ...createOrganizationQueries({
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
+    }),
+    ...createOrganizationCommands(
+      { ...uow.source, organizationRepository: repositories.organization },
+      (tx, source) => {
+        const participants = bindOrganizationParticipants(tx, source);
+        return { ...participants, ...overrides(participants) };
+      },
+    ),
+  };
 }
 
 function resignCommand(
@@ -2044,41 +2082,36 @@ function createRawUseCase(
   beforeInsert?: () => Promise<void>,
 ) {
   const unitOfWork = createUnitOfWork(now, enqueueRebuildJobs, warn);
-  return directoryCommands(now, unitOfWork, {
-    overrides: (tx) => ({
-      repositories: {
-        ...tx.repositories,
-        organizationResponsibility: {
-          ...tx.repositories.organizationResponsibility,
-          async createAssignmentRecord(input, readScope) {
-            await beforeInsert?.();
-            return await tx.repositories.organizationResponsibility.createAssignmentRecord(input, readScope);
-          },
+  return createCreateOrganizationResponsibilityAssignmentUseCase(unitOfWork.source, (tx) => {
+    const participants = bindCreateOrganizationResponsibilityAssignmentParticipants(tx);
+    return {
+      ...participants,
+      assignmentStore: {
+        ...participants.assignmentStore,
+        async createAssignmentRecord(input, readScope) {
+          await beforeInsert?.();
+          return await participants.assignmentStore.createAssignmentRecord(input, readScope);
         },
       },
-    }),
-  }).organizationResponsibility.createAssignment;
+    };
+  });
 }
 
 function createLifecycleUseCase(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = getHarness().db,
 ) {
-  return withTestFullOrganizationResponsibilityAuthorization(
-    createRawLifecycleUseCase(now, enqueueRebuildJobs, warn, db),
-  );
+  return withTestFullOrganizationResponsibilityAuthorization(createRawLifecycleUseCase(now, enqueueRebuildJobs, warn));
 }
 
 function createRawLifecycleUseCase(
   now: Date,
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
   warn = mock(() => undefined),
-  db: DbClient = getHarness().db,
 ) {
-  const unitOfWork = createUnitOfWork(now, enqueueRebuildJobs, warn, db);
-  return assignmentLifecycleCommand(now, unitOfWork);
+  const unitOfWork = createUnitOfWork(now, enqueueRebuildJobs, warn);
+  return assignmentLifecycleCommand(unitOfWork);
 }
 
 function createEmploymentAvailabilityUseCase(
@@ -2086,7 +2119,7 @@ function createEmploymentAvailabilityUseCase(
   enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1],
 ) {
   const unitOfWork = createUnitOfWork(now, enqueueRebuildJobs);
-  return availabilityCommand(now, unitOfWork);
+  return availabilityCommand(unitOfWork);
 }
 
 function createPostgresSubjectAccessLifecycle(subjectIdentifier: string | undefined, now: Date) {
@@ -2177,34 +2210,14 @@ function createHistoryParentCommands(
   return {
     endEmployment: directoryCommands(now, uow).employment.endEmployment,
     organization: createOrganizationCommand(uow),
-    position: createPositionService({
-      positionRepository: repositories.position,
-      customAttributeDefinitions: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) => ({
-        positionRepository: tx.repositories.position,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
-    }),
-    user: createUserService({
+    position: createPositionCommands(uow.source),
+    user: createAdminUserCommands({
+      ...uow.source,
       userRepository: repositories.user,
-      customAttributeDefinitions: repositories.customAttribute,
-      employmentRepository: repositories.employment,
-      roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
-      roleRepository: repositories.role,
-
       passwordHasher: { hashPassword: async (password) => `hash:${password}` },
       random: { uuid: randomUUID, password: () => "Random123!" },
       sessionRevocation: { revokeUserSessions: async () => undefined },
       subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(fixture.subjectIdentifier, now),
-      uow: mapUnitOfWork(uow, (tx) => ({
-        userRepository: tx.repositories.user,
-        customAttributeDefinitions: tx.repositories.customAttribute,
-        auditService: tx.auditService,
-        subjectAccessMutation: tx.subjectAccessMutation,
-        userDocumentInvalidation: tx.userDocumentInvalidation,
-      })),
     }),
   };
 }

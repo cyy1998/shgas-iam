@@ -88,7 +88,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    pnpm --filter @iam/backend iam-ops organization-document verify
    ```
 
-   使用一次性 Ops 容器时将 JSON 只读挂载并以 `compose run -e 变量名` 显式传入凭据。`initialize source` 在单事务创建初始对象并登记构建（相同输入可重跑且保留已有密码/凭据，事实冲突则报错）；`initialize access` 核对 PG Document 与 Redis Facts 后仅补齐缺失屏障（遇 `*-pending` 待 Worker 收敛后重试）。
+   使用一次性 Ops 容器时将 JSON 只读挂载并以 `compose run -e 变量名` 显式传入凭据。`initialize source` 先在单事务创建初始对象（相同输入可重跑且保留已有密码/凭据，事实冲突则报错），提交后再依次登记用户与组织文档回填；`initialize access` 核对 PG Document 与 Redis Facts 后仅补齐缺失屏障（遇 `*-pending` 待 Worker 收敛后重试）。
 
 5. **发布网关路由并放流**：按[网关管理](apisix-gateway-release.md)发布目标环境配置，经受限入口通过[完成检查](#完成检查与回退)后开放公共流量。
 

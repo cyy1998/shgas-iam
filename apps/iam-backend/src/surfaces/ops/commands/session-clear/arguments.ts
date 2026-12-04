@@ -43,4 +43,3 @@ export function parseSessionClearArgs(argv: string[]) {
       : z.coerce.number().int().positive().max(300_000).parse(values["deadline-ms"]);
   return { mode, layout, owner, kernelNamespace, customNamespace, oidcNamespace, deadlineMs };
 }
-export type SessionClearInput = ReturnType<typeof parseSessionClearArgs>;

@@ -1,31 +1,24 @@
+import type { PositionCommands } from "@backend/directory/position/admin-commands";
+import type { PositionQueries } from "@backend/directory/position/admin-queries";
+import {
+  PositionCreateDtoSchema,
+  PositionPaginationQueryDtoSchema,
+  PositionUpdateDtoSchema,
+} from "@backend/directory/position/admin-schema";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { paginate } from "@backend/surfaces/admin/lib/pagination/paginate";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  PositionCreateDtoSchema,
-  PositionPaginationQueryDtoSchema,
-  PositionUpdateDtoSchema,
-} from "@backend/surfaces/admin/services/position/position.schema";
-import type { PositionService } from "@backend/surfaces/admin/services/position/position.service";
+import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { PositionStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";
 
 export interface CreatePositionAdapterDeps {
-  positionService: Pick<
-    PositionService,
-    | "deletePosition"
-    | "getPositionDetailByCode"
-    | "searchPositionsFuzzy"
-    | "setPosition"
-    | "updatePosition"
-    | "updatePositionStatus"
-  >;
+  positionService: PositionCommands & PositionQueries;
 }
 
 export function createPositionAdapter(deps: CreatePositionAdapterDeps) {

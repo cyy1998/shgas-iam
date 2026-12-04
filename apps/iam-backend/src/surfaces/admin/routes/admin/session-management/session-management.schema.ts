@@ -1,24 +1,22 @@
+import { createPageResultSchema } from "@backend/directory/admin/pagination";
 import { CapturedSessionSchema } from "@backend/identity/session-kernel";
-import { createPageResultSchema } from "@backend/surfaces/admin/lib/pagination/schema";
-import {
-  AdminLoginRestrictionReleaseResultSchema,
-  AdminSessionRevokeResultSchema,
-} from "@backend/surfaces/admin/services/session-management/session-management.schema";
 import type {
   AdminLoginRestrictionListResult,
   AdminLoginRestrictionReleaseResult,
   AdminSessionListResult,
   AdminSessionRevokeResult,
-} from "@backend/surfaces/admin/services/session-management/session-management.type";
+} from "@backend/identity/session-management/admin-schema";
 import {
   AdminLoginRestrictionCause,
+  AdminLoginRestrictionReleaseResultSchema,
   AdminLoginRestrictionTriggerMethod,
   AdminSessionAccountStatus,
   AdminSessionAuthMethod,
   AdminSessionBrowser,
   AdminSessionDeviceType,
   AdminSessionOperatingSystem,
-} from "@backend/surfaces/admin/services/session-management/session-management.type";
+  AdminSessionRevokeResultSchema,
+} from "@backend/identity/session-management/admin-schema";
 import { z } from "zod";
 
 export const SessionManagementListSessionsInputSchema = z

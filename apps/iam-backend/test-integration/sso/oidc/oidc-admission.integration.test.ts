@@ -3,7 +3,7 @@ import { publishUserDocument } from "@backend/documents/core/testing";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import type { OidcAuthorizationOptions } from "@backend/protocols/oidc";
+import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
 import type { OidcTokenResponse } from "@backend/protocols/oidc/wire";
 import { ClientSsoProtocol, OidcScope, UserType } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";

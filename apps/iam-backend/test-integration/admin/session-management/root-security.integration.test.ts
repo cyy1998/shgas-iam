@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createAdminAuditService } from "@backend/directory/admin/audit";
+import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
+import { createAdminClientCommands } from "@backend/directory/client/admin-commands";
+import { createClientRepository } from "@backend/directory/client/admin-queries";
+import {
+  bindClientSsoTransaction,
+  createClientSsoRepository,
+  createClientSsoService,
+} from "@backend/directory/client/sso-admin";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import {
@@ -15,6 +24,8 @@ import {
   type UserSession,
 } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
+import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin-schema";
+import { AdminLoginStateAuditFailedAfterEffectError } from "@backend/identity/session-management/internal/errors";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessBarrier,
@@ -23,7 +34,7 @@ import {
 } from "@backend/identity/subject-access";
 import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
-import type { DbClient } from "@backend/platform/db";
+import type { DbTransaction } from "@backend/platform/db";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
 import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
@@ -34,28 +45,24 @@ import { createRouter } from "@backend/platform/http/core/create-router";
 import type { TierMiddleware } from "@backend/platform/http/core/define-config";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
-import { createUnitOfWork, mapUnitOfWork } from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
 import appConfig from "@backend/surfaces/admin/app.config";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createRootSecurityComposition } from "@backend/surfaces/admin/composition/root-security";
-import { createClientSsoSnapshotManagement } from "@backend/surfaces/admin/composition/services/client-sso-snapshots";
-import { createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
+import {
+  createAdminApiCommands,
+  createAdminApiRepositories,
+  createAdminSourceCommandDependencies,
+  createClientSsoSnapshotManagement,
+  createRootSecurityComposition,
+} from "@backend/surfaces/admin/bootstrap";
 import { router } from "@backend/surfaces/admin/lib/trpc";
+import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
+import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
 import {
   SessionManagementRevokeSessionsInputSchema,
   SessionManagementSessionListResultVoSchema,
 } from "@backend/surfaces/admin/routes/admin/session-management/session-management.schema";
+import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import { AdminMutationCommittedError } from "@backend/surfaces/admin/services/admin-mutation/admin-mutation";
-import { createAuditRepository } from "@backend/surfaces/admin/services/audit/audit.repository";
-import { createAdminAuditService } from "@backend/surfaces/admin/services/audit/audit.service";
-import { createClientRepository } from "@backend/surfaces/admin/services/client/client.repository";
-import { createClientService } from "@backend/surfaces/admin/services/client/client.service";
-import { createClientSsoRepository } from "@backend/surfaces/admin/services/client-sso/client-sso.repository";
-import { createClientSsoService } from "@backend/surfaces/admin/services/client-sso/client-sso.service";
-import { AdminLoginStateAuditFailedAfterEffectError } from "@backend/surfaces/admin/services/session-management/session-management.error";
-import { AdminSessionRevokeResultSchema } from "@backend/surfaces/admin/services/session-management/session-management.schema";
 import {
   addTestAdminAuthorizationMiddleware,
   testAdminAuthorizationPolicy,
@@ -139,17 +146,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       },
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
-    const unitOfWork = createAdminApiUnitOfWork({
-      db: getPg().db,
-      logger,
-      clock: { nowDate: () => new Date() },
-      organizationDocumentJobProducer: {
-        async enqueueOutboxEntries() {
-          return { enqueued: 0 };
-        },
-      },
-      userDocumentJobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) },
-    });
+    const userDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) };
     let failAudit = false;
     let unavailable = false;
     const barrierScope = await getRedis().openScope("admin-api", ["redis", "observer"]);
@@ -174,6 +171,12 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       random,
       store: createRedisLoginRestrictionStore({ redis: barrierScope.clients.redis }),
     });
+    const source = createAdminSourceCommandDependencies({
+      db: getPg().db,
+      clock,
+      logger,
+      jobProducer: userDocumentJobProducer,
+    });
     const candidate = createRootSecurityComposition({
       kernel: compositionKernel,
       barrier: {
@@ -193,13 +196,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         passwordHasher: { hashPassword: async (value) => `hash:${value}` },
         random: { uuid: randomUUID, password: () => "New-Password-183" },
         subjectAccessLifecycle,
-        uow: mapUnitOfWork(unitOfWork, (tx) => ({
-          userRepository: tx.repositories.user,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          subjectAccessMutation: tx.subjectAccessMutation,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        })),
+        ...source,
       },
       sessions: {
         users: repositories.user,
@@ -239,15 +236,18 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         kernel.forOperation(operation).resolveClientSessionForUse({ userSessionId, clientSessionId, clientId }),
       );
     }
-    const useCases = createAdminApiUseCases({
-      clock,
+    const useCases = createAdminApiCommands({
+      source,
       sessionRevocation: candidate.lifecycleRevocation,
       subjectAccessLifecycle,
-      unitOfWork,
       userReader: repositories.user,
     });
     return {
       ...candidate,
+      sessionManagementAdapter: createSessionManagementAdapter({
+        sessionManagementService: candidate.sessionManagement,
+      }),
+      userAdapter: createUserAdapter({ userService: candidate.user, random: { password: () => "New-Password-183" } }),
       useCases,
       barrier,
       redis: barrierScope.clients.redis,
@@ -883,7 +883,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
         },
       },
     });
-    const failure = await captureRejection(management.service.deleteClient(code));
+    const failure = await captureRejection(management.deleteClient(code));
     expect(failure).toMatchObject({ code: DirectoryErrorCode.ClientHasRole, httpStatus: 409 });
     const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
     const audits = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code } });
@@ -910,14 +910,14 @@ test.each(["confirmed", "unknown"] as const)(
       });
       const clientCache = createGenericClientCacheInvalidation({ redis: f.redis });
       const { management, snapshots } = clientSsoManagement(f, { clientCache });
-      await management.service.selectProtocol(code, {
+      await management.selectProtocol(code, {
         protocol: ClientSsoProtocol.Oidc,
         clientType: OidcClientType.Confidential,
         redirectUris: ["https://client.example/callback"],
         postLogoutRedirectUris: [],
         allowedScopes: [OidcScope.OpenId],
       });
-      await management.service.setEnabled(code, true);
+      await management.setEnabled(code, true);
       const before = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
       if (!before) throw new Error("Client fixture missing");
       const original = await f.create(f.account.subjectIdentifier, code);
@@ -941,27 +941,25 @@ test.each(["confirmed", "unknown"] as const)(
       expect(beforeRotation).toMatchObject({ clientSecret: "original-internal-secret" });
       await f.redis.set("cache:client:secret:rotated-internal-secret", "stale-new-alias");
       const commitFailure = new Error("COMMIT acknowledgement lost");
-      const service = createClientService({
+      const service = createAdminClientCommands({
         clientRepository: createClientRepository(getPg().db),
-        clientCache,
-        clientRuntimeInvalidation: snapshots,
-        clientMutationLogger: f.logger,
-        management: management.service,
+        ...clientCache,
+        invalidateRuntimeSnapshot: snapshots.invalidateClient,
+        logger: f.logger,
+        saveClientDetails: management.save,
+        deleteClient: management.deleteClient,
         uow: createUnitOfWork({
           db:
             commit === "confirmed"
               ? getPg().db
               : {
-                  async transaction<T>(work: (tx: DbClient) => Promise<T>): Promise<T> {
+                  async transaction<T>(work: (tx: DbTransaction) => Promise<T>): Promise<T> {
                     await getPg().db.transaction(work);
                     throw commitFailure;
                   },
                 },
           logger: f.logger,
-          createTxPorts: (tx) => ({
-            clientRepository: createClientRepository(tx),
-            auditService: createAdminAuditService({ auditRepository: createAuditRepository(tx) }),
-          }),
+          createTxPorts: (db, { observability }) => ({ db, observability }),
         }),
       });
 
@@ -1009,8 +1007,8 @@ test.each(["disable", "delete"] as const)(
       const { management } = clientSsoManagement(f);
 
       const result = await (operation === "disable"
-        ? management.service.save(code, { status: ClientStatus.Disable })
-        : management.service.deleteClient(code));
+        ? management.save(code, { status: ClientStatus.Disable })
+        : management.deleteClient(code));
       const values = await f.redisObserver.mget(...keys);
       const current = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
 
@@ -1149,11 +1147,11 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
       { status: ClientStatus.Disable },
       { status: ClientStatus.Enable },
     ]) {
-      await management.service.save(code, patch);
+      await management.save(code, patch);
       expect((await f.resolveChild(original.child)).status).toBe("resolved");
     }
     const app = authenticatedApp(f);
-    mountAdminRpc(app, { clientSso: management.trpc });
+    mountAdminRpc(app, { clientSso: createClientSsoAdapter(management).trpc });
     const headers = adminHeaders(other.bearer);
     f.scope.failNext("revoke");
     const unknown = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
@@ -1363,30 +1361,26 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     const warm = await snapshots.client.acquire(code);
     expect(warm.kind).toBe("present");
     const auditFailure = new Error("Injected audit rejection");
-    const auditRejected = createClientSsoService({
-      client: createClientSsoRepository(getPg().db),
-      uow: createUnitOfWork({
-        db: getPg().db,
+    const auditRejected = createClientSsoService(
+      {
+        client: createClientSsoRepository(getPg().db),
+        uow: createSourceUnitOfWork(getPg().db, f.logger),
+        invalidateRuntimeSnapshot: snapshots.invalidateClient,
         logger: f.logger,
-        createTxPorts: (tx) => ({
-          client: createClientSsoRepository(tx),
-          audit: {
-            async recordAuditLog() {
-              throw auditFailure;
-            },
-          },
-        }),
-      }),
-      invalidation: snapshots,
-      logger: f.logger,
-
-      credentials: {
-        create: () => {
+        createCredential: () => {
           throw new Error("Deletion cannot rotate credentials");
         },
+        sessionTermination: f.lifecycleRevocation,
       },
-      sessionTermination: f.lifecycleRevocation,
-    });
+      (tx) => ({
+        ...bindClientSsoTransaction(tx),
+        audit: {
+          async recordAuditLog() {
+            throw auditFailure;
+          },
+        },
+      }),
+    );
     expect(await captureRejection(auditRejected.deleteClient(code))).toBe(auditFailure);
     const rolledBack = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(rolledBack?.isDelete).toBe(false);
@@ -1407,7 +1401,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
       },
     });
     const uncertain = clientSsoManagement(f, { db: uncertainDb });
-    const outcome = await captureRejection(uncertain.management.service.deleteClient(code));
+    const outcome = await captureRejection(uncertain.management.deleteClient(code));
     expect(outcome).toBe(unknownCommit);
     expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
     const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });

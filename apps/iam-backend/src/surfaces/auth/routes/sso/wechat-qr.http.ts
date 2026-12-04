@@ -1,23 +1,19 @@
+import type {
+  AuthorizedWechatQrBinding,
+  PrepareWechatQrContinuation,
+  WechatQrBindingUseCase,
+  WechatQrCompletionUseCase,
+  WechatQrDesktopContinuation,
+  WechatQrDesktopStartUseCase,
+  WechatQrMobileUseCase,
+  WechatQrState,
+} from "@backend/identity/authentication/wechat-qr";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import type { OpenBindings } from "@backend/surfaces/auth/routes/open/open.type";
 import type { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
-import { getApiAuditRequestContext } from "@backend/surfaces/auth/services/audit/audit.context";
-import type {
-  AuthorizedWechatQrBinding,
-  WechatQrState,
-} from "@backend/surfaces/auth/services/authentication/wechat-qr.state";
-import type {
-  WechatQrDesktopStartUseCase,
-  WechatQrMobileUseCase,
-} from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr.use-case";
-import type { WechatQrBindingUseCase } from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-binding.use-case";
-import type {
-  PrepareWechatQrContinuation,
-  WechatQrCompletionUseCase,
-  WechatQrDesktopContinuation,
-} from "@backend/surfaces/auth/use-cases/authentication/wechat-qr/wechat-qr-completion.use-case";
 import {
   IMAGE_CAPTCHA_PROOF_HEADER,
   WechatQrBindPasswordSchema,
@@ -122,7 +118,7 @@ export function createWechatQrDesktopRouter(options: {
       return c.json(resp.ok({ decision: "continue" }));
     };
     function auditContext(c: Context, suffix: string) {
-      return { ...getApiAuditRequestContext(c), route: `/auth/wechat-qr/:requestId/${suffix}` };
+      return { ...getAuditRequestContext(c, "auth-api"), route: `/auth/wechat-qr/:requestId/${suffix}` };
     }
     router.post("/:requestId/complete", async (c) => {
       const requestId = WechatQrIdSchema.safeParse(c.req.param("requestId"));

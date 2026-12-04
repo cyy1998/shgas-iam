@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
+import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
@@ -20,13 +21,13 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso";
-import { createOidcAuthorization, OidcProtocolError } from "@backend/protocols/oidc";
-import { createAuthApiApp } from "@backend/surfaces/auth/app";
+import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
+import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
+import { OidcProtocolError } from "@backend/protocols/oidc/errors";
 import appConfig from "@backend/surfaces/auth/app.config";
-import { createAuthApiComposition } from "@backend/surfaces/auth/composition";
+import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
-import { mobileCodeCooldownKey } from "@backend/surfaces/auth/services/mobile/mobile-code-cooldown";
 import {
   AuthErrorCode,
   IMAGE_CAPTCHA_PROOF_HEADER,

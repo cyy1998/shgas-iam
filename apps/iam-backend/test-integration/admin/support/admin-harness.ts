@@ -1,6 +1,10 @@
 import { mock } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import {
+  createAdminAuthorizationPolicy,
+  createHrAdministrationScopeResolver,
+} from "@backend/directory/authorization/admin";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessBarrier,
@@ -22,33 +26,33 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { type CreateAdminApiUnitOfWorkOptions, createAdminApiUnitOfWork } from "@backend/surfaces/admin/composition/tx";
+import { createAdminApiComposition, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
-import { createAdminAuthorizationPolicy } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.policy";
-import { createHrAdministrationScopeResolver } from "@backend/surfaces/admin/services/admin-authorization/hr-administration-scope.resolver";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createUserDocumentSourceConsumer } from "./user-document-workflow";
 
-export function createDocumentCommandUnitOfWork({
+type DirectoryCommandOptions = Parameters<typeof createAdminDirectoryCommandDependencies>[0];
+
+export function createTestSourceCommandDependencies({
   sourceDb,
-  db = sourceDb,
   clock,
   enqueueRebuildJobs,
   warn = mock(() => undefined),
   organizationDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) },
-}: Pick<CreateAdminApiUnitOfWorkOptions, "clock"> &
-  Partial<Pick<CreateAdminApiUnitOfWorkOptions, "db" | "organizationDocumentJobProducer">> & {
-    sourceDb: Parameters<typeof createUserDocumentSourceConsumer>[0];
-    enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
-    warn?: CreateAdminApiUnitOfWorkOptions["logger"]["warn"];
-  }) {
-  return createAdminApiUnitOfWork({
-    db,
+}: {
+  sourceDb: DirectoryCommandOptions["db"];
+  clock: DirectoryCommandOptions["clock"];
+  enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
+  warn?: DirectoryCommandOptions["logger"]["warn"];
+  organizationDocumentJobProducer?: DirectoryCommandOptions["organizationDocumentJobProducer"];
+}) {
+  return createAdminDirectoryCommandDependencies({
+    db: sourceDb,
     clock,
     logger: { error: mock(() => undefined), warn },
     organizationDocumentJobProducer,
-    userDocumentJobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
+    jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
   });
 }
 
@@ -167,19 +171,8 @@ export function useFullStackAdminHarness() {
       IAM_ADMIN_API_LOG_LEVEL: "silent",
     };
     const env = readAdminApiEnv({ ...process.env, ...overrides });
-    const previous = new Map(Object.keys(overrides).map((key) => [key, process.env[key]]));
-    Object.assign(process.env, overrides);
-    const { default: app, closeAdminApi } = await (async () => {
-      try {
-        return await import("@backend/surfaces/admin/app");
-      } finally {
-        for (const [key, value] of previous) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      }
-    })();
-    redisHarness.registerStopExecutor(closeAdminApi);
+    const { app, close } = await createAdminApiComposition({ env });
+    redisHarness.registerStopExecutor(close);
 
     const random = { uuid: randomUUID };
     const clock = { nowDate: () => new Date() };

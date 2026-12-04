@@ -1,4 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
+import { bindPositionParticipants, createPositionCommands } from "@backend/directory/position/admin-commands";
+import {
+  PositionCodeExistsError,
+  PositionHasEmploymentError,
+  PositionNotFoundError,
+} from "@backend/directory/position/admin-schema";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { auditLogs, positions, userDocumentRebuildStates } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -9,29 +15,23 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import {
-  PositionCodeExistsError,
-  PositionHasEmploymentError,
-  PositionNotFoundError,
-} from "@backend/surfaces/admin/services/position/contracts";
-import type { AdminPositionTransactionPorts } from "@backend/surfaces/admin/services/position/position.service";
-import { createPositionService } from "@backend/surfaces/admin/services/position/position.service";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { EmploymentStatus, PositionStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createDocumentCommandUnitOfWork, failAfter } from "../support/admin-harness";
+import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
+
+type PositionParticipants = ReturnType<typeof bindPositionParticipants>;
 
 const getHarness = useDrizzlePostgresTestHarness();
 
 function createCommand(
-  decorate: (tx: AdminPositionTransactionPorts) => AdminPositionTransactionPorts = (tx) => tx,
+  decorate: (tx: PositionParticipants) => PositionParticipants = (tx) => tx,
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["position-job"] })),
 ) {
   const warn = mock(() => undefined);
   const repositories = createAdminApiRepositories(getHarness().db);
-  const uow = createDocumentCommandUnitOfWork({
+  const uow = createTestSourceCommandDependencies({
     sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
     enqueueRebuildJobs,
@@ -40,18 +40,7 @@ function createCommand(
   return {
     enqueueRebuildJobs,
     warn,
-    service: createPositionService({
-      positionRepository: repositories.position,
-      customAttributeDefinitions: repositories.customAttribute,
-      uow: mapUnitOfWork(uow, (tx) =>
-        decorate({
-          positionRepository: tx.repositories.position,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-        }),
-      ),
-    }),
+    service: createPositionCommands(uow, (tx, source) => decorate(bindPositionParticipants(tx, source))),
   };
 }
 

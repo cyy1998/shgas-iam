@@ -1,13 +1,13 @@
 import type { InternalUserDocumentQueryService } from "@backend/documents/core/user";
 import { InternalUserDocumentSearchUnavailableError } from "@backend/documents/core/user";
 import { type UserDocumentSearchService, UserDocumentSearchUnavailableError } from "@backend/documents/core/user/query";
+import type { RegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
 import { getContextValue } from "@backend/platform/http/core/request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
   getApiAuditRequestContext,
   getInternalAuditActor,
-} from "@backend/surfaces/integration/services/audit/audit.context";
-import type { RegisterPurveyorContactUseCase } from "@backend/surfaces/integration/use-cases/internal/register-purveyor-contact/register-purveyor-contact.use-case";
+} from "@backend/surfaces/integration/middlewares/audit-context";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { createInternalHandlerBudget } from "../_handler-budget";
@@ -17,7 +17,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_USER_HANDLER_TIMEOUT_MS } from 
 
 export interface CreateUserHandlersDeps {
   handlerBudgetMs?: number;
-  registerPurveyorContact: Pick<RegisterPurveyorContactUseCase, "execute">;
+  registerPurveyorContact: RegisterPurveyorContactUseCase;
   userDocumentSearch: Pick<UserDocumentSearchService, "searchParsedDocuments">;
   internalUserDocumentQuery: Pick<InternalUserDocumentQueryService, "getDetailByUsername">;
 }

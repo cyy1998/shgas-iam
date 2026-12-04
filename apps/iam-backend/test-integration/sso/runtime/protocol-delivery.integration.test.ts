@@ -8,10 +8,10 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { createSsoApiApp } from "@backend/surfaces/sso/app";
-import { createProtocolOperations } from "@backend/surfaces/sso/composition/sessions";
+import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
@@ -68,7 +68,7 @@ test("standalone managed login appends an audit and serves the two canonical del
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const operations = createProtocolOperations(
+  const { operations } = createSubjectAccessRuntime(
     kernel,
     createSubjectAccessBarrier({
       clock: { nowDate: () => new Date() },

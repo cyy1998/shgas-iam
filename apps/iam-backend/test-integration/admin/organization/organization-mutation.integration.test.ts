@@ -9,6 +9,10 @@ import {
   OrganizationUpdateDtoSchema,
 } from "@backend/directory/domain/organization";
 import {
+  bindOrganizationParticipants,
+  createOrganizationCommands,
+} from "@backend/directory/organization/admin-commands";
+import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@backend/documents/core/organization";
@@ -37,10 +41,7 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { mapUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import type { AdminOrganizationTransactionPorts } from "@backend/surfaces/admin/services/organization/organization.service";
-import { createOrganizationService } from "@backend/surfaces/admin/services/organization/organization.service";
+import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
   OrganizationLevel,
@@ -53,22 +54,24 @@ import {
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestSourceCommandDependencies,
   failAfter,
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
 
+type OrganizationParticipants = ReturnType<typeof bindOrganizationParticipants>;
+
 const getHarness = useDrizzlePostgresTestHarness();
 
 function createCommand(
-  decorate: (tx: AdminOrganizationTransactionPorts) => AdminOrganizationTransactionPorts = (tx) => tx,
+  decorate: (tx: OrganizationParticipants) => OrganizationParticipants = (tx) => tx,
   enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["organization-job"] })),
 ) {
   const warn = mock(() => undefined);
   const repositories = createAdminApiRepositories(getHarness().db);
-  const uow = createDocumentCommandUnitOfWork({
+  const uow = createTestSourceCommandDependencies({
     sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
     enqueueRebuildJobs,
@@ -77,21 +80,9 @@ function createCommand(
   return {
     enqueueRebuildJobs,
     warn,
-    service: createOrganizationService({
-      organizationRepository: repositories.organization,
-      customAttributeDefinitions: repositories.customAttribute,
-      responsibilityReader: repositories.organizationResponsibility,
-      uow: mapUnitOfWork(uow, (tx) =>
-        decorate({
-          organizationRepository: tx.repositories.organization,
-          customAttributeDefinitions: tx.repositories.customAttribute,
-          auditService: tx.auditService,
-          responsibilityParentLifecycle: tx.responsibilityParentLifecycle,
-          userDocumentInvalidation: tx.userDocumentInvalidation,
-          organizationDocumentInvalidation: tx.organizationDocumentInvalidation,
-        }),
-      ),
-    }),
+    service: createOrganizationCommands({ ...uow, organizationRepository: repositories.organization }, (tx, source) =>
+      decorate(bindOrganizationParticipants(tx, source)),
+    ),
   };
 }
 
@@ -109,7 +100,7 @@ function afterWrite<Args extends unknown[], Result>(
 function departmentInput(
   orgCode: string,
   orgName: string,
-): Parameters<ReturnType<typeof createOrganizationService>["setOrganization"]>[0] {
+): Parameters<ReturnType<typeof createOrganizationCommands>["setOrganization"]>[0] {
   return {
     orgCode,
     orgName,

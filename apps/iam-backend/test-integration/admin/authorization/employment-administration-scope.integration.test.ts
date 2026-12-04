@@ -1,17 +1,13 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
+import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
+import { createEmploymentService } from "@backend/directory/employment/admin-queries";
 import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
-import { createAdminApiRepositories } from "@backend/surfaces/admin/composition/repositories";
-import { createAdminApiUseCases } from "@backend/surfaces/admin/composition/use-cases";
-import type { AdminEmploymentAuthorization } from "@backend/surfaces/admin/services/admin-authorization/admin-employment-authorization.type";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotFoundError,
-} from "@backend/surfaces/admin/services/employment/contracts";
-import { createEmploymentService } from "@backend/surfaces/admin/services/employment/employment.service";
+import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
@@ -24,8 +20,8 @@ import {
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import {
-  createDocumentCommandUnitOfWork,
   createTestAdminPolicy,
+  createTestSourceCommandDependencies,
   grantAdminRoleToEmployment,
   seedHrActor,
 } from "../support/admin-harness";
@@ -492,19 +488,17 @@ describe("HR Employment administration scope", () => {
 function createSubject() {
   const repositories = createAdminApiRepositories(getPg().db);
   const clock = { nowDate: () => new Date("2026-08-24T00:00:00Z") };
-  const unitOfWork = createDocumentCommandUnitOfWork({
-    sourceDb: getPg().db,
-    clock,
-    enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
-  });
   const service = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
     roleRepository: repositories.role,
   });
-  const { employment } = createAdminApiUseCases({
-    clock,
-    unitOfWork,
+  const { employment } = createAdminApiCommands({
+    source: createTestSourceCommandDependencies({
+      sourceDb: getPg().db,
+      clock,
+      enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
+    }),
     userReader: repositories.user,
     sessionRevocation: {
       prepareUserSessionRevocation: async () => {

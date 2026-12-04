@@ -17,6 +17,7 @@ import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@ba
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
+import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { runUserDocumentBackfillCommand } from "@backend/surfaces/ops/commands/user-document/user-document-backfill";
 import {
   runUserDocumentPostgresGateCommand,
@@ -24,7 +25,6 @@ import {
   userDocumentGateExitCode,
 } from "@backend/surfaces/ops/commands/user-document/user-document-readiness";
 import { parseUserDocumentRepairArgs } from "@backend/surfaces/ops/commands/user-document/user-document-repair";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/composition/user-document-readiness-command";
 import { parseUserDocumentCommandEnv } from "@backend/surfaces/ops/env";
 import {
   ClientDelegationStatus,

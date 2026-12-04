@@ -1,12 +1,12 @@
 import { expect, mock, spyOn, test } from "bun:test";
-import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   AdminLoginStateAuditFailedAfterEffectError,
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
-} from "@backend/surfaces/admin/services/session-management/session-management.error";
+} from "@backend/identity/session-management/internal/errors";
+import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   addTestAdminAuthorizationMiddleware,
   testAdminAuthorizationPolicy,

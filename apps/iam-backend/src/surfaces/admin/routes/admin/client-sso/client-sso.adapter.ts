@@ -1,20 +1,22 @@
+import type { ClientSsoService } from "@backend/directory/client/sso-admin";
+import {
+  ClientSsoDetailSchema,
+  ClientSsoEnabledSchema,
+  ClientSsoSaveSchema,
+  ClientSsoSelectSchema,
+  ClientSsoTargetSchema,
+} from "@backend/directory/client/sso-schema";
+import { ClientCredentialValueSchema } from "@backend/identity/client-snapshot/credentials";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/services/admin-authorization/admin-authorization.context";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
-import {
-  ClientSsoDetailSchema,
-  ClientSsoEnabledSchema,
-  ClientSsoSaveSchema,
-  ClientSsoSecretSchema,
-  ClientSsoSelectSchema,
-  ClientSsoTargetSchema,
-} from "@backend/surfaces/admin/services/client-sso/client-sso.schema";
-import type { ClientSsoService } from "@backend/surfaces/admin/services/client-sso/client-sso.service";
+import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { Context } from "hono";
+
+const ClientSsoSecretSchema = ClientCredentialValueSchema.nullable();
 
 export function createClientSsoAdapter(service: ClientSsoService) {
   const target = ClientSsoTargetSchema;

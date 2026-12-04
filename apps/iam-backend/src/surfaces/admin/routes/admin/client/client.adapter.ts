@@ -1,29 +1,22 @@
-import {
-  defineAdminApiMutationOperation,
-  defineAdminApiQueryOperation,
-} from "@backend/surfaces/admin/lib/admin-api-adapter";
-import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/services/audit/audit.context";
+import type { AdminClientCommands } from "@backend/directory/client/admin-commands";
+import type { AdminClientQueries } from "@backend/directory/client/admin-queries";
 import {
   ClientCreateDtoSchema,
   ClientPaginationQueryDtoSchema,
   ClientStatusUpdateDtoSchema,
   ClientUpdateDtoSchema,
-} from "@backend/surfaces/admin/services/client/client.schema";
-import type { ClientService } from "@backend/surfaces/admin/services/client/client.service";
+} from "@backend/directory/client/admin-schema";
+import {
+  defineAdminApiMutationOperation,
+  defineAdminApiQueryOperation,
+} from "@backend/surfaces/admin/lib/admin-api-adapter";
+import { router } from "@backend/surfaces/admin/lib/trpc";
+import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { Context } from "hono";
 import { z } from "zod";
 
 export interface CreateClientAdapterDeps {
-  clientService: Pick<
-    ClientService,
-    | "createClient"
-    | "deleteClient"
-    | "getClientDetailByCode"
-    | "searchClientsForAdmin"
-    | "updateClient"
-    | "updateClientStatus"
-  >;
+  clientService: Omit<AdminClientCommands, "updateClientById"> & AdminClientQueries;
 }
 
 function resolveAuditContext(context?: unknown) {

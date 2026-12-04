@@ -3,7 +3,7 @@ import {
   AfterCommitRequiredTaskError,
   consumeTransactionRollbackConfirmation,
   createUnitOfWork,
-  mapUnitOfWork,
+  NestedUnitOfWorkError,
 } from "@backend/platform/unit-of-work";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
 import { CommonErrorCode } from "@iam/contracts-core";
@@ -26,6 +26,109 @@ function createTransactionalDb<Tx>(tx: Tx) {
 }
 
 describe("createUnitOfWork", () => {
+  test.each(["same factory", "different factory"] as const)(
+    "rejects a nested transaction from the %s",
+    async (factory) => {
+      const create = () =>
+        createUnitOfWork({
+          db: createTransactionalDb({}),
+          logger: createLogger(),
+          createTxPorts: () => ({}),
+        });
+      const outer = create();
+      const inner = factory === "same factory" ? outer : create();
+      const innerCallback = mock(async () => "nested");
+
+      const caught = await captureRejection(
+        outer.transaction(async () => {
+          await Promise.resolve();
+          return await inner.transaction(innerCallback);
+        }),
+      );
+
+      expect(caught).toBeInstanceOf(NestedUnitOfWorkError);
+      expect(innerCallback).not.toHaveBeenCalled();
+      expect(consumeTransactionRollbackConfirmation(caught)).toBe(true);
+      expect(consumeTransactionRollbackConfirmation(caught)).toBe(false);
+    },
+  );
+
+  test("allows independent transactions to overlap", async () => {
+    const uow = createUnitOfWork({
+      db: createTransactionalDb({}),
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+    const firstMayFinish = Promise.withResolvers<void>();
+    const first = uow.transaction(async () => {
+      await firstMayFinish.promise;
+      return "first";
+    });
+
+    try {
+      const second = await uow.transaction(async () => "second");
+      expect(second).toBe("second");
+    } finally {
+      firstMayFinish.resolve();
+      expect(await first).toBe("first");
+    }
+  });
+
+  test("allows a new transaction in an after-commit task", async () => {
+    const events: string[] = [];
+    const uow = createUnitOfWork({
+      db: {
+        async transaction<T>(callback: (tx: object) => Promise<T>) {
+          const result = await callback({});
+          events.push("commit");
+          return result;
+        },
+      },
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+
+    await uow.transaction(async ({ afterCommit }) => {
+      afterCommit.required("new transaction", () =>
+        uow.transaction(async () => {
+          events.push("new transaction");
+        }),
+      );
+    });
+
+    expect(events).toEqual(["commit", "new transaction", "commit"]);
+  });
+
+  test("allows a continuation created inside a transaction to open a new transaction after commit", async () => {
+    const events: string[] = [];
+    const uow = createUnitOfWork({
+      db: {
+        async transaction<T>(callback: (tx: object) => Promise<T>) {
+          const result = await callback({});
+          events.push("commit");
+          return result;
+        },
+      },
+      logger: createLogger(),
+      createTxPorts: () => ({}),
+    });
+    const releaseContinuation = Promise.withResolvers<void>();
+    let continuation: Promise<string> | undefined;
+
+    await uow.transaction(async () => {
+      continuation = releaseContinuation.promise.then(() =>
+        uow.transaction(async () => {
+          events.push("continuation transaction");
+          return "continuation";
+        }),
+      );
+    });
+
+    releaseContinuation.resolve();
+    expect(await continuation).toBe("continuation");
+    expect(events).toEqual(["commit", "continuation transaction", "commit"]);
+  });
+
   test("marks only the callback error rethrown after rollback as confirmed, once", async () => {
     const failure = new Error("callback failed");
     const uow = createUnitOfWork({
@@ -385,33 +488,5 @@ describe("createImmediateUnitOfWork", () => {
       },
       "best-effort afterCommit task failed",
     ]);
-  });
-});
-
-describe("mapUnitOfWork", () => {
-  test("maps transaction ports and preserves the same afterCommit registration API", async () => {
-    const events: string[] = [];
-    const logger = createLogger();
-    const source = createUnitOfWork({
-      db: createTransactionalDb({}),
-      logger,
-      createTxPorts: () => ({ repository: { id: 1 }, hidden: true }),
-    });
-    const mapped = mapUnitOfWork(source, (tx) => ({
-      repository: tx.repository,
-      sourceAfterCommit: tx.afterCommit,
-    }));
-
-    const result = await mapped.transaction(async (tx) => {
-      expect(tx.afterCommit).toBe(tx.sourceAfterCommit);
-      events.push(`callback:${tx.repository.id}`);
-      tx.afterCommit.required("mapped.required", () => {
-        events.push("mapped.required");
-      });
-      return "mapped";
-    });
-
-    expect(result).toBe("mapped");
-    expect(events).toEqual(["callback:1", "mapped.required"]);
   });
 });
