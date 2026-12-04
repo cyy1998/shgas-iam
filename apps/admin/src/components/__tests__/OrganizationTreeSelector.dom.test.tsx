@@ -87,8 +87,10 @@ describe("OrganizationTreeSelector request filters", () => {
     fireEvent.change(input, { target: { value: "new" } });
     await act(async () => stale.reject(new Error("过期错误")));
     expect(message.error).not.toHaveBeenCalled();
+    expect(input.closest(".ant-select")).toHaveClass("ant-select-loading");
     expect(screen.queryByText("ROOT (ROOT)")).not.toBeInTheDocument();
     await act(async () => current.resolve([node("NEW")]));
+    expect(input.closest(".ant-select")).not.toHaveClass("ant-select-loading");
     expect(screen.getByText("NEW (NEW)")).toBeVisible();
     fireEvent.change(input, { target: { value: "abandoned" } });
     unmount();

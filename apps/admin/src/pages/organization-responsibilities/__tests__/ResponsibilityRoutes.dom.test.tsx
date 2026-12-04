@@ -163,6 +163,7 @@ it("selects a real organization and Employment in the global create form", async
   await user.click((await screen.findAllByText("财务部 (FIN)", { exact: true })).at(-1) ?? target);
   await user.click(type);
   await user.click(await screen.findByTitle("分管领导"));
+  expect(dialog.getByText("搜索用户、账号、组织或岗位")).toBeVisible();
   fireEvent.change(employment, { target: { value: "张三" } });
   const option = await screen.findByTitle(/张三（zhangsan）.*财务部.*财务经理（FIN-001）/);
   expect(dialog.queryByText(/任职 ID|#42/)).not.toBeInTheDocument();

@@ -51,7 +51,7 @@ export function render(ui: ReactElement, { initialEntry = "/", path = "*", ...op
   const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
 
   return {
-    user: userEvent.setup(),
+    user: userEvent.setup({ delay: null }),
     router,
     ...testingLibraryRender(ui, {
       ...options,
@@ -61,4 +61,3 @@ export function render(ui: ReactElement, { initialEntry = "/", path = "*", ...op
 }
 
 export * from "@testing-library/react";
-export { userEvent };

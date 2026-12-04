@@ -154,6 +154,7 @@ describe("User profile and form validation", () => {
     await user.click(form.getByRole("button", { name: "确 定" }));
 
     expect(await screen.findByText("创建成功")).toBeInTheDocument();
+    expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
     expect(onSuccess).toHaveBeenCalledWith("Mixed-Case");
     expect(requests).toEqual([
       {

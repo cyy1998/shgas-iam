@@ -67,7 +67,11 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
   await app.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
   expect(await screen.findByText(repair)).toBeVisible();
   expect(reads).toBe(0);
-  const read = async () => app.user.click(screen.getByRole("button", { name: "读取当前 Secret" }));
+  const read = async () => {
+    const button = screen.getByRole("button", { name: "读取当前 Secret" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await app.user.click(button);
+  };
   await read();
   expect(await screen.findByText(/当前 Secret 未取得，可能是响应丢失或权限不足/)).toBeVisible();
   expect(reads).toBe(1);

@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { fillField, selectAntdOption } from "~admin/test/mocks/factories";
+import { rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle } from "~admin/test/render-app";
@@ -103,13 +104,7 @@ describe("Role inline profile", () => {
     const requests = mutation("update");
     const { user } = await editRole();
     const searchesBefore = reads.search.mock.calls.length;
-    server.use(
-      http.get("*/rpc/admin.role.detail", () =>
-        HttpResponse.json([{ error: { message: "详情不可用", code: -32603, data: { httpStatus: 503 } } }], {
-          status: 503,
-        }),
-      ),
-    );
+    reads.detail.mockReturnValue(rpcFailure(503, undefined, "详情不可用"));
     fillField(profile().getByRole("textbox", { name: "角色名称" }), "修改");
     await user.click(profile().getByRole("button", { name: /保\s*存/ }));
     expect(await screen.findByText(/角色已保存，但详情刷新失败/)).toBeVisible();

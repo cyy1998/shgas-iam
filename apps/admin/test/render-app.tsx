@@ -27,7 +27,7 @@ export function renderAdminApp(initialEntry: string, { restoreCallback = false }
   return {
     ...view,
     router,
-    user: userEvent.setup(),
+    user: userEvent.setup({ delay: null }),
     unmount() {
       view.unmount();
       router.dispose();
