@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
-import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
-import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
-import { createPositionCommands } from "@backend/directory/position/admin-commands";
-import { createPositionQueries } from "@backend/directory/position/admin-queries";
+import {
+  createCustomAttributeDefinitionCommands,
+  createCustomAttributeDefinitionQueries,
+} from "@backend/directory/custom-attribute/admin";
+import { createOrganizationCommands, createOrganizationQueries } from "@backend/directory/organization/admin";
+import { createPositionCommands, createPositionQueries } from "@backend/directory/position/admin";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,

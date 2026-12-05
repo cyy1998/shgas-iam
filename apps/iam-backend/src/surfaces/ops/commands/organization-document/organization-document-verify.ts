@@ -19,7 +19,16 @@ export async function runOrganizationDocumentVerifyCommand(
   return report;
 }
 
-async function main(args: string[], context: CommandContext) {
+type CreateComposition = (options: {
+  databaseUrl: string;
+  logger: ReturnType<typeof createCommandLogger>;
+  deadlineMs: number;
+}) => {
+  verifier: Parameters<typeof runOrganizationDocumentVerifyCommand>[0]["verifier"];
+  shutdown: (reason: string) => Promise<void>;
+};
+
+async function main(args: string[], createComposition: CreateComposition, context: CommandContext) {
   const { values } = parseArgs({
     args: args,
     strict: true,
@@ -29,8 +38,7 @@ async function main(args: string[], context: CommandContext) {
   const { parseOrganizationDocumentVerifyCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseOrganizationDocumentVerifyCommandEnv(context.env, context.stderr);
   const logger = createCommandLogger(context, env);
-  const { createOrganizationDocumentVerifyCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
-  const composition = createOrganizationDocumentVerifyCommandComposition({
+  const composition = createComposition({
     logger,
     databaseUrl: env.databaseUrl,
     deadlineMs,
@@ -44,10 +52,10 @@ async function main(args: string[], context: CommandContext) {
   if (report.status === "failed") context.exitCode = 1;
 }
 
-export async function run(args: string[], context: CommandContext = process) {
+export async function run(args: string[], createComposition: CreateComposition, context: CommandContext = process) {
   await runDocumentCommand(
     context,
     "Organization document verification failed; keep maintenance active and inspect the full report.",
-    () => main(args, context),
+    () => main(args, createComposition, context),
   );
 }

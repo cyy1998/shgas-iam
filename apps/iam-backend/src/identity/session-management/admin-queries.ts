@@ -1,11 +1,14 @@
 import { createPageResult } from "@backend/directory/admin/pagination";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { AdminUserQueries, UserDetailDto } from "@backend/directory/user/admin-queries";
+import type { AdminUserQueries, UserDetailDto } from "@backend/directory/user/admin";
 import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { SessionKernel } from "@backend/identity/session-kernel";
-import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
-import type { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
+import {
+  type createSubjectAccessRuntime,
+  requireSubjectAccessOperation,
+  type SubjectAccessOperation,
+} from "@backend/identity/subject-access";
 import { UserStatus } from "@iam/contracts-core";
 import {
   type AdminLoginRestrictionListInput,

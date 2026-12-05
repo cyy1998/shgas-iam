@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminAuditService } from "@backend/directory/admin/audit";
-import { createAdminClientCommands } from "@backend/directory/client/admin-commands";
-import { createClientRepository } from "@backend/directory/client/admin-queries";
 import {
   bindClientSsoTransaction,
+  createAdminClientCommands,
+  createClientRepository,
   createClientSsoRepository,
   createClientSsoService,
-} from "@backend/directory/client/sso-admin";
+} from "@backend/directory/client/admin";
 import {
   type ClientCacheInvalidationRuntime,
   createClientCacheInvalidationRuntime,
@@ -23,7 +23,7 @@ import {
   type UserSession,
 } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
-import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin-schema";
+import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessStore,

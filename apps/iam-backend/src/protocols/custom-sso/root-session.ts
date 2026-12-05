@@ -1,7 +1,10 @@
 import { type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
 import type { SessionKernel } from "@backend/identity/session-kernel";
-import { IamRootClientUnauthorizedError, type SubjectAccessOperation } from "@backend/identity/subject-access";
-import { createIamRootSessionService } from "@backend/identity/subject-access/session-kernel";
+import {
+  createIamRootSessionService,
+  IamRootClientUnauthorizedError,
+  type SubjectAccessOperation,
+} from "@backend/identity/subject-access";
 import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import { CustomSsoClientDeliveryUnauthorizedError } from "./client-delivery.error";

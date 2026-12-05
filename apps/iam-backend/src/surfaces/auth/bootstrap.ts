@@ -35,26 +35,18 @@ import {
   createWechatQrState,
 } from "@backend/identity/authentication/wechat-qr";
 import { createClientSnapshotRuntime, createGenericClientRuntime } from "@backend/identity/client-snapshot";
-import { createUserPasswordHelper } from "@backend/identity/credentials/password-hasher";
 import {
   createBoundRecoveryAccountResolver,
   createRecoveryRateLimit,
   createRequestPasswordResetCodeUseCase,
   createResetPasswordUseCase,
-} from "@backend/identity/credentials/recovery";
-import { createUserMobileBinding, createUserSelfCommands } from "@backend/identity/credentials/self-commands";
+  createUserMobileBinding,
+  createUserPasswordHelper,
+  createUserSelfCommands,
+} from "@backend/identity/credentials";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessStore,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
-import {
-  createIamRootSessionService,
-  createSubjectAccessRuntime,
-} from "@backend/identity/subject-access/session-kernel";
+import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
@@ -189,15 +181,17 @@ function createAuthApiRoutes(options: {
 
   const recordUserDocumentChanges = createUserDocumentRecorder({ jobProducer: userDocumentJobProducer, clock });
 
-  const subjectAccess = createSubjectAccessStore({ db, redis, logger });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
+  const {
+    store: subjectAccess,
+    kernel,
+    operations,
+    revocation: sessionRevocation,
+  } = createSubjectAccessSessionStack({
+    db,
     redis,
-    ...env.sessionKernel,
-    assertOperationActive: (operation) => {
-      requireSubjectAccessOperation(operation);
-    },
+    logger,
+    sessionKernel: env.sessionKernel,
   });
-  const { operations, revocation: sessionRevocation } = createSubjectAccessRuntime(kernel, subjectAccess);
   const clientService = createGenericClientRuntime({ db, redis });
   const clientSnapshots = createClientSnapshotRuntime({ db, redis });
 

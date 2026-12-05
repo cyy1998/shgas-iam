@@ -1,6 +1,6 @@
 import type { createRouter } from "@backend/platform/http/core/create-router";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
-import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/wire";
+import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
 import { createRoute, type RouteConfig } from "@hono/zod-openapi";
 import {
   BAD_REQUEST,

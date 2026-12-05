@@ -18,9 +18,11 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
-import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
-import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
+import {
+  createCustomSsoAuthorization,
+  createCustomSsoOperations,
+  createSsoRedirectUrlValidator,
+} from "@backend/protocols/custom-sso/sso";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";

@@ -8,10 +8,7 @@ import {
   OrganizationNotFoundError,
   OrganizationUpdateDtoSchema,
 } from "@backend/directory/domain/organization";
-import {
-  bindOrganizationParticipants,
-  createOrganizationCommands,
-} from "@backend/directory/organization/admin-commands";
+import { bindOrganizationParticipants, createOrganizationCommands } from "@backend/directory/organization/admin";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,

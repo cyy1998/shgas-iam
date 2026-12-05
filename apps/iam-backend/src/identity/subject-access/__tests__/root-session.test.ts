@@ -5,13 +5,13 @@ import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { z } from "zod";
 import { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "../errors";
+import type { SubjectAccessReadPort } from "../operation";
 import {
   createSubjectAccessOperations,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "../operation";
-import type { SubjectAccessReadPort } from "../operation.port";
-import { createIamRootSessionService, resolveOptionalPermittedRootSession } from "../session-kernel";
+import { createIamRootSessionService, resolveOptionalPermittedRootSession } from "../root-session";
 import { encodeSubjectAccessContext } from "../subject-context";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";

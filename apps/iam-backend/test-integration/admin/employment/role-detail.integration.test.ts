@@ -4,11 +4,9 @@ import {
   createAdminAuthorizationPolicy,
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
-import { createEmploymentService } from "@backend/directory/employment/admin-queries";
-import { createRoleCommands } from "@backend/directory/role/admin-commands";
-import { createRoleQueries } from "@backend/directory/role/admin-queries";
-import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
-import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
+import { createEmploymentService } from "@backend/directory/employment/admin";
+import { createRoleCommands, createRoleQueries } from "@backend/directory/role/admin";
+import { createAdminUserCommands, createAdminUserQueries } from "@backend/directory/user/admin";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,

@@ -1,5 +1,4 @@
 import process from "node:process";
-import { type AuditActionMaintenanceMode, runAuditActionMaintenanceCommand } from "@backend/surfaces/ops/bootstrap";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
 import { parseAuditActionMaintenanceCommandEnv } from "@backend/surfaces/ops/env";
 
@@ -13,7 +12,10 @@ export function parseAuditActionMaintenanceArgs(args: readonly string[]): AuditA
   return undefined;
 }
 
-async function main(args: string[], context: CommandContext) {
+type AuditActionMaintenanceMode = "inventory" | "apply" | "verify";
+type RunMaintenance = (databaseUrl: string, mode: AuditActionMaintenanceMode) => Promise<{ status: string }>;
+
+async function main(args: string[], runMaintenance: RunMaintenance, context: CommandContext) {
   const mode = parseAuditActionMaintenanceArgs(args);
   if (!mode) {
     context.stdout.write(`${JSON.stringify({ version: 1, status: "failed", reason: "invalid-arguments" })}\n`);
@@ -21,14 +23,14 @@ async function main(args: string[], context: CommandContext) {
     return;
   }
   const { databaseUrl } = parseAuditActionMaintenanceCommandEnv(context.env, context.stderr);
-  const report = await runAuditActionMaintenanceCommand(databaseUrl, mode);
+  const report = await runMaintenance(databaseUrl, mode);
   context.stdout.write(`${JSON.stringify(report)}\n`);
   if (report.status === "failed") context.exitCode = 1;
 }
 
-export async function run(args: string[], context: CommandContext = process) {
+export async function run(args: string[], runMaintenance: RunMaintenance, context: CommandContext = process) {
   try {
-    await main(args, context);
+    await main(args, runMaintenance, context);
   } catch {
     context.exitCode = 1;
     context.stdout.write(`${JSON.stringify({ version: 1, status: "failed", reason: "operation-failed" })}\n`);

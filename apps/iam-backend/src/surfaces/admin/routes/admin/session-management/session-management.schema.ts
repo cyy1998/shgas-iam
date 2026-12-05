@@ -5,7 +5,7 @@ import type {
   AdminLoginRestrictionReleaseResult,
   AdminSessionListResult,
   AdminSessionRevokeResult,
-} from "@backend/identity/session-management/admin-schema";
+} from "@backend/identity/session-management/admin";
 import {
   AdminLoginRestrictionCause,
   AdminLoginRestrictionReleaseResultSchema,
@@ -16,7 +16,7 @@ import {
   AdminSessionDeviceType,
   AdminSessionOperatingSystem,
   AdminSessionRevokeResultSchema,
-} from "@backend/identity/session-management/admin-schema";
+} from "@backend/identity/session-management/admin";
 import { z } from "zod";
 
 const sessionManagementPageQuery = {

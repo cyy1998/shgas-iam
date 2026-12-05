@@ -19,8 +19,11 @@ import {
   OrganizationStatus,
 } from "@iam/contracts-core";
 import { and, eq, inArray, ne, type SQL } from "drizzle-orm";
-import type { EffectiveOrganizationResponsibility, OrganizationResponsibilityResolver } from "../index.ts";
-import { OrganizationResponsibilityIntegrityError } from "../index.ts";
+import {
+  type EffectiveOrganizationResponsibility,
+  OrganizationResponsibilityIntegrityError,
+  type OrganizationResponsibilityResolver,
+} from "../errors.ts";
 
 const QUERY_ID_BATCH_SIZE = 1000;
 

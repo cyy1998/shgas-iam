@@ -2,11 +2,11 @@ import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
 import {
   requireSubjectAccessOperation,
+  resolveOptionalPermittedRootSession,
   SubjectAccessDisabledError,
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,
 } from "@backend/identity/subject-access";
-import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/session-kernel";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
 import { createOidcState, digest, type OidcStateRedis } from "./state";

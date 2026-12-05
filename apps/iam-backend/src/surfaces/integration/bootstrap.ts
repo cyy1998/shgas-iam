@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createDelegationService } from "@backend/directory/delegation/delegation.service";
+import { createDelegationService } from "@backend/directory/delegation";
 import {
   createClientDelegationResolutionReader,
   createResolveClientDelegationsUseCase,
@@ -28,18 +28,12 @@ import {
   createClientSnapshotRuntime,
   createGenericClientRuntime,
 } from "@backend/identity/client-snapshot";
-import { createSessionKernel } from "@backend/identity/session-kernel";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import {
-  createSubjectAccessStore,
-  IamRootClientUnauthorizedError,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
-import {
   createIamRootSessionService,
-  createSubjectAccessRuntime,
-} from "@backend/identity/subject-access/session-kernel";
+  createSubjectAccessSessionStack,
+  IamRootClientUnauthorizedError,
+} from "@backend/identity/subject-access";
 import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
@@ -51,7 +45,6 @@ import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
-import type Redis from "ioredis";
 import type { Logger } from "pino";
 import appConfig from "./app.config";
 import {
@@ -100,17 +93,9 @@ export function createDatabaseResource(
 }
 
 function createIntegrationSubjectAccess(
-  redis: Redis,
-  sessionConfig: Env["sessionKernel"],
+  { kernel, operations }: Pick<ReturnType<typeof createSubjectAccessSessionStack>, "kernel" | "operations">,
   clients: ClientSnapshotReader,
-  store: ReturnType<typeof createSubjectAccessStore>,
 ) {
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...sessionConfig,
-    assertOperationActive: requireSubjectAccessOperation,
-  });
-  const { operations } = createSubjectAccessRuntime(kernel, store);
   const iamRoots = createIamRootSessionService({ kernel, clients });
 
   const authenticate = createPublicAuthenticationHandler<undefined>({
@@ -223,13 +208,13 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     const client = createGenericClientRuntime({ db: primary.db, redis });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
     const snapshots = createClientSnapshotRuntime({ db: primary.db, redis });
-    const subjectAccessStore = createSubjectAccessStore({ db: primary.db, redis, logger });
-    const subjectAccess = createIntegrationSubjectAccess(
+    const sessionStack = createSubjectAccessSessionStack({
+      db: primary.db,
       redis,
-      env.sessionKernel,
-      snapshots.client,
-      subjectAccessStore,
-    );
+      logger,
+      sessionKernel: env.sessionKernel,
+    });
+    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client);
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>
@@ -248,7 +233,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       getActiveUserByMobile: (mobile) => getActivePurveyorContact(primary.db, mobile),
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
-      invalidateSubjectAccess: subjectAccessStore.invalidate,
+      invalidateSubjectAccess: sessionStack.store.invalidate,
       sendWelcomeSms:
         env.nodeEnv === "production"
           ? async (mobile, name) => {

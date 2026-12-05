@@ -1,13 +1,16 @@
 import { beforeAll, beforeEach, expect, test } from "bun:test";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
-import type { OidcAuthorizationResult } from "@backend/protocols/oidc/authorization";
-import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/errors";
-import { createOidcLogout } from "@backend/protocols/oidc/logout";
-import { createOidcSigningKeys } from "@backend/protocols/oidc/signing";
+import type { OidcAuthorizationResult } from "@backend/protocols/oidc/sso";
+import {
+  createOidcLogout,
+  createOidcSigningKeys,
+  createOidcTokens,
+  OidcExchangeFailure,
+  OidcProtocolError,
+} from "@backend/protocols/oidc/sso";
 import { digest, statePrefix } from "@backend/protocols/oidc/state";
 import { signingKeys } from "@backend/protocols/oidc/testing";
 import { codeVerifier, issuer, oidcClients, redirectUri } from "@backend/protocols/oidc/testing/authorization";
-import { createOidcTokens } from "@backend/protocols/oidc/tokens";
 import { ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";

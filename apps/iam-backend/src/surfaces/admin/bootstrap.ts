@@ -14,50 +14,36 @@ import {
   createAdminAuthorizationPolicy,
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
-import { createAdminClientCommands } from "@backend/directory/client/admin-commands";
-import { createAdminClientQueries, createClientRepository } from "@backend/directory/client/admin-queries";
-import {
-  createClientAdmissionRepository,
-  createClientAdmissionService,
-} from "@backend/directory/client/admission-admin";
 import {
   type ClientSsoServiceDeps,
+  createClientAdmin,
+  createClientAdmissionRepository,
+  createClientAdmissionService,
+  createClientRepository,
   createClientSsoRepository,
   createClientSsoService,
-} from "@backend/directory/client/sso-admin";
-import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
-import {
-  createCustomAttributeDefinitionQueries,
-  createCustomAttributeRepository,
-} from "@backend/directory/custom-attribute/admin-queries";
+} from "@backend/directory/client/admin";
+import { createCustomAttributeAdmin, createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
-  type bindResignationParticipants,
-  createChangeEmploymentAvailabilityUseCase,
-  createCreateEmploymentUseCase,
-  createEndEmployment,
-  createManagePrimaryEmploymentUseCase,
-  createResignUser,
-  createTransferEmploymentUseCase,
-  createUpdateEmploymentUseCase,
-} from "@backend/directory/employment/admin-commands";
-import { createEmploymentRepository, createEmploymentService } from "@backend/directory/employment/admin-queries";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
-import { createOrganizationQueries, createOrganizationRepository } from "@backend/directory/organization/admin-queries";
+  createAdminEmploymentCommands,
+  createEmploymentRepository,
+  createEmploymentService,
+} from "@backend/directory/employment/admin";
+import { createOrganizationAdmin, createOrganizationRepository } from "@backend/directory/organization/admin";
 import {
-  createCreateOrganizationResponsibilityAssignmentUseCase,
-  createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
-} from "@backend/directory/organization-responsibility/admin-commands";
-import {
+  createOrganizationResponsibilityAdminCommands,
   createOrganizationResponsibilityRepository,
   createOrganizationResponsibilityService,
-} from "@backend/directory/organization-responsibility/admin-queries";
-import { createPositionCommands } from "@backend/directory/position/admin-commands";
-import { createPositionQueries, createPositionRepository } from "@backend/directory/position/admin-queries";
-import { createRoleCommands } from "@backend/directory/role/admin-commands";
-import { createRoleQueries, createRoleRepository } from "@backend/directory/role/admin-queries";
-import { type AdminUserCommandDeps, createAdminUserCommands } from "@backend/directory/user/admin-commands";
-import { type AdminUserQueryDeps, createAdminUserQueries } from "@backend/directory/user/admin-queries";
+} from "@backend/directory/organization-responsibility/admin";
+import { createPositionAdmin, createPositionRepository } from "@backend/directory/position/admin";
+import { createRoleAdmin, createRoleRepository } from "@backend/directory/role/admin";
+import {
+  type AdminUserCommandDeps,
+  type AdminUserQueryDeps,
+  createAdminUserCommands,
+  createAdminUserQueries,
+} from "@backend/directory/user/admin";
 import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
@@ -78,25 +64,22 @@ import {
 } from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
-import { createSessionKernel, type SessionKernel } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
   type AdminSessionCommandDeps,
+  createAdminAccountQueries,
   createAdminLifecycleRevocation,
   createAdminRootResolver,
   createAdminSessionCommands,
-} from "@backend/identity/session-management/admin-commands";
-import {
-  createAdminAccountQueries,
   createAdminSessionInventory,
   createAdminSessionQueries,
-} from "@backend/identity/session-management/admin-queries";
+} from "@backend/identity/session-management/admin";
 import {
-  createSubjectAccessStore,
-  requireSubjectAccessOperation,
+  createSubjectAccessRuntime,
+  createSubjectAccessSessionStack,
   type SubjectAccessOperation,
   type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
@@ -313,20 +296,13 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
       redis: options.runtime.redis,
     }),
   });
-  const subjectAccess = createSubjectAccessStore({ db: options.db, ...options.runtime });
-  const sessionKernel = createSessionKernel<SubjectAccessOperation>({
+  const { store, kernel, operations, revocation } = createSubjectAccessSessionStack({
+    db: options.db,
     redis: options.runtime.redis,
-    ...options.runtime.config.sessionKernel,
-    assertOperationActive: requireSubjectAccessOperation,
+    logger: options.runtime.logger,
+    sessionKernel: options.runtime.config.sessionKernel,
   });
-  const runtime = createSubjectAccessRuntime(sessionKernel, subjectAccess);
-
-  return {
-    kernel: sessionKernel,
-    runtime,
-    loginRestriction,
-    subjectAccess,
-  };
+  return { kernel, runtime: { operations, revocation }, loginRestriction, subjectAccess: store };
 }
 
 type AdminApiSession = ReturnType<typeof createAdminApiSession>;
@@ -515,39 +491,13 @@ export function createAdminDirectoryCommandDependencies(
   };
 }
 
-type ResignUserDeps = Parameters<typeof createResignUser>[0];
-
 export function createAdminApiCommands(
-  options: {
-    source: AdminSourceCommandDeps;
-    sessionRevocation: ResignUserDeps["sessionRevocation"];
-    invalidateSubjectAccess: ResignUserDeps["invalidateSubjectAccess"];
-    userReader: ResignUserDeps["userReader"];
-  },
-  bindResignation?: typeof bindResignationParticipants,
+  options: Parameters<typeof createAdminEmploymentCommands>[0],
+  bindResignation?: Parameters<typeof createAdminEmploymentCommands>[1],
 ) {
   return {
-    employment: {
-      changeEmploymentAvailability: createChangeEmploymentAvailabilityUseCase(options.source),
-      createEmployment: createCreateEmploymentUseCase(options.source),
-      endEmployment: createEndEmployment(options.source),
-      managePrimaryEmployment: createManagePrimaryEmploymentUseCase(options.source),
-      resignUser: createResignUser(
-        {
-          ...options.source,
-          userReader: options.userReader,
-          sessionRevocation: options.sessionRevocation,
-          invalidateSubjectAccess: options.invalidateSubjectAccess,
-        },
-        bindResignation,
-      ),
-      transferEmployment: createTransferEmploymentUseCase(options.source),
-      updateEmployment: createUpdateEmploymentUseCase(options.source),
-    },
-    organizationResponsibility: {
-      createAssignment: createCreateOrganizationResponsibilityAssignmentUseCase(options.source),
-      manageAssignmentLifecycle: createManageOrganizationResponsibilityAssignmentLifecycleUseCase(options.source),
-    },
+    employment: createAdminEmploymentCommands(options, bindResignation),
+    organizationResponsibility: createOrganizationResponsibilityAdminCommands(options.source),
   };
 }
 
@@ -604,18 +554,15 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       },
     },
   });
-  const clientService = {
-    ...createAdminClientQueries(repositories.client),
-    ...createAdminClientCommands({
-      clientRepository: repositories.client,
-      invalidateClient: runtime.clientCache.invalidateClient,
-      invalidateUpdatedClient: runtime.clientCache.invalidateUpdatedClient,
-      invalidateRuntimeSnapshot: runtime.clientCache.invalidateRuntimeSnapshot,
-      saveClientDetails: clientSso.save,
-      deleteClient: clientSso.deleteClient,
-      uow: source.uow,
-    }),
-  };
+  const clientService = createClientAdmin({
+    clientRepository: repositories.client,
+    invalidateClient: runtime.clientCache.invalidateClient,
+    invalidateUpdatedClient: runtime.clientCache.invalidateUpdatedClient,
+    invalidateRuntimeSnapshot: runtime.clientCache.invalidateRuntimeSnapshot,
+    saveClientDetails: clientSso.save,
+    deleteClient: clientSso.deleteClient,
+    uow: source.uow,
+  });
 
   const organizationResponsibilityService = createOrganizationResponsibilityService({
     repository: repositories.organizationResponsibility,
@@ -645,31 +592,20 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       source.uow,
     ),
     clientSso,
-    customAttribute: {
-      ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
-      ...createCustomAttributeDefinitionCommands(source),
-    },
+    customAttribute: createCustomAttributeAdmin(source, repositories.customAttribute),
     employment: employmentService,
-    organization: {
-      ...createOrganizationQueries({
-        organizationRepository: repositories.organization,
-        customAttributeDefinitions: repositories.customAttribute,
-        responsibilityReader: repositories.organizationResponsibility,
-      }),
-      ...createOrganizationCommands({ ...source, organizationRepository: repositories.organization }),
-    },
+    organization: createOrganizationAdmin({
+      ...source,
+      organizationRepository: repositories.organization,
+      customAttributeDefinitions: repositories.customAttribute,
+      responsibilityReader: repositories.organizationResponsibility,
+    }),
     organizationResponsibility: organizationResponsibilityService,
-    position: {
-      ...createPositionQueries({
-        positionRepository: repositories.position,
-        customAttributeDefinitions: repositories.customAttribute,
-      }),
-      ...createPositionCommands(source),
-    },
-    role: {
-      ...createRoleQueries(repositories.role),
-      ...createRoleCommands(source),
-    },
+    position: createPositionAdmin(source, {
+      positionRepository: repositories.position,
+      customAttributeDefinitions: repositories.customAttribute,
+    }),
+    role: createRoleAdmin(source, repositories.role),
     rootSecurity,
     sessionManagement: rootSecurity.sessionManagement,
     user: rootSecurity.user,

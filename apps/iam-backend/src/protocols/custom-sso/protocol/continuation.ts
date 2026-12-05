@@ -2,12 +2,12 @@ import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
 import {
   requireSubjectAccessOperation,
+  resolveOptionalPermittedRootSession,
   SubjectAccessDisabledError,
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/session-kernel";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { createCustomSsoState } from "./state";

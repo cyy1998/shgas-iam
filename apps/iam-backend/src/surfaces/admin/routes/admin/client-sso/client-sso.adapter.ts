@@ -1,11 +1,11 @@
-import type { ClientSsoService } from "@backend/directory/client/sso-admin";
+import type { ClientSsoService } from "@backend/directory/client/admin";
 import {
   ClientSsoDetailSchema,
   ClientSsoEnabledSchema,
   ClientSsoSaveSchema,
   ClientSsoSelectSchema,
   ClientSsoTargetSchema,
-} from "@backend/directory/client/sso-schema";
+} from "@backend/directory/client/admin";
 import { ClientCredentialValueSchema } from "@backend/identity/client-snapshot";
 import {
   defineAdminApiMutationOperation,

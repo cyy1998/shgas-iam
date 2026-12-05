@@ -1,8 +1,10 @@
 import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
-import type { SubjectAccessRevocationSummary } from "@backend/identity/subject-access";
+import type {
+  createSubjectAccessSessionRevocation,
+  SubjectAccessRevocationSummary,
+} from "@backend/identity/subject-access";
 import { type SubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import { AdminLoginStateUnavailableError } from "./errors";
 
 /** Lifecycle callbacks must not mistake a fulfilled batch with unknown effects for completion. */

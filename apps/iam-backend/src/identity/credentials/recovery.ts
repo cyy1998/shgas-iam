@@ -7,7 +7,7 @@ import {
   type SmsChallengeRedisPort,
   type SmsChallengeService,
 } from "@backend/identity/authentication/sms-challenge";
-import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access";
 import { type AuditLogWriter, createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
 import Redis from "ioredis";
-import { createCustomSsoState } from "./protocol/state";
-import { createCustomSsoTokenState, tokenDigest } from "./protocol/token-state";
+import { createCustomSsoState } from "../protocol/state";
+import { createCustomSsoTokenState, tokenDigest } from "../protocol/token-state";
 
-export * from "./internal/audit";
-export * from "./redirect-url.validator";
+export * from "../internal/audit";
+export * from "../redirect-url.validator";
 
 export async function createCustomSsoRedisTestScope(url: string, trackStop?: (stop: () => Promise<void>) => void) {
   const redis = new Redis(url, { maxRetriesPerRequest: 0, retryStrategy: () => null });

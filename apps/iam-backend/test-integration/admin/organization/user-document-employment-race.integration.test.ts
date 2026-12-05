@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createOrganizationCommands } from "@backend/directory/organization/admin";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,

@@ -14,10 +14,8 @@ import {
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createLogger } from "@backend/platform/runtime/logger";
-import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
-import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
-import type { CustomSsoExchangeResult } from "@backend/protocols/custom-sso/protocol/operations";
-import { CustomSsoExchangeFailure } from "@backend/protocols/custom-sso/protocol/operations";
+import type { CustomSsoClientAuthRateLimiter, CustomSsoExchangeResult } from "@backend/protocols/custom-sso/sso";
+import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@backend/protocols/custom-sso/sso";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
 import { createCallbackHandler } from "@backend/surfaces/sso/routes/sso/callback.handler";
 import * as routes from "@backend/surfaces/sso/routes/sso/sso.routes";

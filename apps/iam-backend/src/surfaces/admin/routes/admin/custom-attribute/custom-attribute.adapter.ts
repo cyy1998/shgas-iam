@@ -1,11 +1,13 @@
-import type { CustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
-import type { CustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
+import type {
+  CustomAttributeDefinitionCommands,
+  CustomAttributeDefinitionQueries,
+} from "@backend/directory/custom-attribute/admin";
 import {
   DefinitionCreateInputSchema,
   DefinitionListInputSchema,
   DefinitionSetEnabledInputSchema,
   DefinitionUpdateInputSchema,
-} from "@backend/directory/custom-attribute/admin-schema";
+} from "@backend/directory/custom-attribute/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

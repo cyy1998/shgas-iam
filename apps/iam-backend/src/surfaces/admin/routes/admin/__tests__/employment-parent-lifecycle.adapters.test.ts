@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { OrganizationHasEmploymentError } from "@backend/directory/domain/organization";
 import { UserHasOpenEmploymentError } from "@backend/directory/domain/user";
-import { PositionHasEmploymentError } from "@backend/directory/position/admin-schema";
+import { PositionHasEmploymentError } from "@backend/directory/position/admin";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";

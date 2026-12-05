@@ -1,10 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
-import { bindPositionParticipants, createPositionCommands } from "@backend/directory/position/admin-commands";
 import {
+  bindPositionParticipants,
+  createPositionCommands,
   PositionCodeExistsError,
   PositionHasEmploymentError,
   PositionNotFoundError,
-} from "@backend/directory/position/admin-schema";
+} from "@backend/directory/position/admin";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { auditLogs, positions, userDocumentRebuildStates } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

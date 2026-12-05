@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso/protocol/operations";
+import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoCallbackType,

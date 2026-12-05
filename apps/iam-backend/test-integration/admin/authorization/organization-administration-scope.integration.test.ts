@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
-import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
+import { createOrganizationCommands, createOrganizationQueries } from "@backend/directory/organization/admin";
 import type { DbClient } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";

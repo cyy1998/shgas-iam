@@ -7,7 +7,7 @@ import {
   createUserMobileBinding,
   createUserSelfCommands,
   type UserMobileBindingDeps,
-} from "@backend/identity/credentials/self-commands";
+} from "@backend/identity/credentials";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { auditLogs, userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

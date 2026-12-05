@@ -3,13 +3,13 @@ import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@back
 import type {
   CreateOrganizationResponsibilityAssignmentUseCase,
   ManageOrganizationResponsibilityAssignmentLifecycleUseCase,
-} from "@backend/directory/organization-responsibility/admin-commands";
-import type { OrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
+  OrganizationResponsibilityService,
+} from "@backend/directory/organization-responsibility/admin";
 import {
   OrganizationResponsibilityAssignmentCreateDtoSchema,
   OrganizationResponsibilityAssignmentListQuerySchema,
   OrganizationResponsibilityAssignmentSearchQuerySchema,
-} from "@backend/directory/organization-responsibility/admin-schema";
+} from "@backend/directory/organization-responsibility/admin";
 import type { AdminApiOperationContext } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   defineAdminApiMutationOperation,

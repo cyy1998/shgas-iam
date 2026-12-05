@@ -1,11 +1,16 @@
 import { parseArgs } from "node:util";
-import { InitializationInputSchema, resolveInitializationSecrets } from "@backend/directory/initialization/source";
+import {
+  type InitializationInput,
+  InitializationInputSchema,
+  type InitializationSecrets,
+  type initializeSourceFacts,
+  resolveInitializationSecrets,
+} from "@backend/directory/initialization/source";
 import {
   createOrganizationDocumentCommandComposition,
   createUserDocumentCommandComposition,
 } from "@backend/documents/jobs/documents/command";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { createInitializationCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
 import {
   parseOrganizationDocumentBackfillCommandEnv,
@@ -14,7 +19,15 @@ import {
 } from "@backend/surfaces/ops/env";
 import { parseCommandDeadline } from "../deadline-option";
 
-async function main(args: string[], context: CommandContext) {
+type CreateComposition = (options: { databaseUrl: string; deadlineMs: number }) => {
+  initializeSource: (
+    input: InitializationInput,
+    secrets: InitializationSecrets,
+  ) => ReturnType<typeof initializeSourceFacts>;
+  close: (reason: string) => Promise<void>;
+};
+
+async function main(args: string[], createComposition: CreateComposition, context: CommandContext) {
   const { values } = parseArgs({
     args,
     options: { input: { type: "string" }, "deadline-ms": { type: "string" } },
@@ -32,7 +45,7 @@ async function main(args: string[], context: CommandContext) {
     shutdown: (reason) =>
       closeMaintenanceResources(shutdowns.map((shutdown) => Promise.resolve().then(() => shutdown(reason)))),
     async run(signal) {
-      const initialization = createInitializationCommandComposition({ databaseUrl: env.databaseUrl, deadlineMs });
+      const initialization = createComposition({ databaseUrl: env.databaseUrl, deadlineMs });
       shutdowns.push(initialization.close);
       const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
       const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
@@ -66,9 +79,9 @@ async function main(args: string[], context: CommandContext) {
   logger.info(result, "IAM initialization source committed");
 }
 
-export async function run(args: string[], context: CommandContext = process) {
+export async function run(args: string[], createComposition: CreateComposition, context: CommandContext = process) {
   try {
-    await main(args, context);
+    await main(args, createComposition, context);
   } catch (error) {
     const code =
       error instanceof Error && /^initialization-[a-z-]+$/.test(error.message)

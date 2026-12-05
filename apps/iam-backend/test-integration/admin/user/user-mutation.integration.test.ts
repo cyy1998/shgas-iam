@@ -1,20 +1,21 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
-import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
+import {
+  createCustomAttributeDefinitionCommands,
+  createCustomAttributeDefinitionQueries,
+} from "@backend/directory/custom-attribute/admin";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
   UserHasOpenEmploymentError,
   UserNotFoundError,
   UsernameAlreadyExistsError,
 } from "@backend/directory/domain/user";
-import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
-import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
+import { createAdminUserCommands, createAdminUserQueries } from "@backend/directory/user/admin";
 import {
   type AdminUserParticipants,
   bindAdminUserParticipants,
 } from "@backend/directory/user/internal/admin-user-participants";
-import { createAdminAccountQueries } from "@backend/identity/session-management/admin-queries";
+import { createAdminAccountQueries } from "@backend/identity/session-management/admin";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";

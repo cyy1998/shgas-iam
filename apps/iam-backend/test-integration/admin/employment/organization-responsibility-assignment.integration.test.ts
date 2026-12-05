@@ -12,22 +12,22 @@ import {
   bindChangeEmploymentAvailabilityParticipants,
   bindResignationParticipants,
   createChangeEmploymentAvailabilityUseCase,
-} from "@backend/directory/employment/admin-commands";
+} from "@backend/directory/employment/admin";
 import {
   bindOrganizationParticipants,
   createOrganizationCommands,
-} from "@backend/directory/organization/admin-commands";
-import { createOrganizationQueries } from "@backend/directory/organization/admin-queries";
+  createOrganizationQueries,
+} from "@backend/directory/organization/admin";
 import {
   bindCreateOrganizationResponsibilityAssignmentParticipants,
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createCreateOrganizationResponsibilityAssignmentUseCase,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
-} from "@backend/directory/organization-responsibility/admin-commands";
-import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
-import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/directory/organization-responsibility/admin-schema";
-import { createPositionCommands } from "@backend/directory/position/admin-commands";
-import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
+  createOrganizationResponsibilityService,
+  OrganizationResponsibilityAssignmentViewSchema,
+} from "@backend/directory/organization-responsibility/admin";
+import { createPositionCommands } from "@backend/directory/position/admin";
+import { createAdminUserCommands } from "@backend/directory/user/admin";
 import type { DbClient } from "@backend/platform/db";
 import {
   auditLogs,

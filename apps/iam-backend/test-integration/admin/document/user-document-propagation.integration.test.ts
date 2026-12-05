@@ -1,8 +1,7 @@
 import { beforeEach, expect, mock, test } from "bun:test";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
-import { createPositionCommands } from "@backend/directory/position/admin-commands";
-import { bindRoleParticipants, createRoleCommands } from "@backend/directory/role/admin-commands";
-import { createRoleQueries } from "@backend/directory/role/admin-queries";
+import { createOrganizationCommands } from "@backend/directory/organization/admin";
+import { createPositionCommands } from "@backend/directory/position/admin";
+import { bindRoleParticipants, createRoleCommands, createRoleQueries } from "@backend/directory/role/admin";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import {
   createSubjectFactsReader,
