@@ -37,7 +37,8 @@ export function getStatusLogLevel(_statusCode: number): LogLevel {
 }
 
 export type HttpRequestLogFieldInput = {
-  requestId: string;
+  requestId: string | undefined;
+  traceId?: string;
   readHeader: RequestHeaderReader;
   method: string;
   path: string;
@@ -54,7 +55,7 @@ export function buildHttpRequestLogFields(input: HttpRequestLogFieldInput) {
     event: SystemLogEvent.HttpRequestCompleted,
     sourceApp: input.sourceApp,
     requestId: input.requestId,
-    traceId: getTraceIdFromHeaders(input.readHeader),
+    traceId: input.traceId,
     method: input.method,
     path: input.path,
     route: input.route,

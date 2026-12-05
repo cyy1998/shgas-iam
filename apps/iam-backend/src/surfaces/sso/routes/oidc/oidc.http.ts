@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
+import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import type {
   OidcAuthorization,
   OidcAuthorizationResult,
@@ -39,6 +40,37 @@ function escapeHtml(value: string) {
     .replaceAll("'", "&#39;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+function setCorsPreflightHeaders(c: Context, methods: string) {
+  c.header("Access-Control-Allow-Methods", methods);
+  c.header("Access-Control-Max-Age", "3600");
+}
+
+function publicDocumentPreflight(c: Context) {
+  c.header("Vary", "Origin");
+  const origin = c.req.header("Origin");
+  if (origin) c.header("Access-Control-Allow-Origin", origin);
+  if (c.req.method === "OPTIONS") {
+    setCorsPreflightHeaders(c, "GET");
+    return c.body(null, HttpStatusCodes.NO_CONTENT);
+  }
+}
+
+function endpointPreflight(c: Context, methods: string) {
+  c.header("Vary", "Origin");
+  const origin = c.req.header("Origin");
+  if (origin && c.req.header("Access-Control-Request-Method")) {
+    c.header("Access-Control-Allow-Origin", origin);
+    setCorsPreflightHeaders(c, methods);
+    const headers = c.req.header("Access-Control-Request-Headers");
+    if (headers) c.header("Access-Control-Allow-Headers", headers);
+  }
+  return c.body(null, HttpStatusCodes.NO_CONTENT);
+}
+
+function clearGlobalSessionCookie(c: Context, secure?: boolean) {
+  deleteCookie(c, GLOBAL_SESSION_COOKIE_NAME, buildGlobalSessionCookieOptions(0, secure));
 }
 
 /** Formal candidate transport. It consumes protocol results and owns all HTTP/Cookie rendering. */
@@ -95,7 +127,7 @@ export function createOidcHttpRouter(options: {
   };
   function browser(c: Context): OidcBrowserInput {
     return {
-      globalSessionToken: getCookie(c, "global_session"),
+      globalSessionToken: getCookie(c, GLOBAL_SESSION_COOKIE_NAME),
       browserBinding: getCookie(c, "oidc_interaction_binding"),
       completion: getCookie(c, "oidc_login_completion"),
     };
@@ -137,8 +169,7 @@ export function createOidcHttpRouter(options: {
       options.reportAdmissionDenied?.(value.clientCode, requestContext(c));
       return respond(c, value.response, !("error_uri" in value.response.parameters));
     }
-    if (value.clearGlobalSessionCookie)
-      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
+    if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
     if (value.kind === "response") return respond(c, value.response);
     // Expire the old, more specific Cookie before issuing its replacement.
     deleteCookie(c, "oidc_interaction_binding", cookieOptions);
@@ -171,8 +202,7 @@ export function createOidcHttpRouter(options: {
         path: redactRetiredLoginPath(c.req.path) ?? c.req.path,
         statusCode: error.status,
       });
-      if (error.clearGlobalSessionCookie)
-        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
+      if (error.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       if (error.response) return respond(c, error.response);
       if (error.status === 503) c.header("Retry-After", "3");
       if (new URL(c.req.url).pathname.endsWith("/me")) {
@@ -203,26 +233,21 @@ export function createOidcHttpRouter(options: {
     );
   });
   router.on(["GET", "OPTIONS"], "/.well-known/openid-configuration", (c) => {
-    c.header("Vary", "Origin");
-    const origin = c.req.header("Origin");
-    if (origin) c.header("Access-Control-Allow-Origin", origin);
-    if (c.req.method === "OPTIONS") {
-      c.header("Access-Control-Allow-Methods", "GET");
-      c.header("Access-Control-Max-Age", "3600");
-      return c.body(null, HttpStatusCodes.NO_CONTENT);
-    }
-    return c.json({
-      ...options.authorization.discovery(issuer),
-      ...options.tokens?.discovery(issuer),
-      ...options.logout?.discovery(issuer),
-      ...(options.userInfo ? { userinfo_endpoint: `${issuer}/me` } : {}),
-    });
+    return (
+      publicDocumentPreflight(c) ??
+      c.json({
+        ...options.authorization.discovery(issuer),
+        ...options.tokens?.discovery(issuer),
+        ...options.logout?.discovery(issuer),
+        ...(options.userInfo ? { userinfo_endpoint: `${issuer}/me` } : {}),
+      })
+    );
   });
   if (options.logout) {
     const logout = options.logout;
     const logoutCookies = { ...cookieOptions, path: "/oidc/session/end" };
     const logoutBrowser = (c: Context) => ({
-      globalSessionToken: getCookie(c, "global_session"),
+      globalSessionToken: getCookie(c, GLOBAL_SESSION_COOKIE_NAME),
       binding: getCookie(c, "oidc_logout_binding"),
       handle: getCookie(c, "oidc_logout_request"),
     });
@@ -238,8 +263,7 @@ export function createOidcHttpRouter(options: {
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, issuer).begin(parameters, logoutBrowser(c)),
       );
-      if (value.clearGlobalSessionCookie)
-        deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
+      if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
       const formActionOrigin = value.redirectUri === null ? issuerUrl.origin : new URL(value.redirectUri).origin;
@@ -260,14 +284,7 @@ export function createOidcHttpRouter(options: {
         logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c)),
       );
       options.reportLogoutEffect?.(value.effect, requestContext(c));
-      if (value.clearGlobalSessionCookie) {
-        deleteCookie(c, "global_session", {
-          path: "/",
-          httpOnly: true,
-          sameSite: "Lax",
-          secure: options.secureCookies,
-        });
-      }
+      if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c, options.secureCookies);
       deleteCookie(c, "oidc_logout_binding", logoutCookies);
       deleteCookie(c, "oidc_logout_request", logoutCookies);
       return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);
@@ -280,18 +297,7 @@ export function createOidcHttpRouter(options: {
   }
   if (options.userInfo) {
     const userInfo = options.userInfo;
-    router.options("/me", (c) => {
-      c.header("Vary", "Origin");
-      const origin = c.req.header("Origin");
-      if (origin && c.req.header("Access-Control-Request-Method")) {
-        c.header("Access-Control-Allow-Origin", origin);
-        c.header("Access-Control-Allow-Methods", "GET, POST");
-        c.header("Access-Control-Max-Age", "3600");
-        const headers = c.req.header("Access-Control-Request-Headers");
-        if (headers) c.header("Access-Control-Allow-Headers", headers);
-      }
-      return c.body(null, HttpStatusCodes.NO_CONTENT);
-    });
+    router.options("/me", (c) => endpointPreflight(c, "GET, POST"));
     router.on(["GET", "POST"], "/me", async (c) => {
       c.header("Vary", "Origin");
       const query = new URL(c.req.url).searchParams;
@@ -337,28 +343,9 @@ export function createOidcHttpRouter(options: {
   if (options.tokens) {
     const tokens = options.tokens;
     router.on(["GET", "OPTIONS"], "/jwks", (c) => {
-      c.header("Vary", "Origin");
-      const origin = c.req.header("Origin");
-      if (origin) c.header("Access-Control-Allow-Origin", origin);
-      if (c.req.method === "OPTIONS") {
-        c.header("Access-Control-Allow-Methods", "GET");
-        c.header("Access-Control-Max-Age", "3600");
-        return c.body(null, HttpStatusCodes.NO_CONTENT);
-      }
-      return c.json(tokens.jwks());
+      return publicDocumentPreflight(c) ?? c.json(tokens.jwks());
     });
-    router.options("/token", (c) => {
-      c.header("Vary", "Origin");
-      const origin = c.req.header("Origin");
-      if (origin && c.req.header("Access-Control-Request-Method")) {
-        c.header("Access-Control-Allow-Origin", origin);
-        c.header("Access-Control-Allow-Methods", "POST");
-        c.header("Access-Control-Max-Age", "3600");
-        const headers = c.req.header("Access-Control-Request-Headers");
-        if (headers) c.header("Access-Control-Allow-Headers", headers);
-      }
-      return c.body(null, HttpStatusCodes.NO_CONTENT);
-    });
+    router.options("/token", (c) => endpointPreflight(c, "POST"));
     router.post("/token", async (c) => {
       if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
         throw new OidcProtocolError("invalid_request", "Token POST requires form encoding");
@@ -452,8 +439,7 @@ export function createOidcHttpRouter(options: {
         .forOperation(operation, issuer)
         .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
     );
-    if (value.clearGlobalSessionCookie)
-      deleteCookie(c, "global_session", { path: "/", httpOnly: true, sameSite: "Lax" });
+    if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
     if (value.completion)
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
     return c.json(

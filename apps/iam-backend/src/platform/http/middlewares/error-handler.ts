@@ -8,9 +8,10 @@ import { HTTPException } from "hono/http-exception";
 import type { HTTPResponseError } from "hono/types";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Logger } from "pino";
-import { getRequestId } from "../core/request-context";
+import { getRequestLogContext, getRequestLogger } from "../core/request-context";
+import { isPositiveRetryAfterSeconds } from "../http/error-presentation";
 import { getInternalErrorMessage } from "../http/internal-error-presentation";
-import { buildApiErrorLogFields, getApiErrorLogLevel, getTraceIdFromHeaders } from "../http/request-log";
+import { buildApiErrorLogFields, getApiErrorLogLevel } from "../http/request-log";
 
 type ErrorLogger = Pick<Logger, "info" | "warn" | "error"> & {
   bindings?: () => Record<string, unknown>;
@@ -26,35 +27,6 @@ function getErrorSourceLocation(err: Error): string {
   return location?.replace(/^file:\/\//, "") ?? "unknown source";
 }
 
-function getRequestLogger(c: Context): ErrorLogger | undefined {
-  try {
-    return c.get("logger" as never) as ErrorLogger | undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function getHeader(c: Context, name: string): string | undefined {
-  return c.req.header(name) ?? c.req.header(name.toLowerCase());
-}
-
-function getRoutePath(c: Context) {
-  const request = c.req as typeof c.req & { routePath?: string };
-  return request.routePath ?? c.req.path;
-}
-
-function buildRestErrorContext(c: Context, logger: ErrorLogger, redactedPath?: string) {
-  return {
-    surface: "rest" as const,
-    sourceApp: getLoggerSourceApp(logger),
-    requestId: getRequestId(c),
-    traceId: getTraceIdFromHeaders((name) => getHeader(c, name)),
-    method: c.req.method,
-    path: redactedPath ?? c.req.path,
-    route: redactedPath ?? getRoutePath(c),
-  };
-}
-
 function logApiError(logger: ErrorLogger, fields: Parameters<typeof buildApiErrorLogFields>[0], msg: string) {
   logger[getApiErrorLogLevel(fields)](buildApiErrorLogFields(fields), msg);
 }
@@ -64,8 +36,7 @@ function createRequestIdData(requestId: string | undefined) {
 }
 
 function setRetryAfterHeader(err: { retryAfterSeconds?: number }, c: Context) {
-  if (Number.isSafeInteger(err.retryAfterSeconds) && (err.retryAfterSeconds ?? 0) > 0)
-    c.header("Retry-After", String(err.retryAfterSeconds));
+  if (isPositiveRetryAfterSeconds(err.retryAfterSeconds)) c.header("Retry-After", String(err.retryAfterSeconds));
 }
 
 export type RedactLogPath = (path: string, method: string) => string | undefined;
@@ -79,7 +50,11 @@ export function createErrorHandler(
   return function errorHandler(err: Error | HTTPResponseError, c: Context) {
     const logger = getRequestLogger(c) ?? appLogger;
     const redactedPath = redactLogPath?.(c.req.path, c.req.method);
-    const context = buildRestErrorContext(c, logger, redactedPath);
+    const context = {
+      surface: "rest" as const,
+      sourceApp: getLoggerSourceApp(logger),
+      ...getRequestLogContext(c, redactedPath),
+    };
     const errorMessage = redactedPath !== undefined ? "Request error on redacted route" : err.message;
     const logError = redactedPath === undefined ? err : undefined;
     if (isApiRuntimeError(err)) {
@@ -101,7 +76,7 @@ export function createErrorHandler(
       setRetryAfterHeader(err, c);
       return c.json(resp.fail(err.code, err.message), err.httpStatus as ContentfulStatusCode);
     } else if (err instanceof HTTPException) {
-      const requestId = getRequestId(c);
+      const { requestId } = context;
       logApiError(
         logger,
         {
@@ -117,7 +92,7 @@ export function createErrorHandler(
       );
       return c.json(resp.fail(CommonErrorCode.InternalError, err.message, createRequestIdData(requestId)), err.status);
     } else {
-      const requestId = getRequestId(c);
+      const { requestId } = context;
       logApiError(
         logger,
         {

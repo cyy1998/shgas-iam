@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import {
+  createFixedWindowCounter,
+  parseFixedWindowCounterConfig,
+} from "@backend/platform/runtime/redis/fixed-window-counter";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
 
@@ -10,46 +13,27 @@ export function createOidcClientAuthRateLimiter(options: {
   limit?: number;
   windowSeconds?: number;
 }) {
-  const namespace = z
-    .string()
-    .regex(/^[\w:-]+$/u)
-    .parse(options.namespace);
-  const limit = z
-    .number()
-    .int()
-    .positive()
-    .parse(options.limit ?? 5);
-  const windowSeconds = z
-    .number()
-    .int()
-    .positive()
-    .parse(options.windowSeconds ?? 60);
+  const { namespace, limit, windowSeconds } = parseFixedWindowCounterConfig(options);
+  const counter = createFixedWindowCounter(
+    {
+      async eval(...args) {
+        try {
+          return await options.redis.eval(...args);
+        } catch {
+          throw new OidcStateUnavailableError();
+        }
+      },
+    },
+    { limit, windowSeconds },
+  );
   function key(clientId: string, ip: string) {
     const identity = createHash("sha256").update(`${clientId}\0${ip}`).digest("base64url");
     return `${namespace}:client-auth-failures:${identity}`;
   }
-  async function execute(script: string, clientId: string, ip: string, ...args: string[]) {
-    try {
-      return await options.redis.eval(script, 1, key(clientId, ip), ...args);
-    } catch {
-      throw new OidcStateUnavailableError();
-    }
-  }
   return {
-    async isBlocked(clientId: string, ip: string) {
-      return Number(await execute("return redis.call('GET',KEYS[1]) or '0'", clientId, ip)) >= limit;
-    },
-    async recordFailure(clientId: string, ip: string) {
-      await execute(
-        "local count=redis.call('INCR',KEYS[1]); if count==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return count",
-        clientId,
-        ip,
-        String(windowSeconds),
-      );
-    },
-    async clear(clientId: string, ip: string) {
-      await execute("return redis.call('DEL',KEYS[1])", clientId, ip);
-    },
+    isBlocked: (clientId: string, ip: string) => counter.isAtLimit(key(clientId, ip)),
+    recordFailure: (clientId: string, ip: string) => counter.increment(key(clientId, ip)),
+    clear: (clientId: string, ip: string) => counter.clear(key(clientId, ip)),
   };
 }
 export type OidcClientAuthRateLimiter = ReturnType<typeof createOidcClientAuthRateLimiter>;

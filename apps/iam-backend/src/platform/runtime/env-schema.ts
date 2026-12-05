@@ -183,6 +183,7 @@ export const backendEnvFields = {
   nodeEnv: nodeEnvSchema(),
   logLevel: logLevelSchema(),
   logFormat: logFormatSchema(),
+  passwordHashRounds: intString({ default: 10, min: 4, max: 31 }),
   sessionKernelNamespace: namespaceString("iam:session"),
   sessionTtlSeconds: intString({ default: 86400, min: 1 }),
 };

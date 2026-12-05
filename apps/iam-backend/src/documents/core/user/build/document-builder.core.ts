@@ -10,6 +10,7 @@ import {
   RoleType,
 } from "@iam/contracts-core";
 import { documentCustomAttributeFields } from "../../custom-attributes";
+import { isOrganizationPathNodeInOrder } from "../../organization-path";
 import {
   clientRoleBucketKey,
   type PublishedUserDocument,
@@ -193,10 +194,7 @@ function toOrganizationReference(rows: UserDocumentBuildOrgPathRow[], targetId: 
     !target ||
     target.id !== targetId ||
     path.some(
-      (node, index) =>
-        node.depth !== path.length - index - 1 ||
-        node.level !== index + 1 ||
-        (index === 0 ? node.parentId !== -1 : node.parentId !== path[index - 1]!.id),
+      (node, index) => !isOrganizationPathNodeInOrder(node, node.depth, index, path.length, path[index - 1]?.id),
     ) ||
     new Set(path.map(({ id }) => id)).size !== path.length
   )

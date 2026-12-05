@@ -8,7 +8,7 @@ import {
 } from "@iam/contracts-directory/audit";
 import { z } from "zod";
 import type { AuditRepository } from "./internal/audit-postgres";
-import { createPageQuerySchema } from "./pagination";
+import { createPageQuerySchema, createPageResult } from "./pagination";
 
 export { createAuditRepository } from "./internal/audit-postgres";
 
@@ -35,14 +35,7 @@ type AdminAuditTarget = {
   name?: string | null;
 };
 
-function resolveAuditContext(auditContext?: AdminAuditContext): AdminAuditContext {
-  return (
-    auditContext ?? {
-      actorType: "system",
-      actorSystemKey: "admin-api",
-    }
-  );
-}
+export const ADMIN_SYSTEM_AUDIT_ACTOR = { actorType: "system", actorSystemKey: "admin-api" } as const;
 
 export function buildAdminResourceAudit(
   action: string,
@@ -52,7 +45,7 @@ export function buildAdminResourceAudit(
   eventTime?: Date,
 ): AuditLogInput {
   return {
-    ...resolveAuditContext(auditContext),
+    ...(auditContext ?? ADMIN_SYSTEM_AUDIT_ACTOR),
     ...(eventTime !== undefined && { eventTime }),
     action,
     outcome: "success",
@@ -126,13 +119,7 @@ export function createAdminAuditService(deps: CreateAdminAuditServiceDeps) {
 
   async function searchAuditLogsForAdmin(query: AuditLogPaginationQueryDto) {
     const { rows, total } = await deps.auditRepository.searchAuditLogsPaged(normalizeAuditLogQueryActions(query));
-    return {
-      result: rows.map((row) => AuditLogDtoSchema.parse(row)),
-      total,
-      pageNum: query.pageNum,
-      pageSize: query.pageSize,
-      pages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
-    };
+    return createPageResult({ ...query, result: rows.map((row) => AuditLogDtoSchema.parse(row)), total });
   }
 
   return {

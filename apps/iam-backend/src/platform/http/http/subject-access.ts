@@ -3,7 +3,8 @@ import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { isSubjectAccessUnavailableError, SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import type { Context } from "hono";
-import { setCookie } from "hono/cookie";
+import { isPositiveRetryAfterSeconds, SUBJECT_ACCESS_UNAVAILABLE_MESSAGE } from "./error-presentation";
+import { expireSessionCookies } from "./session-cookie";
 
 export class SubjectAccessSessionInvalidHttpError extends CustomError {
   constructor() {
@@ -19,12 +20,12 @@ export class SubjectAccessUnavailableHttpError extends CustomError {
   public readonly retryAfterSeconds?: number;
 
   constructor(retryAfterSeconds?: number) {
-    super("账号访问状态暂时不可用", {
+    super(SUBJECT_ACCESS_UNAVAILABLE_MESSAGE, {
       code: CommonErrorCode.SubjectAccessUnavailable,
       httpStatus: SERVICE_UNAVAILABLE,
     });
     this.name = "SubjectAccessUnavailableHttpError";
-    if (retryAfterSeconds !== undefined && (!Number.isSafeInteger(retryAfterSeconds) || retryAfterSeconds <= 0)) {
+    if (retryAfterSeconds !== undefined && !isPositiveRetryAfterSeconds(retryAfterSeconds)) {
       throw new RangeError("Subject Access retryAfterSeconds must be a positive safe integer");
     }
     this.retryAfterSeconds = retryAfterSeconds;
@@ -49,16 +50,7 @@ export function createSubjectAccessHttpAdapter() {
         error instanceof SubjectAccessSessionInvalidHttpError ||
         (error instanceof Error && "code" in error && error.code === SUBJECT_ACCESS_DISABLED)
       ) {
-        for (const cookieName of new Set(options.clearCookiesOnInvalidSession ?? [])) {
-          if (!isCookieName(cookieName)) continue;
-          setCookie(context, cookieName, "", {
-            expires: new Date(0),
-            maxAge: 0,
-            httpOnly: true,
-            sameSite: "Lax",
-            path: "/",
-          });
-        }
+        expireSessionCookies(context, [...new Set(options.clearCookiesOnInvalidSession)].filter(isCookieName));
         throw error instanceof SubjectAccessSessionInvalidHttpError
           ? error
           : new SubjectAccessSessionInvalidHttpError();

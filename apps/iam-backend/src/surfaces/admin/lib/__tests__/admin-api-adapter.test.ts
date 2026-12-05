@@ -103,19 +103,14 @@ test("tRPC maps CustomError to the public error", async () => {
   expect(failure).toMatchObject({ code: "NOT_FOUND", message: "missing" });
 });
 
-test("tRPC authorizes raw input once and parses Zod transforms once before invoking handler", async () => {
+test("tRPC authorizes the operation and parses Zod transforms once before invoking handler", async () => {
   const { context } = fixture(["iam:admin"]);
   const policy = context.get("adminAuthorizationPolicy" as never) as ReturnType<typeof createAdminAuthorizationPolicy>;
-  let authInputChecks = 0;
   let authEvaluations = 0;
   context.set(
     "adminAuthorizationPolicy" as never,
     {
       ...policy,
-      assertOperationInputAllowed: (input: Parameters<typeof policy.assertOperationInputAllowed>[0]) => {
-        authInputChecks += 1;
-        return policy.assertOperationInputAllowed(input);
-      },
       assertOperationAllowed: async (input: Parameters<typeof policy.assertOperationAllowed>[0]) => {
         authEvaluations += 1;
         return await policy.assertOperationAllowed(input);
@@ -142,7 +137,6 @@ test("tRPC authorizes raw input once and parses Zod transforms once before invok
   const result = await caller.detail({ username: "  Alice  " });
 
   expect(result).toBe("alice");
-  expect(authInputChecks).toBe(1);
   expect(authEvaluations).toBe(1);
   expect(transformRuns).toBe(1);
   expect(handler).toHaveBeenCalledTimes(1);

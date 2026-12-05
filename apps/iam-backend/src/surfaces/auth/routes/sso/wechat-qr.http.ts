@@ -10,6 +10,7 @@ import type {
 } from "@backend/identity/authentication/wechat-qr";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createRouter } from "@backend/platform/http/core/create-router";
+import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import type { OpenBindings } from "@backend/surfaces/auth/routes/open/open.type";
@@ -107,13 +108,12 @@ export function createWechatQrDesktopRouter(options: {
       );
       if (result.kind === "pending" || result.kind === "restart") return c.json(resp.ok({ decision: result.kind }));
       if (result.kind === "created") {
-        setCookie(c, "global_session", result.token, {
-          httpOnly: true,
-          sameSite: "Lax",
-          secure: secure || new URL(c.req.url).protocol === "https:",
-          maxAge: result.remainingSeconds,
-          path: "/",
-        });
+        setCookie(
+          c,
+          GLOBAL_SESSION_COOKIE_NAME,
+          result.token,
+          buildGlobalSessionCookieOptions(result.remainingSeconds, secure || new URL(c.req.url).protocol === "https:"),
+        );
       }
       return c.json(resp.ok({ decision: "continue" }));
     };

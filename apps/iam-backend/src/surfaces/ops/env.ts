@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
 import { backendEnvFields, intString, parseEnvSchema } from "@backend/platform/runtime/env-schema";
+import { repairStaleSecondsEnvOptions } from "@backend/platform/runtime/maintenance";
 import { z } from "zod";
 import type { CommandContext } from "./command-context";
 
@@ -96,7 +97,7 @@ export function parseUserDocumentCommandEnv(
   const base = parseUserDocumentPostgresReadinessCommandEnv(source, stderr);
   const raw = parse(
     z.object({
-      IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
+      IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString(repairStaleSecondsEnvOptions),
     }),
     source,
     stderr,
@@ -123,7 +124,7 @@ export function parseOrganizationDocumentBackfillCommandEnv(
     z.object({
       IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
       IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
-      IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
+      IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString(repairStaleSecondsEnvOptions),
     }),
     source,
     stderr,

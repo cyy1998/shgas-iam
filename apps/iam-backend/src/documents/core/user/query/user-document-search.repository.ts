@@ -3,14 +3,13 @@ import { userDocuments as table } from "@backend/platform/db/schema/public";
 import type { UserDocument } from "@iam/contracts-core";
 import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts-directory";
 import { sql } from "drizzle-orm";
-import { directoryOrderBy, readDirectoryPage } from "../../query/directory-page";
-import { USER_DOCUMENT_SCHEMA_VERSION } from "../document";
+import { readDirectoryResults } from "../../query/directory-page";
+import { currentVisibleUserDocument } from "./current-document";
 import { compileParsedUserDocumentFilter, type ParsedUserDocumentFilter } from "./user-document.filter";
 import { selectUserDocumentFields, userScalarColumns } from "./user-document-search.projection";
 
 export const USER_DOCUMENT_RESULT_LIMIT = 500;
 
-const visible = sql`${table.searchVisible} AND ${table.schemaVersion} = ${USER_DOCUMENT_SCHEMA_VERSION}`;
 export function createUserDocumentSearchRepository(db: DbClient) {
   return {
     async searchCurrentDocuments(
@@ -25,8 +24,8 @@ export function createUserDocumentSearchRepository(db: DbClient) {
       const selection = selectUserDocumentFields(plan, authenticatedClientCode);
       const where =
         filter === undefined
-          ? visible
-          : sql`${visible} AND ${compileParsedUserDocumentFilter(filter, authenticatedClientCode)}`;
+          ? currentVisibleUserDocument
+          : sql`${currentVisibleUserDocument} AND ${compileParsedUserDocumentFilter(filter, authenticatedClientCode)}`;
       const order =
         sort === undefined
           ? []
@@ -34,23 +33,15 @@ export function createUserDocumentSearchRepository(db: DbClient) {
               column: userScalarColumns[field as keyof typeof userScalarColumns],
               direction,
             }));
-      if (pagination !== undefined) {
-        return await readDirectoryPage(db, {
-          table,
-          id: table.userId,
-          where,
-          order,
-          pagination,
-          selection,
-        });
-      }
-      const rows = await db
-        .select(selection)
-        .from(table)
-        .where(where)
-        .orderBy(...directoryOrderBy(order, table.userId))
-        .limit(USER_DOCUMENT_RESULT_LIMIT + 1);
-      return { rows, total: rows.length };
+      return await readDirectoryResults(db, {
+        table,
+        id: table.userId,
+        where,
+        order,
+        selection,
+        pagination,
+        resultLimit: USER_DOCUMENT_RESULT_LIMIT,
+      });
     },
   };
 }

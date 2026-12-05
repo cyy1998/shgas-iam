@@ -1,8 +1,15 @@
 import { getRequestId } from "@backend/platform/http/core/request-context";
-import { getInternalErrorMessage } from "@backend/platform/http/http";
+import { getInternalErrorMessage, VALIDATION_FAILURE_MESSAGE } from "@backend/platform/http/http";
 import { isApiRuntimeError } from "@backend/platform/runtime/errors";
 import { CommonErrorCode } from "@iam/contracts-core";
-import { BAD_REQUEST, CONFLICT, FORBIDDEN, NOT_FOUND, UNAUTHORIZED } from "@iam/contracts-core/http";
+import {
+  BAD_REQUEST,
+  CONFLICT,
+  FORBIDDEN,
+  INTERNAL_SERVER_ERROR,
+  NOT_FOUND,
+  UNAUTHORIZED,
+} from "@iam/contracts-core/http";
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { Context as HonoContext } from "hono";
 import { ZodError } from "zod";
@@ -40,7 +47,7 @@ const t = initTRPC.context<TRPCAppContext>().create({
       return createSafeErrorShape({
         shape,
         serviceCode: CommonErrorCode.ValidationFailed,
-        serviceMessage: "请求参数不合法",
+        serviceMessage: VALIDATION_FAILURE_MESSAGE,
         requestId,
       });
     }
@@ -87,13 +94,20 @@ function createSafeErrorShape(input: {
   };
 }
 
+const trpcStatusPairs = [
+  ["BAD_REQUEST", BAD_REQUEST],
+  ["UNAUTHORIZED", UNAUTHORIZED],
+  ["FORBIDDEN", FORBIDDEN],
+  ["NOT_FOUND", NOT_FOUND],
+  ["CONFLICT", CONFLICT],
+] as const satisfies ReadonlyArray<readonly [TRPCError["code"], number]>;
+
 function mapHttpStatusToTRPCCode(status: number): TRPCError["code"] {
-  if (status === BAD_REQUEST) return "BAD_REQUEST";
-  if (status === NOT_FOUND) return "NOT_FOUND";
-  if (status === CONFLICT) return "CONFLICT";
-  if (status === FORBIDDEN) return "FORBIDDEN";
-  if (status === UNAUTHORIZED) return "UNAUTHORIZED";
-  return "INTERNAL_SERVER_ERROR";
+  return trpcStatusPairs.find(([, httpStatus]) => httpStatus === status)?.[0] ?? "INTERNAL_SERVER_ERROR";
+}
+
+export function mapTRPCErrorCodeToStatus(code: TRPCError["code"]) {
+  return trpcStatusPairs.find(([trpcCode]) => trpcCode === code)?.[1] ?? INTERNAL_SERVER_ERROR;
 }
 
 export function getApiRuntimeErrorFormatterData(err: unknown) {

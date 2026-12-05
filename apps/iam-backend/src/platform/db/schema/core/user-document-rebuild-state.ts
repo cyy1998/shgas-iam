@@ -2,6 +2,7 @@ import { type Json, sql } from "drizzle-orm";
 import { bigint, check, index, integer, jsonb, snakeCase, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
+import { type DocumentRebuildRequest, DocumentWorkStatus, documentWorkProcessingCheck } from "../_shared/document-work";
 
 export enum UserDocumentRebuildReason {
   UserUpdated = "user-updated",
@@ -15,22 +16,17 @@ export enum UserDocumentRebuildReason {
   Backfill = "backfill",
 }
 
-export enum UserDocumentWorkStatus {
-  Pending = "pending",
-  Processing = "processing",
-  Processed = "processed",
-  Failed = "failed",
-}
+export { DocumentWorkStatus as UserDocumentWorkStatus };
 
 export const UserDocumentRebuildReasonSchema = z.enum(UserDocumentRebuildReason);
-export const UserDocumentWorkStatusSchema = z.enum(UserDocumentWorkStatus);
+export const UserDocumentWorkStatusSchema = z.enum(DocumentWorkStatus);
 
 export const userDocumentRebuildStates = snakeCase.table(
   "user_document_rebuild_state",
   {
     userId: integer().primaryKey(),
     version: bigint("version", { mode: "string" }).notNull().default("1"),
-    status: varchar({ length: 20 }).$type<UserDocumentWorkStatus>().notNull().default(UserDocumentWorkStatus.Pending),
+    status: varchar({ length: 20 }).$type<DocumentWorkStatus>().notNull().default(DocumentWorkStatus.Pending),
     reasonCodes: jsonb().$type<UserDocumentRebuildReason[]>().notNull().default([]),
     dirtyAt: timestamp().notNull().defaultNow(),
     processingStartedAt: timestamp(),
@@ -42,7 +38,7 @@ export const userDocumentRebuildStates = snakeCase.table(
     requestId: varchar({ length: 128 }),
     traceId: varchar({ length: 128 }),
     postPublicationVersion: bigint({ mode: "string" }),
-    postPublicationStatus: text().$type<"pending" | "processing" | "processed" | "failed">(),
+    postPublicationStatus: text().$type<DocumentWorkStatus>(),
     postPublicationToken: uuid(),
     postPublicationStartedAt: timestamp(),
     postPublicationCompletedAt: timestamp(),
@@ -60,10 +56,7 @@ export const userDocumentRebuildStates = snakeCase.table(
       table.postPublicationStartedAt,
     ),
     check("user_document_rebuild_state_version_positive_check", sql`${table.version} > 0`),
-    check(
-      "user_document_rebuild_state_processing_check",
-      sql`(${table.status} = 'processing') = (${table.processingToken} IS NOT NULL AND ${table.processingStartedAt} IS NOT NULL)`,
-    ),
+    documentWorkProcessingCheck("user_document_rebuild_state_processing_check", table),
     check(
       "user_document_rebuild_state_post_publication_check",
       sql`(${table.postPublicationStatus} IS NULL AND ${table.postPublicationVersion} IS NULL AND ${table.postPublicationToken} IS NULL AND ${table.postPublicationStartedAt} IS NULL) OR (${table.postPublicationStatus} IS NOT NULL AND ${table.postPublicationVersion} IS NOT NULL AND ${table.postPublicationVersion} > 0 AND ${table.postPublicationStatus} IN ('pending','processing','processed','failed') AND ((${table.postPublicationStatus} = 'processing') = (${table.postPublicationToken} IS NOT NULL AND ${table.postPublicationStartedAt} IS NOT NULL)))`,
@@ -71,18 +64,23 @@ export const userDocumentRebuildStates = snakeCase.table(
   ],
 );
 
-export const selectUserDocumentRebuildStateSchema = createSelectSchema(userDocumentRebuildStates, {
-  status: () => z.enum(UserDocumentWorkStatus),
+const userDocumentRebuildStateSchemaRefinements = {
+  status: () => z.enum(DocumentWorkStatus),
   reasonCodes: () => z.array(z.enum(UserDocumentRebuildReason)),
-});
-export const insertUserDocumentRebuildStateSchema = createInsertSchema(userDocumentRebuildStates, {
-  status: () => z.enum(UserDocumentWorkStatus),
-  reasonCodes: () => z.array(z.enum(UserDocumentRebuildReason)),
-}).omit({ createTime: true, updateTime: true });
-export const updateUserDocumentRebuildStateSchema = createUpdateSchema(userDocumentRebuildStates, {
-  status: () => z.enum(UserDocumentWorkStatus),
-  reasonCodes: () => z.array(z.enum(UserDocumentRebuildReason)),
-}).omit({ userId: true, createTime: true, updateTime: true });
+};
+
+export const selectUserDocumentRebuildStateSchema = createSelectSchema(
+  userDocumentRebuildStates,
+  userDocumentRebuildStateSchemaRefinements,
+);
+export const insertUserDocumentRebuildStateSchema = createInsertSchema(
+  userDocumentRebuildStates,
+  userDocumentRebuildStateSchemaRefinements,
+).omit({ createTime: true, updateTime: true });
+export const updateUserDocumentRebuildStateSchema = createUpdateSchema(
+  userDocumentRebuildStates,
+  userDocumentRebuildStateSchemaRefinements,
+).omit({ userId: true, createTime: true, updateTime: true });
 
 export type UserDocumentRebuildState = z.infer<typeof selectUserDocumentRebuildStateSchema>;
 
@@ -91,12 +89,12 @@ export const userDocumentOutboxEntries = snakeCase.table(
   {
     id: uuid().primaryKey(),
     source: jsonb().$type<Json>().notNull(),
-    status: text().$type<"pending" | "processing" | "processed" | "failed">().notNull().default("pending"),
+    status: text().$type<DocumentWorkStatus>().notNull().default("pending"),
     processingToken: uuid(),
     processingStartedAt: timestamp(),
     attempts: integer().notNull().default(0),
     lastError: text(),
-    rebuildRequests: jsonb().$type<Array<{ targetId: number; version: string }>>().notNull().default([]),
+    rebuildRequests: jsonb().$type<DocumentRebuildRequest[]>().notNull().default([]),
     createdAt: timestamp().notNull().defaultNow(),
     processedAt: timestamp(),
     updatedAt: timestamp().notNull().defaultNow(),
@@ -106,10 +104,7 @@ export const userDocumentOutboxEntries = snakeCase.table(
     index("user_document_outbox_processing_idx").on(table.status, table.processingStartedAt),
     index("user_document_outbox_source_gin_idx").using("gin", table.source),
     check("user_document_outbox_status_check", sql`${table.status} IN ('pending','processing','processed','failed')`),
-    check(
-      "user_document_outbox_processing_check",
-      sql`(${table.status} = 'processing') = (${table.processingToken} IS NOT NULL AND ${table.processingStartedAt} IS NOT NULL)`,
-    ),
+    documentWorkProcessingCheck("user_document_outbox_processing_check", table),
     check("user_document_outbox_source_object_check", sql`jsonb_typeof(${table.source}) = 'object'`),
     check("user_document_outbox_requests_array_check", sql`jsonb_typeof(${table.rebuildRequests}) = 'array'`),
     check("user_document_outbox_attempts_check", sql`${table.attempts} >= 0`),

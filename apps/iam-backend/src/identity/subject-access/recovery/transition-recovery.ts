@@ -3,6 +3,12 @@ import type {
   SubjectAccessTransitionRecoveryAuthority,
   SubjectAccessTransitionResolution,
 } from "@iam/contracts-core/subject-access";
+import {
+  DEFAULT_LEASE_DURATION_MS,
+  DEFAULT_RETRY_DELAY_MS,
+  requirePositiveSafeInteger,
+  safeErrorType,
+} from "./worker-options";
 
 export type { SubjectAccessTransitionRecoveryAuthority, SubjectAccessTransitionResolution };
 
@@ -57,10 +63,13 @@ export interface CreateSubjectAccessTransitionRecoveryOptions {
 
 export function createSubjectAccessTransitionRecovery(options: CreateSubjectAccessTransitionRecoveryOptions) {
   const leaseDurationMs = requirePositiveSafeInteger(
-    options.leaseDurationMs ?? 30_000,
+    options.leaseDurationMs ?? DEFAULT_LEASE_DURATION_MS,
     "transition recovery lease duration",
   );
-  const retryDelayMs = requirePositiveSafeInteger(options.retryDelayMs ?? 5_000, "transition recovery retry delay");
+  const retryDelayMs = requirePositiveSafeInteger(
+    options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
+    "transition recovery retry delay",
+  );
   const uuid = options.random?.uuid ?? randomUUID;
 
   async function recoverPending(input: { readonly limit: number }) {
@@ -176,20 +185,4 @@ export function createSubjectAccessTransitionRecovery(options: CreateSubjectAcce
   }
 
   return { recoverPending };
-}
-
-function requirePositiveSafeInteger(value: number, name: string) {
-  if (!Number.isSafeInteger(value) || value <= 0)
-    throw new RangeError(`Subject Access ${name} must be a positive safe integer`);
-  return value;
-}
-
-function safeErrorType(error: unknown) {
-  if (typeof error !== "object" || error === null) return "UnknownError";
-  try {
-    const name = (error as { name?: unknown }).name;
-    return typeof name === "string" && /^[A-Za-z][\w.-]{0,63}$/u.test(name) ? name : "UnknownError";
-  } catch {
-    return "UnknownError";
-  }
 }

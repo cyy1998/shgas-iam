@@ -11,12 +11,7 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
-import type { Context } from "hono";
-
-function auditContext(hono: Context) {
-  return { ...getAdminAuditActor(hono), ...getAdminAuditRequestContext(hono) };
-}
+import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 
 export function createCustomAttributeAdapter(
   service: CustomAttributeDefinitionCommands & CustomAttributeDefinitionQueries,
@@ -31,19 +26,19 @@ export function createCustomAttributeAdapter(
     operationId: "admin.customAttribute.create",
     input: DefinitionCreateInputSchema,
 
-    handler: (input, { hono }) => service.create(input, auditContext(hono)),
+    handler: (input, { hono }) => service.create(input, getAdminAuditContext(hono)),
   });
   const update = defineAdminApiMutationOperation({
     operationId: "admin.customAttribute.update",
     input: DefinitionUpdateInputSchema,
 
-    handler: (input, { hono }) => service.update(input, auditContext(hono)),
+    handler: (input, { hono }) => service.update(input, getAdminAuditContext(hono)),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.customAttribute.setEnabled",
     input: DefinitionSetEnabledInputSchema,
 
-    handler: (input, { hono }) => service.setEnabled(input, auditContext(hono)),
+    handler: (input, { hono }) => service.setEnabled(input, getAdminAuditContext(hono)),
   });
 
   return {

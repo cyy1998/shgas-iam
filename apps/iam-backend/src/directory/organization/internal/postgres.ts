@@ -18,7 +18,7 @@ import type {
   OrganizationSelectorNode,
   OrganizationSelectorQueryDto,
 } from "../admin-schema";
-import { attachOrganizationRelations, createOrganizationRecords } from "./records";
+import { attachOrganizationRelations, createOrganizationRecords, loadOrganizationAncestorPaths } from "./records";
 
 export function createOrganizationRepository(db: Database | SqlSession) {
   const records = createOrganizationRecords(db);
@@ -39,28 +39,8 @@ export function createOrganizationRepository(db: Database | SqlSession) {
       pageSize: number,
       scope?: AdminOrganizationReadScope,
     ) {
-      let parentId: number;
-      if (parentOrgCode === null) {
-        parentId = -1;
-      } else {
-        const parent = firstRow(
-          await db
-            .select({ id: organizations.id })
-            .from(organizations)
-            .where(
-              and(
-                eq(organizations.orgCode, parentOrgCode),
-                eq(organizations.isDelete, false),
-                scope ? inArray(organizations.id, scope.organizationIds) : undefined,
-              ),
-            )
-            .limit(1),
-        );
-        if (parent == null) {
-          return { rows: [], total: 0 };
-        }
-        parentId = parent.id;
-      }
+      const parentId = parentOrgCode === null ? -1 : await findScopedParentId(db, parentOrgCode, scope);
+      if (parentId === null) return { rows: [], total: 0 };
 
       const where = and(
         eq(organizations.isDelete, false),
@@ -81,25 +61,11 @@ export function createOrganizationRepository(db: Database | SqlSession) {
       ]);
       const total = firstRow(totalRows)?.value ?? 0;
 
-      if (rows.length === 0) {
-        return { rows: [], total };
-      }
-
-      const grandchildCounts = await db
-        .select({ parentId: organizations.parentId, value: count() })
-        .from(organizations)
-        .where(
-          and(
-            eq(organizations.isDelete, false),
-            inArray(
-              organizations.parentId,
-              rows.map((r) => r.id),
-            ),
-            scope ? inArray(organizations.id, scope.organizationIds) : undefined,
-          ),
-        )
-        .groupBy(organizations.parentId);
-      const countMap = new Map(grandchildCounts.map((c) => [c.parentId, c.value]));
+      const countMap = await countVisibleChildren(
+        db,
+        rows.map((row) => row.id),
+        scope,
+      );
 
       return {
         rows: rows.map((r) => ({
@@ -170,28 +136,9 @@ export function createOrganizationRepository(db: Database | SqlSession) {
       query: OrganizationSelectorQueryDto,
       scope?: AdminOrganizationReadScope,
     ) {
-      let parentId: number | undefined;
-      const visibleStatusCondition = inArrayIf(organizations.status, query.visibleStatuses);
-
-      if (query.parentOrgCode !== undefined && query.parentOrgCode !== null) {
-        const parent = firstRow(
-          await db
-            .select({ id: organizations.id })
-            .from(organizations)
-            .where(
-              and(
-                eq(organizations.orgCode, query.parentOrgCode),
-                eq(organizations.isDelete, false),
-                scope ? inArray(organizations.id, scope.organizationIds) : undefined,
-              ),
-            )
-            .limit(1),
-        );
-        if (parent == null) {
-          return [];
-        }
-        parentId = parent.id;
-      }
+      const parentId =
+        query.parentOrgCode == null ? undefined : await findScopedParentId(db, query.parentOrgCode, scope);
+      if (parentId === null) return [];
 
       const rows = await db
         .select()
@@ -208,7 +155,7 @@ export function createOrganizationRepository(db: Database | SqlSession) {
                   : eq(organizations.parentId, -1)
                 : undefined,
             query.orgCode === undefined ? undefined : eq(organizations.orgCode, query.orgCode),
-            visibleStatusCondition,
+            inArrayIf(organizations.status, query.visibleStatuses),
             query.text === undefined
               ? undefined
               : or(
@@ -288,6 +235,47 @@ function toPathText(fullPath: OrganizationPathNode[]) {
   return fullPath.map((node) => node.orgName).join(" / ");
 }
 
+async function findScopedParentId(
+  db: Pick<SqlSession, "select">,
+  parentOrgCode: string,
+  scope?: AdminOrganizationReadScope,
+) {
+  const [parent] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(
+      and(
+        eq(organizations.orgCode, parentOrgCode),
+        eq(organizations.isDelete, false),
+        inArrayIf(organizations.id, scope?.organizationIds),
+      ),
+    )
+    .limit(1);
+  return parent?.id ?? null;
+}
+
+async function countVisibleChildren(
+  db: Pick<SqlSession, "select">,
+  parentIds: number[],
+  scope?: AdminOrganizationReadScope,
+  visibleStatuses?: OrganizationSelectorQueryDto["visibleStatuses"],
+) {
+  if (parentIds.length === 0) return new Map<number, number>();
+  const rows = await db
+    .select({ parentId: organizations.parentId, value: count() })
+    .from(organizations)
+    .where(
+      and(
+        eq(organizations.isDelete, false),
+        inArray(organizations.parentId, parentIds),
+        inArrayIf(organizations.id, scope?.organizationIds),
+        inArrayIf(organizations.status, visibleStatuses),
+      ),
+    )
+    .groupBy(organizations.parentId);
+  return new Map(rows.map((row) => [row.parentId, row.value]));
+}
+
 function isSelectable(
   row: Organization,
   query: Pick<OrganizationSelectorQueryDto, "selectableOrgTypes" | "selectableStatuses">,
@@ -309,63 +297,37 @@ async function attachSelectorNodeContext(
   }
 
   const rowIds = rows.map((row) => row.id);
-  const ancestor = alias(organizations, "selector_path_ancestor");
-  const visibleChildStatusCondition = inArrayIf(organizations.status, query.visibleStatuses);
-  const [childrenCounts, pathRows] = await Promise.all([
-    tx
-      .select({ parentId: organizations.parentId, value: count() })
-      .from(organizations)
-      .where(
-        and(
-          eq(organizations.isDelete, false),
-          inArray(organizations.parentId, rowIds),
-          scope ? inArray(organizations.id, scope.organizationIds) : undefined,
-          visibleChildStatusCondition,
-        ),
-      )
-      .groupBy(organizations.parentId),
-    tx
-      .select({
-        descendantId: organizationClosures.descendantId,
-        depth: organizationClosures.depth,
-        id: ancestor.id,
-        orgCode: ancestor.orgCode,
-        orgName: ancestor.orgName,
-        orgType: ancestor.orgType,
-        status: ancestor.status,
-        level: ancestor.level,
-        parentId: ancestor.parentId,
-      })
-      .from(organizationClosures)
-      .innerJoin(ancestor, eq(organizationClosures.ancestorId, ancestor.id))
-      .where(and(inArray(organizationClosures.descendantId, rowIds), eq(ancestor.isDelete, false))),
+  const [childrenCountMap, paths] = await Promise.all([
+    countVisibleChildren(tx, rowIds, scope, query.visibleStatuses),
+    loadOrganizationAncestorPaths(tx, rowIds),
   ]);
 
-  const childrenCountMap = new Map(childrenCounts.map((row) => [row.parentId, row.value]));
-  const pathMap = new Map<number, OrganizationPathNode[]>();
-  for (const { descendantId, depth: _depth, ...node } of pathRows) {
-    const path = pathMap.get(descendantId) ?? [];
-    path.push({ ...node, pathIndex: 0 });
-    pathMap.set(descendantId, path);
-  }
-  for (const row of rows) {
-    const path = (pathMap.get(row.id) ?? [])
+  return rows.map((row) => {
+    const fullPath = (paths.get(row.id) ?? [])
       .sort((a, b) => a.level - b.level || a.id - b.id)
-      .map((node, pathIndex) => ({ ...node, pathIndex }));
-    pathMap.set(row.id, path);
-  }
+      .map(({ id, orgCode, orgName, orgType, status, level, parentId }, pathIndex) => ({
+        id,
+        orgCode,
+        orgName,
+        orgType,
+        status,
+        level,
+        parentId,
+        pathIndex,
+      }));
 
-  return rows.map((row) => ({
-    id: row.id,
-    orgCode: row.orgCode,
-    orgName: row.orgName,
-    orgType: row.orgType,
-    status: row.status,
-    level: row.level,
-    parentId: row.parentId,
-    isLeaf: (childrenCountMap.get(row.id) ?? 0) === 0,
-    fullPath: pathMap.get(row.id) ?? [],
-    pathText: toPathText(pathMap.get(row.id) ?? []),
-    selectable: isSelectable(row, query),
-  }));
+    return {
+      id: row.id,
+      orgCode: row.orgCode,
+      orgName: row.orgName,
+      orgType: row.orgType,
+      status: row.status,
+      level: row.level,
+      parentId: row.parentId,
+      isLeaf: (childrenCountMap.get(row.id) ?? 0) === 0,
+      fullPath,
+      pathText: toPathText(fullPath),
+      selectable: isSelectable(row, query),
+    };
+  });
 }

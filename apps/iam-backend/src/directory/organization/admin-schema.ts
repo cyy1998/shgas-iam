@@ -31,7 +31,7 @@ export const OrganizationPaginationQueryDtoSchema = z.object({
   pageSize: z.int().positive().default(10),
 });
 
-export const OrganizationTreeNodeDtoSchema = z.object({
+const OrganizationNodeSchema = z.object({
   id: z.number(),
   orgCode: z.string(),
   orgName: z.string(),
@@ -39,29 +39,18 @@ export const OrganizationTreeNodeDtoSchema = z.object({
   status: z.enum(OrganizationStatus),
   level: z.enum(OrganizationLevel),
   parentId: z.number(),
+});
+
+export const OrganizationTreeNodeDtoSchema = OrganizationNodeSchema.extend({
   orderNum: z.number(),
   isLeaf: z.boolean(),
 });
 
-export const OrganizationPathNodeSchema = z.object({
-  id: z.number(),
-  orgCode: z.string(),
-  orgName: z.string(),
-  orgType: z.enum(OrganizationType),
-  status: z.enum(OrganizationStatus),
-  level: z.enum(OrganizationLevel),
-  parentId: z.number(),
+export const OrganizationPathNodeSchema = OrganizationNodeSchema.extend({
   pathIndex: z.number().int().nonnegative(),
 });
 
-export const OrganizationSelectorNodeSchema = z.object({
-  id: z.number(),
-  orgCode: z.string(),
-  orgName: z.string(),
-  orgType: z.enum(OrganizationType),
-  status: z.enum(OrganizationStatus),
-  level: z.enum(OrganizationLevel),
-  parentId: z.number(),
+export const OrganizationSelectorNodeSchema = OrganizationNodeSchema.extend({
   isLeaf: z.boolean(),
   fullPath: z.array(OrganizationPathNodeSchema),
   pathText: z.string(),

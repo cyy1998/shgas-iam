@@ -7,13 +7,15 @@ import {
 } from "@backend/platform/db/schema/public";
 import { asc, sql } from "drizzle-orm";
 import { z } from "zod";
+import { hasCompletedReceipt, hasDuplicateReceiptTargets, isRebuildReceiptSatisfied } from "../../update/receipts";
+import { DocumentVersionSchema } from "../../version";
 import { UserDocumentOutboxSourceSchema } from "../invalidation/user-document-source";
 import type { UserDocumentGateFailure } from "./user-document-readiness";
 
 const requestsSchema = z.array(
   z.strictObject({
     targetId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    version: z.string().regex(/^[1-9]\d*$/u),
+    version: DocumentVersionSchema,
   }),
 );
 
@@ -91,24 +93,16 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
     if (
       !hasCompletedReceipt(row) ||
       !requests.success ||
-      (requests.success && new Set(requests.data.map(({ targetId }) => targetId)).size !== requests.data.length) ||
-      (directUserId !== undefined &&
-        requests.success &&
-        (requests.data.length !== 1 || requests.data[0]?.targetId !== directUserId))
+      hasDuplicateReceiptTargets(requests.data) ||
+      (directUserId !== undefined && (requests.data.length !== 1 || requests.data[0]?.targetId !== directUserId))
     )
       fail("invalid-outbox-receipt", sample);
     if (
       requests.success &&
-      requests.data.some(({ targetId, version }) => {
-        const state = statesById.get(targetId);
-        const document = documentsById.get(targetId);
-        return (
-          !state ||
-          !document ||
-          BigInt(state.version) < BigInt(version) ||
-          BigInt(document.sourceVersion) < BigInt(version)
-        );
-      })
+      requests.data.some(
+        ({ targetId, version }) =>
+          !isRebuildReceiptSatisfied(version, statesById.get(targetId), documentsById.get(targetId)),
+      )
     )
       fail("unfulfilled-outbox", sample);
   }
@@ -121,18 +115,4 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
       outbox: outbox.length,
     },
   };
-}
-
-function hasCompletedReceipt(row: {
-  processedAt: Date | null;
-  processingToken: string | null;
-  processingStartedAt: Date | null;
-  lastError: string | null;
-}) {
-  return (
-    row.processedAt !== null &&
-    row.processingToken === null &&
-    row.processingStartedAt === null &&
-    row.lastError === null
-  );
 }

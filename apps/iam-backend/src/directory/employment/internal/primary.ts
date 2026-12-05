@@ -6,13 +6,15 @@ import {
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
-import { EmploymentNotEditableError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
+import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
+import { assertEmploymentMutationScope, throwMissingEmployment } from "./organization-scope";
 import type { EmploymentRepository } from "./postgres";
 import { createEmploymentRepository } from "./postgres";
+import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
 
 type ManagePrimaryEmploymentInput =
   | {
@@ -56,50 +58,26 @@ export function createManagePrimaryEmploymentUseCase(
   async function execute(input: ManagePrimaryEmploymentInput, options: ManagePrimaryEmploymentOptions = {}) {
     const { auditContext, authorization } = options;
     const operationId = input.command === "set" ? "admin.employment.setPrimary" : "admin.employment.clearPrimary";
-    function notFound() {
-      if (authorization?.kind === "scoped") {
-        authorization.denyMutation({
-          operationId,
-          resourceIdentifier: input.employmentId,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      return new EmploymentNotFoundError();
-    }
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
       const context = await tx.employmentStore.getEmploymentLifecycleContextById(input.employmentId);
-      if (context === null) {
-        throw notFound();
-      }
-
-      const primaryIds =
-        input.command === "set"
-          ? await tx.employmentStore.getOpenPrimaryEmploymentIdsByUserId(context.employment.userId)
-          : [];
-      const selected = await tx.employmentStore.lockEmploymentsByIds([input.employmentId, ...primaryIds]);
+      const target = { authorization, operationId, resourceIdentifier: input.employmentId } as const;
+      if (context === null) throwMissingEmployment(target);
+      const selected = await lockPrimaryEmploymentSelection(tx.employmentStore, {
+        targetId: input.employmentId,
+        primaryUserId: input.command === "set" ? context.employment.userId : undefined,
+      });
       const employment = selected.find((row) => row.id === input.employmentId);
-      if (employment === undefined || employment.isDelete) throw notFound();
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(employment.orgId))
-        throw notFound();
+      if (employment === undefined || employment.isDelete) throwMissingEmployment(target);
+      assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
       if (!isOpenEmploymentStatus(employment.status)) {
         throw new EmploymentNotEditableError("已结束任职不能调整主任职");
       }
 
       const nextPrimary = input.command === "set";
       const changed = employment.isPrimary !== nextPrimary;
-      const clearedPrimaryEmploymentIds: number[] = [];
-      if (changed && nextPrimary) {
-        for (const row of selected) {
-          if (row.id === employment.id || row.isDelete || !row.isPrimary || !isOpenEmploymentStatus(row.status)) {
-            continue;
-          }
-          const updated = await tx.employmentStore.updateEmploymentRecord(row.id, { isPrimary: false });
-          if (updated == null) throw new Error("Locked Employment primary update returned no row");
-          clearedPrimaryEmploymentIds.push(row.id);
-        }
-      }
+      const clearedPrimaryEmploymentIds =
+        changed && nextPrimary ? await clearLockedPrimaryEmployments(tx.employmentStore, selected, employment.id) : [];
       if (changed) {
         const updated = await tx.employmentStore.updateEmploymentRecord(employment.id, { isPrimary: nextPrimary });
         if (updated == null) throw new Error("Locked Employment primary update returned no row");

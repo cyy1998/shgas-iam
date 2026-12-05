@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
+import { type CommandContext, createCommandLogger, runDocumentCommand } from "@backend/surfaces/ops/command-context";
 import { parseCommandDeadline } from "../deadline-option";
 
 interface UserDocumentGateReport {
@@ -88,7 +88,7 @@ async function main(args: string[], context: CommandContext) {
     options.operation === "verify-redis" ? parseOfflineMaintenanceEnv(context.env, context.stderr) : undefined;
   const batchSize = options.batchSize ?? env.userDocument.backfillBatchSize;
   requirePositiveSafeInteger(batchSize, "batchSize");
-  const logger = await createReadinessLogger(context, env);
+  const logger = createCommandLogger(context, env);
   const { createUserDocumentReadinessCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
   let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
@@ -114,29 +114,12 @@ async function main(args: string[], context: CommandContext) {
   context.exitCode = userDocumentGateExitCode(report);
 }
 
-async function createReadinessLogger(
-  context: CommandContext,
-  env: {
-    nodeEnv: string;
-    log: { level: string; format: "auto" | "json" | "pretty" };
-  },
-) {
-  const { LoggerSourceApp } = await import("@backend/platform/runtime/logger");
-  return createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
-}
-
 export async function run(args: string[], context: CommandContext = process) {
-  try {
-    await main(args, context);
-  } catch {
-    context.exitCode = context.exitCode || 1;
-    context.stderr.write("User Document readiness failed; inspect structured logs for the gate report.\n");
-  }
+  await runDocumentCommand(
+    context,
+    "User Document readiness failed; inspect structured logs for the gate report.",
+    () => main(args, context),
+  );
 }
 
 function requirePositiveSafeInteger(value: number, name: string) {

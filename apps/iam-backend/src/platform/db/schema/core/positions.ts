@@ -24,15 +24,21 @@ export const positions = snakeCase.table(
   ],
 );
 
-export const selectPositionSchema = createSelectSchema(positions, {
+const positionSchemaRefinements = {
   customAttributes: () => CustomAttributeValuesSchema,
   status: () => z.enum(PositionStatus),
+};
+
+export const selectPositionSchema = createSelectSchema(positions, positionSchemaRefinements);
+export const insertPositionSchema = createInsertSchema(positions, positionSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
 });
-export const insertPositionSchema = createInsertSchema(positions, {
-  customAttributes: () => CustomAttributeValuesSchema,
-  status: () => z.enum(PositionStatus),
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
-export const updatePositionSchema = createUpdateSchema(positions, {
-  customAttributes: () => CustomAttributeValuesSchema,
-  status: () => z.enum(PositionStatus),
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
+export const updatePositionSchema = createUpdateSchema(positions, positionSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
+});

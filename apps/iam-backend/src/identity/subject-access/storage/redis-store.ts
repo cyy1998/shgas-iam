@@ -53,6 +53,107 @@ local function redisNowMs()
 end
 `;
 
+const TRANSITION_KEYS_LUA = `
+local recordKey = KEYS[1]
+local journalKey = KEYS[2]
+local backlogKey = KEYS[3]
+local ageIndexKey = KEYS[4]
+local transitionIndexKey = KEYS[5]
+`;
+
+const RESTORE_PRIOR_RECORD_LUA = `
+local function restorePriorRecord(subjectIdentifier, transitionId, previousRecord)
+  if previousRecord == cjson.null then
+    redis.call("DEL", recordKey)
+  else
+    local previous = decodeRecord(previousRecord, subjectIdentifier)
+    if not previous or previous.state == "blocking" then
+      return false
+    end
+    redis.call("SET", recordKey, previousRecord)
+  end
+
+  redis.call("SET", journalKey, cjson.encode({
+    version = 1,
+    status = "rolled_back",
+    transitionId = transitionId
+  }))
+  redis.call("ZREM", backlogKey, subjectIdentifier)
+  redis.call("ZREM", ageIndexKey, subjectIdentifier)
+  redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+  return true
+end
+`;
+
+const WRITE_FINALIZED_LUA = `
+local function writeFinalized(subjectIdentifier, transitionId, targetState, targetRecord)
+  redis.call("SET", recordKey, targetRecord)
+  redis.call("SET", journalKey, cjson.encode({
+    version = 1,
+    status = "finalized",
+    transitionId = transitionId,
+    targetState = targetState
+  }))
+  redis.call("ZREM", backlogKey, subjectIdentifier)
+  redis.call("ZREM", ageIndexKey, subjectIdentifier)
+  redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+end
+`;
+
+const ENQUEUE_REPAIR_LUA = `
+local function enqueueRepair(subjectIdentifier, journal, targetState, now)
+  journal.status = "repairable"
+  journal.targetState = targetState
+  journal.fence = 0
+  redis.call("SET", journalKey, cjson.encode(journal))
+  now = now or redisNowMs()
+  redis.call("ZADD", backlogKey, now, subjectIdentifier)
+  redis.call("ZADD", ageIndexKey, now, subjectIdentifier)
+  redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+end
+`;
+
+const READ_TRANSITION_RECOVERY_LEASE_LUA = `
+local function readTransitionRecoveryLease(journalKey, transitionId, leaseToken, fence, leaseUntil)
+  local journalRaw = redis.call("GET", journalKey)
+  local journalOk, journal = pcall(cjson.decode, journalRaw or "")
+
+  if not journalOk
+    or type(journal) ~= "table"
+    or journal.status ~= "mutating"
+    or journal.transitionId ~= transitionId
+    or journal.recoveryLeaseToken ~= leaseToken
+    or tonumber(journal.recoveryFence) ~= fence
+    or tonumber(journal.recoveryLeaseUntil) ~= leaseUntil then
+    return nil, nil, "stale_lease"
+  end
+  local now = redisNowMs()
+  if now >= leaseUntil then
+    return nil, nil, "lease_expired"
+  end
+  return journal, now
+end
+`;
+
+const READ_REPAIR_JOURNAL_LUA = `
+local function readRepairJournal(journalKey, transitionId, targetState, leaseToken, fence, leaseUntil)
+  local journalRaw = redis.call("GET", journalKey)
+  local journalOk, journal = pcall(cjson.decode, journalRaw or "")
+
+  if not journalOk
+    or type(journal) ~= "table"
+    or journal.status ~= "repairable"
+    or journal.transitionId ~= transitionId
+    or journal.targetState ~= targetState
+    or journal.leaseToken ~= leaseToken
+    or tonumber(journal.fence) ~= fence
+    or tonumber(journal.leaseUntil) ~= leaseUntil then
+    return nil
+  end
+  return journal
+end
+`;
+
 const MAX_REPAIR_INDEX_CLEANUP_RETRIES = 16;
 
 const INSPECT_REPAIR_BACKLOG_SCRIPT = `-- subject-access:inspect-repair-backlog
@@ -164,11 +265,8 @@ return { "transitioned", previousCommittedTransitionId }
 
 const ABORT_BEGIN_SCRIPT = `-- subject-access:abort-begin
 ${VALIDATE_RECORD_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local backlogKey = KEYS[3]
-local ageIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${TRANSITION_KEYS_LUA}
+${RESTORE_PRIOR_RECORD_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local journalRaw = redis.call("GET", journalKey)
@@ -199,35 +297,17 @@ if not current or current.state ~= "blocking" or current.transitionId ~= transit
   return "invalid"
 end
 
-if journal.previousRecord == cjson.null then
-  redis.call("DEL", recordKey)
-else
-  local previous = decodeRecord(journal.previousRecord, subjectIdentifier)
-  if not previous or previous.state == "blocking" then
-    return "invalid"
-  end
-  redis.call("SET", recordKey, journal.previousRecord)
+if not restorePriorRecord(subjectIdentifier, transitionId, journal.previousRecord) then
+  return "invalid"
 end
-
-redis.call("SET", journalKey, cjson.encode({
-  version = 1,
-  status = "rolled_back",
-  transitionId = transitionId
-}))
-redis.call("ZREM", backlogKey, subjectIdentifier)
-redis.call("ZREM", ageIndexKey, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
 return "aborted"
 `;
 
 const PREPARE_REPAIR_SCRIPT = `-- subject-access:prepare-repair
 ${VALIDATE_RECORD_LUA}
 ${REDIS_NOW_MS_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local backlogKey = KEYS[3]
-local ageIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${TRANSITION_KEYS_LUA}
+${ENQUEUE_REPAIR_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local targetState = ARGV[3]
@@ -269,25 +349,15 @@ if not current
   return "invalid"
 end
 
-journal.status = "repairable"
-journal.targetState = targetState
-journal.fence = 0
-redis.call("SET", journalKey, cjson.encode(journal))
-local now = redisNowMs()
-redis.call("ZADD", backlogKey, now, subjectIdentifier)
-redis.call("ZADD", ageIndexKey, now, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+enqueueRepair(subjectIdentifier, journal, targetState)
 return "prepared"
 `;
 
 const FINALIZE_SCRIPT = `-- subject-access:finalize
 ${VALIDATE_RECORD_LUA}
 ${REDIS_NOW_MS_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local backlogKey = KEYS[3]
-local ageIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${TRANSITION_KEYS_LUA}
+${WRITE_FINALIZED_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local targetState = ARGV[3]
@@ -331,26 +401,14 @@ if not current
   return "invalid"
 end
 
-redis.call("SET", recordKey, targetRecord)
-redis.call("SET", journalKey, cjson.encode({
-  version = 1,
-  status = "finalized",
-  transitionId = transitionId,
-  targetState = targetState
-}))
-redis.call("ZREM", backlogKey, subjectIdentifier)
-redis.call("ZREM", ageIndexKey, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+writeFinalized(subjectIdentifier, transitionId, targetState, targetRecord)
 return "finalized"
 `;
 
 const ROLLBACK_SCRIPT = `-- subject-access:rollback
 ${VALIDATE_RECORD_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local backlogKey = KEYS[3]
-local ageIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${TRANSITION_KEYS_LUA}
+${RESTORE_PRIOR_RECORD_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local journalRaw = redis.call("GET", journalKey)
@@ -377,24 +435,9 @@ if not current or current.state ~= "blocking" or current.transitionId ~= transit
   return "invalid"
 end
 
-if journal.previousRecord == cjson.null then
-  redis.call("DEL", recordKey)
-else
-  local previous = decodeRecord(journal.previousRecord, subjectIdentifier)
-  if not previous or previous.state == "blocking" then
-    return "invalid"
-  end
-  redis.call("SET", recordKey, journal.previousRecord)
+if not restorePriorRecord(subjectIdentifier, transitionId, journal.previousRecord) then
+  return "invalid"
 end
-
-redis.call("SET", journalKey, cjson.encode({
-  version = 1,
-  status = "rolled_back",
-  transitionId = transitionId
-}))
-redis.call("ZREM", backlogKey, subjectIdentifier)
-redis.call("ZREM", ageIndexKey, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
 return "rolled_back"
 `;
 
@@ -456,6 +499,7 @@ return {}
 
 const RESCHEDULE_TRANSITION_RECOVERY_SCRIPT = `-- subject-access:reschedule-transition-recovery
 ${REDIS_NOW_MS_LUA}
+${READ_TRANSITION_RECOVERY_LEASE_LUA}
 local journalKey = KEYS[1]
 local transitionIndexKey = KEYS[2]
 local subjectIdentifier = ARGV[1]
@@ -464,22 +508,9 @@ local leaseToken = ARGV[3]
 local fence = tonumber(ARGV[4])
 local leaseUntil = tonumber(ARGV[5])
 local retryDelayMs = tonumber(ARGV[6])
-local journalRaw = redis.call("GET", journalKey)
-local journalOk, journal = pcall(cjson.decode, journalRaw or "")
-
-if not journalOk
-  or type(journal) ~= "table"
-  or journal.status ~= "mutating"
-  or journal.transitionId ~= transitionId
-  or journal.recoveryLeaseToken ~= leaseToken
-  or tonumber(journal.recoveryFence) ~= fence
-  or tonumber(journal.recoveryLeaseUntil) ~= leaseUntil then
-  return "stale_lease"
-end
-
-local now = redisNowMs()
-if now >= leaseUntil then
-  return "lease_expired"
+local journal, now, failure = readTransitionRecoveryLease(journalKey, transitionId, leaseToken, fence, leaseUntil)
+if failure then
+  return failure
 end
 
 journal.recoveryLeaseToken = nil
@@ -497,11 +528,10 @@ return "rescheduled"
 const RECONCILE_TRANSITION_RECOVERY_SCRIPT = `-- subject-access:reconcile-transition-recovery
 ${VALIDATE_RECORD_LUA}
 ${REDIS_NOW_MS_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local repairBacklogKey = KEYS[3]
-local repairAgeIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${READ_TRANSITION_RECOVERY_LEASE_LUA}
+${TRANSITION_KEYS_LUA}
+${RESTORE_PRIOR_RECORD_LUA}
+${ENQUEUE_REPAIR_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local leaseToken = ARGV[3]
@@ -509,22 +539,9 @@ local fence = tonumber(ARGV[4])
 local leaseUntil = tonumber(ARGV[5])
 local resolutionStatus = ARGV[6]
 local targetState = ARGV[7]
-local journalRaw = redis.call("GET", journalKey)
-local journalOk, journal = pcall(cjson.decode, journalRaw or "")
-
-if not journalOk
-  or type(journal) ~= "table"
-  or journal.status ~= "mutating"
-  or journal.transitionId ~= transitionId
-  or journal.recoveryLeaseToken ~= leaseToken
-  or tonumber(journal.recoveryFence) ~= fence
-  or tonumber(journal.recoveryLeaseUntil) ~= leaseUntil then
-  return "stale_lease"
-end
-
-local now = redisNowMs()
-if now >= leaseUntil then
-  return "lease_expired"
+local journal, now, failure = readTransitionRecoveryLease(journalKey, transitionId, leaseToken, fence, leaseUntil)
+if failure then
+  return failure
 end
 
 local currentRaw = redis.call("GET", recordKey)
@@ -539,38 +556,18 @@ if resolutionStatus == "committed" then
   if targetState ~= "enabled" and targetState ~= "disabled" then
     return "invalid"
   end
-  journal.status = "repairable"
-  journal.targetState = targetState
-  journal.fence = 0
   journal.recoveryLeaseToken = nil
   journal.recoveryLeaseUntil = nil
-  redis.call("SET", journalKey, cjson.encode(journal))
-  redis.call("ZADD", repairBacklogKey, now, subjectIdentifier)
-  redis.call("ZADD", repairAgeIndexKey, now, subjectIdentifier)
-  redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+  enqueueRepair(subjectIdentifier, journal, targetState, now)
   return "prepared"
 end
 
 if resolutionStatus ~= "rolled_back" or targetState ~= "" then
   return "invalid"
 end
-if journal.previousRecord == cjson.null then
-  redis.call("DEL", recordKey)
-else
-  local previous = decodeRecord(journal.previousRecord, subjectIdentifier)
-  if not previous or previous.state == "blocking" then
-    return "invalid"
-  end
-  redis.call("SET", recordKey, journal.previousRecord)
+if not restorePriorRecord(subjectIdentifier, transitionId, journal.previousRecord) then
+  return "invalid"
 end
-redis.call("SET", journalKey, cjson.encode({
-  version = 1,
-  status = "rolled_back",
-  transitionId = transitionId
-}))
-redis.call("ZREM", repairBacklogKey, subjectIdentifier)
-redis.call("ZREM", repairAgeIndexKey, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
 return "rolled_back"
 `;
 
@@ -664,6 +661,7 @@ return {}
 
 const RESCHEDULE_REPAIR_SUBJECT_SCRIPT = `-- subject-access:reschedule-repair-subject
 ${REDIS_NOW_MS_LUA}
+${READ_REPAIR_JOURNAL_LUA}
 local journalKey = KEYS[1]
 local backlogKey = KEYS[2]
 local ageIndexKey = KEYS[3]
@@ -674,17 +672,8 @@ local leaseToken = ARGV[4]
 local fence = tonumber(ARGV[5])
 local leaseUntil = tonumber(ARGV[6])
 local retryDelayMs = tonumber(ARGV[7])
-local journalRaw = redis.call("GET", journalKey)
-local journalOk, journal = pcall(cjson.decode, journalRaw or "")
-
-if not journalOk
-  or type(journal) ~= "table"
-  or journal.status ~= "repairable"
-  or journal.transitionId ~= transitionId
-  or journal.targetState ~= targetState
-  or journal.leaseToken ~= leaseToken
-  or tonumber(journal.fence) ~= fence
-  or tonumber(journal.leaseUntil) ~= leaseUntil then
+local journal = readRepairJournal(journalKey, transitionId, targetState, leaseToken, fence, leaseUntil)
+if not journal then
   return "stale_lease"
 end
 
@@ -707,11 +696,9 @@ return "rescheduled"
 const FINALIZE_REPAIR_SUBJECT_SCRIPT = `-- subject-access:finalize-repair-subject
 ${VALIDATE_RECORD_LUA}
 ${REDIS_NOW_MS_LUA}
-local recordKey = KEYS[1]
-local journalKey = KEYS[2]
-local backlogKey = KEYS[3]
-local ageIndexKey = KEYS[4]
-local transitionIndexKey = KEYS[5]
+${READ_REPAIR_JOURNAL_LUA}
+${TRANSITION_KEYS_LUA}
+${WRITE_FINALIZED_LUA}
 local subjectIdentifier = ARGV[1]
 local transitionId = ARGV[2]
 local targetState = ARGV[3]
@@ -719,17 +706,8 @@ local leaseToken = ARGV[4]
 local fence = tonumber(ARGV[5])
 local leaseUntil = tonumber(ARGV[6])
 local targetRecord = ARGV[7]
-local journalRaw = redis.call("GET", journalKey)
-local journalOk, journal = pcall(cjson.decode, journalRaw or "")
-
-if not journalOk
-  or type(journal) ~= "table"
-  or journal.status ~= "repairable"
-  or journal.transitionId ~= transitionId
-  or journal.targetState ~= targetState
-  or journal.leaseToken ~= leaseToken
-  or tonumber(journal.fence) ~= fence
-  or tonumber(journal.leaseUntil) ~= leaseUntil then
+local journal = readRepairJournal(journalKey, transitionId, targetState, leaseToken, fence, leaseUntil)
+if not journal then
   return "stale_lease"
 end
 
@@ -750,16 +728,7 @@ if not current
   return "invalid"
 end
 
-redis.call("SET", recordKey, targetRecord)
-redis.call("SET", journalKey, cjson.encode({
-  version = 1,
-  status = "finalized",
-  transitionId = transitionId,
-  targetState = targetState
-}))
-redis.call("ZREM", backlogKey, subjectIdentifier)
-redis.call("ZREM", ageIndexKey, subjectIdentifier)
-redis.call("ZREM", transitionIndexKey, subjectIdentifier)
+writeFinalized(subjectIdentifier, transitionId, targetState, targetRecord)
 return "finalized"
 `;
 
@@ -896,8 +865,8 @@ export function createRedisSubjectAccessStore(options: CreateRedisSubjectAccessS
       if (input.leaseToken.length === 0) {
         throw new RangeError("Subject Access transition recovery lease token must not be empty");
       }
-      for (let cleanupRetries = 0; cleanupRetries <= MAX_REPAIR_INDEX_CLEANUP_RETRIES; cleanupRetries += 1) {
-        const value = await options.redis.eval(
+      const fields = await claimWithCleanup("transition recovery", () =>
+        options.redis.eval(
           CLAIM_TRANSITION_RECOVERY_SCRIPT,
           1,
           transitionIndexKey,
@@ -905,37 +874,25 @@ export function createRedisSubjectAccessStore(options: CreateRedisSubjectAccessS
           input.leaseToken,
           recordPrefix,
           journalPrefix,
-        );
-        const fields = requireScriptArray(value, "transition recovery claim");
-        if (fields.length === 0) return null;
-        if (fields.length === 1 && fields[0] === "retry_after_cleanup") {
-          if (cleanupRetries < MAX_REPAIR_INDEX_CLEANUP_RETRIES) continue;
-          throw new Error("Redis Subject Access transition recovery index cleanup remains incomplete");
-        }
-        if (fields.length !== 5) {
-          throw new TypeError("Redis Subject Access transition recovery claim script returned an invalid result");
-        }
-        const [subjectIdentifier, transitionId, leaseToken, fenceRaw, leaseUntilRaw] = fields as [
-          string,
-          string,
-          string,
-          string,
-          string,
-        ];
-        const fence = Number(fenceRaw);
-        const leaseUntil = Number(leaseUntilRaw);
-        if (!Number.isSafeInteger(fence) || fence <= 0 || !Number.isSafeInteger(leaseUntil)) {
-          throw new TypeError("Redis Subject Access transition recovery claim script returned invalid fencing data");
-        }
-        return {
-          subjectIdentifier,
-          transitionId,
-          leaseToken,
-          fence,
-          leaseUntil,
-        };
+        ),
+      );
+      if (fields === null) return null;
+      if (fields.length !== 5) {
+        throw new TypeError("Redis Subject Access transition recovery claim script returned an invalid result");
       }
-      throw new Error("Redis Subject Access transition recovery claim retry loop ended unexpectedly");
+      const [subjectIdentifier, transitionId, leaseToken, fenceRaw, leaseUntilRaw] = fields as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      return {
+        subjectIdentifier,
+        transitionId,
+        leaseToken,
+        ...decodeClaimFencing(fenceRaw, leaseUntilRaw, "transition recovery"),
+      };
     },
     async reconcileTransitionRecovery(input) {
       return requireScriptStatus(
@@ -981,8 +938,8 @@ export function createRedisSubjectAccessStore(options: CreateRedisSubjectAccessS
     async claimRepairSubject(input) {
       requirePositiveSafeInteger(input.leaseDurationMs, "repair lease duration");
       if (input.leaseToken.length === 0) throw new RangeError("Subject Access repair lease token must not be empty");
-      for (let cleanupRetries = 0; cleanupRetries <= MAX_REPAIR_INDEX_CLEANUP_RETRIES; cleanupRetries += 1) {
-        const value = await options.redis.eval(
+      const fields = await claimWithCleanup("repair", () =>
+        options.redis.eval(
           CLAIM_REPAIR_SUBJECT_SCRIPT,
           2,
           backlogKey,
@@ -992,39 +949,30 @@ export function createRedisSubjectAccessStore(options: CreateRedisSubjectAccessS
           input.subjectIdentifier ?? "",
           recordPrefix,
           journalPrefix,
-        );
-        const fields = requireScriptArray(value, "repair claim");
-        if (fields.length === 0) return null;
-        if (fields.length === 1 && fields[0] === "retry_after_cleanup") {
-          if (cleanupRetries < MAX_REPAIR_INDEX_CLEANUP_RETRIES) continue;
-          throw new Error("Redis Subject Access repair index cleanup remains incomplete");
-        }
-        if (fields.length !== 6)
-          throw new TypeError("Redis Subject Access repair claim script returned an invalid result");
-        const [subjectIdentifier, transitionId, targetState, leaseToken, fenceRaw, leaseUntilRaw] = fields as [
-          string,
-          string,
-          string,
-          string,
-          string,
-          string,
-        ];
-        if (targetState !== "enabled" && targetState !== "disabled")
-          throw new TypeError("Redis Subject Access repair claim script returned an invalid target");
-        const fence = Number(fenceRaw);
-        const leaseUntil = Number(leaseUntilRaw);
-        if (!Number.isSafeInteger(fence) || fence <= 0 || !Number.isSafeInteger(leaseUntil))
-          throw new TypeError("Redis Subject Access repair claim script returned invalid fencing data");
-        return {
-          subjectIdentifier,
-          transitionId,
-          targetState,
-          leaseToken,
-          fence,
-          leaseUntil,
-        } satisfies SubjectAccessRepairLease;
+        ),
+      );
+      if (fields === null) return null;
+      if (fields.length !== 6) {
+        throw new TypeError("Redis Subject Access repair claim script returned an invalid result");
       }
-      throw new Error("Redis Subject Access repair claim retry loop ended unexpectedly");
+      const [subjectIdentifier, transitionId, targetState, leaseToken, fenceRaw, leaseUntilRaw] = fields as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      if (targetState !== "enabled" && targetState !== "disabled") {
+        throw new TypeError("Redis Subject Access repair claim script returned an invalid target");
+      }
+      return {
+        subjectIdentifier,
+        transitionId,
+        targetState,
+        leaseToken,
+        ...decodeClaimFencing(fenceRaw, leaseUntilRaw, "repair"),
+      } satisfies SubjectAccessRepairLease;
     },
     async rescheduleRepairSubject(input) {
       requirePositiveSafeInteger(input.retryDelayMs, "repair retry delay");
@@ -1119,6 +1067,25 @@ function requireRepairBacklogMetrics(value: unknown): SubjectAccessRepairBacklog
     throw new TypeError("Redis Subject Access repair backlog inspection returned an invalid age");
   }
   return { count, oldestAgeMs };
+}
+
+async function claimWithCleanup(operation: string, evaluate: () => Promise<unknown>) {
+  for (let retry = 0; retry <= MAX_REPAIR_INDEX_CLEANUP_RETRIES; retry += 1) {
+    const fields = requireScriptArray(await evaluate(), `${operation} claim`);
+    if (fields.length !== 1 || fields[0] !== "retry_after_cleanup") {
+      return fields.length === 0 ? null : fields;
+    }
+  }
+  throw new Error(`Redis Subject Access ${operation} index cleanup remains incomplete`);
+}
+
+function decodeClaimFencing(fenceRaw: string, leaseUntilRaw: string, operation: string) {
+  const fence = Number(fenceRaw);
+  const leaseUntil = Number(leaseUntilRaw);
+  if (!Number.isSafeInteger(fence) || fence <= 0 || !Number.isSafeInteger(leaseUntil)) {
+    throw new TypeError(`Redis Subject Access ${operation} claim script returned invalid fencing data`);
+  }
+  return { fence, leaseUntil };
 }
 
 function requireScriptArray(value: unknown, operation: string) {

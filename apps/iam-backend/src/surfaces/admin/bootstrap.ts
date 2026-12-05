@@ -110,6 +110,7 @@ import { createClientSnapshotRepository } from "@backend/platform/db/client-snap
 import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
+import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -171,7 +172,9 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     return closing;
   }
 
-  try {
+  return runWithCleanupOnError(compose, close, "Admin API composition and cleanup failed");
+
+  function compose() {
     let compositionDb = options.db;
     if (!compositionDb) {
       const owned = createOwnedDatabase(compositionEnv.databaseUrl, {
@@ -258,50 +261,24 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       middlewares,
     });
     return { app, close, env: compositionEnv, logger: compositionLogger, repositories, runtime, session };
-  } catch (error) {
-    try {
-      await close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Admin API composition and cleanup failed");
-    }
-    throw error;
   }
 }
 
 export async function startAdminApi() {
   const { app, close, env, logger } = await createAdminApiComposition();
-  const server = await bind();
-  const stopped = new Promise<void>((resolve) => {
-    process.once("SIGINT", () => resolve());
-    process.once("SIGTERM", () => resolve());
+  const { stopped } = await serveHttpServer({
+    listen: { hostname: env.hostname, port: env.port, fetch: app.fetch },
+    close,
+    listenFailureMessage: "Admin API listen and cleanup failed",
+    oncePerSignal: true,
+    onStarted: (server) =>
+      logger.info(
+        { event: "admin.api.started", port: server.port },
+        `server: http://${env.hostname ?? "localhost"}:${server.port}`,
+      ),
   });
-  logger.info(
-    { event: "admin.api.started", port: server.port },
-    `server: http://${env.hostname ?? "localhost"}:${server.port}`,
-  );
   await stopped;
-
-  const drainDeadline = setTimeout(() => void server.stop(true), 5_000);
-  try {
-    await server.stop(false);
-  } finally {
-    clearTimeout(drainDeadline);
-    await close();
-  }
   process.exit(0);
-
-  async function bind() {
-    try {
-      return Bun.serve({ hostname: env.hostname, port: env.port, fetch: app.fetch });
-    } catch (error) {
-      try {
-        await close();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Admin API listen and cleanup failed");
-      }
-      throw error;
-    }
-  }
 }
 
 function generateRandomPassword(length = 8) {

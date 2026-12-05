@@ -8,30 +8,22 @@ import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-com
 import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
-import { EmploymentNotEditableError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
+import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import { createEmploymentAssignmentEndParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
+import {
+  assertEmploymentMutationScope,
+  type EmploymentMutationAuthorization,
+  throwMissingEmployment,
+} from "./organization-scope";
 import { createEmploymentWriteStore } from "./postgres";
-
-type EndEmploymentAuthorization =
-  | { kind: "full" }
-  | {
-      kind: "scoped";
-      organizationIds: readonly number[];
-      denyMutation: (input: {
-        operationId: "admin.employment.end";
-        resourceIdentifier: number;
-        reason: "RESOURCE_OUT_OF_SCOPE";
-        concealExistence: true;
-      }) => never;
-    };
 
 interface EndEmploymentOptions {
   auditContext?: AdminAuditContext;
-  authorization?: EndEmploymentAuthorization;
+  authorization?: EmploymentMutationAuthorization<"admin.employment.end", number>;
 }
 
 export function bindEndEmploymentParticipants(tx: SourceTx) {
@@ -57,18 +49,9 @@ export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEnd
         employment === null
           ? []
           : await responsibilityParentLifecycle.lockAssignmentsForEmployment({ employmentId, command: "end" });
-      if (
-        authorization?.kind === "scoped" &&
-        (employment === null || !authorization.organizationIds.includes(employment.orgId))
-      ) {
-        authorization.denyMutation({
-          operationId: "admin.employment.end",
-          resourceIdentifier: employmentId,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      if (employment === null) throw new EmploymentNotFoundError();
+      const target = { authorization, operationId: "admin.employment.end", resourceIdentifier: employmentId } as const;
+      if (employment === null) throwMissingEmployment(target);
+      assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
       if (employment.status === EmploymentStatus.Disable) {
         await auditLogWriter.recordAuditLog(
           buildEmploymentAudit(

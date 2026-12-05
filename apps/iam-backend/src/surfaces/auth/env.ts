@@ -75,7 +75,7 @@ const trustedProxyCidr = z
 const RawEnvSchema = z
   .object({
     IAM_AUTH_API_DATABASE_URL: backendEnvFields.databaseUrl,
-    IAM_AUTH_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
+    IAM_AUTH_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
     IAM_AUTH_API_SMS_SIGNATURE_KEY: nonEmptyString(),
     IAM_AUTH_API_SMS_URL: httpUrlString(),
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: smsPeppers(),

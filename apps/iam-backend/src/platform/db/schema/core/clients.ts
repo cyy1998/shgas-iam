@@ -80,21 +80,23 @@ export const clients = snakeCase.table(
   ],
 );
 
-export const selectClientSchema = createSelectSchema(clients, {
+const clientSchemaRefinements = {
   ssoConfig: () => ClientSsoConfigSchema.nullable(),
   clientCode: () => ClientCodeSchema,
   status: () => z.enum(ClientStatus),
   extAttributes: () => clientStorageExtAttributesSchema,
+};
+
+export const selectClientSchema = createSelectSchema(clients, clientSchemaRefinements);
+export const insertClientSchema = createInsertSchema(clients, clientSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
 });
-export const insertClientSchema = createInsertSchema(clients, {
-  ssoConfig: () => ClientSsoConfigSchema.nullable(),
-  clientCode: () => ClientCodeSchema,
-  status: () => z.enum(ClientStatus),
-  extAttributes: () => clientStorageExtAttributesSchema,
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
-export const updateClientSchema = createUpdateSchema(clients, {
-  ssoConfig: () => ClientSsoConfigSchema.nullable(),
-  clientCode: () => ClientCodeSchema,
-  status: () => z.enum(ClientStatus),
-  extAttributes: () => clientStorageExtAttributesSchema,
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
+export const updateClientSchema = createUpdateSchema(clients, clientSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
+});

@@ -1,23 +1,14 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
-import { createSubjectAccessAuthorityRepository } from "@backend/documents/core/user/maintenance";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import { createSubjectFactsRedisPublisher } from "@backend/documents/core/user/subject-facts";
-import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/command";
+import { createDocumentSubjectAccessRecovery } from "@backend/documents/jobs/documents/command";
 import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
 import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import {
-  createSubjectAccessRepair,
-  createSubjectAccessTransitionRecovery,
-} from "@backend/identity/subject-access/recovery";
-import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
+import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
-import {
-  createSubjectAccessTransitionRecoveryAuthority,
-  createSubjectAccessTransitionRepository,
-} from "@backend/platform/db/subject-access-transition";
 import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import { parseDocumentRepairInvocation, parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
 import { createWorkerModules } from "@backend/surfaces/worker/modules/definitions";
@@ -57,41 +48,6 @@ interface CreateWorkerCompositionOptions {
   clock?: WorkerRuntime["clock"];
 }
 
-function createWorkerSubjectAccessRepair(db: DbClient, runtime: WorkerRuntime) {
-  const {
-    barrier: subjectAccessBarrier,
-    bootstrap: subjectAccessBootstrap,
-    store: subjectAccessStore,
-  } = createDocumentSubjectAccess(runtime);
-  const subjectAccessAuthority = createSubjectAccessAuthorityRepository({
-    db,
-    subjectFactsPublisher: createSubjectFactsRedisPublisher(runtime.redis),
-  });
-  const subjectAccessRepair = createSubjectAccessRepair({
-    authority: subjectAccessAuthority,
-    backlog: subjectAccessStore,
-    barrier: subjectAccessBarrier,
-    logger: runtime.logger,
-  });
-  const subjectAccessTransitionRecovery = createSubjectAccessTransitionRecovery({
-    authority: createSubjectAccessTransitionRecoveryAuthority({
-      transaction: async (callback) => await db.transaction(async (tx) => await callback(tx)),
-    }),
-    backlog: subjectAccessStore,
-    logger: runtime.logger,
-  });
-  const subjectAccessTransitionReaper = createSubjectAccessTransitionRepository(db);
-  const repairBacklog: Pick<typeof subjectAccessStore, "inspectRepairBacklog"> = subjectAccessStore;
-  return {
-    barrier: subjectAccessBarrier,
-    bootstrap: subjectAccessBootstrap,
-    repair: subjectAccessRepair,
-    repairBacklog,
-    transitionReaper: subjectAccessTransitionReaper,
-    transitionRecovery: subjectAccessTransitionRecovery,
-  };
-}
-
 export async function createWorkerComposition(options: CreateWorkerCompositionOptions) {
   const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -127,10 +83,11 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       env,
       logger,
       redis,
-      clock: options.clock ?? { now: Date.now, nowDate: () => new Date() },
+      clock: options.clock ?? createRuntimeClock(),
       config: { redis: env.redis, userDocument: env.userDocument, organizationDocument: env.organizationDocument },
     };
-    const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);
+    const subjectAccess = createDocumentSubjectAccessRecovery({ db, redis, clock: runtime.clock, logger });
+    const repairBacklog: Pick<typeof subjectAccess.repairBacklog, "inspectRepairBacklog"> = subjectAccess.repairBacklog;
     const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
     const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
     cleanups.push(() => userDocumentModule.close());
@@ -239,7 +196,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       subjectAccess: {
         barrier: subjectAccess.barrier,
         repair: subjectAccess.repair,
-        repairBacklog: subjectAccess.repairBacklog,
+        repairBacklog,
         transitionReaper: subjectAccess.transitionReaper,
         transitionRecovery: subjectAccess.transitionRecovery,
       },

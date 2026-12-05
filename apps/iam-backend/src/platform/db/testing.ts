@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, beforeEach } from "bun:test";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { createPostgresTestHarness, type PostgresTestHarnessOptions } from "@iam/test-support/postgres-test-harness";
-import { drizzle } from "drizzle-orm/postgres-js";
-import { relations } from "./relations";
+import { createDrizzle } from "./index";
 
 export * from "./testing/seed.ts";
 
@@ -11,7 +10,7 @@ export async function createDrizzlePostgresTestHarness(options: PostgresTestHarn
   const resources = createTestResourceCleanupStack();
   resources.registerCleanup(harness.close);
   try {
-    return { ...harness, db: drizzle({ client: harness.sql, relations }) };
+    return { ...harness, db: createDrizzle(harness.sql) };
   } catch (error) {
     return await resources.cleanupAfterFailure(error);
   }

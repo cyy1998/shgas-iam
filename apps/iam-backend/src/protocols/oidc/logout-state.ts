@@ -1,3 +1,4 @@
+import { GET_WITH_TIME_LUA, parseRedisValueWithTime } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
@@ -57,13 +58,11 @@ export function createOidcLogoutState(redis: OidcStateRedis, namespace: string) 
       ) {
         return null;
       }
-      const raw = await execute(
-        "local v=redis.call('GET',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
-        handle,
-      );
-      if (raw === null) return null;
+      const raw = await execute(GET_WITH_TIME_LUA, handle);
       try {
-        const [text, now] = z.tuple([z.string(), z.number()]).parse(raw);
+        const timedValue = parseRedisValueWithTime(raw);
+        if (timedValue === null) return null;
+        const [text, now] = timedValue;
         const value = logoutRecordSchema.parse(JSON.parse(text));
         if (value.browserDigest !== digest(binding) || value.csrfDigest !== digest(xsrf) || value.expiresAt <= now) {
           return null;

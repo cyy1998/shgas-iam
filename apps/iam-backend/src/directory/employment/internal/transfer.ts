@@ -10,29 +10,21 @@ import type { OrganizationResponsibilityAssignmentWriteTarget } from "@backend/d
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { assertValidEmploymentPeriod, getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotEditableError,
-  EmploymentNotFoundError,
-  EmploymentUserDisabledError,
-  PositionNotFoundError,
-} from "@backend/directory/domain/employment/errors";
+import { EmploymentNotEditableError, EmploymentUserDisabledError } from "@backend/directory/domain/employment/errors";
 import type { Organization } from "@backend/directory/domain/organization";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import type { User } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { assertEmploymentOrganizationScope } from "@backend/directory/employment/internal/organization-scope";
 import { createEmploymentAssignmentEndParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import {
-  EmploymentStatus,
-  isOpenEmploymentStatus,
-  OrganizationStatus,
-  PositionStatus,
-  UserStatus,
-} from "@iam/contracts-core";
+import { EmploymentStatus, isOpenEmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
+import {
+  assertEmploymentMutationScope,
+  assertEmploymentOrganizationScope,
+  throwMissingEmployment,
+} from "./organization-scope";
 import type { EmploymentRepository } from "./postgres";
 import {
   createEmploymentOrganizationReader,
@@ -40,6 +32,12 @@ import {
   createEmploymentRepository,
   createEmploymentUserReader,
 } from "./postgres";
+import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
+import {
+  assertEnabledEmploymentOrganization,
+  assertEnabledEmploymentPosition,
+  assertOpenEmploymentRelationshipAvailable,
+} from "./target-prechecks";
 
 interface TransferEmploymentInput {
   employmentId: number;
@@ -116,31 +114,19 @@ export function createTransferEmploymentUseCase(
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: TransferEmploymentInput, options: TransferEmploymentOptions = {}) {
     const { auditContext, authorization } = options;
-    function notFound() {
-      if (authorization?.kind === "scoped") {
-        authorization.denyMutation({
-          operationId: "admin.employment.transfer",
-          resourceIdentifier: input.employmentId,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      return new EmploymentNotFoundError();
-    }
+    const operationId = "admin.employment.transfer";
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
       const context = await tx.employmentStore.getEmploymentLifecycleContextById(input.employmentId);
-      if (context === null) {
-        throw notFound();
-      }
-      const primaryIds = input.isPrimary
-        ? await tx.employmentStore.getOpenPrimaryEmploymentIdsByUserId(context.employment.userId)
-        : [];
-      const selected = await tx.employmentStore.lockEmploymentsByIds([input.employmentId, ...primaryIds]);
+      const target = { authorization, operationId, resourceIdentifier: input.employmentId } as const;
+      if (context === null) throwMissingEmployment(target);
+      const selected = await lockPrimaryEmploymentSelection(tx.employmentStore, {
+        targetId: input.employmentId,
+        primaryUserId: input.isPrimary ? context.employment.userId : undefined,
+      });
       const employment = selected.find((row) => row.id === input.employmentId);
-      if (employment === undefined || employment.isDelete) throw notFound();
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(employment.orgId))
-        throw notFound();
+      if (employment === undefined || employment.isDelete) throwMissingEmployment(target);
+      assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
       const selectedAssignments = await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
         employmentId: employment.id,
         command: "end",
@@ -159,20 +145,14 @@ export function createTransferEmploymentUseCase(
       if (organization === null) {
         throw new OrganizationNotFoundError("新任职组织未启用或不存在");
       }
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(organization.id)) {
-        authorization.denyMutation({
-          operationId: "admin.employment.transfer",
-          resourceIdentifier: input.newOrgCode,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      if (organization.status !== OrganizationStatus.Enable || organization.isDelete) {
-        throw new OrganizationNotFoundError("新任职组织未启用或不存在");
-      }
-      if (position === null || position.status !== PositionStatus.Enable || position.isDelete) {
-        throw new PositionNotFoundError("新岗位未启用或不存在");
-      }
+      assertEmploymentMutationScope({
+        authorization,
+        operationId,
+        resourceIdentifier: input.newOrgCode,
+        orgId: organization.id,
+      });
+      assertEnabledEmploymentOrganization(organization, "新任职组织未启用或不存在");
+      assertEnabledEmploymentPosition(position, "新岗位未启用或不存在");
       if (user.status === UserStatus.Disable) {
         throw new EmploymentUserDisabledError();
       }
@@ -182,15 +162,11 @@ export function createTransferEmploymentUseCase(
         input.expectedAncestorOrgCode,
         "新任职组织不属于期望组织范围",
       );
-      const duplicate = await tx.employmentStore.getOpenEmploymentByUserOrgPosId(
-        employment.userId,
-        organization.id,
-        position.id,
+      await assertOpenEmploymentRelationshipAvailable(
+        tx.employmentStore,
+        { userId: employment.userId, orgId: organization.id, posId: position.id },
         employment.id,
       );
-      if (duplicate !== null) {
-        throw new EmploymentAlreadyExistsError();
-      }
 
       const transactionTime = deps.clock.nowDate();
       const operationDate = getEmploymentDate(transactionTime);
@@ -213,17 +189,9 @@ export function createTransferEmploymentUseCase(
           }),
       });
       if (!ended) throw new Error("Locked Employment transfer did not end the selected row");
-      const clearedPrimaryEmploymentIds: number[] = [];
-      if (input.isPrimary) {
-        for (const row of selected) {
-          if (row.id === employment.id || row.isDelete || !row.isPrimary || !isOpenEmploymentStatus(row.status)) {
-            continue;
-          }
-          const cleared = await tx.employmentStore.updateEmploymentRecord(row.id, { isPrimary: false });
-          if (cleared == null) throw new Error("Locked Employment primary update returned no row");
-          clearedPrimaryEmploymentIds.push(row.id);
-        }
-      }
+      const clearedPrimaryEmploymentIds = input.isPrimary
+        ? await clearLockedPrimaryEmployments(tx.employmentStore, selected, employment.id)
+        : [];
       const created = await tx.employmentStore.createEmploymentRecord({
         userId: employment.userId,
         posId: position.id,

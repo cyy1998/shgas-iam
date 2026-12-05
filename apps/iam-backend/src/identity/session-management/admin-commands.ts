@@ -111,24 +111,22 @@ export function createAdminSessionCommands(deps: AdminSessionCommandDeps) {
         throw new AdminLoginStateUnavailableError(cause);
       }
       const result = toSessionRevokeResult(summary, "session");
+      const { outcome, effectMayHaveOccurred } = sessionRevokeAuditOutcome(result.result.sessions);
       await recordMutationAudit({
         audit: buildAdminSessionBatchRevokeAudit(
           {
-            outcome:
-              "sessions" in result.result && (result.result.sessions.failed > 0 || result.result.sessions.unknown > 0)
-                ? "failure"
-                : "success",
+            outcome,
             result,
           },
           auditContext,
         ),
         changed: result.changed,
-        effectMayHaveOccurred: "sessions" in result.result && result.result.sessions.unknown > 0,
+        effectMayHaveOccurred,
         auditContext,
         actorUserIdFallback: actor.actorUserId,
         logFields: {
           targetScope: "captured",
-          ...("sessions" in result.result ? { sessions: result.result.sessions } : {}),
+          sessions: result.result.sessions,
         },
       });
       return result;
@@ -185,20 +183,18 @@ export function createAdminSessionCommands(deps: AdminSessionCommandDeps) {
         throw new AdminLoginStateUnavailableError(cause);
       }
       const result = toSessionRevokeResult(summary, "user", exceptPrincipalSessionId !== undefined);
+      const { outcome, effectMayHaveOccurred } = sessionRevokeAuditOutcome(result.result.sessions);
       await recordMutationAudit({
         audit: buildAdminSessionRevokeUserAudit(
           {
             userId: input.target.userId,
-            outcome:
-              "sessions" in result.result && (result.result.sessions.failed > 0 || result.result.sessions.unknown > 0)
-                ? "failure"
-                : "success",
+            outcome,
             result,
           },
           auditContext,
         ),
         changed: result.changed,
-        effectMayHaveOccurred: "sessions" in result.result && result.result.sessions.unknown > 0,
+        effectMayHaveOccurred,
         auditContext,
         actorUserIdFallback: actor.actorUserId,
         logFields: {
@@ -232,20 +228,18 @@ export function createAdminSessionCommands(deps: AdminSessionCommandDeps) {
       throw new AdminLoginStateUnavailableError(cause);
     }
     const result = toSessionRevokeResult(summary, "session");
+    const { outcome, effectMayHaveOccurred } = sessionRevokeAuditOutcome(result.result.sessions);
     await recordMutationAudit({
       audit: buildAdminSessionRevokeAudit(
         {
           principalSessionId: input.target.principalSessionId,
-          outcome:
-            "sessions" in result.result && (result.result.sessions.failed > 0 || result.result.sessions.unknown > 0)
-              ? "failure"
-              : "success",
+          outcome,
           result,
         },
         auditContext,
       ),
       changed: result.changed,
-      effectMayHaveOccurred: "sessions" in result.result && result.result.sessions.unknown > 0,
+      effectMayHaveOccurred,
       auditContext,
       actorUserIdFallback: actor.actorUserId,
       logFields: {
@@ -316,6 +310,14 @@ export function createAdminSessionCommands(deps: AdminSessionCommandDeps) {
 }
 
 export type AdminSessionCommands = Omit<ReturnType<typeof createAdminSessionCommands>, "resetPasswordSessionEffect">;
+
+function sessionRevokeAuditOutcome(sessions: AdminSessionRevokeResult["result"]["sessions"]): {
+  outcome: AuditLogInput["outcome"];
+  effectMayHaveOccurred: boolean;
+} {
+  const effectMayHaveOccurred = sessions.unknown > 0;
+  return { outcome: sessions.failed > 0 || effectMayHaveOccurred ? "failure" : "success", effectMayHaveOccurred };
+}
 
 function emptySessionRevokeResult(scope: AdminSessionRevokeResult["result"]["scope"]): AdminSessionRevokeResult {
   return toSessionRevokeResult(

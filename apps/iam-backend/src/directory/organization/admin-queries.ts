@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import type { AdminOrganizationAuthorization } from "@backend/directory/authorization/admin";
 import type { CustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { readActiveCustomAttributes } from "@backend/directory/custom-attribute/values";
@@ -57,8 +58,7 @@ export function createOrganizationQueries(deps: {
       orderNum: r.orderNum,
       isLeaf: r.childCount === 0,
     }));
-    const pages = total === 0 ? 0 : Math.ceil(total / pageSize);
-    return { result, total, pageNum, pageSize, pages };
+    return createPageResult({ result, total, pageNum, pageSize });
   }
 
   async function getOrganizationDetailByCodeForAdmin(orgCode: string, authorization?: AdminOrganizationAuthorization) {

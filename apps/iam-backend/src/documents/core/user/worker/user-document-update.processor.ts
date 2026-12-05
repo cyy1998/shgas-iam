@@ -6,7 +6,7 @@ import {
   userDocumentRebuildStates,
   userDocuments,
 } from "@backend/platform/db/schema/public";
-import { eq, inArray, sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
   type DocumentBuildResult,
@@ -198,37 +198,14 @@ export function createUserDocumentUpdateProcessor<
       const values = publicationValues(prepared);
       const written = await input.projection.createRowRepository(tx).upsertPreparedValues([values]);
       if (written.length !== 1) throw new Error("User Document publication is older than stored version");
-      await tx
-        .update(userDocumentRebuildStates)
-        .set({
-          postPublicationVersion: prepared.version,
-          postPublicationStatus: "pending",
-          postPublicationToken: null,
-          postPublicationStartedAt: null,
-          postPublicationCompletedAt: null,
-          postPublicationError: null,
-          postPublicationAttempts: 0,
-        })
-        .where(eq(userDocumentRebuildStates.userId, prepared.targetId));
+      await resetPostPublication(tx, written);
     },
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : userDocumentPublicationValues(publication.document),
     async publishMany(tx, prepared) {
       const values = prepared.map(publicationValues);
       const written = await input.projection.createRowRepository(tx).upsertPreparedValues(values);
-      if (written.length) {
-        const registered = await tx.execute<{ userId: number }>(sql`UPDATE ${userDocumentRebuildStates} AS state SET
-          post_publication_version=state.version, post_publication_status='pending',
-          post_publication_token=NULL, post_publication_started_at=NULL,
-          post_publication_completed_at=NULL, post_publication_error=NULL, post_publication_attempts=0
-          WHERE state.user_id IN (${sql.join(
-            written.map((userId) => sql`${userId}`),
-            sql`, `,
-          )})
-          RETURNING state.user_id AS "userId"`);
-        return registered.map(({ userId }) => userId);
-      }
-      return written;
+      return await resetPostPublication(tx, written);
     },
     afterPublish: async (prepared) => {
       await postPublication.process(prepared.targetId, prepared.version);
@@ -356,4 +333,22 @@ export function createUserDocumentUpdateProcessor<
       return { enqueued: 0, failed: post.failed, exhausted: post.exhausted, postPublication: post };
     },
   };
+}
+
+async function resetPostPublication(tx: DbTransaction, written: number[]) {
+  if (!written.length) return written;
+  const registered = await tx
+    .update(userDocumentRebuildStates)
+    .set({
+      postPublicationVersion: sql`${userDocumentRebuildStates.version}`,
+      postPublicationStatus: "pending",
+      postPublicationToken: null,
+      postPublicationStartedAt: null,
+      postPublicationCompletedAt: null,
+      postPublicationError: null,
+      postPublicationAttempts: 0,
+    })
+    .where(inArray(userDocumentRebuildStates.userId, written))
+    .returning({ userId: userDocumentRebuildStates.userId });
+  return registered.map(({ userId }) => userId);
 }

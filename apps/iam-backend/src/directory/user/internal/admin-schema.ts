@@ -1,10 +1,9 @@
 import {
   UserSchema as SharedUserSchema,
+  UserCreateDtoSchema,
   UserDtoSchema,
   UserMobileWriteSchema,
   UserNameWriteSchema,
-  UsernameWriteSchema,
-  UserWxIdWriteSchema,
 } from "@backend/directory/domain/user";
 import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
 import { UserStatus, UserType } from "@iam/contracts-core";
@@ -15,19 +14,7 @@ import {
 } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 
-export const UserProfileDetailSchema = UserDtoSchema.pick({
-  id: true,
-  username: true,
-  name: true,
-  wxId: true,
-  mobile: true,
-  userType: true,
-  orderNum: true,
-  status: true,
-  isDelete: true,
-  createTime: true,
-  updateTime: true,
-}).extend({
+export const UserProfileDetailSchema = UserDtoSchema.extend({
   roles: z.array(z.string()).default([]),
   employments: z.array(EmploymentDetailDtoSchema).default([]),
   roleNames: z.record(z.string(), z.string()).default({}),
@@ -68,31 +55,10 @@ export const UserPaginationQueryDtoSchema = z.object({
   pageSize: z.int().positive().default(10),
 });
 
-export const UserAdminCreateDtoSchema = SharedUserSchema.pick({
-  username: true,
-  wxId: true,
-  name: true,
-  password: true,
-  mobile: true,
-  userType: true,
-  orderNum: true,
-  status: true,
-})
-  .partial()
-  .required({
-    username: true,
-    name: true,
-    userType: true,
-  })
-  .extend({
-    username: UsernameWriteSchema,
-    name: UserNameWriteSchema,
-    customAttributes: CustomAttributePatchSchema.optional(),
-    mobile: UserMobileWriteSchema.optional(),
-    wxId: UserWxIdWriteSchema.optional(),
-    password: z.string().min(8).optional(),
-    status: z.enum(UserStatus).optional(),
-  });
+export const UserAdminCreateDtoSchema = UserCreateDtoSchema.extend({
+  password: z.string().min(8).optional(),
+  customAttributes: CustomAttributePatchSchema.optional(),
+});
 
 export const UserUpdateDtoSchema = SharedUserSchema.partial()
   .pick({

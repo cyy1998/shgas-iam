@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Database, DbClient, DbTransaction } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import { applyTransactionTimeouts } from "@backend/platform/db/sql";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import { isDocumentVersion } from "../version";
 import { createDocumentBatchRebuilder, type DocumentBuildResult } from "./batch-rebuild";
 
 export type {
@@ -76,12 +78,7 @@ export interface DocumentRepairStageReport {
 }
 
 export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): DocumentRebuildRequest {
-  if (
-    !Number.isSafeInteger(value.targetId) ||
-    value.targetId < 1 ||
-    typeof value.version !== "string" ||
-    !/^[1-9]\d*$/u.test(value.version)
-  )
+  if (!Number.isSafeInteger(value.targetId) || value.targetId < 1 || !isDocumentVersion(value.version))
     throw new TypeError("Document rebuild requires a positive target and canonical version");
   return value;
 }
@@ -443,17 +440,10 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
         const completed = await input.db.transaction(async (tx) => {
           try {
             const remaining = remainingBudget();
-            // Never widen a stricter connection-level budget. LOCAL settings
-            // disappear on commit/rollback and also bound the first lock wait.
-            await tx.execute(sql`SELECT
-              set_config('statement_timeout', least(
-                coalesce(nullif(extract(epoch FROM current_setting('statement_timeout')::interval)*1000,0),15000),
-                ${Math.min(remaining, 15_000)}
-              )::bigint::text || 'ms',true),
-              set_config('lock_timeout', least(
-                coalesce(nullif(extract(epoch FROM current_setting('lock_timeout')::interval)*1000,0),${lockTimeoutMs}),
-                ${Math.min(remaining, lockTimeoutMs)}
-              )::bigint::text || 'ms',true)`);
+            await applyTransactionTimeouts(tx, {
+              statementTimeoutMs: Math.min(remaining, 15_000),
+              lockTimeoutMs: Math.min(remaining, lockTimeoutMs),
+            });
             phase = "lock";
             const locked = await tx.execute<{
               targetId: number;

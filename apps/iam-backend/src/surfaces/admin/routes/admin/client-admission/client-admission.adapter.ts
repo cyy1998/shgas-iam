@@ -8,7 +8,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
+import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
@@ -50,21 +50,14 @@ export function createClientAdmissionAdapter(service: ClientAdmissionService<Use
     input: target.extend({ data: saveBody }).strict(),
 
     handler: ({ clientCode, data }, { hono }) =>
-      writePolicy(() =>
-        service.save(clientCode, data.filter, { ...getAdminAuditActor(hono), ...getAdminAuditRequestContext(hono) }),
-      ),
+      writePolicy(() => service.save(clientCode, data.filter, getAdminAuditContext(hono))),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.clientAdmission.setEnabled",
     input: target.extend({ data: enabledBody }).strict(),
 
     handler: ({ clientCode, data }, { hono }) =>
-      writePolicy(() =>
-        service.setEnabled(clientCode, data.enabled, {
-          ...getAdminAuditActor(hono),
-          ...getAdminAuditRequestContext(hono),
-        }),
-      ),
+      writePolicy(() => service.setEnabled(clientCode, data.enabled, getAdminAuditContext(hono))),
   });
   // Use a POST body for the expression and the selected user.
   const preview = defineAdminApiMutationOperation({

@@ -4,7 +4,6 @@ import {
   createOrganizationDocumentCommandComposition,
   createUserDocumentCommandComposition,
 } from "@backend/documents/jobs/documents/command";
-import { LoggerSourceApp } from "@backend/platform/runtime/logger";
 import {
   closeMaintenanceResources,
   createOfflineMaintenanceRedis,
@@ -33,12 +32,7 @@ async function main(args: string[], context: CommandContext) {
   const secrets = resolveInitializationSecrets(context.env);
   const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const env = parseUserDocumentPostgresReadinessCommandEnv(context.env, context.stderr);
-  const logger = createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
+  const logger = createCommandLogger(context, env);
   const shutdowns: Array<(reason: string) => void | Promise<void>> = [];
   const result = await runMaintenanceCommandWithLifecycle({
     signals: context,

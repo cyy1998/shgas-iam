@@ -1,4 +1,3 @@
-import process from "node:process";
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
@@ -70,6 +69,7 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
+import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
@@ -142,7 +142,9 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
     if (failures.length) throw new AggregateError(failures, "Auth API resource shutdown failed");
   }
 
-  try {
+  return runWithCleanupOnError(compose, close, "Auth API startup and shutdown failed");
+
+  function compose() {
     return {
       env,
       logger,
@@ -159,13 +161,6 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
       }),
       close,
     };
-  } catch (error) {
-    try {
-      await close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Auth API startup and shutdown failed");
-    }
-    throw error;
   }
 }
 
@@ -582,62 +577,43 @@ function createAuthApiRoutes(options: {
 
 export async function createAuthApiApp(options: AuthApiOptions = {}) {
   const composition = await createAuthApiComposition(options);
-  const app = createApp(appConfig, {
-    env: composition.env,
-    logger: composition.logger,
-    redactLogPath: (path) => (path === "/auth/recovery/password-reset" ? path : getWechatLoginLogPath(path)),
-    routes: composition.routes,
-    middlewares: {},
-  });
-  return {
-    app,
-    close: composition.close,
-    port: composition.env.port,
-    hostname: composition.env.hostname,
-    logger: composition.logger,
-  };
+  return runWithCleanupOnError(
+    () => {
+      const app = createApp(appConfig, {
+        env: composition.env,
+        logger: composition.logger,
+        redactLogPath: (path) => (path === "/auth/recovery/password-reset" ? path : getWechatLoginLogPath(path)),
+        routes: composition.routes,
+        middlewares: {},
+      });
+      return {
+        app,
+        close: composition.close,
+        port: composition.env.port,
+        hostname: composition.env.hostname,
+        logger: composition.logger,
+      };
+    },
+    composition.close,
+    "Auth API app initialization and cleanup failed",
+  );
 }
 
 export type AppType = Awaited<ReturnType<typeof createAuthApiApp>>["app"];
 
 export async function startAuthApi(options: AuthApiOptions & { hostname?: string } = {}) {
   const { app, close, port, hostname, logger } = await createAuthApiApp(options);
-  const server = await Promise.resolve()
-    .then(() =>
-      Bun.serve({
-        hostname: options.hostname ?? hostname,
-        port,
-        fetch: (request, server) => app.fetch(request, { peerIp: server.requestIP(request)?.address }),
-      }),
-    )
-    .catch(async (error: unknown) => {
-      try {
-        await close();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Auth API listen and cleanup failed");
-      }
-      throw error;
-    });
-  const signals = ["SIGINT", "SIGTERM"] as const;
-  let receivedSignal!: () => void;
-  const stopping = new Promise<void>((resolve) => {
-    receivedSignal = resolve;
-    for (const signal of signals) process.on(signal, receivedSignal);
+  const { stopped } = await serveHttpServer({
+    listen: {
+      hostname: options.hostname ?? hostname,
+      port,
+      fetch: (request, server) => app.fetch(request, { peerIp: server.requestIP(request)?.address }),
+    },
+    close,
+    listenFailureMessage: "Auth API listen and cleanup failed",
+    onStarted: (server) => logger.info({ event: "auth.api.started", port: server.port }, `server: ${server.url.href}`),
+    onStopping: () => logger.info({ event: "auth.api.stopping" }, "Auth API stopping"),
+    onStopped: () => logger.info({ event: "auth.api.stopped" }, "Auth API stopped"),
   });
-  logger.info({ event: "auth.api.started", port: server.port }, `server: ${server.url.href}`);
-  await stopping;
-  logger.info({ event: "auth.api.stopping" }, "Auth API stopping");
-
-  const drainDeadline = setTimeout(() => void server.stop(true), 5_000);
-  try {
-    try {
-      await server.stop(false);
-    } finally {
-      clearTimeout(drainDeadline);
-      await close();
-    }
-    logger.info({ event: "auth.api.stopped" }, "Auth API stopped");
-  } finally {
-    for (const signal of signals) process.off(signal, receivedSignal);
-  }
+  await stopped;
 }

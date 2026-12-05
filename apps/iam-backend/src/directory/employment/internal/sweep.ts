@@ -13,12 +13,13 @@ import { createAuditLogWriter, createAuditRepository } from "@backend/platform/d
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { employments } from "@backend/platform/db/schema/public";
+import { applyTransactionTimeouts } from "@backend/platform/db/sql";
 import { LoggerSourceApp } from "@backend/platform/runtime/logger";
 import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { AuditActions, ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
-import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
 
 const phases = ["end", "enable"] as const;
 type EmploymentSweepPhase = (typeof phases)[number];
@@ -222,13 +223,6 @@ async function selectCandidates(db: SqlSession, date: string, phase: EmploymentS
     .limit(pageSize);
 }
 
-export async function prepareSweepTransaction(db: SqlSession) {
-  // Preserve stricter deployment limits and leave the connection's defaults intact.
-  await db.execute(sql`SELECT
-    set_config('statement_timeout', least(
-      coalesce(nullif(extract(epoch FROM current_setting('statement_timeout')::interval)*1000,0),5000),5000
-    )::bigint::text || 'ms',true),
-    set_config('lock_timeout', least(
-      coalesce(nullif(extract(epoch FROM current_setting('lock_timeout')::interval)*1000,0),4000),4000
-    )::bigint::text || 'ms',true)`);
+export function prepareSweepTransaction(db: SqlSession) {
+  return applyTransactionTimeouts(db, { statementTimeoutMs: 5_000, lockTimeoutMs: 4_000 });
 }

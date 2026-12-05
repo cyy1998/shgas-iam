@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
-import type { UserDocumentRepairOptions } from "@backend/documents/core/user/maintenance";
-import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
+import { isDocumentVersion, type UserDocumentRepairOptions } from "@backend/documents/core/user/maintenance";
+import { type CommandContext, createCommandLogger, runDocumentCommand } from "@backend/surfaces/ops/command-context";
 import { parseCommandDeadline } from "../deadline-option";
 
 interface UserDocumentRepairCliOptions extends UserDocumentRepairOptions {
@@ -33,7 +32,7 @@ export function parseUserDocumentRepairArgs(argv: string[]): UserDocumentRepairC
   if (
     (retryUserId === undefined) !== (retryVersion === undefined) ||
     (retryUserId !== undefined && (!Number.isSafeInteger(retryUserId) || retryUserId < 1)) ||
-    (retryVersion !== undefined && !/^[1-9]\d*$/.test(retryVersion)) ||
+    (retryVersion !== undefined && !isDocumentVersion(retryVersion)) ||
     (retryUserId !== undefined && values["subject-access-only"])
   )
     throw new RangeError(
@@ -46,8 +45,8 @@ export function parseUserDocumentRepairArgs(argv: string[]): UserDocumentRepairC
     throw new RangeError("repair requires a positive safe limit and valid stale-before");
   return {
     deadlineMs: parseCommandDeadline(values["deadline-ms"]),
-    staleBefore: values["stale-before"] === undefined ? undefined : new Date(values["stale-before"]),
-    limit: values.limit === undefined ? undefined : Number(values.limit),
+    staleBefore,
+    limit,
     subjectAccessOnly: values["subject-access-only"],
     ...(values.force ? { force: true } : {}),
     ...(retryUserId !== undefined && retryVersion !== undefined
@@ -60,44 +59,23 @@ async function main(args: string[], context: CommandContext) {
   const options = parseUserDocumentRepairArgs(args);
   const { parseUserDocumentCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseUserDocumentCommandEnv(context.env, context.stderr);
-  const { LoggerSourceApp } = await import("@backend/platform/runtime/logger");
-  const logger = createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
-  const { createUserDocumentCommandComposition } = await import("@backend/documents/jobs/documents/command");
-  let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
-  const report = await runMaintenanceCommandWithLifecycle({
+  const logger = createCommandLogger(context, env);
+  const { executeUserDocumentRepair } = await import("@backend/documents/jobs/documents/command");
+  const report = await executeUserDocumentRepair({
+    env,
+    logger,
     signals: context,
     deadlineMs: options.deadlineMs,
-    async shutdown(reason) {
-      await composition?.shutdown(reason);
-    },
-    async run(signal) {
-      composition = createUserDocumentCommandComposition({
-        env,
-        logger,
-        deadlineMs: options.deadlineMs,
-        subjectAccessOnly: options.subjectAccessOnly
-          ? { shutdownMessage: "Ops Subject Access repair shutting down" }
-          : undefined,
-        limit: env.userDocument.backfillBatchSize,
-        signal,
-      });
-      await composition.connect();
-      if (options.subjectAccessOnly) return await composition.repairSubjectAccess({ ...options, signal });
-      return await composition.repair({ ...options, signal });
-    },
+    subjectAccessOnly: options.subjectAccessOnly
+      ? { shutdownMessage: "Ops Subject Access repair shutting down" }
+      : undefined,
+    limit: env.userDocument.backfillBatchSize,
+    repairOptions: options,
   });
   if (report.subjectAccess.failed || report.transitionRecovery.failed) context.exitCode = 1;
 }
 export async function run(args: string[], context: CommandContext = process) {
-  try {
-    await main(args, context);
-  } catch {
-    context.exitCode = context.exitCode || 1;
-    context.stderr.write("User Document repair failed; durable work remains for retry.\n");
-  }
+  await runDocumentCommand(context, "User Document repair failed; durable work remains for retry.", () =>
+    main(args, context),
+  );
 }

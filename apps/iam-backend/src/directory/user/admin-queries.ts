@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { selectActiveCustomAttributeValues } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import { UserDtoSchema, UserNotFoundError } from "@backend/directory/domain/user";
@@ -91,14 +92,7 @@ export function createAdminUserQueries(deps: AdminUserQueryDeps) {
   async function searchUsersFuzzyForAdmin(userPageQuery: UserPaginationQueryDto) {
     const { rows, total } = await deps.userRepository.searchUsersFuzzyPaged(userPageQuery);
     const result = rows.map((u) => UserDtoSchema.parse(u));
-    const pages = total === 0 ? 0 : Math.ceil(total / userPageQuery.pageSize);
-    return {
-      result,
-      total,
-      pageNum: userPageQuery.pageNum,
-      pageSize: userPageQuery.pageSize,
-      pages,
-    };
+    return createPageResult({ ...userPageQuery, result, total });
   }
 
   return {

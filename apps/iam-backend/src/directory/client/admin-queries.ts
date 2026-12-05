@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import { ClientNotFoundError } from "@backend/directory/domain/client";
 import { toClientAdminDetailDto, toClientAdminListDto } from "./admin-schema";
 import type { ClientPaginationQueryDto } from "./internal/admin-types";
@@ -8,13 +9,7 @@ export { createClientRepository } from "./internal/postgres";
 export function createAdminClientQueries(clientRepository: ClientRepository) {
   async function searchClientsForAdmin(query: ClientPaginationQueryDto) {
     const { rows, total } = await clientRepository.searchClientsPaged(query);
-    return {
-      result: rows.map(toClientAdminListDto),
-      total,
-      pageNum: query.pageNum,
-      pageSize: query.pageSize,
-      pages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
-    };
+    return createPageResult({ ...query, result: rows.map(toClientAdminListDto), total });
   }
 
   async function getClientDetailByCode(clientCode: string) {

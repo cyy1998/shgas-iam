@@ -1,6 +1,7 @@
 import { AuthzMaintenanceError, CustomError } from "@backend/platform/runtime/errors";
 import { CommonErrorCode, isRetryableServiceUnavailable } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
+import { isPositiveRetryAfterSeconds, SUBJECT_ACCESS_UNAVAILABLE_MESSAGE } from "./error-presentation";
 
 export interface MapRetryableUnavailableErrorOptions {
   readonly retryAfterSeconds: number;
@@ -30,7 +31,7 @@ class RetryableUnavailableError extends CustomError {
 
 const unavailableMessages: Record<RetryableUnavailableCode, string> = {
   [CommonErrorCode.InternalError]: "服务暂时不可用",
-  [CommonErrorCode.SubjectAccessUnavailable]: "账号访问状态暂时不可用",
+  [CommonErrorCode.SubjectAccessUnavailable]: SUBJECT_ACCESS_UNAVAILABLE_MESSAGE,
   [CommonErrorCode.SubjectProjectionNotReady]: "主体信息暂未就绪",
 };
 
@@ -59,6 +60,6 @@ function classifyUnavailable(error: unknown): RetryableUnavailableCode | undefin
 }
 
 function assertRetryAfterSeconds(retryAfterSeconds: number) {
-  if (!Number.isSafeInteger(retryAfterSeconds) || retryAfterSeconds <= 0)
+  if (!isPositiveRetryAfterSeconds(retryAfterSeconds))
     throw new Error("retryAfterSeconds must be a positive safe integer");
 }

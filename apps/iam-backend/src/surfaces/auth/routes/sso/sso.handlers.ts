@@ -1,5 +1,6 @@
 import type { LoginWithOaUseCase, LoginWithWechatUseCase } from "@backend/identity/authentication/login";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
@@ -15,7 +16,7 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
   const loginOA: SsoRouteHandler<"loginOA"> = async (c) => {
     const { clientCode } = c.req.valid("param");
     const { loginid, ts, token, redirectUrl, client, state } = c.req.valid("query");
-    const globalSessionCookie = getCookie(c, "global_session");
+    const globalSessionCookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const sessionId = globalSessionCookie ?? c.req.header("Authorization");
     const data = await subjectAccessHttp.run(
       c,
@@ -33,12 +34,12 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
         ),
     );
     if (data.kind === "authenticated" || globalSessionCookie === undefined) {
-      setCookie(c, "global_session", data.token, {
-        httpOnly: true,
-        sameSite: "Lax",
-        maxAge: data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
-        path: "/",
-      });
+      setCookie(
+        c,
+        GLOBAL_SESSION_COOKIE_NAME,
+        data.token,
+        buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+      );
     }
     return c.redirect(
       buildAuthorizeResumeUrl({
@@ -56,12 +57,12 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
       { code },
       { requestContext: getAuditRequestContext(c, "auth-api") },
     );
-    setCookie(c, "global_session", data.token, {
-      httpOnly: true,
-      sameSite: "Lax",
-      maxAge: data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
-      path: "/",
-    });
+    setCookie(
+      c,
+      GLOBAL_SESSION_COOKIE_NAME,
+      data.token,
+      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+    );
     return c.redirect(
       buildAuthorizeResumeUrl({
         client,

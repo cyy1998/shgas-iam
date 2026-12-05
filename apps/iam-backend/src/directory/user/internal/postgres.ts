@@ -12,12 +12,31 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
+import type { SQL } from "drizzle-orm";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { UserPaginationQueryDto, UserUpdateDto } from "./admin-schema";
 import { createUserStore, rethrowUserWriteError } from "./records";
 
+const sessionUserColumns = {
+  id: users.id,
+  subjectIdentifier: users.subjectIdentifier,
+  username: users.username,
+  name: users.name,
+  status: users.status,
+  isDelete: users.isDelete,
+};
+
 export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selectDistinct" | "update" | "insert">) {
   const shared = createUserStore(db);
+  async function getEmploymentOrganizationIds(userId: number, statusCondition: SQL) {
+    const rows = await db
+      .selectDistinct({ organizationId: employments.orgId })
+      .from(employments)
+      .where(and(eq(employments.userId, userId), eq(employments.isDelete, false), statusCondition))
+      .orderBy(employments.orgId);
+    return rows.map((row) => row.organizationId);
+  }
+
   return {
     getAnyUserByUsername: shared.getAnyUserByUsername,
     lockUserByUsername: shared.lockUserByUsername,
@@ -38,28 +57,14 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
     async getSessionManagementUserSummaries(userIds: readonly number[]) {
       if (userIds.length === 0) return [];
       return await db
-        .select({
-          id: users.id,
-          subjectIdentifier: users.subjectIdentifier,
-          username: users.username,
-          name: users.name,
-          status: users.status,
-          isDelete: users.isDelete,
-        })
+        .select(sessionUserColumns)
         .from(users)
         .where(inArray(users.id, [...userIds]));
     },
     async getSessionManagementUserSummariesBySubjectIdentifiers(subjectIdentifiers: readonly string[]) {
       if (subjectIdentifiers.length === 0) return [];
       return await db
-        .select({
-          id: users.id,
-          subjectIdentifier: users.subjectIdentifier,
-          username: users.username,
-          name: users.name,
-          status: users.status,
-          isDelete: users.isDelete,
-        })
+        .select(sessionUserColumns)
         .from(users)
         .where(inArray(users.subjectIdentifier, [...subjectIdentifiers]));
     },
@@ -123,34 +128,10 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
         })) ?? null
       );
     },
-    async getOpenEmploymentOrganizationIdsByUserId(userId: number) {
-      const rows = await db
-        .selectDistinct({ organizationId: employments.orgId })
-        .from(employments)
-        .where(
-          and(
-            eq(employments.userId, userId),
-            eq(employments.isDelete, false),
-            inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-          ),
-        )
-        .orderBy(employments.orgId);
-      return rows.map((row) => row.organizationId);
-    },
-    async getEndedEmploymentOrganizationIdsByUserId(userId: number) {
-      const rows = await db
-        .selectDistinct({ organizationId: employments.orgId })
-        .from(employments)
-        .where(
-          and(
-            eq(employments.userId, userId),
-            eq(employments.isDelete, false),
-            eq(employments.status, EmploymentStatus.Disable),
-          ),
-        )
-        .orderBy(employments.orgId);
-      return rows.map((row) => row.organizationId);
-    },
+    getOpenEmploymentOrganizationIdsByUserId: (userId: number) =>
+      getEmploymentOrganizationIds(userId, inArray(employments.status, OPEN_EMPLOYMENT_STATUSES)),
+    getEndedEmploymentOrganizationIdsByUserId: (userId: number) =>
+      getEmploymentOrganizationIds(userId, eq(employments.status, EmploymentStatus.Disable)),
     async getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier: string) {
       return (await db.query.users.findFirst({ where: { subjectIdentifier } })) ?? null;
     },

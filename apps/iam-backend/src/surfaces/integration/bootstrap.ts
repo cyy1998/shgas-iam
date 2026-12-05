@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { createDelegationService } from "@backend/directory/delegation/delegation.service";
 import {
   createClientDelegationResolutionReader,
@@ -50,6 +49,7 @@ import createApp, { type CreateAppOptions } from "@backend/platform/http/core/cr
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
+import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -193,7 +193,9 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     return closing;
   }
 
-  try {
+  return runWithCleanupOnError(createRuntime, close, "Integration API startup and cleanup failed");
+
+  function createRuntime() {
     const primary = createDatabaseResource(env.databaseUrl, "iam-integration-api");
     cleanups.push(primary.close);
     const redis = createOwnedRedisClient(env.redis);
@@ -356,70 +358,38 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       "./src/routes/integration/integration.index.ts": { default: router },
     };
     return { env, logger, routes, close };
-  } catch (error) {
-    try {
-      await close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Integration API startup and cleanup failed");
-    }
-    throw error;
   }
 }
 
 export async function createIntegrationApiApp(options: CreateIntegrationApiOptions = {}) {
   const { env, logger, routes, close } = await createIntegrationRuntime(options);
-  try {
-    const app = createApp(appConfig, {
-      env,
-      logger,
-      routes,
-      middlewares: {},
-      redactLogPath: redactDirectoryLogPath,
-      describeHandledError: describeDirectoryReadError,
-    });
-    return { app, close, port: env.port, hostname: env.hostname, logger };
-  } catch (error) {
-    try {
-      await close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Integration API app initialization and cleanup failed");
-    }
-    throw error;
-  }
+  return runWithCleanupOnError(
+    () => {
+      const app = createApp(appConfig, {
+        env,
+        logger,
+        routes,
+        middlewares: {},
+        redactLogPath: redactDirectoryLogPath,
+        describeHandledError: describeDirectoryReadError,
+      });
+      return { app, close, port: env.port, hostname: env.hostname, logger };
+    },
+    close,
+    "Integration API app initialization and cleanup failed",
+  );
 }
 
 export async function startIntegrationApi(options: CreateIntegrationApiOptions & { hostname?: string } = {}) {
   const { app, close, port, hostname, logger } = await createIntegrationApiApp(options);
-  const server = await Promise.resolve()
-    .then(() => Bun.serve({ hostname: options.hostname ?? hostname, port, fetch: app.fetch }))
-    .catch(async (error: unknown) => {
-      try {
-        await close();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Integration API listen and cleanup failed");
-      }
-      throw error;
-    });
-  const signals = ["SIGINT", "SIGTERM"] as const;
-  let receivedSignal!: () => void;
-  const stopping = new Promise<void>((resolve) => {
-    receivedSignal = resolve;
-    for (const signal of signals) process.on(signal, receivedSignal);
+  const { stopped } = await serveHttpServer({
+    listen: { hostname: options.hostname ?? hostname, port, fetch: app.fetch },
+    close,
+    listenFailureMessage: "Integration API listen and cleanup failed",
+    onStarted: (server) =>
+      logger.info({ event: "integration.api.started", port: server.port }, `server: http://localhost:${server.port}`),
+    onStopping: () => logger.info({ event: "integration.api.stopping" }, "Integration API stopping"),
+    onStopped: () => logger.info({ event: "integration.api.stopped" }, "Integration API stopped"),
   });
-  logger.info({ event: "integration.api.started", port: server.port }, `server: http://localhost:${server.port}`);
-  await stopping;
-  logger.info({ event: "integration.api.stopping" }, "Integration API stopping");
-
-  const drainDeadline = setTimeout(() => void server.stop(true), 5_000);
-  try {
-    try {
-      await server.stop(false);
-    } finally {
-      clearTimeout(drainDeadline);
-      await close();
-    }
-    logger.info({ event: "integration.api.stopped" }, "Integration API stopped");
-  } finally {
-    for (const signal of signals) process.off(signal, receivedSignal);
-  }
+  await stopped;
 }

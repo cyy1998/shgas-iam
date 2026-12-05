@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { CommonErrorCode } from "@iam/contracts-core";
+import { VALIDATION_FAILURE_MESSAGE } from "../../../http/error-presentation";
 
 export const StandardErrorResponseSchema = z.object({
   code: z.string().openapi({ example: CommonErrorCode.BadRequest }),
@@ -21,7 +22,7 @@ export const ValidationFailureResponseSchema = z.object({
     requestId: z.string().optional(),
     issues: z.array(ValidationIssueSchema),
   }),
-  message: z.literal("请求参数不合法"),
+  message: z.literal(VALIDATION_FAILURE_MESSAGE),
 });
 
 export const InternalErrorResponseSchema = z.object({

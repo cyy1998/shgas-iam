@@ -22,12 +22,18 @@ export const roleAssignments = snakeCase.table(
   ],
 );
 
-export const selectRoleAssignmentSchema = createSelectSchema(roleAssignments, {
+const roleAssignmentSchemaRefinements = {
   targetType: () => z.enum(RoleAssignmentTargetType),
+};
+
+export const selectRoleAssignmentSchema = createSelectSchema(roleAssignments, roleAssignmentSchemaRefinements);
+export const insertRoleAssignmentSchema = createInsertSchema(roleAssignments, roleAssignmentSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
 });
-export const insertRoleAssignmentSchema = createInsertSchema(roleAssignments, {
-  targetType: () => z.enum(RoleAssignmentTargetType),
-}).omit({ id: true, createTime: true, updateTime: true });
-export const updateRoleAssignmentSchema = createUpdateSchema(roleAssignments, {
-  targetType: () => z.enum(RoleAssignmentTargetType),
-}).omit({ id: true, createTime: true, updateTime: true });
+export const updateRoleAssignmentSchema = createUpdateSchema(roleAssignments, roleAssignmentSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+});

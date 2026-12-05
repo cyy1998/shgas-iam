@@ -132,6 +132,14 @@ async function details(db: DbClient, where: ReturnType<typeof and>) {
     }),
   );
 }
+
+function overlapsDelegationPeriod({ startTime, endTime }: { startTime?: Date; endTime?: Date }) {
+  return and(
+    startTime === undefined ? undefined : gte(delegations.endTime, startTime),
+    endTime === undefined ? undefined : lte(delegations.startTime, endTime),
+  );
+}
+
 async function assertNoConflict(db: DbClient, candidate: typeof delegations.$inferInsert, excludeId?: number) {
   if (candidate.status === ClientDelegationStatus.Disable) return;
   const conflict = await db
@@ -142,8 +150,7 @@ async function assertNoConflict(db: DbClient, candidate: typeof delegations.$inf
         eq(delegations.delegatorUserId, candidate.delegatorUserId),
         eq(delegations.clientId, candidate.clientId),
         ne(delegations.status, ClientDelegationStatus.Disable),
-        gte(delegations.endTime, candidate.startTime),
-        lte(delegations.startTime, candidate.endTime),
+        overlapsDelegationPeriod(candidate),
         excludeId === undefined ? undefined : ne(delegations.id, excludeId),
         or(
           eq(delegations.organizationScopeId, candidate.organizationScopeId),
@@ -340,11 +347,8 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
         query.delegatorUsernames === undefined ? undefined : inArray(delegator.username, query.delegatorUsernames),
         query.delegateeUsernames === undefined ? undefined : inArray(delegatee.username, query.delegateeUsernames),
         query.statuses === undefined ? undefined : inArray(delegations.status, query.statuses),
-        query.validTime === undefined
-          ? undefined
-          : and(lte(delegations.startTime, query.validTime), gte(delegations.endTime, query.validTime)),
-        query.startTime === undefined ? undefined : gte(delegations.endTime, query.startTime),
-        query.endTime === undefined ? undefined : lte(delegations.startTime, query.endTime),
+        overlapsDelegationPeriod({ startTime: query.validTime, endTime: query.validTime }),
+        overlapsDelegationPeriod(query),
         query.orgCodes === undefined
           ? undefined
           : exists(

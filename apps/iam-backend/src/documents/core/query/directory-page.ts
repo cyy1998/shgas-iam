@@ -3,7 +3,7 @@ import type { DocumentPage } from "@iam/contracts-directory";
 import { asc, count, eq, is, SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable, SelectedFieldsFlat } from "drizzle-orm/pg-core";
 
-export interface DirectoryOrder {
+interface DirectoryOrder {
   readonly column: AnyPgColumn;
   readonly direction: "asc" | "desc";
 }
@@ -12,22 +12,36 @@ function orderColumn(column: SQLWrapper, direction: DirectoryOrder["direction"])
   return sql`${column} ${direction === "asc" ? sql`ASC` : sql`DESC`} NULLS LAST`;
 }
 
-export function directoryOrderBy(order: readonly DirectoryOrder[], id: AnyPgColumn) {
+function directoryOrderBy(order: readonly DirectoryOrder[], id: AnyPgColumn) {
   return [...order.map(({ column, direction }) => orderColumn(column, direction)), asc(id)];
 }
 
-export async function readDirectoryPage(
+interface DirectorySelection {
+  table: PgTable;
+  id: AnyPgColumn;
+  where: SQL;
+  order: readonly DirectoryOrder[];
+  selection: SelectedFieldsFlat;
+}
+
+export async function readDirectoryResults(
   db: DbClient,
-  input: {
-    table: PgTable;
-    id: AnyPgColumn;
-    where: SQL;
-    order: readonly DirectoryOrder[];
-    pagination: DocumentPage;
-    selection: SelectedFieldsFlat;
-  },
+  input: DirectorySelection & { pagination: DocumentPage | undefined; resultLimit: number },
 ) {
-  const { table, id, where, order, pagination, selection } = input;
+  if (input.pagination !== undefined) return await readDirectoryPage(db, input, input.pagination);
+
+  const { table, id, where, order, selection, resultLimit } = input;
+  const rows = await db
+    .select(selection)
+    .from(table)
+    .where(where)
+    .orderBy(...directoryOrderBy(order, id))
+    .limit(resultLimit + 1);
+  return { rows, total: rows.length };
+}
+
+async function readDirectoryPage(db: DbClient, input: DirectorySelection, pagination: DocumentPage) {
+  const { table, id, where, order, selection } = input;
   const sortKeys = order.map(({ column, direction }, index) => ({
     key: sql`${column}`.as(`sort_${index}`),
     direction,

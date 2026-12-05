@@ -20,6 +20,7 @@ import {
 import type { Database } from "@backend/platform/db";
 import type { BullMqRedisConfig, CreateJobQueueInput, CreateJobWorkerInput, JobQueue } from "../../index";
 import { createJobQueue, createJobWorker } from "../../index";
+import { createDocumentWorkerLifecycle } from "../../worker-lifecycle";
 import { createUserDocumentJobProducer } from "./job-producer";
 
 export const USER_DOCUMENT_WORKER_MODULE_KEY = "user-document";
@@ -231,65 +232,47 @@ function createUserDocumentWorkerModuleWithProjection<
       });
     },
   };
-  let worker: UserDocumentWorkerHandle | undefined;
-  let closing: Promise<void> | undefined;
 
-  async function startConsumers() {
-    if (closing) throw new Error("User document worker module is closed");
-    if (worker !== undefined) return;
-
-    worker = (input.factories?.createWorker ?? createJobWorker<UserDocumentJobPayload, unknown, UserDocumentJobName>)({
-      name: USER_DOCUMENT_QUEUE_NAME,
-      redis: input.redis,
-      concurrency: input.config.concurrency,
-      processor: jobProcessor,
-    });
-
-    worker.on("completed", (job) => {
-      input.logger.info(
-        {
-          jobId: job.id,
-          jobName: job.name,
-          status: extractReturnStatus(job.returnvalue),
-          cacheStatus: extractReturnCacheStatus(job.returnvalue),
-          ...extractRebuildJobLogFields(job),
-        },
-        "user document job completed",
-      );
-    });
-    worker.on("failed", (job, error) => {
-      input.logger.error(
-        {
-          ...(job?.name === UserDocumentJobNameValue.RebuildUserDocumentsBatch
-            ? batchFailureLogFields(error)
-            : { err: error }),
-          jobId: job?.id,
-          jobName: job?.name,
-          status: "failed",
-          ...extractRebuildJobLogFields(job),
-        },
-        "user document job failed",
-      );
-    });
-  }
-
-  async function closeResources() {
-    const failures: unknown[] = [];
-    if (worker !== undefined) {
-      try {
-        await worker.close();
-      } catch (error) {
-        failures.push(error);
-      }
-      worker = undefined;
-    }
-    try {
-      await queue.close();
-    } catch (error) {
-      failures.push(error);
-    }
-    if (failures.length > 0) throw new AggregateError(failures, "User document worker shutdown failed");
-  }
+  const lifecycle = createDocumentWorkerLifecycle<UserDocumentWorkerHandle>({
+    documentName: "User",
+    queue,
+    createConsumer() {
+      return (input.factories?.createWorker ?? createJobWorker<UserDocumentJobPayload, unknown, UserDocumentJobName>)({
+        name: USER_DOCUMENT_QUEUE_NAME,
+        redis: input.redis,
+        concurrency: input.config.concurrency,
+        processor: jobProcessor,
+      });
+    },
+    attachListeners(worker) {
+      worker.on("completed", (job) => {
+        input.logger.info(
+          {
+            jobId: job.id,
+            jobName: job.name,
+            status: extractReturnStatus(job.returnvalue),
+            cacheStatus: extractReturnCacheStatus(job.returnvalue),
+            ...extractRebuildJobLogFields(job),
+          },
+          "user document job completed",
+        );
+      });
+      worker.on("failed", (job, error) => {
+        input.logger.error(
+          {
+            ...(job?.name === UserDocumentJobNameValue.RebuildUserDocumentsBatch
+              ? batchFailureLogFields(error)
+              : { err: error }),
+            jobId: job?.id,
+            jobName: job?.name,
+            status: "failed",
+            ...extractRebuildJobLogFields(job),
+          },
+          "user document job failed",
+        );
+      });
+    },
+  });
 
   return {
     key: USER_DOCUMENT_WORKER_MODULE_KEY,
@@ -302,11 +285,7 @@ function createUserDocumentWorkerModuleWithProjection<
         queue,
       },
     ],
-    startConsumers,
-    close() {
-      closing ??= closeResources();
-      return closing;
-    },
+    ...lifecycle,
   };
 }
 

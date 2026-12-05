@@ -14,6 +14,7 @@ import {
   hasCustomAttributeValues,
   loadEnabledDocumentCustomAttributeDefinitions,
 } from "../../custom-attributes";
+import { isOrganizationPathNodeInOrder } from "../../organization-path";
 import { UserDocumentSourceIntegrityError } from "./document-build.error";
 import { compareCodes, groupItemsBy } from "./user-document-build.helpers";
 import type { UserDocumentBuildDataset, UserDocumentEffectiveRoleResolverPort } from "./user-document-build.repository";
@@ -132,11 +133,7 @@ async function loadTargetOrganizationPaths(db: DbClient, targetOrganizationIds: 
       pathRows
         .sort((left, right) => right.depth - left.depth || compareCodes(left.code, right.code))
         .map(({ targetOrganizationId: _targetOrganizationId, depth, level, parentId, ...node }, index, path) => {
-          if (
-            depth !== path.length - index - 1 ||
-            level !== index + 1 ||
-            (index === 0 ? parentId !== -1 : parentId !== path[index - 1]?.id)
-          ) {
+          if (!isOrganizationPathNodeInOrder({ level, parentId }, depth, index, path.length, path[index - 1]?.id)) {
             throw new UserDocumentSourceIntegrityError("Organization Responsibility Snapshot path is incomplete");
           }
           return {

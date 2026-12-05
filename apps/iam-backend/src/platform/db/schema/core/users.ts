@@ -38,20 +38,26 @@ export const users = snakeCase.table(
   ],
 );
 
-export const selectUserSchema = createSelectSchema(users, {
+const userSchemaRefinements = {
   userType: () => z.enum(UserType),
   status: () => z.enum(UserStatus),
   customAttributes: () => CustomAttributeValuesSchema,
+};
+
+export const selectUserSchema = createSelectSchema(users, userSchemaRefinements);
+export const insertUserSchema = createInsertSchema(users, userSchemaRefinements).omit({
+  id: true,
+  subjectIdentifier: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
 });
-export const insertUserSchema = createInsertSchema(users, {
-  userType: () => z.enum(UserType),
-  status: () => z.enum(UserStatus),
-  customAttributes: () => CustomAttributeValuesSchema,
-}).omit({ id: true, subjectIdentifier: true, createTime: true, updateTime: true, isDelete: true });
-export const updateUserSchema = createUpdateSchema(users, {
-  userType: () => z.enum(UserType),
-  status: () => z.enum(UserStatus),
-  customAttributes: () => CustomAttributeValuesSchema,
-}).omit({ id: true, subjectIdentifier: true, createTime: true, updateTime: true, isDelete: true });
+export const updateUserSchema = createUpdateSchema(users, userSchemaRefinements).omit({
+  id: true,
+  subjectIdentifier: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
+});
 
 export type User = z.infer<typeof selectUserSchema>;

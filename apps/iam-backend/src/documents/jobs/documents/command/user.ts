@@ -1,28 +1,23 @@
 import {
   createCurrentUserDocumentProjectionBundle,
-  createSubjectAccessAuthorityRepository,
   createUserDocumentUpdateProcessor,
   repairSubjectAccess,
   repairUserDocument,
   type UserDocumentRepairOptions,
 } from "@backend/documents/core/user/maintenance";
-import { createSubjectFactsRedisPublisher } from "@backend/documents/core/user/subject-facts";
-import {
-  createSubjectAccessRepair,
-  createSubjectAccessTransitionRecovery,
-} from "@backend/identity/subject-access/recovery";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
-import {
-  createSubjectAccessTransitionRecoveryAuthority,
-  createSubjectAccessTransitionRepository,
-} from "@backend/platform/db/subject-access-transition";
 import type { createLogger } from "@backend/platform/runtime/logger";
-import { closeMaintenanceResources, createOfflineMaintenanceRedis } from "@backend/platform/runtime/maintenance";
+import {
+  closeMaintenanceResources,
+  createOfflineMaintenanceRedis,
+  runMaintenanceCommandWithLifecycle,
+} from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import { createUserDocumentWriteResources } from "../user/write-resources";
-import { createDocumentSubjectAccess } from "./subject-access";
+import { createDocumentSubjectAccessRecovery } from "./subject-access";
 
-export function createUserDocumentCommandComposition(options: {
+interface UserDocumentCommandOptions {
   env: {
     databaseUrl: string;
     redis: RedisConfig;
@@ -34,7 +29,9 @@ export function createUserDocumentCommandComposition(options: {
   limit: number;
   postgresInvocationId?: string;
   subjectAccessOnly?: { shutdownMessage: string };
-}) {
+}
+
+export function createUserDocumentCommandComposition(options: UserDocumentCommandOptions) {
   const postgres = createMaintenancePostgresResources({
     databaseUrl: options.env.databaseUrl,
     deadlineMs: options.deadlineMs,
@@ -42,25 +39,9 @@ export function createUserDocumentCommandComposition(options: {
     invocationId: options.postgresInvocationId,
   });
   const redis = createOfflineMaintenanceRedis(options.env.redis, options.signal);
-  const clock = { nowDate: () => new Date(), now: Date.now };
-  const { store, barrier } = createDocumentSubjectAccess({ redis: redis.redis, clock });
-  const subjectFactsPublisher = createSubjectFactsRedisPublisher(redis.redis);
-  const repair = createSubjectAccessRepair({
-    authority: createSubjectAccessAuthorityRepository({
-      db: postgres.db,
-      subjectFactsPublisher,
-    }),
-    backlog: store,
-    barrier,
-    logger: options.logger,
-  });
-  const transitionRecovery = createSubjectAccessTransitionRecovery({
-    authority: createSubjectAccessTransitionRecoveryAuthority({
-      transaction: async (callback) => await postgres.db.transaction(async (tx) => await callback(tx)),
-    }),
-    backlog: store,
-    logger: options.logger,
-  });
+  const clock = createRuntimeClock();
+  const { repair, repairBacklog, transitionRecovery, transitionReaper, subjectFactsPublisher } =
+    createDocumentSubjectAccessRecovery({ db: postgres.db, redis: redis.redis, clock, logger: options.logger });
   const writes = options.subjectAccessOnly
     ? undefined
     : createUserDocumentWriteResources({
@@ -81,10 +62,10 @@ export function createUserDocumentCommandComposition(options: {
       })
     : undefined;
   const repairDependencies = {
-    subjectAccessRepairBacklog: store,
+    subjectAccessRepairBacklog: repairBacklog,
     subjectAccessRepair: repair,
     subjectAccessTransitionRecovery: transitionRecovery,
-    subjectAccessTransitionReaper: createSubjectAccessTransitionRepository(postgres.db),
+    subjectAccessTransitionReaper: transitionReaper,
     logger: options.logger,
     config: {
       limit: options.limit,
@@ -106,9 +87,9 @@ export function createUserDocumentCommandComposition(options: {
     connect: redis.connect,
     subjectAccess: {
       repair,
-      repairBacklog: store,
+      repairBacklog,
       transitionRecovery,
-      transitionReaper: repairDependencies.subjectAccessTransitionReaper,
+      transitionReaper,
     },
     shutdown(reason: string) {
       options.logger.info(
@@ -123,4 +104,28 @@ export function createUserDocumentCommandComposition(options: {
       return closing;
     },
   };
+}
+
+export async function executeUserDocumentRepair(
+  input: Omit<UserDocumentCommandOptions, "signal"> & {
+    signals: Parameters<typeof runMaintenanceCommandWithLifecycle>[0]["signals"];
+    repairOptions: Omit<UserDocumentRepairOptions, "signal">;
+  },
+) {
+  const { signals, repairOptions, ...options } = input;
+  let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
+  return await runMaintenanceCommandWithLifecycle({
+    signals,
+    deadlineMs: options.deadlineMs,
+    async shutdown(reason) {
+      await composition?.shutdown(reason);
+    },
+    async run(signal) {
+      composition = createUserDocumentCommandComposition({ ...options, signal });
+      await composition.connect();
+      return options.subjectAccessOnly
+        ? await composition.repairSubjectAccess({ limit: repairOptions.limit, signal })
+        : await composition.repair({ ...repairOptions, signal });
+    },
+  });
 }

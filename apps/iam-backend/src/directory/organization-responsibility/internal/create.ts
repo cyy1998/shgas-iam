@@ -9,9 +9,7 @@ import type { AdminOrganizationResponsibilityAuthorization } from "@backend/dire
 import { EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import {
-  assertOrganizationResponsibilityAssignmentSlotAvailable,
   getOrganizationResponsibilityParentLifecycleViolation,
-  OrganizationResponsibilityAssignmentUnmanageableConflictError,
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTargetOrganizationUnavailableError,
 } from "@backend/directory/domain/organization-responsibility";
@@ -20,6 +18,7 @@ import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import type { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
+import { assertAssignmentSlotAvailable } from "./assignment-slot";
 import type { OrganizationResponsibilityRepository } from "./postgres";
 import { createAssignmentStore } from "./postgres";
 
@@ -100,18 +99,7 @@ export function createCreateOrganizationResponsibilityAssignmentUseCase(
         targetOrganizationId: targetOrganization.id,
         typeCode: input.typeCode,
       };
-      const existing = await tx.assignmentStore.findOpenAssignmentForSlot({
-        ...slot,
-        readScope: authorization.readScope,
-      });
-      if (existing !== null && !existing.isManageable) {
-        throw new OrganizationResponsibilityAssignmentUnmanageableConflictError();
-      }
-      assertOrganizationResponsibilityAssignmentSlotAvailable({
-        typeCode: input.typeCode,
-        employmentId: employment.id,
-        existing,
-      });
+      await assertAssignmentSlotAvailable(tx.assignmentStore, { ...slot, readScope: authorization.readScope });
 
       const transactionTime = deps.clock.nowDate();
       const record = {

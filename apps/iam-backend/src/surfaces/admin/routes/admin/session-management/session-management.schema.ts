@@ -19,6 +19,11 @@ import {
 } from "@backend/identity/session-management/admin-schema";
 import { z } from "zod";
 
+const sessionManagementPageQuery = {
+  pageNum: z.int().positive().default(1),
+  pageSize: z.int().positive().max(100).default(20),
+};
+
 export const SessionManagementListSessionsInputSchema = z
   .object({
     conditions: z
@@ -33,8 +38,7 @@ export const SessionManagementListSessionsInputSchema = z
         path: ["userSessionId"],
       })
       .default({}),
-    pageNum: z.int().positive().default(1),
-    pageSize: z.int().positive().max(100).default(20),
+    ...sessionManagementPageQuery,
   })
   .strict();
 
@@ -46,8 +50,7 @@ export const SessionManagementListLoginRestrictionsInputSchema = z
       })
       .strict()
       .default({}),
-    pageNum: z.int().positive().default(1),
-    pageSize: z.int().positive().max(100).default(20),
+    ...sessionManagementPageQuery,
   })
   .strict();
 

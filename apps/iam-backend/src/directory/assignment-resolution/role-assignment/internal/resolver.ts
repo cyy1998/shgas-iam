@@ -110,12 +110,16 @@ function selectUsersAffectedByOrganizationAssignments(db: DbClient, roleIds: SQL
         eq(roleAssignments.targetType, RoleAssignmentTargetType.Organization),
         inArray(roleAssignments.roleId, roleIds),
         activeEmploymentWhere(),
-        or(
-          eq(organizationClosures.depth, 0),
-          and(gt(organizationClosures.depth, 0), eq(roleAssignments.includeDescendants, true)),
-        ),
+        organizationAssignmentInheritanceWhere(),
       ),
     );
+}
+
+function organizationAssignmentInheritanceWhere() {
+  return or(
+    eq(organizationClosures.depth, 0),
+    and(gt(organizationClosures.depth, 0), eq(roleAssignments.includeDescendants, true)),
+  );
 }
 
 function activeEmploymentWhere() {
@@ -215,10 +219,7 @@ function selectOrganizationAssignmentRoles(db: DbClient, targetEmploymentIds: SQ
         eq(assignmentOrganization.status, OrganizationStatus.Enable),
         eq(assignmentOrganization.isDelete, false),
         activeRoleWhere(),
-        or(
-          eq(organizationClosures.depth, 0),
-          and(gt(organizationClosures.depth, 0), eq(roleAssignments.includeDescendants, true)),
-        ),
+        organizationAssignmentInheritanceWhere(),
       ),
     );
 }

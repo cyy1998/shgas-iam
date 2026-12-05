@@ -7,6 +7,7 @@ import {
   hasCustomAttributeValues,
   loadEnabledDocumentCustomAttributeDefinitions,
 } from "../../custom-attributes";
+import { isOrganizationPathNodeInOrder } from "../../organization-path";
 import { type OrganizationDocument, OrganizationDocumentSchema } from "../schema";
 
 export class OrganizationDocumentSourceIntegrityError extends Error {}
@@ -32,12 +33,7 @@ export function createOrganizationDocumentSourceReader(db: DbClient) {
         throw new OrganizationDocumentSourceIntegrityError("Incomplete Organization Search path");
       const pathIds: number[] = [];
       const path = ancestors.map(({ ancestor, depth }, index) => {
-        if (
-          !ancestor ||
-          ancestor.level !== index + 1 ||
-          depth !== target.level - index - 1 ||
-          ancestor.parentId !== (pathIds.at(-1) ?? -1)
-        ) {
+        if (!ancestor || !isOrganizationPathNodeInOrder(ancestor, depth, index, target.level, pathIds.at(-1))) {
           throw new OrganizationDocumentSourceIntegrityError("Inconsistent Organization Search path");
         }
         pathIds.push(ancestor.id);

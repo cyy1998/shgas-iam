@@ -11,23 +11,11 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
-import type { Context } from "hono";
+import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 
 export interface CreateClientAdapterDeps {
   clientService: Omit<AdminClientCommands, "updateClientById"> & AdminClientQueries;
-}
-
-function resolveAuditContext(context?: unknown) {
-  const hono = (context as { hono?: Context } | undefined)?.hono;
-  if (!hono) {
-    return undefined;
-  }
-  return {
-    ...getAdminAuditActor(hono),
-    ...getAdminAuditRequestContext(hono),
-  };
 }
 
 export function createClientAdapter(deps: CreateClientAdapterDeps) {
@@ -49,7 +37,7 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
     operationId: "admin.client.create",
     input: ClientCreateDtoSchema,
 
-    handler: (input, context) => deps.clientService.createClient(input, resolveAuditContext(context)),
+    handler: (input, context) => deps.clientService.createClient(input, getAdminAuditContext(context?.hono)),
   });
 
   const updateClient = defineAdminApiMutationOperation({
@@ -60,7 +48,7 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
     }),
 
     handler: ({ clientCode, data }, context) =>
-      deps.clientService.updateClient(clientCode, data, resolveAuditContext(context)),
+      deps.clientService.updateClient(clientCode, data, getAdminAuditContext(context?.hono)),
   });
 
   const updateClientStatus = defineAdminApiMutationOperation({
@@ -71,14 +59,15 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
     }),
 
     handler: ({ clientCode, status }, context) =>
-      deps.clientService.updateClientStatus(clientCode, status, resolveAuditContext(context)),
+      deps.clientService.updateClientStatus(clientCode, status, getAdminAuditContext(context?.hono)),
   });
 
   const deleteClient = defineAdminApiMutationOperation({
     operationId: "admin.client.delete",
     input: z.object({ clientCode: z.string() }),
 
-    handler: ({ clientCode }, context) => deps.clientService.deleteClient(clientCode, resolveAuditContext(context)),
+    handler: ({ clientCode }, context) =>
+      deps.clientService.deleteClient(clientCode, getAdminAuditContext(context?.hono)),
   });
 
   const clientAdminRouter = router({

@@ -4,6 +4,7 @@ import type {
   LoginWithPasswordUseCase,
 } from "@backend/identity/authentication/login";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
@@ -31,12 +32,12 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
     const data = await deps.authentication.loginWithPassword
       .execute({ capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    setCookie(c, "global_session", data.token, {
-      httpOnly: true,
-      sameSite: "Lax",
-      maxAge: data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
-      path: "/",
-    });
+    setCookie(
+      c,
+      GLOBAL_SESSION_COOKIE_NAME,
+      data.token,
+      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+    );
     return c.json(resp.ok({ token: data.token, isMobileSet: data.isMobileSet }), HttpStatusCodes.OK);
   };
 
@@ -47,12 +48,12 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
     const data = await deps.authentication.loginWithMobile
       .execute({ capToken, code, phoneNumber, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    setCookie(c, "global_session", data.token, {
-      httpOnly: true,
-      sameSite: "Lax",
-      maxAge: data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
-      path: "/",
-    });
+    setCookie(
+      c,
+      GLOBAL_SESSION_COOKIE_NAME,
+      data.token,
+      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+    );
     return c.json(resp.ok({ token: data.token, isMobileSet: data.isMobileSet }), HttpStatusCodes.OK);
   };
 

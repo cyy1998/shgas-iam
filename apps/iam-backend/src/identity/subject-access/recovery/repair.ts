@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { SubjectAccessBarrier } from "../barrier";
 import type { SubjectAccessAtomicStore, SubjectAccessRepairLease } from "../storage/store";
+import {
+  DEFAULT_LEASE_DURATION_MS,
+  DEFAULT_RETRY_DELAY_MS,
+  requirePositiveSafeInteger,
+  safeErrorType,
+} from "./worker-options";
 
 export interface SubjectAccessAuthorityState {
   readonly accountState: "enabled" | "disabled";
@@ -31,8 +37,11 @@ export interface CreateSubjectAccessRepairOptions {
 export type SubjectAccessRepairStatus = "enabled" | "disabled" | "deferred" | "failed" | "stable";
 
 export function createSubjectAccessRepair(options: CreateSubjectAccessRepairOptions) {
-  const leaseDurationMs = requirePositiveSafeInteger(options.leaseDurationMs ?? 30_000, "leaseDurationMs");
-  const retryDelayMs = requirePositiveSafeInteger(options.retryDelayMs ?? 5_000, "retryDelayMs");
+  const leaseDurationMs = requirePositiveSafeInteger(
+    options.leaseDurationMs ?? DEFAULT_LEASE_DURATION_MS,
+    "leaseDurationMs",
+  );
+  const retryDelayMs = requirePositiveSafeInteger(options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS, "retryDelayMs");
   const authorityTimeoutMs = requirePositiveSafeInteger(
     options.authorityTimeoutMs ?? Math.max(1, Math.floor(leaseDurationMs / 2)),
     "authorityTimeoutMs",
@@ -170,20 +179,4 @@ export type SubjectAccessRepair = ReturnType<typeof createSubjectAccessRepair>;
 function authorityMatchesTarget(authority: SubjectAccessAuthorityState, targetState: "enabled" | "disabled") {
   if (targetState === "disabled") return authority.accountState === "disabled";
   return authority.accountState === "enabled" && authority.factsState === "current";
-}
-
-function requirePositiveSafeInteger(value: number, name: string) {
-  if (!Number.isSafeInteger(value) || value <= 0)
-    throw new RangeError(`Subject Access ${name} must be a positive safe integer`);
-  return value;
-}
-
-function safeErrorType(error: unknown) {
-  if (typeof error !== "object" || error === null) return "UnknownError";
-  try {
-    const name = (error as { name?: unknown }).name;
-    return typeof name === "string" && /^[A-Za-z][\w.-]{0,63}$/u.test(name) ? name : "UnknownError";
-  } catch {
-    return "UnknownError";
-  }
 }

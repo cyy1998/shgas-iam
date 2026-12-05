@@ -1,12 +1,11 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
 import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { SubjectClaimName } from "@iam/contracts-core";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
@@ -23,10 +22,10 @@ import {
   buildIndependentLoginSuccessAudit,
   withRequestContext,
 } from "../internal/audit";
-import { CustomSsoTrafficGateUnavailableError } from "../internal/traffic-gate";
+import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
-import type { CustomSsoStateRedis } from "./state";
-import { CustomSsoStateUnavailableError, createCustomSsoState, parseBusinessCode, randomHandle } from "./state";
+import { type CustomSsoCodeRecord, createCustomSsoState, parseBusinessCode, randomHandle } from "./state";
+import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import type { CustomSsoTokenRecord } from "./token-state";
 import { createCustomSsoTokenState } from "./token-state";
 
@@ -108,27 +107,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
-      async function accept(clientCode: string) {
-        let snapshot: Awaited<ReturnType<typeof options.clients.acquire>>;
-        try {
-          snapshot = await options.clients.acquire(clientCode);
-        } catch (error) {
-          if (error instanceof ClientSnapshotUnavailableError) throw new CustomSsoTrafficGateUnavailableError();
-          throw error;
-        }
-        if (snapshot.kind === "present" && snapshot.value.status === ClientStatus.Maintenance)
-          throw new AuthzMaintenanceError();
-        if (
-          snapshot.kind !== "present" ||
-          snapshot.value.clientCode !== clientCode ||
-          snapshot.value.status !== ClientStatus.Enable ||
-          !snapshot.value.ssoEnabled ||
-          snapshot.value.ssoConfig?.protocol !== ClientSsoProtocol.CustomSso
-        ) {
-          throw new InvalidSsoClientError();
-        }
-        return snapshot.value.ssoConfig;
-      }
       async function permitted(target: { userSessionId: string; clientSessionId: string; clientId: string }) {
         let resolved: Awaited<ReturnType<typeof sessions.resolveClientSessionForUse>>;
         try {
@@ -168,35 +146,65 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
         );
       }
-      async function prepareToken(access: Awaited<ReturnType<typeof permitted>>, purpose: "business" | "managed") {
-        const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
-        if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
-        const { userSession, clientSession } = access.observation;
-        const record: CustomSsoTokenRecord = {
-          version: 1,
-          protocol: "custom_sso",
-          purpose,
-          tokenId: randomUUID(),
-          clientCode: clientSession.clientId,
-          userSessionId: userSession.userSessionId,
-          clientSessionId: clientSession.clientSessionId,
-          userSessionInstance: userSession.instance,
-          clientSessionInstance: clientSession.instance,
-          issuedAt: lifetime.issuedAt,
-          expiresAt: lifetime.expiresAt,
+      function trackCodeDelivery(InvalidCodeError: typeof AuthzUnauthorizedError | typeof BadRequestError) {
+        let consumption: CodeConsumptionOutcome = "not_attempted";
+        let pendingToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
+        const expiredCode = () => new InvalidCodeError("Code 已失效，请重新授权");
+
+        return {
+          get consumption() {
+            return consumption;
+          },
+          async readCode(clientCode: string, value: string) {
+            let code: CustomSsoCodeRecord | null;
+            try {
+              code = await codes.readCode(clientCode, value);
+            } catch (error) {
+              consumption = error instanceof CustomSsoStateUnavailableError ? error.outcome : "unknown";
+              throw error;
+            }
+            if (!code) {
+              consumption = "missing";
+              throw expiredCode();
+            }
+            return code;
+          },
+          async consumeCode(code: CustomSsoCodeRecord) {
+            consumption = "unknown";
+            consumption = await codes.consumeCode(code);
+            if (consumption !== "consumed") throw expiredCode();
+          },
+          async issueToken(access: Awaited<ReturnType<typeof permitted>>, purpose: CustomSsoTokenRecord["purpose"]) {
+            const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
+            if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
+            const { userSession, clientSession } = access.observation;
+            const record: CustomSsoTokenRecord = {
+              version: 1,
+              protocol: "custom_sso",
+              purpose,
+              tokenId: randomUUID(),
+              clientCode: clientSession.clientId,
+              userSessionId: userSession.userSessionId,
+              clientSessionId: clientSession.clientSessionId,
+              userSessionInstance: userSession.instance,
+              clientSessionInstance: clientSession.instance,
+              issuedAt: lifetime.issuedAt,
+              expiresAt: lifetime.expiresAt,
+            };
+            const bearer = `cs_${randomHandle()}`;
+            pendingToken = { bearer, record };
+            await tokens.save(bearer, record);
+            return { bearer, ttl: lifetime.remainingSeconds };
+          },
+          async compensateToken(): Promise<CustomSsoExchangeFailure["tokenCompensation"]> {
+            if (!pendingToken) return "not_attempted";
+            try {
+              return await bounded(tokens.remove(pendingToken.bearer, pendingToken.record), "unknown");
+            } catch {
+              return "unknown";
+            }
+          },
         };
-        return { bearer: `cs_${randomHandle()}`, record, ttl: lifetime.remainingSeconds };
-      }
-      async function compensate(token?: {
-        bearer: string;
-        record: CustomSsoTokenRecord;
-      }): Promise<CustomSsoExchangeFailure["tokenCompensation"]> {
-        if (!token) return "not_attempted";
-        try {
-          return await bounded(tokens.remove(token.bearer, token.record), "unknown");
-        } catch {
-          return "unknown";
-        }
       }
       async function authenticateToken(bearer: string, clientCode: string, purpose?: "business" | "managed") {
         const token = await tokens.read(bearer);
@@ -210,7 +218,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           clientId: clientCode,
         });
         if (!matches(token.record, access.observation)) throw new AuthzUnauthorizedError();
-        const config = await accept(clientCode);
+        const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, clientCode);
         return { access, config, record: token.record };
       }
       return {
@@ -223,23 +231,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
           deliver?: (result: CustomSsoManagedResult) => Promise<T> | T,
         ): Promise<T | CustomSsoManagedResult> {
-          let consumption: CodeConsumptionOutcome = "not_attempted";
-          let knownToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
+          const delivery = trackCodeDelivery(AuthzUnauthorizedError);
           try {
             const managed = options.managed;
-            const config = await accept(input.clientCode);
+            const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode);
             if (!managed || config.callbackType !== ClientSsoCallbackType.Managed) throw new InvalidSsoClientError();
-            let code: Awaited<ReturnType<typeof codes.readCode>>;
-            try {
-              code = await codes.readCode(input.clientCode, input.code);
-            } catch (error) {
-              consumption = error instanceof CustomSsoStateUnavailableError ? error.outcome : "unknown";
-              throw error;
-            }
-            if (!code) {
-              consumption = "missing";
-              throw new AuthzUnauthorizedError("Code 已失效，请重新授权");
-            }
+            const code = await delivery.readCode(input.clientCode, input.code);
             // Original purpose is immutable: a later configuration edit cannot bypass the business Secret.
             if (
               code.redeemer !== "managed" ||
@@ -254,12 +251,8 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               clientId: input.clientCode,
             });
             if (!matches(code, access.observation)) throw new AuthzUnauthorizedError();
-            consumption = "unknown";
-            consumption = await codes.consumeCode(code);
-            if (consumption !== "consumed") throw new AuthzUnauthorizedError("Code 已失效，请重新授权");
-            const prepared = await prepareToken(access, "managed");
-            knownToken = prepared;
-            await tokens.save(prepared.bearer, prepared.record);
+            await delivery.consumeCode(code);
+            const prepared = await delivery.issueToken(access, "managed");
             try {
               await managed.audit.recordAuditLog(
                 withRequestContext(
@@ -287,7 +280,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             return deliver ? await deliver(result) : result;
           } catch (failure) {
             // Q38: no root Cookie gate and no business-exchange revocation of the shared ClientSession.
-            throw new CustomSsoManagedFailure(failure, consumption, await compensate(knownToken));
+            throw new CustomSsoManagedFailure(failure, delivery.consumption, await delivery.compensateToken());
           }
         },
         async exchange<T = CustomSsoExchangeResult>(
@@ -321,22 +314,11 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             if (located.status === "corrupt") throw new SubjectAccessUnavailableError();
             throw new BadRequestError("非法 Code 归属");
           }
-          let consumption: CodeConsumptionOutcome = "not_attempted";
-          let knownToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
+          const delivery = trackCodeDelivery(BadRequestError);
           try {
-            const config = await accept(input.clientCode);
+            const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode);
             if (input.invalidParameters || !z.url().safeParse(input.redirectUri).success) throw new BadRequestError();
-            let code: Awaited<ReturnType<typeof codes.readCode>>;
-            try {
-              code = await codes.readCode(input.clientCode, input.code);
-            } catch (error) {
-              consumption = error instanceof CustomSsoStateUnavailableError ? error.outcome : "unknown";
-              throw error;
-            }
-            if (!code) {
-              consumption = "missing";
-              throw new BadRequestError("Code 已失效，请重新授权");
-            }
+            const code = await delivery.readCode(input.clientCode, input.code);
             if (
               code.redeemer !== "business" ||
               config.callbackType !== ClientSsoCallbackType.Business ||
@@ -352,16 +334,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             ) {
               throw new BadRequestError("Code 原实例已失效");
             }
-            consumption = "unknown";
-            consumption = await codes.consumeCode(code);
-            if (consumption !== "consumed") throw new BadRequestError("Code 已失效，请重新授权");
+            await delivery.consumeCode(code);
             const subject = await project(input.clientCode, access, {
               claims: config.subjectClaims,
               includeCustomAttributes: true,
             });
-            const prepared = await prepareToken(access, "business");
-            knownToken = prepared;
-            await tokens.save(prepared.bearer, prepared.record);
+            const prepared = await delivery.issueToken(access, "business");
             const result = { sid: prepared.bearer, ttl: prepared.ttl, subject };
             if (options.business) {
               try {
@@ -393,8 +371,8 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               target: located.value.target,
               status: "unknown",
             });
-            const compensation = await compensate(knownToken);
-            throw new CustomSsoExchangeFailure(failure, consumption, revocation, compensation);
+            const compensation = await delivery.compensateToken();
+            throw new CustomSsoExchangeFailure(failure, delivery.consumption, revocation, compensation);
           }
         },
         async logout(bearer: string) {

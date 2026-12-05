@@ -9,9 +9,7 @@ import type { AdminOrganizationResponsibilityAuthorization } from "@backend/dire
 import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/directory/authorization/admin";
 import {
   assertOrganizationResponsibilityAssignmentResumeAvailable,
-  assertOrganizationResponsibilityAssignmentSlotAvailable,
   OrganizationResponsibilityAssignmentNotFoundError,
-  OrganizationResponsibilityAssignmentUnmanageableConflictError,
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   resolveOrganizationResponsibilityAssignmentTransition,
 } from "@backend/directory/domain/organization-responsibility";
@@ -23,6 +21,7 @@ import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
 } from "@iam/contracts-directory";
+import { assertAssignmentSlotAvailable } from "./assignment-slot";
 import type { OrganizationResponsibilityRepository } from "./postgres";
 import { createAssignmentStore } from "./postgres";
 
@@ -169,19 +168,12 @@ async function assertResumeAvailable(
     targetOrganization: context.targetOrganization,
   });
   const assignment = context.assignment;
-  const existing = await tx.assignmentStore.findOpenAssignmentForSlot({
+  await assertAssignmentSlotAvailable(tx.assignmentStore, {
     employmentId: assignment.employmentId,
     targetOrganizationId: assignment.targetOrganizationId,
     typeCode: assignment.typeCode,
     excludeAssignmentId: assignment.id,
     readScope: authorization.readScope,
-  });
-  if (existing !== null && !existing.isManageable)
-    throw new OrganizationResponsibilityAssignmentUnmanageableConflictError();
-  assertOrganizationResponsibilityAssignmentSlotAvailable({
-    typeCode: assignment.typeCode,
-    employmentId: assignment.employmentId,
-    existing,
   });
 }
 

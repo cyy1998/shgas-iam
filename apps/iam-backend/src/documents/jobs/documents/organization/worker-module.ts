@@ -9,6 +9,7 @@ import {
 import type { Database } from "@backend/platform/db";
 import type { BullMqRedisConfig, CreateJobQueueInput, CreateJobWorkerInput, JobQueue } from "../../index";
 import { createJobQueue, createJobWorker } from "../../index";
+import { createDocumentWorkerLifecycle } from "../../worker-lifecycle";
 import {
   createOrganizationDocumentJobProducer,
   type OrganizationDocumentJobName,
@@ -53,8 +54,6 @@ export function createOrganizationDocumentWorkerModule(input: CreateOrganization
   });
   const jobProducer = createOrganizationDocumentJobProducer(queue);
   const processor = createOrganizationDocumentProcessor({ db: input.db, jobProducer, clock: input.clock });
-  let worker: OrganizationDocumentWorkerHandle | undefined;
-  let closing: Promise<void> | undefined;
 
   async function processJob(job: { id?: string; name: string; data: unknown }) {
     let result: unknown;
@@ -69,41 +68,27 @@ export function createOrganizationDocumentWorkerModule(input: CreateOrganization
     return result;
   }
 
-  async function startConsumers() {
-    if (closing) throw new Error("Organization document worker module is closed");
-    if (worker) return;
-    worker = (
-      input.factories?.createWorker ??
-      createJobWorker<OrganizationDocumentJobPayload, unknown, OrganizationDocumentJobName>
-    )({
-      name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
-      redis: input.redis,
-      concurrency: input.config.concurrency,
-      processor: processJob,
-    });
-    worker.on("error", (error) => input.logger.error({ err: error }, "organization document worker error"));
-    worker.on("failed", (job, error) =>
-      input.logger.error({ err: error, jobId: job?.id, jobName: job?.name }, "organization document job failed"),
-    );
-  }
-
-  async function closeResources() {
-    const failures: unknown[] = [];
-    if (worker) {
-      try {
-        await worker.close();
-      } catch (error) {
-        failures.push(error);
-      }
-      worker = undefined;
-    }
-    try {
-      await queue.close();
-    } catch (error) {
-      failures.push(error);
-    }
-    if (failures.length) throw new AggregateError(failures, "Organization document worker shutdown failed");
-  }
+  const lifecycle = createDocumentWorkerLifecycle<OrganizationDocumentWorkerHandle>({
+    documentName: "Organization",
+    queue,
+    createConsumer() {
+      return (
+        input.factories?.createWorker ??
+        createJobWorker<OrganizationDocumentJobPayload, unknown, OrganizationDocumentJobName>
+      )({
+        name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
+        redis: input.redis,
+        concurrency: input.config.concurrency,
+        processor: processJob,
+      });
+    },
+    attachListeners(worker) {
+      worker.on("error", (error) => input.logger.error({ err: error }, "organization document worker error"));
+      worker.on("failed", (job, error) =>
+        input.logger.error({ err: error, jobId: job?.id, jobName: job?.name }, "organization document job failed"),
+      );
+    },
+  });
 
   return {
     key: ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
@@ -112,11 +97,7 @@ export function createOrganizationDocumentWorkerModule(input: CreateOrganization
     queueRegistrations: [
       { moduleKey: ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY, queueName: ORGANIZATION_DOCUMENT_QUEUE_NAME, queue },
     ],
-    startConsumers,
-    close() {
-      closing ??= closeResources();
-      return closing;
-    },
+    ...lifecycle,
   };
 }
 

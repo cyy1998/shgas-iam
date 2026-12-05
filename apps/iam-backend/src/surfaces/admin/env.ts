@@ -1,6 +1,5 @@
 import {
   backendEnvFields,
-  intString,
   optionalHostnameString,
   parseEnvSchema,
   portString,
@@ -22,7 +21,7 @@ function listString(defaultValue: string) {
 
 const RawEnvSchema = z.object({
   IAM_ADMIN_API_DATABASE_URL: backendEnvFields.databaseUrl,
-  IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: intString({ default: 10, min: 4, max: 31 }),
+  IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
   IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
   IAM_ADMIN_API_PORT: portString(30001),
   NODE_ENV: backendEnvFields.nodeEnv,

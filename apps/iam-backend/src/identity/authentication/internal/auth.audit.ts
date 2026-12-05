@@ -1,12 +1,7 @@
 import { maskMobileForAudit } from "@backend/directory/domain/audit";
 import { AuditActions } from "@iam/contracts-directory";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
-
-type UserAuditTarget = {
-  id: number;
-  username: string;
-  name?: string | null;
-};
+import { type UserAuditTarget, userAuditTarget } from "./user-audit-target";
 
 export function buildPasswordLoginFailureAudit(
   username: string,
@@ -128,10 +123,7 @@ function buildUserLoginSuccessAudit(
     actorType: "user",
     actorUserId: user.id,
     actorUsername: user.username,
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details,
   };
 }

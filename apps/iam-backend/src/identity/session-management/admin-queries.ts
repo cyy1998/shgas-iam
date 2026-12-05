@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { SessionKernel } from "@backend/identity/session-kernel";
@@ -96,13 +97,7 @@ export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {
     const filteredUser =
       input.userId === undefined ? undefined : (await deps.getSessionManagementUserSummaries([input.userId]))[0];
     if (input.userId !== undefined && filteredUser === undefined) {
-      return {
-        result: [],
-        total: 0,
-        pageNum: input.pageNum,
-        pageSize: input.pageSize,
-        pages: 0,
-      };
+      return createPageResult({ ...input, result: [], total: 0 });
     }
 
     let inventory: Awaited<ReturnType<typeof deps.listPrincipalSessions>>;
@@ -124,13 +119,11 @@ export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {
         : await deps.getSessionManagementUserSummariesBySubjectIdentifiers(subjectIdentifiers);
     const usersBySubjectIdentifier = new Map(userSummaries.map((user) => [user.subjectIdentifier, user]));
 
-    return {
+    return createPageResult({
+      ...input,
       result: inventory.items.map((item) => toAdminSessionListItem(item, usersBySubjectIdentifier, actor)),
       total: inventory.total,
-      pageNum: input.pageNum,
-      pageSize: input.pageSize,
-      pages: inventory.total === 0 ? 0 : Math.ceil(inventory.total / input.pageSize),
-    };
+    });
   }
 
   async function listLoginRestrictions(
@@ -150,13 +143,11 @@ export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {
     const userSummaries = userIds.length === 0 ? [] : await deps.getSessionManagementUserSummaries(userIds);
     const usersById = new Map(userSummaries.map((user) => [user.id, user]));
 
-    return {
+    return createPageResult({
+      ...input,
       result: inventory.items.map((item) => toAdminLoginRestrictionListItem(item, usersById)),
       total: inventory.total,
-      pageNum: input.pageNum,
-      pageSize: input.pageSize,
-      pages: inventory.total === 0 ? 0 : Math.ceil(inventory.total / input.pageSize),
-    };
+    });
   }
 
   return { listLoginRestrictions, listSessions };

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DocumentVersionSchema } from "../version";
 
 export const ORGANIZATION_DOCUMENT_QUEUE_NAME = "organization-document";
 export const ORGANIZATION_OUTBOX_JOB_NAME = "expand-outbox";
@@ -7,7 +8,7 @@ export const ORGANIZATION_REBUILD_JOB_NAME = "rebuild-document";
 export const OrganizationOutboxJobPayloadSchema = z.strictObject({ outboxId: z.uuid() });
 export const OrganizationRebuildJobPayloadSchema = z.strictObject({
   organizationId: z.number().int().positive(),
-  version: z.string().regex(/^[1-9]\d*$/u),
+  version: DocumentVersionSchema,
 });
 
 export type OrganizationOutboxJobPayload = z.infer<typeof OrganizationOutboxJobPayloadSchema>;
