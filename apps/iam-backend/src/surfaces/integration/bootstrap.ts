@@ -10,20 +10,17 @@ import {
   createInternalOrganizationQueries,
   readEnabledOrganizationByCode,
 } from "@backend/directory/organization/internal-queries";
-import type { OrganizationDocumentSourceChange, UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@backend/documents/core/organization";
-import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@backend/documents/core/user";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
@@ -50,7 +47,7 @@ import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/s
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type Redis from "ioredis";
 import type { Logger } from "pino";
 import appConfig from "./app.config";
@@ -211,9 +208,10 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       readPool,
     );
     cleanups.push(delegationQuery.close);
-    const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger });
+    const clock = { nowDate: () => new Date() };
+    const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger, clock });
     cleanups.push(userDocuments.close);
-    const organizationDocuments = createOrganizationDocumentWriteResources({ redis: env.redis, logger });
+    const organizationDocuments = createOrganizationDocumentWriteResources({ redis: env.redis, logger, clock });
     cleanups.push(organizationDocuments.close);
 
     const router = createRouter().route(
@@ -231,23 +229,6 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       auditRepository: createAuditRepository(primary.db),
     });
     const uow = createSourceUnitOfWork(primary.db, logger);
-    const clock = { nowDate: () => new Date() };
-    function recordUserDocumentChanges(tx: SourceTx, changes: readonly UserDocumentSourceChange[]) {
-      return createUserDocumentInvalidation({
-        db: tx.db,
-        jobProducer: userDocuments.jobProducer,
-        lifecycle: tx,
-        clock,
-      }).recordChanges(changes);
-    }
-    function recordOrganizationDocumentChanges(tx: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) {
-      return createOrganizationDocumentInvalidation({
-        db: tx.db as DbTransaction,
-        jobProducer: organizationDocuments.jobProducer,
-        lifecycle: tx,
-        clock,
-      }).recordChanges(changes);
-    }
     const client = createGenericClientCache({
       redis,
       schema: GenericClientRuntimeDtoSchema,
@@ -279,7 +260,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       uuid: randomUUID,
       getActiveUserByMobile: (mobile) => getActivePurveyorContact(primary.db, mobile),
       recordAuditLog: auditLogWriter.recordAuditLog,
-      recordUserDocumentChanges,
+      recordUserDocumentChanges: userDocuments.recordChanges,
       invalidateSubjectAccess: subjectAccessStore.invalidate,
       sendWelcomeSms:
         env.nodeEnv === "production"
@@ -293,7 +274,11 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
 
     const organizationService = {
       ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(primary.db, code)),
-      ...createInternalOrganizationCommands({ uow, recordOrganizationDocumentChanges, recordUserDocumentChanges }),
+      ...createInternalOrganizationCommands({
+        uow,
+        recordOrganizationDocumentChanges: organizationDocuments.recordChanges,
+        recordUserDocumentChanges: userDocuments.recordChanges,
+      }),
     };
     const organizations = createOrganizationHandlers({
       handlerBudgetMs: options.handlerBudgetMs,

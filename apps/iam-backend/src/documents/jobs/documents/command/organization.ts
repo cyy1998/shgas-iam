@@ -7,7 +7,7 @@ import { createMaintenancePostgresResources } from "@backend/platform/db/mainten
 import type { createLogger } from "@backend/platform/runtime/logger";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
-import { createOrganizationDocumentWriteResources } from "../organization/write-resources";
+import { createOrganizationDocumentQueueResources } from "../organization/queue-resources";
 
 type RepairLogger = { info: (data: Record<string, unknown>, message: string) => void };
 
@@ -24,7 +24,7 @@ export function createOrganizationDocumentCommandComposition(options: Organizati
     deadlineMs: options.deadlineMs,
     invocationId: options.postgresInvocationId,
   });
-  const resources = createOrganizationDocumentWriteResources({
+  const resources = createOrganizationDocumentQueueResources({
     redis: options.env.redis,
     logger: options.logger,
   });

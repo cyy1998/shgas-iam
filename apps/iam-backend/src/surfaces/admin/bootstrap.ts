@@ -54,21 +54,19 @@ import { createPositionCommands } from "@backend/directory/position/admin-comman
 import { createPositionQueries, createPositionRepository } from "@backend/directory/position/admin-queries";
 import { createRoleCommands } from "@backend/directory/role/admin-commands";
 import { createRoleQueries, createRoleRepository } from "@backend/directory/role/admin-queries";
-import type { OrganizationDocumentSourceChange } from "@backend/directory/source-changes";
 import { type AdminUserQueryDeps, createAdminUserQueries } from "@backend/directory/user/admin-queries";
 import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
-import {
-  type CreateOrganizationDocumentInvalidationInput,
-  createOrganizationDocumentInvalidation,
-} from "@backend/documents/core/organization/producer";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
-import {
-  type CreateUserDocumentInvalidationDeps,
-  createUserDocumentInvalidation,
-} from "@backend/documents/core/user/producer";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
-import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
-import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
+import {
+  createOrganizationDocumentRecorder,
+  createOrganizationDocumentWriteResources,
+  type OrganizationDocumentJobProducer,
+} from "@backend/documents/jobs/documents/organization/write-resources";
+import {
+  createUserDocumentRecorder,
+  createUserDocumentWriteResources,
+} from "@backend/documents/jobs/documents/user/write-resources";
 import {
   type AdminUserCommandDeps,
   type bindResignationParticipants,
@@ -98,13 +96,7 @@ import {
   type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
-import {
-  createOwnedDatabase,
-  type Database,
-  type DbClient,
-  type DbTransaction,
-  verifyDatabaseConnection,
-} from "@backend/platform/db";
+import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
@@ -114,7 +106,7 @@ import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger"
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import { type AfterCommitLoggerPort, createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
+import { type AfterCommitLoggerPort, createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
 import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import {
@@ -496,34 +488,28 @@ export type AdminApiRepositories = ReturnType<typeof createAdminApiRepositories>
 export function createAdminSourceCommandDependencies(options: {
   db: Database;
   logger: AfterCommitLoggerPort;
-  jobProducer: CreateUserDocumentInvalidationDeps["jobProducer"];
-  clock: CreateUserDocumentInvalidationDeps["clock"];
+  jobProducer: Parameters<typeof createUserDocumentRecorder>[0]["jobProducer"];
+  clock: Parameters<typeof createUserDocumentRecorder>[0]["clock"];
 }): AdminSourceCommandDeps {
   const { db, logger, jobProducer, clock } = options;
   return {
     clock,
     uow: createSourceUnitOfWork(db, logger),
-    async recordUserDocumentChanges(tx, changes) {
-      await createUserDocumentInvalidation({ db: tx.db, jobProducer, lifecycle: tx, clock }).recordChanges(changes);
-    },
+    recordUserDocumentChanges: createUserDocumentRecorder({ jobProducer, clock }),
   };
 }
 
 export function createAdminDirectoryCommandDependencies(
   options: Parameters<typeof createAdminSourceCommandDependencies>[0] & {
-    organizationDocumentJobProducer: CreateOrganizationDocumentInvalidationInput["jobProducer"];
+    organizationDocumentJobProducer: Pick<OrganizationDocumentJobProducer, "enqueueOutboxEntries">;
   },
 ) {
   return {
     ...createAdminSourceCommandDependencies(options),
-    async recordOrganizationDocumentChanges(tx: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) {
-      await createOrganizationDocumentInvalidation({
-        db: tx.db as DbTransaction,
-        jobProducer: options.organizationDocumentJobProducer,
-        lifecycle: tx,
-        clock: options.clock,
-      }).recordChanges(changes);
-    },
+    recordOrganizationDocumentChanges: createOrganizationDocumentRecorder({
+      jobProducer: options.organizationDocumentJobProducer,
+      clock: options.clock,
+    }),
   };
 }
 

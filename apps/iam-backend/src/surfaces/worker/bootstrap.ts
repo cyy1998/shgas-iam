@@ -1,5 +1,4 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
 import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
@@ -146,25 +145,23 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       scheduleCleanups.push(() => schedule.close());
     }
     if (enabledModuleKeys.includes(userDocumentModule.key)) {
-      const producer = createUserDocumentWriteResources({ redis: runtime.config.redis, logger: runtime.logger });
+      const userDocuments = createUserDocumentWriteResources({
+        redis: runtime.config.redis,
+        logger: runtime.logger,
+        clock: runtime.clock,
+      });
       const sweep = createEmploymentSweep({
         db,
         logger: runtime.logger,
         clock: runtime.clock,
-        recordUserDocumentChanges: (tx, changes) =>
-          createUserDocumentInvalidation({
-            db: tx.db,
-            lifecycle: tx,
-            clock: runtime.clock,
-            jobProducer: producer.jobProducer,
-          }).recordChanges(changes),
+        recordUserDocumentChanges: userDocuments.recordChanges,
       });
       const schedule = startEmploymentSchedule({ clock: runtime.clock, logger: runtime.logger, sweep: sweep.execute });
       scheduleCleanups.push(async () => {
         try {
           await schedule.close();
         } finally {
-          await producer.close();
+          await userDocuments.close();
         }
       });
     }

@@ -1,10 +1,16 @@
 import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
-import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import { createUserDocumentQueryRepository, createUserDocumentQueryService } from "@backend/documents/core/user/query";
-import { createSubjectFactsLoggerObservability } from "@backend/documents/core/user/subject-facts";
-import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
+import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
+import {
+  createSubjectFactsLoggerObservability,
+  createSubjectFactsReader,
+  createSubjectFactsRedisCache,
+} from "@backend/documents/core/user/subject-facts";
+import {
+  createUserDocumentRecorder,
+  createUserDocumentWriteResources,
+  type UserDocumentJobProducer,
+} from "@backend/documents/jobs/documents/user/write-resources";
 import {
   createCapClient,
   createCapService,
@@ -74,7 +80,7 @@ import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger"
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import { createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
 import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
 import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
@@ -168,7 +174,7 @@ function createAuthApiRoutes(options: {
   logger: Logger;
   redis: ReturnType<typeof createOwnedRedisClient>;
   smsChallengeRedis: ReturnType<typeof createOwnedRedisClient>;
-  userDocumentJobProducer: ReturnType<typeof createUserDocumentWriteResources>["jobProducer"];
+  userDocumentJobProducer: UserDocumentJobProducer;
   integrationFetch: AuthApiOptions["integrationFetch"];
 }): CreateAppOptions["routes"] {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
@@ -189,14 +195,7 @@ function createAuthApiRoutes(options: {
   const uow = createSourceUnitOfWork(db, logger);
   const userRepository = createAuthUserFacts(db);
 
-  function bindUserDocumentInvalidation(tx: SourceTx) {
-    return createUserDocumentInvalidation({
-      db: tx.db,
-      jobProducer: userDocumentJobProducer,
-      lifecycle: tx,
-      clock,
-    });
-  }
+  const recordUserDocumentChanges = createUserDocumentRecorder({ jobProducer: userDocumentJobProducer, clock });
 
   const subjectAccess = createSubjectAccessStore({ db, redis, logger });
   const kernel = createSessionKernel<SubjectAccessOperation>({
@@ -260,9 +259,7 @@ function createAuthApiRoutes(options: {
     },
   });
 
-  const userDocumentQuery = createUserDocumentQueryService({
-    documentRepository: createUserDocumentQueryRepository(db),
-  });
+  const userDocumentQuery = createUserLoginQuery(db);
   const userMobileBinding = createUserMobileBinding({
     isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
     smsChallenge,
@@ -283,7 +280,7 @@ function createAuthApiRoutes(options: {
         onlyBeforeAccessVersion === undefined ? undefined : { onlyBeforeAccessVersion },
       ),
     invalidateSubjectAccess: subjectAccess.invalidate,
-    recordUserDocumentChange: (tx, change) => bindUserDocumentInvalidation(tx).recordChanges([change]),
+    recordUserDocumentChange: (tx, change) => recordUserDocumentChanges(tx, [change]),
     uow,
   });
 
@@ -535,7 +532,9 @@ function createAuthApiRoutes(options: {
       bindParticipants: (tx) => ({
         userRepository: createAuthUserFacts(tx.db),
         auditLogWriter: createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(tx.db) }),
-        userDocumentInvalidation: bindUserDocumentInvalidation(tx),
+        userDocumentInvalidation: {
+          recordChanges: (changes) => recordUserDocumentChanges(tx, changes),
+        },
       }),
     });
     const complete = createWechatQrCompletionUseCase({

@@ -33,7 +33,7 @@ type RoleAuditRule = Readonly<{
 const roles: Record<string, RoleAuditRule> = {
   auth: {
     entry: `${backendSource}/entry/auth.ts`,
-    paths: [`${backendSource}/directory/delegation`, "worker-module"],
+    paths: [`${backendSource}/directory/delegation`, `${backendSource}/documents/filter-engine`, "worker-module"],
     allowedPaths: [{ prefix: `${backendSource}/protocols/oidc`, modules: oidcContinuationModules }],
     imports: ["oidc-provider", "jose", "@trpc/server", "@bull-board/*"],
   },

@@ -1,29 +1,36 @@
-import { ORGANIZATION_DOCUMENT_QUEUE_NAME } from "@backend/documents/core/organization/worker";
-import type { BullMqRedisConfig, CreateBullMqConnectionOptions } from "../../index";
-import { createJobProducerResources } from "../../index";
-import { createOrganizationDocumentJobProducer } from "./job-producer";
+import {
+  type CreateOrganizationDocumentInvalidationInput,
+  createOrganizationDocumentInvalidation,
+  type OrganizationDocumentSourceChange,
+} from "@backend/documents/core/organization/producer";
+import type { SourceTx } from "@backend/platform/unit-of-work";
+import { createOrganizationDocumentQueueResources } from "./queue-resources";
 
-export function createOrganizationDocumentWriteResources(options: {
-  redis: BullMqRedisConfig;
-  logger: { error: (context: { err: unknown }, message: string) => void };
-  prefix?: string;
-  wakeUpTimeoutMs?: number;
-  retryStrategy?: CreateBullMqConnectionOptions["retryStrategy"];
+export type OrganizationDocumentJobProducer = ReturnType<
+  typeof createOrganizationDocumentQueueResources
+>["jobProducer"];
+
+export function createOrganizationDocumentRecorder(options: {
+  jobProducer: Pick<OrganizationDocumentJobProducer, "enqueueOutboxEntries">;
+  clock?: CreateOrganizationDocumentInvalidationInput["clock"];
 }) {
-  const resources = createJobProducerResources({
-    name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
-    redis: options.redis,
-    prefix: options.prefix,
-    wakeUpTimeoutMs: options.wakeUpTimeoutMs,
-    retryStrategy: options.retryStrategy,
-    onError: (error) => options.logger.error({ err: error }, "organization document write queue error"),
-  });
-  const jobProducer = createOrganizationDocumentJobProducer(resources.queue, {
-    wakeUpTimeoutMs: resources.wakeUpTimeoutMs,
-  });
+  return (tx: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) =>
+    createOrganizationDocumentInvalidation({
+      db: tx.db,
+      jobProducer: options.jobProducer,
+      lifecycle: tx,
+      clock: options.clock,
+    }).recordChanges(changes);
+}
+
+export function createOrganizationDocumentWriteResources(
+  options: Parameters<typeof createOrganizationDocumentQueueResources>[0] & {
+    clock?: CreateOrganizationDocumentInvalidationInput["clock"];
+  },
+) {
+  const resources = createOrganizationDocumentQueueResources(options);
   return {
-    queue: resources.queue,
-    jobProducer,
-    close: resources.close,
+    ...resources,
+    recordChanges: createOrganizationDocumentRecorder({ jobProducer: resources.jobProducer, clock: options.clock }),
   };
 }

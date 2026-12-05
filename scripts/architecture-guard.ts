@@ -77,7 +77,7 @@ const roleAssignmentSchemaOwners = [
 const backendDependencies = new Map<string, readonly string[]>([
   ["entry", []],
   ["surfaces", ["directory", "documents", "identity", "platform", "protocols"]],
-  ["documents", ["directory", "identity", "platform"]],
+  ["documents", ["directory", "platform"]],
   ["protocols", ["directory", "identity", "platform"]],
   ["identity", ["directory", "platform"]],
   ["directory", ["platform"]],
@@ -179,11 +179,10 @@ const namedInterfacesByOwner = {
   documents: [
     "core/organization/index.ts",
     "core/organization/maintenance.ts",
-    "core/organization/producer/index.ts",
     "core/user/admission.ts",
     "core/user/index.ts",
+    "core/user/login-query.ts",
     "core/user/maintenance/index.ts",
-    "core/user/producer.ts",
     "core/user/query/index.ts",
     "core/user/subject-facts/index.ts",
     "filter-engine/index.ts",
@@ -265,8 +264,6 @@ const namedInterfaceFiles = new Set(
 const wildcardExportExceptions = new Set([
   `${roleAssignmentSchema}/public.ts`,
   `${roleAssignmentSchema}/role-assignments.ts`,
-  `${backendSource}/documents/core/organization/index.ts`,
-  `${backendSource}/documents/core/user/index.ts`,
 ]);
 const backendPorts = new Set([
   `${backendSource}/identity/subject-access/operation.port.ts`,

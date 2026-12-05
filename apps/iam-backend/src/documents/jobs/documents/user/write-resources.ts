@@ -1,30 +1,34 @@
 import {
-  USER_DOCUMENT_QUEUE_NAME,
-  type UserDocumentJobName,
-  type UserDocumentJobPayload,
-} from "@backend/documents/core/user/work.types";
-import { type BullMqRedisConfig, createJobProducerResources } from "../../index";
-import { createUserDocumentJobProducer } from "./job-producer";
+  type CreateUserDocumentInvalidationDeps,
+  createUserDocumentInvalidation,
+  type UserDocumentSourceChange,
+} from "@backend/documents/core/user/producer";
+import type { SourceTx } from "@backend/platform/unit-of-work";
+import { createUserDocumentQueueResources } from "./queue-resources";
 
-export function createUserDocumentWriteResources(options: {
-  redis: BullMqRedisConfig;
-  logger: { error: (context: { errorType: string }, message: string) => void };
-  prefix?: string;
-  batchSize?: number;
-}) {
-  const resources = createJobProducerResources<UserDocumentJobPayload, UserDocumentJobName>({
-    name: USER_DOCUMENT_QUEUE_NAME,
-    redis: options.redis,
-    prefix: options.prefix,
-    onError: (error) => options.logger.error({ errorType: error.name }, "User Document write queue error"),
-  });
-  const jobProducer = createUserDocumentJobProducer(resources.queue, {
-    batchSize: options.batchSize,
-    wakeUpTimeoutMs: resources.wakeUpTimeoutMs,
-  });
+export type { UserDocumentJobProducer } from "./job-producer";
+
+export function createUserDocumentRecorder(options: Pick<CreateUserDocumentInvalidationDeps, "jobProducer" | "clock">) {
+  return (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) =>
+    createUserDocumentInvalidation({
+      db: tx.db,
+      jobProducer: options.jobProducer,
+      lifecycle: tx,
+      clock: options.clock,
+    }).recordChanges(changes);
+}
+
+export function createUserDocumentWriteResources(
+  options: Parameters<typeof createUserDocumentQueueResources>[0] & {
+    clock?: CreateUserDocumentInvalidationDeps["clock"];
+  },
+) {
+  const resources = createUserDocumentQueueResources(options);
   return {
-    queue: resources.queue,
-    jobProducer,
-    close: resources.close,
+    ...resources,
+    recordChanges: createUserDocumentRecorder({
+      jobProducer: resources.jobProducer,
+      clock: options.clock ?? { nowDate: () => new Date() },
+    }),
   };
 }
