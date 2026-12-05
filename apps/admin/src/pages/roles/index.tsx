@@ -2,7 +2,6 @@ import StatusTag from "@admin/components/StatusTag";
 import RoleDetailDrawer from "@admin/pages/roles/components/RoleDetailDrawer";
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { deleteRole, type RoleVo, searchRoles, updateRoleStatus } from "@admin/services/role";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
@@ -15,7 +14,7 @@ import {
   roleTypeOptions,
   roleTypeToString,
 } from "@iam/contracts-core";
-import { Alert, Button, Dropdown, Input, Modal, message, Select } from "antd";
+import { Button, Dropdown, Input, Modal, message, Select } from "antd";
 import { useRef, useState } from "react";
 
 export default function RolesPage() {
@@ -30,18 +29,6 @@ export default function RolesPage() {
     roleType?: RoleType;
     status?: RoleStatus;
   }>({});
-
-  const [committedWarning, setCommittedWarning] = useState<string>();
-  const [detailReloadSeq, setDetailReloadSeq] = useState(0);
-
-  const onCommitted = (error: AdminMutationCommittedError, roleCode?: string) => {
-    setCommittedWarning(error.message);
-    setFormOpen(false);
-    setDrawerEditing(false);
-    if (roleCode) setDrawerRoleCode(roleCode);
-    setDetailReloadSeq((value) => value + 1);
-    void actionRef.current?.reload();
-  };
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
@@ -67,11 +54,7 @@ export default function RolesPage() {
           message.success(outcome.changed ? "角色已删除" : "无需修改");
           reload();
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            onCommitted(err, row.roleCode);
-          } else {
-            handleError(err);
-          }
+          handleError(err);
         }
       },
     });
@@ -83,11 +66,7 @@ export default function RolesPage() {
       message.success(outcome.changed ? "状态已更新" : "无需修改");
       reload();
     } catch (err) {
-      if (err instanceof AdminMutationCommittedError) {
-        onCommitted(err, row.roleCode);
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     }
   };
 
@@ -189,7 +168,6 @@ export default function RolesPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      {committedWarning && drawerRoleCode === null && <Alert type="warning" showIcon title={committedWarning} />}
       <ProTable<RoleVo>
         className="iam-admin-list"
         defaultSize="small"
@@ -308,7 +286,6 @@ export default function RolesPage() {
       <RoleFormModal
         open={formOpen}
         onOpenChange={setFormOpen}
-        onCommitted={onCommitted}
         onSuccess={(roleCode) => {
           setDrawerEditing(false);
           setDrawerRoleCode(roleCode);
@@ -320,13 +297,10 @@ export default function RolesPage() {
         open={drawerRoleCode !== null}
         roleCode={drawerRoleCode}
         initialEditing={drawerEditing}
-        committedWarning={committedWarning}
         onOpenChange={(open) => {
           if (!open) setDrawerRoleCode(null);
         }}
         onChanged={reload}
-        reloadSeq={detailReloadSeq}
-        onCommitted={(error) => setCommittedWarning(error.message)}
       />
     </PageContainer>
   );

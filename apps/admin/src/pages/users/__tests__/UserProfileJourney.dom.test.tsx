@@ -2,8 +2,8 @@ import { UserStatus, UserType } from "@iam/contracts-core";
 import { expect, it } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminUserDetail } from "~admin/test/mocks/fixtures";
-import { mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
-import { fireEvent, screen, waitFor, within } from "~admin/test/render";
+import { rpcFailure } from "~admin/test/mocks/rpc";
+import { fireEvent, screen, waitFor } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 import { openEdit, renderUsers } from "./user-journey";
 
@@ -50,13 +50,13 @@ it("keeps invalid and rejected drafts, discards explicitly and clears the mobile
   expect(calls("admin.user.update").at(-1)).toEqual({ username, data: { mobile: null } });
 });
 
-it.each([false, true])("finishes an acknowledged save when detail refresh fails, committed=%s", async (committed) => {
+it("finishes an acknowledged save when detail refresh fails", async () => {
   let updated = false;
   const { calls } = renderUsers({
     "admin.user.detail": () => (updated ? rpcFailure(500, undefined, "详情暂时不可用") : adminUserDetail),
     "admin.user.update": () => {
       updated = true;
-      return committed ? mutationCommitted : { changed: true, result: null };
+      return { changed: true, result: null };
     },
   });
   const form = await openEdit();
@@ -66,8 +66,6 @@ it.each([false, true])("finishes an acknowledged save when detail refresh fails,
   expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeEnabled();
   await waitFor(() => expect(calls("admin.user.search")).toHaveLength(2));
-  const drawer = within(screen.getByRole("dialog"));
-  if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("操作已生效，但后续处理失败");
   expect(calls("admin.user.update")).toEqual([{ username, data: { name: "更新" } }]);
   expect(calls("admin.user.detail")).toHaveLength(2);
 });

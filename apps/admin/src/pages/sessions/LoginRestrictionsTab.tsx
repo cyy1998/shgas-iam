@@ -52,18 +52,16 @@ export default function LoginRestrictionsTab() {
   const [loadError, setLoadError] = useState<LoginRestrictionListErrorKindValue | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
-  const [auditFailedAfterEffect, setAuditFailedAfterEffect] = useState(false);
 
   const refreshRestrictions = () => {
     actionRef.current?.reload();
   };
 
   const executeRelease = async (userId: number) => {
-    let refreshAfterOperation = false;
     setReleasingUserId(userId);
     try {
       const result = await releaseLoginRestriction({ userId });
-      refreshAfterOperation = true;
+      window.setTimeout(refreshRestrictions, 0);
       if (result.changed) {
         message.success("临时登录限制已解除，当前失败历史已清理");
       } else {
@@ -71,12 +69,6 @@ export default function LoginRestrictionsTab() {
       }
     } catch (error) {
       if (
-        error instanceof LoginRestrictionReleaseError &&
-        error.kind === LoginRestrictionReleaseErrorKind.AuditFailedAfterEffect
-      ) {
-        refreshAfterOperation = true;
-        setAuditFailedAfterEffect(true);
-      } else if (
         error instanceof LoginRestrictionReleaseError &&
         error.kind === LoginRestrictionReleaseErrorKind.LoginStateUnavailable
       ) {
@@ -86,9 +78,6 @@ export default function LoginRestrictionsTab() {
       }
     } finally {
       setReleasingUserId(null);
-      if (refreshAfterOperation) {
-        window.setTimeout(refreshRestrictions, 0);
-      }
     }
   };
 
@@ -175,14 +164,6 @@ export default function LoginRestrictionsTab() {
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       <Alert showIcon type="info" message="临时登录限制只阻止新的认证，不影响任何已有有效会话。" />
-      {auditFailedAfterEffect ? (
-        <Alert
-          showIcon
-          type="error"
-          message="操作可能已生效，但审计记录失败，请刷新确认且不要自动重试"
-          description="列表刷新成功不代表审计记录已补齐，请联系管理员核查。"
-        />
-      ) : null}
       {loadError ? (
         <Alert
           showIcon

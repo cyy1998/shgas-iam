@@ -82,6 +82,7 @@ import { createLoginRestriction, type LoginRestriction } from "@backend/identity
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel, type SessionKernel } from "@backend/identity/session-kernel";
 import {
+  type AdminSessionCommandDeps,
   createAdminLifecycleRevocation,
   createAdminRootResolver,
   createAdminSessionCommands,
@@ -347,7 +348,7 @@ export interface RootSecurityCompositionOptions {
     };
   sessions: {
     audit: AuditLogWriter;
-    logger: { error: AfterCommitLoggerPort["error"] };
+    logger: AdminSessionCommandDeps["logger"];
     users: UserFacts;
     loginRestrictions: LoginRestriction;
   };

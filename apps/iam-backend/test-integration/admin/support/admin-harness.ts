@@ -48,7 +48,7 @@ export function createTestSourceCommandDependencies({
   return createAdminDirectoryCommandDependencies({
     db: sourceDb,
     clock,
-    logger: { error: mock(() => undefined), warn },
+    logger: { warn },
     organizationDocumentJobProducer,
     jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
   });

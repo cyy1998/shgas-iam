@@ -108,6 +108,31 @@ test.each([
   expect(await getPg().db.select().from(clientDelegations)).toEqual(ended);
   expect(revokeClientSessions).toHaveBeenCalledTimes(1);
 });
+test("Client deletion returns committed success when session termination fails", async () => {
+  const client = await seed();
+  await getPg().db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client.id));
+  const failure = new Error("Redis unavailable");
+  const warn = mock(() => undefined);
+  const revokeClientSessions = mock(async () => {
+    throw failure;
+  });
+  const command = createClientSsoManagement({
+    db: getPg().db,
+    logger: { ...logger, warn },
+    invalidation: { invalidateClient: async () => undefined },
+    sessionTermination: { revokeClientSessions },
+  });
+
+  const outcome = await command.deleteClient(client.clientCode);
+  expect(outcome).toEqual({ changed: true, result: null });
+  expect((await facts()).clients).toMatchObject([{ clientCode: client.clientCode, isDelete: true }]);
+  expect(revokeClientSessions).toHaveBeenCalledWith(client.clientCode);
+  expect(warn).toHaveBeenCalledWith(
+    expect.objectContaining({ afterCommit: "admin.client.sessions.terminate", err: failure }),
+    "best-effort afterCommit task failed",
+  );
+});
+
 function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActor = ["iam:admin"]) {
   const app = new Hono();
   addTestAdminAuthorizationMiddleware(app, rolesForActor);

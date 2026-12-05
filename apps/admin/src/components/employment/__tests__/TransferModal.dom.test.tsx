@@ -23,7 +23,7 @@ const employment = {
 it("blocks an already-open transfer form when authorization is withdrawn", () => {
   const rpc = mockAdminRpc();
   server.use(rpc.handler);
-  const view = render(<TransferModal open employment={employment} onOpenChange={vi.fn()} onCommitted={vi.fn()} />);
+  const view = render(<TransferModal open employment={employment} onOpenChange={vi.fn()} />);
   view.rerender(
     <TransferModal
       open
@@ -32,7 +32,6 @@ it("blocks an already-open transfer form when authorization is withdrawn", () =>
         allowedActions: { ...employment.allowedActions, transfer: { allowed: false, reason: "USER_DISABLED" } },
       }}
       onOpenChange={vi.fn()}
-      onCommitted={vi.fn()}
     />,
   );
   const submit = screen.getByRole("button", { name: /确\s*定/ });

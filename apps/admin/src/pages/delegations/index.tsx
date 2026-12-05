@@ -1,5 +1,4 @@
 import { useAccess } from "@admin/admin-access";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   createDelegation,
   type DelegationSearchInput,
@@ -142,7 +141,7 @@ export default function DelegationsPage() {
     return () => window.clearInterval(timer);
   }, []);
   const failure = (cause: unknown) => {
-    if (cause instanceof AdminMutationCommittedError || cause instanceof DelegationWriteUnconfirmedError) {
+    if (cause instanceof DelegationWriteUnconfirmedError) {
       setWarning(cause.message);
       setOpen(false);
     } else message.error(cause instanceof Error ? cause.message : "操作失败");

@@ -38,13 +38,7 @@ describe("RoleAssignmentFormModal", () => {
     const onOpenChange = vi.fn();
     const onSuccess = vi.fn();
     const { user } = render(
-      <RoleAssignmentFormModal
-        open
-        roleCode="admin-role"
-        onOpenChange={onOpenChange}
-        onSuccess={onSuccess}
-        onCommitted={vi.fn()}
-      />,
+      <RoleAssignmentFormModal open roleCode="admin-role" onOpenChange={onOpenChange} onSuccess={onSuccess} />,
     );
 
     await user.type(screen.getByLabelText("请选择组织"), "ORG");

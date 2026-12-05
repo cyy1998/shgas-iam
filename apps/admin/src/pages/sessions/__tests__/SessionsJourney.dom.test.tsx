@@ -1,6 +1,6 @@
 import type { SessionListItem } from "@admin/services/session-management";
 import { expect, it, vi } from "vitest";
-import { auditFailedAfterEffect, loginStateUnavailable } from "~admin/test/mocks/rpc";
+import { loginStateUnavailable } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { act, fireEvent, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle } from "~admin/test/render-app";
@@ -158,44 +158,6 @@ it("filters restrictions by exact user and decrements the countdown locally with
   await waitFor(() => expect(screen.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument());
   expect(app.inputs("listLoginRestrictions").at(-1)).toMatchObject({ conditions: { userId: 42 } });
 });
-
-it.each([false, true])(
-  "refreshes an audit-after-effect failure without replay (restriction %s)",
-  async (restriction) => {
-    let changed = false;
-    const commit = () => {
-      changed = true;
-      return auditFailedAfterEffect;
-    };
-    const app = open({
-      "admin.sessionManagement.listSessions": () => list(changed ? [current] : firstPageSessions),
-      "admin.sessionManagement.listLoginRestrictions": () =>
-        list(changed ? [firstPageLoginRestrictions[0]] : firstPageLoginRestrictions),
-      "admin.sessionManagement.revokeSessions": commit,
-      "admin.sessionManagement.releaseLoginRestriction": commit,
-    });
-    const tabName = restriction ? "临时登录限制" : "会话记录";
-    const listName = restriction ? "listLoginRestrictions" : "listSessions";
-    const mutation = restriction ? "releaseLoginRestriction" : "revokeSessions";
-    if (restriction) await app.tab(tabName);
-    const row = within(await screen.findByRole("row", { name: /已删除用户/ }));
-    fireEvent.click(row.getByRole("button", { name: restriction ? "解除限制" : "下线该用户全部" }));
-    const reads = app.inputs(listName).length;
-    await app.click(restriction ? "确认解除" : "确认下线");
-    const warning = "操作可能已生效，但审计记录失败，请刷新确认且不要自动重试";
-    await screen.findByText(warning);
-    await waitFor(() => expect(screen.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument());
-    expect(app.inputs(listName)).toHaveLength(reads + 1);
-    await app.click("手动刷新");
-    await waitFor(() => expect(app.inputs(listName)).toHaveLength(reads + 2));
-    expect(screen.getByText(warning)).toBeVisible();
-    await app.tab(restriction ? "会话记录" : "临时登录限制");
-    await app.tab(tabName);
-    expect(screen.getByText(warning)).toBeVisible();
-    expect(screen.getByText(/列表刷新成功不代表审计记录已补齐/)).toBeVisible();
-    expect(app.inputs(mutation)).toEqual([restriction ? { userId: 43 } : { target: { type: "user", userId: 43 } }]);
-  },
-);
 
 it.each(["changed", "expired", "unavailable"] as const)(
   "confirms a login lock release and handles a %s result",

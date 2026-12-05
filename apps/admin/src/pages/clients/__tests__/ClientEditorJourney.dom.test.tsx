@@ -8,7 +8,7 @@ import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminClientDetail, adminClientSearchResult } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
@@ -258,36 +258,6 @@ it("keeps loading until reads settle and distinguishes temporary failure from a 
   expect(await screen.findByRole("tab", { name: "基础信息" })).toBeVisible();
   expect(screen.queryByTestId("client-edit-loading")).not.toBeInTheDocument();
   expect(reads).toBe(2);
-});
-
-it("rereads a committed deletion and shows the session termination failure without replay", async () => {
-  let deleted = false;
-  const rpc = mockAdminRpc({
-    "admin.client.detail": () => (deleted ? rpcFailure(404, DirectoryErrorCode.ClientNotFound) : adminClientDetail),
-    "admin.client.delete": () => {
-      deleted = true;
-      return mutationCommitted;
-    },
-  });
-  server.use(rpc.handler);
-  const { router, user } = renderEditor();
-  const path = router.state.location.pathname;
-  await screen.findByLabelText("通用应用密钥");
-  fireEvent.click(screen.getByRole("button", { name: "删除应用" }));
-  await confirmModal("删除应用 IAM 管理后台？");
-
-  expect(await screen.findByText("应用不存在")).toBeVisible();
-  expect(screen.getByRole("alert")).toHaveTextContent("应用已删除，但终止会话失败");
-  expect(rpc.collectMutationRequests()).toMatchObject([
-    { procedure: "admin.client.delete", input: { clientCode: "iam-admin" } },
-  ]);
-  expect(rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail").map(({ input }) => input)).toEqual(
-    [{ clientCode: "iam-admin" }, { clientCode: "iam-admin" }],
-  );
-  expect(router.state.location.pathname).toBe(path);
-
-  await user.click(screen.getByRole("button", { name: "返回应用列表" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/clients"));
 });
 
 it("writes profile, credentials and global status separately and refreshes each outcome", async () => {

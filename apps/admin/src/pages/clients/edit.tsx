@@ -5,7 +5,7 @@ import BasicSettings from "@admin/pages/clients/components/BasicSettings";
 import { ClientDetailError, ClientDetailErrorKind, type ClientDetailVo, getClient } from "@admin/services/client";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
-import { Alert, Button, Card, message, Result, Space, Tabs, Typography } from "antd";
+import { Button, Card, message, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -32,7 +32,6 @@ export default function ClientEditPage() {
   const navigate = useNavigate();
   const clientCode = params.clientCode ?? "";
   const section = parseSection(location.search);
-  const [deletionCommitted, setDeletionCommitted] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
@@ -60,15 +59,6 @@ export default function ClientEditPage() {
       message.error("操作已成功，但应用详情刷新失败，请重试加载。");
     }
   }, [clientCode]);
-
-  const handleDeletionCommitted = async () => {
-    setDeletionCommitted(true);
-    await loadClient();
-  };
-
-  const deletionAlert = deletionCommitted ? (
-    <Alert type="warning" showIcon title="应用已删除，但终止会话失败。请联系管理员处理。" />
-  ) : null;
 
   useEffect(() => {
     void loadClient();
@@ -110,7 +100,6 @@ export default function ClientEditPage() {
   if (loadState.status === "not-found") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {deletionAlert}
         <Result
           status="404"
           title="应用不存在"
@@ -128,7 +117,6 @@ export default function ClientEditPage() {
   if (loadState.status === "error") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {deletionAlert}
         <Result
           status="error"
           title="应用详情加载失败"
@@ -165,7 +153,6 @@ export default function ClientEditPage() {
         </Button>
       }
     >
-      {deletionAlert}
       <Tabs
         destroyOnHidden
         activeKey={section}
@@ -179,7 +166,6 @@ export default function ClientEditPage() {
                 key={discardRevision}
                 client={client}
                 onDirtyChange={setDirty}
-                onDeletionCommitted={handleDeletionCommitted}
                 onMutated={refreshClient}
                 onDeleted={leaveAfterDelete}
               />

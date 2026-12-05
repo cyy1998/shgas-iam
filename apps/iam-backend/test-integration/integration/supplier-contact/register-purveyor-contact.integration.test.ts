@@ -344,7 +344,6 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
         return receipt.subjectIdentifier;
       },
       uow: createSourceUnitOfWork(harness.db, {
-        error: mock(() => undefined),
         warn: mock(() => undefined),
       }),
       invalidateSubjectAccess: async () => {},

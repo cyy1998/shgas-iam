@@ -44,7 +44,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
   });
   const management = createClientSsoManagement({
     db: getPg().db,
-    logger: { warn, error: mock() },
+    logger: { warn },
     invalidation: { invalidateClient },
     sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
   });
@@ -60,7 +60,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
         invalidateRuntimeSnapshot: invalidateClient,
         saveClientDetails: management.save,
         deleteClient: management.deleteClient,
-        uow: createSourceUnitOfWork(getPg().db, { warn, error: mock() }),
+        uow: createSourceUnitOfWork(getPg().db, { warn }),
       },
       (tx) => decorate(bindAdminClientTransaction(tx)),
     ),

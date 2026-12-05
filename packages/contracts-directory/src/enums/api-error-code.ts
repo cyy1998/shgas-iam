@@ -1,9 +1,7 @@
 export const DirectoryErrorCode = {
   AdminClientSecretReadAuditFailed: "ADMIN_CLIENT_SECRET_READ_AUDIT_FAILED",
   AdminLoginStateUnavailable: "ADMIN_LOGIN_STATE_UNAVAILABLE",
-  AdminLoginStateAuditFailedAfterEffect: "ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT",
   AdminSessionCurrentProtected: "ADMIN_SESSION_CURRENT_PROTECTED",
-  AdminMutationCommitted: "ADMIN_MUTATION_COMMITTED",
   InvalidMobile: "USER.INVALID_MOBILE",
   MobileAlreadyExists: "USER.MOBILE_ALREADY_EXISTS",
   WeakPassword: "USER.WEAK_PASSWORD",

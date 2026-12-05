@@ -87,7 +87,7 @@ function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], re
   const { db } = getDatabase();
   const userRepository = createAuthUserFacts(db);
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
-  const uow = createSourceUnitOfWork(db, { warn() {}, error() {} });
+  const uow = createSourceUnitOfWork(db, { warn() {} });
   const mobileBinding = createUserMobileBinding({
     isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
     auditLogWriter,

@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type ClientDetailVo, deleteClient, updateClient, updateClientStatus } from "@admin/services/client";
 import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Card, Form, Input, message, Select, Space, Typography } from "antd";
@@ -9,7 +8,6 @@ import { confirmClientSettingAction } from "./settingsHelpers";
 type Props = {
   client: ClientDetailVo;
   onDirtyChange: (dirty: boolean) => void;
-  onDeletionCommitted: () => Promise<void>;
   onMutated: () => Promise<void>;
   onDeleted: () => void;
 };
@@ -20,7 +18,7 @@ type BasicFormValues = {
   description?: string;
 };
 
-export default function BasicSettings({ client, onDirtyChange, onMutated, onDeletionCommitted, onDeleted }: Props) {
+export default function BasicSettings({ client, onDirtyChange, onMutated, onDeleted }: Props) {
   const [form] = Form.useForm<BasicFormValues>();
   const [secretForm] = Form.useForm<{ clientSecret: string }>();
   const [secretDirty, setSecretDirty] = useState(false);
@@ -187,8 +185,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
                 message.success("已删除");
                 onDeleted();
               } catch (err) {
-                if (err instanceof AdminMutationCommittedError) await onDeletionCommitted();
-                else handleError(err);
+                handleError(err);
               }
             }}
           >

@@ -59,7 +59,7 @@ describe("User administration PostgreSQL authorization", () => {
     });
 
     expect(profileUpdated).toEqual({ changed: true, result: null });
-    expect(newPassword).toEqual({ changed: true, result: "Rand1234" });
+    expect(newPassword).toEqual({ changed: true, result: "Rand1234", sessions: null });
     expect(persistedUser).toEqual({
       name: "Managed Updated",
       mobile: "13900000000",
@@ -227,7 +227,7 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
   const repositories = createAdminApiRepositories(getHarness().db);
   const source = createAdminSourceCommandDependencies({
     db: getHarness().db,
-    logger: { error: mock(() => undefined), warn: mock(() => undefined) },
+    logger: { warn: mock(() => undefined) },
     jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
     clock: { nowDate: () => new Date("2026-08-24T00:00:00Z") },
   });

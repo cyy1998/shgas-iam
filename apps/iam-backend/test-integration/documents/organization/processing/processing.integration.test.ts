@@ -281,7 +281,7 @@ async function seedTree() {
 function createSourceUnitOfWork(sourceJobs: OrganizationOutboxJobPayload[]) {
   return createUnitOfWork({
     db: harness.db,
-    logger: { warn() {}, error() {} },
+    logger: { warn() {} },
     createTxPorts(sourceDb, lifecycle) {
       return {
         sourceDb,

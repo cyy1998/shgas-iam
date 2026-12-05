@@ -8,7 +8,7 @@ import {
   hrAdminEmploymentDetail,
   responsibilityAssignment,
 } from "~admin/test/mocks/fixtures";
-import { mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
 import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
@@ -137,79 +137,74 @@ it("filters by scope and protects the date range before creating a pending Emplo
   }
 });
 
-it.each([false, true])(
-  "validates and retries a transfer across granted roots (committed failure %s)",
-  async (committed) => {
-    let attempts = 0;
-    let transferred = false;
-    const ended = {
-      ...hrAdminEmploymentDetail,
-      status: EmploymentStatus.Disable,
-      endTime: "2026-08-24",
-      allowedActions: createHrEmploymentAllowedActions(EmploymentStatus.Disable, true),
-    };
-    const rpc = mockScopedManagement({
-      "admin.employment.detail": () => (transferred ? ended : hrAdminEmploymentDetail),
-      "admin.employment.search": () => (transferred ? { result: [ended], total: 1 } : adminEmploymentSearchResult),
-      "admin.employment.transfer": () => {
-        if (++attempts === 1) return rpcFailure(409, undefined, "用户已停用，不能新增任职或转岗");
-        transferred = true;
-        return committed ? mutationCommitted : { changed: true, result: { id: 100 } };
-      },
-    });
-    const { user, router } = committed ? render(<EmploymentsPage />) : renderAdminApp(path);
-    const drawer = await openRow();
-    await user.click(drawer.getByRole("button", { name: /转\s*岗/ }));
-    const date = await screen.findByLabelText("新任职截止日");
-    const dialogElement = date.closest<HTMLElement>('[role="dialog"]');
-    if (!dialogElement) throw new Error("Expected a Transfer dialog");
-    const form = within(dialogElement);
-    await user.click(form.getAllByRole("combobox")[0]);
-    await waitFor(() => expect(screen.getByText("授权根 A (ROOT-A)", { exact: true })).toBeVisible());
-    await user.click(screen.getByText("授权根 B (ROOT-B)", { exact: true }));
-    expect(screen.queryByText("范围外根")).not.toBeInTheDocument();
-    await user.click(form.getAllByRole("combobox")[1]);
-    await user.click(await screen.findByTitle("财务经理 (FIN-001)"));
-    const submit = form.getByRole("button", { name: /确\s*定/ });
-    fireEvent.click(submit);
-    expect(await form.findAllByText("请选择新任职是否为主任职")).not.toHaveLength(0);
-    expect(rpc.collectMutationRequests()).toEqual([]);
-    await user.click(form.getByRole("radio", { name: committed ? "非主任职" : "主任职" }));
-    fill(date, "2090-04-01");
-    fireEvent.click(submit);
-    expect(await screen.findByText("用户已停用，不能新增任职或转岗")).toBeVisible();
-    expect(date).toHaveValue("2090-04-01");
-    expect(rpc.collectMutationRequests()).toHaveLength(1);
-    fireEvent.click(submit);
-    await waitFor(() => expect(drawer.getByRole("button", { name: /转\s*岗/ })).toBeDisabled());
-    if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("后续处理失败");
-    expect(rpc.collectMutationRequests()).toHaveLength(2);
-    expect(rpc.collectMutationRequests().slice(-1)).toMatchObject([
-      {
-        procedure: "admin.employment.transfer",
-        input: {
-          id: 42,
-          data: {
-            newOrgCode: "ROOT-B",
-            newPosCode: "FIN-001",
-            isPrimary: !committed,
-            endTime: "2090-04-01",
-          },
+it("validates and retries a transfer across granted roots", async () => {
+  let attempts = 0;
+  let transferred = false;
+  const ended = {
+    ...hrAdminEmploymentDetail,
+    status: EmploymentStatus.Disable,
+    endTime: "2026-08-24",
+    allowedActions: createHrEmploymentAllowedActions(EmploymentStatus.Disable, true),
+  };
+  const rpc = mockScopedManagement({
+    "admin.employment.detail": () => (transferred ? ended : hrAdminEmploymentDetail),
+    "admin.employment.search": () => (transferred ? { result: [ended], total: 1 } : adminEmploymentSearchResult),
+    "admin.employment.transfer": () => {
+      if (++attempts === 1) return rpcFailure(409, undefined, "用户已停用，不能新增任职或转岗");
+      transferred = true;
+      return { changed: true, result: { id: 100 } };
+    },
+  });
+  const { user, router } = renderAdminApp(path);
+  const drawer = await openRow();
+  await user.click(drawer.getByRole("button", { name: /转\s*岗/ }));
+  const date = await screen.findByLabelText("新任职截止日");
+  const dialogElement = date.closest<HTMLElement>('[role="dialog"]');
+  if (!dialogElement) throw new Error("Expected a Transfer dialog");
+  const form = within(dialogElement);
+  await user.click(form.getAllByRole("combobox")[0]);
+  await waitFor(() => expect(screen.getByText("授权根 A (ROOT-A)", { exact: true })).toBeVisible());
+  await user.click(screen.getByText("授权根 B (ROOT-B)", { exact: true }));
+  expect(screen.queryByText("范围外根")).not.toBeInTheDocument();
+  await user.click(form.getAllByRole("combobox")[1]);
+  await user.click(await screen.findByTitle("财务经理 (FIN-001)"));
+  const submit = form.getByRole("button", { name: /确\s*定/ });
+  fireEvent.click(submit);
+  expect(await form.findAllByText("请选择新任职是否为主任职")).not.toHaveLength(0);
+  expect(rpc.collectMutationRequests()).toEqual([]);
+  await user.click(form.getByRole("radio", { name: "主任职" }));
+  fill(date, "2090-04-01");
+  fireEvent.click(submit);
+  expect(await screen.findByText("用户已停用，不能新增任职或转岗")).toBeVisible();
+  expect(date).toHaveValue("2090-04-01");
+  expect(rpc.collectMutationRequests()).toHaveLength(1);
+  fireEvent.click(submit);
+  await waitFor(() => expect(drawer.getByRole("button", { name: /转\s*岗/ })).toBeDisabled());
+  expect(rpc.collectMutationRequests()).toHaveLength(2);
+  expect(rpc.collectMutationRequests().slice(-1)).toMatchObject([
+    {
+      procedure: "admin.employment.transfer",
+      input: {
+        id: 42,
+        data: {
+          newOrgCode: "ROOT-B",
+          newPosCode: "FIN-001",
+          isPrimary: true,
+          endTime: "2090-04-01",
         },
       },
-    ]);
-    fireEvent.click(drawer.getByRole("button", { name: "关闭" }));
-    const endedRow = within(await screen.findByRole("row", { name: /张三/ }));
-    expect(endedRow.getByRole("button", { name: "查看" })).toBeEnabled();
-    expect(endedRow.queryByRole("button", { name: /转\s*岗|暂\s*停/ })).not.toBeInTheDocument();
-    if (committed) return;
-    await act(async () => router.navigate("/positions"));
-    const row = within(await screen.findByRole("row", { name: /财务经理/ }));
-    expect(row.getByRole("cell", { name: "2" })).toBeVisible();
-    expect(row.queryByRole("link")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /新建岗位/ })).not.toBeInTheDocument();
-  },
-);
+    },
+  ]);
+  fireEvent.click(drawer.getByRole("button", { name: "关闭" }));
+  const endedRow = within(await screen.findByRole("row", { name: /张三/ }));
+  expect(endedRow.getByRole("button", { name: "查看" })).toBeEnabled();
+  expect(endedRow.queryByRole("button", { name: /转\s*岗|暂\s*停/ })).not.toBeInTheDocument();
+  await act(async () => router.navigate("/positions"));
+  const row = within(await screen.findByRole("row", { name: /财务经理/ }));
+  expect(row.getByRole("cell", { name: "2" })).toBeVisible();
+  expect(row.queryByRole("link")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /新建岗位/ })).not.toBeInTheDocument();
+});
 
 it("loads scoped audit history on demand and keeps the description draft through the tab visit", async () => {
   let description = "原任职备注";
@@ -268,13 +263,13 @@ it("loads scoped audit history on demand and keeps the description draft through
   expect(drawer.queryByText("更新任职备注")).not.toBeInTheDocument();
 });
 
-it.each([false, true])("refreshes authoritative dates after an edit (committed failure %s)", async (committed) => {
+it.each([false, true])("refreshes authoritative dates after an edit (clear start date %s)", async (clearStart) => {
   let changed = false;
   const old = { ...hrAdminEmploymentDetail, startTime: "2026-01-05", endTime: "2026-02-01" };
   const latest = {
     ...old,
     status: EmploymentStatus.Disable,
-    startTime: committed ? null : old.startTime,
+    startTime: clearStart ? null : old.startTime,
     endTime: "2026-02-07",
     allowedActions: createHrEmploymentAllowedActions(EmploymentStatus.Disable, false),
   };
@@ -283,7 +278,7 @@ it.each([false, true])("refreshes authoritative dates after an edit (committed f
     "admin.employment.search": () => (changed ? { result: [], total: 0 } : adminEmploymentSearchResult),
     "admin.employment.update": () => {
       changed = true;
-      return committed ? mutationCommitted : { changed: true, result: null };
+      return { changed: true, result: null };
     },
   });
   const { user } = render(<EmploymentsPage />);
@@ -300,18 +295,17 @@ it.each([false, true])("refreshes authoritative dates after an edit (committed f
   const end = drawer.getByPlaceholderText("截止日");
   expect(start).toHaveValue(old.startTime);
   expect(end).toHaveValue(old.endTime ?? "");
-  const date = committed ? start : end;
+  const date = clearStart ? start : end;
   await user.click(date);
-  await user.click(await screen.findByText(committed ? "清空开始日" : "清空截止日"));
+  await user.click(await screen.findByText(clearStart ? "清空开始日" : "清空截止日"));
   expect(date).toHaveValue("");
   save();
   await waitFor(() => expect(rpc.collectMutationRequests()).toHaveLength(1));
   expect(await drawer.findByText(latest.endTime)).toBeVisible();
   expect(drawer.queryByRole("button", { name: /^编\s*辑$/ })?.matches(":enabled") ?? false).toBe(false);
-  if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("后续处理失败");
   await waitFor(() => expect(screen.queryByRole("row", { name: /张三.*查看/ })).not.toBeInTheDocument());
   expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
-    { id: 42, data: committed ? { startTime: null } : { endTime: null } },
+    { id: 42, data: clearStart ? { startTime: null } : { endTime: null } },
   ]);
 });
 
@@ -321,7 +315,9 @@ it("retains a cleared creation draft after rejection and refreshes committed cre
   const rpc = mockScopedManagement({
     "admin.employment.search": () => (attempts === 2 ? { result: [created], total: 1 } : adminEmploymentSearchResult),
     "admin.employment.create": () =>
-      ++attempts === 1 ? rpcFailure(409, undefined, "用户已停用，不能新增任职或转岗") : mutationCommitted,
+      ++attempts === 1
+        ? rpcFailure(409, undefined, "用户已停用，不能新增任职或转岗")
+        : { changed: true, result: { id: created.id } },
   });
   const { user } = render(<EmploymentsPage />);
   await user.click(await screen.findByRole("button", { name: /新增雇佣/ }));
@@ -343,7 +339,6 @@ it("retains a cleared creation draft after rejection and refreshes committed cre
   expect(rpc.collectMutationRequests()).toHaveLength(1);
   fireEvent.click(submit);
   expect(await screen.findByRole("cell", { name: /新任职用户/ })).toBeVisible();
-  expect(await screen.findByText(/操作已生效，但后续处理失败/)).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual(
     Array.from({ length: 2 }, () => ({

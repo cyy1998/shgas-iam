@@ -744,13 +744,14 @@ test("only one account can bind the same external WeCom identity across concurre
   expect(bindings).toMatchObject([{ openId, userId: winner === 0 ? first.userId : account.id, revokedAt: null }]);
 });
 
-test("replacing a QR after commit preserves the binding, audit and User Document Outbox", async () => {
+test("replacing a QR after commit preserves the binding and Outbox when the wake-up fails", async () => {
   const committed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const f = await setup("custom_sso", true, {
     async suspendWake() {
       committed.resolve();
       await release.promise;
+      throw new Error("User Document wake-up failed");
     },
   });
   const original = await startQr(f);

@@ -3,7 +3,6 @@ import AuthorizationActionButton from "@admin/components/AuthorizationActionButt
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
 import CustomAttributeDetails from "@admin/components/custom-attributes/CustomAttributeDetails";
 import StatusTag from "@admin/components/StatusTag";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   deleteOrganization,
   type OrganizationChildrenPage,
@@ -29,7 +28,6 @@ type Props = {
   onSelectChild: (orgCode: string) => void;
   onChanged: () => void;
   onDeleted?: () => void;
-  onCommitted?: (error: AdminMutationCommittedError) => void;
 };
 
 const childColumns = (onSelectChild: (orgCode: string) => void): ColumnsType<OrganizationTreeNode> => [
@@ -63,7 +61,6 @@ export default function OrgDetailPanel({
   onSelectChild,
   onChanged,
   onDeleted,
-  onCommitted,
 }: Props) {
   const access = useAccess();
   if (!detail) {
@@ -88,10 +85,6 @@ export default function OrgDetailPanel({
   ];
 
   const handleError = (err: unknown) => {
-    if (err instanceof AdminMutationCommittedError) {
-      onCommitted?.(err);
-      return;
-    }
     message.error(err instanceof Error ? err.message : "操作失败");
   };
 

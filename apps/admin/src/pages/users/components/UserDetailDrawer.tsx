@@ -10,7 +10,6 @@ import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPri
 import TransferModal from "@admin/components/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { resignUser } from "@admin/services/employment";
 import {
   deleteUser,
@@ -25,7 +24,6 @@ import {
 import { DeleteOutlined, DownOutlined, EditOutlined, KeyOutlined, LogoutOutlined } from "@ant-design/icons";
 import { EmploymentStatus, getUserStatusOptions, UserStatus } from "@iam/contracts-core";
 import {
-  Alert,
   Button,
   Checkbox,
   ConfigProvider,
@@ -85,7 +83,6 @@ export default function UserDetailDrawer({ open, username, onClose, onChanged }:
 function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) {
   const access = useAccess();
   const { token } = theme.useToken();
-  const [committedWarning, setCommittedWarning] = useState<string>();
   const [detail, setDetail] = useState<UserDetailVo | null>(null);
   const [loading, setLoading] = useState(open && username !== null);
   const [employmentFormOpen, setEmploymentFormOpen] = useState(false);
@@ -196,11 +193,8 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
         if (outcome.changed) message.success("更新成功");
         else message.info("无需修改");
       } catch (error) {
-        if (!(error instanceof AdminMutationCommittedError)) {
-          handleError(error);
-          return false;
-        }
-        setCommittedWarning(error.message);
+        handleError(error);
+        return false;
       }
       setEditingProfile(false);
       setProfileDirty(false);
@@ -213,17 +207,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       return true;
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const onEmploymentCommitted = async (error: AdminMutationCommittedError) => {
-    setCommittedWarning(error.message);
-    setEmploymentFormOpen(false);
-    setTransferEmployment(null);
-    try {
-      await refresh();
-    } catch (refreshError) {
-      handleError(refreshError);
     }
   };
 
@@ -252,8 +235,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           if (outcome.changed) message.success("企业微信绑定已解除");
           else message.info("所选企业微信绑定已解除");
         } catch (error) {
-          if (error instanceof AdminMutationCommittedError) setCommittedWarning(error.message);
-          else handleError(error);
+          handleError(error);
         }
         try {
           await refresh();
@@ -272,15 +254,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       else message.info("状态无需修改");
       await refresh();
     } catch (err) {
-      if (err instanceof AdminMutationCommittedError) {
-        setCommittedWarning(err.message);
-        try {
-          await refresh();
-        } catch (refreshError) {
-          handleError(refreshError);
-        }
-        return;
-      }
       handleError(err);
     }
   };
@@ -300,17 +273,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           onChanged();
           onClose();
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            setCommittedWarning(`删除已生效。${err.message}`);
-            setDetail(null);
-            onChanged();
-            try {
-              await refresh();
-            } catch (refreshError) {
-              handleError(refreshError);
-            }
-            return;
-          }
           handleError(err);
         }
       },
@@ -330,10 +292,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           else message.info("已处于离职状态，无需修改");
           await refresh();
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            await onEmploymentCommitted(err);
-            return;
-          }
           handleError(err);
         }
       },
@@ -419,7 +377,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
                 转岗
               </AuthorizationActionButton>
               <EmploymentPrimaryActions
-                onCommitted={onEmploymentCommitted}
                 decision={row.isPrimary ? row.allowedActions.clearPrimary : row.allowedActions.setPrimary}
                 buttonStyle={employmentTableActionStyle}
                 buttonType="link"
@@ -427,7 +384,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
                 onSuccess={refresh}
               />
               <EmploymentLifecycleActions
-                onCommitted={onEmploymentCommitted}
                 buttonStyle={employmentTableActionStyle}
                 buttonType="link"
                 decisions={row.allowedActions}
@@ -446,7 +402,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       {access.canAccessEmployment && (
         <>
           <EmploymentFormModal
-            onCommitted={onEmploymentCommitted}
             open={employmentFormOpen}
             presetUsername={detail?.username}
             presetName={detail?.name}
@@ -458,7 +413,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
             }}
           />
           <TransferModal
-            onCommitted={onEmploymentCommitted}
             open={transferEmployment !== null}
             employment={transferEmployment}
             onOpenChange={(nextOpen) => {
@@ -542,16 +496,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
                       username: detail.username,
                       name: detail.name,
                       onSuccess: refresh,
-                      onCommitted: async (error) => {
-                        setCommittedWarning(
-                          `密码重置已生效，但新密码未能交付。${error.message}；请先修复，再主动重置密码。`,
-                        );
-                        try {
-                          await refresh();
-                        } catch (refreshError) {
-                          handleError(refreshError);
-                        }
-                      },
                     })
                   }
                 >
@@ -562,7 +506,6 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           )
         }
       >
-        {committedWarning && <Alert type="warning" showIcon message={committedWarning} />}
         {loading && !detail ? <Skeleton active /> : null}
         {!loading && !detail ? <Empty /> : null}
         {detail && (

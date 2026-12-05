@@ -1,7 +1,6 @@
 import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
 import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes/custom-attribute-form";
 import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { createOrganization, type OrganizationDetailVo, updateOrganization } from "@admin/services/organization";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
@@ -16,7 +15,6 @@ type Props = {
   canManageCustomAttributes?: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
-  onCommitted?: (error: AdminMutationCommittedError) => void;
 };
 
 const orgTypeOptions = Object.values(OrganizationType).map((t) => ({
@@ -38,7 +36,6 @@ export default function OrgFormModal({
   canManageCustomAttributes = false,
   onOpenChange,
   onSuccess,
-  onCommitted,
 }: Props) {
   const isEdit = mode === "edit";
   const [form] = Form.useForm<Parameters<typeof createOrganization>[0]>();
@@ -106,10 +103,6 @@ export default function OrgFormModal({
           onSuccess?.();
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            onCommitted?.(err);
-            return true;
-          }
           message.error(err instanceof Error ? err.message : "操作失败");
           return false;
         }

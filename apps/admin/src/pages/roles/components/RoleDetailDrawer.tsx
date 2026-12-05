@@ -3,7 +3,6 @@ import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import StatusTag from "@admin/components/StatusTag";
 import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   deleteRoleAssignment,
   getRole,
@@ -18,7 +17,6 @@ import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import {
-  Alert,
   Button,
   ConfigProvider,
   Drawer,
@@ -43,25 +41,13 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   onChanged: () => Promise<void> | void;
   initialEditing?: boolean;
-  committedWarning?: string;
-  reloadSeq?: number;
-  onCommitted: (error: AdminMutationCommittedError) => void;
 };
 
 export default function RoleDetailDrawer(props: Props) {
   return <RoleDetailDrawerContent key={props.open ? props.roleCode : "closed"} {...props} />;
 }
 
-function RoleDetailDrawerContent({
-  open,
-  roleCode,
-  onOpenChange,
-  onChanged,
-  initialEditing = false,
-  committedWarning,
-  reloadSeq,
-  onCommitted,
-}: Props) {
+function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, initialEditing = false }: Props) {
   const { token } = theme.useToken();
   const assignmentActionRef = useRef<ActionType>(undefined);
   const [detail, setDetail] = useState<RoleDetailVo | null>(null);
@@ -83,13 +69,12 @@ function RoleDetailDrawerContent({
     }
   }, [open, roleCode]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSeq is an explicit parent-driven reload trigger.
   useEffect(() => {
     void load().catch((error: unknown) => {
       handleError(error);
       setDetail(null);
     });
-  }, [load, reloadSeq, handleError]);
+  }, [load, handleError]);
 
   const reloadAssignments = () => {
     assignmentActionRef.current?.reload();
@@ -109,11 +94,8 @@ function RoleDetailDrawerContent({
         if (outcome.changed) message.success("角色已更新");
         else message.info("无需修改");
       } catch (error) {
-        if (!(error instanceof AdminMutationCommittedError)) {
-          handleError(error);
-          return false;
-        }
-        onCommitted(error);
+        handleError(error);
+        return false;
       }
       setEditing(false);
       try {
@@ -132,16 +114,6 @@ function RoleDetailDrawerContent({
     }
   };
 
-  const handleMutationError = (error: unknown) => {
-    if (error instanceof AdminMutationCommittedError) {
-      onCommitted(error);
-      setAssignmentFormOpen(false);
-      reloadAssignments();
-    } else {
-      handleError(error);
-    }
-  };
-
   const onDeleteAssignment = (row: RoleAssignmentVo) => {
     if (!detail) return;
     Modal.confirm({
@@ -154,7 +126,7 @@ function RoleDetailDrawerContent({
           message.success(outcome.changed ? "分配已删除" : "无需修改");
           reloadAssignments();
         } catch (err) {
-          handleMutationError(err);
+          handleError(err);
         }
       },
     });
@@ -167,7 +139,7 @@ function RoleDetailDrawerContent({
       message.success(outcome.changed ? "作用范围已更新" : "无需修改");
       reloadAssignments();
     } catch (err) {
-      handleMutationError(err);
+      handleError(err);
     }
   };
 
@@ -281,7 +253,6 @@ function RoleDetailDrawerContent({
           )
         }
       >
-        {committedWarning && <Alert type="warning" showIcon title={committedWarning} />}
         {loading && !detail ? <Skeleton active /> : null}
         {!loading && !detail ? <Empty /> : null}
         {detail ? (
@@ -437,7 +408,6 @@ function RoleDetailDrawerContent({
         onOpenChange={setAssignmentFormOpen}
         onSuccess={reloadAssignments}
         onError={handleError}
-        onCommitted={handleMutationError}
       />
     </>
   );

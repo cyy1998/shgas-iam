@@ -51,7 +51,6 @@ describe("Admin Client target-bound mutation", () => {
               ...tx,
               afterCommit: {
                 bestEffort: () => undefined,
-                required: () => undefined,
               },
             }),
           );

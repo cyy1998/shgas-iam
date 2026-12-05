@@ -1,5 +1,4 @@
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { createRole } from "@admin/services/role";
 import { ModalForm, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
 import {
@@ -18,7 +17,6 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: (roleCode: string) => void;
-  onCommitted: (error: AdminMutationCommittedError, roleCode: string) => void;
 };
 
 type RoleFormValues = {
@@ -36,7 +34,7 @@ function roleCodeSuffix(value: string, prefix: string) {
   return prefix && code.startsWith(prefix) ? code.slice(prefix.length).trim() : code;
 }
 
-export default function RoleFormModal({ open, onOpenChange, onSuccess, onCommitted }: Props) {
+export default function RoleFormModal({ open, onOpenChange, onSuccess }: Props) {
   const [form] = Form.useForm<RoleFormValues>();
   const clientCode = Form.useWatch("clientCode", form);
   const roleType = Form.useWatch("roleType", form);
@@ -80,10 +78,6 @@ export default function RoleFormModal({ open, onOpenChange, onSuccess, onCommitt
           onSuccess(outcome.result.roleCode);
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            onCommitted(err, roleCode);
-            return true;
-          }
           message.error(err instanceof Error ? err.message : "保存失败");
           return false;
         }

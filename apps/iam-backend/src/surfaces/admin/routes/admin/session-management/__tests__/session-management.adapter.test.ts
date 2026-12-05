@@ -1,6 +1,5 @@
 import { expect, mock, spyOn, test } from "bun:test";
 import {
-  AdminLoginStateAuditFailedAfterEffectError,
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
@@ -143,19 +142,13 @@ test.each([
     503,
     "INTERNAL_SERVER_ERROR",
   ],
-  [
-    new AdminLoginStateAuditFailedAfterEffectError(privateFailure),
-    DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
-    500,
-    "INTERNAL_SERVER_ERROR",
-  ],
   [new AdminLoginStateAuditFailedError(privateFailure), CommonErrorCode.InternalError, 500, "INTERNAL_SERVER_ERROR"],
 ] as const)("maps session error %s safely over tRPC", async (error, serviceCode, status, rpcCode) => {
   const { mutate, revokeSessions, releaseLoginRestriction } = fixture();
   revokeSessions.mockRejectedValue(error);
   releaseLoginRestriction.mockRejectedValue(error);
   const responses = [await mutate("revokeSessions", { target })];
-  if (status !== 409) responses.push(await mutate("releaseLoginRestriction", { userId: 42 }));
+  if (status === 503) responses.push(await mutate("releaseLoginRestriction", { userId: 42 }));
   for (const response of responses) {
     expect(response.status).toBe(status);
     const rpcError = await readAdminError(response);

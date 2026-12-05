@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminAuditService } from "@backend/directory/admin/audit";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { createAdminClientCommands } from "@backend/directory/client/admin-commands";
 import { createClientRepository } from "@backend/directory/client/admin-queries";
 import {
@@ -25,7 +24,6 @@ import {
 } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin-schema";
-import { AdminLoginStateAuditFailedAfterEffectError } from "@backend/identity/session-management/internal/errors";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessStore,
@@ -73,7 +71,6 @@ import {
   ClientDelegationStatus,
   ClientSsoProtocol,
   ClientStatus,
-  CommonErrorCode,
   EmploymentStatus,
   OidcClientType,
   OidcScope,
@@ -461,36 +458,37 @@ test("formal self revoke and password reset preserve current root, terminate its
 });
 
 test.each(["revoke", "password"])(
-  "self %s preserves uncertain after-effect audit classification when no termination is confirmed",
+  "self %s returns uncertain revocation counts when audit writing fails",
   async (command) => {
     await withFixture(async (f) => {
       const current = await f.create();
       const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
       f.scope.failNext("revoke", true);
       f.setFailAudit();
-      const failure = await captureRejection(
-        command === "revoke"
-          ? f.sessionManagement.revokeSessions(
-              { target: { type: "user", userId: f.account.id } },
-              actorFor(f, current.root),
-              audit,
-            )
-          : f.user.resetPasswordByUsername(f.account.username, audit),
-      );
-      expect(failure).toBeInstanceOf(
-        command === "revoke" ? AdminLoginStateAuditFailedAfterEffectError : AdminMutationCommittedError,
-      );
+      const sessions = {
+        userSessionsTerminated: 0,
+        clientSessionsTerminated: 0,
+        excluded: 1,
+        failed: 0,
+        unknown: 1,
+      };
+      if (command === "revoke") {
+        const result = await f.sessionManagement.revokeSessions(
+          { target: { type: "user", userId: f.account.id } },
+          actorFor(f, current.root),
+          audit,
+        );
+        expect(result).toMatchObject({ changed: false, result: { sessions } });
+      } else {
+        const result = await f.user.resetPasswordByUsername(f.account.username, audit);
+        expect(result).toEqual({ changed: true, result: "New-Password-183", sessions });
+      }
       expect(f.errorLogs).toContainEqual(
         expect.objectContaining({
           changed: false,
-          effectMayHaveOccurred: true,
-          sessions: {
-            userSessionsTerminated: 0,
-            clientSessionsTerminated: 0,
-            excluded: 1,
-            failed: 0,
-            unknown: 1,
-          },
+          event: SystemLogEvent.AdminLoginStateAuditFallback,
+          auditAction: "admin.session.revoke_user",
+          sessions,
         }),
       );
       expect(await f.status(current.bearer)).toBe("resolved");
@@ -502,19 +500,21 @@ test.each(["revoke", "password"])(
   },
 );
 
-test("formal password reset reports committed failure when session after-effect audit fails", async () => {
+test("formal password reset delivers the password and session counts when session audit fails", async () => {
   await withFixture(async (f) => {
     const current = await f.create();
     const other = await f.create();
     f.setFailAudit();
-    const failure = await captureRejection(
-      f.user.resetPasswordByUsername(f.account.username, {
-        actorType: "admin",
-        actorUserId: f.account.id,
-        principalSessionId: current.root.userSessionId,
-      }),
-    );
-    expect(failure).toBeInstanceOf(AdminMutationCommittedError);
+    const result = await f.user.resetPasswordByUsername(f.account.username, {
+      actorType: "admin",
+      actorUserId: f.account.id,
+      principalSessionId: current.root.userSessionId,
+    });
+    expect(result).toMatchObject({
+      changed: true,
+      result: "New-Password-183",
+      sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 1, failed: 0, unknown: 0 },
+    });
     const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(updated?.password).toBe("hash:New-Password-183");
     expect(updated?.accessVersion).toBe(f.account.accessVersion);
@@ -598,6 +598,35 @@ test("Admin tRPC serializes only unified counts after real root authentication a
       sessions: { excluded: 1 },
     });
   });
+});
+
+test("Admin password reset returns a new password with null session counts when Redis revocation throws", async () => {
+  await withFixture(
+    async (f) => {
+      const root = await f.create();
+      const other = await f.create();
+      const app = authenticatedApp(f);
+      mountAdminRpc(app, { user: f.userAdapter.userAdminRouter });
+
+      const response = await requestAdminMutation(
+        app,
+        "admin.user.resetPassword",
+        { username: f.account.username },
+        adminHeaders(root.bearer),
+      );
+      expect(response.status).toBe(200);
+      expect(await readAdminResult(response)).toEqual({
+        changed: true,
+        result: "New-Password-183",
+        sessions: null,
+      });
+      const account = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
+      expect(account?.password).toBe("hash:New-Password-183");
+      expect(await f.status(root.bearer)).toBe("resolved");
+      expect(await f.status(other.bearer)).toBe("resolved");
+    },
+    { capturedExecutionError: new SessionStorageError("failed") },
+  );
 });
 
 test("self password reset without the current root rejects before changing PostgreSQL", async () => {
@@ -1139,9 +1168,10 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     mountAdminRpc(app, { clientSso: createClientSsoAdapter(management).trpc });
     const headers = adminHeaders(other.bearer);
     f.scope.failNext("revoke");
-    const unknown = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
-    expect(unknown.status).toBe(500);
-    expect(await readAdminError(unknown)).toMatchObject({ serviceCode: DirectoryErrorCode.AdminMutationCommitted });
+    const response = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
+    expect(response.status).toBe(200);
+    expect(await readAdminResult(response)).toMatchObject({ changed: true, result: null });
+    expect((await f.resolveChild(original.child)).status).toBe("resolved");
     const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
     const retry = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
@@ -1227,11 +1257,11 @@ test("captured revocation returns 503 when batch execution throws before reachin
 });
 
 test.each([
-  { status: "unknown", code: DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect, targetStatus: "terminated" },
-  { status: "failed", code: CommonErrorCode.InternalError, targetStatus: "resolved" },
+  { status: "unknown", targetStatus: "terminated" },
+  { status: "failed", targetStatus: "resolved" },
 ] as const)(
-  "captured revocation classifies audit failure after a $status result",
-  async ({ status, code, targetStatus }) => {
+  "captured revocation returns a $status result and the retry target when audit fails",
+  async ({ status, targetStatus }) => {
     await withFixture(async (f) => {
       const current = await f.create();
       const original = await f.create();
@@ -1247,24 +1277,23 @@ test.each([
       } finally {
         if (restore) await restore();
       }
-      const body = await readAdminError(response);
+      const body = AdminSessionRevokeResultSchema.parse(await readAdminResult(response));
       const actualTargetStatus = await f.status(original.bearer);
-      const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFailedAfterEffect);
-
-      expect(response.status).toBe(500);
-      expect(body).toMatchObject({ serviceCode: code });
+      const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFallback);
+      const sessions = { failed: Number(status === "failed"), unknown: Number(status === "unknown") };
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({
+        changed: false,
+        result: { sessions, batch: { results: [{ status, target }], unfinished: [target] } },
+      });
       expect(actualTargetStatus).toBe(targetStatus);
-      if (status === "unknown") {
-        expect(logs).toHaveLength(1);
-        expect(logs[0]).toMatchObject({
-          targetScope: "captured",
-          changed: false,
-          effectMayHaveOccurred: true,
-          sessions: { failed: 0, unknown: 1 },
-        });
-      } else {
-        expect(logs).toEqual([]);
-      }
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        auditAction: "admin.session.revoke",
+        targetScope: "captured",
+        changed: false,
+        sessions,
+      });
     });
   },
 );
@@ -1389,7 +1418,6 @@ test("an audit rollback or unconfirmed Client deletion leaves cached data and se
     const uncertain = clientSsoManagement(f, { db: uncertainDb });
     const outcome = await captureRejection(uncertain.management.deleteClient(code));
     expect(outcome).toBe(unknownCommit);
-    expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
     const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(committed?.isDelete).toBe(true);
     expect(await snapshots.client.acquire(code)).toEqual(warm);

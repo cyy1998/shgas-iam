@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import type { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import {
@@ -796,21 +795,21 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     },
   );
 
-  test("Period edit exposes required after-commit failure with the committed facts still readable", async () => {
+  test("Period edit returns success and preserves the committed facts when post-commit work fails", async () => {
     const fixture = await seed();
     const id = fixture.employmentId;
     const subject = commands(undefined, {
       bindUpdate(tx) {
-        tx.afterCommit.required("employment-edit-required", () => {
-          throw new Error("required propagation failure");
+        tx.afterCommit.bestEffort("employment-edit-propagation", () => {
+          throw new Error("propagation failure");
         });
         return bindUpdateEmploymentParticipants(tx);
       },
     });
     const app = await employmentApp(subject, fixture.user.id);
     const response = await updateEmploymentRequest(app, id, { startTime: "2026-09-09" });
-    expect(response.status).toBe(500);
-    expect(await readAdminError(response)).toMatchObject({ serviceCode: "ADMIN_MUTATION_COMMITTED" });
+    expect(response.status).toBe(200);
+    expect(await readAdminResult(response)).toMatchObject({ changed: true, result: null });
     await expectEmploymentDetail(app, id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
     const after = await facts();
     expect(after.audits).toMatchObject([{ action: "admin.employment.update", details: { changed: true } }]);
@@ -1898,17 +1897,16 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     }
   });
 
-  test("Resignation reports a required afterCommit failure as committed while retaining the business result", async () => {
+  test("Resignation preserves its successful result after post-commit work fails", async () => {
     await seed();
     const subject = commands((tx) => {
-      tx.afterCommit.required("resignation-required", () => {
-        throw new Error("required failure");
+      tx.afterCommit.bestEffort("resignation-propagation", () => {
+        throw new Error("propagation failure");
       });
       return tx;
     });
-    expect(await captureRejection(subject.resign.execute({ username: "holder" }))).toBeInstanceOf(
-      AdminMutationCommittedError,
-    );
+    const result = await subject.resign.execute({ username: "holder" });
+    expect(result).toEqual({ changed: true, result: null });
     const after = await facts();
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
     expect(after.employments[0]!.endTime).toEqual(today);

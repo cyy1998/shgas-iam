@@ -36,16 +36,15 @@ describe("Role assignments", () => {
     }
   });
 
-  it.each([false, true])("creates an assignment and rereads detail after committed failure=%s", async (committed) => {
-    const requests = mutation("assignments.create", true, committed ? 500 : undefined, committed);
+  it("creates an assignment and rereads detail", async () => {
+    const requests = mutation("assignments.create");
     const { user } = await assignments();
     await user.click(screen.getByRole("button", { name: "新增分配" }));
     const form = await findModal("新增角色分配");
     await user.click(form.getByRole("combobox", { name: "" }));
     await user.click(await screen.findByText("授权根 A (ROOT-A)", { exact: true }));
     await user.click(form.getByRole("button", { name: /确\s*定/ }));
-    const feedback = committed ? /操作已生效，但后续处理失败/ : "分配已创建";
-    expect(await screen.findByText(feedback)).toBeVisible();
+    expect(await screen.findByText("分配已创建")).toBeVisible();
     await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
     await waitFor(() =>
       expect(screen.queryByText("新增角色分配", { selector: ".ant-modal-title" })).not.toBeInTheDocument(),
@@ -56,14 +55,19 @@ describe("Role assignments", () => {
   it.each([
     [true, undefined, "作用范围已更新"],
     [false, undefined, "无需修改"],
-    [false, 500, /操作已生效，但后续处理失败/],
+    [false, 500, "角色写入失败"],
   ] as const)("reports an assignment scope write with changed=%s and HTTP %s", async (changed, status, feedback) => {
-    const requests = mutation("assignments.updateScope", changed, status, status === 500);
+    const requests = mutation("assignments.updateScope", changed, status);
     const { user } = await assignments();
     await user.click(screen.getByRole("button", { name: "含下级" }));
     expect(await screen.findByText(feedback)).toBeVisible();
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-    await waitFor(() => expect(reads.assignments.mock.calls.length).toBeGreaterThan(1));
+    if (status) {
+      expect(reads.detail).toHaveBeenCalledTimes(1);
+      expect(reads.assignments).toHaveBeenCalledTimes(1);
+    } else {
+      await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
+      await waitFor(() => expect(reads.assignments.mock.calls.length).toBeGreaterThan(1));
+    }
     expect(requests).toEqual([{ "0": { roleCode: "reader", assignmentId: 10, includeDescendants: true } }]);
   });
   it("deletes an assignment and refreshes its list", async () => {

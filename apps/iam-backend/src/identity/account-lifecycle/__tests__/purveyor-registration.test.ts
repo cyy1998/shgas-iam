@@ -47,7 +47,7 @@ function fixture({
     recordUserDocumentChanges: async () => {},
     uow: createUnitOfWork<SqlSession, SourcePorts>({
       db: { transaction: async (work) => await work({} as SqlSession) },
-      logger: { error() {}, warn() {} },
+      logger: { warn() {} },
       createTxPorts(db, lifecycle) {
         observability.push(lifecycle.observability);
         return { db, observability: lifecycle.observability };

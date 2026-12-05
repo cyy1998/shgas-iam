@@ -409,7 +409,7 @@ export function createAdminUserCommands<SessionEffect = never>(
         }
         const resetPasswordSessionEffect = deps.resetPasswordSessionEffect;
         if (resetPasswordSessionEffect) {
-          afterCommit.required("admin.session_revoke.user", async () => {
+          afterCommit.bestEffort("admin.session_revoke.user", async () => {
             sessions = await resetPasswordSessionEffect({
               userId: user.id,
               subjectIdentifier: user.subjectIdentifier,
@@ -431,7 +431,7 @@ export function createAdminUserCommands<SessionEffect = never>(
         return { changed: true, result: newPassword };
       },
     );
-    return { ...result, ...(sessions === undefined ? {} : { sessions }) };
+    return { ...result, sessions: sessions ?? null };
   }
 
   return {

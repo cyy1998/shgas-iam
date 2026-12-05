@@ -1,5 +1,4 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { clearPrimaryEmployment, type EmploymentVo, setPrimaryEmployment } from "@admin/services/employment";
 import { EmploymentStatus } from "@iam/contracts-core";
 import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
@@ -14,17 +13,9 @@ type Props = {
   decision: AdminAuthorizationDecision;
   employment: EmploymentPrimary;
   onSuccess: () => Promise<void> | void;
-  onCommitted: (error: AdminMutationCommittedError) => Promise<void>;
 };
 
-export default function EmploymentPrimaryActions({
-  buttonStyle,
-  buttonType,
-  decision,
-  employment,
-  onSuccess,
-  onCommitted,
-}: Props) {
+export default function EmploymentPrimaryActions({ buttonStyle, buttonType, decision, employment, onSuccess }: Props) {
   const handleError = (error: unknown) => message.error(error instanceof Error ? error.message : "操作失败");
 
   if (employment.status === EmploymentStatus.Disable) return null;
@@ -39,10 +30,6 @@ export default function EmploymentPrimaryActions({
       else message.info("无需修改");
       await onSuccess();
     } catch (error) {
-      if (error instanceof AdminMutationCommittedError) {
-        await onCommitted(error);
-        return;
-      }
       handleError(error);
     }
   };

@@ -1447,7 +1447,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     });
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await service.resetPasswordByUsername("user");
-      expect(result).toEqual({ changed: true, result: "Random123!" });
+      expect(result).toEqual({ changed: true, result: "Random123!", sessions: null });
     }
     const after = await facts();
     expect(after.users[0]!.password).toBe("hash:Random123!");

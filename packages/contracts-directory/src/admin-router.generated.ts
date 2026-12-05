@@ -1200,7 +1200,7 @@ type Shape178 = { username: string; bindingId: number };
 
 type Shape179 = { username: string };
 
-type Shape180 = { sessions?: undefined | Shape149; changed: false | true; result: string };
+type Shape180 = { sessions: null | Shape149; changed: false | true; result: string };
 
 type Shape183 = { userText?: undefined | string; text?: undefined | string };
 

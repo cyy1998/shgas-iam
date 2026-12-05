@@ -381,7 +381,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await auditRows()).toHaveLength(1);
     expect(await dirtyRows()).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ afterCommit: "user_document.outbox.wake_up", err: wakeFailure, mode: "bestEffort" }),
+      expect.objectContaining({ afterCommit: "user_document.outbox.wake_up", err: wakeFailure }),
       "best-effort afterCommit task failed",
     );
   });

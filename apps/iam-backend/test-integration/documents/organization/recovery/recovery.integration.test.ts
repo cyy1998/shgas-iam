@@ -24,7 +24,7 @@ test("repair recovers a committed subtree change whose wakeup never reached the 
   await drain();
   const uow = createUnitOfWork({
     db: getHarness().db,
-    logger: { warn() {}, error() {} },
+    logger: { warn() {} },
     createTxPorts(db, lifecycle) {
       return {
         db,

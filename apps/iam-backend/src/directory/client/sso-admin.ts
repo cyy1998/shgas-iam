@@ -93,7 +93,7 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
             auditContext,
           ),
         );
-        tx.afterCommit.required("admin.client.sessions.terminate", async () => {
+        tx.afterCommit.bestEffort("admin.client.sessions.terminate", async () => {
           await termination.revokeClientSessions(client.clientCode);
         });
         return { changed, result: null };

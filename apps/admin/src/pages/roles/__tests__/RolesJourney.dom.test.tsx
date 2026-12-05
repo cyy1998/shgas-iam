@@ -317,24 +317,9 @@ describe("Role mutations", () => {
       expect(requests).toEqual([{ "0": { roleCode: role.roleCode } }]);
       if (rejected) {
         expect(screen.getByText(role.roleName)).toBeVisible();
-        expect(screen.queryByText(/角色已删除|操作已生效，但后续处理失败/)).not.toBeInTheDocument();
+        expect(screen.queryByText("角色已删除")).not.toBeInTheDocument();
         expect(reads.search).toHaveBeenCalledTimes(before);
       }
     }
-  });
-
-  it("rereads committed role details without replay and retains the warning", async () => {
-    reads.detail.mockReturnValueOnce(role).mockReturnValue({ ...role, roleName: "阅读角色修订" });
-    const requests = mutation("update", false, 500, true);
-    const { user } = await editRole();
-    fill(profile().getByRole("textbox", { name: "角色名称" }), "阅读角色修订");
-    await user.click(profile().getByRole("button", { name: /保\s*存/ }));
-    await waitFor(() => expect(reads.detail.mock.calls.length).toBeGreaterThan(1));
-    expect(
-      await within(screen.getByRole("dialog")).findByText("操作已生效，但后续处理失败，请刷新确认并联系管理员修复"),
-    ).toBeVisible();
-    expect(await profile().findByText("阅读角色修订")).toBeVisible();
-    expect(profile().queryByRole("textbox", { name: "角色名称" })).not.toBeInTheDocument();
-    expect(requests).toHaveLength(1);
   });
 });

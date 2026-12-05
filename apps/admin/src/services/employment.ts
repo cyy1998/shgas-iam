@@ -1,5 +1,4 @@
 import { apiClient } from "@admin/lib/api-client";
-import { runAdminMutation } from "@admin/services/admin-mutation";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
@@ -19,44 +18,42 @@ export function getEmployment(id: number) {
 }
 
 export function createEmployment(body: AdminEmploymentInputs["create"]) {
-  return runAdminMutation(() => apiClient.admin.employment.create.mutate(body));
+  return apiClient.admin.employment.create.mutate(body);
 }
 
 export type EmploymentUpdateParams = AdminEmploymentInputs["update"]["data"];
 
 export function updateEmployment(id: number, data: EmploymentUpdateParams) {
-  return runAdminMutation(() => apiClient.admin.employment.update.mutate({ id, data }));
+  return apiClient.admin.employment.update.mutate({ id, data });
 }
 
 export function pauseEmployment(id: number) {
-  return runAdminMutation(() => apiClient.admin.employment.pause.mutate({ id }));
+  return apiClient.admin.employment.pause.mutate({ id });
 }
 
 export function resumeEmployment(id: number, expectedAncestorOrgCode: string) {
-  return runAdminMutation(() =>
-    apiClient.admin.employment.resume.mutate({
-      id,
-      expectedAncestorOrgCode,
-    }),
-  );
+  return apiClient.admin.employment.resume.mutate({
+    id,
+    expectedAncestorOrgCode,
+  });
 }
 
 export function endEmployment(id: number) {
-  return runAdminMutation(() => apiClient.admin.employment.end.mutate({ id }));
+  return apiClient.admin.employment.end.mutate({ id });
 }
 
 export function transferEmployment(id: number, data: AdminEmploymentInputs["transfer"]["data"]) {
-  return runAdminMutation(() => apiClient.admin.employment.transfer.mutate({ id, data }));
+  return apiClient.admin.employment.transfer.mutate({ id, data });
 }
 
 export function setPrimaryEmployment(id: number) {
-  return runAdminMutation(() => apiClient.admin.employment.setPrimary.mutate({ id }));
+  return apiClient.admin.employment.setPrimary.mutate({ id });
 }
 
 export function clearPrimaryEmployment(id: number) {
-  return runAdminMutation(() => apiClient.admin.employment.clearPrimary.mutate({ id }));
+  return apiClient.admin.employment.clearPrimary.mutate({ id });
 }
 
 export function resignUser(username: string) {
-  return runAdminMutation(() => apiClient.admin.employment.resignUser.mutate({ username }));
+  return apiClient.admin.employment.resignUser.mutate({ username });
 }

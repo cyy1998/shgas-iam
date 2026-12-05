@@ -34,14 +34,3 @@ export class AdminLoginStateAuditFailedError extends CustomError {
     this.cause = cause;
   }
 }
-
-export class AdminLoginStateAuditFailedAfterEffectError extends CustomError {
-  constructor(cause?: unknown) {
-    super("登录状态已变更，但审计记录失败；请刷新确认且不要自动重试", {
-      code: DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
-      httpStatus: INTERNAL_SERVER_ERROR,
-    });
-    this.name = "AdminLoginStateAuditFailedAfterEffectError";
-    this.cause = cause;
-  }
-}

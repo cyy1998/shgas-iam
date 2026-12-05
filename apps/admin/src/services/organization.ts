@@ -1,5 +1,4 @@
 import { apiClient } from "@admin/lib/api-client";
-import { runAdminMutation } from "@admin/services/admin-mutation";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
@@ -39,17 +38,17 @@ export function getOrganization(orgCode: string) {
 }
 
 export function createOrganization(body: AdminOrgInputs["create"]) {
-  return runAdminMutation(() => apiClient.admin.organization.create.mutate(body));
+  return apiClient.admin.organization.create.mutate(body);
 }
 
 export function updateOrganization(orgCode: string, data: AdminOrgInputs["update"]["data"]) {
-  return runAdminMutation(() => apiClient.admin.organization.update.mutate({ orgCode, data }));
+  return apiClient.admin.organization.update.mutate({ orgCode, data });
 }
 
 export function updateOrganizationStatus(orgCode: string, status: AdminOrgInputs["updateStatus"]["status"]) {
-  return runAdminMutation(() => apiClient.admin.organization.updateStatus.mutate({ orgCode, status }));
+  return apiClient.admin.organization.updateStatus.mutate({ orgCode, status });
 }
 
 export function deleteOrganization(orgCode: string) {
-  return runAdminMutation(() => apiClient.admin.organization.delete.mutate({ orgCode }));
+  return apiClient.admin.organization.delete.mutate({ orgCode });
 }
