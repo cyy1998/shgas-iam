@@ -1,10 +1,12 @@
-import { z } from "zod";
-import type { MaintenanceRemovalRedis, MaintenanceScanInput, MaintenanceScanRedis } from "./storage/maintenance-scan";
 import {
   createMaintenanceInventory,
   createMaintenanceRemoval,
   createMaintenanceVerifier,
-} from "./storage/maintenance-scan";
+  type MaintenanceRemovalRedis,
+  type MaintenanceScanInput,
+  type MaintenanceScanRedis,
+} from "@backend/platform/runtime/maintenance";
+import { z } from "zod";
 
 export {
   createMaintenanceInventory,

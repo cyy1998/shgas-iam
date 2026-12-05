@@ -9,6 +9,19 @@ export interface MaintenanceRemovalRedis extends MaintenanceScanRedis {
   unlink: (...keys: string[]) => Promise<number>;
 }
 
+export type RedisPrefixMaintenanceMode = "inventory" | "apply" | "verify";
+
+export interface RedisPrefixMaintenanceOptions {
+  readonly excludePrefixes?: readonly string[];
+}
+
+export interface RedisPrefixMaintenanceReport {
+  matching: number;
+  removed: number;
+  unknown: number;
+}
+
+const scanPageBudget = 100_000;
 const inputSchema = z
   .object({
     cursor: z.string().optional(),
@@ -34,12 +47,31 @@ function validatePage(page: unknown, prefix: string): asserts page is [string, s
     !Array.isArray(page[1]) ||
     page[1].some((key) => typeof key !== "string" || !key.startsWith(prefix))
   ) {
-    throw new Error("Session maintenance scan unavailable");
+    throw new Error("Redis maintenance scan unavailable");
   }
 }
 
-function createScanner(redis: MaintenanceScanRedis, ownerPrefix: string) {
+function createPageReader(prefix: string, options?: RedisPrefixMaintenanceOptions) {
+  const excludePrefixes = (options?.excludePrefixes ?? []).map((excluded) => {
+    const validated = validatePrefix(excluded);
+    if (!validated.startsWith(prefix) || validated === prefix) {
+      throw new Error("Redis maintenance exclusion must be a child prefix");
+    }
+    return validated;
+  });
+  return (page: unknown) => {
+    validatePage(page, prefix);
+    const [scan, keys] = page;
+    const found = excludePrefixes.length
+      ? keys.filter((key) => !excludePrefixes.some((excluded) => key.startsWith(excluded)))
+      : keys;
+    return { scan, found };
+  };
+}
+
+function createScanner(redis: MaintenanceScanRedis, ownerPrefix: string, options?: RedisPrefixMaintenanceOptions) {
   const prefix = validatePrefix(ownerPrefix);
+  const readPage = createPageReader(prefix, options);
   async function inspect(rawInput: MaintenanceScanInput = {}) {
     const input = inputSchema.parse(rawInput);
     const cursor =
@@ -50,8 +82,7 @@ function createScanner(redis: MaintenanceScanRedis, ownerPrefix: string) {
     const page = cursor.pending.length
       ? [cursor.scan, cursor.pending]
       : await redis.scan(cursor.scan, "MATCH", `${prefix}*`, "COUNT", String(limit));
-    validatePage(page, prefix);
-    const [scan, found] = page;
+    const { scan, found } = readPage(page);
     // COUNT is a hint: retain overflow so each destructive page remains bounded.
     const keys = [...new Set(found.slice(0, limit))];
     const pending = found.slice(limit);
@@ -69,13 +100,21 @@ function createScanner(redis: MaintenanceScanRedis, ownerPrefix: string) {
 }
 
 /** Inventory only observes key ownership; stored formats and Redis types are irrelevant. */
-export function createMaintenanceInventory(redis: MaintenanceScanRedis, prefix: string) {
-  return { inventory: createScanner(redis, prefix).inventory };
+export function createMaintenanceInventory(
+  redis: MaintenanceScanRedis,
+  prefix: string,
+  options?: RedisPrefixMaintenanceOptions,
+) {
+  return { inventory: createScanner(redis, prefix, options).inventory };
 }
 
 /** Writers must be drained before removal; only an independent scan proves completion. */
-export function createMaintenanceRemoval(redis: MaintenanceRemovalRedis, prefix: string) {
-  const scanner = createScanner(redis, prefix);
+export function createMaintenanceRemoval(
+  redis: MaintenanceRemovalRedis,
+  prefix: string,
+  options?: RedisPrefixMaintenanceOptions,
+) {
+  const scanner = createScanner(redis, prefix, options);
   return {
     inventory: scanner.inventory,
     async apply(input: MaintenanceScanInput = {}) {
@@ -86,7 +125,7 @@ export function createMaintenanceRemoval(redis: MaintenanceRemovalRedis, prefix:
         try {
           const result = await redis.unlink(...page.keys);
           if (!Number.isSafeInteger(result) || result < 0 || result > page.keys.length) {
-            throw new Error("Session removal response unavailable");
+            throw new Error("Redis removal response unavailable");
           }
           removed = result;
         } catch {
@@ -100,8 +139,13 @@ export function createMaintenanceRemoval(redis: MaintenanceRemovalRedis, prefix:
 }
 
 /** Verification is a fresh complete pass and needs only SCAN. */
-export function createMaintenanceVerifier(redis: MaintenanceScanRedis, ownerPrefix: string) {
+export function createMaintenanceVerifier(
+  redis: MaintenanceScanRedis,
+  ownerPrefix: string,
+  options?: RedisPrefixMaintenanceOptions,
+) {
   const prefix = validatePrefix(ownerPrefix);
+  const readPage = createPageReader(prefix, options);
   return {
     async verify(signal?: AbortSignal) {
       let matching = 0;
@@ -109,14 +153,47 @@ export function createMaintenanceVerifier(redis: MaintenanceScanRedis, ownerPref
       let pages = 0;
       do {
         signal?.throwIfAborted();
-        if (++pages > 100000) throw new Error("Session verification scan limit exceeded");
+        if (++pages > scanPageBudget) throw new Error("Redis verification scan limit exceeded");
         const page = await redis.scan(cursor, "MATCH", `${prefix}*`, "COUNT", "100");
         signal?.throwIfAborted();
-        validatePage(page, prefix);
-        cursor = page[0];
-        matching += page[1].length;
+        const { scan, found } = readPage(page);
+        cursor = scan;
+        matching += found.length;
       } while (cursor !== "0");
       return { matching };
     },
+  };
+}
+
+export function createRedisPrefixMaintenanceScope(
+  redis: MaintenanceRemovalRedis,
+  prefix: string,
+  mode: RedisPrefixMaintenanceMode,
+  signal: AbortSignal,
+  options?: RedisPrefixMaintenanceOptions,
+): () => Promise<RedisPrefixMaintenanceReport> {
+  if (mode === "verify") {
+    const { verify } = createMaintenanceVerifier(redis, prefix, options);
+    return async () => ({ ...(await verify(signal)), removed: 0, unknown: 0 });
+  }
+  const runPage =
+    mode === "apply"
+      ? createMaintenanceRemoval(redis, prefix, options).apply
+      : createMaintenanceInventory(redis, prefix, options).inventory;
+  return async () => {
+    const report: RedisPrefixMaintenanceReport = { matching: 0, removed: 0, unknown: 0 };
+    let cursor = "0";
+    let pages = 0;
+    do {
+      signal.throwIfAborted();
+      if (++pages > scanPageBudget) throw new Error("Redis cleanup page budget exhausted");
+      const page: Awaited<ReturnType<typeof runPage>> & { removed?: number } = await runPage({ cursor });
+      signal.throwIfAborted();
+      cursor = page.nextCursor;
+      report.matching += page.matching;
+      report.removed += page.removed ?? 0;
+      report.unknown += page.unknown;
+    } while (cursor !== "0");
+    return report;
   };
 }
