@@ -4,7 +4,7 @@ import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
-import type { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/wechat-qr";
+import type { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/auth";
 import {
   type createOidcWechatQrContinuation,
   OidcProtocolError,

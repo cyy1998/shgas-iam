@@ -7,6 +7,7 @@ import {
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
+import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/session-kernel";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { createCustomSsoState } from "./state";
@@ -45,20 +46,8 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
         }
         return { accepted, client: snapshot, expiresAt };
       }
-      async function root(token?: string, failOnIdentityMismatch = false) {
-        if (!token) return null;
-        try {
-          const result = await sessions.resolveUserSession(token);
-          if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
-          if (result.status !== "resolved") return null;
-          const user = result.value.userSession;
-          await operation.acquireForSession({
-            principalSessionId: user.userSessionId,
-            subjectIdentifier: user.subjectIdentifier,
-            subjectContext: user.subjectContext,
-          });
-          return result.value;
-        } catch (error) {
+      function root(token?: string, failOnIdentityMismatch = false) {
+        function onRootError(error: unknown): null {
           if (
             failOnIdentityMismatch &&
             error instanceof SubjectAccessOperationDeniedError &&
@@ -70,6 +59,10 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
           if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
           throw error;
         }
+        return resolveOptionalPermittedRootSession(sessions, operation, token, {
+          onLookupError: onRootError,
+          onPermissionError: onRootError,
+        });
       }
       return {
         client,

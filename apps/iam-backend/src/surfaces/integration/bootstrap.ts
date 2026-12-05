@@ -24,18 +24,21 @@ import {
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
-import { acquireIamRootClient, type ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
-import { createSessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
+import { createSessionKernel } from "@backend/identity/session-kernel";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import {
   createSubjectAccessStore,
+  IamRootClientUnauthorizedError,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
+import {
+  createIamRootSessionService,
+  createSubjectAccessRuntime,
+} from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
@@ -44,7 +47,7 @@ import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
-import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
@@ -96,8 +99,6 @@ export function createDatabaseResource(
   };
 }
 
-class IamClientRejectedError extends AuthzUnauthorizedError {}
-
 function createIntegrationSubjectAccess(
   redis: Redis,
   sessionConfig: Env["sessionKernel"],
@@ -110,39 +111,29 @@ function createIntegrationSubjectAccess(
     assertOperationActive: requireSubjectAccessOperation,
   });
   const { operations } = createSubjectAccessRuntime(kernel, store);
+  const iamRoots = createIamRootSessionService({ kernel, clients });
 
   const authenticate = createPublicAuthenticationHandler<undefined>({
     async runWithAuthentication(token, clientCode, deliver) {
       if (clientCode !== "iam") throw new AuthzUnauthorizedError("非法访问");
 
       await operations.run(async (operation) => {
-        const result = await kernel
-          .forOperation(operation)
-          .resolveUserSession(token)
-          .catch((error: unknown) => {
-            if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-            throw error;
-          });
-        if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
-        if (result.status !== "resolved") throw new AuthzUnauthorizedError("未登录");
-        const user = result.value.userSession;
-        await operation.acquireForSession({
-          principalSessionId: user.userSessionId,
-          subjectIdentifier: user.subjectIdentifier,
-          subjectContext: user.subjectContext,
+        const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token, {
+          rejectedMessage: "非法访问",
         });
-        const client = await acquireIamRootClient(clients);
-        if (client.kind === "maintenance") throw new AuthzMaintenanceError();
-        if (client.kind !== "accepted") throw new IamClientRejectedError("非法访问");
         await deliver({
-          authenticationContext: { subjectIdentifier: user.subjectIdentifier, authenticatedClientCode: clientCode },
+          authenticationContext: {
+            subjectIdentifier: observation.userSession.subjectIdentifier,
+            authenticatedClientCode: clientCode,
+          },
           subjectDeliveryCapability: undefined,
         });
       });
     },
     runWithCapability: (_context, _capability, next) => next(),
     mapRetryableError: mapRetryableUnavailableError,
-    shouldPreserveSessionCookie: (error, clientCode) => clientCode !== "iam" || error instanceof IamClientRejectedError,
+    shouldPreserveSessionCookie: (error, clientCode) =>
+      clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
     retryAfterSeconds: 3,
   });
   return { authenticate };

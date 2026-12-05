@@ -6,6 +6,7 @@ import {
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,
 } from "@backend/identity/subject-access";
+import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/session-kernel";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
 import { createOidcState, digest, type OidcStateRedis } from "./state";
@@ -53,31 +54,22 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         const { ssoConfig, clientName, admissionEnabled, admissionFilter } = snapshot.value;
         return { ssoConfig, clientName, admissionEnabled, admissionFilter };
       }
-      async function root(token?: string, failOnIdentityMismatch = false) {
-        if (!token) return null;
-        const result = await sessions.resolveUserSession(token);
-        if (result.status === "corrupt")
-          throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
-        if (result.status !== "resolved") return null;
-        const user = result.value.userSession;
-        try {
-          await operation.acquireForSession({
-            principalSessionId: user.userSessionId,
-            subjectIdentifier: user.subjectIdentifier,
-            subjectContext: user.subjectContext,
-          });
-        } catch (error) {
-          if (
-            failOnIdentityMismatch &&
-            error instanceof SubjectAccessOperationDeniedError &&
-            error.reason === "identity_mismatch"
-          ) {
-            throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
-          }
-          if (error instanceof SubjectAccessDisabledError) return null;
-          throw error;
-        }
-        return result.value;
+      function root(token?: string, failOnIdentityMismatch = false) {
+        const unavailable = () => new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
+        return resolveOptionalPermittedRootSession(sessions, operation, token, {
+          corruptError: unavailable,
+          onPermissionError(error) {
+            if (
+              failOnIdentityMismatch &&
+              error instanceof SubjectAccessOperationDeniedError &&
+              error.reason === "identity_mismatch"
+            ) {
+              throw unavailable();
+            }
+            if (error instanceof SubjectAccessDisabledError) return null;
+            throw error;
+          },
+        });
       }
       async function continuation(handle: string, browser: OidcBrowserInput) {
         const saved = await state.readContinuation(handle, browser.browserBinding ?? "");

@@ -2,11 +2,6 @@ import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backe
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
 import {
-  createSubjectFactsLoggerObservability,
-  createSubjectFactsReader,
-  createSubjectFactsRedisCache,
-} from "@backend/documents/core/user/subject-facts";
-import {
   createUserDocumentRecorder,
   createUserDocumentWriteResources,
   type UserDocumentJobProducer,
@@ -41,7 +36,6 @@ import {
   createWechatQrState,
 } from "@backend/identity/authentication/wechat-qr";
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
 import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
 import { createUserPasswordHelper } from "@backend/identity/credentials/password-hasher";
 import {
@@ -58,10 +52,11 @@ import {
   createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
+import {
+  createIamRootSessionService,
+  createSubjectAccessRuntime,
+} from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
@@ -81,11 +76,12 @@ import { createPasswordHasher } from "@backend/platform/runtime/password-hasher"
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
-import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
-import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
-import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
-import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
-import { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/wechat-qr";
+import {
+  createCustomSsoTokenAuthenticator,
+  createCustomSsoWechatQrContinuation,
+  InvalidSsoClientError,
+  shouldPreserveCustomSsoSessionCookie,
+} from "@backend/protocols/custom-sso/auth";
 import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
@@ -105,7 +101,6 @@ import {
 } from "@backend/surfaces/auth/routes/sso/wechat-qr.http";
 import { createWechatQrContinuationHttp } from "@backend/surfaces/auth/routes/sso/wechat-qr-continuation.http";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { sleep } from "bun";
 import type { MiddlewareHandler } from "hono";
 import type { Logger } from "pino";
@@ -206,11 +201,6 @@ function createAuthApiRoutes(options: {
     },
   });
   const { operations, revocation: sessionRevocation } = createSubjectAccessRuntime(kernel, subjectAccess);
-  const subjectFacts = createSubjectFactsReader({
-    db,
-    cache: createSubjectFactsRedisCache(redis),
-    observability: createSubjectFactsLoggerObservability(logger),
-  });
   const clientService = createGenericClientCache({
     redis,
     schema: GenericClientRuntimeDtoSchema,
@@ -220,7 +210,6 @@ function createAuthApiRoutes(options: {
     redis,
     source: createClientSnapshotRepository(db),
   });
-  const credentials = createClientSecretAuthenticator(clientSnapshots.credential);
 
   const smsChallenge = createSmsChallengeService({
     redis: smsChallengeRedis,
@@ -314,44 +303,27 @@ function createAuthApiRoutes(options: {
   const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis);
 
   const retryAfterSeconds = env.sso.projectionRetryAfterSeconds;
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-    subjectFacts,
-    assertPermission: (operation, subjectIdentifier) =>
-      requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
-  });
   const clients = clientSnapshots.client;
-  const roots = createRootSessionService({ kernel, clients, projection });
-  const applicationSessions = createCustomSsoOperations({
+  const iamRoots = createIamRootSessionService({ kernel, clients });
+  const customSsoTokens = createCustomSsoTokenAuthenticator({
     kernel,
     clients,
-    projection,
-    credentials,
     redis,
     namespace: env.sessionKernel.namespace,
-    tokenTtlSeconds: env.sessionKernel.clientSessionTtlSeconds,
-    business: { audit: auditLogWriter, logger },
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const config = { userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: (token) =>
       operations.run(async (operation) => {
-        try {
-          const { observation } = await roots.forOperation(operation).resolvePermittedRoot(token);
-          return {
-            subjectIdentifier: observation.userSession.subjectIdentifier,
-            remainingSeconds: observation.remainingSeconds,
-          };
-        } catch (error) {
-          if (error instanceof AuthzUnauthorizedError) return null;
-          if (error instanceof SubjectAccessOperationDeniedError) {
-            if (error.reason === "identity_mismatch") throw new SubjectAccessUnavailableError(error);
-            return null;
-          }
-          throw error;
-        }
+        const observation = await iamRoots.forOperation(operation).resolveOptionalPermittedRoot(token);
+        if (!observation) return null;
+        return {
+          subjectIdentifier: observation.userSession.subjectIdentifier,
+          remainingSeconds: observation.remainingSeconds,
+        };
       }),
-    logout: (token) => operations.run(async (operation) => await roots.forOperation(operation).logout(token)),
+    logout: (token) => operations.run((operation) => iamRoots.forOperation(operation).logout(token)),
   };
   const protectedLogin = {
     auditLogWriter,
@@ -452,12 +424,22 @@ function createAuthApiRoutes(options: {
   account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
-    createPublicAuthenticationHandler<unknown>({
+    createPublicAuthenticationHandler<undefined>({
       shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {
-          const sessions = clientCode === "iam" ? roots : applicationSessions;
-          await deliver(await sessions.forOperation(operation).resolvePublicAuthentication(token, clientCode));
+          if (clientCode !== "iam") {
+            await deliver(await customSsoTokens.forOperation(operation).authenticatePublicToken(token, clientCode));
+            return;
+          }
+          const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token);
+          await deliver({
+            authenticationContext: {
+              subjectIdentifier: observation.userSession.subjectIdentifier,
+              authenticatedClientCode: clientCode,
+            },
+            subjectDeliveryCapability: undefined,
+          });
         }),
       runWithCapability: async (_context, _capability, next) => await next(),
       retryAfterSeconds,

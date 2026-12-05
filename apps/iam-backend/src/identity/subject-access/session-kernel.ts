@@ -3,6 +3,7 @@ import { createSubjectAccessSessionRevocation } from "./adapters/session-kernel.
 import { createSubjectAccessOperations, type SubjectAccessOperation } from "./operation";
 import type { SubjectAccessReadPort } from "./operation.port";
 
+export { createIamRootSessionService, resolveOptionalPermittedRootSession } from "./root-session";
 export { createSubjectAccessSessionRevocation };
 
 export function createSubjectAccessRuntime(

@@ -1,4 +1,4 @@
-export { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
+export { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
 export type { SubjectAccessOperation, SubjectAccessPermission, SubjectAccessSessionTarget } from "./operation";
 export {
   createSubjectAccessOperations,

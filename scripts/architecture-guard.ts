@@ -3,7 +3,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
-import { analyzeEntrypointReachability, oidcContinuationModules } from "./entrypoint-audit.ts";
+import { analyzeEntrypointReachability, customSsoAuthModules, oidcContinuationModules } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
@@ -203,7 +203,7 @@ const namedInterfacesByOwner = {
     "custom-sso/redirect-url.validator.ts",
     "custom-sso/root-session.ts",
     "custom-sso/subject-delivery.ts",
-    "custom-sso/wechat-qr.ts",
+    "custom-sso/auth.ts",
     "oidc/authorization.ts",
     "oidc/client-auth-rate-limit.ts",
     "oidc/errors.ts",
@@ -1075,6 +1075,7 @@ function checkBackendModuleBoundaries(
     const auth = isAtOrBelow(file, authSource) || file === authEntry;
     const oidc = isAtOrBelow(file, oidcSource);
     const customSso = isAtOrBelow(file, customSsoSource);
+    const customSsoAuth = customSso && customSsoAuthModules.has(stripExt(file.slice(customSsoSource.length + 1)));
     const continuation = oidc && oidcContinuationModules.has(stripExt(file.slice(oidcSource.length + 1)));
     const ownsRoleAssignmentAccess = roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(file, dir));
     const canReadRoleAssignments =
@@ -1117,6 +1118,26 @@ function checkBackendModuleBoundaries(
           file,
           line,
           `OIDC continuation must remain independent of the full OIDC runtime: "${moduleSpecifier}".`,
+        );
+      }
+      if (auth && isAtOrBelow(target, customSsoSource) && target !== `${customSsoSource}/auth`) {
+        report(
+          "custom-sso-auth-boundary",
+          file,
+          line,
+          `Auth may only ${depOp(declaration)} the Custom SSO auth interface ("protocols/custom-sso/auth"): "${moduleSpecifier}".`,
+        );
+      }
+      if (
+        customSsoAuth &&
+        isAtOrBelow(target, customSsoSource) &&
+        !customSsoAuthModules.has(target.slice(customSsoSource.length + 1))
+      ) {
+        report(
+          "custom-sso-auth-boundary",
+          file,
+          line,
+          `The Custom SSO auth interface must remain independent of the full Custom SSO runtime: "${moduleSpecifier}".`,
         );
       }
       const dedicatedSchema =

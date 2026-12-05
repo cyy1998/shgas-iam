@@ -18,6 +18,19 @@ export const oidcContinuationModules: ReadonlySet<string> = new Set([
   "wire",
 ]);
 
+export const customSsoAuthModules: ReadonlySet<string> = new Set([
+  "auth",
+  "authorization.error",
+  "client-delivery.error",
+  "protocol-validation.error",
+  "internal/traffic-gate",
+  "protocol/continuation",
+  "protocol/state",
+  "protocol/state-redis",
+  "protocol/token-authentication",
+  "protocol/token-state",
+]);
+
 type AllowedPathRule = Readonly<{
   prefix: string;
   modules: ReadonlySet<string>;
@@ -33,8 +46,16 @@ type RoleAuditRule = Readonly<{
 const roles: Record<string, RoleAuditRule> = {
   auth: {
     entry: `${backendSource}/entry/auth.ts`,
-    paths: [`${backendSource}/directory/delegation`, `${backendSource}/documents/filter-engine`, "worker-module"],
-    allowedPaths: [{ prefix: `${backendSource}/protocols/oidc`, modules: oidcContinuationModules }],
+    paths: [
+      `${backendSource}/directory/delegation`,
+      `${backendSource}/documents/core/user/subject-facts`,
+      `${backendSource}/documents/filter-engine`,
+      "worker-module",
+    ],
+    allowedPaths: [
+      { prefix: `${backendSource}/protocols/oidc`, modules: oidcContinuationModules },
+      { prefix: `${backendSource}/protocols/custom-sso`, modules: customSsoAuthModules },
+    ],
     imports: ["oidc-provider", "jose", "@trpc/server", "@bull-board/*"],
   },
   sso: {
