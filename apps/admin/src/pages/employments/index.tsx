@@ -7,7 +7,7 @@ import { type EmploymentVo, searchEmployments } from "@admin/services/employment
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { type EmploymentStatus, getEmploymentStatusOptions, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import { Alert, Button, Input, message, Select, Tag } from "antd";
+import { Button, Input, message, Select, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 
@@ -50,7 +50,6 @@ function formatPosition(row: EmploymentVo) {
 
 export default function EmploymentsPage() {
   const access = useAccess();
-  const [committedWarning, setCommittedWarning] = useState<string>();
   const actionRef = useRef<ActionType>(undefined);
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState<EmploymentFilters>({});
@@ -161,7 +160,6 @@ export default function EmploymentsPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      {committedWarning && <Alert type="warning" showIcon title={committedWarning} />}
       <ProTable<EmploymentVo>
         className="iam-admin-list"
         defaultSize="small"
@@ -301,11 +299,6 @@ export default function EmploymentsPage() {
       />
 
       <EmploymentFormModal
-        onCommitted={async (error) => {
-          setCommittedWarning(error.message);
-          setFormOpen(false);
-          await actionRef.current?.reload();
-        }}
         open={formOpen}
         presetUsername={formPresetUsername}
         presetName={formPresetName}

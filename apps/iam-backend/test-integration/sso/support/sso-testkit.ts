@@ -9,14 +9,13 @@ import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import {
-  createSubjectAccessBarrier,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
   type SubjectAccessOperation,
-  type SubjectAccessOperationBarrierPort,
+  type SubjectAccessReadPort,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { relations } from "@backend/platform/db/relations";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -96,10 +95,10 @@ export function createTestUserSession(
   subjectIdentifier: string,
 ) {
   return operations.run(async (operation) => {
-    const permission = await operation.acquireForAuthentication(subjectIdentifier);
+    const subjectContext = await operation.acquireForLogin(subjectIdentifier);
     const { bearer } = await kernel.forOperation(operation).createUserSession({
       subjectIdentifier,
-      subjectContext: operation.getSubjectContext(permission),
+      subjectContext,
       amr: ["pwd"],
     });
     return bearer;
@@ -123,25 +122,35 @@ export async function createWarmSubjectFixture(
     const redis = scope.clients.reader;
     const subjectIdentifier = randomUUID();
     const now = new Date();
-    const keyPrefix = `${scope.keyPrefix}barrier:`;
-    const cache = createSubjectFactsRedisCache(redis, { keyPrefix: `${scope.keyPrefix}facts:` });
-    const store = createRedisSubjectAccessStore({ redis, keyPrefix });
+    const cache = createSubjectFactsRedisCache(redis);
     const observations = { barrierHits: 0, barrierMisses: 0, factsHits: 0, factsSourceReads: 0, factsSql: 0 };
-    const barrier = createSubjectAccessBarrier({
-      clock: { nowDate: () => new Date() },
-      random: { uuid: randomUUID },
-      store: {
-        ...store,
-        async read(subject) {
-          const record = await store.read(subject);
-          if (record === null) observations.barrierMisses++;
-          else observations.barrierHits++;
-          return record;
-        },
-      },
-    });
     const sql = postgres({ host: "127.0.0.1", port: 1, connect_timeout: 1 });
     resources.registerCleanup(() => sql.end());
+    const db = drizzle({ client: sql, relations });
+    const store = createSubjectAccessStore({
+      db,
+      redis: {
+        async get(key) {
+          const cached = await redis.get(key);
+          if (cached === null) observations.barrierMisses++;
+          else observations.barrierHits++;
+          return cached;
+        },
+        set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
+        del: (key) => redis.del(key),
+      },
+    });
+    await redis.set(
+      `iam:subject-access:v1:${subjectIdentifier}`,
+      JSON.stringify({
+        kind: "present",
+        subjectIdentifier,
+        enabled: true,
+        accessVersion: 1,
+      }),
+      "EX",
+      15,
+    );
     const subjectFacts = createSubjectFactsReader({
       cache,
       db: drizzle({
@@ -160,11 +169,7 @@ export async function createWarmSubjectFixture(
         },
       },
     });
-    await createSubjectAccessBootstrap({ redis, keyPrefix, random: { uuid: randomUUID } }).seedMany(
-      [{ subjectIdentifier, state: "enabled" }],
-      now,
-    );
-    await cache.publish({
+    await cache.write({
       kind: "document",
       userId,
       schemaVersion: 2,
@@ -174,7 +179,7 @@ export async function createWarmSubjectFixture(
       facts: { profile, employments: [] },
     });
     apiRedis.registerStopExecutor(resources.close);
-    return { subject: { subjectIdentifier, barrier, subjectFacts }, observations };
+    return { subject: { subjectIdentifier, store, subjectFacts }, observations };
   } catch (error) {
     return await resources.cleanupAfterFailure(error);
   }
@@ -186,7 +191,7 @@ export interface CustomSsoFixtureOptions {
   failureEffectTimeoutMs?: number;
   continuationTtlSeconds?: number;
   subjectIdentifier?: string;
-  barrier?: SubjectAccessOperationBarrierPort;
+  store?: SubjectAccessReadPort;
   subjectFacts?: { read: (subject: string) => Promise<SubjectFactsSnapshot | null> };
   businessClientCode?: string;
   clients?: CustomSsoCompositionOptions["authorization"]["clients"];
@@ -204,7 +209,7 @@ export async function customSsoFixture(
     failureEffectTimeoutMs,
     continuationTtlSeconds = 60,
     subjectIdentifier = randomUUID(),
-    barrier,
+    store,
     subjectFacts,
     businessClientCode = "app",
     clients,
@@ -225,7 +230,7 @@ export async function customSsoFixture(
     scope.close = close;
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const state = {
-      generation: randomUUID(),
+      generation: 1,
       permission: "enabled",
       permissionReads: 0,
       factsReads: 0,
@@ -263,12 +268,12 @@ export async function customSsoFixture(
     const loggerOptions = { logger, loginEndpoint: "/portal/login", retryAfterSeconds: 3 };
     const { operations } = createSubjectAccessRuntime(
       kernel,
-      barrier ?? {
-        async readCommittedTransitionId() {
+      store ?? {
+        async read() {
           state.permissionReads++;
           if (state.permission === "disabled") throw new SubjectAccessDisabledError();
           if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
-          return state.generation;
+          return { kind: "present", enabled: true, accessVersion: state.generation };
         },
       },
     );
@@ -395,7 +400,7 @@ export interface OidcFixtureOptions {
   listen?: boolean;
   tokenTtlSeconds?: number;
   subjectIdentifier?: string;
-  barrier?: SubjectAccessOperationBarrierPort;
+  store?: SubjectAccessReadPort;
   subjectFacts?: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   secureCookies?: boolean;
   clientAuthWindowSeconds?: number;
@@ -413,7 +418,7 @@ export async function oidcFixture(
     listen = false,
     tokenTtlSeconds = 45,
     subjectIdentifier = randomUUID(),
-    barrier,
+    store,
     subjectFacts,
     secureCookies = true,
     clientAuthWindowSeconds,
@@ -433,8 +438,9 @@ export async function oidcFixture(
     ]);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const clientId = `oidc-${randomUUID()}`;
-    const generation = randomUUID();
+    const credentialId = randomUUID();
     const state = {
+      generation: 1,
       permission: "enabled",
       reads: 0,
       acquisitions: 0,
@@ -481,7 +487,7 @@ export async function oidcFixture(
           state.credentialReads++;
           return {
             secret: "current secret:+",
-            credentialId: generation,
+            credentialId,
             updatedAt: new Date().toISOString(),
           };
         },
@@ -512,12 +518,12 @@ export async function oidcFixture(
     };
     const { operations } = createSubjectAccessRuntime(
       kernel,
-      barrier ?? {
-        async readCommittedTransitionId() {
+      store ?? {
+        async read() {
           state.reads++;
           if (state.permission === "disabled") throw new SubjectAccessDisabledError();
           if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
-          return generation;
+          return { kind: "present", enabled: true, accessVersion: state.generation };
         },
       },
     );

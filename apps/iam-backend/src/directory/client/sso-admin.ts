@@ -5,6 +5,7 @@ import {
   buildAdminResourceAudit,
   createAdminAuditWriter,
 } from "@backend/directory/admin/audit";
+import { createAdminMutation } from "@backend/directory/admin/mutation";
 import {
   ClientHasOpenDelegationError,
   ClientHasRoleError,
@@ -17,7 +18,11 @@ import type { SourceTx } from "@backend/platform/unit-of-work";
 import { ClientSsoCallbackType, type ClientSsoConfig, ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
 import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
-import { type CreateAdminClientMutationOptions, createAdminClientMutation } from "./internal/client-mutation";
+import {
+  type BindAdminClientMutationTarget,
+  type CreateAdminClientMutationOptions,
+  createAdminClientMutation,
+} from "./internal/client-mutation";
 import { createClientSsoRepository } from "./internal/postgres";
 import type { ClientSsoRecord, ClientSsoSave, ClientSsoStorageUpdate } from "./internal/sso-types";
 import { ClientSsoSaveSchema, ClientSsoSelectSchema, toClientSsoAdminDto } from "./sso-schema";
@@ -48,23 +53,30 @@ export function bindClientSsoTransaction(tx: SourceTx) {
 export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindClientSsoTransaction) {
   const createCredential = deps.createCredential ?? createClientSsoCredential;
   const mutation = createAdminClientMutation(deps);
+  const deletion = createAdminMutation<SourceTx & { bindTarget: BindAdminClientMutationTarget }>({
+    transaction: (command, options) =>
+      mutation.transaction((tx, bindTarget) => command({ ...tx, bindTarget }), options),
+  });
   async function detail(clientCode: string) {
     const client = await deps.client.getDetail(clientCode);
     if (!client) throw new ClientNotFoundError();
     return client;
   }
 
-  async function deleteClient(clientCode: string, auditContext?: AdminAuditContext) {
+  async function deleteClient(
+    clientCode: string,
+    auditContext?: AdminAuditContext,
+  ): Promise<{ changed: boolean; result: null }> {
     const termination = deps.sessionTermination;
     if (!termination) throw new Error("Client session termination must be configured");
-    return await mutation.transaction(async (tx, bindTarget) => {
+    return await deletion.transaction(async (tx) => {
       const { client: repository, audit } = bind(tx);
       const client = await repository.lock(clientCode, true);
       if (!client) throw new ClientNotFoundError();
       if (!client.isDelete && (await repository.hasOpenDelegations(client.id)))
         throw new ClientHasOpenDelegationError();
       if (!client.isDelete && (await repository.hasUndeletedRoles(client.id))) throw new ClientHasRoleError();
-      return await bindTarget(client.clientCode, async () => {
+      return await tx.bindTarget(client.clientCode, async () => {
         const changed = !client.isDelete;
         if (changed && !(await repository.update(client.clientCode, { isDelete: true })))
           throw new Error("Locked Client disappeared during deletion");
@@ -81,7 +93,7 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
             auditContext,
           ),
         );
-        tx.afterCommit.required("admin.client.sessions.terminate", async () => {
+        tx.afterCommit.bestEffort("admin.client.sessions.terminate", async () => {
           await termination.revokeClientSessions(client.clientCode);
         });
         return { changed, result: null };

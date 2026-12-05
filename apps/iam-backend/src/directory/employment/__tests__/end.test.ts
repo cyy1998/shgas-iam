@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { relations } from "@backend/platform/db/relations";
 import type { Employment } from "@backend/platform/db/schema/public";
-import {
-  consumeTransactionRollbackConfirmation,
-  createUnitOfWork,
-  type SourceTx,
-} from "@backend/platform/unit-of-work";
+import { createUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus } from "@iam/contracts-core";
-import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -53,7 +47,7 @@ function setup(
         return result;
       },
     },
-    logger: { error: () => undefined, warn: () => undefined },
+    logger: { warn: () => undefined },
     createTxPorts: (db, { observability }) => ({ db, observability }),
   });
   const command = createEndEmployment(
@@ -188,27 +182,26 @@ test("an already ended Employment retains its cutoff and records only the intent
   ]);
 });
 
-test("a required task failure reports committed Employment End", async () => {
+test("a post-commit task failure preserves Employment End success", async () => {
   const { command, events } = setup({
     afterCommit(tx) {
-      tx.afterCommit.required("required test effect", () => {
+      tx.afterCommit.bestEffort("test effect", () => {
         throw new Error("unavailable");
       });
     },
   });
 
-  const error = await captureRejection(command.execute({ employmentId: employment.id }));
-  expect(error).toBeInstanceOf(AdminMutationCommittedError);
-  expect(error).toMatchObject({ code: DirectoryErrorCode.AdminMutationCommitted });
+  const result = await command.execute({ employmentId: employment.id });
+  expect(result).toEqual({ changed: true, result: null });
   expect(events.at(-1)).toBe("commit");
 });
 
-test("an Outbox recording failure preserves rollback confirmation and discards registered work", async () => {
+test("an Outbox recording failure discards registered work", async () => {
   const sentinel = new Error("outbox unavailable");
   let taskRan = false;
   const { command, events } = setup({
     afterCommit(tx) {
-      tx.afterCommit.required("required test effect", () => {
+      tx.afterCommit.bestEffort("test effect", () => {
         taskRan = true;
       });
     },
@@ -217,7 +210,6 @@ test("an Outbox recording failure preserves rollback confirmation and discards r
 
   const error = await captureRejection(command.execute({ employmentId: employment.id }));
   expect(error).toBe(sentinel);
-  expect(consumeTransactionRollbackConfirmation(error)).toBe(true);
   expect(events.at(-1)).toBe("outbox");
   expect(taskRan).toBe(false);
 });

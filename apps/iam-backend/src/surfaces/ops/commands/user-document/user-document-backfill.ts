@@ -58,7 +58,6 @@ async function main(args: string[], context: CommandContext) {
         limit: env.userDocument.backfillBatchSize,
       });
       const maintenance = composition.maintenance;
-      if (!maintenance) throw new Error("User Document maintenance is required");
       return await runUserDocumentBackfillCommand({ maintenance, logger, config: { batchSize } }, signal);
     },
   });

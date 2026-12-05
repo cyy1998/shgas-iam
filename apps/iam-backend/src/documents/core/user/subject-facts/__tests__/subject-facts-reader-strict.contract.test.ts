@@ -37,7 +37,7 @@ test("reads cached canonical paths and responsibilities without PostgreSQL", asy
   });
   const reader = createSubjectFactsReader({
     db: { select } as never,
-    cache: { read: async () => JSON.stringify(record()), publish: async () => ({ status: "published" }) },
+    cache: { read: async () => JSON.stringify(record()), write: async () => ({ status: "published" }) },
   });
   const facts = await reader.read(row().subjectIdentifier);
   expect(facts).toMatchObject({
@@ -61,7 +61,7 @@ test("replaces a previous cache generation with Facts derived from the canonical
   const publish = mock(async () => ({ status: "published" as const }));
   const reader = createSubjectFactsReader({
     db: database([publicationRow(row("8"))]) as never,
-    cache: { read: async () => JSON.stringify({ ...published, schemaVersion: 4 }), publish },
+    cache: { read: async () => JSON.stringify({ ...published, schemaVersion: 4 }), write: publish },
   });
   const facts = await reader.read(published.subjectIdentifier);
   expect(facts).toMatchObject({
@@ -77,7 +77,7 @@ test("fails closed rather than filling a malformed canonical responsibility", as
   const publish = mock(async () => ({ status: "published" as const }));
   const reader = createSubjectFactsReader({
     db: database([malformed]) as never,
-    cache: { read: async () => null, publish },
+    cache: { read: async () => null, write: publish },
   });
   const facts = await reader.read(malformed.subjectIdentifier);
   expect(facts).toBeNull();

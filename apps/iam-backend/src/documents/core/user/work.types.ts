@@ -1,6 +1,6 @@
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
 import { z } from "zod";
-import { DOCUMENT_VERSION_PATTERN, isDocumentVersion } from "../version";
+import { DOCUMENT_VERSION_PATTERN } from "../version";
 
 export const USER_DOCUMENT_QUEUE_NAME = "user-document";
 export const MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE = 100;
@@ -39,13 +39,3 @@ export type UserDocumentJobPayload =
   | RebuildUserDocumentJobPayload
   | RebuildUserDocumentsBatchJobPayload
   | UserDocumentOutboxJobPayload;
-
-export interface UserDocumentPostPublicationTarget {
-  readonly userId: number;
-  readonly version: string;
-}
-
-export function assertUserDocumentPostPublicationTarget({ userId, version }: UserDocumentPostPublicationTarget) {
-  if (!Number.isSafeInteger(userId) || userId < 1 || !isDocumentVersion(version))
-    throw new TypeError("User Document post-publication requires a positive target and canonical version");
-}

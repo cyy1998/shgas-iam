@@ -21,12 +21,11 @@ const rpc = vi.hoisted(() => ({
 vi.mock("@admin/lib/api-client", () => ({ apiClient: { admin: { sessionManagement: rpc } } }));
 
 const unavailable = DirectoryErrorCode.AdminLoginStateUnavailable;
-const auditFailure = DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect;
 const unrelated = "ANOTHER_SERVICE_UNAVAILABLE";
 
 function transportError(serviceCode: string) {
   return Object.assign(new Error("private provider details"), {
-    data: { httpStatus: serviceCode === auditFailure ? 500 : 503, serviceCode },
+    data: { httpStatus: 503, serviceCode },
   });
 }
 
@@ -64,7 +63,6 @@ it.each([
 );
 
 it.each([
-  [auditFailure, "audit-failed-after-effect", "操作可能已生效，但审计记录失败"],
   [unavailable, "login-state-unavailable", "登录状态服务暂时不可用"],
   [unrelated, "request-failed", "临时登录限制解除失败"],
 ])("maps restriction release %s to a safe error without replay", async (code, kind, message) => {
@@ -78,7 +76,6 @@ it.each([
 });
 
 it.each([
-  [auditFailure, "audit-failed-after-effect", "操作可能已生效，但审计记录失败"],
   [DirectoryErrorCode.AdminSessionCurrentProtected, "current-session-protected", "当前管理会话受保护"],
   [unavailable, "login-state-unavailable", "登录状态服务暂时不可用"],
   [unrelated, "request-failed", "会话下线失败"],

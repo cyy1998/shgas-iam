@@ -66,16 +66,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
   const worker = createUserDocumentWorkerModule({
     db: getHarness().db,
     redis: { host: "localhost", port: 6379, db: 0 },
-    subjectFactsRedis: {
-      async eval() {
-        return 1;
-      },
-    },
-    subjectAccessRepair: {
-      async repairSubject() {
-        return { status: "stable" };
-      },
-    },
+    subjectFactsRedis: { get: async () => null, setex: async () => "OK", del: async () => 0 },
     logger,
     clock,
     config: { concurrency: 1, rebuildBatchSize: 10, backfillBatchSize: 10 },

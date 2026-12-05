@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { bindPurveyorFacts, getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
 import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
-import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -28,7 +27,7 @@ const subjectAccessMutationReceipts = [
     transitionId: "30000000-0000-4000-8000-000000000002",
     ownerToken: "40000000-0000-4000-8000-000000000002",
   },
-] satisfies readonly SubjectAccessMutationReceipt[];
+];
 
 let harness: DrizzlePostgresTestHarness;
 
@@ -344,21 +343,10 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
         if (receipt === undefined) throw new Error("Subject Access receipt fixture is exhausted");
         return receipt.subjectIdentifier;
       },
-      async runSubjectAccess(input) {
-        const receipt = subjectAccessMutationReceipts.find(
-          (candidate) => candidate.subjectIdentifier === input.subjectIdentifier,
-        );
-        if (receipt === undefined) {
-          throw new Error(
-            `Subject Access lifecycle received an unknown Subject Identifier: ${input.subjectIdentifier}`,
-          );
-        }
-        return await input.mutate(receipt);
-      },
       uow: createSourceUnitOfWork(harness.db, {
-        error: mock(() => undefined),
         warn: mock(() => undefined),
       }),
+      invalidateSubjectAccess: async () => {},
       getActiveUserByMobile: readExistingContact
         ? (mobile) => getActivePurveyorContact(harness.db, mobile)
         : mock(async () => null),
@@ -373,11 +361,6 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
           return user;
         },
       };
-    },
-    () => async (_receipt, mutation, resolveTarget) => {
-      const result = await mutation();
-      resolveTarget(result);
-      return result;
     },
   );
   return { auditEvents, useCase };

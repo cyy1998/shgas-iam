@@ -32,9 +32,7 @@ import {
 } from "../work.types";
 import { expandUserDocumentSource } from "./expand-user-document-source";
 import { createUserDocumentMaintenanceRepository } from "./user-document-maintenance.repository";
-import { createUserDocumentPostPublicationProcessor } from "./user-document-post-publication.processor";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";
-import type { SubjectAccessRepairPort, UserDocumentRebuildLoggerPort } from "./user-document-rebuild.processor";
 
 // Bound target parameters independently of the document builder's batch size.
 const SQL_TARGET_BATCH_SIZE = 1_000;
@@ -44,24 +42,18 @@ export interface UserDocumentJobProducerPort {
   enqueueRebuildJobs(inputs: RebuildUserDocumentJobPayload[]): Promise<{ enqueued: number; jobIds: string[] }>;
 }
 
-export interface UserDocumentUpdateInput<
-  TDocument extends PublishedUserDocument,
-  TFacts extends { subjectIdentifier: string; sourceVersion: string },
-> {
+export interface UserDocumentUpdateInput<TDocument extends PublishedUserDocument> {
   db: Database;
-  projection: UserDocumentProjectionBundle<TDocument, TFacts>;
+  projection: UserDocumentProjectionBundle<TDocument>;
   jobProducer: UserDocumentJobProducerPort;
-  subjectFactsPublisher: { publish(record: TFacts): Promise<{ status: "published" | "retained-newer" }> };
-  subjectAccessRepair: SubjectAccessRepairPort;
-  logger: UserDocumentRebuildLoggerPort;
   clock: { nowDate(): Date };
   batchSize: number;
+  subjectFactsCache: { invalidate(subjectIdentifier: string): Promise<void> };
 }
 
-export function createUserDocumentUpdateProcessor<
-  TDocument extends PublishedUserDocument,
-  TFacts extends { subjectIdentifier: string; sourceVersion: string },
->(input: UserDocumentUpdateInput<TDocument, TFacts>) {
+export function createUserDocumentUpdateProcessor<TDocument extends PublishedUserDocument>(
+  input: UserDocumentUpdateInput<TDocument>,
+) {
   if (!Number.isSafeInteger(input.batchSize) || input.batchSize < 1)
     throw new RangeError("User Document rebuild requires a positive safe batch size");
   const batchSize = Math.min(input.batchSize, MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE);
@@ -117,17 +109,17 @@ export function createUserDocumentUpdateProcessor<
     }
   }
 
-  const postPublication = createUserDocumentPostPublicationProcessor({
-    db: input.db,
-    projection: input.projection,
-    subjectFactsPublisher: input.subjectFactsPublisher,
-    subjectAccessRepair: input.subjectAccessRepair,
-    logger: input.logger,
-    clock: input.clock,
-    batchSize,
-  });
-
   type Publication = { document: TDocument } | { values: UserDocumentPublicationValues };
+
+  async function invalidatePublished(prepared: readonly PreparedDocumentPublication<Publication>[]) {
+    await Promise.allSettled(
+      prepared.map(({ document }) =>
+        input.subjectFactsCache.invalidate(
+          "values" in document ? document.values.subjectIdentifier : document.document.subjectIdentifier,
+        ),
+      ),
+    );
+  }
 
   function prepareValues(document: TDocument, request: DocumentRebuildRequest) {
     const profile = input.projection.parseDocumentRow(document);
@@ -198,17 +190,12 @@ export function createUserDocumentUpdateProcessor<
       const values = publicationValues(prepared);
       const written = await input.projection.createRowRepository(tx).upsertPreparedValues([values]);
       if (written.length !== 1) throw new Error("User Document publication is older than stored version");
-      await resetPostPublication(tx, written);
     },
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : userDocumentPublicationValues(publication.document),
     async publishMany(tx, prepared) {
       const values = prepared.map(publicationValues);
-      const written = await input.projection.createRowRepository(tx).upsertPreparedValues(values);
-      return await resetPostPublication(tx, written);
-    },
-    afterPublish: async (prepared) => {
-      await postPublication.process(prepared.targetId, prepared.version);
+      return await input.projection.createRowRepository(tx).upsertPreparedValues(values);
     },
     jobProducer: { enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries, enqueueRebuilds },
   });
@@ -221,19 +208,7 @@ export function createUserDocumentUpdateProcessor<
       const parsed = RebuildUserDocumentJobPayloadSchema.parse(payload);
       return { targetId: parsed.userId, version: parsed.version };
     });
-    const postReport = { completed: 0, skipped: 0, failed: 0, exhausted: 0 };
-    const report = await processor.processRebuildBatch(requests, {
-      batchSize,
-      async onPublished(published) {
-        const effects = await postPublication.processMany(
-          published.map(({ targetId: userId, version }) => ({ userId, version })),
-        );
-        postReport.completed += effects.completed;
-        postReport.skipped += effects.skipped;
-        postReport.failed += effects.failed;
-        postReport.exhausted += effects.exhausted;
-      },
-    });
+    const report = await processor.processRebuildBatch(requests, { batchSize, onPublished: invalidatePublished });
     if (report.failures.length) throw new AggregateError(report.failures, "User Document batch rebuild failed");
     return {
       status: "rebuilt" as const,
@@ -241,7 +216,6 @@ export function createUserDocumentUpdateProcessor<
       rebuilt: report.rebuilt,
       skipped: report.skipped,
       stale: report.stale,
-      postPublication: postReport,
     };
   }
 
@@ -255,7 +229,7 @@ export function createUserDocumentUpdateProcessor<
     },
     async publishPrepared(prepared: PreparedDocumentPublication<TDocument>) {
       const report = await processor.publishPreparedBatch([{ ...prepared, document: { document: prepared.document } }]);
-      for (const published of report.published) await postPublication.process(published.targetId, published.version);
+      await invalidatePublished(report.published);
       if (report.failed.length)
         throw new AggregateError(
           report.failed.map(({ error }) => error),
@@ -316,39 +290,6 @@ export function createUserDocumentUpdateProcessor<
         version: payload.version,
       };
     },
-    async repairFailedOrStale(options: DocumentRepairOptions & { force?: boolean }) {
-      const { force: _force, ...workOptions } = options;
-      const stages = await processor.repairFailedOrStale(workOptions);
-      options.signal?.throwIfAborted();
-      const post = await postPublication.repairFailedOrStale(options);
-      return {
-        ...stages,
-        postPublication: post,
-        failed: stages.failed + post.failed,
-        exhausted: post.exhausted,
-      };
-    },
-    async retryPostPublication(options: { userId: number; version: string; staleBefore: Date; signal?: AbortSignal }) {
-      const post = await postPublication.retryExhausted(options);
-      return { enqueued: 0, failed: post.failed, exhausted: post.exhausted, postPublication: post };
-    },
+    repairFailedOrStale: (options: DocumentRepairOptions) => processor.repairFailedOrStale(options),
   };
-}
-
-async function resetPostPublication(tx: DbTransaction, written: number[]) {
-  if (!written.length) return written;
-  const registered = await tx
-    .update(userDocumentRebuildStates)
-    .set({
-      postPublicationVersion: sql`${userDocumentRebuildStates.version}`,
-      postPublicationStatus: "pending",
-      postPublicationToken: null,
-      postPublicationStartedAt: null,
-      postPublicationCompletedAt: null,
-      postPublicationError: null,
-      postPublicationAttempts: 0,
-    })
-    .where(inArray(userDocumentRebuildStates.userId, written))
-    .returning({ userId: userDocumentRebuildStates.userId });
-  return registered.map(({ userId }) => userId);
 }

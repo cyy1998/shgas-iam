@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   createCustomAttributeDefinition,
   setCustomAttributeDefinitionEnabled,
@@ -212,10 +211,6 @@ export default function CustomAttributeDefinitionsDrawer({
       setEditing(undefined);
       reload();
     } catch (error) {
-      if (error instanceof AdminMutationCommittedError) {
-        setEditing(undefined);
-        reload();
-      }
       setError(error instanceof Error ? error.message : "操作失败");
     } finally {
       setSaving(false);

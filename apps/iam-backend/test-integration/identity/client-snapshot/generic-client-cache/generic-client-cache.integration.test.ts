@@ -3,12 +3,8 @@ import {
   createGenericClientCache,
   createGenericClientCacheInvalidation,
 } from "@backend/identity/client-snapshot/generic-cache";
-import {
-  createClientSnapshotMaintenance,
-  createClientSnapshotVerifier,
-} from "@backend/identity/client-snapshot/maintenance";
-import { createDeferredLatch } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
+import { waitForCondition } from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 import { z } from "zod";
 
@@ -16,174 +12,134 @@ const schema = z.strictObject({
   clientCode: z.string(),
   clientSecret: z.string(),
   createTime: z.date(),
+  updateTime: z.date(),
   description: z.string(),
 });
 const client = {
   clientCode: "portal",
   clientSecret: "internal-secret",
   createTime: new Date("2026-01-01T00:00:00.000Z"),
+  updateTime: new Date("2026-02-01T00:00:00.000Z"),
   description: "2026-11-25T00:00:00.000Z",
 };
-const codeKey = "cache:client:code:portal";
-const secretKey = "cache:client:secret:internal-secret";
+const codeKey = "client-cache:v1:code:portal";
+const secretKey = "client-cache:v1:secret:internal-secret";
 
 const harness = useExclusiveRedisTestHarness();
 let readerRedis: Redis;
 let adminRedis: Redis;
-
 beforeEach(async () => {
   const scope = await harness().openScope("generic-client-cache", ["readerRedis", "adminRedis"]);
   ({ readerRedis, adminRedis } = scope.clients);
 });
 
-test("restore verification finds generic Client keys and repair makes a rotated secret unusable", async () => {
-  let current = client;
+function fixture(ttlSeconds?: number) {
+  let current: typeof client | null = client;
   const cache = createGenericClientCache({
     redis: readerRedis,
     schema,
+    ttlSeconds,
     source: {
-      getClientByCode: async () => current,
-      getClientBySecret: async (secret) => (current.clientSecret === secret ? current : null),
+      getClientByCode: async (code) => (current?.clientCode === code ? current : null),
+      getClientBySecret: async (secret) => (current?.clientSecret === secret ? current : null),
     },
   });
-  const beforeRestore = await cache.getClientBySecret(client.clientSecret);
-  expect(beforeRestore).toEqual(client);
-  current = { ...client, clientSecret: "rotated-after-backup" };
-  await adminRedis.set("cache:client:unowned", "preserve");
+  return {
+    cache,
+    setCurrent(value: typeof client | null) {
+      current = value;
+    },
+  };
+}
 
-  const stopped = { protocolTrafficStopped: true } as const;
-  const verifier = createClientSnapshotVerifier(adminRedis);
-  const restored = await verifier.verifyAllAfterRedisRestore(stopped);
-  expect(restored.matchingKeys).toBe(3);
-  await createClientSnapshotMaintenance(adminRedis).repairAllAfterRedisRestore(stopped);
-  const repaired = await verifier.verifyAllAfterRedisRestore(stopped);
-  const unrelated = await adminRedis.get("cache:client:unowned");
-  const oldSecret = await cache.getClientBySecret(client.clientSecret);
-  const currentCode = await cache.getClientByCode(client.clientCode);
-  const currentSecret = await cache.getClientBySecret(current.clientSecret);
-  expect(repaired.matchingKeys).toBe(0);
-  expect(unrelated).toBe("preserve");
-  expect(oldSecret).toBeNull();
-  expect(currentCode).toEqual(current);
-  expect(currentSecret).toEqual(current);
+test("a source hit populates both aliases with 30s TTL and cache hits restore dates", async () => {
+  const { cache, setCurrent } = fixture();
+  await adminRedis.set("cache:client:code:portal", JSON.stringify({ ...client, description: "legacy" }));
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(client);
+  setCurrent(null);
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(client);
+  expect(await cache.getClientBySecret(client.clientSecret)).toEqual(client);
+  for (const key of [codeKey, secretKey]) {
+    const ttl = await adminRedis.pttl(key);
+    expect(ttl).toBeGreaterThan(28_000);
+    expect(ttl).toBeLessThanOrEqual(30_000);
+  }
 });
 
-test.each(["code", "secret"] as const)(
-  "a suspended %s lookup cannot restore either key after rotation",
-  async (kind) => {
-    const entered = createDeferredLatch();
-    const release = createDeferredLatch();
-    const rotated = { ...client, clientSecret: "rotated-secret" };
-    let current = client;
-    async function getByCode() {
-      const observed = current;
-      entered.release();
-      await release.wait();
-      return observed;
-    }
-    const cache = createGenericClientCache({
-      redis: readerRedis,
-      schema,
-      source: {
-        getClientByCode: getByCode,
-        async getClientBySecret(secret) {
-          const observed = await getByCode();
-          return secret === observed.clientSecret ? observed : null;
-        },
-      },
-    });
-    const pending =
-      kind === "code" ? cache.getClientByCode(client.clientCode) : cache.getClientBySecret(client.clientSecret);
-    try {
-      await Promise.race([entered.wait(), pending]);
-      current = rotated;
-      await createGenericClientCacheInvalidation({ redis: adminRedis }).invalidateUpdatedClient(client, rotated);
-    } finally {
-      release.release();
-      await Promise.allSettled([pending]);
-    }
-    const observed = await pending;
-    const oldSecretPayload = await adminRedis.get(secretKey);
-    const oldSecretRead = await cache.getClientBySecret(client.clientSecret);
-    const newSecretRead = await cache.getClientBySecret(rotated.clientSecret);
-    const newCodeRead = await cache.getClientByCode(client.clientCode);
-    expect(observed).toEqual(kind === "code" ? rotated : null);
-    expect(oldSecretPayload).toBeNull();
-    expect(oldSecretRead).toBeNull();
-    expect(newSecretRead).toEqual(rotated);
-    expect(newCodeRead).toEqual(rotated);
+test("expired aliases reload the source and source misses are not cached", async () => {
+  const { cache, setCurrent } = fixture(1);
+  expect(await cache.getClientBySecret(client.clientSecret)).toEqual(client);
+  setCurrent(null);
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(client);
+  await waitForCondition(async () => (await adminRedis.exists(codeKey, secretKey)) === 0, {
+    timeoutMs: 3_000,
+    description: "both generic Client aliases to expire",
+  });
+  expect(await cache.getClientByCode(client.clientCode)).toBeNull();
+  expect(await cache.getClientBySecret(client.clientSecret)).toBeNull();
+  expect(await adminRedis.exists(codeKey, secretKey)).toBe(0);
+  setCurrent(client);
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(client);
+});
+
+test.each(["bad JSON", JSON.stringify({ ...client, clientSecret: "different-secret" })])(
+  "ignores a broken or mismatched alias even when it otherwise looks like a Client",
+  async (payload) => {
+    const { cache, setCurrent } = fixture();
+    await adminRedis.set(secretKey, payload, "EX", 30);
+    expect(await cache.getClientBySecret(client.clientSecret)).toEqual(client);
+    setCurrent(null);
+    expect(await cache.getClientBySecret(client.clientSecret)).toEqual(client);
   },
 );
 
-test.each(["code", "secret"] as const)("a cold %s lookup fills both legacy keys", async (kind) => {
-  let available = true;
-  async function load() {
-    if (!available) throw new Error("The source should be unnecessary on a cache hit");
-    return client;
+test("rotation removes the code and both secret aliases immediately", async () => {
+  const { cache, setCurrent } = fixture();
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(client);
+  const rotated = { ...client, clientSecret: "rotated" };
+  const rotatedKey = "client-cache:v1:secret:rotated";
+  await adminRedis.set(rotatedKey, JSON.stringify({ ...rotated, description: "stale" }), "EX", 30);
+  setCurrent(rotated);
+
+  const invalidation = createGenericClientCacheInvalidation({ redis: adminRedis });
+  await invalidation.invalidateUpdatedClient(client, rotated);
+  expect(await adminRedis.mget(codeKey, secretKey, rotatedKey)).toEqual([null, null, null]);
+  expect(await cache.getClientBySecret(client.clientSecret)).toBeNull();
+  expect(await cache.getClientBySecret(rotated.clientSecret)).toEqual(rotated);
+});
+
+test("closed Redis connections allow source reads and best-effort invalidation", async () => {
+  const { cache, setCurrent } = fixture();
+  await cache.getClientByCode(client.clientCode);
+  readerRedis.disconnect();
+  const updated = { ...client, description: "source updated" };
+  setCurrent(updated);
+
+  await createGenericClientCacheInvalidation({ redis: readerRedis }).invalidateClient(client);
+  expect(await cache.getClientByCode(client.clientCode)).toEqual(updated);
+  expect(await cache.getClientBySecret(client.clientSecret)).toEqual(updated);
+  expect(await adminRedis.get(codeKey)).toBe(JSON.stringify(client));
+});
+
+test("source lookup failures sanitize database errors so Internal API Secrets are not exposed", async () => {
+  const secretValue = "super-sensitive-internal-secret";
+  const cache = createGenericClientCache({
+    redis: readerRedis,
+    schema,
+    source: {
+      getClientByCode: async () => null,
+      getClientBySecret: async (secret) => {
+        throw new Error(`Failed query: select * from client where client_secret = $1 params: ${secret}`);
+      },
+    },
+  });
+  let failure: unknown;
+  try {
+    await cache.getClientBySecret(secretValue);
+  } catch (error) {
+    failure = error;
   }
-  const cache = createGenericClientCache({
-    redis: readerRedis,
-    schema,
-    source: { getClientByCode: load, getClientBySecret: load },
-  });
-
-  const cold = await (kind === "code"
-    ? cache.getClientByCode(client.clientCode)
-    : cache.getClientBySecret(client.clientSecret));
-  available = false;
-  const byCode = await cache.getClientByCode(client.clientCode);
-  const bySecret = await cache.getClientBySecret(client.clientSecret);
-  const payloads = await adminRedis.mget(codeKey, secretKey);
-
-  expect(cold).toEqual(client);
-  expect(byCode).toEqual(client);
-  expect(bySecret).toEqual(client);
-  const stored = JSON.stringify(client);
-  expect(payloads).toEqual([stored, stored]);
-});
-
-test.each([
-  ["malformed JSON", "{"],
-  ["invalid schema", JSON.stringify({ clientCode: client.clientCode })],
-  ["different identity", JSON.stringify({ ...client, clientSecret: "different-secret" })],
-])("removes %s from the secret key when the backing row is absent", async (_label, payload) => {
-  await adminRedis.mset(secretKey, payload, codeKey, JSON.stringify(client));
-  const cache = createGenericClientCache({
-    redis: readerRedis,
-    schema,
-    source: {
-      getClientByCode: async () => {
-        throw new Error("The other lookup is already cached");
-      },
-      getClientBySecret: async () => null,
-    },
-  });
-
-  const bySecret = await cache.getClientBySecret(client.clientSecret);
-  const deleted = await adminRedis.get(secretKey);
-  const byCode = await cache.getClientByCode(client.clientCode);
-
-  expect(bySecret).toBeNull();
-  expect(deleted).toBeNull();
-  expect(byCode).toEqual(client);
-});
-
-test("repairs a code key stored as the wrong Redis type from the source", async () => {
-  await adminRedis.hset(codeKey, "corrupt", "payload");
-  const cache = createGenericClientCache({
-    redis: readerRedis,
-    schema,
-    source: {
-      getClientByCode: async () => client,
-      getClientBySecret: async () => {
-        throw new Error("The secret lookup should be repaired by the code lookup");
-      },
-    },
-  });
-
-  const byCode = await cache.getClientByCode(client.clientCode);
-  const bySecret = await cache.getClientBySecret(client.clientSecret);
-
-  expect(byCode).toEqual(client);
-  expect(bySecret).toEqual(client);
+  expect(failure).toBeInstanceOf(Error);
+  expect((failure as Error).message).toBe("Generic Client lookup failed");
+  expect((failure as Error).message).not.toContain(secretValue);
 });

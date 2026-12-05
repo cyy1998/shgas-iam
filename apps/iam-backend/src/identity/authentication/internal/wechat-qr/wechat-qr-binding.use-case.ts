@@ -1,12 +1,7 @@
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { CustomError } from "@backend/platform/runtime/errors";
-import {
-  consumeTransactionRollbackConfirmation,
-  type SourcePorts,
-  type SourceTx,
-  type UnitOfWorkPort,
-} from "@backend/platform/unit-of-work";
+import type { SourcePorts, SourceTx, UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
@@ -288,6 +283,7 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
       return request?.status === "binding_required" ? ("pending" as const) : ("restart" as const);
     }
 
+    let callbackCompleted = false;
     try {
       await deps.uow.transaction(
         async (tx) => {
@@ -325,13 +321,14 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
           if (identity.kind === "member") {
             await userDocumentInvalidation.recordChanges([{ kind: "user", userId: current.id }]);
           }
+          callbackCompleted = true;
         },
         { observability: requestContext },
       );
     } catch (error) {
-      const rolledBack = consumeTransactionRollbackConfirmation(error);
+      const rolledBack = !callbackCompleted;
       const release = rolledBack && !(error instanceof BindingRejected && error.reason === "already_bound");
-      // An unconfirmed transaction never transfers its submit right to a retry.
+      // A commit with an unconfirmed outcome never transfers its submit right to a retry.
       const restored = await deps.state
         .finishBinding(binding, owner, release ? "release" : "restart")
         .catch(() => false);

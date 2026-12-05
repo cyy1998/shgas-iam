@@ -8,7 +8,7 @@ import {
   hrAdminUserDetail,
   responsibilityAssignment,
 } from "~admin/test/mocks/fixtures";
-import { mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { rpcFailure } from "~admin/test/mocks/rpc";
 import { act, fireEvent, screen, setTestAccess, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 import { renderUsers } from "./user-journey";
@@ -87,7 +87,7 @@ it("keeps profile drafts across tabs and guards closing, navigation and pending 
   expect(collectMutationRequests()).toHaveLength(1);
 });
 
-it("updates status through changed, no-op and committed outcomes before a committed deletion", async () => {
+it("refreshes status changes and no-ops, then closes the drawer after deletion", async () => {
   let status = UserStatus.Enable;
   let statusWrites = 0;
   let deleted = false;
@@ -102,11 +102,11 @@ it("updates status through changed, no-op and committed outcomes before a commit
         : { ...user, status, name: statusWrites === 3 ? "已刷新用户" : user.name, employments: [] },
     "admin.user.updateStatus": (input) => {
       status = input.status;
-      return [done, noChange, mutationCommitted][statusWrites++];
+      return [done, noChange, done][statusWrites++];
     },
     "admin.user.delete": () => {
       deleted = true;
-      return mutationCommitted;
+      return done;
     },
   });
   const drawer = await openUser();
@@ -127,7 +127,6 @@ it("updates status through changed, no-op and committed outcomes before a commit
   expect(await drawer.findByText("正常", { selector: ".ant-drawer-title .ant-tag" })).toBeVisible();
   await change("停用");
   expect(await drawer.findByText("已刷新用户", { selector: ".ant-descriptions-item-content" })).toBeVisible();
-  expect(drawer.getByRole("alert")).toHaveTextContent("后续处理失败");
   expect(calls("admin.user.updateStatus")).toEqual(
     [UserStatus.Pause, UserStatus.Enable, UserStatus.Disable].map((status) => ({ username: user.username, status })),
   );
@@ -135,67 +134,59 @@ it("updates status through changed, no-op and committed outcomes before a commit
   fireEvent.click(drawer.getByRole("button", { name: /删\s*除/ }));
   expect(collectMutationRequests()).toHaveLength(3);
   await confirmModal("删除用户 已刷新用户？");
-  expect(await screen.findByText("用户不存在")).toBeVisible();
-  expect(drawer.getByRole("alert")).toHaveTextContent(/删除已生效.*联系管理员修复/);
-  expect(drawer.queryByRole("button", { name: /删\s*除/ })).not.toBeInTheDocument();
+  expect(await screen.findByText("已删除")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(calls("admin.user.delete")).toEqual([{ username: user.username }]);
-  expect(calls("admin.user.detail")).toHaveLength(5);
+  expect(calls("admin.user.detail")).toHaveLength(4);
 });
 
-it.each([false, true])(
-  "reports resignation outcomes and retains the committed warning on refresh failure=%s",
-  async (refreshFails) => {
-    let attempts = 0;
-    if (!refreshFails) setTestAccess({ canAccessUser: true, canAccessEmployment: true });
-    const restricted = {
-      editProfile: denied,
-      resetPassword: denied,
-      unlinkWecom: denied,
-      changeStatus: denied,
-      delete: denied,
-    };
-    const allowedActions = refreshFails ? user.allowedActions : { ...user.allowedActions, ...restricted };
-    const steps = refreshFails
-      ? ([[mutationCommitted, "详情暂不可用"]] as const)
-      : ([
-          [rpcFailure(409, undefined, "离职资格已变化"), "离职资格已变化"],
-          [done, "离职已完成"],
-          [noChange, "已处于离职状态，无需修改"],
-          [mutationCommitted, "已刷新用户"],
-        ] as const);
-    const { calls } = renderUsers({
-      "admin.user.detail": () => {
-        if (attempts === 1 && refreshFails) return rpcFailure(503, undefined, "详情暂不可用");
-        if (attempts < 2) return { ...user, allowedActions };
-        return {
-          ...user,
-          allowedActions,
-          status: UserStatus.Disable,
-          name: attempts === 4 ? "已刷新用户" : user.name,
-          employments: [],
-        };
-      },
-      "admin.employment.resignUser": () => steps[attempts++][0],
-    });
-    const drawer = await openUser();
-    if (!refreshFails) expect(drawer.getByRole("button", { name: /^编\s*辑$/ })).toBeDisabled();
-    const title = `办理用户 ${user.name} 离职？`;
-    for (const [index, [, feedback]] of steps.entries()) {
-      fireEvent.click(drawer.getByRole("button", { name: /离\s*职/ }));
-      await confirmModal(title);
-      if (feedback === "已刷新用户") await drawer.findByText(feedback, { selector: ".ant-descriptions-item-content" });
-      else expect(await screen.findByText(feedback)).toBeVisible();
-      await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
-      expect(calls("admin.user.detail")).toHaveLength(refreshFails ? 2 : Math.max(1, index + 1));
-      if (feedback === "离职资格已变化") {
-        expect(drawer.queryByRole("alert")).not.toBeInTheDocument();
-        expect(screen.queryByText("离职已完成")).not.toBeInTheDocument();
-      }
+it.each([false, true])("reports resignation outcomes and refresh errors (refresh failure=%s)", async (refreshFails) => {
+  let attempts = 0;
+  if (!refreshFails) setTestAccess({ canAccessUser: true, canAccessEmployment: true });
+  const restricted = {
+    editProfile: denied,
+    resetPassword: denied,
+    unlinkWecom: denied,
+    changeStatus: denied,
+    delete: denied,
+  };
+  const allowedActions = refreshFails ? user.allowedActions : { ...user.allowedActions, ...restricted };
+  const steps = refreshFails
+    ? ([[done, "详情暂不可用"]] as const)
+    : ([
+        [rpcFailure(409, undefined, "离职资格已变化"), "离职资格已变化"],
+        [done, "离职已完成"],
+        [noChange, "已处于离职状态，无需修改"],
+      ] as const);
+  const { calls } = renderUsers({
+    "admin.user.detail": () => {
+      if (attempts === 1 && refreshFails) return rpcFailure(503, undefined, "详情暂不可用");
+      if (attempts < 2) return { ...user, allowedActions };
+      return {
+        ...user,
+        allowedActions,
+        status: UserStatus.Disable,
+        employments: [],
+      };
+    },
+    "admin.employment.resignUser": () => steps[attempts++][0],
+  });
+  const drawer = await openUser();
+  if (!refreshFails) expect(drawer.getByRole("button", { name: /^编\s*辑$/ })).toBeDisabled();
+  const title = `办理用户 ${user.name} 离职？`;
+  for (const [index, [, feedback]] of steps.entries()) {
+    fireEvent.click(drawer.getByRole("button", { name: /离\s*职/ }));
+    await confirmModal(title);
+    expect(await screen.findByText(feedback)).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+    expect(calls("admin.user.detail")).toHaveLength(refreshFails ? 2 : Math.max(1, index + 1));
+    if (feedback === "离职资格已变化") {
+      expect(drawer.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText("离职已完成")).not.toBeInTheDocument();
     }
-    expect(drawer.getByRole("alert")).toHaveTextContent("联系管理员修复");
-    expect(calls("admin.employment.resignUser")).toEqual(steps.map(() => ({ username: user.username })));
-  },
-);
+  }
+  expect(calls("admin.employment.resignUser")).toEqual(steps.map(() => ({ username: user.username })));
+});
 
 it("revokes only the selected external WeCom binding and replaces roles when another user opens", async () => {
   const binding = (id: number) => ({ id, maskedOpenId: `••••${id}`, createTime: user.createTime });

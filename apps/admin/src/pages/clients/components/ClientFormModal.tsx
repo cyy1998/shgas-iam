@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type ClientDetailVo, createClient } from "@admin/services/client";
 import { ModalForm, ProFormGroup, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
 import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
@@ -7,7 +6,6 @@ import { message } from "antd";
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCommitted: (clientCode: string) => void;
   onSuccess?: (client: ClientDetailVo) => void;
 };
 
@@ -20,7 +18,7 @@ type FormValues = {
   description?: string;
 };
 
-export default function ClientFormModal({ open, onOpenChange, onSuccess, onCommitted }: Props) {
+export default function ClientFormModal({ open, onOpenChange, onSuccess }: Props) {
   return (
     <ModalForm<FormValues>
       title="新建应用"
@@ -47,10 +45,6 @@ export default function ClientFormModal({ open, onOpenChange, onSuccess, onCommi
           onSuccess?.(client.result);
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            onCommitted(values.clientCode);
-            return true;
-          }
           message.error(err instanceof Error ? err.message : "操作失败");
           return false;
         }

@@ -1,5 +1,4 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { type EmploymentDetailVo, transferEmployment } from "@admin/services/employment";
 import { searchPositions } from "@admin/services/position";
@@ -26,7 +25,6 @@ type Props = {
   employment: EmploymentTransferSource | null;
   onOpenChange: (open: boolean) => void;
   onSuccess?: (newEmploymentId: number) => Promise<void> | void;
-  onCommitted: (error: AdminMutationCommittedError) => Promise<void>;
 };
 
 function formatOrgPath(employment: EmploymentTransferSource) {
@@ -44,7 +42,7 @@ function formatPosition(employment: EmploymentTransferSource) {
   return `${employment.position.posName} (${employment.position.posCode})`;
 }
 
-export default function TransferModal({ open, employment, onOpenChange, onSuccess, onCommitted }: Props) {
+export default function TransferModal({ open, employment, onOpenChange, onSuccess }: Props) {
   const formRef = useRef<ProFormInstance>(undefined);
 
   const transferAllowed = employment?.allowedActions.transfer.allowed ?? false;
@@ -82,10 +80,6 @@ export default function TransferModal({ open, employment, onOpenChange, onSucces
           await onSuccess?.(outcome.result.id);
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            await onCommitted(err);
-            return true;
-          }
           handleError(err);
           return false;
         }

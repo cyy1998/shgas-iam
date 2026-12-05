@@ -4,7 +4,7 @@ import { message } from "antd";
 import { expect, it, vi } from "vitest";
 import { confirmModal, fillField } from "~admin/test/mocks/factories";
 import { createHrEmploymentAllowedActions, hrAdminEmploymentDetail } from "~admin/test/mocks/fixtures";
-import { mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
 import { act, fireEvent, render, screen, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
@@ -18,7 +18,7 @@ async function openDetail(onChanged?: () => void) {
   return drawer;
 }
 
-it("rereads lifecycle and primary facts after no-ops and committed errors without replay", {
+it("rereads lifecycle and primary facts after no-ops and changes without replay", {
   timeout: 10000,
 }, async () => {
   let isPrimary = true;
@@ -27,7 +27,7 @@ it("rereads lifecycle and primary facts after no-ops and committed errors withou
   const run = (apply: () => void) => () => {
     if (++attempt % 2) return { changed: false, result: null };
     apply();
-    return mutationCommitted;
+    return { changed: true, result: null };
   };
   const rpc = mockScopedManagement({
     "admin.employment.detail": () => ({
@@ -63,7 +63,7 @@ it("rereads lifecycle and primary facts after no-ops and committed errors withou
   ] as const;
   let mutations = 0;
   for (const step of commands) {
-    for (const committed of [false, true]) {
+    for (const changed of [false, true]) {
       await act(async () => message.destroy());
       fireEvent.click(drawer.getByRole("button", { name: step.name }));
       if ("title" in step) {
@@ -73,8 +73,7 @@ it("rereads lifecycle and primary facts after no-ops and committed errors withou
       }
       mutations++;
       expect(await drawer.findByText(`回读 ${mutations}`)).toBeVisible();
-      if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("后续处理失败");
-      else {
+      if (!changed) {
         expect(await screen.findByText("无需修改")).toBeVisible();
         expect(drawer.getByRole("button", { name: step.name })).toBeEnabled();
       }
@@ -88,13 +87,13 @@ it("rereads lifecycle and primary facts after no-ops and committed errors withou
   expect(drawer.queryByRole("button", { name: /^编\s*辑$/ })?.matches(":enabled") ?? false).toBe(false);
 });
 
-it.each([false, true])("acknowledges a saved employment when refresh fails (committed=%s)", async (committed) => {
+it("acknowledges a saved employment when refresh fails", async () => {
   let wrote = false;
   const rpc = mockScopedManagement({
     "admin.employment.detail": () => (wrote ? rpcFailure(503, undefined, "详情暂不可用") : hrAdminEmploymentDetail),
     "admin.employment.update": () => {
       wrote = true;
-      return committed ? mutationCommitted : { changed: true, result: null };
+      return { changed: true, result: null };
     },
   });
   const onChanged = vi.fn();
@@ -104,7 +103,6 @@ it.each([false, true])("acknowledges a saved employment when refresh fails (comm
   fireEvent.click(drawer.getByRole("button", { name: /^保\s*存$/ }));
   expect(await screen.findByText(/任职已保存，但详情刷新失败/)).toBeVisible();
   expect(drawer.queryByRole("textbox", { name: "备注" })).not.toBeInTheDocument();
-  if (committed) expect(drawer.getByRole("alert")).toHaveTextContent("操作已生效");
   expect(onChanged).toHaveBeenCalledOnce();
   expect(rpc.collectMutationRequests()).toHaveLength(1);
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.employment.detail")).toHaveLength(2);

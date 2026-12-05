@@ -166,8 +166,13 @@ export function createDocumentFactsCacheRecord(input: unknown): DocumentFactsCac
 }
 
 export function readDocumentFactsRecord(serialized: string | null): DocumentFactsReadResult {
-  if (serialized === null) return { kind: "missing" };
-  const record = DocumentFactsCacheRecordSchema.parse(JSON.parse(serialized));
+  return toDocumentFactsReadResult(
+    serialized === null ? null : DocumentFactsCacheRecordSchema.parse(JSON.parse(serialized)),
+  );
+}
+
+export function toDocumentFactsReadResult(record: DocumentFactsCacheRecord | null): DocumentFactsReadResult {
+  if (record === null) return { kind: "missing" };
   if (record.kind === "tombstone") return { kind: "tombstone", record };
   return {
     kind: "document",

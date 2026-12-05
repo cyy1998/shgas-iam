@@ -192,7 +192,7 @@ function createService() {
   const repositories = createAdminApiRepositories(getPg().db);
   const source = createAdminDirectoryCommandDependencies({
     db: getPg().db,
-    logger: { error: mock(() => undefined), warn: mock(() => undefined) },
+    logger: { warn: mock(() => undefined) },
     organizationDocumentJobProducer: {
       async enqueueOutboxEntries() {
         return { enqueued: 0 };

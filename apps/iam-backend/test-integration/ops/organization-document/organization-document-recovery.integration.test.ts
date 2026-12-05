@@ -109,7 +109,7 @@ async function useShortRetryBackoff() {
 async function renameRoot() {
   const uow = createUnitOfWork({
     db: harness.db,
-    logger: { warn() {}, error() {} },
+    logger: { warn() {} },
     createTxPorts(db, lifecycle) {
       return {
         db,
@@ -220,7 +220,7 @@ test("ordinary BullMQ rebuild retries exhaust while the legal old document stays
   await renameRoot();
   const uow = createUnitOfWork({
     db: harness.db,
-    logger: { warn() {}, error() {} },
+    logger: { warn() {} },
     createTxPorts(db, lifecycle) {
       return {
         invalidation: createOrganizationDocumentInvalidation({

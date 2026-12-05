@@ -5,7 +5,6 @@ import {
   requestPositionOptions,
   roleAssignmentTargetTypeOptions,
 } from "@admin/pages/roles/role-selectors";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { createRoleAssignment } from "@admin/services/role";
 import {
   ModalForm,
@@ -24,18 +23,10 @@ type Props = {
   roleCode: string | null;
   onOpenChange: (open: boolean) => void;
   onSuccess: () => void;
-  onCommitted: (error: AdminMutationCommittedError) => void;
   onError?: (err: unknown) => void;
 };
 
-export default function RoleAssignmentFormModal({
-  open,
-  roleCode,
-  onOpenChange,
-  onSuccess,
-  onError,
-  onCommitted,
-}: Props) {
+export default function RoleAssignmentFormModal({ open, roleCode, onOpenChange, onSuccess, onError }: Props) {
   const formRef = useRef<ProFormInstance>(undefined);
   const [messageApi, messageContextHolder] = message.useMessage();
   const handleError = onError ?? ((err: unknown) => messageApi.error(err instanceof Error ? err.message : "操作失败"));
@@ -67,11 +58,6 @@ export default function RoleAssignmentFormModal({
             onSuccess();
             return true;
           } catch (err) {
-            if (err instanceof AdminMutationCommittedError) {
-              onOpenChange(false);
-              onCommitted(err);
-              return true;
-            }
             handleError(err);
             return false;
           }

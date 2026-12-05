@@ -17,10 +17,7 @@ import {
   SmsCooldownError,
   SmsUnavailableError,
 } from "@backend/identity/authentication/sms-challenge";
-import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import type { DbTransaction } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
@@ -40,9 +37,9 @@ export interface UserSelfCommandsDeps {
   revokeUserSessions: (input: {
     subjectIdentifier: string;
     reason: "user_disabled";
-    onlySubjectAccessTransitionId: string;
+    onlyBeforeAccessVersion?: number;
   }) => Promise<unknown>;
-  runSubjectAccessLifecycle: SubjectAccessLifecycle["run"];
+  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   recordUserDocumentChange: (
     tx: SourceTx,
     change: Extract<UserDocumentSourceChange, { kind: "user" }>,
@@ -51,11 +48,9 @@ export interface UserSelfCommandsDeps {
 }
 
 function bindSelfCommandTransaction(tx: SourceTx) {
-  // The legacy transition repository still declares DbClient, although runMutation uses SQL only.
   return {
     userRepository: createAuthUserFacts(tx.db),
     auditLogWriter: createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(tx.db) }),
-    runMutation: createSubjectAccessTransitionRepository(tx.db as DbTransaction).runMutation,
   };
 }
 
@@ -106,42 +101,27 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
   }
 
   async function pauseEnabledUser(userId: number, options: UserRequestOptions = {}) {
-    const existing = await deps.userRepository.getUserById(userId);
-    if (existing === null) return null;
+    return await deps.uow.transaction(
+      async (tx) => {
+        const { userRepository } = bindTransaction(tx);
+        const updatedUser = await userRepository.updateEnabledUserStatus(userId, UserStatus.Pause);
+        if (updatedUser === null) return null;
 
-    return await deps.runSubjectAccessLifecycle({
-      subjectIdentifier: existing.subjectIdentifier,
-      disposition: "disabled",
-      mutate: async (receipt) =>
-        await deps.uow.transaction(
-          async (tx) => {
-            const { userRepository, runMutation } = bindTransaction(tx);
-            return await runMutation(
-              receipt,
-              async () => {
-                const updatedUser = await userRepository.updateEnabledUserStatus(userId, UserStatus.Pause);
-                if (updatedUser === null) return null;
-
-                await deps.recordUserDocumentChange(tx, { kind: "user", userId });
-                return updatedUser;
-              },
-              () => "disabled",
-            );
-          },
-          { observability: options.requestContext },
-        ),
-      revokeSessions: async (_result, context) => {
-        await deps.revokeUserSessions({
-          subjectIdentifier: existing.subjectIdentifier,
-          reason: "user_disabled",
-          onlySubjectAccessTransitionId: context.invalidatedSubjectAccessTransitionId,
+        await deps.recordUserDocumentChange(tx, { kind: "user", userId });
+        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
+          deps.invalidateSubjectAccess(updatedUser.subjectIdentifier),
+        );
+        tx.afterCommit.bestEffort("session_revoke.user", async () => {
+          await deps.revokeUserSessions({
+            subjectIdentifier: updatedUser.subjectIdentifier,
+            reason: "user_disabled",
+            onlyBeforeAccessVersion: updatedUser.accessVersion,
+          });
         });
+        return updatedUser;
       },
-      observability: {
-        requestId: options.requestContext?.requestId ?? undefined,
-        traceId: options.requestContext?.traceId ?? undefined,
-      },
-    });
+      { observability: options.requestContext },
+    );
   }
 
   async function setMobile(userId: number, inputPhoneNumber: string, code: string, options: UserRequestOptions = {}) {

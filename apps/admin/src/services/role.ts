@@ -1,5 +1,4 @@
 import { apiClient } from "@admin/lib/api-client";
-import { runAdminMutation } from "@admin/services/admin-mutation";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
@@ -25,19 +24,19 @@ export function getRole(roleCode: string) {
 }
 
 export function createRole(body: RoleCreateInput) {
-  return runAdminMutation(() => apiClient.admin.role.create.mutate(body));
+  return apiClient.admin.role.create.mutate(body);
 }
 
 export function updateRole(roleCode: string, data: RoleUpdateInput) {
-  return runAdminMutation(() => apiClient.admin.role.update.mutate({ roleCode, data }));
+  return apiClient.admin.role.update.mutate({ roleCode, data });
 }
 
 export function updateRoleStatus(roleCode: string, status: AdminRoleInputs["updateStatus"]["status"]) {
-  return runAdminMutation(() => apiClient.admin.role.updateStatus.mutate({ roleCode, status }));
+  return apiClient.admin.role.updateStatus.mutate({ roleCode, status });
 }
 
 export function deleteRole(roleCode: string) {
-  return runAdminMutation(() => apiClient.admin.role.delete.mutate({ roleCode }));
+  return apiClient.admin.role.delete.mutate({ roleCode });
 }
 
 export function searchRoleAssignments(roleCode: string, query: RoleAssignmentSearchParams) {
@@ -45,24 +44,20 @@ export function searchRoleAssignments(roleCode: string, query: RoleAssignmentSea
 }
 
 export function createRoleAssignment(roleCode: string, data: RoleAssignmentCreateInput) {
-  return runAdminMutation(() => apiClient.admin.role.assignments.create.mutate({ roleCode, data }));
+  return apiClient.admin.role.assignments.create.mutate({ roleCode, data });
 }
 
 export function updateRoleAssignmentScope(roleCode: string, assignmentId: number, includeDescendants: boolean) {
-  return runAdminMutation(() =>
-    apiClient.admin.role.assignments.updateScope.mutate({
-      roleCode,
-      assignmentId,
-      includeDescendants,
-    }),
-  );
+  return apiClient.admin.role.assignments.updateScope.mutate({
+    roleCode,
+    assignmentId,
+    includeDescendants,
+  });
 }
 
 export function deleteRoleAssignment(roleCode: string, assignmentId: number) {
-  return runAdminMutation(() =>
-    apiClient.admin.role.assignments.delete.mutate({
-      roleCode,
-      assignmentId,
-    }),
-  );
+  return apiClient.admin.role.assignments.delete.mutate({
+    roleCode,
+    assignmentId,
+  });
 }

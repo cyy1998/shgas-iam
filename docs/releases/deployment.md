@@ -84,11 +84,11 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```bash
    pnpm --filter @iam/backend iam-ops initialize source --input "$IAM_INITIAL_INPUT_FILE"
    # 等待两类 Worker 发布完成
-   pnpm --filter @iam/backend iam-ops initialize access --input "$IAM_INITIAL_INPUT_FILE"
+   pnpm --filter @iam/backend iam-ops user-document verify-postgres
    pnpm --filter @iam/backend iam-ops organization-document verify
    ```
 
-   使用一次性 Ops 容器时将 JSON 只读挂载并以 `compose run -e 变量名` 显式传入凭据。`initialize source` 先在单事务创建初始对象（相同输入可重跑且保留已有密码/凭据，事实冲突则报错），提交后再依次登记用户与组织文档回填；`initialize access` 核对 PG Document 与 Redis Facts 后仅补齐缺失屏障（遇 `*-pending` 待 Worker 收敛后重试）。
+   使用一次性 Ops 容器时将 JSON 只读挂载，以 `compose run -e 变量名` 注入凭据。`initialize source` 在单事务创建初始对象，提交后依次登记用户与组织文档回填。相同输入可重跑并保留已有密码及凭据，事实冲突时命令报错。保持停流，直到两种核验均返回 `status=passed` 且以 0 退出。
 
 5. **发布网关路由并放流**：按[网关管理](apisix-gateway-release.md)发布目标环境配置，经受限入口通过[完成检查](#完成检查与回退)后开放公共流量。
 
@@ -113,6 +113,10 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    ```
 
    完成[完成检查与回退](#完成检查与回退)核验后恢复流量。
+
+### 切换到账号访问版本
+
+从旧账号访问机制升级时，先停流并排空旧后端和 Worker，再应用迁移并启动匹配版本。迁移为现有用户建立访问版本，旧格式的会话上下文无法通过新版检查，用户须重新登录。放流前清理旧版无 TTL 缓存键（`cache:client:*`、`client-snapshot:v1:*`、`subject-access:v1:*`、`user-document:subject-facts:*`），避免旧明文 Internal API Secret 滞留 Redis 持久化数据，随后经受控入口验证新登录、应用授权及旧会话拒绝。回退到依赖旧表和运行状态的版本时，按[完成检查与回退](#完成检查与回退)处理。
 
 ## 独立更新和回退前端
 

@@ -5,13 +5,7 @@ import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminCapabilitySummary, currentAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
-import {
-  mockAdminRpc,
-  mockCurrentAdminUser,
-  mutationCommitted,
-  type RpcResolvers,
-  rpcFailure,
-} from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement, scopedOrganizationRoots } from "~admin/test/mocks/scoped-management";
 import { server } from "~admin/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
@@ -252,7 +246,7 @@ it("keeps rejected drafts, omits untouched status and rereads committed changes"
         return done;
       }
       name = data.orgName ?? name;
-      return mutationCommitted;
+      return done;
     },
   });
   expect(await screen.findByText("ROOT-A（授权根 A）")).toBeVisible();
@@ -278,7 +272,6 @@ it("keeps rejected drafts, omits untouched status and rereads committed changes"
   form = await editOrganization();
   fillField(form.getByRole("textbox", { name: "组织名称" }), "  已提交的组织名称  ");
   save();
-  expect(await screen.findByText(/操作已生效，但后续处理失败/)).toBeVisible();
   expect((await screen.findAllByText("已提交的组织名称"))[0]).toBeVisible();
   expect(inputs("admin.organization.detail")).toHaveLength(4);
   expect(inputs("admin.organization.update").at(-1)).toEqual({
@@ -315,7 +308,7 @@ it.each([true, false])("reports status changes=%s and keeps detail after a delet
   await confirmModal(title);
   expect(await screen.findByText(blocked)).toBeVisible();
   expect(screen.getByRole("tab", { name: "责任任命" })).toBeVisible();
-  expect(screen.queryByText(/已删除|操作已生效，但后续处理失败/)).not.toBeInTheDocument();
+  expect(screen.queryByText("已删除")).not.toBeInTheDocument();
   expect(inputs("admin.organization.detail")).toHaveLength(2);
   expect(inputs("admin.organization.delete")).toEqual([{ orgCode: root.orgCode }]);
   remove();

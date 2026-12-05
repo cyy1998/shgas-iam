@@ -6,7 +6,6 @@ import { RoleType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
-import { runAdminMutation } from "./admin-mutation";
 
 const client = apiClient.admin.clientAdmission;
 type AdmissionInputs = inferRouterInputs<AppRouter>["admin"]["clientAdmission"];
@@ -19,9 +18,8 @@ export type ClientAdmissionPreview = AdmissionOutputs["preview"]["status"];
 export const clientAdmissionService = {
   detail: (clientCode: string) => client.detail.query({ clientCode }),
   save: (clientCode: string, filter: AdmissionInputs["save"]["data"]["filter"]) =>
-    runAdminMutation(() => client.save.mutate({ clientCode, data: { filter } })),
-  setEnabled: (clientCode: string, enabled: boolean) =>
-    runAdminMutation(() => client.setEnabled.mutate({ clientCode, data: { enabled } })),
+    client.save.mutate({ clientCode, data: { filter } }),
+  setEnabled: (clientCode: string, enabled: boolean) => client.setEnabled.mutate({ clientCode, data: { enabled } }),
   preview: (clientCode: string, data: AdmissionInputs["preview"]["data"]) =>
     client.preview.mutate({ clientCode, data }),
 };

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminAuditService } from "@backend/directory/admin/audit";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { createAdminClientCommands } from "@backend/directory/client/admin-commands";
 import { createClientRepository } from "@backend/directory/client/admin-queries";
 import {
@@ -25,19 +24,16 @@ import {
 } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin-schema";
-import { AdminLoginStateAuditFailedAfterEffectError } from "@backend/identity/session-management/internal/errors";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
-  createSubjectAccessBarrier,
+  createSubjectAccessStore,
+  encodeSubjectAccessContext,
   requireSubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import type { DbTransaction } from "@backend/platform/db";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
@@ -63,10 +59,7 @@ import {
 } from "@backend/surfaces/admin/routes/admin/session-management/session-management.schema";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import {
-  addTestAdminAuthorizationMiddleware,
-  testAdminAuthorizationPolicy,
-} from "@backend/surfaces/admin/testing/admin-authorization";
+import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
   readAdminError,
@@ -78,7 +71,6 @@ import {
   ClientDelegationStatus,
   ClientSsoProtocol,
   ClientStatus,
-  CommonErrorCode,
   EmploymentStatus,
   OidcClientType,
   OidcScope,
@@ -153,19 +145,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
     closeBarrier = () => barrierScope.close();
     const clock = { nowDate: () => new Date() };
     const random = { uuid: randomUUID };
-    const keyPrefix = `${barrierScope.clientCode("subject-access")}:`;
-    const bootstrap = createSubjectAccessBootstrap({ redis: barrierScope.clients.redis, random, keyPrefix });
-    const barrier = createSubjectAccessBarrier({
-      clock,
-      random,
-      store: createRedisSubjectAccessStore({ redis: barrierScope.clients.redis, keyPrefix }),
-    });
-    const subjectAccessLifecycle = createSubjectAccessLifecycle({
-      barrier,
-      random,
-      logger,
-      transitionIntent: createSubjectAccessTransitionRepository(getPg().db),
-    });
+    const store = createSubjectAccessStore({ db: getPg().db, redis: barrierScope.clients.redis, logger });
     const loginRestriction = createLoginRestriction({
       clock: { now: Date.now },
       random,
@@ -179,10 +159,10 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
     });
     const candidate = createRootSecurityComposition({
       kernel: compositionKernel,
-      barrier: {
-        async readCommittedTransitionId(subjectIdentifier) {
+      store: {
+        async read(subjectIdentifier) {
           if (unavailable) throw new SubjectAccessUnavailableError();
-          return await barrier.readCommittedTransitionId(subjectIdentifier);
+          return await store.read(subjectIdentifier);
         },
       },
       config: { allowedClientCodes: ["iam-admin"] },
@@ -195,7 +175,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
         passwordHasher: { hashPassword: async (value) => `hash:${value}` },
         random: { uuid: randomUUID, password: () => "New-Password-183" },
-        subjectAccessLifecycle,
+        invalidateSubjectAccess: store.invalidate,
         ...source,
       },
       sessions: {
@@ -211,12 +191,14 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       },
     });
     async function create(subjectIdentifier = account.subjectIdentifier, clientId = "client") {
-      await bootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], clock.nowDate());
       return await candidate.operations.run(async (operation) => {
-        const permission = await operation.acquireForAuthentication(subjectIdentifier);
+        const subjectContext =
+          subjectIdentifier === account.subjectIdentifier
+            ? await operation.acquireForLogin(subjectIdentifier)
+            : encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion: 1 });
         const root = await kernel.forOperation(operation).createUserSession({
           subjectIdentifier,
-          subjectContext: operation.getSubjectContext(permission),
+          subjectContext,
           amr: ["pwd"],
         });
         const child = await kernel
@@ -239,7 +221,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
     const useCases = createAdminApiCommands({
       source,
       sessionRevocation: candidate.lifecycleRevocation,
-      subjectAccessLifecycle,
+      invalidateSubjectAccess: store.invalidate,
       userReader: repositories.user,
     });
     return {
@@ -249,7 +231,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       }),
       userAdapter: createUserAdapter({ userService: candidate.user, random: { password: () => "New-Password-183" } }),
       useCases,
-      barrier,
+      store,
       redis: barrierScope.clients.redis,
       redisObserver: barrierScope.clients.observer,
       clientCode: barrierScope.clientCode,
@@ -468,6 +450,7 @@ test("formal self revoke and password reset preserve current root, terminate its
     expect(finalStatuses).toEqual(["resolved", "terminated"]);
     const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(updated?.password).toBe("hash:New-Password-183");
+    expect(updated?.accessVersion).toBe(f.account.accessVersion);
     const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
     expect(audits.map((row) => row.action)).toContain("admin.user.reset_password");
     expect(audits.filter((row) => row.action === "admin.session.revoke_user")).toHaveLength(2);
@@ -475,36 +458,37 @@ test("formal self revoke and password reset preserve current root, terminate its
 });
 
 test.each(["revoke", "password"])(
-  "self %s preserves uncertain after-effect audit classification when no termination is confirmed",
+  "self %s returns uncertain revocation counts when audit writing fails",
   async (command) => {
     await withFixture(async (f) => {
       const current = await f.create();
       const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
       f.scope.failNext("revoke", true);
       f.setFailAudit();
-      const failure = await captureRejection(
-        command === "revoke"
-          ? f.sessionManagement.revokeSessions(
-              { target: { type: "user", userId: f.account.id } },
-              actorFor(f, current.root),
-              audit,
-            )
-          : f.user.resetPasswordByUsername(f.account.username, audit),
-      );
-      expect(failure).toBeInstanceOf(
-        command === "revoke" ? AdminLoginStateAuditFailedAfterEffectError : AdminMutationCommittedError,
-      );
+      const sessions = {
+        userSessionsTerminated: 0,
+        clientSessionsTerminated: 0,
+        excluded: 1,
+        failed: 0,
+        unknown: 1,
+      };
+      if (command === "revoke") {
+        const result = await f.sessionManagement.revokeSessions(
+          { target: { type: "user", userId: f.account.id } },
+          actorFor(f, current.root),
+          audit,
+        );
+        expect(result).toMatchObject({ changed: false, result: { sessions } });
+      } else {
+        const result = await f.user.resetPasswordByUsername(f.account.username, audit);
+        expect(result).toEqual({ changed: true, result: "New-Password-183", sessions });
+      }
       expect(f.errorLogs).toContainEqual(
         expect.objectContaining({
           changed: false,
-          effectMayHaveOccurred: true,
-          sessions: {
-            userSessionsTerminated: 0,
-            clientSessionsTerminated: 0,
-            excluded: 1,
-            failed: 0,
-            unknown: 1,
-          },
+          event: SystemLogEvent.AdminLoginStateAuditFallback,
+          auditAction: "admin.session.revoke_user",
+          sessions,
         }),
       );
       expect(await f.status(current.bearer)).toBe("resolved");
@@ -516,21 +500,24 @@ test.each(["revoke", "password"])(
   },
 );
 
-test("formal password reset reports committed failure when session after-effect audit fails", async () => {
+test("formal password reset delivers the password and session counts when session audit fails", async () => {
   await withFixture(async (f) => {
     const current = await f.create();
     const other = await f.create();
     f.setFailAudit();
-    const failure = await captureRejection(
-      f.user.resetPasswordByUsername(f.account.username, {
-        actorType: "admin",
-        actorUserId: f.account.id,
-        principalSessionId: current.root.userSessionId,
-      }),
-    );
-    expect(failure).toBeInstanceOf(AdminMutationCommittedError);
+    const result = await f.user.resetPasswordByUsername(f.account.username, {
+      actorType: "admin",
+      actorUserId: f.account.id,
+      principalSessionId: current.root.userSessionId,
+    });
+    expect(result).toMatchObject({
+      changed: true,
+      result: "New-Password-183",
+      sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 1, failed: 0, unknown: 0 },
+    });
     const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
     expect(updated?.password).toBe("hash:New-Password-183");
+    expect(updated?.accessVersion).toBe(f.account.accessVersion);
     const statuses = [await f.status(current.bearer), await f.status(other.bearer)];
     expect(statuses).toEqual(["resolved", "terminated"]);
   });
@@ -611,6 +598,35 @@ test("Admin tRPC serializes only unified counts after real root authentication a
       sessions: { excluded: 1 },
     });
   });
+});
+
+test("Admin password reset returns a new password with null session counts when Redis revocation throws", async () => {
+  await withFixture(
+    async (f) => {
+      const root = await f.create();
+      const other = await f.create();
+      const app = authenticatedApp(f);
+      mountAdminRpc(app, { user: f.userAdapter.userAdminRouter });
+
+      const response = await requestAdminMutation(
+        app,
+        "admin.user.resetPassword",
+        { username: f.account.username },
+        adminHeaders(root.bearer),
+      );
+      expect(response.status).toBe(200);
+      expect(await readAdminResult(response)).toEqual({
+        changed: true,
+        result: "New-Password-183",
+        sessions: null,
+      });
+      const account = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
+      expect(account?.password).toBe("hash:New-Password-183");
+      expect(await f.status(root.bearer)).toBe("resolved");
+      expect(await f.status(other.bearer)).toBe("resolved");
+    },
+    { capturedExecutionError: new SessionStorageError("failed") },
+  );
 });
 
 test("self password reset without the current root rejects before changing PostgreSQL", async () => {
@@ -734,7 +750,7 @@ test("neutral inventory fails on damaged records and a missing inventory never r
   });
 });
 
-test("delegation-blocked User deletion restores real access and preserves both session kinds", async () => {
+test("delegation-blocked User deletion preserves real access and preserves both session kinds", async () => {
   await withFixture(async (f) => {
     const original = await f.create();
     const other = await seedUser(getPg().db, { username: `delegator-${randomUUID()}`, name: "Delegator" });
@@ -760,10 +776,10 @@ test("delegation-blocked User deletion restores real access and preserves both s
         endTime: new Date("2100-01-01"),
       })
       .returning();
-    const barrierBefore = await f.barrier.read(f.account.subjectIdentifier);
+    const barrierBefore = await f.store.read(f.account.subjectIdentifier);
     const failure = await captureRejection(f.user.deleteUser(f.account.username));
     expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
-    const barrierAfter = await f.barrier.read(f.account.subjectIdentifier);
+    const barrierAfter = await f.store.read(f.account.subjectIdentifier);
     const accountAfter = await getPg().db.query.users.findMany({ where: { id: f.account.id } });
     const delegationAfter = await getPg()
       .db.select()
@@ -795,16 +811,11 @@ test("delegation-blocked User deletion restores real access and preserves both s
 });
 
 test.each(["disable", "delete", "resign"])(
-  "real account %s commits PostgreSQL and terminates only its original generation",
+  "real account %s commits PostgreSQL and bumps the access version and terminates its sessions",
   async (command) => {
     await withFixture(async (f) => {
       const original = await f.create();
       const audit = { actorType: "admin" as const, actorUserId: f.account.id };
-      const prepared = await f.lifecycleRevocation.prepareUserSessionRevocation({
-        userId: f.account.id,
-        subjectIdentifier: f.account.subjectIdentifier,
-        reason: "user_disabled",
-      });
       if (command === "disable") {
         await f.user.updateUserStatus(f.account.username, UserStatus.Disable, audit);
       } else if (command === "delete") {
@@ -814,6 +825,7 @@ test.each(["disable", "delete", "resign"])(
       }
       const committed = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
       expect(command === "delete" ? committed?.isDelete : committed?.status === UserStatus.Disable).toBe(true);
+      expect(committed?.accessVersion).toBe(f.account.accessVersion + 1);
       expect(await f.status(original.bearer)).toBe("terminated");
       const auditRows = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
       expect(auditRows.length).toBeGreaterThan(0);
@@ -822,11 +834,8 @@ test.each(["disable", "delete", "resign"])(
         .db.update(users)
         .set({ status: UserStatus.Enable, isDelete: false })
         .where(eq(users.id, f.account.id));
-      const transition = await f.barrier.beginBlocking(f.account.subjectIdentifier);
-      await f.barrier.prepareRepair(transition, "enabled");
-      await f.barrier.finalize(transition, "enabled");
+      await f.store.invalidate(f.account.subjectIdentifier);
       const newer = await f.create();
-      await prepared.revoke({});
       expect(await f.status(newer.bearer)).toBe("resolved");
     });
   },
@@ -899,7 +908,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
 });
 
 test.each(["confirmed", "unknown"] as const)(
-  "Internal API Secret rotation with %s COMMIT clears both keys",
+  "Internal API Secret rotation invalidates only after a confirmed COMMIT (%s)",
   async (commit) => {
     await withFixture(async (f) => {
       const code = f.clientCode("internal-credential");
@@ -939,13 +948,12 @@ test.each(["confirmed", "unknown"] as const)(
       });
       const beforeRotation = await genericCache.getClientByCode(code);
       expect(beforeRotation).toMatchObject({ clientSecret: "original-internal-secret" });
-      await f.redis.set("cache:client:secret:rotated-internal-secret", "stale-new-alias");
+      await f.redis.set("client-cache:v1:secret:rotated-internal-secret", "stale-new-alias", "EX", 30);
       const commitFailure = new Error("COMMIT acknowledgement lost");
       const service = createAdminClientCommands({
         clientRepository: createClientRepository(getPg().db),
         ...clientCache,
         invalidateRuntimeSnapshot: snapshots.invalidateClient,
-        logger: f.logger,
         saveClientDetails: management.save,
         deleteClient: management.deleteClient,
         uow: createUnitOfWork({
@@ -972,14 +980,20 @@ test.each(["confirmed", "unknown"] as const)(
           : { status: "rejected", reason: commitFailure },
       );
       const invalidated = await f.redisObserver.mget(
-        `cache:client:code:${code}`,
-        "cache:client:secret:original-internal-secret",
-        "cache:client:secret:rotated-internal-secret",
+        `client-cache:v1:code:${code}`,
+        "client-cache:v1:secret:original-internal-secret",
+        "client-cache:v1:secret:rotated-internal-secret",
       );
       const oldSecret = await genericCache.getClientBySecret("original-internal-secret");
       const newSecret = await genericCache.getClientBySecret("rotated-internal-secret");
-      expect(invalidated).toEqual([null, null, null]);
-      expect(oldSecret).toBeNull();
+      if (commit === "confirmed") {
+        expect(invalidated).toEqual([null, null, null]);
+        expect(oldSecret).toBeNull();
+      } else {
+        expect(invalidated.slice(0, 2)).toEqual([expect.any(String), expect.any(String)]);
+        expect(invalidated[2]).toBe("stale-new-alias");
+        expect(oldSecret).toMatchObject({ clientCode: code, clientSecret: "original-internal-secret" });
+      }
       expect(newSecret).toMatchObject({ clientCode: code });
       const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
       expect(after).toEqual([{ ...before, clientSecret: "rotated-internal-secret", updateTime: expect.any(Date) }]);
@@ -1002,7 +1016,7 @@ test.each(["disable", "delete"] as const)(
       const code = f.clientCode(operation);
       const secret = `internal-${code}`;
       await seedClient(getPg().db, { clientCode: code, clientName: code, clientSecret: secret, extAttributes: {} });
-      const keys = [`cache:client:code:${code}`, `cache:client:secret:${secret}`] as const;
+      const keys = [`client-cache:v1:code:${code}`, `client-cache:v1:secret:${secret}`] as const;
       await f.redis.mset(keys[0], "old-code", keys[1], "old-secret");
       const { management } = clientSsoManagement(f);
 
@@ -1154,8 +1168,10 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     mountAdminRpc(app, { clientSso: createClientSsoAdapter(management).trpc });
     const headers = adminHeaders(other.bearer);
     f.scope.failNext("revoke");
-    const unknown = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
-    expect(unknown.status).toBe(500);
+    const response = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
+    expect(response.status).toBe(200);
+    expect(await readAdminResult(response)).toMatchObject({ changed: true, result: null });
+    expect((await f.resolveChild(original.child)).status).toBe("resolved");
     const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
     const retry = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
@@ -1241,11 +1257,11 @@ test("captured revocation returns 503 when batch execution throws before reachin
 });
 
 test.each([
-  { status: "unknown", code: DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect, targetStatus: "terminated" },
-  { status: "failed", code: CommonErrorCode.InternalError, targetStatus: "resolved" },
+  { status: "unknown", targetStatus: "terminated" },
+  { status: "failed", targetStatus: "resolved" },
 ] as const)(
-  "captured revocation classifies audit failure after a $status result",
-  async ({ status, code, targetStatus }) => {
+  "captured revocation returns a $status result and the retry target when audit fails",
+  async ({ status, targetStatus }) => {
     await withFixture(async (f) => {
       const current = await f.create();
       const original = await f.create();
@@ -1261,24 +1277,23 @@ test.each([
       } finally {
         if (restore) await restore();
       }
-      const body = await readAdminError(response);
+      const body = AdminSessionRevokeResultSchema.parse(await readAdminResult(response));
       const actualTargetStatus = await f.status(original.bearer);
-      const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFailedAfterEffect);
-
-      expect(response.status).toBe(500);
-      expect(body).toMatchObject({ serviceCode: code });
+      const logs = f.errorLogs.filter((log) => log.event === SystemLogEvent.AdminLoginStateAuditFallback);
+      const sessions = { failed: Number(status === "failed"), unknown: Number(status === "unknown") };
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({
+        changed: false,
+        result: { sessions, batch: { results: [{ status, target }], unfinished: [target] } },
+      });
       expect(actualTargetStatus).toBe(targetStatus);
-      if (status === "unknown") {
-        expect(logs).toHaveLength(1);
-        expect(logs[0]).toMatchObject({
-          targetScope: "captured",
-          changed: false,
-          effectMayHaveOccurred: true,
-          sessions: { failed: 0, unknown: 1 },
-        });
-      } else {
-        expect(logs).toEqual([]);
-      }
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        auditAction: "admin.session.revoke",
+        targetScope: "captured",
+        changed: false,
+        sessions,
+      });
     });
   },
 );
@@ -1347,7 +1362,7 @@ test("captured batches distinguish missing, replaced, failed, terminated and cur
   });
 });
 
-test("Client deletion audit rollback and unknown COMMIT preserve their true PostgreSQL and Redis outcomes", async () => {
+test("an audit rollback or unconfirmed Client deletion leaves cached data and sessions in place", async () => {
   await withFixture(async (f) => {
     const code = f.clientCode("commit");
     await seedClient(getPg().db, {
@@ -1366,7 +1381,6 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
         client: createClientSsoRepository(getPg().db),
         uow: createSourceUnitOfWork(getPg().db, f.logger),
         invalidateRuntimeSnapshot: snapshots.invalidateClient,
-        logger: f.logger,
         createCredential: () => {
           throw new Error("Deletion cannot rotate credentials");
         },
@@ -1384,6 +1398,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     expect(await captureRejection(auditRejected.deleteClient(code))).toBe(auditFailure);
     const rolledBack = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(rolledBack?.isDelete).toBe(false);
+    expect(await snapshots.client.acquire(code)).toEqual(warm);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
     const unknownCommit = new Error("Injected response loss after real PostgreSQL commit");
     const uncertainDb = new Proxy(getPg().db, {
@@ -1403,11 +1418,9 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     const uncertain = clientSsoManagement(f, { db: uncertainDb });
     const outcome = await captureRejection(uncertain.management.deleteClient(code));
     expect(outcome).toBe(unknownCommit);
-    expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
     const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(committed?.isDelete).toBe(true);
-    const invalidated = await snapshots.client.acquire(code);
-    expect(invalidated.kind).toBe("absent");
+    expect(await snapshots.client.acquire(code)).toEqual(warm);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
 });

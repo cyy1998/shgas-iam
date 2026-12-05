@@ -1,6 +1,6 @@
 # 应用接入
 
-决策见 [ADR-0021](../adr/0021-bind-protocol-runtime-cache-consistency-to-snapshot-acquisition.md)、[ADR-0032](../adr/0032-consume-published-subject-facts-for-authorization.md)、[ADR-0036](../adr/0036-bind-oidc-to-internal-and-external-issuers.md)、[ADR-0038](../adr/0038-derive-managed-sso-callback-from-redirect-origin.md)、[ADR-0044](../adr/0044-publish-gateway-configurations-through-a-stateless-api.md) 与 [ADR-0051](../adr/0051-enforce-admission-before-issuing-application-login-grants.md)。
+决策见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)、[ADR-0032](../adr/0032-consume-published-subject-facts-for-authorization.md)、[ADR-0036](../adr/0036-bind-oidc-to-internal-and-external-issuers.md)、[ADR-0038](../adr/0038-derive-managed-sso-callback-from-redirect-origin.md)、[ADR-0044](../adr/0044-publish-gateway-configurations-through-a-stateless-api.md) 与 [ADR-0051](../adr/0051-enforce-admission-before-issuing-application-login-grants.md)。
 
 ## 应用配置
 
@@ -12,11 +12,11 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 
 ### 删除应用
 
-任何未删除的所属角色（含暂停/停用）或未结束的应用委托均阻止删除应用（已删除角色与已结束委托历史不阻断）。删除提交后尝试清理关联应用会话，未完成可重试；结果未知先核对当前状态。
+任何未删除的所属角色（含暂停或停用）或未结束的应用委托均阻止删除应用。删除提交后尽力清理关联应用会话，重复删除已软删除的应用会再次尝试清理。结果未知时先核对当前状态。
 
-### 配置保存后的异常
+### 配置与凭据生效
 
-配置已提交但缓存传播失败时，旧配置或旧凭据仍可能被接受；前端保留修复提示，刷新详情或重读凭据不能完成同步修复，须按[Snapshot 修复](../releases/authentication-and-session.md#client-snapshot-修复)处理，切勿重复保存或轮换。
+配置或凭据写入提交后，服务端尽力删除对应 Client 缓存。删除失败或在途读取回填旧值时，旧配置或凭据可能继续被接受，直到该条目的默认 30 秒 TTL 到期。参见 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md)。
 
 ### 应用准入
 
@@ -37,7 +37,7 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 ## 用户信息共享
 
 - **动态 UserInfo vs 不可变 ID Token**：OIDC UserInfo 与 Custom SSO 在线交付按 Client **当前披露配置**从已发布 Subject Facts 裁剪（先展开组合角色再按归属披露，旧有效 Token 亦可读取新增披露字段与已发布自定义属性）；**已签发的离线 ID Token 内容永久固定**，不随配置或资料修改重写。
-- **异步时效与独立屏障**：资料、角色与自定义属性经后台异步发布，无固定撤权传播上限，重建失败时旧合法数据仍可能被使用；账号停用/删除由实时 Subject Access Barrier 独立拦截。必要资料暂不可得时整次交付失败（不隐藏缺失字段）；接入方自行负责刷新与清理本地资料副本。
+- **资料发布与账号访问**。资料、角色与自定义属性经后台异步发布。重建长期失败时，旧合法数据仍可能交付。账号操作许可独立检查账号状态与会话访问版本，账号事实缓存默认 15 秒。必要资料暂不可得时整次交付失败。接入方负责刷新与清理本地资料副本。
 
 ## 退出责任
 

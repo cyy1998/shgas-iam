@@ -1,35 +1,38 @@
-import { randomUUID } from "node:crypto";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { createSubjectAccessBarrier, encodeSubjectAccessContext } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessStore, encodeSubjectAccessContext } from "@backend/identity/subject-access";
+import type { Database } from "@backend/platform/db";
+import { users } from "@backend/platform/db/schema/public";
 import type { Env } from "@backend/surfaces/integration/env";
+import { UserStatus } from "@iam/contracts-core";
+import { eq, sql } from "drizzle-orm";
 import type Redis from "ioredis";
 
-export function createSessionFixture(redis: Redis, env: Env) {
-  const barrier = createSubjectAccessBarrier({
-    store: createRedisSubjectAccessStore({ redis }),
-    clock: { nowDate: () => new Date() },
-    random: { uuid: randomUUID },
-  });
+export function createSessionFixture(redis: Redis, env: Env, db: Database) {
+  const store = createSubjectAccessStore({ db, redis });
   const sessions = createSessionKernel<object>({
     redis,
     ...env.sessionKernel,
     assertOperationActive() {},
   }).forOperation({});
   async function setAccess(subjectIdentifier: string, state: "enabled" | "disabled") {
-    const transition = await barrier.beginBlocking(subjectIdentifier);
-    await barrier.prepareRepair(transition, state);
-    await barrier.finalize(transition, state);
-    return transition.transitionId;
+    await db
+      .update(users)
+      .set({
+        status: state === "enabled" ? UserStatus.Enable : UserStatus.Disable,
+        accessVersion: state === "disabled" ? sql`${users.accessVersion} + 1` : undefined,
+      })
+      .where(eq(users.subjectIdentifier, subjectIdentifier));
+    await store.invalidate(subjectIdentifier);
   }
 
   return {
     setAccess,
     async issueRoot(subjectIdentifier: string) {
-      const transitionId = await setAccess(subjectIdentifier, "enabled");
+      const account = await store.read(subjectIdentifier);
+      const accessVersion = account.kind === "present" ? account.accessVersion : 1;
       return await sessions.createUserSession({
         subjectIdentifier,
-        subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, transitionId }),
+        subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion }),
         amr: ["pwd"],
       });
     },

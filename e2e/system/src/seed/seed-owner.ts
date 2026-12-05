@@ -1,8 +1,6 @@
 import { USER_DOCUMENT_SCHEMA_VERSION } from "@iam/backend/documents/core/user";
-import { createSubjectFactsRedisInspector } from "@iam/backend/documents/core/user/subject-facts";
 import type { CreateUserDocumentWorkerModuleInput } from "@iam/backend/documents/jobs/documents/user";
 import { createUserDocumentWorkerModule } from "@iam/backend/documents/jobs/documents/user";
-import { createSubjectAccessBootstrap } from "@iam/backend/identity/subject-access/redis";
 import type { Database } from "@iam/backend/platform/db";
 import {
   clients,
@@ -42,12 +40,6 @@ export interface CreateProductionE2EScenarioOwnerInput {
 }
 
 export function createProductionE2EScenarioOwner(input: CreateProductionE2EScenarioOwnerInput): E2EScenarioOwner {
-  const subjectAccess = createSubjectAccessBootstrap({
-    redis: input.redis,
-    random: input.random,
-  });
-  const subjectFactsInspector = createSubjectFactsRedisInspector(input.redis);
-
   async function establish(scenario: Parameters<E2EScenarioOwner["establish"]>[0]) {
     const { runId } = scenario;
     const passwordHash = await hashSecret(scenario.adminPassword, input.passwordHashCost);
@@ -140,14 +132,6 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
     await enqueueSeedUserDocuments(input, seedSubjects.length);
 
     await waitForPublishedUserDocuments(scenario);
-    await seedSubjectAccess(seedSubjects);
-  }
-
-  async function seedSubjectAccess(subjects: ReturnType<typeof createE2ESeedSubjects>) {
-    const access = await subjectAccess.seedMany(subjects, input.clock.nowDate());
-    if (access.seeded !== subjects.length || access.retainedExisting !== 0) {
-      throw new Error("E2E Subject Access bootstrap did not seed all users");
-    }
   }
 
   async function waitForPublishedUserDocuments(references: E2EScenarioReferences) {
@@ -156,20 +140,14 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
     while (Date.now() < deadline) {
       const rows = await readSeedDocumentStates(subjectIdentifiers);
       const documents = new Map(rows.map((row) => [row.subjectIdentifier, row]));
-      const facts = await subjectFactsInspector.inspectMany(subjectIdentifiers);
       if (
-        subjectIdentifiers.every((subjectIdentifier, index) => {
+        subjectIdentifiers.every((subjectIdentifier) => {
           const row = documents.get(subjectIdentifier);
-          const result = facts[index];
           return (
             row !== undefined &&
             row.documentSchemaVersion === USER_DOCUMENT_SCHEMA_VERSION &&
             row.documentVersion === row.version &&
-            row.rebuildStatus === UserDocumentWorkStatus.Processed &&
-            result?.status === "valid" &&
-            result.record.kind === "document" &&
-            result.record.subjectIdentifier === subjectIdentifier &&
-            result.record.sourceVersion === row.documentVersion
+            row.rebuildStatus === UserDocumentWorkStatus.Processed
           );
         })
       ) {
@@ -209,7 +187,6 @@ async function enqueueSeedUserDocuments(
     db: input.db,
     redis: input.queueRedis,
     subjectFactsRedis: input.redis,
-    subjectAccessRepair: { repairSubject: async () => undefined },
     logger: {
       info: () => undefined,
       warn: () => undefined,

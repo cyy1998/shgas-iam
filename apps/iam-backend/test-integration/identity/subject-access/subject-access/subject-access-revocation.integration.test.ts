@@ -2,11 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
@@ -24,22 +20,20 @@ afterAll(async () => {
 async function fixture() {
   const scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
   const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-  let generation = randomUUID();
   const subject = randomUUID();
   let operations: ReturnType<typeof createSubjectAccessOperations>;
   const revocation = createSubjectAccessSessionRevocation(kernel, {
     run: (callback) => operations.run(callback),
   });
   operations = createSubjectAccessOperations({
-    barrier: { readCommittedTransitionId: async () => generation },
-    revocation,
+    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
   });
   async function create() {
     return await operations.run(async (operation) => {
-      const permission = await operation.acquireForAuthentication(subject);
+      const subjectContext = await operation.acquireForLogin(subject);
       const root = await kernel.forOperation(operation).createUserSession({
         subjectIdentifier: subject,
-        subjectContext: operation.getSubjectContext(permission),
+        subjectContext,
         amr: ["pwd"],
       });
       const child = await kernel
@@ -62,9 +56,6 @@ async function fixture() {
     revocation,
     create,
     status,
-    nextGeneration() {
-      generation = randomUUID();
-    },
   };
 }
 
@@ -89,52 +80,4 @@ test("unified self revocation preserves the current root but terminates its chil
       }),
   );
   expect(child.status).toBe("terminated");
-});
-
-test("unified prepared context revocation includes late old-generation roots and preserves re-enabled roots", async () => {
-  const f = await fixture();
-  const first = await f.create();
-  const plan = await f.revocation.prepareUserSessionRevocation({ subjectId: f.subject });
-  const late = await f.create();
-  f.nextGeneration();
-  const fresh = await f.create();
-  const result = await plan.revoke("user_disabled");
-  expect(result).toMatchObject({ userSessionsTerminated: 2, clientSessionsTerminated: 2 });
-  const statuses = [await f.status(first.bearer), await f.status(late.bearer), await f.status(fresh.bearer)];
-  expect(statuses).toEqual(["terminated", "terminated", "resolved"]);
-  const retry = await plan.revoke("user_disabled");
-  expect(retry.userSessionsTerminated).toBe(0);
-});
-
-test("unified stale permission denial uses the original root and reports uncertain revocation honestly", async () => {
-  const f = await fixture();
-  const root = await f.create();
-  f.nextGeneration();
-  const fresh = await f.create();
-  f.scope.failNext("revoke", true);
-  let failure: unknown;
-  try {
-    await f.operations.run(async (operation) => {
-      const result = await f.kernel.forOperation(operation).resolveUserSession(root.bearer);
-      if (result.status !== "resolved") throw new Error("Root missing");
-      await operation.acquireForSession({
-        principalSessionId: result.value.userSession.userSessionId,
-        subjectIdentifier: f.subject,
-        subjectContext: result.value.userSession.subjectContext,
-      });
-    });
-  } catch (error) {
-    failure = error;
-  }
-  expect(failure).toBeInstanceOf(SubjectAccessOperationDeniedError);
-  if (
-    !(failure instanceof SubjectAccessOperationDeniedError) ||
-    !failure.revokeSummary ||
-    !("results" in failure.revokeSummary)
-  ) {
-    throw new Error("Missing new summary");
-  }
-  expect(failure.revokeSummary.results.some((result) => result.status === "unknown")).toBe(true);
-  const status = await f.status(fresh.bearer);
-  expect(status).toBe("resolved");
 });

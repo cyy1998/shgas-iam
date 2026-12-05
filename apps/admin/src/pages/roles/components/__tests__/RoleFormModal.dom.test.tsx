@@ -1,5 +1,4 @@
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import type { ComponentProps } from "react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,22 +19,21 @@ beforeEach(() => {
   createRole.mockReset().mockResolvedValue({ changed: true, result: { roleCode: "tender:admin" } });
 });
 
-function Harness({ onSuccess, onCommitted }: Pick<ComponentProps<typeof RoleFormModal>, "onSuccess" | "onCommitted">) {
+function Harness({ onSuccess }: Pick<ComponentProps<typeof RoleFormModal>, "onSuccess">) {
   const [open, setOpen] = useState(true);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         重新创建
       </button>
-      <RoleFormModal open={open} onOpenChange={setOpen} onSuccess={onSuccess} onCommitted={onCommitted} />
+      <RoleFormModal open={open} onOpenChange={setOpen} onSuccess={onSuccess} />
     </>
   );
 }
 
 async function setup() {
   const onSuccess = vi.fn();
-  const onCommitted = vi.fn();
-  const view = render(<Harness onSuccess={onSuccess} onCommitted={onCommitted} />);
+  const view = render(<Harness onSuccess={onSuccess} />);
   const dialog = within(await screen.findByRole("dialog"));
   const selectClient = async (name: string) => {
     await view.user.click(dialog.getByRole("combobox", { name: "所属应用" }));
@@ -43,7 +41,7 @@ async function setup() {
   };
   await selectClient("采招系统");
   fillField(dialog.getByRole("textbox", { name: "角色名称" }), "管理员");
-  return { ...view, dialog, selectClient, onSuccess, onCommitted };
+  return { ...view, dialog, selectClient, onSuccess };
 }
 
 describe("RoleFormModal application prefix", () => {
@@ -65,14 +63,12 @@ describe("RoleFormModal application prefix", () => {
     });
   });
 
-  it("accepts a pasted complete code without repeating its prefix and reports that code after a committed failure", async () => {
-    const error = new AdminMutationCommittedError(new Error("repair required"));
-    createRole.mockRejectedValue(error);
-    const { user, dialog, onCommitted } = await setup();
+  it("accepts a pasted complete code without repeating its prefix", async () => {
+    const { user, dialog, onSuccess } = await setup();
     await user.click(dialog.getByRole("textbox", { name: "角色编码" }));
     await user.paste(" tender:admin ");
     await user.click(dialog.getByRole("button", { name: "确 定" }));
-    await waitFor(() => expect(onCommitted).toHaveBeenCalledWith(error, "tender:admin"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("tender:admin"));
     expect(createRole).toHaveBeenCalledWith(expect.objectContaining({ roleCode: "tender:admin" }));
   });
 

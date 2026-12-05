@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type ClientDetailVo, deleteClient, updateClient, updateClientStatus } from "@admin/services/client";
 import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Card, Form, Input, message, Select, Space, Typography } from "antd";
@@ -9,7 +8,6 @@ import { confirmClientSettingAction } from "./settingsHelpers";
 type Props = {
   client: ClientDetailVo;
   onDirtyChange: (dirty: boolean) => void;
-  onCommitted: () => Promise<void>;
   onMutated: () => Promise<void>;
   onDeleted: () => void;
 };
@@ -20,7 +18,7 @@ type BasicFormValues = {
   description?: string;
 };
 
-export default function BasicSettings({ client, onDirtyChange, onMutated, onCommitted, onDeleted }: Props) {
+export default function BasicSettings({ client, onDirtyChange, onMutated, onDeleted }: Props) {
   const [form] = Form.useForm<BasicFormValues>();
   const [secretForm] = Form.useForm<{ clientSecret: string }>();
   const [secretDirty, setSecretDirty] = useState(false);
@@ -44,14 +42,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onComm
     onDirtyChange(formDirty || secretDirty || statusDirty);
   }, [formDirty, secretDirty, onDirtyChange, statusDirty]);
 
-  const handleError = async (err: unknown, section: "profile" | "secret" | "status" | "delete") => {
-    if (err instanceof AdminMutationCommittedError) {
-      if (section === "profile") setFormDirty(false);
-      if (section === "secret") setSecretDirty(false);
-      if (section === "status") setPendingStatus(null);
-      await onCommitted();
-      return;
-    }
+  const handleError = (err: unknown) => {
     message.error(err instanceof Error ? err.message : "操作失败");
   };
 
@@ -76,7 +67,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onComm
               else message.info("无需修改");
               await onMutated();
             } catch (err) {
-              await handleError(err, "profile");
+              handleError(err);
             } finally {
               setSaving(false);
             }
@@ -113,7 +104,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onComm
               else message.info("无需修改");
               await onMutated();
             } catch (error) {
-              await handleError(error, "secret");
+              handleError(error);
             } finally {
               setSaving(false);
             }
@@ -163,7 +154,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onComm
                 else message.info("无需修改");
                 await onMutated();
               } catch (err) {
-                await handleError(err, "status");
+                handleError(err);
               }
             }}
           >
@@ -194,7 +185,7 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onComm
                 message.success("已删除");
                 onDeleted();
               } catch (err) {
-                await handleError(err, "delete");
+                handleError(err);
               }
             }}
           >

@@ -1,20 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
-import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
 import { UserStatus } from "@iam/contracts-core";
-import {
-  requireDedicatedRedisTestUrl,
-  resetRedisTestDatabase,
-  runWithOwnedTestResources,
-} from "@iam/test-support/external-test-resources";
-import { spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
-import { createHangingRedisServer } from "../support/hanging-redis-server";
+import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
-
-const opsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
 beforeAll(async () => {
@@ -31,8 +20,8 @@ beforeEach(async () => {
   if (!document) throw new Error("Lifecycle fixture failed to build");
   await projection.createRowRepository(harness.db).upsert(document);
   await harness.sql`INSERT INTO user_document_rebuild_state
-    (user_id,version,status,processed_at,post_publication_version,post_publication_status,post_publication_completed_at)
-    VALUES (1,1,'processed',NOW(),1,'processed',NOW())`;
+    (user_id,version,status,processed_at)
+    VALUES (1,1,'processed',NOW())`;
   await harness.sql`INSERT INTO user_document_outbox (id,source)
     VALUES ('00000000-0000-4000-8000-000000000101','{"change":{"kind":"user","userId":1}}')`;
 });
@@ -103,82 +92,6 @@ for (const operation of ["verify-postgres", "backfill", "repair"] as const) {
   }, 20_000);
 }
 
-for (const args of [["verify-redis"], ["repair", "--subject-access-only"]]) {
-  test.each(["deadline", "SIGTERM"] as const)(
-    `${args.join(" ")} closes a stalled Redis handshake on %s`,
-    async (reason) => {
-      await runWithOwnedTestResources(async ({ registerCleanup }) => {
-        const redis = await createHangingRedisServer();
-        registerCleanup(redis.close);
-        const command = startProcess(
-          spawnOwnedProcessTree({
-            executable: process.execPath,
-            args: [
-              "--no-env-file",
-              "run",
-              "src/entry/ops.ts",
-              "user-document",
-              ...args,
-              "--deadline-ms",
-              reason === "deadline" ? "300" : "30000",
-            ],
-            cwd: opsRoot,
-            env: {
-              ...process.env,
-              NODE_ENV: "test",
-              IAM_OPS_DATABASE_URL: harness.databaseUrl,
-              IAM_OPS_REDIS_URL: `redis://:test-password@127.0.0.1:${redis.port}/15`,
-              IAM_OPS_LOG_LEVEL: "info",
-              IAM_OPS_LOG_FORMAT: "json",
-            },
-          }),
-          { timeoutMs: 7_000 },
-        );
-        registerCleanup(command.stop);
-        await redis.waitForConnection(AbortSignal.timeout(5_000));
-        const started = performance.now();
-        if (reason === "SIGTERM") expect(command.child.kill("SIGTERM")).toBe(true);
-        const result = await command.completed;
-
-        expect(performance.now() - started).toBeLessThan(1_500);
-        expect(result.outcome).toEqual({ exitCode: reason === "deadline" ? 1 : 143, signal: null });
-        expect(result.executionFailure).toBeUndefined();
-        expect(result.cleanupFailure).toBeUndefined();
-        expect(command.output()).toContain(`"reason":"${reason}"`);
-        expect(command.output()).toContain("shutting down");
-        expect(command.output()).not.toMatch(/gate completed|backlog processed|publication":"not-verified/u);
-        expect(redis.connectionCount).toBe(0);
-      });
-    },
-    10_000,
-  );
-}
-
-test("an already aborted User Document readiness signal prevents a Redis connection", async () => {
-  await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const redis = await createHangingRedisServer();
-    registerCleanup(redis.close);
-    const reason = new Error("already aborted");
-    const composition = createUserDocumentReadinessCommandComposition({
-      databaseUrl: harness.databaseUrl,
-      buildBatchSize: 1,
-      logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
-      deadlineMs: 300,
-      redis: { host: "127.0.0.1", port: redis.port, db: 15 },
-      signal: AbortSignal.abort(reason),
-    });
-    registerCleanup(() => composition.shutdown("command-completed"));
-    let failure: unknown;
-    try {
-      await composition.verify({ batchSize: 1 });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBe(reason);
-    expect(redis.connectionCount).toBe(0);
-  });
-}, 10_000);
-
 async function inventory() {
   const [row] = await harness.sql`SELECT
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM "user" t) AS source,
@@ -215,22 +128,21 @@ async function runVerify(
   );
 }
 
-test.each([
-  { args: ["verify-postgres"], shutdown: "User Document PostgreSQL readiness command shutting down" },
-  { args: ["verify-redis"], shutdown: "User Document Redis readiness command shutting down" },
-  { args: ["repair", "--subject-access-only", "--limit", "5"], shutdown: "Ops Subject Access repair shutting down" },
-])("cleans up unavailable storage for $args without a completion report", async ({ args, shutdown }) => {
-  const result = await runOpsCommand({
-    args: ["user-document", ...args],
-    env: {
-      NODE_ENV: "test",
-      IAM_OPS_DATABASE_URL: "postgres://iam:private-command-secret@127.0.0.1:1/iam_test",
-      IAM_OPS_REDIS_URL: "redis://127.0.0.1:1/15",
-      IAM_OPS_LOG_LEVEL: "info",
-    },
-    expectedExitCode: 1,
-  });
-  expect(result.output).toContain(shutdown);
-  expect(result.output).toMatch(/User Document (?:readiness|repair) failed;/u);
-  expect(result.output).not.toMatch(/gate completed|backlog processed|rebuild job processed|private-command-secret/u);
-});
+test.each([{ args: ["verify-postgres"], shutdown: "User Document PostgreSQL readiness command shutting down" }])(
+  "cleans up unavailable storage for $args without a completion report",
+  async ({ args, shutdown }) => {
+    const result = await runOpsCommand({
+      args: ["user-document", ...args],
+      env: {
+        NODE_ENV: "test",
+        IAM_OPS_DATABASE_URL: "postgres://iam:private-command-secret@127.0.0.1:1/iam_test",
+        IAM_OPS_REDIS_URL: "redis://127.0.0.1:1/15",
+        IAM_OPS_LOG_LEVEL: "info",
+      },
+      expectedExitCode: 1,
+    });
+    expect(result.output).toContain(shutdown);
+    expect(result.output).toMatch(/User Document (?:readiness|repair) failed;/u);
+    expect(result.output).not.toMatch(/gate completed|backlog processed|rebuild job processed|private-command-secret/u);
+  },
+);

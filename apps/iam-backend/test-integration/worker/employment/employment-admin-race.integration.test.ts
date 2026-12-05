@@ -4,7 +4,6 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import { encodeSubjectAccessContext } from "@backend/identity/subject-access";
-import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import {
   auditLogs,
   clients,
@@ -230,11 +229,6 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
     includeDescendants: false,
   });
 
-  const bootstrap = createSubjectAccessBootstrap({ redis: redis.writer, random: { uuid: randomUUID } });
-  await bootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], new Date());
-  const [barrier] = await bootstrap.inspectMany([subjectIdentifier]);
-  if (barrier?.status !== "valid" || barrier.record.state !== "enabled" || !barrier.record.transitionId)
-    throw new Error("Missing enabled Admin Subject Access record");
   const kernel = createSessionKernel({
     redis: redis.writer,
     namespace,
@@ -247,7 +241,7 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
     subjectContext: encodeSubjectAccessContext({
       version: 1,
       subjectIdentifier,
-      transitionId: barrier.record.transitionId,
+      accessVersion: 1,
     }),
     amr: ["pwd"],
   });

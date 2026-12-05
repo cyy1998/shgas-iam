@@ -17,6 +17,7 @@ export function user(id = 1, overrides: Partial<User> = {}): User {
   return {
     ...base,
     id,
+    accessVersion: 1,
     subjectIdentifier: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
     username: `user-${id}`,
     name: `User ${id}`,

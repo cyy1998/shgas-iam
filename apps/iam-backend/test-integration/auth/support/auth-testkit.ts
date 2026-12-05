@@ -1,11 +1,9 @@
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
-import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { seedUser } from "@backend/platform/db/testing/seed";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
-import { UserStatus } from "@iam/contracts-core";
 import { requireDedicatedRedisTestUrl, waitForCondition } from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 
@@ -35,7 +33,7 @@ export function authTestEnv(databaseUrl: string, overrides: NodeJS.ProcessEnv = 
 
 export async function seedAuthUser(
   db: Parameters<typeof seedUser>[0],
-  redis: Redis,
+  _redis: Redis,
   { password, ...values }: NonNullable<Parameters<typeof seedUser>[1]> & { password?: string },
 ) {
   const user = await seedUser(db, {
@@ -44,10 +42,6 @@ export async function seedAuthUser(
     password: password === undefined ? undefined : await createPasswordHasher(4).hashPassword(password),
   });
   await publishUserDocument(db, user.id);
-  await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier: user.subjectIdentifier, state: user.status === UserStatus.Enable ? "enabled" : "disabled" }],
-    new Date(),
-  );
   return user;
 }
 

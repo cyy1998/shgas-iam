@@ -8,7 +8,7 @@ import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminClientDetail, adminClientSearchResult } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
@@ -29,10 +29,9 @@ function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 
-it.each([false, true])("opens the created editor with persisted facts (committed failure %s)", async (committed) => {
+it("opens the created editor with persisted facts", async () => {
   const rpc = mockAdminRpc({
-    "admin.client.create": ({ clientCode }) =>
-      committed ? mutationCommitted : { changed: true, result: { ...adminClientDetail, clientCode } },
+    "admin.client.create": ({ clientCode }) => ({ changed: true, result: { ...adminClientDetail, clientCode } }),
     "admin.client.detail": ({ clientCode }) => ({ ...adminClientDetail, clientCode, clientName: "新门户" }),
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
@@ -48,9 +47,8 @@ it.each([false, true])("opens the created editor with persisted facts (committed
   expect(screen.getByLabelText("应用名称")).toHaveValue("新门户");
   expect(router.state.location).toMatchObject({
     pathname: `${listPath}/portal%20cn/edit`,
-    search: committed ? "?section=basic&committed=1" : "?section=basic",
+    search: "?section=basic",
   });
-  if (committed) expect(screen.getByText(/详情可读不代表传播已恢复/)).toBeVisible();
   expect(rpc.collectMutationRequests().map(({ procedure }) => procedure)).toEqual(["admin.client.create"]);
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail").map(({ input }) => input)).toEqual(
     [{ clientCode: "portal cn" }],
@@ -262,54 +260,6 @@ it("keeps loading until reads settle and distinguishes temporary failure from a 
   expect(reads).toBe(2);
 });
 
-it.each(["update", "delete"] as const)(
-  "rereads committed %s without replay and retains its repair warning",
-  async (operation) => {
-    let wrote = false;
-    const rpc = mockAdminRpc({
-      "admin.client.detail": () => {
-        if (wrote && operation === "delete") return rpcFailure(404, DirectoryErrorCode.ClientNotFound);
-        return { ...adminClientDetail, clientName: wrote ? "已提交的应用" : adminClientDetail.clientName };
-      },
-      "admin.client.update": () => {
-        wrote = true;
-        return mutationCommitted;
-      },
-      "admin.client.delete": () => {
-        wrote = true;
-        return mutationCommitted;
-      },
-    });
-    server.use(rpc.handler);
-    const { router, user } = renderEditor();
-    const path = router.state.location.pathname;
-    const secret = await screen.findByLabelText("通用应用密钥");
-    if (operation === "update") {
-      fill(secret, "retained-draft");
-      fireEvent.click(screen.getByRole("button", { name: "保存基础信息" }));
-      await waitFor(() => expect(screen.getByLabelText("应用名称")).toHaveValue("已提交的应用"));
-      expect(secret).toHaveValue("retained-draft");
-    } else {
-      fireEvent.click(screen.getByRole("button", { name: "删除应用" }));
-      await confirmModal("删除应用 IAM 管理后台？");
-      expect(await screen.findByText("应用不存在")).toBeVisible();
-      expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
-    }
-    expect(screen.getByRole("alert")).toHaveTextContent("详情可读不代表传播已恢复");
-    expect(rpc.collectMutationRequests()).toMatchObject([
-      { procedure: `admin.client.${operation}`, input: { clientCode: "iam-admin" } },
-    ]);
-    expect(
-      rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail").map(({ input }) => input),
-    ).toEqual([{ clientCode: "iam-admin" }, { clientCode: "iam-admin" }]);
-    expect(router.state.location.pathname).toBe(path);
-    if (operation === "delete") {
-      await user.click(screen.getByRole("button", { name: "返回应用列表" }));
-      await waitFor(() => expect(router.state.location.pathname).toBe("/clients"));
-    }
-  },
-);
-
 it("writes profile, credentials and global status separately and refreshes each outcome", async () => {
   let client = { ...adminClientDetail };
   let statusAttempts = 0;
@@ -327,8 +277,8 @@ it("writes profile, credentials and global status separately and refreshes each 
     "admin.client.updateStatus": ({ status }) => {
       statusAttempts++;
       if (statusAttempts === 2) return { changed: false, result: null };
-      client = { ...client, status: statusAttempts === 3 ? ClientStatus.Enable : status };
-      return statusAttempts === 3 ? mutationCommitted : { changed: true, result: null };
+      client = { ...client, status };
+      return { changed: true, result: null };
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
@@ -385,9 +335,11 @@ it("writes profile, credentials and global status separately and refreshes each 
   await waitFor(() => expect(inputs("detail")).toHaveLength(6));
   await changeStatus("停用");
   await confirmModal("更新应用全局状态？");
-  expect(await screen.findByText(/详情可读不代表传播已恢复/)).toBeVisible();
-  await waitFor(() => expect(statusSubmit()).toBeDisabled());
-  expect(screen.getByRole("combobox", { name: "全局状态" }).closest(".ant-select")).toHaveTextContent("正常");
+  expect(await screen.findByText("全局状态已更新")).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "全局状态" }).closest(".ant-select")).toHaveTextContent("停用"),
+  );
+  expect(statusSubmit()).toBeDisabled();
   expect(inputs("updateStatus")).toEqual(
     [ClientStatus.Maintenance, ClientStatus.Disable, ClientStatus.Disable].map((status) => ({ clientCode, status })),
   );
@@ -409,7 +361,7 @@ it("keeps a Role-blocked Client editable without a success toast or stale read",
   await confirmModal("删除应用 IAM 管理后台？");
   expect(await screen.findByText(blocked)).toBeVisible();
   expect(screen.queryByText("已删除", { exact: true })).not.toBeInTheDocument();
-  expect(screen.queryByText(/详情可读不代表传播已恢复/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/应用已删除，但终止会话失败/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("应用名称")).toBeEnabled();
   expect(router.state.location.pathname).toBe("/clients/iam-admin/edit");
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.client.detail")).toHaveLength(1);

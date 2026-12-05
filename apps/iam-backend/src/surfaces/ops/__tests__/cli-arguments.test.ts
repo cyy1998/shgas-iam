@@ -6,18 +6,14 @@ const operations = [
   ["user-document", "backfill"],
   ["user-document", "repair"],
   ["user-document", "verify-postgres"],
-  ["user-document", "verify-redis"],
   ["organization-document", "backfill"],
   ["organization-document", "repair"],
   ["organization-document", "verify"],
   ["session", "inventory"],
   ["session", "apply"],
   ["session", "verify"],
-  ["client-snapshot", "repair"],
-  ["client-snapshot", "verify"],
   ["employment", "verify"],
   ["initialize", "source"],
-  ["initialize", "access"],
   ["audit-action", "inventory"],
   ["audit-action", "apply"],
   ["audit-action", "verify"],
@@ -57,6 +53,7 @@ test.each([
   { args: ["user-document", "destroy"] },
   { args: ["user-document", "constructor"] },
   { args: ["__proto__", "repair"] },
+  { args: ["client-snapshot", "repair"] },
 ])("unknown command %j fails before loading configuration", async ({ args }) => {
   const loadEnvironment = mock(() => {});
   let failure: unknown;

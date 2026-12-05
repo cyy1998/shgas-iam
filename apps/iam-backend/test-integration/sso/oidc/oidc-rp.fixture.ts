@@ -2,11 +2,10 @@ import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -39,14 +38,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
       clientSessionTtlSeconds: 86400,
       assertOperationActive: requireSubjectAccessOperation,
     });
-    const { operations } = createSubjectAccessRuntime(
-      kernel,
-      createSubjectAccessBarrier({
-        clock: { nowDate: () => new Date() },
-        random: { uuid: randomUUID },
-        store: createRedisSubjectAccessStore({ redis }),
-      }),
-    );
+    const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
     async function seedIdentity() {
@@ -71,10 +63,6 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
         };
         await sql`INSERT INTO client (client_code, client_name, client_secret, status, is_delete, ext_attributes, sso_enabled, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at) VALUES (${code}, 'Conformance synthetic client', ${`internal-${code}`}, 1, FALSE, '{}'::jsonb, TRUE, ${JSON.stringify(config)}::jsonb, ${code === publicClientId ? null : secret}, ${code === publicClientId ? null : randomUUID()}, ${code === publicClientId ? null : new Date().toISOString()})`;
       }
-      await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-        [{ subjectIdentifier, state: "enabled" }],
-        new Date(),
-      );
       const fixtureLoginKey = randomUUID();
       fixtureIdentities.set(fixtureLoginKey, subjectIdentifier);
       return { subjectIdentifier, username, clientId, publicClientId, secret, mobile, fixtureLoginKey };

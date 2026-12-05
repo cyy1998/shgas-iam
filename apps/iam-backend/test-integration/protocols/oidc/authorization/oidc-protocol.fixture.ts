@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
 import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
 import { authorizationParameters, issuer, oidcClients } from "@backend/protocols/oidc/testing/authorization";
@@ -15,25 +14,20 @@ export async function createOidcProtocolFixture({
   const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
   const state = await createOidcRedisTestScope(url, registerStopExecutor);
   const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-  const generation = randomUUID();
-  let operations: ReturnType<typeof createSubjectAccessOperations>;
-  const revocation = createSubjectAccessSessionRevocation(kernel, {
-    run: (callback) => operations.run(callback),
-  });
-  operations = createSubjectAccessOperations({
-    barrier: {
-      async readCommittedTransitionId() {
-        return generation;
+  const accessVersion = 1;
+  const operations = createSubjectAccessOperations({
+    store: {
+      async read() {
+        return { kind: "present", enabled: true, accessVersion };
       },
     },
-    revocation,
   });
   const root = await operations.run(async (operation) => {
     const subjectIdentifier = randomUUID();
-    const permission = await operation.acquireForAuthentication(subjectIdentifier);
+    const subjectContext = await operation.acquireForLogin(subjectIdentifier);
     return await kernel.forOperation(operation).createUserSession({
       subjectIdentifier,
-      subjectContext: operation.getSubjectContext(permission),
+      subjectContext,
       amr: ["pwd"],
     });
   });

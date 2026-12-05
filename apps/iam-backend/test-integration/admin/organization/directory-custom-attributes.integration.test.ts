@@ -397,8 +397,8 @@ test("republishes attributes for direct employments and responsibility holders a
     );
   await user.publishPending();
   const holderSubjectIdentifier = samePosition.subjectIdentifier;
-  function readResponsibilityTarget() {
-    const record = user.facts.get(holderSubjectIdentifier);
+  async function readResponsibilityTarget() {
+    const record = await user.facts.read(holderSubjectIdentifier);
     const target =
       record?.kind === "document" ? record.facts.employments[0]?.responsibilities[0]?.targetOrganization : undefined;
     if (!target) throw new Error("Missing published responsibility target");
@@ -414,7 +414,7 @@ test("republishes attributes for direct employments and responsibility holders a
     };
   }
   const old = await readPublished();
-  expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
+  expect(await readResponsibilityTarget()).not.toHaveProperty("customAttributes");
   const oldChild = await user.get("descendant");
 
   const organization = await updateResource(app, "organization", "ORG", { customAttributes: { grade: 0 } });
@@ -427,7 +427,7 @@ test("republishes attributes for direct employments and responsibility holders a
   const updatedOrganizationHolders = await user.publishPending();
   expect(updatedOrganizations).toEqual([root.id]);
   expect(updatedOrganizationHolders).toEqual([direct.id, samePosition.id]);
-  expect(readResponsibilityTarget()).toMatchObject({ code: "ORG", customAttributes: { grade: 0 } });
+  expect(await readResponsibilityTarget()).toMatchObject({ code: "ORG", customAttributes: { grade: 0 } });
   const updatedOrganization = await readPublished();
   expect(updatedOrganization).toEqual({
     ...old,
@@ -457,7 +457,7 @@ test("republishes attributes for direct employments and responsibility holders a
   const disabledOrganizationHolders = await user.publishPending();
   expect(disabledOrganizations).toEqual([root.id]);
   expect(disabledOrganizationHolders).toEqual([direct.id, samePosition.id]);
-  expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
+  expect(await readResponsibilityTarget()).not.toHaveProperty("customAttributes");
   expect(await readPublished()).toEqual({ ...old, employmentPosition: { grade: false } });
 
   await setGradeEnabled(app, "position", false);
@@ -470,7 +470,7 @@ test("republishes attributes for direct employments and responsibility holders a
   await publishOrganizations(1);
   await user.publishPending();
   expect(await readPublished()).toEqual(updated);
-  expect(readResponsibilityTarget().customAttributes).toEqual({ grade: 0 });
+  expect((await readResponsibilityTarget()).customAttributes).toEqual({ grade: 0 });
 
   const clearedOrganization = await updateResource(app, "organization", "ORG", { customAttributes: { grade: null } });
   const clearedPosition = await updateResource(app, "position", "POS", { customAttributes: { grade: null } });
@@ -480,7 +480,7 @@ test("republishes attributes for direct employments and responsibility holders a
   await publishOrganizations();
   await user.publishPending();
   expect(await readPublished()).toEqual(old);
-  expect(readResponsibilityTarget()).not.toHaveProperty("customAttributes");
+  expect(await readResponsibilityTarget()).not.toHaveProperty("customAttributes");
 
   // A lifecycle event with no stored values is still a completed, verifiable receipt.
   await setGradeEnabled(app, "organization", false);

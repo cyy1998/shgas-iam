@@ -6,7 +6,6 @@ import {
   userDocuments,
   users,
 } from "@backend/platform/db/schema/public";
-import { UserStatus } from "@iam/contracts-core";
 import { asc, eq, gt, sql } from "drizzle-orm";
 import type { PublishedUserDocument } from "../document";
 import {
@@ -17,12 +16,9 @@ import {
 import type { UserDocumentProjectionBundle } from "../worker/user-document-projection";
 import type { UserDocumentReadinessPageRow } from "./user-document-readiness";
 import { verifyUserDocumentWork } from "./user-document-work-verification";
-export function createUserDocumentReadinessRepository<
-  TDocument extends PublishedUserDocument,
-  TFactsRecord extends { subjectIdentifier: string; sourceVersion: string },
->(
+export function createUserDocumentReadinessRepository<TDocument extends PublishedUserDocument>(
   db: DbClient,
-  options: { projection: UserDocumentProjectionBundle<TDocument, TFactsRecord>; buildBatchSize: number },
+  options: { projection: UserDocumentProjectionBundle<TDocument>; buildBatchSize: number },
 ) {
   return {
     async readVerificationSummary(signal?: AbortSignal) {
@@ -58,8 +54,6 @@ export function createUserDocumentReadinessRepository<
           publication: publishedUserDocumentColumns,
           requiredVersion: userDocumentRebuildStates.version,
           rebuildStatus: userDocumentRebuildStates.status,
-          postVersion: userDocumentRebuildStates.postPublicationVersion,
-          postStatus: userDocumentRebuildStates.postPublicationStatus,
         })
         .from(users)
         .leftJoin(userDocuments, eq(userDocuments.userId, users.id))
@@ -72,7 +66,6 @@ export function createUserDocumentReadinessRepository<
         const base = {
           userId: row.userId,
           subjectIdentifier: row.userSubjectIdentifier,
-          accountAvailable: row.userStatus === UserStatus.Enable && !row.userDeleted,
         };
         const issue = (code: string): UserDocumentReadinessPageRow<TDocument> => ({
           ...base,
@@ -99,8 +92,6 @@ export function createUserDocumentReadinessRepository<
           row.requiredVersion !== currentDocument.sourceVersion
         )
           return issue("document-not-current");
-        if (row.postVersion !== currentDocument.sourceVersion || row.postStatus !== "processed")
-          return issue("document-post-publication-incomplete");
         return {
           ...base,
           currentDocument,

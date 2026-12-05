@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { AdminMutationCommittedError, createAdminMutation } from "@backend/directory/admin/mutation";
-import { AfterCommitRequiredTaskError, createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { captureRejection } from "@iam/test-support/assertions";
 
 describe("Admin mutation failure boundary", () => {
-  test("classifies required task failure only after UoW commit, without replaying business writes", async () => {
+  test("preserves the business result when an after-commit task fails", async () => {
     const events: string[] = [];
     const mutation = createAdminMutation(
       createUnitOfWork({
@@ -16,24 +16,19 @@ describe("Admin mutation failure boundary", () => {
           },
         },
         createTxPorts: () => ({}),
-        logger: { error: () => undefined, warn: () => undefined },
+        logger: { warn: () => undefined },
       }),
     );
-    let failure: unknown;
-    try {
-      await mutation.transaction(async (tx) => {
-        events.push("write");
-        tx.afterCommit.required("test-required-task", async () => {
-          events.push("afterCommit");
-          throw new Error("unavailable");
-        });
-        return { changed: true, result: null };
+    const result = await mutation.transaction(async (tx) => {
+      events.push("write");
+      tx.afterCommit.bestEffort("test-task", () => {
+        events.push("afterCommit");
+        throw new Error("unavailable");
       });
-    } catch (error) {
-      failure = error;
-    }
+      return { changed: true, result: null };
+    });
     expect(events).toEqual(["write", "commit", "afterCommit"]);
-    expect(failure).toBeInstanceOf(AdminMutationCommittedError);
+    expect(result).toEqual({ changed: true, result: null });
   });
 
   test("ordinary errors remain unchanged and lock-miss never executes the domain command", async () => {
@@ -43,7 +38,7 @@ describe("Admin mutation failure boundary", () => {
       createUnitOfWork({
         db: { transaction: async <T>(callback: (tx: object) => Promise<T>) => callback({}) },
         createTxPorts: () => ({}),
-        logger: { error: () => undefined, warn: () => undefined },
+        logger: { warn: () => undefined },
       }),
     );
     const failure = await captureRejection(
@@ -57,7 +52,6 @@ describe("Admin mutation failure boundary", () => {
       ),
     );
     expect(failure).toBe(missing);
-    expect(failure).not.toBeInstanceOf(AfterCommitRequiredTaskError);
     expect(executed).toBe(false);
   });
 });

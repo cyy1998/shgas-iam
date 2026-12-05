@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   type ClientSsoDetail,
   ClientSsoMutationRejectedError,
@@ -19,7 +18,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
 import { useClientDraftGuard } from "./useClientDraftGuard";
-import { useClientSnapshotRepairNotice } from "./useClientSnapshotRepairNotice";
 
 type FormValues = {
   protocol: ClientSsoProtocol;
@@ -48,7 +46,6 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const { clientCode = "" } = useParams<{ clientCode: string }>();
   const [client, setClient] = useState<ClientSsoDetail>();
   const [error, setError] = useState(false);
-  const [repairNotice, setRepairNotice] = useClientSnapshotRepairNotice(clientCode);
   const [operationNotice, setOperationNotice] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const dirtyFieldsRef = useRef(new Set<keyof FormValues>());
@@ -114,17 +111,11 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
       message.success(result.changed ? "已保存" : "无需修改");
       await refresh(savedFields);
     } catch (failure) {
-      if (failure instanceof AdminMutationCommittedError) {
-        const nextNotice =
-          "操作已提交，但缓存同步失败或未确认。旧配置或旧 Secret 可能仍生效；请联系管理员修复传播。刷新或读取 Secret 成功不代表传播已修复。";
-        setRepairNotice(nextNotice);
-      } else {
-        setOperationNotice(
-          failure instanceof ClientSsoMutationRejectedError
-            ? failure.message
-            : "操作未确认成功，可能已经生效。请刷新核对后再明确发起操作，不要自动重试。",
-        );
-      }
+      setOperationNotice(
+        failure instanceof ClientSsoMutationRejectedError
+          ? failure.message
+          : "操作未确认成功，可能已经生效。请刷新核对后再明确发起操作，不要自动重试。",
+      );
       await refresh();
     } finally {
       setBusy(false);
@@ -199,7 +190,6 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   if (!client && !error) return <Spin aria-label="加载应用" />;
   return (
     <div className={styles["sso-layout"]}>
-      {repairNotice && <Alert type="warning" showIcon title={repairNotice} />}
       {operationNotice && <Alert type="error" showIcon title={operationNotice} />}
       {error && (
         <Alert type="error" title="应用详情加载失败" action={<Button onClick={() => void refresh()}>刷新</Button>} />

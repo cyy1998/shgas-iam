@@ -10,7 +10,6 @@ import type {
 import { createAfterCommitPort, runAfterCommitTasks } from "./after-commit";
 import { NestedUnitOfWorkError } from "./errors";
 
-const rollbackConfirmedErrors = new WeakSet<object>();
 const activeTransaction = new AsyncLocalStorage<{ active: boolean }>();
 
 export interface TransactionalDbPort<Tx> {
@@ -47,18 +46,6 @@ export type SourcePorts = { readonly db: SqlSession; readonly observability: Obs
 export type SourceUnitOfWork = UnitOfWorkPort<SourcePorts>;
 export type SourceTx = TransactionContext<SourcePorts>;
 
-export function consumeTransactionRollbackConfirmation(error: unknown) {
-  if (typeof error !== "object" || error === null || !rollbackConfirmedErrors.has(error)) {
-    return false;
-  }
-  rollbackConfirmedErrors.delete(error);
-  return true;
-}
-
-function markTransactionRollbackConfirmed(error: unknown) {
-  if (typeof error === "object" && error !== null) rollbackConfirmedErrors.add(error);
-}
-
 /**
  * Own a single transaction boundary. Nested UnitOfWork ownership is unsupported because an inner commit could
  * execute after-commit tasks before an outer transaction rolls back.
@@ -74,8 +61,6 @@ export function createUnitOfWork<Tx, TxPorts extends object>(
       const afterCommit = createAfterCommitPort(afterCommitTasks).afterCommit;
       const observability = transactionOptions?.observability ?? null;
 
-      let callbackFailure: unknown;
-      let callbackRejected = false;
       let result: Awaited<ReturnType<typeof callback>>;
       const state = { active: true };
       try {
@@ -83,21 +68,9 @@ export function createUnitOfWork<Tx, TxPorts extends object>(
           activeTransaction.run(state, async () => {
             if (options.prepare) await options.prepare(tx);
             const txPorts = options.createTxPorts(tx, { afterCommit, observability });
-            try {
-              return await callback({
-                ...txPorts,
-                afterCommit,
-              });
-            } catch (error) {
-              callbackRejected = true;
-              callbackFailure = error;
-              throw error;
-            }
+            return callback({ ...txPorts, afterCommit });
           }),
         );
-      } catch (error) {
-        if (callbackRejected && error === callbackFailure) markTransactionRollbackConfirmed(error);
-        throw error;
       } finally {
         state.active = false;
       }

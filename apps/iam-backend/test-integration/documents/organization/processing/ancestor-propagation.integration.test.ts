@@ -254,7 +254,7 @@ function createWork() {
   });
   const uow = createUnitOfWork({
     db: harness.db,
-    logger: { warn() {}, error() {} },
+    logger: { warn() {} },
     createTxPorts(sourceDb, lifecycle) {
       return {
         sourceDb,

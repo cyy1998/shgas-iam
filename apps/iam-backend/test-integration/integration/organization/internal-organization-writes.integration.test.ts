@@ -94,7 +94,7 @@ function createWriteServices(options: OrganizationAppOptions = {}) {
     ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(harness.db, code)),
     ...createInternalOrganizationCommands(
       {
-        uow: createSourceUnitOfWork(harness.db, { error() {}, warn() {} }),
+        uow: createSourceUnitOfWork(harness.db, { warn() {} }),
         async recordOrganizationDocumentChanges(tx, changes) {
           await createOrganizationDocumentInvalidation({
             db: tx.db as DbTransaction,

@@ -22,7 +22,6 @@ import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/adm
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
-  readAdminError,
   readAdminResult,
   requestAdminMutation,
   requestAdminQuery,
@@ -36,7 +35,6 @@ import {
   RoleType,
   UserType,
 } from "@iam/contracts-core";
-import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 
@@ -444,7 +442,7 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
   expect(await readAdminResult(invalid)).toEqual({ status: "unavailable" });
 });
 
-test("a failure propagating a committed save reports the existing recovery result and preserves the redacted audit", async () => {
+test("an invalidation failure preserves a successful policy save and its redacted audit", async () => {
   let invalidations = 0;
   const application = app(undefined, async (clientCode) => {
     expect(clientCode).toBe("expense");
@@ -452,8 +450,8 @@ test("a failure propagating a committed save reports the existing recovery resul
     throw new Error("Test snapshot unavailable");
   });
   const result = await command(application, "save", { filter: formal });
-  expect(result.status).toBe(500);
-  expect(await readAdminError(result)).toMatchObject({ serviceCode: DirectoryErrorCode.AdminMutationCommitted });
+  expect(result.status).toBe(200);
+  expect(await readAdminResult(result)).toEqual({ changed: true, result: { enabled: false, filter: formal } });
   expect(invalidations).toBe(1);
   const reopened = await detail(application);
   expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });

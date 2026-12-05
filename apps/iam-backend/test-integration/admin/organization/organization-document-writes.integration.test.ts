@@ -135,7 +135,6 @@ test("a stalled real Redis wake preserves committed source work and the same que
     const uow = createAdminDirectoryCommandDependencies({
       db: getPg().db,
       logger: {
-        error() {},
         warn(value: unknown) {
           warnings.push(value);
         },

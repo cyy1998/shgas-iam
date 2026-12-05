@@ -4,7 +4,7 @@ import { UserType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { expect, it } from "vitest";
 import { adminClientDetail, adminUsers } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor } from "~admin/test/render";
 import { registerAdminAppLifecycle } from "~admin/test/render-app";
@@ -105,7 +105,7 @@ it("retains the draft on rejected, unavailable and uncertain saves and locks con
   expect(rpc.collectMutationRequests()).toHaveLength(4);
 });
 
-it("preserves committed enablement and its repair warning across sections and remount", async () => {
+it("shows saved enablement after a delayed response and remount", async () => {
   let policy: { enabled: boolean; filter: unknown } = { enabled: false, filter: null };
   const toggles: boolean[] = [];
   const committed = Promise.withResolvers<void>();
@@ -123,7 +123,7 @@ it("preserves committed enablement and its repair warning across sections and re
       if (toggles.length < 3) return { changed: true, result: { enabled: policy.enabled } };
       committed.resolve();
       await reply.promise;
-      return mutationCommitted;
+      return { changed: true, result: { enabled: policy.enabled } };
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
@@ -150,19 +150,14 @@ it("preserves committed enablement and its repair warning across sections and re
   } finally {
     reply.resolve();
   }
-  const warning = /操作已提交，但缓存同步失败或未确认/;
-  expect(await screen.findByText(warning)).toBeVisible();
   await app.tab("应用准入");
   await screen.findByText("状态：已开启");
-  expect(screen.getByText(warning)).toBeVisible();
   app.unmount();
   const reopened = open();
   await screen.findByText("状态：已开启");
   expect(conditionValue()).toHaveValue("employee");
-  expect(screen.getByText(warning)).toBeVisible();
   await reopened.tab("SSO 配置");
   expect(await screen.findByRole("button", { name: "保存协议及配置" })).toBeEnabled();
-  expect(screen.getByText(warning)).toBeVisible();
   expect(toggles).toEqual([true, false, true]);
 });
 

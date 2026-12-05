@@ -1,6 +1,5 @@
 import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
 import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { createUser } from "@admin/services/user";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
 import { getUserStatusOptions } from "@iam/contracts-core";
@@ -12,12 +11,11 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: (username?: string) => void;
-  onCommitted: (error: AdminMutationCommittedError, username: string, generatedPasswordMissing: boolean) => void;
 };
 
 const trimInput = (value: string | undefined) => value?.trim() ?? "";
 
-export default function UserFormModal({ open, onOpenChange, onSuccess, onCommitted }: Props) {
+export default function UserFormModal({ open, onOpenChange, onSuccess }: Props) {
   const [form] = Form.useForm<Parameters<typeof createUser>[0]>();
   const { state: attributes, reload } = useCustomAttributeDefinitions("user", open);
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
@@ -59,10 +57,6 @@ export default function UserFormModal({ open, onOpenChange, onSuccess, onCommitt
           onSuccess?.(res.result.user.username);
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            onCommitted(err, normalizedUsername, !values.password);
-            return true;
-          }
           handleError(err);
           return false;
         }

@@ -307,6 +307,7 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
     expect((await response).status).toBe(200);
     expect((await f.me(issued.access_token)).status).toBe(401);
     f.state.permission = "enabled";
+    f.state.generation++;
     expect((await f.me(issued.access_token)).status).toBe(401);
   } finally {
     release();
@@ -420,7 +421,7 @@ test("OIDC and Custom SSO admit and disclose distinct roles from the same publis
     resources.registerCleanup(scope.close);
     const subjectFacts = createSubjectFactsReader({
       db,
-      cache: createSubjectFactsRedisCache(scope.clients.facts, { keyPrefix: `directory-v2:${randomUUID()}:` }),
+      cache: createSubjectFactsRedisCache(scope.clients.facts),
     });
     const admission = createApplicationAdmissionEvaluator(db);
     const oidc = await userInfoFixture(redisHarness(), { subjectFacts, authorization: { admission } });

@@ -5,7 +5,6 @@ export type {
   ClientSnapshotValue,
 } from "./contract";
 export {
-  ClientSnapshotInvalidationError,
   ClientSnapshotUnavailableError,
   ClientSnapshotValueSchema,
 } from "./contract";

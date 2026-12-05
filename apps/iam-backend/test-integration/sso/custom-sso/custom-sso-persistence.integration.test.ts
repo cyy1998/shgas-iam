@@ -289,7 +289,7 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
     ]);
     async function publish(version: string) {
       const document = await publishUserDocument(db, 1, version);
-      await cache.publish(createDocumentFactsCacheRecord(document));
+      await cache.write(createDocumentFactsCacheRecord(document));
     }
     await publish("1");
     const client = f.getClient();

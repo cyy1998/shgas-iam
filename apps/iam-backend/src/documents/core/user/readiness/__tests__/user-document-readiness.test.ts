@@ -1,40 +1,39 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createUserDocumentPostgresGate, createUserDocumentRedisAccessGate } from "@backend/documents/core/user/worker";
+import { createUserDocumentPostgresGate } from "@backend/documents/core/user/worker";
 import { publication } from "../../__tests__/document-fixture";
 import type { DocumentBuildResult } from "../../build/document-builder.service";
-import { createDocumentFactsCacheRecord } from "../../document";
 
 const observedAt = new Date("2026-08-22T04:00:00.000Z");
 
 describe("version-independent User Document readiness gates", () => {
-  for (const kind of ["postgres", "redis"] as const) {
+  for (const kind of ["postgres"] as const) {
     test(`${kind} rejects invalid batch sizes and malformed inventory pages`, async () => {
       for (const batchSize of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-        const error = await inventoryGate(kind, [])
+        const error = await inventoryGate([])
           .verify({ batchSize })
-          .catch((error) => error);
+          .catch((error: unknown) => error);
         expect(error).toBeInstanceOf(RangeError);
       }
       for (const ids of [[2, 1], [1, 1], [0], [1.5], [Number.MAX_SAFE_INTEGER + 1], [1, 2, 3]]) {
-        const error = await inventoryGate(kind, ids)
+        const error = await inventoryGate(ids)
           .verify({ batchSize: 2 })
-          .catch((error) => error);
+          .catch((error: unknown) => error);
         expect(error).toBeInstanceOf(Error);
       }
     });
 
     test(`${kind} detects an incomplete scan and accepts a complete multipage inventory`, async () => {
-      const incomplete = await inventoryGate(kind, [1], 2).verify({ batchSize: 2 });
+      const incomplete = await inventoryGate([1], 2).verify({ batchSize: 2 });
       expect(incomplete.failures).toEqual([{ code: "verified-user-count-mismatch", count: 1, samples: [] }]);
-      const complete = await inventoryGate(kind, [1, 2, 3], 3, true).verify({ batchSize: 2 });
+      const complete = await inventoryGate([1, 2, 3], 3, true).verify({ batchSize: 2 });
       expect(complete.status).toBe("passed");
       expect(complete.counts.verifiedUsers).toBe(3);
     });
 
     test(`${kind} rejects a page that repeats an earlier cursor`, async () => {
-      const error = await inventoryGate(kind, [1, 2], 4)
+      const error = await inventoryGate([1, 2], 4)
         .verify({ batchSize: 2 })
-        .catch((error) => error);
+        .catch((error: unknown) => error);
       expect(error).toBeInstanceOf(Error);
     });
   }
@@ -73,50 +72,6 @@ describe("version-independent User Document readiness gates", () => {
           count: 1,
           samples: ["user:1"],
         },
-      ],
-    });
-  });
-
-  test("pins the Redis gate version and compares Facts plus Subject Access for all users", async () => {
-    const stored = publication(1, "3");
-    const expectedFacts = factsRecord(stored);
-    const staleFacts = {
-      ...expectedFacts,
-      facts: { ...expectedFacts.facts, profile: { ...expectedFacts.facts.profile, name: "Older name" } },
-    };
-    const gate = createUserDocumentRedisAccessGate({
-      schemaVersion: 1,
-      inventory: {
-        readVerificationSummary: mock(async () => summary(1)),
-        scanPage: mock(async ({ afterUserId }: { afterUserId: number }) =>
-          afterUserId === 0 ? [pageRow(stored)] : [],
-        ),
-      },
-      subjectFacts: {
-        createRecord: factsRecord,
-        inspectMany: mock(async () => [{ status: "valid" as const, record: staleFacts }]),
-      },
-      subjectAccess: {
-        inspectMany: mock(async () => [
-          {
-            status: "valid" as const,
-            record: barrierRecord(stored, "disabled"),
-          },
-        ]),
-      },
-      clock: { nowDate: () => observedAt },
-    });
-
-    const report = await gate.verify({ batchSize: 100 });
-    expect(report).toEqual({
-      version: 1,
-      gate: "redis-access",
-      verifiedAt: observedAt.toISOString(),
-      status: "failed",
-      counts: { users: 1, documents: 1, verifiedUsers: 1 },
-      failures: [
-        { code: "facts-mismatch", count: 1, samples: ["user:1"] },
-        { code: "barrier-state-mismatch", count: 1, samples: ["user:1"] },
       ],
     });
   });
@@ -176,48 +131,8 @@ describe("version-independent User Document readiness gates", () => {
     expect(error).toBe(failure);
   });
 
-  test.each(["facts", "access"])("stops Redis verification on an %s inspection failure", async (stage) => {
-    const stored = publication(1, "3");
-    const failure = new Error("Redis unavailable");
-    let scans = 0;
-    let accessReads = 0;
-    const gate = createUserDocumentRedisAccessGate({
-      schemaVersion: 1,
-      clock: { nowDate: () => observedAt },
-      inventory: {
-        readVerificationSummary: async () => summary(2),
-        async scanPage() {
-          scans += 1;
-          return [pageRow(stored)];
-        },
-      },
-      subjectFacts: {
-        createRecord: factsRecord,
-        async inspectMany() {
-          if (stage === "facts") throw failure;
-          return [{ status: "valid" as const, record: factsRecord(stored) }];
-        },
-      },
-      subjectAccess: {
-        async inspectMany() {
-          accessReads += 1;
-          throw failure;
-        },
-      },
-    });
-    const error = await gate.verify({ batchSize: 1 }).catch((error: unknown) => error);
-    expect(error).toBe(failure);
-    expect(scans).toBe(1);
-    expect(accessReads).toBe(stage === "facts" ? 0 : 1);
-  });
-
-  for (const kind of ["postgres", "redis"] as const) {
-    for (const stage of [
-      "before-start",
-      "summary",
-      "scan",
-      ...(kind === "postgres" ? ["build"] : ["facts", "access"]),
-    ]) {
+  for (const kind of ["postgres"] as const) {
+    for (const stage of ["before-start", "summary", "scan", "build"]) {
       test(`${kind} stops after cancellation at ${stage} without starting subsequent I/O`, async () => {
         const controller = new AbortController();
         const reason = new Error("Verification cancelled");
@@ -226,7 +141,7 @@ describe("version-independent User Document readiness gates", () => {
           calls.push(name);
           if (stage === name) controller.abort(reason);
         }
-        const gate = inventoryGate(kind, [1, 2, 3], 3, true, visit);
+        const gate = inventoryGate([1, 2, 3], 3, true, visit);
         if (stage === "before-start") controller.abort(reason);
         const error = await gate.verify({ batchSize: 2, signal: controller.signal }).catch((error: unknown) => error);
         expect(error).toBe(reason);
@@ -240,13 +155,7 @@ describe("version-independent User Document readiness gates", () => {
   }
 });
 
-function inventoryGate(
-  kind: "postgres" | "redis",
-  ids: number[],
-  count = ids.length,
-  paginate = false,
-  visit: (stage: string) => void = () => {},
-) {
+function inventoryGate(ids: number[], count = ids.length, paginate = false, visit: (stage: string) => void = () => {}) {
   const profiles = ids.map((id) => publication(id, "3"));
   const inventory = {
     async readVerificationSummary() {
@@ -260,39 +169,13 @@ function inventoryGate(
       );
     },
   };
-  if (kind === "postgres") {
-    return createUserDocumentPostgresGate({
-      schemaVersion: 1,
-      repository: {
-        ...inventory,
-        async rebuildExpected(profiles) {
-          visit("build");
-          return profiles.map(built);
-        },
-      },
-      clock: { nowDate: () => observedAt },
-    });
-  }
-  return createUserDocumentRedisAccessGate({
+  return createUserDocumentPostgresGate({
     schemaVersion: 1,
-    inventory,
-    subjectFacts: {
-      createRecord: factsRecord,
-      async inspectMany(subjects) {
-        visit("facts");
-        return subjects.map((subject) => ({
-          status: "valid" as const,
-          record: factsRecord(profiles.find((profile) => profile.subjectIdentifier === subject)!),
-        }));
-      },
-    },
-    subjectAccess: {
-      async inspectMany(subjects) {
-        visit("access");
-        return subjects.map((subject) => ({
-          status: "valid" as const,
-          record: barrierRecord(profiles.find((profile) => profile.subjectIdentifier === subject)!, "enabled"),
-        }));
+    repository: {
+      ...inventory,
+      async rebuildExpected(profiles) {
+        visit("build");
+        return profiles.map(built);
       },
     },
     clock: { nowDate: () => observedAt },
@@ -332,25 +215,8 @@ function pageRow(currentDocument: ReturnType<typeof publication>) {
   return {
     userId: currentDocument.userId,
     subjectIdentifier: currentDocument.subjectIdentifier,
-    accountAvailable: true,
     currentDocument,
     backfillCompleted: true,
     documentIssue: null,
-  };
-}
-
-function factsRecord(source: ReturnType<typeof publication>) {
-  const record = createDocumentFactsCacheRecord(source);
-  if (record.kind !== "document") throw new Error("Fixture requires document");
-  return record;
-}
-
-function barrierRecord(source: ReturnType<typeof publication>, state: "disabled" | "enabled") {
-  return {
-    version: 1 as const,
-    subjectIdentifier: source.subjectIdentifier,
-    state,
-    transitionId: "10000000-0000-4000-8000-000000000001",
-    updatedAt: observedAt.toISOString(),
   };
 }

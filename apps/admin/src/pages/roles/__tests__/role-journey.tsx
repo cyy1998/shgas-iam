@@ -1,7 +1,6 @@
 import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo } from "@admin/services/role";
 import { ClientStatus, RoleKind, RoleType } from "@iam/contracts-core";
-import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { beforeEach, vi } from "vitest";
 import { mockAdminRpc } from "~admin/test/mocks/rpc";
@@ -60,7 +59,7 @@ export function registerRoleMutationFixture() {
     );
   });
 }
-export function mutation(procedure: string, changed = true, status?: number, committed = false) {
+export function mutation(procedure: string, changed = true, status?: number) {
   const requests: unknown[] = [];
   server.use(
     http.post(`*/rpc/admin.role.${procedure}`, async ({ request }) => {
@@ -72,10 +71,7 @@ export function mutation(procedure: string, changed = true, status?: number, com
                 error: {
                   message: "角色写入失败",
                   code: -32603,
-                  data: {
-                    httpStatus: status,
-                    ...(committed ? { serviceCode: DirectoryErrorCode.AdminMutationCommitted } : {}),
-                  },
+                  data: { httpStatus: status },
                 },
               },
             ],

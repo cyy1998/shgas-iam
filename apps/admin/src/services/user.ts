@@ -1,5 +1,4 @@
 import { apiClient } from "@admin/lib/api-client";
-import { runAdminMutation } from "@admin/services/admin-mutation";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
@@ -21,31 +20,31 @@ export function getUser(username: string) {
 }
 
 export function createUser(body: AdminUserInputs["create"]) {
-  return runAdminMutation(() => apiClient.admin.user.create.mutate(body));
+  return apiClient.admin.user.create.mutate(body);
 }
 
 export function updateUser(username: string, data: AdminUserInputs["update"]["data"]) {
-  return runAdminMutation(() => apiClient.admin.user.update.mutate({ username, data }));
+  return apiClient.admin.user.update.mutate({ username, data });
 }
 
 export function updateUserStatus(username: string, status: AdminUserInputs["updateStatus"]["status"]) {
-  return runAdminMutation(() => apiClient.admin.user.updateStatus.mutate({ username, status }));
+  return apiClient.admin.user.updateStatus.mutate({ username, status });
 }
 
 export function deleteUser(username: string) {
-  return runAdminMutation(() => apiClient.admin.user.delete.mutate({ username }));
+  return apiClient.admin.user.delete.mutate({ username });
 }
 
 export function resetUserPassword(username: string) {
-  return runAdminMutation(() => apiClient.admin.user.resetPassword.mutate({ username }));
+  return apiClient.admin.user.resetPassword.mutate({ username });
 }
 
 export function unlinkUserWecom(username: string) {
-  return runAdminMutation(() => apiClient.admin.user.unlinkWecom.mutate({ username }));
+  return apiClient.admin.user.unlinkWecom.mutate({ username });
 }
 
 export function unlinkUserWecomExternalBinding(username: string, bindingId: number) {
-  return runAdminMutation(() => apiClient.admin.user.unlinkWecomExternalBinding.mutate({ username, bindingId }));
+  return apiClient.admin.user.unlinkWecomExternalBinding.mutate({ username, bindingId });
 }
 
 export function generateRandomPassword() {

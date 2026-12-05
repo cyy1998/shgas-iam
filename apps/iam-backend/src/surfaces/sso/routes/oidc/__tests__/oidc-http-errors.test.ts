@@ -13,16 +13,8 @@ const options = {
     },
   },
   operations: createSubjectAccessOperations({
-    barrier: {
-      readCommittedTransitionId: async () => {
-        throw new Error("unexpected");
-      },
-    },
-    revocation: {
-      revokePrincipalSession: async () => {
-        throw new Error("unexpected");
-      },
-      revokeUserSessions: async () => {
+    store: {
+      read: async () => {
         throw new Error("unexpected");
       },
     },

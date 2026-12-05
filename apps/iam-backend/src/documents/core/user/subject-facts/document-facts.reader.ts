@@ -6,6 +6,7 @@ import {
   type DocumentFactsCacheRecord,
   type DocumentFactsReadResult,
   readDocumentFactsRecord,
+  toDocumentFactsReadResult,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "../document";
 import { parsePublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
@@ -15,7 +16,7 @@ import type {
 } from "./subject-facts-observability.contract";
 export interface SubjectFactsReaderCachePort {
   read(subjectIdentifier: string): Promise<string | null>;
-  publish(record: DocumentFactsCacheRecord): Promise<{ status: "published" | "retained-newer" }>;
+  write(record: DocumentFactsCacheRecord): Promise<unknown>;
 }
 export interface CreateSubjectFactsReaderOptions {
   db: DbClient;
@@ -50,7 +51,7 @@ export function createDocumentFactsReader(options: CreateSubjectFactsReaderOptio
             outcome: record ? "ready" : "not-ready",
             durationMs: Math.max(0, now() - started),
           });
-          if (record) await options.cache.publish(record).catch(() => undefined);
+          if (record) await options.cache.write(record).catch(() => undefined);
           return record;
         },
         (error) => {
@@ -67,7 +68,7 @@ export function createDocumentFactsReader(options: CreateSubjectFactsReaderOptio
   return {
     async read(subjectIdentifier: string): Promise<DocumentFactsReadResult> {
       const started = now();
-      const serialized = await options.cache.read(subjectIdentifier);
+      const serialized = await options.cache.read(subjectIdentifier).catch(() => null);
       let cached: DocumentFactsReadResult = { kind: "missing" };
       try {
         cached = readDocumentFactsRecord(serialized);
@@ -82,7 +83,7 @@ export function createDocumentFactsReader(options: CreateSubjectFactsReaderOptio
       });
       if (hit) return cached;
       const record = await load(subjectIdentifier);
-      return readDocumentFactsRecord(record === null ? null : JSON.stringify(record));
+      return toDocumentFactsReadResult(record);
     },
   };
 }

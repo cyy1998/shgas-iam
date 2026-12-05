@@ -3,10 +3,8 @@ export type {
   AfterCommitPort,
   AfterCommitRegistrationPort,
   AfterCommitTaskCallback,
-  AfterCommitTaskFailure,
-  AfterCommitTaskMode,
 } from "./after-commit";
-export { AfterCommitRequiredTaskError, NestedUnitOfWorkError } from "./errors";
+export { NestedUnitOfWorkError } from "./errors";
 export type {
   CreateUnitOfWorkOptions,
   SourcePorts,
@@ -19,8 +17,4 @@ export type {
   UnitOfWorkTransactionLifecycle,
   UnitOfWorkTransactionOptions,
 } from "./unit-of-work";
-export {
-  consumeTransactionRollbackConfirmation,
-  createSourceUnitOfWork,
-  createUnitOfWork,
-} from "./unit-of-work";
+export { createSourceUnitOfWork, createUnitOfWork } from "./unit-of-work";

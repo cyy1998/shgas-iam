@@ -5,7 +5,7 @@ import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
 import { adminClientDetail } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mockCurrentAdminUser, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
@@ -43,15 +43,15 @@ function fillCallback(url: string) {
 }
 
 const saveButton = () => screen.getByRole("button", { name: "保存协议及配置" });
-const repair = /旧配置或旧 Secret 可能仍生效/;
+const unknownResult = /操作未确认成功，可能已经生效/;
 
-it("handles lost Secret responses and audit failures without replay, leaking a Secret, or clearing the repair warning", async () => {
+it("handles lost Secret responses and audit failures without replay or leaking a Secret", async () => {
   const current = { ...initial, hasSsoSecret: true };
   let reads = 0;
   const secret = "CURRENT-SECRET";
   const rpc = mockAdminRpc({
     "admin.clientSso.detail": () => current,
-    "admin.clientSso.rotateSecret": () => mutationCommitted,
+    "admin.clientSso.rotateSecret": () => rpcFailure(500),
     "admin.clientSso.readSecret": () => {
       reads++;
       if (reads === 3) return rpcFailure(500, DirectoryErrorCode.AdminClientSecretReadAuditFailed);
@@ -72,7 +72,7 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
   );
   const app = openSso();
   await app.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
-  expect(await screen.findByText(repair)).toBeVisible();
+  expect(await screen.findByText(unknownResult)).toBeVisible();
   expect(reads).toBe(0);
   const read = async () => {
     const button = screen.getByRole("button", { name: "读取当前 Secret" });
@@ -84,18 +84,16 @@ it("handles lost Secret responses and audit failures without replay, leaking a S
   expect(reads).toBe(1);
   await read();
   expect(await screen.findByText(secret, { exact: true })).toBeVisible();
-  expect(screen.getByText(repair)).toBeVisible();
   expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(secret);
   await read();
   expect(await screen.findByText(/读取审计未确认，未交付 Secret/)).toBeVisible();
   expect(screen.queryByText(secret)).not.toBeInTheDocument();
-  expect(screen.getByText(repair)).toBeVisible();
   expect(reads).toBe(3);
   await read();
   await screen.findByText(secret);
   app.unmount();
   openSso();
-  expect(await screen.findByText(repair)).toBeVisible();
+  await screen.findByRole("button", { name: "读取当前 Secret" });
   expect(screen.queryByText(secret)).not.toBeInTheDocument();
   expect(reads).toBe(4);
   expect(rpc.collectMutationRequests().filter(({ procedure }) => procedure.endsWith("rotateSecret"))).toHaveLength(1);
@@ -182,7 +180,7 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
         ssoConfig: data.config,
         allowedActions: { ...current.allowedActions, selectProtocol: false },
       };
-      return mutationCommitted;
+      return rpcFailure(500);
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
@@ -190,57 +188,14 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   await screen.findByLabelText("回调地址");
   fillCallback("https://business.example/new");
   await app.user.click(saveButton());
-  expect(await screen.findByText(repair)).toBeVisible();
+  expect(await screen.findByText(unknownResult)).toBeVisible();
   await waitFor(() => expect(saveButton()).toBeDisabled());
   await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
   app.unmount();
   openSso();
   expect(await screen.findByLabelText("回调地址")).toHaveValue("https://business.example/new");
-  expect(screen.getByText(/刷新或读取 Secret 成功不代表传播已修复/)).toBeVisible();
   expect(saveButton()).toBeDisabled();
   expect(rpc.collectMutationRequests()).toHaveLength(1);
-});
-
-it("retains the repair warning after rejection, uncertain result, success, no-op and remount", async () => {
-  let current = configured;
-  let writes = 0;
-  const rpc = mockAdminRpc({
-    "admin.clientSso.detail": () => current,
-    "admin.clientSso.selectProtocol": ({ data }) => {
-      writes++;
-      if (writes === 1 || writes === 4) current = { ...current, ssoConfig: data.config };
-      if (writes === 1) return mutationCommitted;
-      if (writes === 2) return rpcFailure(400);
-      if (writes === 3) return rpcFailure(500);
-      return { changed: writes === 4, result: current };
-    },
-  });
-  server.use(mockCurrentAdminUser(), rpc.handler);
-  const app = openSso();
-  await screen.findByLabelText("回调地址");
-  fillCallback("https://business.example/committed");
-  await app.user.click(saveButton());
-  expect(await screen.findByText(repair)).toBeVisible();
-  const key = `client-sso-repair:${clientCode}`;
-  const persisted = sessionStorage.getItem(key);
-  expect(persisted).toBeTruthy();
-  for (const feedback of [
-    "操作被拒绝，请检查输入和权限后再发起操作。",
-    /操作未确认成功，可能已经生效/,
-    "已保存",
-    "无需修改",
-  ]) {
-    await waitFor(() => expect(saveButton()).toBeEnabled());
-    await app.user.click(saveButton());
-    expect((await screen.findAllByText(feedback)).at(-1)).toBeVisible();
-    expect(screen.getByText(repair)).toBeVisible();
-  }
-  await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
-  app.unmount();
-  openSso();
-  expect(await screen.findByText(repair)).toBeVisible();
-  expect(sessionStorage.getItem(key)).toBe(persisted);
-  expect(writes).toBe(5);
 });
 
 it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(

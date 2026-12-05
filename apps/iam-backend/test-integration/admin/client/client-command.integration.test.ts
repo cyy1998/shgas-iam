@@ -44,7 +44,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
   });
   const management = createClientSsoManagement({
     db: getPg().db,
-    logger: { warn, error: mock() },
+    logger: { warn },
     invalidation: { invalidateClient },
     sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
   });
@@ -58,10 +58,9 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
         invalidateClient: mock(async () => undefined),
         invalidateUpdatedClient: mock(async () => undefined),
         invalidateRuntimeSnapshot: invalidateClient,
-        logger: { error: mock(() => undefined) },
         saveClientDetails: management.save,
         deleteClient: management.deleteClient,
-        uow: createSourceUnitOfWork(getPg().db, { warn, error: mock() }),
+        uow: createSourceUnitOfWork(getPg().db, { warn }),
       },
       (tx) => decorate(bindAdminClientTransaction(tx)),
     ),
@@ -321,14 +320,14 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(revokeClientAllProtocols).not.toHaveBeenCalled();
   });
 
-  test("required Snapshot failure reports committed state and persists mutation plus audit", async () => {
+  test("Snapshot invalidation failure preserves success, mutation and audit", async () => {
     await seedClient();
     const { service, invalidateClient } = createCommand();
     invalidateClient.mockImplementation(async () => {
       throw new Error("Snapshot unavailable");
     });
-    const error = await captureRejection(service.updateClient("portal", { clientName: "Committed" }));
-    expect(error).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
+    const result = await service.updateClient("portal", { clientName: "Committed" });
+    expect(result).toEqual({ changed: true, result: null });
     const after = await facts();
     expect(after.clients[0]!.clientName).toBe("Committed");
     expect(after.audits).toMatchObject([{ action: "admin.client.update", details: { changed: true } }]);

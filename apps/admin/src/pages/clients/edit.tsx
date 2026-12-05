@@ -5,7 +5,7 @@ import BasicSettings from "@admin/pages/clients/components/BasicSettings";
 import { ClientDetailError, ClientDetailErrorKind, type ClientDetailVo, getClient } from "@admin/services/client";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
-import { Alert, Button, Card, message, Result, Space, Tabs, Typography } from "antd";
+import { Button, Card, message, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -32,11 +32,6 @@ export default function ClientEditPage() {
   const navigate = useNavigate();
   const clientCode = params.clientCode ?? "";
   const section = parseSection(location.search);
-  const [repairMessage, setRepairMessage] = useState<string | null>(() =>
-    new URLSearchParams(location.search).get("committed") === "1"
-      ? "操作已生效，但后续处理失败；请联系管理员修复传播。详情可读不代表传播已恢复。"
-      : null,
-  );
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
@@ -64,13 +59,6 @@ export default function ClientEditPage() {
       message.error("操作已成功，但应用详情刷新失败，请重试加载。");
     }
   }, [clientCode]);
-
-  const handleCommitted = async () => {
-    setRepairMessage("操作已生效，但后续处理失败；请联系管理员修复传播。详情可读不代表传播已恢复。");
-    await loadClient();
-  };
-
-  const repairAlert = repairMessage ? <Alert type="warning" showIcon title={repairMessage} /> : null;
 
   useEffect(() => {
     void loadClient();
@@ -112,7 +100,6 @@ export default function ClientEditPage() {
   if (loadState.status === "not-found") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {repairAlert}
         <Result
           status="404"
           title="应用不存在"
@@ -130,7 +117,6 @@ export default function ClientEditPage() {
   if (loadState.status === "error") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {repairAlert}
         <Result
           status="error"
           title="应用详情加载失败"
@@ -167,7 +153,6 @@ export default function ClientEditPage() {
         </Button>
       }
     >
-      {repairAlert}
       <Tabs
         destroyOnHidden
         activeKey={section}
@@ -181,7 +166,6 @@ export default function ClientEditPage() {
                 key={discardRevision}
                 client={client}
                 onDirtyChange={setDirty}
-                onCommitted={handleCommitted}
                 onMutated={refreshClient}
                 onDeleted={leaveAfterDelete}
               />

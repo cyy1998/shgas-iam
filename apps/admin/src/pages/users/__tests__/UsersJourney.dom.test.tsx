@@ -5,7 +5,7 @@ import { UserStatus, UserType } from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminUserDetail, adminUserSearchResult, hrAdminUserDetail } from "~admin/test/mocks/fixtures";
-import { mockAdminRpc, mutationCommitted, rpcFailure } from "~admin/test/mocks/rpc";
+import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
@@ -266,43 +266,29 @@ it("saves only normalized User edits and refreshes for changes and no-ops", asyn
   );
 });
 
-it.each([undefined, "Explicit123!"])("refreshes committed creation with explicit password %s", async (password) => {
-  const { calls } = renderUsers({ "admin.user.create": () => mutationCommitted });
-  const form = await createUser("new-user", password);
-  fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(/操作已生效，但后续处理失败.*修复/);
-  await waitFor(() => expect(calls("admin.user.detail")).toEqual([{ username: "new-user" }]));
-  if (password) expect(alert).not.toHaveTextContent("初始密码未能交付");
-  else expect(alert).toHaveTextContent(/初始密码未能交付.*请先修复，再主动重置密码/);
-  expect(calls("admin.user.create")).toHaveLength(1);
-  expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
-});
-
-it("rereads after committed update and reset, then only delivers a password on explicit success", async () => {
+it("delivers a generated password after a rejected reset is retried", async () => {
   let resets = 0;
   const { calls, user } = renderUsers({
-    "admin.user.update": () => mutationCommitted,
-    "admin.user.resetPassword": () => (++resets === 1 ? mutationCommitted : { changed: true, result: "Reset123!" }),
+    "admin.user.resetPassword": () =>
+      ++resets === 1
+        ? rpcFailure(500, undefined, "重置密码失败")
+        : { changed: true, result: "Reset123!", sessions: null },
   });
-  const form = await openEdit();
-  fillField(form.getByRole("textbox", { name: "姓名" }), "新姓名");
-  fireEvent.click(form.getByRole("button", { name: /保\s*存/ }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/后续处理失败.*修复/);
-  await waitFor(() => expect(calls("admin.user.detail")).toHaveLength(2));
-  expect(calls("admin.user.update")).toHaveLength(1);
+  const row = within(await screen.findByRole("row", { name: new RegExp(adminUserDetail.name) }));
+  await user.click(row.getByRole("button", { name: "查看" }));
   const reset = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "重置密码" }));
     await confirmModal(`重置 ${adminUserDetail.name} 的密码？`, /重\s*置/);
   };
   await reset();
-  await waitFor(() => expect(calls("admin.user.detail")).toHaveLength(3));
-  expect(screen.getByRole("alert")).toHaveTextContent(/后续处理失败.*修复/);
+  expect(await screen.findByText("重置密码失败")).toBeVisible();
+  expect(calls("admin.user.detail")).toHaveLength(1);
   expect(screen.queryByText("新密码已生成")).not.toBeInTheDocument();
   expect(calls("admin.user.resetPassword")).toHaveLength(1);
   await reset();
+  expect(await screen.findByText("会话撤销结果未确认，请查看登录会话。")).toBeVisible();
   await copyPassword(user, "Reset123!");
-  await waitFor(() => expect(calls("admin.user.detail")).toHaveLength(4));
+  await waitFor(() => expect(calls("admin.user.detail")).toHaveLength(2));
   expect(calls("admin.user.resetPassword")).toHaveLength(2);
 });
 
@@ -321,7 +307,7 @@ it("keeps the user visible after a rejected status update and deletion", async (
   const writes = () => rpc.collectMutationRequests().map(({ procedure }) => procedure);
   const expectUnchangedDrawer = () => {
     expect(drawer.getByRole("region", { name: "基本信息" })).toBeVisible();
-    expect(screen.queryByText(/操作已生效，但后续处理失败|状态已更新|已删除/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/状态已更新|已删除/)).not.toBeInTheDocument();
     expect(rpc.requests.filter(({ procedure }) => procedure === "admin.user.detail")).toHaveLength(1);
   };
 

@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
@@ -65,7 +64,6 @@ test.each([
   [new ClientNotFoundError(), 404, "NOT_FOUND"],
   [new ClientCodeExistsError(), 409, "CONFLICT"],
   [new ClientCodeImmutableError(), 400, "BAD_REQUEST"],
-  [new AdminMutationCommittedError(), 500, "INTERNAL_SERVER_ERROR"],
 ] as const)("preserves Client mutation error %s over tRPC", async (error, status, code) => {
   const { request } = fixture(async () => {
     throw error;

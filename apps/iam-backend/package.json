@@ -16,7 +16,6 @@
     "./documents/jobs": "./src/documents/jobs/index.ts",
     "./documents/jobs/documents/organization": "./src/documents/jobs/documents/organization/index.ts",
     "./documents/jobs/documents/user": "./src/documents/jobs/documents/user/index.ts",
-    "./identity/subject-access/redis": "./src/identity/subject-access/redis.ts",
     "./platform/db": "./src/platform/db/index.ts",
     "./platform/db/relations": "./src/platform/db/relations/index.ts",
     "./platform/db/schema/public": "./src/platform/db/schema/public.ts",

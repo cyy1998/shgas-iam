@@ -122,9 +122,6 @@ export async function seedUserDocumentV2(
     version: sourceVersion,
     status: UserDocumentWorkStatus.Processed,
     processedAt: new Date(),
-    postPublicationVersion: sourceVersion,
-    postPublicationStatus: "processed",
-    postPublicationCompletedAt: new Date(),
   });
   return { userId, subjectIdentifier, username, mobile, sourceVersion, clientCodes };
 }

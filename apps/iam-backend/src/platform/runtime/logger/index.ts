@@ -77,7 +77,7 @@ export const SystemLogEvent = {
   PasswordResetRevocationUnconfirmed: "auth.password_reset.revocation_unconfirmed",
   PasswordResetRevocationAuditFailed: "auth.password_reset.revocation_audit_failed",
   PasswordResetRevocationAuditFailedAfterEffect: "auth.password_reset.revocation_audit_failed_after_effect",
-  AdminLoginStateAuditFailedAfterEffect: "admin.login_state.audit_failed_after_effect",
+  AdminLoginStateAuditFallback: "admin.login_state.audit_fallback",
   AdminAuthorizationDenied: "admin.authorization.denied",
   InternalAuthzChecked: "auth.internal_authorization.checked",
 } as const;

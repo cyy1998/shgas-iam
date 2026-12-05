@@ -75,7 +75,6 @@ export default function SessionsPage() {
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<SessionListErrorKindValue | null>(null);
   const [sessionRows, setSessionRows] = useState<SessionListItem[]>([]);
-  const [auditFailedAfterEffect, setAuditFailedAfterEffect] = useState(false);
   const [revokingTarget, setRevokingTarget] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
   const capabilityRequestRef = useRef(0);
@@ -93,11 +92,10 @@ export default function SessionsPage() {
   };
 
   const executeRevoke = async (input: SessionRevokeInput, targetKey: string) => {
-    let refreshAfterOperation = false;
     setRevokingTarget(targetKey);
     try {
       const result = await revokeSessions(input);
-      refreshAfterOperation = true;
+      window.setTimeout(refreshSessions, 0);
       const sessions = result.result.sessions;
       setUnfinished(result.result.batch?.unfinished ?? []);
       const batch = result.result.batch;
@@ -121,11 +119,7 @@ export default function SessionsPage() {
         message.info(detail);
       }
     } catch (error) {
-      if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.AuditFailedAfterEffect) {
-        refreshAfterOperation = true;
-        setAuditFailedAfterEffect(true);
-        if (input.target.type === "captured") setUnfinished(input.target.targets);
-      } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.CurrentSessionProtected) {
+      if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.CurrentSessionProtected) {
         message.error("当前管理会话受保护，未执行下线");
       } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.LoginStateUnavailable) {
         message.error("登录状态服务暂时不可用");
@@ -134,9 +128,6 @@ export default function SessionsPage() {
       }
     } finally {
       setRevokingTarget(null);
-      if (refreshAfterOperation) {
-        window.setTimeout(refreshSessions, 0);
-      }
     }
   };
 
@@ -331,14 +322,6 @@ export default function SessionsPage() {
               重试未完成集合
             </Button>
           }
-        />
-      ) : null}
-      {auditFailedAfterEffect ? (
-        <Alert
-          showIcon
-          type="error"
-          message="操作可能已生效，但审计记录失败，请刷新确认且不要自动重试"
-          description="列表刷新成功不代表审计记录已补齐，请联系管理员核查。"
         />
       ) : null}
       {loadError ? (

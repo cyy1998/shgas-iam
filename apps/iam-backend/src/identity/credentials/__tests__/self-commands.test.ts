@@ -2,7 +2,6 @@ import { describe, expect, mock, test } from "bun:test";
 import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__tests__/source-command-fixture";
 import { UserNotFoundError, UserPasswordUnchangedError } from "@backend/directory/domain/user";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
-import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -10,15 +9,10 @@ import { createUserPasswordHelper } from "../password-hasher";
 import { createUserSelfCommands, type UserSelfCommandsDeps } from "../self-commands";
 
 const EXISTING_BCRYPT_TS_8_HASH = "$2b$04$ZwwFh9CSK/owUc7IdLKdFOPiqfxmljguVbVqfGRZq8J9tkkdrcxH2";
-const subjectAccessMutationReceipt: SubjectAccessMutationReceipt = {
-  subjectIdentifier: "11111111-1111-4111-8111-111111111111",
-  transitionId: "20000000-0000-4000-8000-000000000002",
-  ownerToken: "20000000-0000-4000-8000-000000000003",
-};
-
-async function createDeps(pauseError?: Error) {
+async function createDeps() {
   const user = {
     id: 1,
+    accessVersion: 1,
     subjectIdentifier: "11111111-1111-4111-8111-111111111111",
     username: "zhangsan",
     name: "张三",
@@ -36,7 +30,6 @@ async function createDeps(pauseError?: Error) {
   const uow = createSourceCommandTestUnitOfWork();
   const facts = await uow.transaction(async (tx) => createAuthUserFacts(tx.db));
   const tx = {
-    runMutation: async <T>(_receipt: SubjectAccessMutationReceipt, mutation: () => Promise<T>) => await mutation(),
     userRepository: {
       ...facts,
       getUserByUsername: async () => user,
@@ -68,16 +61,8 @@ async function createDeps(pauseError?: Error) {
       hashUserPassword: async (password) => `hashed:${password}`,
       verifyUserPassword: async (_user, password) => password === "oldPass123",
     },
+    invalidateSubjectAccess: mock(async () => undefined),
     revokeUserSessions,
-    runSubjectAccessLifecycle: async (input) => {
-      if (pauseError) throw pauseError;
-      expect(input).toMatchObject({ subjectIdentifier: user.subjectIdentifier, disposition: "disabled" });
-      const result = await input.mutate(subjectAccessMutationReceipt);
-      await input.revokeSessions?.(result, {
-        invalidatedSubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
-      });
-      return result;
-    },
     uow,
     ...documentQuery,
     userRepository,
@@ -148,24 +133,12 @@ describe("createUserSelfCommands", () => {
     expect(await service.pauseEnabledUser(1)).toMatchObject({ id: 1 });
 
     expect(deps.tx.userRepository.updateEnabledUserStatus).toHaveBeenCalledWith(1, UserStatus.Pause);
+    expect(deps.invalidateSubjectAccess).toHaveBeenCalledWith(deps.user.subjectIdentifier);
     expect(deps.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
     expect(deps.revokeUserSessions).toHaveBeenCalledWith({
       subjectIdentifier: deps.user.subjectIdentifier,
       reason: "user_disabled",
-      onlySubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
+      onlyBeforeAccessVersion: deps.user.accessVersion,
     });
-  });
-
-  test("does not mutate when Subject Access cannot pre-block a pause", async () => {
-    const barrierError = new Error("subject access unavailable");
-    const deps = await createDeps(barrierError);
-    const service = createUserSelfCommands(deps, () => deps.tx);
-
-    const failure = await captureRejection(service.pauseEnabledUser(1));
-    expect(failure).toBe(barrierError);
-
-    expect(deps.tx.userRepository.updateEnabledUserStatus).not.toHaveBeenCalled();
-    expect(deps.recordChanges).not.toHaveBeenCalled();
-    expect(deps.revokeUserSessions).not.toHaveBeenCalled();
   });
 });

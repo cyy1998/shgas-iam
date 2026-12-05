@@ -17,7 +17,7 @@ import {
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@backend/documents/core/user/query";
-import { createSubjectAccessAuthorityRepository } from "@backend/documents/core/user/worker";
+import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -139,7 +139,7 @@ testPublishedUser(
 );
 
 testPublishedUser(
-  "one publication drives scoped search and totals, strict detail, admission, login and Subject Access",
+  "one publication drives scoped search and totals, strict detail, admission, login and Subject Facts",
   async (db) => {
     const { subjectIdentifier, username, userId, sourceVersion, mobile, clientCodes } = fixture;
     const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
@@ -148,10 +148,11 @@ testPublishedUser(
     });
     const login = createUserDocumentQueryService({ documentRepository: createUserDocumentQueryRepository(db) });
     const admission = createApplicationAdmissionEvaluator(db);
-    const facts = createSubjectAccessAuthorityRepository({
+    const facts = createSubjectFactsReader({
       db,
-      subjectFactsPublisher: {
-        publish: async (record) => {
+      cache: {
+        read: async () => null,
+        write: async (record) => {
           expect(record).toMatchObject({
             sourceVersion,
             facts: {
@@ -216,7 +217,7 @@ testPublishedUser(
     }
     expect(await login.getLoginProfileByUserId(userId)).toEqual({ username, name: "Split User", mobile });
     expect(await login.getMobileByUsername(username)).toBe(mobile);
-    expect(await facts.resolve(subjectIdentifier)).toEqual({ accountState: "enabled", factsState: "current" });
+    expect(await facts.read(subjectIdentifier)).toMatchObject({ sourceVersion });
 
     const clientCode = clientCodes[0];
     for (const [filter, expected] of [

@@ -73,21 +73,7 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
     }),
   );
   const operations = createSubjectAccessOperations({
-    barrier: { readCommittedTransitionId: async () => randomUUID() },
-    revocation: {
-      revokePrincipalSession: async () => ({
-        userSessionsTerminated: 0,
-        clientSessionsTerminated: 0,
-        results: [],
-        unfinished: [],
-      }),
-      revokeUserSessions: async () => ({
-        userSessionsTerminated: 0,
-        clientSessionsTerminated: 0,
-        results: [],
-        unfinished: [],
-      }),
-    },
+    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
   });
   const custom = {
     forOperation: () => ({

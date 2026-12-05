@@ -11,15 +11,12 @@ import {
 } from "@backend/directory/domain/user";
 import type { UserAdminCreateDto, UserUpdateDto } from "@backend/directory/user/admin-queries";
 import { buildAdminUserAudit, type UserFacts } from "@backend/directory/user/facts";
-import type { SubjectAccessMutationReceipt } from "@backend/identity/subject-access";
-import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { AdminMutationResult } from "@iam/contracts-directory";
 import { type AdminUserParticipants, bindAdminUserParticipants } from "./internal/admin-user-participants";
-import { runAdminSubjectAccessMutation } from "./internal/subject-access-mutation";
 
 export { bindResignationParticipants, createResignUser, type ResignUser } from "./internal/resign";
 
@@ -39,7 +36,7 @@ export interface AdminUserCommandDeps<SessionEffect = unknown>
       subjectIdentifier: string;
       reason: "user_disabled" | "user_deleted" | "admin_revoke";
       exceptPrincipalSessionId?: string;
-      onlySubjectAccessTransitionId?: string;
+      onlyBeforeAccessVersion?: number;
       auditContext?: AdminAuditContext;
     }) => Promise<unknown>;
   };
@@ -49,7 +46,7 @@ export interface AdminUserCommandDeps<SessionEffect = unknown>
     exceptPrincipalSessionId?: string;
     auditContext?: AdminAuditContext;
   }) => Promise<SessionEffect>;
-  subjectAccessLifecycle: Pick<SubjectAccessLifecycle, "run">;
+  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
 }
 
 export function createAdminUserCommands<SessionEffect = never>(
@@ -129,69 +126,56 @@ export function createAdminUserCommands<SessionEffect = never>(
       throw new UsernameAlreadyExistsError("用户名已存在");
     }
     const subjectIdentifier = deps.random.uuid();
-    const disposition = (dto.status ?? UserStatus.Enable) === UserStatus.Enable ? "awaiting_publication" : "disabled";
-    return await runAdminSubjectAccessMutation(deps.subjectAccessLifecycle, {
-      subjectIdentifier,
-      disposition,
-      mutate: async (receipt) =>
-        await adminMutation.transaction(async (sourceTx) => {
-          const tx = bind(sourceTx, deps.recordUserDocumentChanges);
-          return await tx.subjectAccessMutation.runMutation(
-            receipt,
-            async () => {
-              const existing = await tx.userRepository.getAnyUserByUsername(dto.username);
-              if (existing !== null) {
-                throw new UsernameAlreadyExistsError("用户名已存在");
-              }
-              const attributes = await tx.userRepository.prepareCustomAttributeWrite({}, dto.customAttributes);
-              const plainPassword = dto.password ?? deps.random.password(8);
-              const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
-              const createdUser = await tx.userRepository.setUserForAdmin({
-                username: dto.username,
-                name: dto.name,
-                userType: dto.userType,
-                password: passwordHash,
-                mobile: dto.mobile ?? null,
-                wxId: dto.wxId ?? null,
-                status: dto.status ?? UserStatus.Enable,
-                orderNum: dto.orderNum ?? 0,
-                subjectIdentifier,
-                ...(attributes.changes.length > 0 ? { customAttributes: attributes.values } : {}),
-              });
-              if (createdUser === null) throw new Error("User insert returned no row");
-              await tx.auditService.recordAuditLog(
-                buildAdminUserAudit(
-                  "admin.user.create",
-                  createdUser,
-                  {
-                    changed: true,
-                    userType: dto.userType,
-                    status: dto.status ?? UserStatus.Enable,
-                    orderNum: dto.orderNum ?? 0,
-                    passwordProvided: dto.password !== undefined,
-                    ...(attributes.changes.length > 0 ? { customAttributeChanges: attributes.changes } : {}),
-                  },
-                  auditContext,
-                ),
-              );
-              await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: createdUser.id }]);
-              return {
-                changed: true,
-                result: {
-                  user: UserDtoSchema.parse(createdUser),
-                  username: createdUser.username,
-                  generatedPassword: dto.password ? null : plainPassword,
-                },
-              };
-            },
-            () => (disposition === "disabled" ? "disabled" : "enabled"),
-          );
-        }, adminAuditTransactionOptions(auditContext)),
-      observability: {
-        requestId: auditContext?.requestId ?? undefined,
-        traceId: auditContext?.traceId ?? undefined,
-      },
-    });
+    return await adminMutation.transaction(async (sourceTx) => {
+      const tx = bind(sourceTx, deps.recordUserDocumentChanges);
+      const existing = await tx.userRepository.getAnyUserByUsername(dto.username);
+      if (existing !== null) {
+        throw new UsernameAlreadyExistsError("用户名已存在");
+      }
+      const attributes = await tx.userRepository.prepareCustomAttributeWrite({}, dto.customAttributes);
+      const plainPassword = dto.password ?? deps.random.password(8);
+      const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
+      const createdUser = await tx.userRepository.setUserForAdmin({
+        username: dto.username,
+        name: dto.name,
+        userType: dto.userType,
+        password: passwordHash,
+        mobile: dto.mobile ?? null,
+        wxId: dto.wxId ?? null,
+        status: dto.status ?? UserStatus.Enable,
+        orderNum: dto.orderNum ?? 0,
+        subjectIdentifier,
+        ...(attributes.changes.length > 0 ? { customAttributes: attributes.values } : {}),
+      });
+      if (createdUser === null) throw new Error("User insert returned no row");
+      await tx.auditService.recordAuditLog(
+        buildAdminUserAudit(
+          "admin.user.create",
+          createdUser,
+          {
+            changed: true,
+            userType: dto.userType,
+            status: dto.status ?? UserStatus.Enable,
+            orderNum: dto.orderNum ?? 0,
+            passwordProvided: dto.password !== undefined,
+            ...(attributes.changes.length > 0 ? { customAttributeChanges: attributes.changes } : {}),
+          },
+          auditContext,
+        ),
+      );
+      await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: createdUser.id }]);
+      sourceTx.afterCommit.bestEffort("subject_access.invalidate", () =>
+        deps.invalidateSubjectAccess(subjectIdentifier),
+      );
+      return {
+        changed: true,
+        result: {
+          user: UserDtoSchema.parse(createdUser),
+          username: createdUser.username,
+          generatedPassword: dto.password ? null : plainPassword,
+        },
+      };
+    }, adminAuditTransactionOptions(auditContext));
   }
 
   async function updateUser(
@@ -222,104 +206,77 @@ export function createAdminUserCommands<SessionEffect = never>(
       throw new UserNotFoundError("用户不存在");
     }
 
-    const mutate = async (receipt?: SubjectAccessMutationReceipt) => {
-      return await withLockedUser(username, authorization?.kind === "scoped", auditContext, async (tx, current) => {
-        const mutation = async () => {
-          await assertUserActionAllowed(tx.userRepository, current, authorization, authorizationAction);
-          const attributes = await tx.userRepository.prepareCustomAttributeWrite(
-            current.customAttributes ?? {},
-            customAttributes,
-          );
-          const changes = {
-            name: profilePatch.name !== current.name ? profilePatch.name : undefined,
-            mobile: profilePatch.mobile !== current.mobile ? profilePatch.mobile : undefined,
-            userType: profilePatch.userType !== current.userType ? profilePatch.userType : undefined,
-            status: profilePatch.status !== current.status ? profilePatch.status : undefined,
-            orderNum: profilePatch.orderNum !== current.orderNum ? profilePatch.orderNum : undefined,
-            customAttributes: attributes.changes.length > 0 ? attributes.values : undefined,
-          };
-          const changed = Object.values(changes).some((value) => value !== undefined);
-          const updatedUser = changed ? await tx.userRepository.updateUserByUsername(username, changes) : current;
-          if (updatedUser === null) {
-            if (authorization?.kind === "scoped") {
-              authorization.denyMutation({
-                operationId: userMutationActions[authorizationAction].operationId,
-                resourceIdentifier: username,
-                reason: "USER_NOT_HR_MANAGED",
-              });
-            }
-            throw new Error("Locked User update returned no row");
-          }
-          if (changed || data.status !== undefined) {
-            await tx.auditService.recordAuditLog(
-              buildAdminUserAudit(
-                userMutationActions[authorizationAction].auditAction,
-                updatedUser,
-                {
-                  patch: profilePatch,
-                  changed,
-                  ...(attributes.changes.length > 0 ? { customAttributeChanges: attributes.changes } : {}),
-                },
-                auditContext,
-              ),
-            );
-          }
-          if (changed) {
-            await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: current.id }]);
-          }
-          return {
-            changed,
-            result: {
-              current,
-              disposition:
-                current.status === updatedUser.status
-                  ? ("restore_previous" as const)
-                  : updatedUser.status === UserStatus.Enable
-                    ? ("awaiting_publication" as const)
-                    : ("disabled" as const),
-            },
-          };
-        };
-        if (receipt === undefined) return await mutation();
-        return await tx.subjectAccessMutation.runMutation(receipt, mutation, (result) =>
-          result.result.disposition === "restore_previous"
-            ? "rollback"
-            : result.result.disposition === "disabled"
-              ? "disabled"
-              : "enabled",
-        );
-      });
-    };
-
     if (data.status !== undefined) {
       if (existing === null) throw new UserNotFoundError("用户不存在");
       await assertUserActionAllowed(deps.userRepository, existing, authorization, authorizationAction);
-      const result = await runAdminSubjectAccessMutation<Awaited<ReturnType<typeof mutate>>>(
-        deps.subjectAccessLifecycle,
-        {
-          subjectIdentifier: existing.subjectIdentifier,
-          disposition: (result) => result.result.disposition,
-          mutate: async (receipt) => await mutate(receipt),
-          revokeSessions: async (result, context) => {
-            await deps.sessionRevocation.revokeUserSessions({
-              userId: result.result.current.id,
-              subjectIdentifier: result.result.current.subjectIdentifier,
-              reason: "user_disabled",
-              onlySubjectAccessTransitionId: context.invalidatedSubjectAccessTransitionId,
-              auditContext,
-            });
-          },
-          observability: {
-            requestId: auditContext?.requestId ?? undefined,
-            traceId: auditContext?.traceId ?? undefined,
-          },
-        },
-      );
-      return { changed: result.changed, result: null };
     }
 
-    const result = await mutate();
-    return { changed: result.changed, result: null };
+    return await withLockedUser(
+      username,
+      authorization?.kind === "scoped",
+      auditContext,
+      async (tx, current, afterCommit) => {
+        await assertUserActionAllowed(tx.userRepository, current, authorization, authorizationAction);
+        const attributes = await tx.userRepository.prepareCustomAttributeWrite(
+          current.customAttributes ?? {},
+          customAttributes,
+        );
+        const changes = {
+          name: profilePatch.name !== current.name ? profilePatch.name : undefined,
+          mobile: profilePatch.mobile !== current.mobile ? profilePatch.mobile : undefined,
+          userType: profilePatch.userType !== current.userType ? profilePatch.userType : undefined,
+          status: profilePatch.status !== current.status ? profilePatch.status : undefined,
+          orderNum: profilePatch.orderNum !== current.orderNum ? profilePatch.orderNum : undefined,
+          customAttributes: attributes.changes.length > 0 ? attributes.values : undefined,
+        };
+        const changed = Object.values(changes).some((value) => value !== undefined);
+        const updatedUser = changed ? await tx.userRepository.updateUserByUsername(username, changes) : current;
+        if (updatedUser === null) {
+          if (authorization?.kind === "scoped") {
+            authorization.denyMutation({
+              operationId: userMutationActions[authorizationAction].operationId,
+              resourceIdentifier: username,
+              reason: "USER_NOT_HR_MANAGED",
+            });
+          }
+          throw new Error("Locked User update returned no row");
+        }
+        if (changed || data.status !== undefined) {
+          await tx.auditService.recordAuditLog(
+            buildAdminUserAudit(
+              userMutationActions[authorizationAction].auditAction,
+              updatedUser,
+              {
+                patch: profilePatch,
+                changed,
+                ...(attributes.changes.length > 0 ? { customAttributeChanges: attributes.changes } : {}),
+              },
+              auditContext,
+            ),
+          );
+        }
+        if (changed) {
+          await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: current.id }]);
+        }
+        if (changes.status !== undefined) {
+          afterCommit.bestEffort("subject_access.invalidate", () =>
+            deps.invalidateSubjectAccess(current.subjectIdentifier),
+          );
+          if (changes.status !== UserStatus.Enable) {
+            afterCommit.bestEffort("admin.session_revoke.user", async () => {
+              await deps.sessionRevocation.revokeUserSessions({
+                userId: current.id,
+                subjectIdentifier: current.subjectIdentifier,
+                reason: "user_disabled",
+                onlyBeforeAccessVersion: updatedUser.accessVersion,
+                auditContext,
+              });
+            });
+          }
+        }
+        return { changed, result: null };
+      },
+    );
   }
 
   async function updateUserStatus(
@@ -373,62 +330,42 @@ export function createAdminUserCommands<SessionEffect = never>(
   }
 
   async function deleteUser(username: string, auditContext?: AdminAuditContext) {
-    const existing = await deps.userRepository.getUserByUsernameForAdmin(username);
-    if (existing === null) {
-      throw new UserNotFoundError("用户不存在");
-    }
-    return await runAdminSubjectAccessMutation(deps.subjectAccessLifecycle, {
-      subjectIdentifier: existing.subjectIdentifier,
-      disposition: "disabled",
-      mutate: async (receipt) =>
-        await withLockedUser(
-          username,
-          false,
+    return await withLockedUser(username, false, auditContext, async (tx, current, afterCommit) => {
+      const openEmployments = await tx.userRepository.countOpenEmploymentsByUsername(username);
+      if (openEmployments > 0) {
+        throw new UserHasOpenEmploymentError();
+      }
+      if (await tx.userRepository.hasOpenClientDelegationsByUserId(current.id)) {
+        throw new UserHasOpenClientDelegationError();
+      }
+      const deletedUser = await tx.userRepository.softDeleteUserByUsername(username);
+      if (deletedUser === null) throw new Error("Locked User delete returned no row");
+      await tx.userRepository.revokeAllWecomExternalBindings(current.id);
+      await tx.auditService.recordAuditLog(
+        buildAdminUserAudit(
+          "admin.user.delete",
+          deletedUser,
+          {
+            changed: true,
+            deleted: true,
+          },
           auditContext,
-          async (tx, current) =>
-            await tx.subjectAccessMutation.runMutation(
-              receipt,
-              async () => {
-                const openEmployments = await tx.userRepository.countOpenEmploymentsByUsername(username);
-                if (openEmployments > 0) {
-                  throw new UserHasOpenEmploymentError();
-                }
-                if (await tx.userRepository.hasOpenClientDelegationsByUserId(current.id)) {
-                  throw new UserHasOpenClientDelegationError();
-                }
-                const deletedUser = await tx.userRepository.softDeleteUserByUsername(username);
-                if (deletedUser === null) throw new Error("Locked User delete returned no row");
-                await tx.userRepository.revokeAllWecomExternalBindings(current.id);
-                await tx.auditService.recordAuditLog(
-                  buildAdminUserAudit(
-                    "admin.user.delete",
-                    deletedUser,
-                    {
-                      changed: true,
-                      deleted: true,
-                    },
-                    auditContext,
-                  ),
-                );
-                await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: current.id }]);
-                return { changed: true, result: null };
-              },
-              () => "disabled",
-            ),
         ),
-      revokeSessions: async (_result, context) => {
+      );
+      await tx.userDocumentInvalidation.recordChanges([{ kind: "user", userId: current.id }]);
+      afterCommit.bestEffort("subject_access.invalidate", () =>
+        deps.invalidateSubjectAccess(current.subjectIdentifier),
+      );
+      afterCommit.bestEffort("admin.session_revoke.user", async () => {
         await deps.sessionRevocation.revokeUserSessions({
-          userId: existing.id,
-          subjectIdentifier: existing.subjectIdentifier,
+          userId: current.id,
+          subjectIdentifier: current.subjectIdentifier,
           reason: "user_deleted",
-          onlySubjectAccessTransitionId: context.invalidatedSubjectAccessTransitionId,
+          onlyBeforeAccessVersion: deletedUser.accessVersion,
           auditContext,
         });
-      },
-      observability: {
-        requestId: auditContext?.requestId ?? undefined,
-        traceId: auditContext?.traceId ?? undefined,
-      },
+      });
+      return { changed: true, result: null };
     });
   }
 
@@ -453,7 +390,9 @@ export function createAdminUserCommands<SessionEffect = never>(
         }
         const newPassword = deps.random.password(8);
         const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
-        const updatedUser = await tx.userRepository.setPassword(user.id, newPasswordHash);
+        const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
+        const revokeAllSessions = exceptPrincipalSessionId === undefined;
+        const updatedUser = await tx.userRepository.setPassword(user.id, newPasswordHash, revokeAllSessions);
         if (updatedUser === null) throw new UserNotFoundError("用户不存在或状态不可用");
         await tx.auditService.recordAuditLog(
           buildAdminUserAudit(
@@ -466,13 +405,18 @@ export function createAdminUserCommands<SessionEffect = never>(
             auditContext,
           ),
         );
+        if (revokeAllSessions) {
+          afterCommit.bestEffort("subject_access.invalidate", () =>
+            deps.invalidateSubjectAccess(user.subjectIdentifier),
+          );
+        }
         const resetPasswordSessionEffect = deps.resetPasswordSessionEffect;
         if (resetPasswordSessionEffect) {
-          afterCommit.required("admin.session_revoke.user", async () => {
+          afterCommit.bestEffort("admin.session_revoke.user", async () => {
             sessions = await resetPasswordSessionEffect({
               userId: user.id,
               subjectIdentifier: user.subjectIdentifier,
-              exceptPrincipalSessionId: currentPrincipalSessionException(user.id, auditContext),
+              exceptPrincipalSessionId,
               auditContext,
             });
           });
@@ -482,7 +426,7 @@ export function createAdminUserCommands<SessionEffect = never>(
               userId: user.id,
               subjectIdentifier: user.subjectIdentifier,
               reason: "admin_revoke",
-              exceptPrincipalSessionId: currentPrincipalSessionException(user.id, auditContext),
+              exceptPrincipalSessionId,
               auditContext,
             });
           });
@@ -490,7 +434,7 @@ export function createAdminUserCommands<SessionEffect = never>(
         return { changed: true, result: newPassword };
       },
     );
-    return { ...result, ...(sessions === undefined ? {} : { sessions }) };
+    return { ...result, sessions: sessions ?? null };
   }
 
   return {

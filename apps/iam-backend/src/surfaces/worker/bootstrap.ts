@@ -1,6 +1,5 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import { createDocumentSubjectAccessRecovery } from "@backend/documents/jobs/documents/command";
 import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
 import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
@@ -86,9 +85,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       clock: options.clock ?? createRuntimeClock(),
       config: { redis: env.redis, userDocument: env.userDocument, organizationDocument: env.organizationDocument },
     };
-    const subjectAccess = createDocumentSubjectAccessRecovery({ db, redis, clock: runtime.clock, logger });
-    const repairBacklog: Pick<typeof subjectAccess.repairBacklog, "inspectRepairBacklog"> = subjectAccess.repairBacklog;
-    const modules = createWorkerModules({ db, runtime, subjectAccessRepair: subjectAccess.repair });
+    const modules = createWorkerModules({ db, runtime });
     const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
     cleanups.push(() => userDocumentModule.close());
     const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
@@ -193,13 +190,6 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       httpServer,
       userDocument: userDocumentModule,
       organizationDocument: organizationDocumentModule,
-      subjectAccess: {
-        barrier: subjectAccess.barrier,
-        repair: subjectAccess.repair,
-        repairBacklog,
-        transitionReaper: subjectAccess.transitionReaper,
-        transitionRecovery: subjectAccess.transitionRecovery,
-      },
       shutdown,
     };
   } catch (error) {

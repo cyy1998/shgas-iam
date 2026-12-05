@@ -6,7 +6,7 @@
 
 ## 周期 repair
 
-- 仅在对应 consumer 与开关同时开启时运行；首轮启动后串行按间隔调度。每轮通过当前 Bun 运行时拉起私有子进程（独立连接与 deadline）；多实例靠持久领取、版本号与处理 token 仲裁。组织文档 repair 仅重新投递队列，实际发布仍由常规 consumer 完成。
+- 仅在对应 consumer 与开关同时开启时运行；首轮启动后串行按间隔调度。每轮通过当前 Bun 运行时拉起私有子进程（独立连接与 deadline）；多实例靠持久领取、版本号与处理 token 仲裁。两类 repair 均处理 Outbox 与 Rebuild State 的唤醒，文档由 consumer 发布。User Document 发布提交后，consumer 尽力删除对应的 Subject Facts 缓存键。
 - **优雅停机与精确取消**：先停调度，终止并等待 repair 子进程退出，再确认本轮 PG 连接关闭后关闭常驻资源。父进程持有连接 UUID，强杀子进程时仍可精确取消数据库查询；清理失败停止后续该类轮次并保留原始错误。
 - 底层职责：`@backend/platform/db/maintenance`（单次 PG 连接与取消）、`@backend/platform/runtime/maintenance`（离线 Redis/deadline/关闭）、`@backend/platform/runtime/process`（Linux 所属进程树）；人工维护见 [Ops](../ops/README.md)，配置监控见[周期任务与监控](../../../../../docs/releases/data-maintenance.md#周期任务与监控)。
 

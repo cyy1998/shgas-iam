@@ -232,7 +232,7 @@ function createSubjects() {
   const roleAssignmentResolver = createRoleAssignmentResolver(getHarness().db);
   const source = createAdminDirectoryCommandDependencies({
     db: getHarness().db,
-    logger: { error: mock(() => undefined), warn: mock(() => undefined) },
+    logger: { warn: mock(() => undefined) },
     clock: { nowDate: () => new Date("2026-09-22T00:00:00Z") },
     jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
     organizationDocumentJobProducer: {
@@ -246,11 +246,7 @@ function createSubjects() {
     roleAssignmentResolver,
     roleRepository: repositories.role,
   });
-  const subjectAccessLifecycle = {
-    async run() {
-      throw new Error("Subject Access lifecycle is not used by detail queries");
-    },
-  };
+  const invalidateSubjectAccess = mock(async () => {});
   const userService = {
     ...createAdminUserQueries({
       userRepository: repositories.user,
@@ -267,8 +263,8 @@ function createSubjects() {
         password: () => "unused-password",
         uuid: () => "10000000-0000-4000-8000-000000000001",
       },
+      invalidateSubjectAccess,
       sessionRevocation: { revokeUserSessions: async () => ({}) },
-      subjectAccessLifecycle,
     }),
   };
   const roleService = {

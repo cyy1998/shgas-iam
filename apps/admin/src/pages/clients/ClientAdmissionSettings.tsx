@@ -1,4 +1,3 @@
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   type ClientAdmissionDetail,
   type ClientAdmissionPolicy,
@@ -22,7 +21,6 @@ import { ClientAdmissionConditionEditor } from "./ClientAdmissionConditionEditor
 import styles from "./ClientAdmissionSettings.module.less";
 import { type ConditionDraft, fieldDraft, readDraft, writeFilter } from "./client-admission-draft";
 import { userScope } from "./client-admission-fields";
-import { useClientSnapshotRepairNotice } from "./useClientSnapshotRepairNotice";
 
 const previewPresentation = {
   match: { label: "匹配", icon: CheckCircleOutlined },
@@ -63,7 +61,6 @@ export function ClientAdmissionSettings({
   const [result, setResult] = useState<ClientAdmissionPreview>();
   const [operationNotice, setOperationNotice] = useState<string>();
   const [invalidCondition, setInvalidCondition] = useState(false);
-  const [repairNotice, setRepairNotice] = useClientSnapshotRepairNotice(clientCode);
   const searchRequest = useRef(0);
 
   const receivePolicy = useCallback((value: ClientAdmissionPolicy, preserveDraft: boolean) => {
@@ -128,18 +125,13 @@ export function ClientAdmissionSettings({
     try {
       await action();
     } catch (error) {
-      if (error instanceof AdminMutationCommittedError) {
-        setRepairNotice("操作已提交，但缓存同步失败或未确认。旧配置可能仍生效，请联系管理员修复传播。");
-        setResult(undefined);
-      } else {
-        preserveDraft = dirty;
-        const failure = classifyAdmissionFailure(error);
-        if (failure === "invalid-input" && kind === "save") setInvalidCondition(true);
-        else if (failure === "invalid-input") setOperationNotice("开启准入策略前须保存有效条件。");
-        else if (failure === "rejected") setOperationNotice("准入策略操作已被拒绝，请检查权限与应用状态。");
-        else if (failure === "unavailable") setOperationNotice("准入策略服务暂时不可用，请稍后重试。");
-        else setOperationNotice("操作结果未确认，请核对已保存的条件和状态后再操作。");
-      }
+      preserveDraft = dirty;
+      const failure = classifyAdmissionFailure(error);
+      if (failure === "invalid-input" && kind === "save") setInvalidCondition(true);
+      else if (failure === "invalid-input") setOperationNotice("开启准入策略前须保存有效条件。");
+      else if (failure === "rejected") setOperationNotice("准入策略操作已被拒绝，请检查权限与应用状态。");
+      else if (failure === "unavailable") setOperationNotice("准入策略服务暂时不可用，请稍后重试。");
+      else setOperationNotice("操作结果未确认，请核对已保存的条件和状态后再操作。");
     } finally {
       await load(preserveDraft);
       setBusy(false);
@@ -205,7 +197,6 @@ export function ClientAdmissionSettings({
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-      {repairNotice && <Alert type="warning" showIcon title={repairNotice} />}
       {operationNotice && (
         <Alert
           type="error"

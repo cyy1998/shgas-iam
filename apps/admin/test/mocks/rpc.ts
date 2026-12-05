@@ -42,13 +42,6 @@ export const loginStateUnavailable = rpcFailure(
   DirectoryErrorCode.AdminLoginStateUnavailable,
   "登录状态服务暂时不可用",
 );
-export const auditFailedAfterEffect = rpcFailure(
-  500,
-  DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect,
-  "登录状态已变更，但审计记录失败；请刷新确认且不要自动重试",
-);
-export const mutationCommitted = rpcFailure(500, DirectoryErrorCode.AdminMutationCommitted);
-
 type RouterInputs = inferRouterInputs<AppRouter>["admin"];
 type ModuleResolvers<Module extends keyof RouterInputs> = {
   [Procedure in keyof RouterInputs[Module] & string as `admin.${Module}.${Procedure}`]?: (

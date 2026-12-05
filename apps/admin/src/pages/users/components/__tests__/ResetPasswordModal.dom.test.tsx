@@ -27,7 +27,6 @@ it("shows confirmed session effects separately from unknown results", async () =
     confirmResetPassword({
       username: "admin",
       onSuccess: async () => {},
-      onCommitted: async () => {},
     });
   });
   const user = userEvent.setup({ delay: null });

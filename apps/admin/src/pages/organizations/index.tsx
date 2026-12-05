@@ -4,7 +4,6 @@ import OrgDetailPanel from "@admin/pages/organizations/components/OrgDetailPanel
 import OrgFormModal from "@admin/pages/organizations/components/OrgFormModal";
 import OrgSearchPanel from "@admin/pages/organizations/components/OrgSearchPanel";
 import OrgTree from "@admin/pages/organizations/components/OrgTree";
-import type { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import {
   getOrganization,
   getOrganizationChildren,
@@ -14,7 +13,7 @@ import {
 } from "@admin/services/organization";
 import { PlusOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
-import { Alert, Button, Card, Col, message, Row, Space } from "antd";
+import { Button, Card, Col, message, Row, Space } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import styles from "./OrganizationsPage.module.less";
 
@@ -30,7 +29,6 @@ export default function OrganizationsPage() {
   const access = useAccess();
   const [attributeDefinitionsOpen, setAttributeDefinitionsOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | undefined>();
-  const [committedWarning, setCommittedWarning] = useState<string>();
   const [formState, setFormState] = useState<FormState>({ open: false });
 
   const [detailData, setDetailData] = useState<(OrganizationDetailVo & { pathLabel: string }) | null>(null);
@@ -110,12 +108,6 @@ export default function OrganizationsPage() {
     refreshAll();
   };
 
-  const onCommitted = (error: AdminMutationCommittedError) => {
-    setCommittedWarning(error.message);
-    setFormState({ open: false });
-    refreshAll();
-  };
-
   const onDetailChanged = () => {
     setDetailData(null);
     setDetailChildrenPage(null);
@@ -127,7 +119,6 @@ export default function OrganizationsPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false} className={styles.page}>
-      {committedWarning && <Alert type="warning" showIcon message={committedWarning} />}
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={8} xl={7}>
           <Card size="small" className={styles.tree} title="组织树">
@@ -189,7 +180,6 @@ export default function OrganizationsPage() {
               onSelectChild={selectOrganization}
               onChanged={refreshAll}
               onDeleted={onDetailChanged}
-              onCommitted={onCommitted}
             />
           </Card>
         </Col>
@@ -215,7 +205,6 @@ export default function OrganizationsPage() {
           if (!open) setFormState({ open: false });
         }}
         onSuccess={onSuccess}
-        onCommitted={onCommitted}
       />
     </PageContainer>
   );

@@ -33,18 +33,15 @@ import { createGenericClientCache } from "@backend/identity/client-snapshot/gene
 import { createSessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import {
-  createSubjectAccessBarrier,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
@@ -108,18 +105,14 @@ function createIntegrationSubjectAccess(
   redis: Redis,
   sessionConfig: Env["sessionKernel"],
   clients: ClientSnapshotReader,
+  store: ReturnType<typeof createSubjectAccessStore>,
 ) {
-  const barrier = createSubjectAccessBarrier({
-    clock: { nowDate: () => new Date() },
-    random: { uuid: randomUUID },
-    store: createRedisSubjectAccessStore({ redis }),
-  });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...sessionConfig,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const { operations } = createSubjectAccessRuntime(kernel, barrier);
+  const { operations } = createSubjectAccessRuntime(kernel, store);
 
   const authenticate = createPublicAuthenticationHandler<undefined>({
     async runWithAuthentication(token, clientCode, deliver) {
@@ -155,7 +148,7 @@ function createIntegrationSubjectAccess(
     shouldPreserveSessionCookie: (error, clientCode) => clientCode !== "iam" || error instanceof IamClientRejectedError,
     retryAfterSeconds: 3,
   });
-  return { authenticate, barrier };
+  return { authenticate };
 }
 
 function getPurveyorWelcomeMessage(name: string) {
@@ -262,7 +255,13 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
     const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(primary.db) });
-    const subjectAccess = createIntegrationSubjectAccess(redis, env.sessionKernel, snapshots.client);
+    const subjectAccessStore = createSubjectAccessStore({ db: primary.db, redis, logger });
+    const subjectAccess = createIntegrationSubjectAccess(
+      redis,
+      env.sessionKernel,
+      snapshots.client,
+      subjectAccessStore,
+    );
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>
@@ -275,19 +274,13 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     router.route("/", createPublicDelegationRoute(personal, subjectAccess.authenticate));
 
     const sms = env.sms && createSmsTransport({ config: env.sms, clock: { now: Date.now }, fetch: options.smsFetch });
-    const subjectAccessLifecycle = createSubjectAccessLifecycle({
-      barrier: subjectAccess.barrier,
-      logger,
-      random: { uuid: randomUUID },
-      transitionIntent: createSubjectAccessTransitionRepository(primary.db),
-    });
     const registerPurveyorContact = createRegisterPurveyorContactUseCase({
       uow,
       uuid: randomUUID,
       getActiveUserByMobile: (mobile) => getActivePurveyorContact(primary.db, mobile),
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges,
-      runSubjectAccess: subjectAccessLifecycle.run,
+      invalidateSubjectAccess: subjectAccessStore.invalidate,
       sendWelcomeSms:
         env.nodeEnv === "production"
           ? async (mobile, name) => {

@@ -36,7 +36,7 @@ beforeEach(async () => {
   const {
     clients: { redis },
   } = await redisHarness.openScope("self-delegation", ["redis"]);
-  sessionFixture = createSessionFixture(redis, env);
+  sessionFixture = createSessionFixture(redis, env, harness.db);
   await seedUser(harness.db, {
     username: "alice",
     name: "Alice",

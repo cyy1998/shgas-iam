@@ -3,7 +3,6 @@ import { createUnitOfWork, type UnitOfWorkPort } from "./unit-of-work";
 
 const noopAfterCommitLogger: AfterCommitLoggerPort = {
   warn: () => undefined,
-  error: () => undefined,
 };
 
 export interface CreateImmediateUnitOfWorkOptions {

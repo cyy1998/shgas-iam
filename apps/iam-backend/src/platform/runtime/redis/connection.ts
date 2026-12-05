@@ -9,6 +9,7 @@ export function createOwnedRedisClient(config: RedisConfig) {
     username: config.username,
     db: config.db,
     // Keep HTTP failures bounded by the established retry budget, independent of ioredis defaults.
+    commandTimeout: 3_000,
     maxRetriesPerRequest: 20,
     retryStrategy: (times) => Math.min(times * 50, 2_000),
   });

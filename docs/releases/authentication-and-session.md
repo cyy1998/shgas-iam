@@ -1,6 +1,6 @@
 # 登录与会话
 
-用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话或修复 Client Snapshot。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，生产维护从目标版本的 `IAM_BACKEND_IMAGE` 启动 [Ops](deployment.md#一次性-ops-维护环境)。源码执行与环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
+用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话与排查读取缓存异常。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，生产维护从目标版本的 `IAM_BACKEND_IMAGE` 启动 [Ops](deployment.md#一次性-ops-维护环境)。源码执行与环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
 
 ## 密码登录配置
 
@@ -116,20 +116,15 @@
 
 3. `apply` 退出 0 且 `status=completed` 后，`verify` 须完整扫描退出 0 且 `matching=0` 方可放流。失败、超时或中断时（跨 owner 非原子）须重新 `inventory` 核对残留后再清理与 `verify`。IAM 清理不保证第三方本地会话或离线 ID Token 失效。
 
-## Client Snapshot 修复
+## 读取缓存异常
 
-- **定向修复**（已确认故障仅限单应用协议 Snapshot，可在线执行）：`pnpm --filter @iam/backend iam-ops client-snapshot repair --client-code alpha`，确认退出 0 且 `scope=client-protocol-snapshot` 后经协议入口核验。
-- **全量恢复**（通用 Client 缓存失效失败、影响范围未知或 Redis 备份恢复；Internal API Secret 轮换失败时旧 Secret 键无 TTL 须立即关受影响入口）：停用相关认证/协议/集成/管理入口并冻结 Client 写入、排空在途请求后执行：
+账号事实、Client 配置与凭据、Subject Facts 在 Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。账号访问缓存默认 15 秒，Client 与 Subject Facts 缓存为 30 秒。
 
-  ```bash
-  pnpm --filter @iam/backend iam-ops client-snapshot repair --all --writers-stopped --drained
-  pnpm --filter @iam/backend iam-ops client-snapshot verify --all --writers-stopped --drained
-  ```
-
-  确认 `repair` 返回 `scope=all-client-runtime-caches` 且在任何 reader 回源前 `verify` 完整扫描 `matching=0`；随后受限验证当前配置、新旧 Internal Secret 鉴权与 Admin 写后失效，通过再放流。
+- **账号访问**。核对 PostgreSQL 的账号状态和访问版本。旧格式或旧版本会话应重新登录。账号状态正常但仍无法交付资料时，按[数据维护](data-maintenance.md)核验已发布 User Document。
+- **Client 配置或凭据**。核对已提交配置，再经受限协议或 Internal API 入口验证当前配置与凭据。轮换后核对旧凭据已失效。
+- **Redis 恢复**。保持受影响入口停流并排空。旧读取缓存到期后经受控入口核验。会话、协议续接和登录限制属于 Redis 运行状态，按各自生命周期核对。
 
 ## 恢复边界
 
-- **Subject Access 屏障**：走[数据维护](data-maintenance.md#subject-access-恢复)，不可靠清会话或手工写 `enabled` 绕过。
-- **精确撤销与审计失败**：批量撤销失败仅重试原批次失败/未知项；作用已生效但审计失败时不回滚也不重放，刷新确认状态后补齐审计。
+- **精确撤销与审计失败**。批量撤销只重试原批次的失败或未知项。Admin 撤销会话或解除登录限制后若审计写入失败，按 `admin.login_state.audit_fallback` 收集操作结果，可用 Request ID 或 Trace ID 关联日志。禁止为补审计而重放操作。
 - **Redis 时钟基准**：主从时钟异常须先修时钟与 failover，禁止靠恢复登录态备份补偿。

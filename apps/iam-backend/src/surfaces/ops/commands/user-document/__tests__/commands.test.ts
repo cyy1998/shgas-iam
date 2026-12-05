@@ -16,18 +16,8 @@ describe("user-document commands", () => {
       ["--force", "--subject-access-only"],
       ["--force", "--retry-user-id", "1", "--retry-version", "1"],
     ].map((argv) => ({ argv })),
-  )("explicit retry rejects invalid argv %j before creating resources", ({ argv }) => {
-    expect(() => parseUserDocumentRepairArgs(argv)).toThrow(RangeError);
-  });
-
-  test("explicit retry argv preserves a bigint version without rounding", () => {
-    expect(parseUserDocumentRepairArgs(["--retry-user-id", "7", "--retry-version", "9007199254740993"])).toMatchObject({
-      retryPostPublication: { userId: 7, version: "9007199254740993" },
-    });
-  });
-
-  test("force argv selects bounded bulk repair", () => {
-    expect(parseUserDocumentRepairArgs(["--force", "--limit", "20"])).toMatchObject({ force: true, limit: 20 });
+  )("rejects removed repair flags %j before creating resources", ({ argv }) => {
+    expect(() => parseUserDocumentRepairArgs(argv)).toThrow();
   });
 
   test("aborting User Document repair disconnects its offline Redis client", async () => {
@@ -41,7 +31,6 @@ describe("user-document commands", () => {
       logger: createLogger({ nodeEnv: "test", sourceApp: LoggerSourceApp.Ops, logLevel: "silent" }),
       deadlineMs: 1_000,
       limit: 1,
-      subjectAccessOnly: { shutdownMessage: "Ops Subject Access repair shutting down" },
       signal: controller.signal,
     });
     const disconnect = spyOn(Redis.prototype, "disconnect");

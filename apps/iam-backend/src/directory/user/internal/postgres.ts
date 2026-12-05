@@ -10,12 +10,12 @@ import {
 } from "@backend/platform/db/schema/public";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SqlSession } from "@backend/platform/unit-of-work";
-import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
+import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { SQL } from "drizzle-orm";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { UserPaginationQueryDto, UserUpdateDto } from "./admin-schema";
-import { createUserStore, rethrowUserWriteError } from "./records";
+import { createUserStore, nextUserAccessVersion, rethrowUserWriteError } from "./records";
 
 const sessionUserColumns = {
   id: users.id,
@@ -164,6 +164,8 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
                 mobile: data.mobile,
                 userType: data.userType,
                 status: data.status,
+                accessVersion:
+                  data.status !== undefined && data.status !== UserStatus.Enable ? nextUserAccessVersion : undefined,
                 orderNum: data.orderNum,
                 customAttributes: data.customAttributes,
               }),
@@ -179,7 +181,7 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
       return firstRow(
         await db
           .update(users)
-          .set({ isDelete: true })
+          .set({ isDelete: true, accessVersion: nextUserAccessVersion })
           .where(and(eq(users.username, username), eq(users.isDelete, false)))
           .returning(),
       );

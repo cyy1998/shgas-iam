@@ -6,22 +6,19 @@ import {
   createUserDocumentWorkerModule,
   USER_DOCUMENT_WORKER_MODULE_KEY,
 } from "@backend/documents/jobs/documents/user/worker-module";
-import type { SubjectAccessRepair } from "@backend/identity/subject-access/recovery";
 import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
 
 type WorkerModuleDependencies = {
   db: Parameters<typeof createUserDocumentWorkerModule>[0]["db"];
   runtime: WorkerRuntime;
-  subjectAccessRepair: SubjectAccessRepair;
 };
 
 const factories = {
-  [USER_DOCUMENT_WORKER_MODULE_KEY]: ({ db, runtime, subjectAccessRepair }: WorkerModuleDependencies) =>
+  [USER_DOCUMENT_WORKER_MODULE_KEY]: ({ db, runtime }: WorkerModuleDependencies) =>
     createUserDocumentWorkerModule({
       db,
       redis: runtime.config.redis,
       subjectFactsRedis: runtime.redis,
-      subjectAccessRepair,
       logger: runtime.logger,
       clock: runtime.clock,
       config: { ...runtime.config.userDocument, backfillBatchSize: runtime.env.userDocument.repair.limit },

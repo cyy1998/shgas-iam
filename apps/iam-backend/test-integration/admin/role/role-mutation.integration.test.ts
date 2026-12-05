@@ -554,13 +554,11 @@ async function publish(userId: number, version: string) {
     projection: createCurrentUserDocumentProjectionBundle(),
     clock: { nowDate: () => now },
     batchSize: 10,
-    logger: { warn() {} },
     jobProducer: {
       enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }),
       enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
     },
-    subjectFactsPublisher: { publish: async () => ({ status: "published" }) },
-    subjectAccessRepair: { repairSubject: async () => ({ status: "stable" }) },
+    subjectFactsCache: { invalidate: async () => {} },
   });
   const result = await processor.process({
     userId,

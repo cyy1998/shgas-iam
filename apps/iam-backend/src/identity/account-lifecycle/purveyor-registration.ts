@@ -3,12 +3,9 @@ import { OrganizationNotFoundError } from "@backend/directory/domain/organizatio
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { bindPurveyorFacts, type getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
-import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import type { DbTransaction } from "@backend/platform/db";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { UserType } from "@iam/contracts-core";
 import type { AuditActor, AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 
@@ -16,7 +13,7 @@ interface RegisterPurveyorContactDeps {
   getActiveUserByMobile: (mobile: string) => ReturnType<typeof getActivePurveyorContact>;
   recordAuditLog: AuditLogWriter["recordAuditLog"];
   recordUserDocumentChanges: (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) => Promise<void>;
-  runSubjectAccess: SubjectAccessLifecycle["run"];
+  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   sendWelcomeSms?: (mobile: string, name: string) => Promise<void>;
   uuid: () => string;
   uow: SourceUnitOfWork;
@@ -54,11 +51,7 @@ async function requirePurveyorPlacement(
   return { position, organization };
 }
 
-export function createRegisterPurveyorContactUseCase(
-  deps: RegisterPurveyorContactDeps,
-  bindFacts = bindPurveyorFacts,
-  bindMutation = (db: SqlSession) => createSubjectAccessTransitionRepository(db as DbTransaction).runMutation,
-) {
+export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorContactDeps, bindFacts = bindPurveyorFacts) {
   async function execute(
     input: RegisterPurveyorContactInput,
     options: RegisterPurveyorContactOptions,
@@ -90,48 +83,35 @@ export function createRegisterPurveyorContactUseCase(
 
     const registerNewContact = async () => {
       const subjectIdentifier = deps.uuid();
-      return await deps.runSubjectAccess({
-        subjectIdentifier,
-        disposition: "awaiting_publication",
-        mutate: async (receipt) =>
-          await deps.uow.transaction(
-            async (tx) =>
-              await bindMutation(tx.db)(
-                receipt,
-                async () => {
-                  const facts = bindFacts(tx.db);
-                  if (mobile !== null) {
-                    await facts.lockPurveyorContactMobile(mobile);
-                    const existingUser = await facts.getUserByMobile(mobile);
-                    if (existingUser !== null) throw new ConcurrentContactAppearedError();
-                  }
+      return await deps.uow.transaction(
+        async (tx) => {
+          const facts = bindFacts(tx.db);
+          if (mobile !== null) {
+            await facts.lockPurveyorContactMobile(mobile);
+            const existingUser = await facts.getUserByMobile(mobile);
+            if (existingUser !== null) throw new ConcurrentContactAppearedError();
+          }
 
-                  const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
+          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
 
-                  const user = await facts.setUser({
-                    username: input.username,
-                    name: input.name,
-                    mobile,
-                    userType: UserType.External,
-                    password: null,
-                    subjectIdentifier,
-                  });
-                  await facts.setEmployment(user.id, position.id, organization.id);
-                  await deps.recordUserDocumentChanges(tx, [
-                    { kind: "user", userId: user.id },
-                    { kind: "employment", userId: user.id },
-                  ]);
-                  return { targetUserId: user.id, existingContact: false };
-                },
-                () => "enabled",
-              ),
-            { observability: options.requestContext },
-          ),
-        observability: {
-          requestId: options.requestContext?.requestId ?? undefined,
-          traceId: options.requestContext?.traceId ?? undefined,
+          const user = await facts.setUser({
+            username: input.username,
+            name: input.name,
+            mobile,
+            userType: UserType.External,
+            password: null,
+            subjectIdentifier,
+          });
+          await facts.setEmployment(user.id, position.id, organization.id);
+          await deps.recordUserDocumentChanges(tx, [
+            { kind: "user", userId: user.id },
+            { kind: "employment", userId: user.id },
+          ]);
+          tx.afterCommit.bestEffort("subject_access.invalidate", () => deps.invalidateSubjectAccess(subjectIdentifier));
+          return { targetUserId: user.id, existingContact: false };
         },
-      });
+        { observability: options.requestContext },
+      );
     };
 
     let registration: Awaited<ReturnType<typeof registerExistingContact>>;

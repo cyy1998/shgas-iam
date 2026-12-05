@@ -2,7 +2,6 @@ import { apiClient } from "@admin/lib/api-client";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
-import { runAdminMutation } from "./admin-mutation";
 
 type AdminClientInputs = inferRouterInputs<AppRouter>["admin"]["client"];
 type AdminClientOutputs = inferRouterOutputs<AppRouter>["admin"]["client"];
@@ -44,19 +43,19 @@ export async function getClient(clientCode: string) {
 }
 
 export function createClient(body: AdminClientInputs["create"]) {
-  return runAdminMutation(() => apiClient.admin.client.create.mutate(body));
+  return apiClient.admin.client.create.mutate(body);
 }
 
 export function updateClient(clientCode: string, data: AdminClientInputs["update"]["data"]) {
-  return runAdminMutation(() => apiClient.admin.client.update.mutate({ clientCode, data }));
+  return apiClient.admin.client.update.mutate({ clientCode, data });
 }
 
 export function updateClientStatus(clientCode: string, status: AdminClientInputs["updateStatus"]["status"]) {
-  return runAdminMutation(() => apiClient.admin.client.updateStatus.mutate({ clientCode, status }));
+  return apiClient.admin.client.updateStatus.mutate({ clientCode, status });
 }
 
 export function deleteClient(clientCode: string) {
-  return runAdminMutation(() => apiClient.admin.client.delete.mutate({ clientCode }));
+  return apiClient.admin.client.delete.mutate({ clientCode });
 }
 
 function isClientNotFoundTransportError(error: unknown) {

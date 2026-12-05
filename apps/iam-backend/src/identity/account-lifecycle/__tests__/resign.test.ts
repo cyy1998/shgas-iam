@@ -5,12 +5,12 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { createResignUser } from "../admin-commands";
 
 test("a missing target stops resignation before Subject Access or transaction work", async () => {
-  const run = mock(unexpectedTestCall);
+  const invalidateSubjectAccess = mock(unexpectedTestCall);
   const transaction = mock(unexpectedTestCall);
   const useCase = createResignUser({
     clock: { nowDate: unexpectedTestCall },
-    sessionRevocation: { prepareUserSessionRevocation: unexpectedTestCall },
-    subjectAccessLifecycle: { run },
+    sessionRevocation: { revokeUserSessions: unexpectedTestCall },
+    invalidateSubjectAccess,
     uow: { transaction },
     recordUserDocumentChanges: unexpectedTestCall,
     userReader: {
@@ -21,6 +21,6 @@ test("a missing target stops resignation before Subject Access or transaction wo
     },
   });
   expect(await captureRejection(useCase.execute({ username: "missing" }))).toBeInstanceOf(UserNotFoundError);
-  expect(run).not.toHaveBeenCalled();
+  expect(invalidateSubjectAccess).not.toHaveBeenCalled();
   expect(transaction).not.toHaveBeenCalled();
 });

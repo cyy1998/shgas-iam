@@ -183,10 +183,6 @@ export default function ClientsPage() {
       <ClientFormModal
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCommitted={(clientCode) => {
-          setCreateOpen(false);
-          void navigate(`/clients/${encodeURIComponent(clientCode)}/edit?section=basic&committed=1`);
-        }}
         onSuccess={(client) => {
           setCreateOpen(false);
           void navigate(`/clients/${encodeURIComponent(client.clientCode)}/edit?section=basic`);

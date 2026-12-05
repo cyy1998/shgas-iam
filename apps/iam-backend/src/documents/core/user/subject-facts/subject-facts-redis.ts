@@ -1,52 +1,30 @@
 import type { DocumentFactsCacheRecord } from "../document";
-import { DocumentFactsCacheRecordSchema } from "../document";
-import type {
-  CreateSubjectFactsRedisPublisherOptions,
-  SubjectFactsRedisCacheClient,
-  SubjectFactsRedisClient,
-  SubjectFactsRedisInspectionClient,
-} from "./subject-facts-redis-publisher.core";
-import {
-  createMonotonicSubjectFactsRedisPublisher,
-  createSubjectFactsRedisInspector as createVersionedSubjectFactsRedisInspector,
-  SUBJECT_FACTS_CACHE_KEY_PREFIX,
-} from "./subject-facts-redis-publisher.core";
 
-export function createSubjectFactsRedisPublisher(
-  redis: SubjectFactsRedisClient,
-  options: CreateSubjectFactsRedisPublisherOptions = {},
-) {
-  return createMonotonicSubjectFactsRedisPublisher<DocumentFactsCacheRecord>(
-    redis,
-    (input) => DocumentFactsCacheRecordSchema.parse(input),
-    options,
-  );
+export interface SubjectFactsRedisClient {
+  get(key: string): Promise<string | null>;
+  setex(key: string, seconds: number, value: string): Promise<unknown>;
+  del(key: string): Promise<unknown>;
 }
+export const SUBJECT_FACTS_CACHE_KEY_PREFIX = "user-document:subject-facts:v2:";
 
 export function createSubjectFactsRedisCache(
-  redis: SubjectFactsRedisCacheClient,
-  options: CreateSubjectFactsRedisPublisherOptions & {
-    readonly keyPrefix?: string;
-  } = {},
+  redis: SubjectFactsRedisClient,
+  logger?: { warn(fields: { subjectIdentifier: string }, message: string): void },
 ) {
-  const keyPrefix = options.keyPrefix ?? SUBJECT_FACTS_CACHE_KEY_PREFIX;
-  const publisher = createSubjectFactsRedisPublisher(redis, { ...options, keyPrefix });
-
+  const key = (subjectIdentifier: string) => `${SUBJECT_FACTS_CACHE_KEY_PREFIX}${subjectIdentifier}`;
   return {
-    async read(subjectIdentifier: string) {
-      return await redis.get(`${keyPrefix}${subjectIdentifier}`);
+    read: (subjectIdentifier: string) => redis.get(key(subjectIdentifier)),
+    write: (record: DocumentFactsCacheRecord) => redis.setex(key(record.subjectIdentifier), 30, JSON.stringify(record)),
+    async invalidate(subjectIdentifier: string) {
+      try {
+        await redis.del(key(subjectIdentifier));
+      } catch {
+        try {
+          logger?.warn({ subjectIdentifier }, "Subject Facts cache invalidation failed");
+        } catch {
+          // Cache expiry remains the fallback if invalidation or logging fails.
+        }
+      }
     },
-    publish: publisher.publish,
   };
-}
-
-export function createSubjectFactsRedisInspector(
-  redis: SubjectFactsRedisInspectionClient,
-  options: CreateSubjectFactsRedisPublisherOptions = {},
-) {
-  return createVersionedSubjectFactsRedisInspector(
-    redis,
-    (input) => DocumentFactsCacheRecordSchema.parse(input),
-    options,
-  );
 }

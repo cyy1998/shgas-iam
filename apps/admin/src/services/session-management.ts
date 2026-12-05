@@ -57,7 +57,6 @@ export class LoginRestrictionListError extends Error {
 }
 
 export const LoginRestrictionReleaseErrorKind = {
-  AuditFailedAfterEffect: "audit-failed-after-effect",
   LoginStateUnavailable: "login-state-unavailable",
   RequestFailed: "request-failed",
 } as const;
@@ -77,7 +76,6 @@ export class LoginRestrictionReleaseError extends Error {
 }
 
 export const SessionRevokeErrorKind = {
-  AuditFailedAfterEffect: "audit-failed-after-effect",
   CurrentSessionProtected: "current-session-protected",
   LoginStateUnavailable: "login-state-unavailable",
   RequestFailed: "request-failed",
@@ -144,8 +142,6 @@ function getServiceCode(error: unknown) {
 }
 
 function toSessionRevokeErrorKind(serviceCode: unknown): SessionRevokeErrorKindValue {
-  if (serviceCode === DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect)
-    return SessionRevokeErrorKind.AuditFailedAfterEffect;
   if (serviceCode === DirectoryErrorCode.AdminSessionCurrentProtected)
     return SessionRevokeErrorKind.CurrentSessionProtected;
   if (serviceCode === DirectoryErrorCode.AdminLoginStateUnavailable)
@@ -154,22 +150,18 @@ function toSessionRevokeErrorKind(serviceCode: unknown): SessionRevokeErrorKindV
 }
 
 function toLoginRestrictionReleaseErrorKind(serviceCode: unknown): LoginRestrictionReleaseErrorKindValue {
-  if (serviceCode === DirectoryErrorCode.AdminLoginStateAuditFailedAfterEffect)
-    return LoginRestrictionReleaseErrorKind.AuditFailedAfterEffect;
   if (serviceCode === DirectoryErrorCode.AdminLoginStateUnavailable)
     return LoginRestrictionReleaseErrorKind.LoginStateUnavailable;
   return LoginRestrictionReleaseErrorKind.RequestFailed;
 }
 
 function getSessionRevokeErrorMessage(kind: SessionRevokeErrorKindValue) {
-  if (kind === SessionRevokeErrorKind.AuditFailedAfterEffect) return "操作可能已生效，但审计记录失败";
   if (kind === SessionRevokeErrorKind.CurrentSessionProtected) return "当前管理会话受保护";
   if (kind === SessionRevokeErrorKind.LoginStateUnavailable) return "登录状态服务暂时不可用";
   return "会话下线失败";
 }
 
 function getLoginRestrictionReleaseErrorMessage(kind: LoginRestrictionReleaseErrorKindValue) {
-  if (kind === LoginRestrictionReleaseErrorKind.AuditFailedAfterEffect) return "操作可能已生效，但审计记录失败";
   if (kind === LoginRestrictionReleaseErrorKind.LoginStateUnavailable) return "登录状态服务暂时不可用";
   return "临时登录限制解除失败";
 }

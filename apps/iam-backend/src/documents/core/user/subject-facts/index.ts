@@ -16,12 +16,6 @@ export {
 } from "./subject-facts-observability";
 export {
   createSubjectFactsRedisCache,
-  createSubjectFactsRedisInspector,
-  createSubjectFactsRedisPublisher,
+  SUBJECT_FACTS_CACHE_KEY_PREFIX,
+  type SubjectFactsRedisClient,
 } from "./subject-facts-redis";
-export type {
-  CreateSubjectFactsRedisPublisherOptions,
-  SubjectFactsRedisCacheClient,
-  SubjectFactsRedisClient,
-  SubjectFactsRedisInspectionClient,
-} from "./subject-facts-redis-publisher.core";

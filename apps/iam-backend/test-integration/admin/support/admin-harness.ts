@@ -7,13 +7,11 @@ import {
 } from "@backend/directory/authorization/admin";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
   createSubjectAccessOperations,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import type { DbClient, DbTransaction } from "@backend/platform/db";
 import { employments } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
@@ -50,7 +48,7 @@ export function createTestSourceCommandDependencies({
   return createAdminDirectoryCommandDependencies({
     db: sourceDb,
     clock,
-    logger: { error: mock(() => undefined), warn },
+    logger: { warn },
     organizationDocumentJobProducer,
     jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
   });
@@ -174,27 +172,22 @@ export function useFullStackAdminHarness() {
     const { app, close } = await createAdminApiComposition({ env });
     redisHarness.registerStopExecutor(close);
 
-    const random = { uuid: randomUUID };
-    const clock = { nowDate: () => new Date() };
-    const bootstrap = createSubjectAccessBootstrap({ redis, random });
-    const barrier = createSubjectAccessBarrier({ clock, random, store: createRedisSubjectAccessStore({ redis }) });
+    const store = createSubjectAccessStore({ db: pg.db, redis });
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       ...env.sessionKernel,
       assertOperationActive: requireSubjectAccessOperation,
     });
     const operations = createSubjectAccessOperations({
-      barrier,
-      revocation: createSubjectAccessSessionRevocation(kernel, { run: (callback) => operations.run(callback) }),
+      store,
     });
     async function signIn(user: Awaited<ReturnType<typeof seedUser>>) {
       const subjectIdentifier = user.subjectIdentifier;
-      await bootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], clock.nowDate());
       const { bearer } = await operations.run(async (operation) => {
-        const permission = await operation.acquireForAuthentication(subjectIdentifier);
+        const subjectContext = await operation.acquireForLogin(subjectIdentifier);
         return await kernel.forOperation(operation).createUserSession({
           subjectIdentifier,
-          subjectContext: operation.getSubjectContext(permission),
+          subjectContext,
           amr: ["pwd"],
         });
       });

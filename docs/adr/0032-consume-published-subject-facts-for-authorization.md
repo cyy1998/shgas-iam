@@ -8,7 +8,7 @@ Custom SSO 与 OIDC 共享协议中性的 Subject Facts 与裁剪能力，消费
 
 ## 已发布 Facts 与在线解耦
 
-- **拒绝回退源表与实时屏障分离**：不直接共享完整 User DTO，不在投影失败时回退实时聚合，避免让后台重建进度成为每次资料读取的前置阻塞。代价是角色与资料撤权无固定传播上限，重建长期失败时旧合法事实仍可能持续交付；账号停用/删除由独立实时的 [Subject Access](0029-check-subject-access-once-per-business-operation.md) 屏障保护，二者绝不混用。Facts 缺失或命中删除墓碑时必须失败，不得剥离必要声明伪装成功。
+- **消费已发布事实**。投影以已发布 User Document 为依据，角色与资料撤权随文档异步发布，重建长期失败时旧合法事实仍可能交付。账号访问按独立的 [Subject Access](0029-check-subject-access-once-per-business-operation.md) 许可判断，缓存时效见 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。Facts 缺失或为删除墓碑时拒绝交付。
 
 ## 单一 Catalog 与披露边界
 

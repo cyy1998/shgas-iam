@@ -1,5 +1,4 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { createEmployment } from "@admin/services/employment";
 import { searchPositions } from "@admin/services/position";
 import { searchUsers } from "@admin/services/user";
@@ -18,7 +17,6 @@ type Props = {
   presetOrgCode?: string | null;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
-  onCommitted: (error: AdminMutationCommittedError) => Promise<void> | void;
 };
 
 export default function EmploymentFormModal({
@@ -29,7 +27,6 @@ export default function EmploymentFormModal({
   presetOrgCode,
   onOpenChange,
   onSuccess,
-  onCommitted,
 }: Props) {
   const formRef = useRef<ProFormInstance>(undefined);
 
@@ -82,10 +79,6 @@ export default function EmploymentFormModal({
           onSuccess?.();
           return true;
         } catch (err) {
-          if (err instanceof AdminMutationCommittedError) {
-            await onCommitted(err);
-            return true;
-          }
           handleError(err);
           return false;
         }

@@ -33,7 +33,6 @@ export function createClientAdmissionTestFixture<Filter extends NonNullable<Json
       evaluate,
       validateFilter,
       adminClientCodes: ["iam-admin"],
-      logger: { error() {} },
       invalidateRuntimeSnapshot: invalidateClient,
       uow: createSourceCommandTestUnitOfWork(),
     },

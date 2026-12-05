@@ -224,7 +224,7 @@ test.each(failures)("OIDC token maps %s to a protocol error and revokes the orig
             : "consumed";
     expect(f.reports.at(-1)).toMatchObject({
       consumption,
-      revocation: { status: failure === "permission" ? "already_terminated" : "terminated", target: issued.target },
+      revocation: { status: "terminated", target: issued.target },
     });
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("terminated");
   } finally {

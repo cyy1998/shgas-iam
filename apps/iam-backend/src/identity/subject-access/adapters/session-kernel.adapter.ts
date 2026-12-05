@@ -1,7 +1,7 @@
-import type { CapturedSession, SessionKernel, SessionRecord } from "@backend/identity/session-kernel";
+import type { CapturedSession, SessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "../operation";
 import type { SubjectAccessRevocationSummary } from "../operation.port";
-import { encodeSubjectAccessContext, parseSubjectAccessContext } from "../subject-context";
+import { parseSubjectAccessContext } from "../subject-context";
 
 interface OperationScope {
   run: <T>(callback: (operation: SubjectAccessOperation) => Promise<T>) => Promise<T>;
@@ -12,21 +12,39 @@ export function createSubjectAccessSessionRevocation(
   kernel: SessionKernel<SubjectAccessOperation>,
   operations: OperationScope,
 ) {
+  function matchesAccessVersionCeiling(subjectContext: string, onlyBeforeAccessVersion?: number) {
+    if (onlyBeforeAccessVersion === undefined) return true;
+    try {
+      return parseSubjectAccessContext(subjectContext).accessVersion < onlyBeforeAccessVersion;
+    } catch {
+      return true;
+    }
+  }
+
   async function capture(
     operation: SubjectAccessOperation,
     scope: { subjectIdentifier: string } | { userSessionId: string } | { clientId: string },
+    onlyBeforeAccessVersion?: number,
   ) {
-    const records: SessionRecord[] = [];
     const targets: CapturedSession[] = [];
     let offset: number | null = 0;
     do {
       if (offset >= 10000) throw new Error("Session capture exceeds the request budget");
       const page = await kernel.forOperation(operation).captureSessions({ scope, offset, limit: 1000 });
-      records.push(...page.records);
-      targets.push(...page.targets);
+      if (onlyBeforeAccessVersion === undefined) {
+        targets.push(...page.targets);
+      } else {
+        for (let index = 0; index < page.targets.length; index++) {
+          const target = page.targets[index];
+          const record = page.records[index];
+          if (target && (!record || matchesAccessVersionCeiling(record.subjectContext, onlyBeforeAccessVersion))) {
+            targets.push(target);
+          }
+        }
+      }
       offset = page.nextOffset;
     } while (offset !== null);
-    return { records, targets };
+    return targets;
   }
 
   async function execute(
@@ -63,33 +81,33 @@ export function createSubjectAccessSessionRevocation(
   async function captureRootTargets(
     operation: SubjectAccessOperation,
     subjectIdentifier: string,
-    contexts?: ReadonlySet<string>,
+    onlyBeforeAccessVersion?: number,
   ) {
-    const roots = await capture(operation, { subjectIdentifier });
-    const selected = roots.records.filter((record) => contexts === undefined || contexts.has(record.subjectContext));
-    const ids = new Set(selected.map((record) => (record.kind === "userSession" ? record.userSessionId : "")));
-    const targets = roots.targets.filter((target) => ids.has(target.id));
-    for (const id of ids) {
-      const children = await capture(operation, { userSessionId: id });
-      targets.push(...children.targets);
+    const targets = await capture(operation, { subjectIdentifier }, onlyBeforeAccessVersion);
+    for (const root of [...targets]) {
+      targets.push(...(await capture(operation, { userSessionId: root.userSessionId })));
       if (targets.length > 10000) throw new Error("Session capture exceeds the request budget");
     }
     return targets;
   }
 
-  async function revokeRoots(subjectIdentifier: string, contexts?: ReadonlySet<string>, excludeUserSessionId?: string) {
+  async function revokeRoots(
+    subjectIdentifier: string,
+    excludeUserSessionId?: string,
+    onlyBeforeAccessVersion?: number,
+  ) {
     return await operations.run(async (operation) => {
-      const targets = await captureRootTargets(operation, subjectIdentifier, contexts);
+      const targets = await captureRootTargets(operation, subjectIdentifier, onlyBeforeAccessVersion);
       return await execute(operation, targets, excludeUserSessionId);
     });
   }
 
   return {
-    async revokeForPasswordReset(subjectIdentifier: string) {
+    async revokeForPasswordReset(subjectIdentifier: string, onlyBeforeAccessVersion?: number) {
       let executionStarted = false;
       try {
         const batch = await operations.run(async (operation) => {
-          const targets = await captureRootTargets(operation, subjectIdentifier);
+          const targets = await captureRootTargets(operation, subjectIdentifier, onlyBeforeAccessVersion);
           return await execute(operation, targets, undefined, () => {
             executionStarted = true;
           });
@@ -105,7 +123,7 @@ export function createSubjectAccessSessionRevocation(
     async revokeClientSessions(clientId: string) {
       return await operations.run(async (operation) => {
         const captured = await capture(operation, { clientId });
-        return await execute(operation, captured.targets);
+        return await execute(operation, captured);
       });
     },
     async revokePrincipalSession(userSessionId: string, _reason: string) {
@@ -116,55 +134,16 @@ export function createSubjectAccessSessionRevocation(
         const children = await capture(operation, { userSessionId });
         return await execute(operation, [
           ...(observed.status === "resolved" ? [observed.value.target] : []),
-          ...children.targets,
+          ...children,
         ]);
       });
     },
     async revokeUserSessions(
       principal: { readonly subjectId: string },
       _reason: string,
-      options: { onlySubjectAccessTransitionId?: string; exceptPrincipalSessionId?: string } = {},
+      options: { exceptPrincipalSessionId?: string; onlyBeforeAccessVersion?: number } = {},
     ) {
-      const contexts =
-        options.onlySubjectAccessTransitionId === undefined
-          ? undefined
-          : new Set([
-              encodeSubjectAccessContext({
-                version: 1,
-                subjectIdentifier: principal.subjectId,
-                transitionId: options.onlySubjectAccessTransitionId,
-              }),
-            ]);
-      return await revokeRoots(principal.subjectId, contexts, options.exceptPrincipalSessionId);
-    },
-    async prepareUserSessionRevocation(principal: { readonly subjectId: string }) {
-      const subjectIdentifier = principal.subjectId;
-      const contexts = await operations.run(async (operation) => {
-        const roots = await capture(operation, { subjectIdentifier });
-        return new Set(
-          roots.records.map((record) => {
-            const context = parseSubjectAccessContext(record.subjectContext);
-            if (context.subjectIdentifier !== subjectIdentifier)
-              throw new Error("Session subject context does not match");
-            return record.subjectContext;
-          }),
-        );
-      });
-      return {
-        async revoke(_reason: string, options: { onlySubjectAccessTransitionId?: string } = {}) {
-          const selected = new Set(contexts);
-          if (options.onlySubjectAccessTransitionId !== undefined) {
-            selected.add(
-              encodeSubjectAccessContext({
-                version: 1,
-                subjectIdentifier,
-                transitionId: options.onlySubjectAccessTransitionId,
-              }),
-            );
-          }
-          return await revokeRoots(subjectIdentifier, selected);
-        },
-      };
+      return await revokeRoots(principal.subjectId, options.exceptPrincipalSessionId, options.onlyBeforeAccessVersion);
     },
   };
 }

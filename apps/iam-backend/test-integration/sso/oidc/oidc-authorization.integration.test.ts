@@ -340,6 +340,7 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
     expect(new URL(disabled.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
     expect(f.cookies.get("global_session")).toBe("");
     f.state.permission = "enabled";
+    f.state.generation++;
     f.cookies.set("global_session", bearer);
     const stale = await f.authorize({ prompt: "none" });
     expect(new URL(stale.headers.get("Location")!).searchParams.get("error")).toBe("login_required");

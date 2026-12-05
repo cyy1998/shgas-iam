@@ -17,7 +17,6 @@ export default function UsersPage() {
   const access = useAccess();
   const screens = Grid.useBreakpoint();
   const actionRef = useRef<ActionType>(undefined);
-  const [committedWarning, setCommittedWarning] = useState<string>();
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [definitionsOpen, setDefinitionsOpen] = useState(false);
   const [drawerUsername, setDrawerUsername] = useState<string | null>(null);
@@ -145,7 +144,6 @@ export default function UsersPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false} className={styles.page}>
-      {committedWarning && <Alert type="warning" showIcon message={committedWarning} />}
       <section className={styles.surface} aria-label="用户列表">
         {loadError && (
           <Alert
@@ -246,16 +244,6 @@ export default function UsersPage() {
       <UserFormModal
         open={createFormOpen && access.canCreateUser}
         onOpenChange={setCreateFormOpen}
-        onCommitted={(error, username, generatedPasswordMissing) => {
-          setCommittedWarning(
-            generatedPasswordMissing
-              ? `用户创建已生效，但初始密码未能交付。${error.message}；请先修复，再主动重置密码。`
-              : error.message,
-          );
-          setCreateFormOpen(false);
-          setDrawerUsername(username);
-          actionRef.current?.reload();
-        }}
         onSuccess={(username) => {
           if (username) setDrawerUsername(username);
           setCreateFormOpen(false);

@@ -6,11 +6,11 @@ status: accepted
 
 Admin PostgreSQL 同对象写入在同一 UnitOfWork 内锁定现存目标、重验、比较变化并提交事实、审计与文档 Outbox，统一返回 `{ changed, result }`。加锁顺序、返回契约与恢复细节见[后端架构](../engineering/backend-architecture.md#admin-同对象写入规范)。
 
-## 并发、幂等与三态恢复
+## 并发与幂等
 
 - **行锁协调与边界**：统一采用现存目标行锁，省去各领域分散维护 CAS miss、重读与 fallback；创建竞争由数据库唯一约束裁决。普通资料按提交的修改字段覆盖（接受后写覆盖同字段）；同行锁不覆盖跨表父条件、空槽或请求时 HR 范围，这些仍保留乐观预检窗口。
 - **no-op 审计区分**：显式生命周期、安全或授权命令保留 no-op 意图审计，普通同值资料不写审计或 Outbox，既保留安全意图又避免把重复提交误记为事实变化。
-- **区分已提交后失败与不确定 COMMIT**：明确拆分 `ADMIN_MUTATION_COMMITTED`、COMMIT 未知与 `ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT`，让调用方先重读事实并修复剩余作用，防止因报错自动重放已提交业务写入。
+- **提交后任务与结果未知**。原跨存储三态恢复与回滚确认已由 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 取代。COMMIT 结果未知时先重读持久事实，再决定后续操作。
 
 ## 显式删除门禁与可读历史
 

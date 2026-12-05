@@ -13,7 +13,6 @@ import {
 } from "../admin-queries";
 import type { AdminSessionRevokeInput } from "../admin-schema";
 import {
-  AdminLoginStateAuditFailedAfterEffectError,
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
@@ -186,43 +185,62 @@ test.each([
   );
 });
 
-test.each([
-  ["unknown", AdminLoginStateAuditFailedAfterEffectError],
-  ["failed", AdminLoginStateAuditFailedError],
-] as const)("classifies captured %s separately after an audit failure", async (status, ExpectedError) => {
-  const executeCapturedSessions = mock(async () => ({
-    userSessionsTerminated: 0,
-    clientSessionsTerminated: 0,
-    results: [{ status, target: captured }],
-    unfinished: [captured],
-  }));
+test("protects the current session even when the rejection audit fails", async () => {
   const cause = new Error("audit unavailable");
-  const recordAuditLog = mock(async () => {
-    throw cause;
+  const { service, revokePrincipalSession } = fixture({
+    recordAuditLog: async () => {
+      throw cause;
+    },
   });
-  const { service, error } = fixture({
-    executeCapturedSessions,
-    recordAuditLog,
-  });
-  const failure = await captureRejection(service.revokeSessions(batchTarget, actor, auditContext));
-  expect(failure).toBeInstanceOf(ExpectedError);
-  expect(failure).toMatchObject({ cause, httpStatus: 500 });
-  const sessions = { ...emptyCounts, [status]: 1 };
-  expect(recordAuditLog).toHaveBeenCalledWith(
-    expect.objectContaining({ outcome: "failure", details: expect.objectContaining({ changed: false, sessions }) }),
-  );
-  expect(executeCapturedSessions).toHaveBeenCalledTimes(1);
-  if (status === "unknown") {
-    expect(error).toHaveBeenCalledWith(
-      expect.objectContaining({ targetScope: "captured", effectMayHaveOccurred: true, sessions }),
-      "admin login state audit failed after effect",
-    );
-  } else {
-    expect(error).not.toHaveBeenCalled();
-  }
+  const input = { target: { type: "session", principalSessionId: actor.principalSessionId } } as const;
+  const failure = await captureRejection(service.revokeSessions(input, actor, auditContext));
+  expect(failure).toBeInstanceOf(AdminLoginStateAuditFailedError);
+  expect(revokePrincipalSession).not.toHaveBeenCalled();
 });
 
-test("reports audit failure after confirmed revocation without repeating the effect", async () => {
+test.each(["unknown", "failed"] as const)(
+  "returns captured %s and its retry target after audit failure",
+  async (status) => {
+    const executeCapturedSessions = mock(async () => ({
+      userSessionsTerminated: 0,
+      clientSessionsTerminated: 0,
+      results: [{ status, target: captured }],
+      unfinished: [captured],
+    }));
+    const cause = new Error("audit unavailable");
+    const recordAuditLog = mock(async () => {
+      throw cause;
+    });
+    const { service, error } = fixture({ executeCapturedSessions, recordAuditLog });
+    const result = await service.revokeSessions(batchTarget, actor, auditContext);
+    const sessions = { ...emptyCounts, [status]: 1 };
+    expect(result).toMatchObject({
+      changed: false,
+      result: { sessions, batch: { results: [{ status, target: captured }], unfinished: [captured] } },
+    });
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "failure", details: expect.objectContaining({ changed: false, sessions }) }),
+    );
+    expect(executeCapturedSessions).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "admin.login_state.audit_fallback",
+        auditAction: "admin.session.revoke",
+        auditOutcome: "failure",
+        actorUserId: 7,
+        requestId: "audit-request",
+        traceId: null,
+        changed: false,
+        targetScope: "captured",
+        sessions,
+        err: cause,
+      }),
+      "admin login state audit write failed",
+    );
+  },
+);
+
+test("returns the confirmed revocation after an audit write failure", async () => {
   const revokePrincipalSession = mock(async () => ({
     userSessionsTerminated: 1,
     clientSessionsTerminated: 1,
@@ -236,14 +254,50 @@ test("reports audit failure after confirmed revocation without repeating the eff
       throw cause;
     },
   });
-  expect(await captureRejection(service.revokeSessions(principalTarget, actor, auditContext))).toMatchObject({
-    code: "ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT",
-    cause,
+  const result = await service.revokeSessions(principalTarget, actor, auditContext);
+  expect(result).toMatchObject({
+    changed: true,
+    result: { sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 1 } },
   });
   expect(revokePrincipalSession).toHaveBeenCalledTimes(1);
   expect(error).toHaveBeenCalledWith(
     expect.objectContaining({ requestId: "audit-request", targetPrincipalSessionId: "target", changed: true }),
-    "admin login state audit failed after effect",
+    "admin login state audit write failed",
+  );
+});
+
+test("returns the login restriction release after an audit write failure", async () => {
+  const clearLoginState = mock(
+    async (): ReturnType<AdminSessionCommandDeps["clearLoginState"]> => ({
+      changed: true,
+      failureStateCleared: true,
+      restriction: null,
+    }),
+  );
+  const cause = new Error("audit unavailable");
+  const { service, error } = fixture({
+    clearLoginState,
+    recordAuditLog: async () => {
+      throw cause;
+    },
+  });
+  const traceId = "11111111111111111111111111111111";
+  const result = await service.releaseLoginRestriction({ userId: 7 }, { ...auditContext, traceId });
+  expect(result).toEqual({ changed: true, result: { failureStateCleared: true } });
+  expect(clearLoginState).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "admin.login_state.audit_fallback",
+      auditAction: "admin.login_restriction.release",
+      actorUserId: 7,
+      requestId: "audit-request",
+      traceId,
+      changed: true,
+      targetUserId: 7,
+      failureStateCleared: true,
+      err: cause,
+    }),
+    "admin login state audit write failed",
   );
 });
 

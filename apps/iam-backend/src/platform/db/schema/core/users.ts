@@ -1,7 +1,7 @@
 import { UserStatus, UserType } from "@iam/contracts-core";
 import { type CustomAttributeValues, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 import { sql } from "drizzle-orm";
-import { check, integer, jsonb, snakeCase, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { bigint, check, integer, jsonb, snakeCase, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
@@ -14,6 +14,7 @@ export const users = snakeCase.table(
   {
     id: baseColumns.id,
     subjectIdentifier: uuid().defaultRandom().notNull().unique("user_oidc_subject_key"),
+    accessVersion: bigint({ mode: "number" }).notNull().default(1),
     username: varchar({ length: 64 }).notNull().unique(),
     wxId: varchar("wxId", { length: 255 }),
     name: varchar({ length: 64 }).notNull(),
@@ -28,6 +29,7 @@ export const users = snakeCase.table(
     updateTime: baseColumns.updateTime,
   },
   (table) => [
+    check("user_access_version_positive_check", sql`${table.accessVersion} > 0`),
     check("user_custom_attributes_object_check", sql`jsonb_typeof(${table.customAttributes}) = 'object'`),
     uniqueIndex(USER_MOBILE_UNIQUE_INDEX)
       .on(table.mobile)
@@ -39,6 +41,7 @@ export const users = snakeCase.table(
 );
 
 const userSchemaRefinements = {
+  accessVersion: () => z.number().int().positive(),
   userType: () => z.enum(UserType),
   status: () => z.enum(UserStatus),
   customAttributes: () => CustomAttributeValuesSchema,
@@ -48,6 +51,7 @@ export const selectUserSchema = createSelectSchema(users, userSchemaRefinements)
 export const insertUserSchema = createInsertSchema(users, userSchemaRefinements).omit({
   id: true,
   subjectIdentifier: true,
+  accessVersion: true,
   createTime: true,
   updateTime: true,
   isDelete: true,
@@ -55,6 +59,7 @@ export const insertUserSchema = createInsertSchema(users, userSchemaRefinements)
 export const updateUserSchema = createUpdateSchema(users, userSchemaRefinements).omit({
   id: true,
   subjectIdentifier: true,
+  accessVersion: true,
   createTime: true,
   updateTime: true,
   isDelete: true,

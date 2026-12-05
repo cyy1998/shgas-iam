@@ -52,7 +52,6 @@ function fixture() {
         invalidateClient: unexpectedTestCall,
         invalidateUpdatedClient,
         invalidateRuntimeSnapshot: async () => {},
-        logger: { error: unexpectedTestCall },
         saveClientDetails: unexpectedTestCall,
         deleteClient: unexpectedTestCall,
         uow: createSourceCommandTestUnitOfWork(),

@@ -1,5 +1,4 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import { AdminMutationCommittedError } from "@admin/services/admin-mutation";
 import { type EmploymentVo, endEmployment, pauseEmployment, resumeEmployment } from "@admin/services/employment";
 import { EmploymentStatus } from "@iam/contracts-core";
 import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
@@ -15,7 +14,6 @@ type Props = {
   decisions: Pick<AdminEmploymentAllowedActions, "end" | "pause" | "resume">;
   employment: EmploymentLifecycle;
   onSuccess: () => Promise<void> | void;
-  onCommitted: (error: AdminMutationCommittedError) => Promise<void>;
 };
 
 export default function EmploymentLifecycleActions({
@@ -25,13 +23,8 @@ export default function EmploymentLifecycleActions({
   decisions,
   employment,
   onSuccess,
-  onCommitted,
 }: Props) {
   const handleError = async (error: unknown) => {
-    if (error instanceof AdminMutationCommittedError) {
-      await onCommitted(error);
-      return;
-    }
     message.error(error instanceof Error ? error.message : "操作失败");
   };
 

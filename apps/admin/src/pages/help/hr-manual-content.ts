@@ -269,7 +269,7 @@ export const hrManualSections: ManualSection[] = [
         notes: ["结束任职会同时结束其未结束责任任命，无法恢复。账号和其他任职不受影响。如需重新任职，新增一条记录。"],
       },
       {
-        title: "提交超时、提示无需修改或后续处理失败",
+        title: "提交超时或提示无需修改",
         steps: [
           "「无需修改」表示目标已经是所需状态，核对记录即可。提示明确拒绝时，按错误信息检查范围、输入或状态。",
           {
@@ -277,7 +277,6 @@ export const hrManualSections: ManualSection[] = [
             image: "employment-history",
             highlights: [1, 2],
           },
-          "若提示「操作已生效，但后续处理失败」，先确认业务记录，再按提示联系管理员处理会话、密码交付等后续问题。",
         ],
         result: "联系管理员时提供操作时间、对象和错误提示，不要附带密码。",
       },

@@ -351,13 +351,13 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
   const organizationsAfter = await harness.sql`SELECT * FROM organization ORDER BY id`;
   const journalAfter = await migrationJournal(harness.sql);
   const states =
-    await harness.sql`SELECT user_id,version,status,processing_token,post_publication_version,post_publication_status FROM user_document_rebuild_state ORDER BY user_id`;
+    await harness.sql`SELECT user_id,version,status,processing_token FROM user_document_rebuild_state ORDER BY user_id`;
   const organizationState =
     await harness.sql`SELECT organization_id,version,status,processing_token FROM organization_document_rebuild_state ORDER BY organization_id`;
   const receipt =
     await harness.sql`SELECT rebuild_requests,status,processing_token FROM organization_document_outbox ORDER BY organization_id`;
   const documents = await harness.sql`SELECT * FROM user_document`;
-  expect([...usersAfter]).toStrictEqual(users.map((user) => ({ ...user, custom_attributes: {} })));
+  expect([...usersAfter]).toStrictEqual(users.map((user) => ({ ...user, custom_attributes: {}, access_version: "1" })));
   expect([...organizationsAfter]).toStrictEqual(
     organizations.map((organization) => ({ ...organization, custom_attributes: {} })),
   );
@@ -375,8 +375,6 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
       version: userId === 2 ? "8" : "7",
       status: userId === 2 ? "processing" : "processed",
       processing_token: userId === 2 ? expect.any(String) : null,
-      post_publication_version: "7",
-      post_publication_status: "pending",
     })),
   );
   expect([...organizationState]).toEqual([

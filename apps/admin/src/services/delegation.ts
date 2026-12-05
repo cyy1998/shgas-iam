@@ -1,5 +1,4 @@
 import { apiClient } from "@admin/lib/api-client";
-import { AdminMutationCommittedError, runAdminMutation } from "@admin/services/admin-mutation";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
@@ -20,9 +19,8 @@ export class DelegationWriteUnconfirmedError extends Error {
 
 async function write<T>(operation: () => Promise<T>) {
   try {
-    return await runAdminMutation(operation);
+    return await operation();
   } catch (error) {
-    if (error instanceof AdminMutationCommittedError) throw error;
     if (error instanceof TRPCClientError && [400, 401, 403, 404, 409, 422].includes(error.data?.httpStatus))
       throw error;
     throw new DelegationWriteUnconfirmedError(error);

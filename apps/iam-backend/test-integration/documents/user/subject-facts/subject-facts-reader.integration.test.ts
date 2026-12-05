@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { publishUserDocument, seedUserDocumentV2 } from "@backend/documents/core/testing";
 import { organization, publication } from "@backend/documents/core/user/__tests__/document-fixture";
-import { createSubjectAccessAuthorityRepository } from "@backend/documents/core/user/subject-access/subject-access-authority.repository";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@backend/platform/db/schema/public";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
@@ -36,7 +35,7 @@ describe("Subject Facts PostgreSQL reader", () => {
       db: harness.db,
       cache: {
         read: mock(async () => null),
-        publish,
+        write: publish,
       },
     });
 
@@ -79,16 +78,14 @@ describe("Subject Facts PostgreSQL reader", () => {
     const redis = createRedisTestHarness();
     try {
       const scope = await redis.createScope();
-      const authority = createSubjectAccessAuthorityRepository({
-        db: harness.db,
-        subjectFactsPublisher: scope.firstFactsPublisher,
-      });
-      const current = await authority.resolve(subjectIdentifier);
-      expect(current).toEqual({ accountState: "enabled", factsState: "current" });
-      const cached = await scope.readPublishedUserDocumentRecord(subjectIdentifier);
-      expect(cached?.kind).toBe("document");
       const reader = createSubjectFactsReader({ db: harness.db, cache: scope.secondCache });
       const sharedFacts = await reader.read(subjectIdentifier);
+      expect(sharedFacts).not.toBeNull();
+      const cached = await scope.readPublishedUserDocumentRecord(subjectIdentifier);
+      expect(cached?.kind).toBe("document");
+      expect(
+        await createSubjectFactsReader({ db: harness.db, cache: scope.firstCache }).read(subjectIdentifier),
+      ).toEqual(sharedFacts);
       const project = forSubject({ read: async () => sharedFacts });
       for (const [index, clientCode] of clientCodes.entries()) {
         const secondaryRoles = index === 0 ? ["role-secondary"] : [];
@@ -136,7 +133,7 @@ describe("Subject Facts PostgreSQL reader", () => {
       db: harness.db,
       cache: {
         read: async () => cached,
-        publish: async (record) => {
+        write: async (record) => {
           cached = JSON.stringify(record);
           return { status: "published" };
         },
