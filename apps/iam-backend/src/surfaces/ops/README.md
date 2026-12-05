@@ -15,6 +15,11 @@ pnpm --filter @iam/backend iam-ops <group> --help
 - 仅按目标命令最小化装配资源：仅访问 PostgreSQL 的命令不要求 Redis，仅访问 Redis 的命令只需 `IAM_OPS_REDIS_URL`。生产 Compose 使用与目标应用相同的 `IAM_BACKEND_IMAGE`，以 `dist/ops/index.js` 启动维护进程。参见[一次性 Ops 维护环境](../../../../../docs/releases/deployment.md#一次性-ops-维护环境)。
 - 运维步骤与停流门禁见[数据维护](../../../../../docs/releases/data-maintenance.md)、[登录与会话](../../../../../docs/releases/authentication-and-session.md)与[首次部署初始化](../../../../../docs/releases/deployment.md#首次部署)；数据库迁移仍走 `@iam/backend db:migrate`，网关发布仍走 HTTP API。
 
+## 初始化与目录文档
+
+- `iam-ops initialize source --input <file>` 先提交初始源事实，再登记用户与组织文档回填。等待匹配版本的 Worker 完成发布。
+- `iam-ops user-document verify-postgres` 与 `iam-ops organization-document verify` 只读核验 PostgreSQL。回填和日常修复依赖 PostgreSQL 与 Redis 队列。参见[数据维护](../../../../../docs/releases/data-maintenance.md)。
+
 ## 任职只读诊断
 
 `iam-ops employment verify` 调用[任职校验](../../directory/employment/verify.ts)，在 PostgreSQL 只读事务中全库核对任职状态、父岗位/组织完整性、日期区间、已结束截止日、重复开放任职与多条开放主任职（无范围或自动修复选项）；`passed` 退出 0，存在阻断项退出 1 并按类别列出 ID。历史墓碑单独计数且不因缺少结束时间阻断；异常须经正式管理入口修复后重验。

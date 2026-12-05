@@ -49,8 +49,7 @@
 
 - 同生共死的数据库写入共用一个 `SourceUnitOfWork`。命令将当前 `SourceTx` 传给数据库、审计和文档 Outbox 等参与者，共用 SQL 会话、可观测上下文和 `afterCommit` 注册口。`SourceTx.db` 的类型为 `SqlSession = Omit<DbTransaction, "transaction">`，事务内参与者通过该类型取得 SQL 能力。
 - **禁止嵌套 UnitOfWork**。`AsyncLocalStorage` 在数据库事务运行期间标记活动状态，在此期间进入任何 UnitOfWork 都会抛出 `NestedUnitOfWorkError`，避免内层提交后任务提前执行。数据库事务结束时即清除该活动标记，提交后的 `afterCommit` 或异步续接均可正常开启新事务。
-- 事务内只做可回滚写入；网络、Redis、会话撤销、通知与缓存失效放在事务外或 `afterCommit`。提交后按注册顺序尝试全部任务：`required` 失败记错并在全部尝试后报错，`bestEffort` 记告警并保留业务成功。
-- 事务适配器原样抛回 callback 错误时，UnitOfWork 按错误对象身份记录一次回滚确认，供 Subject Access 决定是否恢复前一屏障；COMMIT 结果未知时交由各 owner 对照持久事实恢复。
+- 事务内只做可回滚写入。网络、Redis、会话撤销、通知与缓存失效在事务外执行。数据库确认提交后，UnitOfWork 按注册顺序执行 `afterCommit.bestEffort` 任务，任务失败记告警并保留业务结果。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。
 
 ### Admin 同对象写入规范
 
@@ -59,7 +58,7 @@ Admin PostgreSQL 写入在同一 UnitOfWork 内完成：锁定 → 重验 → �
 - **加锁范围与顺序**：
   - 锁定现存目标与完整选中级联集合；只读父对象走普通预检，创建竞争由唯一约束裁决（组织与闭包同事务创建，不锁整棵父树）。
   - **先锁 Employment、后锁 Assignment，各表按 ID 升序**；直接责任命令只锁 Assignment；Set/Clear Primary 与 Transfer 首次取锁前合并全部目标任职，Transfer 随后锁齐选中责任。
-  - 账号生命周期先锁 User，再锁精确 transition intent；离职随后锁齐选中 Employment 与 Assignment，重验 HR 资格后原子提交。
+  - 账号操作先锁 User。离职随后锁齐选中的 Employment 与 Assignment，在事务内重验 HR 资格并提交。
 - **幂等、变更判定与冲突映射**：
   - 锁后写入零行属不变量失败；同态命令与已结束级联对象保留历史时间。资料编辑仅提交变动字段，同值资料不写审计/Outbox；合法显式状态、安全与授权意图保留 no-op 审计。
   - 基础层统一提取 SQLSTATE 与 constraint（含包装 `cause`），已知唯一冲突按领域映射，未知错误原样上报；事务失败后禁止再查库推断冲突、自动重试或扩大锁范围。
@@ -67,22 +66,16 @@ Admin PostgreSQL 写入在同一 UnitOfWork 内完成：锁定 → 重验 → �
 
 ### Admin 写入结果与失败恢复
 
-Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `changed: false`。空资料更新返回 400，目标缺失或重复删除通常返回 404，非法转换或唯一冲突返回 409。先校验授权与范围，再处理存在性和冲突信息。重复删除已软删除的 Client 仍记录意图审计，提交后重新尝试终止应用会话，成功完成时返回 `{ changed: false, result: null }`。
+Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `changed: false`。空资料更新返回 400，目标缺失或重复删除通常返回 404，非法转换或唯一冲突返回 409。先校验授权与范围，再处理存在性和冲突信息。重复删除已软删除的 Client 仍记录意图审计，提交后尽力终止应用会话，返回 `{ changed: false, result: null }`。
 
-| 失败或不确定情况                              | 已知事实                                         | 调用方下一步                                             |
-| --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------- |
-| `ADMIN_MUTATION_COMMITTED`                    | 业务已提交，必需的提交后任务或生命周期处理失败   | 重读已提交详情、持续显示修复提示；修复后续作用，禁重放写 |
-| COMMIT 结果不确定                             | 无法确认提交或回滚；保留原未知错误               | 读取事实按 owner 恢复，禁推断未生效或自动重试            |
-| `ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT` | Redis 会话或限制作用已发生或可能发生，审计未确认 | 刷新确认当前状态、保留审计修复提示，禁重放操作           |
-
-- **会话管理作用后审计边界**：先写 Redis 再写审计；只要存在至少一项确认变更或 `unknown`，后续审计失败即返回 `ADMIN_LOGIN_STATE_AUDIT_FAILED_AFTER_EFFECT`；**仅当全部目标明确 `failed` 且无确认变更、无 `unknown` 时，才返回普通审计失败**。确认终止数与 `changed` 只计确认结果。
+- **结果未知**。COMMIT 结果未知或响应丢失时，先重读实际业务状态，再决定后续操作。禁止自动重放写入。
+- **会话管理作用后审计**。会话撤销与解除登录限制先执行 Redis 操作，再写 PostgreSQL 审计。审计写入失败时记录 `admin.login_state.audit_fallback` 并返回已取得的操作结果。确认终止数和 `changed` 只计确认变更。当前会话保护在撤销前拒绝请求，该拒绝的审计失败仍报错。
 - **SSO Secret 审计先于原文**：专用接口须先确认独立审计提交成功，再交付当前 SSO Secret 原文；审计未确认则拒绝交付并过滤可能含敏感参数的数据库异常。读取响应丢失可直接重读，无需再轮换。
-- 即使后续重读成功，只要缓存传播或审计仍未确认，前端须继续保留修复提示。
 
 ## 认证、会话与访问控制
 
 - **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
-- **账号访问与会话**：每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可；[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 持有协议中性的 `UserSession` / `ClientSession` 与精确撤销。
+- **账号访问与会话**。每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可。许可依据 PostgreSQL 账号状态与访问版本，Redis 短 TTL 缓存可复用这次读取得到的事实。[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 保存登录时的主体上下文，并管理协议中性的 `UserSession`、`ClientSession` 与精确撤销。
 - **登录限制（`identity/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
 - **应用委托（`directory/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。

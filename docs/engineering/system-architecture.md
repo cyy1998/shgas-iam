@@ -34,32 +34,32 @@ Admin 的业务入口仅使用 tRPC。容器在本地端口 30001 检查 `/ready
 
 ## 数据权威来源与恢复责任
 
-| 数据或状态                           | 权威来源                                                   | 恢复责任                                                |
-| ------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------- |
-| 用户、任职、组织、角色、Client       | PostgreSQL 业务表                                          | 业务入口维护源事实                                      |
-| User Document / Subject Facts        | PostgreSQL Document、Outbox 与 Rebuild State               | 读模型与 Worker 重建发布；Facts reader 合并回源修复缓存 |
-| Organization Document                | PostgreSQL Outbox、Rebuild State、文档与墓碑               | 独立读模型与 Worker 恢复两阶段工作                      |
-| UserSession、ClientSession、登录限制 | Redis 实时状态                                             | Session Kernel / Login Restriction；丢失不可从审计重建  |
-| Subject Access                       | Redis 请求时屏障（恢复依据为 PG 账号与 transition intent） | 生命周期协调器与 Worker 对照当前 Facts 收敛             |
-| Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                               | Client Snapshot 模块维护，Ops 执行修复与独立核验        |
-| 重建队列                             | PostgreSQL 持久待处理事实                                  | 队列仅负责唤醒，repair 补偿丢失唤醒                     |
-| 业务审计                             | PostgreSQL 审计表                                          | 各业务入口按审计契约写入                                |
-| 运行日志                             | 应用 stdout/stderr                                         | 外部统一监控平台负责采集、存储、展示与告警              |
-| Gateway 配置                         | 调用方 YAML、APISIX/etcd 生效配置                          | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复        |
+| 数据或状态                           | 权威来源                                     | 恢复责任                                               |
+| ------------------------------------ | -------------------------------------------- | ------------------------------------------------------ |
+| 用户、任职、组织、角色、Client       | PostgreSQL 业务表                            | 业务入口维护源事实                                     |
+| User Document / Subject Facts        | PostgreSQL Document、Outbox 与 Rebuild State | Worker 重建发布，Facts 缓存未命中时从已发布文档加载    |
+| Organization Document                | PostgreSQL Outbox、Rebuild State、文档与墓碑 | 独立读模型与 Worker 恢复两阶段工作                     |
+| UserSession、ClientSession、登录限制 | Redis 实时状态                               | Session Kernel / Login Restriction；丢失不可从审计重建 |
+| Subject Access                       | PostgreSQL 账号状态、删除标记与访问版本      | 账号写入在事务内更新事实，提交后尽力使 Redis 缓存失效  |
+| Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源      |
+| 重建队列                             | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                    |
+| 业务审计                             | PostgreSQL 审计表                            | 各业务入口按审计契约写入                               |
+| 运行日志                             | 应用 stdout/stderr                           | 外部统一监控平台负责采集、存储、展示与告警             |
+| Gateway 配置                         | 调用方 YAML、APISIX/etcd 生效配置            | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复       |
 
-读模型不可反向成为源事实。Redis 同时承载可重建缓存与不可重造登录态，恢复须严格按 owner 区分：Facts 可重建，登录态不可重造，屏障缺失拒绝访问，Snapshot 从备份恢复后须停流全量修复并独立核验。
+Redis 保存会话、登录限制与限流等短期运行状态。登录态丢失后须重新认证。Subject Access、Client 和 Subject Facts 可在缓存未命中或读取失败时从各自的 PostgreSQL 事实加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。
 
 ## 一致性边界
 
-| 场景               | 必须理解的边界                                                 | 详细出处                                                                                             |
-| ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入               | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)                            |
-| 账号访问           | 单次业务操作固定一次许可，新操作重查；重启用不恢复旧代         | [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md#单次操作许可)          |
-| Client 配置        | 一次获取固定一份快照；传播失败须显式修复                       | [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md#读取与失效)          |
-| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                 | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                                   |
-| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                   | [组织发布与核验](../../apps/iam-backend/src/documents/core/README.md#organization-search-发布与核验) |
-| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                   | [Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md#会话与可信观察)        |
-| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复 | [Gateway README](../../apps/gateway/README.md)                                                       |
+| 场景               | 必须理解的边界                                                               | 详细出处                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 业务写入与后续传播 | 数据库提交后传播失败不代表回滚，不可自动重放写入                             | [事务与 afterCommit](backend-architecture.md#transactions-与-aftercommit)                            |
+| 账号访问           | 单次操作固定许可，后续操作检查账号状态与会话访问版本。账号事实缓存默认 15 秒 | [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md#单次操作许可)          |
+| Client 配置        | 每次获取固定一份快照，旧缓存条目在默认 30 秒 TTL 到期后失效                  | [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md#读取与失效)          |
+| 资料与授权披露     | 消费已发布事实允许滞后；在线交付按当前配置裁剪                               | [认证、会话与主体投影](backend-architecture.md#认证会话与访问控制)                                   |
+| 组织搜索           | 独立按组织异步发布，不在每次查询校验全量覆盖                                 | [组织发布与核验](../../apps/iam-backend/src/documents/core/README.md#organization-search-发布与核验) |
+| 会话与协议         | 根期限固定，子关系受根约束；撤销针对精确实例                                 | [Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md#会话与可信观察)        |
+| Gateway 发布       | 实例内串行、有界补偿、允许短暂部分生效；无跨实例事务或崩溃恢复               | [Gateway README](../../apps/gateway/README.md)                                                       |
 
 ## 部署与观测
 

@@ -7,8 +7,8 @@ API/Admin API composition 注入 producer，查询 composition 注入 repository
 
 1. **源写入与版本登记**：与文档相关的源写入会在同一事务中提交业务事实、审计记录及实际发生变化的 Outbox。提交后基于同一快照展开受影响目标，原子登记目标重建版本和 Outbox 完成凭据；重复投递已完成消息时，仅按原版本触发唤醒。
 2. **有界队列唤醒**：队列消息仅用于唤醒重建。同类通知按事务合并，提交后分批入队并共享本次入队总预算；入队失败时保留 Outbox，由两阶段 repair 回收失败或过期任务并重新投递。
-3. **快照构建与原子发布**：领取重建版本与处理 token 后，构建器在同一只读源快照中生成文档并校验覆盖完整性。发布按条目数和文档字节数分组，锁定并重新校验版本与当前 owner，原子提交文档（或墓碑）、`processed` 标记以及待执行的缓存与访问屏障任务。
-4. **并发隔离与故障重试**：repair 会跳过活跃事务，重新领取时更换处理 token，旧 owner 即使持有同版本也不能完成提交。确认已回滚的局部错误可在预算内重试或拆分批次；遇到连接异常、配置错误或提交结果未知时，立即停止拆分重试。已确认提交的对象仍会进入后处理。
+3. **快照构建与原子发布**：领取重建版本与处理 token 后，构建器在同一只读源快照中生成文档并校验覆盖完整性。发布按条目数和文档字节数分组，锁定并重新校验版本与当前 owner，原子提交文档（或墓碑）与 `processed` 标记。
+4. **并发隔离与故障重试**：repair 会跳过活跃事务，重新领取时更换处理 token，旧 owner 即使持有同版本也不能完成提交。确认已回滚的局部错误可在预算内重试或拆分批次；遇到连接异常、配置错误或提交结果未知时，立即停止拆分重试。对已确认发布的用户条目，Worker 在提交后尽力使 Facts 缓存失效。
 
 `@backend/documents/jobs/documents/user` 和 `@backend/documents/jobs/documents/organization` 装配对应的 BullMQ producer 和 Worker。分批、预算、身份、确认和连接关闭由 `@backend/documents/jobs` 管理。HTTP producer 与维护命令使用专用快速失败连接，常驻 Worker 保留长期重连。
 [共享重建编排](update/batch-rebuild.ts) · [周期修复与监控](../../../../../docs/releases/data-maintenance.md#周期任务与监控)
@@ -30,7 +30,7 @@ Outbox 记录变更来源、直接关联的用户及必要的原有绑定关系�
 - `public_employments` 保存按公开白名单构造的任职、组织、岗位与责任。角色单独存入 `employment_roles`，包含按任职下标对齐的 `global` 与 `clients["c:" + clientCode]` 槽。Subject Facts 专用的责任目标组织属性保存在 `responsibility_target_org_attrs`，在任职与责任排序完成后生成下标。
 - `org_path_codes` 与 `role_keys` 保存去重的倒排数组。墓碑以 `search_visible = false` 保留身份与发布元数据，清空业务列。Redis Subject Facts v2 的任职各自保存 `clientRoles`（同样采用 `c:` 键前缀）与 `globalRoles`。
 
-- 发布文档或墓碑的 PostgreSQL 事务提交后，Worker 尽力删除对应 Subject Facts 缓存键。源账号访问由 [Subject Access](../../identity/subject-access/README.md) 判定。
+- 发布文档或墓碑的 PostgreSQL 事务提交后，Worker 尽力删除对应的 `user-document:subject-facts:v2:<subjectIdentifier>` 缓存键。源账号访问由 [Subject Access](../../identity/subject-access/README.md) 判定。
 - 只有已删除的用户发布墓碑。Pause/Disable 仍发布完整文档。Facts 缓存缺失、损坏、主体错配或 Redis 读取失败时，从已发布的 PostgreSQL 文档派生 Facts 或墓碑并尝试缓存 30 秒。
   [Facts reader](user/subject-facts/document-facts.reader.ts)
 - `iam-ops user-document verify-postgres` 在 `REPEATABLE READ READ ONLY` 事务中按源事实重建并比对物理列与衍生数组，同时核对墓碑、Outbox、Rebuild State、处理凭据和孤立记录。

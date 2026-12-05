@@ -1,6 +1,6 @@
 # Client Snapshot
 
-Client Snapshot 从 PostgreSQL 读取应用配置和凭据，并使用 Redis 缓存读取结果。
+Client Snapshot 从 PostgreSQL 读取应用配置和凭据，并使用 Redis 缓存读取结果。每次获取固定本次操作使用的快照。参见 [ADR-0063](../../../../../docs/adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。
 
 ## 读取与失效
 
@@ -12,4 +12,4 @@ Client Snapshot 从 PostgreSQL 读取应用配置和凭据，并使用 Redis 缓
 
 ## 通用 Client 缓存
 
-`/generic-cache` 供 Internal API 按 Client Code 或 Secret 查找。有效记录同时回填 `client-cache:v1:code:*` 和 `client-cache:v1:secret:*`，默认缓存 30 秒。未命中、记录无效或 Redis 读取失败时查询 PostgreSQL。Admin 提交后尽力删除受影响的别名，轮换时包括新旧 Secret 的键。
+`/generic-cache` 供 Internal API 按 Client Code 或 Secret 查找。仅缓存查找成功的记录，并同时回填 `client-cache:v1:code:*` 和 `client-cache:v1:secret:*`，默认缓存 30 秒。未命中、记录无效或 Redis 读取失败时查询 PostgreSQL。Admin 提交后尽力删除受影响的别名，轮换时包括新旧 Secret 的键。

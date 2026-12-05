@@ -170,9 +170,13 @@ _Avoid_: Independent Client Credential, third-party local session
 各应用共享的、按 Subject Identifier 索引的已发布主体事实，来源于同版本 User Document。
 _Avoid_: User Profile DTO cache, session payload, cached account status
 
-**Subject Access Barrier**:
-按 Subject Identifier 与访问代际实时裁决账号能否取得新操作许可的 Redis 屏障。
-_Avoid_: profile cache field, eventual account disable, protocol-specific blacklist
+**Subject Access**:
+按可信主体的账号状态与访问版本，为单次业务操作判定访问许可。
+_Avoid_: Subject Facts, protocol-specific blacklist
+
+**Access Version**:
+用于判断会话是否仍符合账号访问资格的版本。全量撤销访问资格时递增。
+_Avoid_: session ID, document version
 
 **Client Subject Projection**:
 IAM 按当前披露规则向指定 Client 实际交付的主体资料，必含 Subject Identifier 且排除数据库主键。

@@ -9,5 +9,5 @@ status: accepted
 ## 决策与取舍
 
 - `apps/iam-backend/src/entry/ops.ts` 构建为 `dist/ops/index.js`。生产 [Ops Compose](../../docker/compose.prod.ops.yaml) 从目标应用使用的 `IAM_BACKEND_IMAGE` 启动一次性进程，注入独立的 `IAM_OPS_*` 配置。Ops 与 Worker 共享工作区和发布镜像，各自拥有启动入口、配置与资源生命周期。
-- 文档、Subject Access 与会话由各领域模块提供重建、修复与核验能力。PostgreSQL 单次连接与取消归 `platform/db/maintenance`，离线 Redis 与关闭归 `platform/runtime/maintenance`。Ops 负责参数、资源装配与退出码。
+- 文档重建、修复与核验由文档模块提供。会话模块提供离线盘点、清理与核验。账号访问与 Client 缓存按 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 回源并到期。PostgreSQL 单次连接与取消归 `platform/db/maintenance`，离线 Redis 与关闭归 `platform/runtime/maintenance`。Ops 负责参数、资源装配与退出码。
 - `backfill` 与部分 `repair` 只登记或唤醒任务，最终发布仍依赖匹配版本的 Worker。人工命令与自动化统一使用 `iam-ops`。参见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。

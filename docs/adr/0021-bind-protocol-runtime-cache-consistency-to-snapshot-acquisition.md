@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0063
 ---
 
 # 将 Client Snapshot 一致性绑定到获取时刻
+
+> 已由 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 取代。Client Snapshot 使用短 TTL 缓存，读取失败时回源 PostgreSQL。以下保留原决策。
 
 一次 Snapshot acquisition 固定 Client 状态、单协议配置与准入策略，敏感凭据由独立窄 reader 认证。选择获取时固定快照而非在每个后续协议副作用上加分布式写 fence，代价是已接受的在途操作仍可完成且配置切换存在传播窗口。实现契约见 [Client Snapshot README](../../apps/iam-backend/src/identity/client-snapshot/README.md)。
 
