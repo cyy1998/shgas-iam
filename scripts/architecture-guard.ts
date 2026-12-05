@@ -98,7 +98,6 @@ const backendRoles = ["admin", "auth", "integration", "sso", "worker", "ops"];
 const namedInterfacesByOwner = {
   directory: [
     "admin/audit.ts",
-    "admin/mutation.ts",
     "admin/pagination.ts",
     "admin/source-command.ts",
     "assignment-resolution/organization-responsibility/index.ts",
@@ -125,7 +124,6 @@ const namedInterfacesByOwner = {
     "employment/admin-commands.ts",
     "employment/admin-queries.ts",
     "employment/admin-schema.ts",
-    "employment/resignation.ts",
     "employment/sweep.ts",
     "employment/verify.ts",
     "initialization/source.ts",
@@ -144,15 +142,14 @@ const namedInterfacesByOwner = {
     "role/admin-queries.ts",
     "role/admin-schema.ts",
     "source-changes.ts",
+    "user/admin-commands.ts",
     "user/admin-queries.ts",
     "user/auth-facts.ts",
     "user/facts.ts",
     "user/purveyor-facts.ts",
+    "user/purveyor-registration.ts",
   ],
   identity: [
-    "account-lifecycle/admin-commands.ts",
-    "account-lifecycle/admin-queries.ts",
-    "account-lifecycle/purveyor-registration.ts",
     "authentication/human-verification.ts",
     "authentication/login.ts",
     "authentication/sms-challenge.ts",

@@ -1,3 +1,4 @@
+import type { AdminUserCommands } from "@backend/directory/user/admin-commands";
 import type { AdminUserQueries } from "@backend/directory/user/admin-queries";
 import {
   UserAdminCreateDtoSchema,
@@ -5,7 +6,6 @@ import {
   UserUpdateDtoSchema,
   UserWecomExternalBindingSchema,
 } from "@backend/directory/user/admin-queries";
-import type { AdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import type { SessionEffectSchema } from "@backend/identity/session-management/admin-schema";
 import {
   defineAdminApiMutationOperation,

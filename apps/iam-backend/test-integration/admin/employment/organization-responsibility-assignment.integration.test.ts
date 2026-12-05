@@ -10,6 +10,7 @@ import {
 } from "@backend/directory/domain/organization-responsibility";
 import {
   bindChangeEmploymentAvailabilityParticipants,
+  bindResignationParticipants,
   createChangeEmploymentAvailabilityUseCase,
 } from "@backend/directory/employment/admin-commands";
 import {
@@ -26,10 +27,7 @@ import {
 import { createOrganizationResponsibilityService } from "@backend/directory/organization-responsibility/admin-queries";
 import { OrganizationResponsibilityAssignmentViewSchema } from "@backend/directory/organization-responsibility/admin-schema";
 import { createPositionCommands } from "@backend/directory/position/admin-commands";
-import {
-  bindResignationParticipants,
-  createAdminUserCommands,
-} from "@backend/identity/account-lifecycle/admin-commands";
+import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
 import type { DbClient } from "@backend/platform/db";
 import {
   auditLogs,

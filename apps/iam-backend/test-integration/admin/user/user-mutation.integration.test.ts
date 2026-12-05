@@ -8,13 +8,13 @@ import {
   UserNotFoundError,
   UsernameAlreadyExistsError,
 } from "@backend/directory/domain/user";
+import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
 import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
-import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
-import { createAdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
 import {
   type AdminUserParticipants,
   bindAdminUserParticipants,
-} from "@backend/identity/account-lifecycle/internal/admin-user-participants";
+} from "@backend/directory/user/internal/admin-user-participants";
+import { createAdminAccountQueries } from "@backend/identity/session-management/admin-queries";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";

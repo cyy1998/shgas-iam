@@ -6,6 +6,7 @@ import {
   bindCreateEmploymentParticipants,
   bindEndEmploymentParticipants,
   bindManagePrimaryEmploymentParticipants,
+  bindResignationParticipants,
   bindTransferEmploymentParticipants,
   bindUpdateEmploymentParticipants,
   createChangeEmploymentAvailabilityUseCase,
@@ -21,7 +22,6 @@ import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin-commands";
-import { bindResignationParticipants } from "@backend/identity/account-lifecycle/admin-commands";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {

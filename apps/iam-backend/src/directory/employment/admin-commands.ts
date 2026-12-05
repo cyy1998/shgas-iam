@@ -14,6 +14,7 @@ export {
   createManagePrimaryEmploymentUseCase,
   type ManagePrimaryEmploymentUseCase,
 } from "./internal/primary";
+export { bindResignationParticipants, createResignUser, type ResignUser } from "./internal/resign";
 export {
   bindTransferEmploymentParticipants,
   createTransferEmploymentUseCase,

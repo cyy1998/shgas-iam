@@ -10,6 +10,7 @@ import {
   readEnabledOrganizationByCode,
 } from "@backend/directory/organization/internal-queries";
 import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
+import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -22,7 +23,6 @@ import {
 } from "@backend/documents/core/user";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
 import {
   type ClientSnapshotReader,
   createClientSnapshotRuntime,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { bindPurveyorFacts, getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
-import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
+import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

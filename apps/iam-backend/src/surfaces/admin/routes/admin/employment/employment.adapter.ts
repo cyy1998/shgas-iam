@@ -3,6 +3,7 @@ import type {
   CreateEmploymentUseCase,
   EndEmployment,
   ManagePrimaryEmploymentUseCase,
+  ResignUser,
   TransferEmploymentUseCase,
   UpdateEmploymentUseCase,
 } from "@backend/directory/employment/admin-commands";
@@ -14,7 +15,6 @@ import {
   EmploymentTransferDtoSchema,
   EmploymentUpdateDtoSchema,
 } from "@backend/directory/employment/admin-schema";
-import type { ResignUser } from "@backend/identity/account-lifecycle/admin-commands";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

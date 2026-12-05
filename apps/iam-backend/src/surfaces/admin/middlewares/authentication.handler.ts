@@ -1,5 +1,5 @@
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { AdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
+import type { AdminAccountQueries } from "@backend/identity/session-management/admin-queries";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
 import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";

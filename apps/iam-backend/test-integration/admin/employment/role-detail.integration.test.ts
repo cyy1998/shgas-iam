@@ -7,8 +7,8 @@ import {
 import { createEmploymentService } from "@backend/directory/employment/admin-queries";
 import { createRoleCommands } from "@backend/directory/role/admin-commands";
 import { createRoleQueries } from "@backend/directory/role/admin-queries";
+import { createAdminUserCommands } from "@backend/directory/user/admin-commands";
 import { createAdminUserQueries } from "@backend/directory/user/admin-queries";
-import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,

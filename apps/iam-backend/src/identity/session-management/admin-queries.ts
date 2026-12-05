@@ -1,8 +1,10 @@
 import { createPageResult } from "@backend/directory/admin/pagination";
+import { UserNotFoundError } from "@backend/directory/domain/user";
+import type { AdminUserQueries, UserDetailDto } from "@backend/directory/user/admin-queries";
 import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { SessionKernel } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import type { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { UserStatus } from "@iam/contracts-core";
 import {
@@ -23,6 +25,27 @@ import {
   type AdminSessionOriginSummary,
 } from "./admin-schema";
 import { AdminLoginStateUnavailableError } from "./internal/errors";
+
+export function createAdminAccountQueries(
+  deps: Pick<UserFacts, "getUserBySubjectIdentifierForPermittedAdmin"> &
+    Pick<AdminUserQueries, "getUserDetailForAdmin">,
+) {
+  async function getUserDetailForPermittedAdmin(
+    operation: SubjectAccessOperation,
+    subjectIdentifier: string,
+  ): Promise<UserDetailDto> {
+    requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
+    const user = await deps.getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier);
+    if (user === null) throw new UserNotFoundError("用户不存在");
+    const detail = await deps.getUserDetailForAdmin(user);
+    requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
+    return detail;
+  }
+
+  return { getUserDetailForPermittedAdmin };
+}
+
+export type AdminAccountQueries = ReturnType<typeof createAdminAccountQueries>;
 
 type SessionInventoryInput = Parameters<
   ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>["listSessions"]

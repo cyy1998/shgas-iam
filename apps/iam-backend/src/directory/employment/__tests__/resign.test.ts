@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { unexpectedTestCall } from "@backend/directory/admin/__tests__/source-command-fixture";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createResignUser } from "../admin-commands";
+import { createResignUser } from "../internal/resign";
 
 test("a missing target stops resignation before Subject Access or transaction work", async () => {
   const invalidateSubjectAccess = mock(unexpectedTestCall);

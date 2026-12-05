@@ -32,10 +32,12 @@ import {
 } from "@backend/directory/custom-attribute/admin-queries";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
+  type bindResignationParticipants,
   createChangeEmploymentAvailabilityUseCase,
   createCreateEmploymentUseCase,
   createEndEmployment,
   createManagePrimaryEmploymentUseCase,
+  createResignUser,
   createTransferEmploymentUseCase,
   createUpdateEmploymentUseCase,
 } from "@backend/directory/employment/admin-commands";
@@ -54,6 +56,7 @@ import { createPositionCommands } from "@backend/directory/position/admin-comman
 import { createPositionQueries, createPositionRepository } from "@backend/directory/position/admin-queries";
 import { createRoleCommands } from "@backend/directory/role/admin-commands";
 import { createRoleQueries, createRoleRepository } from "@backend/directory/role/admin-queries";
+import { type AdminUserCommandDeps, createAdminUserCommands } from "@backend/directory/user/admin-commands";
 import { type AdminUserQueryDeps, createAdminUserQueries } from "@backend/directory/user/admin-queries";
 import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
@@ -67,13 +70,6 @@ import {
   createUserDocumentRecorder,
   createUserDocumentWriteResources,
 } from "@backend/documents/jobs/documents/user/write-resources";
-import {
-  type AdminUserCommandDeps,
-  type bindResignationParticipants,
-  createAdminUserCommands,
-  createResignUser,
-} from "@backend/identity/account-lifecycle/admin-commands";
-import { createAdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
 import {
   type ClientCacheInvalidationRuntime,
   type ClientSnapshotRedis,
@@ -90,6 +86,7 @@ import {
   createAdminSessionCommands,
 } from "@backend/identity/session-management/admin-commands";
 import {
+  createAdminAccountQueries,
   createAdminSessionInventory,
   createAdminSessionQueries,
 } from "@backend/identity/session-management/admin-queries";
