@@ -2,10 +2,8 @@ import type { createSubjectAccessOperations } from "@backend/identity/subject-ac
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { CustomError } from "@backend/platform/runtime/errors";
-import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
-import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
-import type { CustomSso, CustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
-import { CustomSsoExchangeFailure } from "@backend/protocols/custom-sso/protocol/operations";
+import type { CustomSso, CustomSsoClientAuthRateLimiter, CustomSsoOperations } from "@backend/protocols/custom-sso/sso";
+import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";

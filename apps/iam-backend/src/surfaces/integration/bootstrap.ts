@@ -1,57 +1,50 @@
 import { randomUUID } from "node:crypto";
-import { createDelegationService } from "@backend/directory/delegation/delegation.service";
+import { createDelegationService } from "@backend/directory/delegation";
 import {
   createClientDelegationResolutionReader,
   createResolveClientDelegationsUseCase,
 } from "@backend/directory/delegation/resolve";
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import {
   createInternalOrganizationQueries,
   readEnabledOrganizationByCode,
 } from "@backend/directory/organization/internal-queries";
-import type { OrganizationDocumentSourceChange, UserDocumentSourceChange } from "@backend/directory/source-changes";
 import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
+import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
 } from "@backend/documents/core/organization";
-import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
 import {
   createInternalUserDocumentQueryRepository,
   createInternalUserDocumentQueryService,
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@backend/documents/core/user";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
-import { acquireIamRootClient, type ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
-import { createSessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
+import {
+  type ClientSnapshotReader,
+  createClientSnapshotRuntime,
+  createGenericClientRuntime,
+} from "@backend/identity/client-snapshot";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import {
-  createSubjectAccessStore,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
+  createIamRootSessionService,
+  createSubjectAccessSessionStack,
+  IamRootClientUnauthorizedError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
-import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
-import type Redis from "ioredis";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type { Logger } from "pino";
 import appConfig from "./app.config";
 import {
@@ -99,53 +92,33 @@ export function createDatabaseResource(
   };
 }
 
-class IamClientRejectedError extends AuthzUnauthorizedError {}
-
 function createIntegrationSubjectAccess(
-  redis: Redis,
-  sessionConfig: Env["sessionKernel"],
+  { kernel, operations }: Pick<ReturnType<typeof createSubjectAccessSessionStack>, "kernel" | "operations">,
   clients: ClientSnapshotReader,
-  store: ReturnType<typeof createSubjectAccessStore>,
 ) {
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...sessionConfig,
-    assertOperationActive: requireSubjectAccessOperation,
-  });
-  const { operations } = createSubjectAccessRuntime(kernel, store);
+  const iamRoots = createIamRootSessionService({ kernel, clients });
 
   const authenticate = createPublicAuthenticationHandler<undefined>({
     async runWithAuthentication(token, clientCode, deliver) {
       if (clientCode !== "iam") throw new AuthzUnauthorizedError("非法访问");
 
       await operations.run(async (operation) => {
-        const result = await kernel
-          .forOperation(operation)
-          .resolveUserSession(token)
-          .catch((error: unknown) => {
-            if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-            throw error;
-          });
-        if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
-        if (result.status !== "resolved") throw new AuthzUnauthorizedError("未登录");
-        const user = result.value.userSession;
-        await operation.acquireForSession({
-          principalSessionId: user.userSessionId,
-          subjectIdentifier: user.subjectIdentifier,
-          subjectContext: user.subjectContext,
+        const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token, {
+          rejectedMessage: "非法访问",
         });
-        const client = await acquireIamRootClient(clients);
-        if (client.kind === "maintenance") throw new AuthzMaintenanceError();
-        if (client.kind !== "accepted") throw new IamClientRejectedError("非法访问");
         await deliver({
-          authenticationContext: { subjectIdentifier: user.subjectIdentifier, authenticatedClientCode: clientCode },
+          authenticationContext: {
+            subjectIdentifier: observation.userSession.subjectIdentifier,
+            authenticatedClientCode: clientCode,
+          },
           subjectDeliveryCapability: undefined,
         });
       });
     },
     runWithCapability: (_context, _capability, next) => next(),
     mapRetryableError: mapRetryableUnavailableError,
-    shouldPreserveSessionCookie: (error, clientCode) => clientCode !== "iam" || error instanceof IamClientRejectedError,
+    shouldPreserveSessionCookie: (error, clientCode) =>
+      clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
     retryAfterSeconds: 3,
   });
   return { authenticate };
@@ -211,9 +184,10 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       readPool,
     );
     cleanups.push(delegationQuery.close);
-    const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger });
+    const clock = { nowDate: () => new Date() };
+    const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger, clock });
     cleanups.push(userDocuments.close);
-    const organizationDocuments = createOrganizationDocumentWriteResources({ redis: env.redis, logger });
+    const organizationDocuments = createOrganizationDocumentWriteResources({ redis: env.redis, logger, clock });
     cleanups.push(organizationDocuments.close);
 
     const router = createRouter().route(
@@ -231,37 +205,16 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       auditRepository: createAuditRepository(primary.db),
     });
     const uow = createSourceUnitOfWork(primary.db, logger);
-    const clock = { nowDate: () => new Date() };
-    function recordUserDocumentChanges(tx: SourceTx, changes: readonly UserDocumentSourceChange[]) {
-      return createUserDocumentInvalidation({
-        db: tx.db,
-        jobProducer: userDocuments.jobProducer,
-        lifecycle: tx,
-        clock,
-      }).recordChanges(changes);
-    }
-    function recordOrganizationDocumentChanges(tx: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) {
-      return createOrganizationDocumentInvalidation({
-        db: tx.db as DbTransaction,
-        jobProducer: organizationDocuments.jobProducer,
-        lifecycle: tx,
-        clock,
-      }).recordChanges(changes);
-    }
-    const client = createGenericClientCache({
-      redis,
-      schema: GenericClientRuntimeDtoSchema,
-      source: createGenericClientRepository(primary.db, toGenericClientRuntimeDto),
-    });
+    const client = createGenericClientRuntime({ db: primary.db, redis });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
-    const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(primary.db) });
-    const subjectAccessStore = createSubjectAccessStore({ db: primary.db, redis, logger });
-    const subjectAccess = createIntegrationSubjectAccess(
+    const snapshots = createClientSnapshotRuntime({ db: primary.db, redis });
+    const sessionStack = createSubjectAccessSessionStack({
+      db: primary.db,
       redis,
-      env.sessionKernel,
-      snapshots.client,
-      subjectAccessStore,
-    );
+      logger,
+      sessionKernel: env.sessionKernel,
+    });
+    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client);
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>
@@ -279,8 +232,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       uuid: randomUUID,
       getActiveUserByMobile: (mobile) => getActivePurveyorContact(primary.db, mobile),
       recordAuditLog: auditLogWriter.recordAuditLog,
-      recordUserDocumentChanges,
-      invalidateSubjectAccess: subjectAccessStore.invalidate,
+      recordUserDocumentChanges: userDocuments.recordChanges,
+      invalidateSubjectAccess: sessionStack.store.invalidate,
       sendWelcomeSms:
         env.nodeEnv === "production"
           ? async (mobile, name) => {
@@ -293,7 +246,11 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
 
     const organizationService = {
       ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(primary.db, code)),
-      ...createInternalOrganizationCommands({ uow, recordOrganizationDocumentChanges, recordUserDocumentChanges }),
+      ...createInternalOrganizationCommands({
+        uow,
+        recordOrganizationDocumentChanges: organizationDocuments.recordChanges,
+        recordUserDocumentChanges: userDocuments.recordChanges,
+      }),
     };
     const organizations = createOrganizationHandlers({
       handlerBudgetMs: options.handlerBudgetMs,

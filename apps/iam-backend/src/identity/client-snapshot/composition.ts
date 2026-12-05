@@ -18,6 +18,20 @@ export interface ClientSnapshotsOptions {
   readonly logger?: { warn: (fields: { clientCode: string }, message: string) => void };
 }
 
+export function createClientSnapshotInvalidation({ redis, logger }: Pick<ClientSnapshotsOptions, "redis" | "logger">) {
+  return async function invalidateClientBestEffort(clientCode: string) {
+    try {
+      await redis.del(cacheKey("client", clientCode), cacheKey("credential", clientCode));
+    } catch {
+      try {
+        logger?.warn({ clientCode }, "Client Snapshot invalidation failed");
+      } catch {
+        return;
+      }
+    }
+  };
+}
+
 export function createClientSnapshots({
   redis,
   source,
@@ -109,17 +123,7 @@ export function createClientSnapshots({
             };
       },
     },
-    async invalidateClient(clientCode: string) {
-      try {
-        await redis.del(cacheKey("client", clientCode), cacheKey("credential", clientCode));
-      } catch {
-        try {
-          logger?.warn({ clientCode }, "Client Snapshot invalidation failed");
-        } catch {
-          // Logging cannot fail a best-effort invalidation.
-        }
-      }
-    },
+    invalidateClient: createClientSnapshotInvalidation({ redis, logger }),
   };
 }
 

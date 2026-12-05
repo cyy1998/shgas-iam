@@ -5,19 +5,15 @@ import {
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
 } from "@backend/documents/core/user/subject-facts";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
-import { createSessionKernel } from "@backend/identity/session-kernel";
+import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import {
   type createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessSessionStack,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -31,28 +27,38 @@ import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/s
 import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import type { CustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
-import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
-import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
-import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/protocol/authorization";
-import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
-import type { CustomSsoOperationsOptions } from "@backend/protocols/custom-sso/protocol/operations";
-import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
-import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
-import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
-import type { CustomSsoSubjectDeliveryCapability } from "@backend/protocols/custom-sso/subject-delivery";
-import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
-import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
-import type { OidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
-import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
-import { OidcProtocolError, OidcStateUnavailableError } from "@backend/protocols/oidc/errors";
-import { createOidcLogout } from "@backend/protocols/oidc/logout";
-import type { OidcHintVerificationPort } from "@backend/protocols/oidc/signing";
-import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@backend/protocols/oidc/signing";
-import type { OidcTokenOptions } from "@backend/protocols/oidc/tokens";
-import { createOidcTokens } from "@backend/protocols/oidc/tokens";
-import { createOidcUserInfo } from "@backend/protocols/oidc/userinfo";
+import type {
+  CustomSsoAuthorizationOptions,
+  CustomSsoClientAuthRateLimiter,
+  CustomSsoLoggerPort,
+  CustomSsoOperationsOptions,
+  CustomSsoSubjectDeliveryCapability,
+} from "@backend/protocols/custom-sso/sso";
+import {
+  createCustomSsoAuthorization,
+  createCustomSsoClientAuthRateLimiter,
+  createCustomSsoOperations,
+  createRootSessionService,
+  createSsoRedirectUrlValidator,
+  shouldPreserveCustomSsoSessionCookie,
+} from "@backend/protocols/custom-sso/sso";
+import type {
+  OidcAuthorizationOptions,
+  OidcClientAuthRateLimiter,
+  OidcHintVerificationPort,
+  OidcTokenOptions,
+} from "@backend/protocols/oidc/sso";
+import {
+  createOidcAuthorization,
+  createOidcClientAuthRateLimiter,
+  createOidcLogout,
+  createOidcSigningKeys,
+  createOidcTokens,
+  createOidcUserInfo,
+  OidcProtocolError,
+  OidcSigningKeyConfigurationError,
+  OidcStateUnavailableError,
+} from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
@@ -113,19 +119,18 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
   return runWithCleanupOnError(createApplication, close, "SSO API startup and cleanup failed");
 
   function createApplication() {
-    const kernel = createSessionKernel<SubjectAccessOperation>({
+    const { kernel, operations } = createSubjectAccessSessionStack({
+      db,
       redis,
-      ...env.sessionKernel,
-      assertOperationActive: requireSubjectAccessOperation,
+      logger,
+      sessionKernel: env.sessionKernel,
     });
-    const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db, redis, logger }));
     const subjectFacts = createSubjectFactsReader({
       db,
       cache: createSubjectFactsRedisCache(redis),
       observability: createSubjectFactsLoggerObservability(logger),
     });
-    const clientRepository = createClientSnapshotRepository(db);
-    const snapshots = createClientSnapshots({ redis, source: clientRepository });
+    const snapshots = createClientSnapshotRuntime({ db, redis });
     const credentials = createClientSecretAuthenticator(snapshots.credential);
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
@@ -139,7 +144,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     };
     const customSso = createCustomSsoComposition({
       ...transport,
-      listEnabledSsoRedirectTargets: clientRepository.listEnabledSsoRedirectTargets,
+      listEnabledSsoRedirectTargets: snapshots.listEnabledSsoRedirectTargets,
       authorization: {
         ...shared,
         namespace: env.sessionKernel.namespace,

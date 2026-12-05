@@ -1,10 +1,10 @@
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
-import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import { createUserDocumentQueryRepository, createUserDocumentQueryService } from "@backend/documents/core/user/query";
-import { createSubjectFactsLoggerObservability } from "@backend/documents/core/user/subject-facts";
-import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
+import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
+import {
+  createUserDocumentRecorder,
+  createUserDocumentWriteResources,
+  type UserDocumentJobProducer,
+} from "@backend/documents/jobs/documents/user/write-resources";
 import {
   createCapClient,
   createCapService,
@@ -34,31 +34,21 @@ import {
   createWechatQrMobileUseCase,
   createWechatQrState,
 } from "@backend/identity/authentication/wechat-qr";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
-import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
-import { createUserPasswordHelper } from "@backend/identity/credentials/password-hasher";
+import { createClientSnapshotRuntime, createGenericClientRuntime } from "@backend/identity/client-snapshot";
 import {
   createBoundRecoveryAccountResolver,
   createRecoveryRateLimit,
   createRequestPasswordResetCodeUseCase,
   createResetPasswordUseCase,
-} from "@backend/identity/credentials/recovery";
-import { createUserMobileBinding, createUserSelfCommands } from "@backend/identity/credentials/self-commands";
+  createUserMobileBinding,
+  createUserPasswordHelper,
+  createUserSelfCommands,
+} from "@backend/identity/credentials";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessStore,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
+import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
@@ -74,12 +64,13 @@ import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger"
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import { createSourceUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
-import { InvalidSsoClientError } from "@backend/protocols/custom-sso/authorization.error";
-import { createCustomSsoOperations } from "@backend/protocols/custom-sso/protocol/operations";
-import { shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/protocol-validation.error";
-import { createRootSessionService } from "@backend/protocols/custom-sso/root-session";
-import { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/wechat-qr";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
+import {
+  createCustomSsoPublicTokenAuthenticator,
+  createCustomSsoWechatQrContinuation,
+  InvalidSsoClientError,
+  shouldPreserveCustomSsoSessionCookie,
+} from "@backend/protocols/custom-sso/auth";
 import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
@@ -99,7 +90,6 @@ import {
 } from "@backend/surfaces/auth/routes/sso/wechat-qr.http";
 import { createWechatQrContinuationHttp } from "@backend/surfaces/auth/routes/sso/wechat-qr-continuation.http";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { sleep } from "bun";
 import type { MiddlewareHandler } from "hono";
 import type { Logger } from "pino";
@@ -168,7 +158,7 @@ function createAuthApiRoutes(options: {
   logger: Logger;
   redis: ReturnType<typeof createOwnedRedisClient>;
   smsChallengeRedis: ReturnType<typeof createOwnedRedisClient>;
-  userDocumentJobProducer: ReturnType<typeof createUserDocumentWriteResources>["jobProducer"];
+  userDocumentJobProducer: UserDocumentJobProducer;
   integrationFetch: AuthApiOptions["integrationFetch"];
 }): CreateAppOptions["routes"] {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
@@ -189,39 +179,21 @@ function createAuthApiRoutes(options: {
   const uow = createSourceUnitOfWork(db, logger);
   const userRepository = createAuthUserFacts(db);
 
-  function bindUserDocumentInvalidation(tx: SourceTx) {
-    return createUserDocumentInvalidation({
-      db: tx.db,
-      jobProducer: userDocumentJobProducer,
-      lifecycle: tx,
-      clock,
-    });
-  }
+  const recordUserDocumentChanges = createUserDocumentRecorder({ jobProducer: userDocumentJobProducer, clock });
 
-  const subjectAccess = createSubjectAccessStore({ db, redis, logger });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...env.sessionKernel,
-    assertOperationActive: (operation) => {
-      requireSubjectAccessOperation(operation);
-    },
-  });
-  const { operations, revocation: sessionRevocation } = createSubjectAccessRuntime(kernel, subjectAccess);
-  const subjectFacts = createSubjectFactsReader({
+  const {
+    store: subjectAccess,
+    kernel,
+    operations,
+    revocation: sessionRevocation,
+  } = createSubjectAccessSessionStack({
     db,
-    cache: createSubjectFactsRedisCache(redis),
-    observability: createSubjectFactsLoggerObservability(logger),
-  });
-  const clientService = createGenericClientCache({
     redis,
-    schema: GenericClientRuntimeDtoSchema,
-    source: createGenericClientRepository(db, toGenericClientRuntimeDto),
+    logger,
+    sessionKernel: env.sessionKernel,
   });
-  const clientSnapshots = createClientSnapshots({
-    redis,
-    source: createClientSnapshotRepository(db),
-  });
-  const credentials = createClientSecretAuthenticator(clientSnapshots.credential);
+  const clientService = createGenericClientRuntime({ db, redis });
+  const clientSnapshots = createClientSnapshotRuntime({ db, redis });
 
   const smsChallenge = createSmsChallengeService({
     redis: smsChallengeRedis,
@@ -260,9 +232,7 @@ function createAuthApiRoutes(options: {
     },
   });
 
-  const userDocumentQuery = createUserDocumentQueryService({
-    documentRepository: createUserDocumentQueryRepository(db),
-  });
+  const userDocumentQuery = createUserLoginQuery(db);
   const userMobileBinding = createUserMobileBinding({
     isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
     smsChallenge,
@@ -283,7 +253,7 @@ function createAuthApiRoutes(options: {
         onlyBeforeAccessVersion === undefined ? undefined : { onlyBeforeAccessVersion },
       ),
     invalidateSubjectAccess: subjectAccess.invalidate,
-    recordUserDocumentChange: (tx, change) => bindUserDocumentInvalidation(tx).recordChanges([change]),
+    recordUserDocumentChange: (tx, change) => recordUserDocumentChanges(tx, [change]),
     uow,
   });
 
@@ -317,44 +287,27 @@ function createAuthApiRoutes(options: {
   const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis);
 
   const retryAfterSeconds = env.sso.projectionRetryAfterSeconds;
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-    subjectFacts,
-    assertPermission: (operation, subjectIdentifier) =>
-      requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
-  });
   const clients = clientSnapshots.client;
-  const roots = createRootSessionService({ kernel, clients, projection });
-  const applicationSessions = createCustomSsoOperations({
+  const iamRoots = createIamRootSessionService({ kernel, clients });
+  const customSsoTokens = createCustomSsoPublicTokenAuthenticator({
     kernel,
     clients,
-    projection,
-    credentials,
     redis,
     namespace: env.sessionKernel.namespace,
-    tokenTtlSeconds: env.sessionKernel.clientSessionTtlSeconds,
-    business: { audit: auditLogWriter, logger },
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const config = { userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: (token) =>
       operations.run(async (operation) => {
-        try {
-          const { observation } = await roots.forOperation(operation).resolvePermittedRoot(token);
-          return {
-            subjectIdentifier: observation.userSession.subjectIdentifier,
-            remainingSeconds: observation.remainingSeconds,
-          };
-        } catch (error) {
-          if (error instanceof AuthzUnauthorizedError) return null;
-          if (error instanceof SubjectAccessOperationDeniedError) {
-            if (error.reason === "identity_mismatch") throw new SubjectAccessUnavailableError(error);
-            return null;
-          }
-          throw error;
-        }
+        const observation = await iamRoots.forOperation(operation).resolveOptionalPermittedRoot(token);
+        if (!observation) return null;
+        return {
+          subjectIdentifier: observation.userSession.subjectIdentifier,
+          remainingSeconds: observation.remainingSeconds,
+        };
       }),
-    logout: (token) => operations.run(async (operation) => await roots.forOperation(operation).logout(token)),
+    logout: (token) => operations.run((operation) => iamRoots.forOperation(operation).logout(token)),
   };
   const protectedLogin = {
     auditLogWriter,
@@ -455,12 +408,22 @@ function createAuthApiRoutes(options: {
   account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
-    createPublicAuthenticationHandler<unknown>({
+    createPublicAuthenticationHandler<undefined>({
       shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
       runWithAuthentication: (token, clientCode, deliver) =>
         operations.run(async (operation) => {
-          const sessions = clientCode === "iam" ? roots : applicationSessions;
-          await deliver(await sessions.forOperation(operation).resolvePublicAuthentication(token, clientCode));
+          if (clientCode !== "iam") {
+            await deliver(await customSsoTokens.forOperation(operation).authenticatePublicToken(token, clientCode));
+            return;
+          }
+          const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token);
+          await deliver({
+            authenticationContext: {
+              subjectIdentifier: observation.userSession.subjectIdentifier,
+              authenticatedClientCode: clientCode,
+            },
+            subjectDeliveryCapability: undefined,
+          });
         }),
       runWithCapability: async (_context, _capability, next) => await next(),
       retryAfterSeconds,
@@ -535,7 +498,9 @@ function createAuthApiRoutes(options: {
       bindParticipants: (tx) => ({
         userRepository: createAuthUserFacts(tx.db),
         auditLogWriter: createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(tx.db) }),
-        userDocumentInvalidation: bindUserDocumentInvalidation(tx),
+        userDocumentInvalidation: {
+          recordChanges: (changes) => recordUserDocumentChanges(tx, changes),
+        },
       }),
     });
     const complete = createWechatQrCompletionUseCase({

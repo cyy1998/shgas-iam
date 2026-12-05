@@ -14,44 +14,78 @@ import type { Logger } from "pino";
 import type { CommandContext } from "./command-context";
 import { loadOpsEnvironment } from "./env";
 
-export type { AuditActionMaintenanceMode };
 export { loadOpsEnvironment };
+
+type Command = { run: (args: string[], context?: CommandContext) => Promise<void> };
+type CommandEntry = { load: () => Promise<Command>; prefix: string[] };
+
+function loadWithDependency<Dependency>(
+  load: () => Promise<{ run: (args: string[], dependency: Dependency, context?: CommandContext) => Promise<void> }>,
+  dependency: Dependency,
+): CommandEntry["load"] {
+  return async () => {
+    const { run } = await load();
+    return { run: (args, context) => run(args, dependency, context) };
+  };
+}
+
+const loadAuditActionMaintenance = loadWithDependency(
+  () => import("./commands/audit-action-maintenance"),
+  runAuditActionMaintenanceCommand,
+);
 
 const commands = {
   "user-document": {
     backfill: { load: () => import("./commands/user-document/user-document-backfill"), prefix: [] },
     repair: { load: () => import("./commands/user-document/user-document-repair"), prefix: [] },
     "verify-postgres": {
-      load: () => import("./commands/user-document/user-document-readiness"),
+      load: loadWithDependency(
+        () => import("./commands/user-document/user-document-readiness"),
+        createUserDocumentReadinessCommandComposition,
+      ),
       prefix: [],
     },
   },
   "organization-document": {
     backfill: { load: () => import("./commands/organization-document/organization-document-backfill"), prefix: [] },
     repair: { load: () => import("./commands/organization-document/organization-document-repair"), prefix: [] },
-    verify: { load: () => import("./commands/organization-document/organization-document-verify"), prefix: [] },
+    verify: {
+      load: loadWithDependency(
+        () => import("./commands/organization-document/organization-document-verify"),
+        createOrganizationDocumentVerifyCommandComposition,
+      ),
+      prefix: [],
+    },
   },
   session: {
     inventory: { load: () => import("./commands/session-clear/session-clear"), prefix: ["inventory"] },
     apply: { load: () => import("./commands/session-clear/session-clear"), prefix: ["apply"] },
     verify: { load: () => import("./commands/session-clear/session-clear"), prefix: ["verify"] },
   },
-  employment: { verify: { load: () => import("./commands/employment/employment-verify"), prefix: [] } },
+  employment: {
+    verify: {
+      load: loadWithDependency(
+        () => import("./commands/employment/employment-verify"),
+        createEmploymentVerifyCommandComposition,
+      ),
+      prefix: [],
+    },
+  },
   initialize: {
-    source: { load: () => import("./commands/initialization/initialize"), prefix: [] },
+    source: {
+      load: loadWithDependency(
+        () => import("./commands/initialization/initialize"),
+        createInitializationCommandComposition,
+      ),
+      prefix: [],
+    },
   },
   "audit-action": {
-    inventory: { load: () => import("./commands/audit-action-maintenance"), prefix: ["inventory"] },
-    apply: { load: () => import("./commands/audit-action-maintenance"), prefix: ["apply"] },
-    verify: { load: () => import("./commands/audit-action-maintenance"), prefix: ["verify"] },
+    inventory: { load: loadAuditActionMaintenance, prefix: ["inventory"] },
+    apply: { load: loadAuditActionMaintenance, prefix: ["apply"] },
+    verify: { load: loadAuditActionMaintenance, prefix: ["verify"] },
   },
-} satisfies Record<
-  string,
-  Record<
-    string,
-    { load: () => Promise<{ run: (args: string[], context?: CommandContext) => Promise<void> }>; prefix: string[] }
-  >
->;
+} satisfies Record<string, Record<string, CommandEntry>>;
 
 function help(group?: keyof typeof commands, operation?: string) {
   console.log(`iam-ops ${group ?? "<group>"} ${operation ?? "<operation>"} [options]`);
@@ -83,12 +117,7 @@ export async function runOps(args: string[], context: CommandContext = process, 
   const selectedGroup = group as keyof typeof commands;
   if (!operation || operation === "--help" || operation === "-h") return help(selectedGroup);
   if (!Object.hasOwn(commands[selectedGroup], operation)) throw new Error("Unknown Ops command");
-  const entry = (
-    commands[selectedGroup] as Record<
-      string,
-      { load: () => Promise<{ run: (args: string[], context?: CommandContext) => Promise<void> }>; prefix: string[] }
-    >
-  )[operation];
+  const entry = (commands[selectedGroup] as Record<string, CommandEntry>)[operation];
   if (!entry) throw new Error("Unknown Ops command");
   if (options.includes("--help") || options.includes("-h")) return help(selectedGroup, operation);
   loadEnvironment();

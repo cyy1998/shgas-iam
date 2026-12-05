@@ -1,9 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
-import { bindAdminClientTransaction, createAdminClientCommands } from "@backend/directory/client/admin-commands";
-import { createAdminClientQueries } from "@backend/directory/client/admin-queries";
+import {
+  bindAdminClientTransaction,
+  createAdminClientCommands,
+  createAdminClientQueries,
+} from "@backend/directory/client/admin";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
-import { createRoleCommands } from "@backend/directory/role/admin-commands";
-import { RoleHasAssignmentError } from "@backend/directory/role/admin-schema";
+import { createRoleCommands, RoleHasAssignmentError } from "@backend/directory/role/admin";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

@@ -2,13 +2,16 @@ import { expect } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import {
+  ClientSnapshotUnavailableError,
+  createClientSecretAuthenticator,
+  createClientSnapshots,
+} from "@backend/identity/client-snapshot";
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import {
+  createSubjectAccessRuntime,
   createSubjectAccessStore,
   requireSubjectAccessOperation,
   SubjectAccessDisabledError,
@@ -16,17 +19,14 @@ import {
   type SubjectAccessReadPort,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { relations } from "@backend/platform/db/relations";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/client-auth-rate-limit";
-import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/protocol/authorization";
+import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
+import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
-import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/authorization";
-import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
-import { createOidcSigningKeys } from "@backend/protocols/oidc/signing";
+import type { OidcAuthorizationOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
+import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@backend/protocols/oidc/sso";
 import { createOidcRedisTestScope, signingKeys } from "@backend/protocols/oidc/testing";
-import type { OidcTokenResponse } from "@backend/protocols/oidc/wire";
 import {
   type CustomSsoCompositionOptions,
   createCustomSsoComposition,

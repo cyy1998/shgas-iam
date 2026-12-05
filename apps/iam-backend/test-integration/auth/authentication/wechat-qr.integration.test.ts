@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
@@ -9,7 +9,6 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import {
   auditLogs,
   userDocumentOutboxEntries,
@@ -19,10 +18,8 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
-import { createOidcAuthorization } from "@backend/protocols/oidc/authorization";
-import { OidcProtocolError } from "@backend/protocols/oidc/errors";
+import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
+import { createOidcAuthorization, OidcProtocolError } from "@backend/protocols/oidc/sso";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
@@ -190,7 +187,7 @@ async function setup(
   const operations = createSubjectAccessOperations({
     store,
   });
-  const clients = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) }).client;
+  const clients = createClientSnapshotRuntime({ db: pg.db, redis }).client;
   const protocolOptions = {
     kernel,
     clients,

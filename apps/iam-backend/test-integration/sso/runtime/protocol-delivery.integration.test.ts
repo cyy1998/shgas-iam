@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
+  createSubjectAccessRuntime,
   createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";

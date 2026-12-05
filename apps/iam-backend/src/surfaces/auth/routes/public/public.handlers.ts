@@ -1,4 +1,4 @@
-import type { UserMobileBinding, UserSelfCommands } from "@backend/identity/credentials/self-commands";
+import type { UserMobileBinding, UserSelfCommands } from "@backend/identity/credentials";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import * as resp from "@iam/contracts-core/http";

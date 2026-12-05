@@ -4,22 +4,24 @@ import { getRequestId, getTraceId } from "@backend/platform/http/core/request-co
 import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import type {
   OidcAuthorization,
+  OidcAuthorizationResponse,
   OidcAuthorizationResult,
   OidcBrowserInput,
-} from "@backend/protocols/oidc/authorization";
-import type { OidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
-import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/errors";
-import type { OidcLogout, OidcLogoutEffect } from "@backend/protocols/oidc/logout";
-import { OidcLogoutFailure } from "@backend/protocols/oidc/logout";
-import type { OidcTokens } from "@backend/protocols/oidc/tokens";
-import type { OidcUserInfo } from "@backend/protocols/oidc/userinfo";
-import type { OidcAuthorizationResponse } from "@backend/protocols/oidc/wire";
+  OidcClientAuthRateLimiter,
+  OidcLogout,
+  OidcLogoutEffect,
+  OidcTokens,
+  OidcUserInfo,
+} from "@backend/protocols/oidc/sso";
 import {
   OidcAuthorizationResponseSchema,
   OidcErrorSchema,
+  OidcExchangeFailure,
   OidcLoginGuardSchema,
+  OidcLogoutFailure,
+  OidcProtocolError,
   OidcTokenResponseSchema,
-} from "@backend/protocols/oidc/wire";
+} from "@backend/protocols/oidc/sso";
 import { appendNavigationParameters } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";

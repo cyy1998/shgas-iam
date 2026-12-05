@@ -1,11 +1,10 @@
-import type { AdminClientCommands } from "@backend/directory/client/admin-commands";
-import type { AdminClientQueries } from "@backend/directory/client/admin-queries";
+import type { AdminClientCommands, AdminClientQueries } from "@backend/directory/client/admin";
 import {
   ClientCreateDtoSchema,
   ClientPaginationQueryDtoSchema,
   ClientStatusUpdateDtoSchema,
   ClientUpdateDtoSchema,
-} from "@backend/directory/client/admin-schema";
+} from "@backend/directory/client/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

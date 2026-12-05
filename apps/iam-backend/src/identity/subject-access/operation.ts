@@ -1,12 +1,35 @@
 import { z } from "zod";
 import { SubjectAccessDisabledError } from "./errors";
-import type { SubjectAccessReadPort } from "./operation.port";
-import type { SubjectAccessRecord } from "./store";
+import type { SubjectAccessRecord, SubjectAccessStore } from "./store";
 import { encodeSubjectAccessContext, parseSubjectAccessContext } from "./subject-context";
 
 const permissionBrand = Symbol("SubjectAccessPermission");
 const operations = new WeakMap<object, () => void>();
 const SubjectIdentifierSchema = z.uuid();
+
+export type SubjectAccessReadPort = Pick<SubjectAccessStore, "read">;
+
+interface SubjectAccessRevocationTarget {
+  kind: "userSession" | "clientSession";
+  id: string;
+  instance: string;
+  userSessionId: string;
+  subjectIdentifier: string;
+  clientId?: string;
+}
+
+interface SubjectAccessRevocationResult {
+  target: SubjectAccessRevocationTarget;
+  status: "terminated" | "already_terminated" | "missing" | "expired" | "excluded" | "replaced" | "failed" | "unknown";
+}
+
+/** Only confirmed terminations count. Unfinished targets retain their original instance identity. */
+export interface SubjectAccessRevocationSummary {
+  userSessionsTerminated: number;
+  clientSessionsTerminated: number;
+  results: SubjectAccessRevocationResult[];
+  unfinished: SubjectAccessRevocationTarget[];
+}
 
 export interface SubjectAccessPermission {
   readonly [permissionBrand]: true;

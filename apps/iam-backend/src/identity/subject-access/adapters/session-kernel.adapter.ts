@@ -1,6 +1,5 @@
 import type { CapturedSession, SessionKernel } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "../operation";
-import type { SubjectAccessRevocationSummary } from "../operation.port";
+import type { SubjectAccessOperation, SubjectAccessRevocationSummary } from "../operation";
 import { parseSubjectAccessContext } from "../subject-context";
 
 interface OperationScope {

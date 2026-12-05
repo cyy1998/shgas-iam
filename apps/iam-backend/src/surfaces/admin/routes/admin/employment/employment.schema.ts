@@ -1,4 +1,4 @@
-import { EmploymentDetailDtoSchema, EmploymentDtoSchema } from "@backend/directory/employment/admin-schema";
+import { EmploymentDetailDtoSchema, EmploymentDtoSchema } from "@backend/directory/employment/admin";
 import { employmentStatusToString } from "@iam/contracts-core";
 import { AdminEmploymentAllowedActionsSchema } from "@iam/contracts-directory";
 import { z } from "zod";

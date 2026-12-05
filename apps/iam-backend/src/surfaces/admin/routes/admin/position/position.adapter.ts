@@ -1,10 +1,9 @@
-import type { PositionCommands } from "@backend/directory/position/admin-commands";
-import type { PositionQueries } from "@backend/directory/position/admin-queries";
+import type { PositionCommands, PositionQueries } from "@backend/directory/position/admin";
 import {
   PositionCreateDtoSchema,
   PositionPaginationQueryDtoSchema,
   PositionUpdateDtoSchema,
-} from "@backend/directory/position/admin-schema";
+} from "@backend/directory/position/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

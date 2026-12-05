@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import {
+  createSubjectAccessRuntime,
   createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";

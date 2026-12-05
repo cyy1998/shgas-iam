@@ -1,12 +1,11 @@
-import type { OrganizationCommands } from "@backend/directory/organization/admin-commands";
-import type { OrganizationQueries } from "@backend/directory/organization/admin-queries";
+import type { OrganizationCommands, OrganizationQueries } from "@backend/directory/organization/admin";
 import {
   OrganizationChildrenQueryDtoSchema,
   OrganizationCreateDtoSchema,
   OrganizationPaginationQueryDtoSchema,
   OrganizationSelectorQueryDtoSchema,
   OrganizationUpdateDtoSchema,
-} from "@backend/directory/organization/admin-schema";
+} from "@backend/directory/organization/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

@@ -1,20 +1,20 @@
 import type {
   ChangeEmploymentAvailabilityUseCase,
   CreateEmploymentUseCase,
+  EmploymentService,
   EndEmployment,
   ManagePrimaryEmploymentUseCase,
+  ResignUser,
   TransferEmploymentUseCase,
   UpdateEmploymentUseCase,
-} from "@backend/directory/employment/admin-commands";
-import type { EmploymentService } from "@backend/directory/employment/admin-queries";
+} from "@backend/directory/employment/admin";
 import {
   EmploymentAdminCreateDtoSchema,
   EmploymentAdminPaginationQueryDtoSchema,
   EmploymentResumeDtoSchema,
   EmploymentTransferDtoSchema,
   EmploymentUpdateDtoSchema,
-} from "@backend/directory/employment/admin-schema";
-import type { ResignUser } from "@backend/identity/account-lifecycle/admin-commands";
+} from "@backend/directory/employment/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

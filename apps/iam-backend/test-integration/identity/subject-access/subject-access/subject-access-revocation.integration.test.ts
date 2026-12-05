@@ -2,8 +2,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import {
+  createSubjectAccessOperations,
+  createSubjectAccessSessionRevocation,
+  requireSubjectAccessOperation,
+} from "@backend/identity/subject-access";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
 let harness: ReturnType<typeof createExclusiveRedisTestHarness>;

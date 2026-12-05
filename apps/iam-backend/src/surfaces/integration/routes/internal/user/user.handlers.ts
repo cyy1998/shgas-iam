@@ -1,7 +1,7 @@
+import type { RegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import type { InternalUserDocumentQueryService } from "@backend/documents/core/user";
 import { InternalUserDocumentSearchUnavailableError } from "@backend/documents/core/user";
 import { type UserDocumentSearchService, UserDocumentSearchUnavailableError } from "@backend/documents/core/user/query";
-import type { RegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
 import { getContextValue } from "@backend/platform/http/core/request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {

@@ -1,11 +1,71 @@
-export * from "./document";
+export {
+  ClientRolesSchema,
+  clientRoleBucketKey,
+  clientRoleBucketsSchema,
+  clientRoleIndexPrefix,
+  createDocumentFactsCacheRecord,
+  type DocumentFactsCacheRecord,
+  DocumentFactsCacheRecordSchema,
+  type DocumentFactsReaderPort,
+  type DocumentFactsReadResult,
+  DocumentSubjectFactsSchema,
+  type DocumentSubjectFactsSnapshot,
+  GlobalRolesSchema,
+  globalRoleIndexKey,
+  type PublishedUserDocument,
+  PublishedUserDocumentMetadataSchema,
+  PublishedUserDocumentSchema,
+  readDocumentFactsRecord,
+  StoredDocumentEmploymentSchema,
+  type StoredUserDocument,
+  StoredUserDocumentSchema,
+  toDocumentFactsReadResult,
+  USER_DOCUMENT_SCHEMA_VERSION,
+} from "./document";
 export { parsePublishedUserDocumentRow } from "./publication/user-document-columns";
-export * from "./query";
-export * from "./query/internal-user-query.error";
+export {
+  compileUserDocumentFilter,
+  createUserDocumentQueryRepository,
+  createUserDocumentQueryService,
+  createUserDocumentSearchRepository,
+  createUserDocumentSearchService,
+  type ParsedUserDocumentSearchRequest,
+  projectPublishedUserDocument,
+  projectUserDocument,
+  USER_DOCUMENT_RESULT_LIMIT,
+  type UserDocumentFilter,
+  UserDocumentFilterSchema,
+  UserDocumentFilterValidationError,
+  type UserDocumentQueryRepository,
+  type UserDocumentQueryService,
+  type UserDocumentQueryServiceDeps,
+  type UserDocumentSearchRepository,
+  UserDocumentSearchRequestSchema,
+  UserDocumentSearchResultTooLargeError,
+  type UserDocumentSearchService,
+  type UserDocumentSearchServiceDeps,
+  UserDocumentSearchUnavailableError,
+} from "./query";
+export {
+  InternalUserDocumentDetailIntegrityError,
+  InternalUserDocumentSearchUnavailableError,
+} from "./query/internal-user-query.error";
 export { createInternalUserDocumentQueryRepository } from "./query/internal-user-query.repository";
 export type {
   InternalUserDocumentQueryService,
   InternalUserDocumentQueryServiceDeps,
 } from "./query/internal-user-query.service";
 export { createInternalUserDocumentQueryService } from "./query/internal-user-query.service";
-export * from "./subject-facts";
+export {
+  type CreateSubjectFactsReaderOptions,
+  createDocumentFactsReader,
+  createSubjectFactsLoggerObservability,
+  createSubjectFactsReader,
+  createSubjectFactsRedisCache,
+  SUBJECT_FACTS_CACHE_KEY_PREFIX,
+  type SubjectFactsObservabilityLogger,
+  type SubjectFactsReaderCachePort,
+  type SubjectFactsReaderObservabilityPort,
+  type SubjectFactsReaderObservation,
+  type SubjectFactsRedisClient,
+} from "./subject-facts";

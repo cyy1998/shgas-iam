@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
+import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
@@ -26,6 +26,11 @@ import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
 import { type CustomSsoCodeRecord, createCustomSsoState, parseBusinessCode, randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
+import {
+  authenticateCustomSsoToken,
+  matchesSessionInstances,
+  resolvePermittedClientSession,
+} from "./token-authentication";
 import type { CustomSsoTokenRecord } from "./token-state";
 import { createCustomSsoTokenState } from "./token-state";
 
@@ -107,30 +112,17 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
-      async function permitted(target: { userSessionId: string; clientSessionId: string; clientId: string }) {
-        let resolved: Awaited<ReturnType<typeof sessions.resolveClientSessionForUse>>;
-        try {
-          resolved = await sessions.resolveClientSessionForUse(target);
-        } catch (error) {
-          if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-          throw error;
-        }
-        if (resolved.status === "corrupt") throw new SubjectAccessUnavailableError();
-        if (resolved.status !== "resolved") throw new AuthzUnauthorizedError();
-        const root = resolved.value.userSession;
-        await operation.acquireForSession({
-          principalSessionId: root.userSessionId,
-          subjectIdentifier: root.subjectIdentifier,
-          subjectContext: root.subjectContext,
+      const permitted = (target: ClientSessionTarget) => resolvePermittedClientSession(sessions, operation, target);
+      const authenticateToken = (bearer: string, clientCode: string, purpose?: "business" | "managed") =>
+        authenticateCustomSsoToken({
+          tokens,
+          sessions,
+          operation,
+          clients: options.clients,
+          bearer,
+          clientCode,
+          purpose,
         });
-        return { observation: resolved.value };
-      }
-      const matches = (
-        record: { userSessionInstance: string; clientSessionInstance: string },
-        observation: ClientSessionObservation,
-      ) =>
-        record.userSessionInstance === observation.userSession.instance &&
-        record.clientSessionInstance === observation.clientSession.instance;
       async function project(
         clientCode: string,
         access: Awaited<ReturnType<typeof permitted>>,
@@ -206,21 +198,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
         };
       }
-      async function authenticateToken(bearer: string, clientCode: string, purpose?: "business" | "managed") {
-        const token = await tokens.read(bearer);
-        if (!token) throw new AuthzUnauthorizedError();
-        if (token.record.clientCode !== clientCode || (purpose !== undefined && token.record.purpose !== purpose)) {
-          throw new CustomSsoRequestMismatchError();
-        }
-        const access = await permitted({
-          userSessionId: token.record.userSessionId,
-          clientSessionId: token.record.clientSessionId,
-          clientId: clientCode,
-        });
-        if (!matches(token.record, access.observation)) throw new AuthzUnauthorizedError();
-        const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, clientCode);
-        return { access, config, record: token.record };
-      }
       return {
         async completeCallback<T = CustomSsoManagedResult>(
           input: {
@@ -250,7 +227,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               clientSessionId: code.clientSessionId,
               clientId: input.clientCode,
             });
-            if (!matches(code, access.observation)) throw new AuthzUnauthorizedError();
+            if (!matchesSessionInstances(code, access.observation)) throw new AuthzUnauthorizedError();
             await delivery.consumeCode(code);
             const prepared = await delivery.issueToken(access, "managed");
             try {
@@ -329,7 +306,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             }
             const access = await permitted(target);
             if (
-              !matches(code, access.observation) ||
+              !matchesSessionInstances(code, access.observation) ||
               access.observation.clientSession.instance !== located.value.target.instance
             ) {
               throw new BadRequestError("Code 原实例已失效");
@@ -386,7 +363,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           });
           if (resolved.status === "corrupt") throw new SubjectAccessUnavailableError();
           if (resolved.status !== "resolved") return false;
-          if (!matches(record, resolved.value)) throw new AuthzUnauthorizedError();
+          if (!matchesSessionInstances(record, resolved.value)) throw new AuthzUnauthorizedError();
           const client = await options.clients.acquire(record.clientCode);
           if (
             client.kind !== "present" ||

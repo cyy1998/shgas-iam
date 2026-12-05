@@ -6,22 +6,22 @@ import {
   bindCreateEmploymentParticipants,
   bindEndEmploymentParticipants,
   bindManagePrimaryEmploymentParticipants,
+  bindResignationParticipants,
   bindTransferEmploymentParticipants,
   bindUpdateEmploymentParticipants,
   createChangeEmploymentAvailabilityUseCase,
   createCreateEmploymentUseCase,
+  createEmploymentService,
   createEndEmployment,
   createManagePrimaryEmploymentUseCase,
   createTransferEmploymentUseCase,
   createUpdateEmploymentUseCase,
-} from "@backend/directory/employment/admin-commands";
-import { createEmploymentService } from "@backend/directory/employment/admin-queries";
-import { EmploymentAdminPaginationQueryDtoSchema } from "@backend/directory/employment/admin-schema";
+  EmploymentAdminPaginationQueryDtoSchema,
+} from "@backend/directory/employment/admin";
 import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
-} from "@backend/directory/organization-responsibility/admin-commands";
-import { bindResignationParticipants } from "@backend/identity/account-lifecycle/admin-commands";
+} from "@backend/directory/organization-responsibility/admin";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {

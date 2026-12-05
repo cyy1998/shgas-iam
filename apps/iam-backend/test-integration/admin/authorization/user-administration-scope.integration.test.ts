@@ -1,8 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
-import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
-import { bindAdminUserParticipants } from "@backend/identity/account-lifecycle/internal/admin-user-participants";
-import type { createAdminLifecycleRevocation } from "@backend/identity/session-management/admin-commands";
+import { createAdminUserCommands } from "@backend/directory/user/admin";
+import { bindAdminUserParticipants } from "@backend/directory/user/internal/admin-user-participants";
+import type { createAdminLifecycleRevocation } from "@backend/identity/session-management/admin";
 import type { DbClient } from "@backend/platform/db";
 import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

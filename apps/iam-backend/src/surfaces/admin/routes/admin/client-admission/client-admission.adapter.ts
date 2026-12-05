@@ -1,4 +1,4 @@
-import type { ClientAdmissionService } from "@backend/directory/client/admission-admin";
+import type { ClientAdmissionService } from "@backend/directory/client/admin";
 import type { UserDocumentFilter } from "@backend/documents/core/user/query";
 import { createFilterTransportSchemas } from "@backend/documents/filter-engine";
 import { isApiRuntimeError } from "@backend/platform/runtime/errors";

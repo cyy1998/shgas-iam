@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { UserDetailDto } from "@backend/directory/user/admin-queries";
+import type { UserDetailDto } from "@backend/directory/user/admin";
 import type { UserSession } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {

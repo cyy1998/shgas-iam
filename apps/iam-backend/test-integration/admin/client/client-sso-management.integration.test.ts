@@ -1,10 +1,11 @@
 import { expect, mock, test } from "bun:test";
-import { toAdminClientRecord, toClientAdminDetailDto } from "@backend/directory/client/admin-schema";
 import {
   bindClientSsoTransaction,
   createClientSsoRepository,
   createClientSsoService,
-} from "@backend/directory/client/sso-admin";
+  toAdminClientRecord,
+  toClientAdminDetailDto,
+} from "@backend/directory/client/admin";
 import type { DbTransaction } from "@backend/platform/db";
 import { clientDelegations, clients, roles } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
-import { createGenericClientCacheInvalidation } from "@backend/identity/client-snapshot/generic-cache";
+import {
+  createClientSecretAuthenticator,
+  createClientSnapshotInvalidation,
+  createClientSnapshotRuntime,
+} from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
@@ -12,13 +14,12 @@ import {
   createSubjectAccessStore,
   requireSubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
+import { relations } from "@backend/platform/db/relations";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createCustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
-import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
+import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { createClientAdmissionManagement, createClientSsoSnapshotManagement } from "@backend/surfaces/admin/bootstrap";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
@@ -41,6 +42,7 @@ import {
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { type OwnedTestResourceLifecycle, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 
 const getPg = useDrizzlePostgresTestHarness();
@@ -62,15 +64,24 @@ async function withSnapshotRedis(
 
 function snapshotManagement(scope: Awaited<ReturnType<typeof openSnapshotRedis>>) {
   return createClientSsoSnapshotManagement({
-    clientCache: createGenericClientCacheInvalidation({ redis: scope.clients.redis }),
     db: getPg().db,
     redis: scope.clients.redis,
     logger,
   });
 }
 
-function readSnapshots(redis: Parameters<typeof createClientSnapshots>[0]["redis"]) {
-  return createClientSnapshots({ redis, source: createClientSnapshotRepository(getPg().db) });
+function readSnapshots(redis: Parameters<typeof createClientSnapshotRuntime>[0]["redis"]) {
+  return createClientSnapshotRuntime({ db: getPg().db, redis });
+}
+
+function observeSnapshotQueries(redis: Parameters<typeof readSnapshots>[0]) {
+  const queries: string[] = [];
+  const db = drizzle({
+    client: getPg().sql,
+    relations,
+    logger: { logQuery: (query) => queries.push(query) },
+  });
+  return { snapshots: createClientSnapshotRuntime({ db, redis }), queries };
 }
 
 const logger = { error() {}, warn() {} };
@@ -175,23 +186,12 @@ test("rotation authentication uses cached current credentials, retains accepted 
     const child = await sessions.openClientSession(root.observation, { clientId: code, protocol: "oidc" });
     if (!("value" in child)) throw new Error("Expected ClientSession");
     const candidate = snapshotManagement(scope);
-    const source = createClientSnapshotRepository(getPg().db);
-    let reads = 0;
-    const observer = createClientSnapshots({
-      redis: scope.clients.observer,
-      source: {
-        ...source,
-        async loadCredential(value) {
-          reads++;
-          return source.loadCredential(value);
-        },
-      },
-    });
+    const { snapshots: observer, queries } = observeSnapshotQueries(scope.clients.observer);
     const authentication = createClientSecretAuthenticator(observer.credential);
     const accepted = await authentication.authenticate(code, "SSO-SENTINEL");
     const warm = await authentication.authenticate(code, "SSO-SENTINEL");
     expect(warm).toEqual(accepted);
-    expect(reads).toBe(1);
+    expect(queries).toHaveLength(1);
     expect(JSON.stringify(accepted)).not.toContain("SENTINEL");
     const wrong = await authentication.authenticate(code, "wrong");
     expect(wrong).toBeNull();
@@ -246,24 +246,10 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
       kind: "present",
       value: { secret: "SSO-SENTINEL" },
     });
-    const source = createClientSnapshotRepository(getPg().db);
-    const reads = { client: 0, credential: 0 };
-    const probe = createClientSnapshots({
-      redis: scope.clients.observer,
-      source: {
-        async loadClient(value) {
-          reads.client++;
-          return source.loadClient(value);
-        },
-        async loadCredential(value) {
-          reads.credential++;
-          return source.loadCredential(value);
-        },
-      },
-    });
+    const { snapshots: probe, queries } = observeSnapshotQueries(scope.clients.observer);
     await probe.client.acquire(code);
     await probe.credential.acquire(code);
-    expect(reads).toEqual({ client: 0, credential: 0 });
+    expect(queries).toHaveLength(0);
     const genericCodeKey = `client-cache:v1:code:${code}`;
     const genericSecretKey = `client-cache:v1:secret:INTERNAL-SENTINEL-${code}`;
     await scope.clients.redis.mset(genericCodeKey, "stale", genericSecretKey, "stale");
@@ -274,8 +260,9 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     const genericCached = await scope.clients.redis.mget(genericCodeKey, genericSecretKey);
     expect(genericCached).toEqual([null, null]);
     await probe.client.acquire(code);
+    expect(queries).toHaveLength(1);
     await probe.credential.acquire(code);
-    expect(reads).toEqual({ client: 1, credential: 1 });
+    expect(queries).toHaveLength(2);
     await candidate.management.selectProtocol(code, {
       ...oidc,
       redirectUris: [...oidc.redirectUris],
@@ -392,8 +379,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       });
     });
 
-    const source = createClientSnapshotRepository(getPg().db);
-    const observer = createClientSnapshots({ redis: scope.clients.observer, source });
+    const observer = readSnapshots(scope.clients.observer);
     const reached = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     let pauseNext = false;
@@ -430,7 +416,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       db: getPg().db,
       adminClientCodes: [],
       logger,
-      invalidation: createClientSnapshots({ source, redis: scope.clients.redis }),
+      invalidation: { invalidateClient: createClientSnapshotInvalidation({ redis: scope.clients.redis }) },
     });
     const admin = new Hono();
     addTestAdminAuthorizationMiddleware(admin);

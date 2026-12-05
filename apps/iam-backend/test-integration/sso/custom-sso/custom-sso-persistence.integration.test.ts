@@ -8,9 +8,8 @@ import {
 import {
   ClientSnapshotUnavailableError,
   type ClientSnapshotValue,
-  ClientSnapshotValueSchema,
+  createClientSnapshotRuntime,
 } from "@backend/identity/client-snapshot";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import {
   clients,
   customAttributeDefinitions,
@@ -93,18 +92,26 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
   ]) {
     await seedClient(db, client);
   }
-  const repository = createClientSnapshotRepository(db);
+  const snapshots = createClientSnapshotRuntime({
+    db,
+    redis: {
+      async get() {
+        return null;
+      },
+      async set() {},
+      async del() {},
+    },
+  });
   let unavailable: "registry" | "snapshot" | undefined;
   const f = await fixture(redisHarness(), {
     async listEnabledSsoRedirectTargets() {
       if (unavailable === "registry") throw new Error("Database unavailable");
-      return await repository.listEnabledSsoRedirectTargets();
+      return await snapshots.listEnabledSsoRedirectTargets();
     },
     clients: {
       async acquire(code) {
         if (unavailable === "snapshot") throw new ClientSnapshotUnavailableError();
-        const row = await repository.loadClient(code);
-        return row ? { kind: "present", value: ClientSnapshotValueSchema.parse(row) } : { kind: "absent" };
+        return await snapshots.client.acquire(code);
       },
     },
   });

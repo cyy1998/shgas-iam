@@ -7,7 +7,7 @@ import {
 } from "@backend/identity/authentication/human-verification";
 import type { SmsChallengeService } from "@backend/identity/authentication/sms-challenge";
 import { buildSmsCodeSendAudit, isValidMobileNumber } from "@backend/identity/authentication/sms-challenge";
-import type { RequestPasswordResetCodeUseCase, ResetPasswordUseCase } from "@backend/identity/credentials/recovery";
+import type { RequestPasswordResetCodeUseCase, ResetPasswordUseCase } from "@backend/identity/credentials";
 import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { getAuditRequestContext, withAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { CustomError } from "@backend/platform/runtime/errors";

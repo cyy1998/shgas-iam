@@ -6,20 +6,20 @@
 
 `apps/iam-backend/src` 采用模块化单体。五个核心模块各自持有一类业务事实或基础设施。
 
-| 模块        | 职责                                                                 | 允许依赖的核心模块                                |
-| ----------- | -------------------------------------------------------------------- | ------------------------------------------------- |
-| `directory` | 持有目录源事实及其写入规则，涵盖组织、用户、任职、Client、角色与委托 | `platform`                                        |
-| `identity`  | 持有认证与访问状态，执行账号生命周期、Subject Access 和会话管理      | `directory`、`platform`                           |
-| `documents` | 从源事实构建、发布和恢复目录文档，对外提供查询与主体 Facts           | `directory`、`identity`、`platform`               |
-| `protocols` | 实现 OIDC 与 Custom SSO 各自的协议状态机                             | `directory/domain/client`、`identity`、`platform` |
-| `platform`  | 封装 PostgreSQL、Redis、事务、HTTP 和进程资源等基础设施              | 无                                                |
+| 模块        | 职责                                                                             | 允许依赖的核心模块                                |
+| ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `directory` | 持有目录源事实及账号与任职生命周期规则，涵盖组织、用户、任职、Client、角色与委托 | `platform`                                        |
+| `identity`  | 持有认证、Client 运行时快照、Subject Access、IAM 根会话与会话管理                | `directory`、`platform`                           |
+| `documents` | 从源事实构建、发布和恢复目录文档，对外提供查询与主体 Facts                       | `directory`、`platform`                           |
+| `protocols` | 实现 OIDC 与 Custom SSO 各自的协议状态机                                         | `directory/domain/client`、`identity`、`platform` |
+| `platform`  | 封装 PostgreSQL、Redis、事务、HTTP 和进程资源等基础设施                          | 无                                                |
 
 依赖表是核心模块的有向无环图。OIDC 与 Custom SSO 互不依赖，通过目录规则、身份能力和注入的投影依赖完成协议操作。四个业务模块通过框架中性的接口协作，禁止直接依赖 `platform/http`、Hono 和 tRPC。
 
 - `entry/<role>.ts` 只调用同角色的 `surfaces/<role>/bootstrap.ts`。Auth、SSO、Integration、Admin、Worker、Ops 各自构建为 `dist/<role>/index.js`。`scripts/entrypoint-audit.ts` 使用 `bun build --metafile` 检查各入口可达的源码与外部依赖。
 - `surfaces/` 是驱动适配器，负责 HTTP、CLI、调度和装配。路由解析参数、取得认证上下文、调用业务操作并映射响应。各角色只依赖核心模块的 Named Interface，角色之间禁止相互导入。业务规则和 SQL 由对应模块持有。
 - Named Interface 是供其他模块使用的具体文件，按实际消费者登记在 `scripts/architecture-guard.ts`。同模块可直接引用内部实现，跨模块只能访问已登记文件。保持 `internal/` 私有，使用显式导出。PostgreSQL schema 与现有包兼容出口使用守卫中列出的例外。
-- 按业务能力组织垂直切片。命令拥有写入时序、事务和提交后任务，查询拥有读取和投影，纯规则与 PostgreSQL 实现留在切片内部。例如 `directory/organization/admin-commands.ts`、`admin-queries.ts` 和 `internal/postgres.ts`。单实现依赖可从实际 factory 派生类型。独立的 `*.port.ts` 仅用于 Subject Access operation 和 Custom SSO 的多适配器契约。
+- 按业务能力组织垂直切片。命令拥有写入时序、事务和提交后任务，查询拥有读取和投影，纯规则与 PostgreSQL 实现留在切片内部。切片通过 `admin.ts`、`sso.ts` 或 `auth.ts` 等 Named Interface 按消费者显式导出能力。例如 `directory/organization/admin.ts` 组合命令与查询，具体实现分别位于 `admin-commands.ts`、`admin-queries.ts` 和 `internal/postgres.ts`。单实现依赖可从实际 factory 派生类型。独立的 `*.port.ts` 仅用于 Custom SSO 的多适配器契约。
 - 每个角色在 `surfaces/<role>/bootstrap.ts` 装配模块和运行资源。常驻角色通过 `platform/db` 的 `createOwnedDatabase` 管理连接，并用 `verifyDatabaseConnection` 检查就绪。Ops 按命令装配维护连接；Integration API 的用户查询、组织搜索与委托解析使用独立连接池和语句超时，HTTP 超时另行配置。`platform/runtime` 提供 Redis、日志与进程生命周期能力。应用内非生产维护脚本纳入格式与 lint 检查。
 
 ### 启动环境变量校验
@@ -75,7 +75,7 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 ## 认证、会话与访问控制
 
 - **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
-- **账号访问与会话**。每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可。许可依据 PostgreSQL 账号状态与访问版本，Redis 短 TTL 缓存可复用这次读取得到的事实。[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 保存登录时的主体上下文，并管理协议中性的 `UserSession`、`ClientSession` 与精确撤销。
+- **账号访问与会话**。每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可。许可依据 PostgreSQL 账号状态与访问版本，Redis 短 TTL 缓存可复用这次读取得到的事实。[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 保存登录时的主体上下文，并管理协议中性的 IAM 根会话（`UserSession`）、应用会话（`ClientSession`）和精确撤销。Subject Access 装配根会话服务，建立操作级会话观察并核验访问许可。
 - **登录限制（`identity/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
 - **应用委托（`directory/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。

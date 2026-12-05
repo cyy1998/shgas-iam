@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildEmploymentResignUserAudit } from "@backend/directory/employment/resignation";
+import { buildEmploymentResignUserAudit } from "../internal/resignation";
 
 test("builds employment resignation as a user target", () => {
   expect(

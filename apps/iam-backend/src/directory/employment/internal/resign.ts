@@ -7,18 +7,17 @@ import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
+import type { AdminUserCommandDeps } from "@backend/directory/user/admin-commands";
+import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import type { SourceTx } from "@backend/platform/unit-of-work";
+import { UserStatus } from "@iam/contracts-core";
 import {
   assertResignationAllowed,
   bindEmploymentResignation,
   buildEmploymentResignUserAudit,
   endEmploymentsForResignation,
-} from "@backend/directory/employment/resignation";
-import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
-import { createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
-import { UserStatus } from "@iam/contracts-core";
-
-import type { AdminUserCommandDeps } from "../admin-commands";
+} from "./resignation";
 
 interface ResignUserOptions {
   auditContext?: AdminAuditContext;

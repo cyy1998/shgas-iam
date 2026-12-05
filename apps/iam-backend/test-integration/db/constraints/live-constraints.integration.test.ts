@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { DbClient } from "@backend/platform/db";
-import { createGenericClientRepository } from "@backend/platform/db/client-snapshot";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   clients,
@@ -19,6 +18,7 @@ import { and, eq } from "drizzle-orm";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { z } from "zod";
+import { createGenericClientRepository } from "../../../src/identity/client-snapshot/internal/postgres";
 import { createPostgresTestHarness } from "../support/postgres-harness";
 
 const harness = useDrizzlePostgresTestHarness({ client: { onnotice: () => {} } });

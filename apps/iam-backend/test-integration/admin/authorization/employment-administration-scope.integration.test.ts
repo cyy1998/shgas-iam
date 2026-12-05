@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentAlreadyExistsError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
-import { createEmploymentService } from "@backend/directory/employment/admin-queries";
+import { createEmploymentService } from "@backend/directory/employment/admin";
 import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";

@@ -1,8 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import {
-  createGenericClientCache,
-  createGenericClientCacheInvalidation,
-} from "@backend/identity/client-snapshot/generic-cache";
+import { createGenericClientCache, createGenericClientCacheInvalidation } from "@backend/identity/client-snapshot";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";

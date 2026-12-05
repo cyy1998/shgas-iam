@@ -7,8 +7,7 @@ import {
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
-import type { CustomSsoAuthorization } from "@backend/protocols/custom-sso/protocol/authorization";
+import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@backend/protocols/custom-sso/sso";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import { appendNavigationParameters } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";

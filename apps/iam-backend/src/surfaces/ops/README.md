@@ -7,7 +7,7 @@ pnpm --filter @iam/backend iam-ops --help
 pnpm --filter @iam/backend iam-ops <group> --help
 ```
 
-[bootstrap.ts](bootstrap.ts) 注册命令并装配维护资源。命令适配器负责参数、退出码和结果呈现，业务操作由各核心模块提供。
+[bootstrap.ts](bootstrap.ts) 注册命令，在加载命令时注入对应的维护操作或资源工厂。命令适配器负责参数、退出码和结果呈现，业务操作由各核心模块提供。
 
 ## 环境与隔离约定
 

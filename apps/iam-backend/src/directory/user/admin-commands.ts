@@ -18,8 +18,6 @@ import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { AdminMutationResult } from "@iam/contracts-directory";
 import { type AdminUserParticipants, bindAdminUserParticipants } from "./internal/admin-user-participants";
 
-export { bindResignationParticipants, createResignUser, type ResignUser } from "./internal/resign";
-
 type UserRecord = NonNullable<Awaited<ReturnType<UserFacts["lockUserByUsername"]>>>;
 
 export interface AdminUserCommandDeps<SessionEffect = unknown>

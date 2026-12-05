@@ -3,7 +3,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
-import { analyzeEntrypointReachability, oidcContinuationModules } from "./entrypoint-audit.ts";
+import { analyzeEntrypointReachability, customSsoAuthModules, oidcContinuationModules } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
   collectWorkspaceGraph,
@@ -77,7 +77,7 @@ const roleAssignmentSchemaOwners = [
 const backendDependencies = new Map<string, readonly string[]>([
   ["entry", []],
   ["surfaces", ["directory", "documents", "identity", "platform", "protocols"]],
-  ["documents", ["directory", "identity", "platform"]],
+  ["documents", ["directory", "platform"]],
   ["protocols", ["directory", "identity", "platform"]],
   ["identity", ["directory", "platform"]],
   ["directory", ["platform"]],
@@ -98,22 +98,13 @@ const backendRoles = ["admin", "auth", "integration", "sso", "worker", "ops"];
 const namedInterfacesByOwner = {
   directory: [
     "admin/audit.ts",
-    "admin/mutation.ts",
     "admin/pagination.ts",
     "admin/source-command.ts",
     "assignment-resolution/organization-responsibility/index.ts",
     "assignment-resolution/role-assignment/index.ts",
     "authorization/admin.ts",
-    "client/admin-commands.ts",
-    "client/admin-queries.ts",
-    "client/admin-schema.ts",
-    "client/admission-admin.ts",
-    "client/sso-admin.ts",
-    "client/sso-schema.ts",
-    "custom-attribute/admin-commands.ts",
-    "custom-attribute/admin-queries.ts",
-    "custom-attribute/admin-schema.ts",
-    "delegation/delegation.service.ts",
+    "client/admin.ts",
+    "custom-attribute/admin.ts",
     "delegation/index.ts",
     "delegation/resolve.ts",
     "domain/audit/index.ts",
@@ -122,68 +113,45 @@ const namedInterfacesByOwner = {
     "domain/employment/employment-date.ts",
     "domain/organization/index.ts",
     "domain/user/index.ts",
-    "employment/admin-commands.ts",
-    "employment/admin-queries.ts",
-    "employment/admin-schema.ts",
-    "employment/resignation.ts",
+    "employment/admin.ts",
     "employment/sweep.ts",
     "employment/verify.ts",
     "initialization/source.ts",
-    "organization-responsibility/admin-commands.ts",
-    "organization-responsibility/admin-queries.ts",
-    "organization-responsibility/admin-schema.ts",
-    "organization/admin-commands.ts",
-    "organization/admin-queries.ts",
-    "organization/admin-schema.ts",
+    "organization-responsibility/admin.ts",
+    "organization/admin.ts",
     "organization/internal-commands.ts",
     "organization/internal-queries.ts",
-    "position/admin-commands.ts",
-    "position/admin-queries.ts",
-    "position/admin-schema.ts",
-    "role/admin-commands.ts",
-    "role/admin-queries.ts",
-    "role/admin-schema.ts",
+    "position/admin.ts",
+    "role/admin.ts",
     "source-changes.ts",
-    "user/admin-queries.ts",
+    "user/admin.ts",
     "user/auth-facts.ts",
     "user/facts.ts",
     "user/purveyor-facts.ts",
+    "user/purveyor-registration.ts",
   ],
   identity: [
-    "account-lifecycle/admin-commands.ts",
-    "account-lifecycle/admin-queries.ts",
-    "account-lifecycle/purveyor-registration.ts",
     "authentication/human-verification.ts",
     "authentication/login.ts",
     "authentication/sms-challenge.ts",
     "authentication/wechat-qr.ts",
-    "client-snapshot/composition.ts",
-    "client-snapshot/credentials.ts",
-    "client-snapshot/generic-cache.ts",
     "client-snapshot/index.ts",
-    "credentials/password-hasher.ts",
-    "credentials/recovery.ts",
-    "credentials/self-commands.ts",
+    "credentials/index.ts",
     "login-restriction/login-restriction.ts",
     "login-restriction/redis-login-restriction-store.ts",
     "session-kernel/index.ts",
-    "session-kernel/maintenance.ts",
-    "session-management/admin-commands.ts",
-    "session-management/admin-queries.ts",
-    "session-management/admin-schema.ts",
+    "session-management/admin.ts",
     "session-management/offline.ts",
     "sms/index.ts",
     "subject-access/index.ts",
-    "subject-access/session-kernel.ts",
   ],
   documents: [
     "core/organization/index.ts",
     "core/organization/maintenance.ts",
-    "core/organization/producer/index.ts",
     "core/user/admission.ts",
     "core/user/index.ts",
+    "core/user/login-query.ts",
     "core/user/maintenance/index.ts",
-    "core/user/producer.ts",
     "core/user/query/index.ts",
     "core/user/subject-facts/index.ts",
     "filter-engine/index.ts",
@@ -194,30 +162,9 @@ const namedInterfacesByOwner = {
     "jobs/documents/user/write-resources.ts",
     "jobs/options.ts",
   ],
-  protocols: [
-    "custom-sso/authorization.error.ts",
-    "custom-sso/client-auth-rate-limit.ts",
-    "custom-sso/custom-sso.port.ts",
-    "custom-sso/protocol-validation.error.ts",
-    "custom-sso/protocol/authorization.ts",
-    "custom-sso/protocol/operations.ts",
-    "custom-sso/redirect-url.validator.ts",
-    "custom-sso/root-session.ts",
-    "custom-sso/subject-delivery.ts",
-    "custom-sso/wechat-qr.ts",
-    "oidc/authorization.ts",
-    "oidc/client-auth-rate-limit.ts",
-    "oidc/errors.ts",
-    "oidc/logout.ts",
-    "oidc/signing.ts",
-    "oidc/tokens.ts",
-    "oidc/userinfo.ts",
-    "oidc/wechat-qr.ts",
-    "oidc/wire.ts",
-  ],
+  protocols: ["custom-sso/auth.ts", "custom-sso/sso.ts", "oidc/sso.ts", "oidc/wechat-qr.ts"],
   platform: [
     "db/audit/index.ts",
-    "db/client-snapshot.ts",
     "db/index.ts",
     "db/maintenance.ts",
     "db/postgres-error.ts",
@@ -265,13 +212,8 @@ const namedInterfaceFiles = new Set(
 const wildcardExportExceptions = new Set([
   `${roleAssignmentSchema}/public.ts`,
   `${roleAssignmentSchema}/role-assignments.ts`,
-  `${backendSource}/documents/core/organization/index.ts`,
-  `${backendSource}/documents/core/user/index.ts`,
 ]);
-const backendPorts = new Set([
-  `${backendSource}/identity/subject-access/operation.port.ts`,
-  `${backendSource}/protocols/custom-sso/custom-sso.port.ts`,
-]);
+const backendPorts = new Set([`${backendSource}/protocols/custom-sso/custom-sso.port.ts`]);
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);
@@ -1078,6 +1020,7 @@ function checkBackendModuleBoundaries(
     const auth = isAtOrBelow(file, authSource) || file === authEntry;
     const oidc = isAtOrBelow(file, oidcSource);
     const customSso = isAtOrBelow(file, customSsoSource);
+    const customSsoAuth = customSso && customSsoAuthModules.has(stripExt(file.slice(customSsoSource.length + 1)));
     const continuation = oidc && oidcContinuationModules.has(stripExt(file.slice(oidcSource.length + 1)));
     const ownsRoleAssignmentAccess = roleAssignmentSchemaOwners.some((dir) => isAtOrBelow(file, dir));
     const canReadRoleAssignments =
@@ -1120,6 +1063,26 @@ function checkBackendModuleBoundaries(
           file,
           line,
           `OIDC continuation must remain independent of the full OIDC runtime: "${moduleSpecifier}".`,
+        );
+      }
+      if (auth && isAtOrBelow(target, customSsoSource) && target !== `${customSsoSource}/auth`) {
+        report(
+          "custom-sso-auth-boundary",
+          file,
+          line,
+          `Auth may only ${depOp(declaration)} the Custom SSO auth interface ("protocols/custom-sso/auth"): "${moduleSpecifier}".`,
+        );
+      }
+      if (
+        customSsoAuth &&
+        isAtOrBelow(target, customSsoSource) &&
+        !customSsoAuthModules.has(target.slice(customSsoSource.length + 1))
+      ) {
+        report(
+          "custom-sso-auth-boundary",
+          file,
+          line,
+          `The Custom SSO auth interface must remain independent of the full Custom SSO runtime: "${moduleSpecifier}".`,
         );
       }
       const dedicatedSchema =

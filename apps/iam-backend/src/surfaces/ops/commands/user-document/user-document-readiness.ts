@@ -53,15 +53,23 @@ function parseReadinessArgs(argv: string[]) {
   };
 }
 
-async function main(args: string[], context: CommandContext) {
+type CreateComposition = (options: {
+  databaseUrl: string;
+  buildBatchSize: number;
+  logger: ReturnType<typeof createCommandLogger>;
+  deadlineMs: number;
+}) => GateCommandDeps["verifier"] & {
+  shutdown: (reason: string) => Promise<void>;
+};
+
+async function main(args: string[], createComposition: CreateComposition, context: CommandContext) {
   const options = parseReadinessArgs(args);
   const { parseUserDocumentPostgresReadinessCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseUserDocumentPostgresReadinessCommandEnv(context.env, context.stderr);
   const batchSize = options.batchSize ?? env.userDocument.backfillBatchSize;
   requirePositiveSafeInteger(batchSize, "batchSize");
   const logger = createCommandLogger(context, env);
-  const { createUserDocumentReadinessCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
-  let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
+  let composition: ReturnType<CreateComposition> | undefined;
   const report = await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs: options.deadlineMs,
@@ -69,7 +77,7 @@ async function main(args: string[], context: CommandContext) {
       await composition?.shutdown(reason);
     },
     async run(signal) {
-      composition = createUserDocumentReadinessCommandComposition({
+      composition = createComposition({
         databaseUrl: env.databaseUrl,
         buildBatchSize: env.userDocument.rebuildBatchSize,
         logger,
@@ -81,11 +89,11 @@ async function main(args: string[], context: CommandContext) {
   context.exitCode = userDocumentGateExitCode(report);
 }
 
-export async function run(args: string[], context: CommandContext = process) {
+export async function run(args: string[], createComposition: CreateComposition, context: CommandContext = process) {
   await runDocumentCommand(
     context,
     "User Document readiness failed; inspect structured logs for the gate report.",
-    () => main(args, context),
+    () => main(args, createComposition, context),
   );
 }
 

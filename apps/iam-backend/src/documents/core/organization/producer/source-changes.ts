@@ -5,6 +5,7 @@ import {
 import type { DbClient } from "@backend/platform/db";
 import type { OrganizationDocumentSourceScope } from "@backend/platform/db/schema/public";
 import { organizationDocumentOutboxEntries } from "@backend/platform/db/schema/public";
+import type { SqlSession } from "@backend/platform/unit-of-work";
 import { CustomAttributeCodeSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 import { createDocumentOutboxWakeUp, persistDocumentOutboxEntries } from "../../update";
@@ -23,7 +24,7 @@ export type {
 } from "@backend/directory/source-changes";
 
 export interface CreateOrganizationDocumentInvalidationInput {
-  db: DbClient;
+  db: DbClient | SqlSession;
   jobProducer: Pick<OrganizationDocumentJobProducerPort, "enqueueOutboxEntries">;
   lifecycle: { afterCommit: { bestEffort: (name: string, callback: () => Promise<void> | void) => void } };
   clock?: OrganizationDocumentClock;
@@ -71,7 +72,7 @@ export function createOrganizationDocumentInvalidation(input: CreateOrganization
 export type OrganizationDocumentInvalidation = ReturnType<typeof createOrganizationDocumentInvalidation>;
 
 export async function persistOrganizationDocumentChanges(
-  db: DbClient,
+  db: DbClient | SqlSession,
   changes: OrganizationDocumentOutboxSource[],
   now: Date,
 ) {

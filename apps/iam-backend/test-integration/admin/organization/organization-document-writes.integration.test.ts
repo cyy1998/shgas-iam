@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { connect, createServer, type Socket } from "node:net";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
-import { createOrganizationCommands } from "@backend/directory/organization/admin-commands";
+import { createOrganizationCommands } from "@backend/directory/organization/admin";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,

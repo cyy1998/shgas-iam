@@ -1,5 +1,4 @@
-import type { RoleCommands } from "@backend/directory/role/admin-commands";
-import type { RoleQueries } from "@backend/directory/role/admin-queries";
+import type { RoleCommands, RoleQueries } from "@backend/directory/role/admin";
 import {
   RoleAssignmentCreateDtoSchema,
   RoleAssignmentPaginationQueryDtoSchema,
@@ -8,7 +7,7 @@ import {
   RolePaginationQueryDtoSchema,
   RoleStatusUpdateDtoSchema,
   RoleUpdateDtoSchema,
-} from "@backend/directory/role/admin-schema";
+} from "@backend/directory/role/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

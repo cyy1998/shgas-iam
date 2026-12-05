@@ -1,15 +1,16 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { ClientNotFoundError } from "@backend/directory/domain/client";
-import { bindRoleParticipants, createRoleCommands } from "@backend/directory/role/admin-commands";
-import { createRoleQueries } from "@backend/directory/role/admin-queries";
 import {
+  bindRoleParticipants,
+  createRoleCommands,
+  createRoleQueries,
   RoleAssignmentExistsError,
   RoleAssignmentTargetNotFoundError,
   RoleCodeExistsError,
   RoleHasAssignmentError,
   RoleNotFoundError,
-} from "@backend/directory/role/admin-schema";
+} from "@backend/directory/role/admin";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import {
   createCurrentUserDocumentProjectionBundle,

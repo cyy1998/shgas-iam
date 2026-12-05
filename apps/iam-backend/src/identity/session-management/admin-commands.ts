@@ -1,8 +1,10 @@
 import type { AdminAuditContext, createAdminAuditWriter } from "@backend/directory/admin/audit";
 import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import type { SubjectAccessRevocationSummary } from "@backend/identity/subject-access";
-import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
+import type {
+  createSubjectAccessSessionRevocation,
+  SubjectAccessRevocationSummary,
+} from "@backend/identity/subject-access";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import {

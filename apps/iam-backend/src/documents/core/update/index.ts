@@ -84,10 +84,10 @@ export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): Doc
 }
 
 export async function persistDocumentOutboxEntries<Source>(
-  db: Pick<SqlSession, "insert">,
+  db: Pick<DbClient | SqlSession, "insert">,
   sources: readonly Source[],
   persistEntries: (
-    db: Pick<SqlSession, "insert">,
+    db: Pick<DbClient | SqlSession, "insert">,
     entries: readonly { readonly id: string; readonly source: Source; readonly createdAt: Date }[],
   ) => Promise<void>,
   createdAt: Date,

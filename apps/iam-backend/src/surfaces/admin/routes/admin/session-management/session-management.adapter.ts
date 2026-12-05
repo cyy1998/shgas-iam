@@ -1,5 +1,4 @@
-import type { AdminSessionCommands } from "@backend/identity/session-management/admin-commands";
-import type { AdminSessionQueries } from "@backend/identity/session-management/admin-queries";
+import type { AdminSessionCommands, AdminSessionQueries } from "@backend/identity/session-management/admin";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
   defineAdminApiMutationOperation,
