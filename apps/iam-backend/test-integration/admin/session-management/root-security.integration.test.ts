@@ -899,7 +899,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
 });
 
 test.each(["confirmed", "unknown"] as const)(
-  "Internal API Secret rotation with %s COMMIT clears both keys",
+  "Internal API Secret rotation invalidates only after a confirmed COMMIT (%s)",
   async (commit) => {
     await withFixture(async (f) => {
       const code = f.clientCode("internal-credential");
@@ -939,13 +939,12 @@ test.each(["confirmed", "unknown"] as const)(
       });
       const beforeRotation = await genericCache.getClientByCode(code);
       expect(beforeRotation).toMatchObject({ clientSecret: "original-internal-secret" });
-      await f.redis.set("cache:client:secret:rotated-internal-secret", "stale-new-alias");
+      await f.redis.set("client-cache:v1:secret:rotated-internal-secret", "stale-new-alias", "EX", 30);
       const commitFailure = new Error("COMMIT acknowledgement lost");
       const service = createAdminClientCommands({
         clientRepository: createClientRepository(getPg().db),
         ...clientCache,
         invalidateRuntimeSnapshot: snapshots.invalidateClient,
-        logger: f.logger,
         saveClientDetails: management.save,
         deleteClient: management.deleteClient,
         uow: createUnitOfWork({
@@ -972,14 +971,20 @@ test.each(["confirmed", "unknown"] as const)(
           : { status: "rejected", reason: commitFailure },
       );
       const invalidated = await f.redisObserver.mget(
-        `cache:client:code:${code}`,
-        "cache:client:secret:original-internal-secret",
-        "cache:client:secret:rotated-internal-secret",
+        `client-cache:v1:code:${code}`,
+        "client-cache:v1:secret:original-internal-secret",
+        "client-cache:v1:secret:rotated-internal-secret",
       );
       const oldSecret = await genericCache.getClientBySecret("original-internal-secret");
       const newSecret = await genericCache.getClientBySecret("rotated-internal-secret");
-      expect(invalidated).toEqual([null, null, null]);
-      expect(oldSecret).toBeNull();
+      if (commit === "confirmed") {
+        expect(invalidated).toEqual([null, null, null]);
+        expect(oldSecret).toBeNull();
+      } else {
+        expect(invalidated.slice(0, 2)).toEqual([expect.any(String), expect.any(String)]);
+        expect(invalidated[2]).toBe("stale-new-alias");
+        expect(oldSecret).toMatchObject({ clientCode: code, clientSecret: "original-internal-secret" });
+      }
       expect(newSecret).toMatchObject({ clientCode: code });
       const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
       expect(after).toEqual([{ ...before, clientSecret: "rotated-internal-secret", updateTime: expect.any(Date) }]);
@@ -1002,7 +1007,7 @@ test.each(["disable", "delete"] as const)(
       const code = f.clientCode(operation);
       const secret = `internal-${code}`;
       await seedClient(getPg().db, { clientCode: code, clientName: code, clientSecret: secret, extAttributes: {} });
-      const keys = [`cache:client:code:${code}`, `cache:client:secret:${secret}`] as const;
+      const keys = [`client-cache:v1:code:${code}`, `client-cache:v1:secret:${secret}`] as const;
       await f.redis.mset(keys[0], "old-code", keys[1], "old-secret");
       const { management } = clientSsoManagement(f);
 
@@ -1156,6 +1161,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     f.scope.failNext("revoke");
     const unknown = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
     expect(unknown.status).toBe(500);
+    expect(await readAdminError(unknown)).toMatchObject({ serviceCode: DirectoryErrorCode.AdminMutationCommitted });
     const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
     const retry = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
@@ -1347,7 +1353,7 @@ test("captured batches distinguish missing, replaced, failed, terminated and cur
   });
 });
 
-test("Client deletion audit rollback and unknown COMMIT preserve their true PostgreSQL and Redis outcomes", async () => {
+test("an audit rollback or unconfirmed Client deletion leaves cached data and sessions in place", async () => {
   await withFixture(async (f) => {
     const code = f.clientCode("commit");
     await seedClient(getPg().db, {
@@ -1366,7 +1372,6 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
         client: createClientSsoRepository(getPg().db),
         uow: createSourceUnitOfWork(getPg().db, f.logger),
         invalidateRuntimeSnapshot: snapshots.invalidateClient,
-        logger: f.logger,
         createCredential: () => {
           throw new Error("Deletion cannot rotate credentials");
         },
@@ -1384,6 +1389,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     expect(await captureRejection(auditRejected.deleteClient(code))).toBe(auditFailure);
     const rolledBack = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(rolledBack?.isDelete).toBe(false);
+    expect(await snapshots.client.acquire(code)).toEqual(warm);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
     const unknownCommit = new Error("Injected response loss after real PostgreSQL commit");
     const uncertainDb = new Proxy(getPg().db, {
@@ -1406,8 +1412,7 @@ test("Client deletion audit rollback and unknown COMMIT preserve their true Post
     expect(outcome).not.toBeInstanceOf(AdminMutationCommittedError);
     const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(committed?.isDelete).toBe(true);
-    const invalidated = await snapshots.client.acquire(code);
-    expect(invalidated.kind).toBe("absent");
+    expect(await snapshots.client.acquire(code)).toEqual(warm);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
 });

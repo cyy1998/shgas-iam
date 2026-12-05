@@ -6,6 +6,8 @@ import {
 } from "@iam/contracts-core";
 import { z } from "zod";
 
+export const DEFAULT_TTL_SECONDS = 30;
+
 export const ClientSnapshotValueSchema = z
   .object({
     clientCode: ClientCodeSchema,
@@ -30,7 +32,9 @@ export interface ClientSnapshotSource {
   readonly loadClient: (clientCode: string) => Promise<unknown | null>;
 }
 export interface ClientSnapshotRedis {
-  readonly eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
+  readonly get: (key: string) => Promise<string | null>;
+  readonly set: (key: string, value: string, mode: "EX", ttlSeconds: number) => Promise<unknown>;
+  readonly del: (...keys: string[]) => Promise<unknown>;
 }
 export class ClientSnapshotUnavailableError extends Error {
   public readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
@@ -38,11 +42,5 @@ export class ClientSnapshotUnavailableError extends Error {
   constructor() {
     super("Client Snapshot unavailable");
     this.name = "ClientSnapshotUnavailableError";
-  }
-}
-export class ClientSnapshotInvalidationError extends Error {
-  constructor() {
-    super("Client Snapshot invalidation failed");
-    this.name = "ClientSnapshotInvalidationError";
   }
 }

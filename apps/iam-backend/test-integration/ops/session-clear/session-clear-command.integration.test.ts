@@ -2,8 +2,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSnapshotMaintenanceTestFixture } from "@backend/identity/client-snapshot/testing";
 import { createSessionMaintenanceTestFixture } from "@backend/identity/session-kernel/testing";
 import { createSessionClearMaintenance } from "@backend/identity/session-management/offline";
 import {
@@ -12,7 +10,6 @@ import {
 } from "@backend/platform/runtime/maintenance";
 import { parseSessionClearArgs } from "@backend/surfaces/ops/commands/session-clear/arguments";
 import { parseOfflineMaintenanceEnv } from "@backend/surfaces/ops/env";
-import { ClientStatus } from "@iam/contracts-core";
 import {
   createExclusiveRedisTestHarness,
   seedRedisTestSentinels,
@@ -61,16 +58,6 @@ async function command(operation: string, args: string[], expectedExitCode = 0, 
   expect(result.output).not.toContain("sensitive-fixture");
   return { ...result, report };
 }
-async function snapshotCommand(args: string[], redisUrl = harness.url, expectedExitCode = 0) {
-  const { output, exitCode } = await runOpsCommand({
-    args: ["client-snapshot", ...args, "--deadline-ms", "500"],
-    env: { NODE_ENV: "test", IAM_OPS_REDIS_URL: redisUrl },
-    expectedExitCode,
-  });
-  expect(output).not.toContain(redisUrl);
-  return { exitCode, report: JSON.parse(output) };
-}
-
 const stopped = ["--writers-stopped", "--drained"];
 
 async function runSessionOwners(mode: "inventory" | "apply" | "verify", args: string[], redis: Redis) {
@@ -329,116 +316,6 @@ test("inventory and verify need only SCAN; clear needs only SCAN and UNLINK", as
   await writer.call("ACL", "SETUSER", user, "+unlink");
   await maintainSessions("apply", target(ns), reader);
   await verifySessions(target(ns), 0, reader);
-}, 30_000);
-
-test("Snapshot verification reports remaining inventory through a read-only ACL", async () => {
-  const user = `snapshot-readonly-${randomUUID()}`;
-  await writer.call(
-    "ACL",
-    "SETUSER",
-    user,
-    "on",
-    ">scan-password",
-    "~*",
-    "+scan",
-    "+auth",
-    "+select",
-    "+client",
-    "+quit",
-  );
-  harness.registerStopExecutor(async () => {
-    await writer.call("ACL", "DELUSER", user);
-  });
-  const readOnlyUrl = overrideOpsRedisTestUrl({ username: user, password: "scan-password" });
-  const scope = ["--all", ...stopped];
-  const cache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
-    `snapshot-${randomUUID()}`,
-  );
-  const before = await observation([cache]);
-  const blocked = await snapshotCommand(["verify", ...scope], readOnlyUrl, 1);
-  expect(blocked).toMatchObject({ exitCode: 1, report: { mode: "verify", status: "failed", matching: 1 } });
-  const afterVerify = await observation([cache]);
-  expect(afterVerify).toEqual(before);
-
-  const denied = await snapshotCommand(["repair", ...scope], readOnlyUrl, 1);
-  expect(denied).toMatchObject({ exitCode: 1, report: { mode: "repair", status: "failed" } });
-  const afterDeniedRepair = await observation([cache]);
-  expect(afterDeniedRepair).toEqual(before);
-
-  const repaired = await snapshotCommand(["repair", ...scope]);
-  expect(repaired).toMatchObject({
-    exitCode: 0,
-    report: { mode: "repair", status: "completed", scope: "all-client-runtime-caches" },
-  });
-  const verified = await snapshotCommand(["verify", ...scope], readOnlyUrl);
-  expect(verified).toMatchObject({ exitCode: 0, report: { mode: "verify", status: "completed", matching: 0 } });
-}, 30_000);
-
-test("Snapshot repair shares control across ordinary and sensitive readers without changing Secret or sessions", async () => {
-  const clientCode = `iam193-${randomUUID()}`;
-  const other = `iam193-${randomUUID()}`;
-  let enabled = true;
-  const secret = "sensitive-fixture";
-  const credentialId = randomUUID();
-  const updatedAt = new Date().toISOString();
-  const snapshots = createClientSnapshots({
-    redis: writer,
-    source: {
-      async loadClient(code) {
-        return {
-          clientCode: code,
-          clientName: "Test application",
-          status: enabled ? ClientStatus.Enable : ClientStatus.Maintenance,
-          ssoEnabled: false,
-          ssoConfig: null,
-          admissionEnabled: false,
-          admissionFilter: null,
-        };
-      },
-      async loadCredential() {
-        return { secret, credentialId, updatedAt };
-      },
-    },
-  });
-  const snapshotFixture = createClientSnapshotMaintenanceTestFixture(writer);
-  const otherKeys = snapshotFixture.trackClient(other);
-  const beforeClient = await snapshots.client.acquire(clientCode);
-  const beforeSecret = await snapshots.credential.acquire(clientCode);
-  await snapshots.client.acquire(other);
-  await snapshots.credential.acquire(other);
-  const otherBefore = await observation(otherKeys);
-  const sessions = await kernelFixture(`iam193:${randomUUID()}`).seedUnified();
-  const sessionBefore = await observation(sessions);
-  enabled = false;
-  const repaired = await snapshotCommand(["repair", "--client-code", clientCode]);
-  expect(repaired).toMatchObject({
-    exitCode: 0,
-    report: { status: "completed", reason: "scope-complete", scope: "client-protocol-snapshot" },
-  });
-  const afterClient = await snapshots.client.acquire(clientCode);
-  const afterSecret = await snapshots.credential.acquire(clientCode);
-  const otherAfter = await observation(otherKeys);
-  const sessionsAfter = await observation(sessions);
-  expect(beforeClient).not.toEqual(afterClient);
-  expect(beforeSecret.kind).toBe("present");
-  expect(afterSecret).toEqual(beforeSecret);
-  expect(otherAfter).toEqual(otherBefore);
-  expect(sessionsAfter).toEqual(sessionBefore);
-}, 30_000);
-
-test("Snapshot full repair clears invalid payloads without changing sessions", async () => {
-  const sessions = await kernelFixture(`session-clear:${randomUUID()}`).seedUnified();
-  const sessionBefore = await observation(sessions);
-  const badCache = await createClientSnapshotMaintenanceTestFixture(writer).seedInvalidClientPayload(
-    `session-clear-${randomUUID()}`,
-  );
-  await snapshotCommand(["repair", "--all", ...stopped]);
-  const verified = await snapshotCommand(["verify", "--all", ...stopped]);
-  expect(verified.report.matching).toBe(0);
-  const remaining = await observer.exists(badCache);
-  const finalSessions = await observation(sessions);
-  expect(remaining).toBe(0);
-  expect(finalSessions).toEqual(sessionBefore);
 }, 30_000);
 
 test("cleanup rejects invalid input before connecting", async () => {

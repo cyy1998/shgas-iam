@@ -32,11 +32,7 @@ export default function ClientEditPage() {
   const navigate = useNavigate();
   const clientCode = params.clientCode ?? "";
   const section = parseSection(location.search);
-  const [repairMessage, setRepairMessage] = useState<string | null>(() =>
-    new URLSearchParams(location.search).get("committed") === "1"
-      ? "操作已生效，但后续处理失败；请联系管理员修复传播。详情可读不代表传播已恢复。"
-      : null,
-  );
+  const [deletionCommitted, setDeletionCommitted] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
@@ -65,12 +61,14 @@ export default function ClientEditPage() {
     }
   }, [clientCode]);
 
-  const handleCommitted = async () => {
-    setRepairMessage("操作已生效，但后续处理失败；请联系管理员修复传播。详情可读不代表传播已恢复。");
+  const handleDeletionCommitted = async () => {
+    setDeletionCommitted(true);
     await loadClient();
   };
 
-  const repairAlert = repairMessage ? <Alert type="warning" showIcon title={repairMessage} /> : null;
+  const deletionAlert = deletionCommitted ? (
+    <Alert type="warning" showIcon title="应用已删除，但终止会话失败。请联系管理员处理。" />
+  ) : null;
 
   useEffect(() => {
     void loadClient();
@@ -112,7 +110,7 @@ export default function ClientEditPage() {
   if (loadState.status === "not-found") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {repairAlert}
+        {deletionAlert}
         <Result
           status="404"
           title="应用不存在"
@@ -130,7 +128,7 @@ export default function ClientEditPage() {
   if (loadState.status === "error") {
     return (
       <PageContainer title={false} breadcrumbRender={false}>
-        {repairAlert}
+        {deletionAlert}
         <Result
           status="error"
           title="应用详情加载失败"
@@ -167,7 +165,7 @@ export default function ClientEditPage() {
         </Button>
       }
     >
-      {repairAlert}
+      {deletionAlert}
       <Tabs
         destroyOnHidden
         activeKey={section}
@@ -181,7 +179,7 @@ export default function ClientEditPage() {
                 key={discardRevision}
                 client={client}
                 onDirtyChange={setDirty}
-                onCommitted={handleCommitted}
+                onDeletionCommitted={handleDeletionCommitted}
                 onMutated={refreshClient}
                 onDeleted={leaveAfterDelete}
               />

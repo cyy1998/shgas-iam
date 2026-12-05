@@ -48,7 +48,6 @@ export function createClientSsoTestFixture(initial: Partial<ClientSsoRecord> = {
       client,
       createCredential: create,
       invalidateRuntimeSnapshot: async () => {},
-      logger: { error() {} },
       uow: createSourceCommandTestUnitOfWork(),
     },
     () => ({ client, audit: { recordAuditLog } }),

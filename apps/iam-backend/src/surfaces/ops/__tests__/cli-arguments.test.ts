@@ -13,8 +13,6 @@ const operations = [
   ["session", "inventory"],
   ["session", "apply"],
   ["session", "verify"],
-  ["client-snapshot", "repair"],
-  ["client-snapshot", "verify"],
   ["employment", "verify"],
   ["initialize", "source"],
   ["initialize", "access"],
@@ -57,6 +55,7 @@ test.each([
   { args: ["user-document", "destroy"] },
   { args: ["user-document", "constructor"] },
   { args: ["__proto__", "repair"] },
+  { args: ["client-snapshot", "repair"] },
 ])("unknown command %j fails before loading configuration", async ({ args }) => {
   const loadEnvironment = mock(() => {});
   let failure: unknown;

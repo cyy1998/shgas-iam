@@ -3,7 +3,6 @@ import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
-import { runAdminMutation } from "./admin-mutation";
 
 const client = apiClient.admin.clientSso;
 type Inputs = inferRouterInputs<AppRouter>["admin"]["clientSso"];
@@ -23,7 +22,7 @@ export class ClientSsoMutationRejectedError extends Error {
 
 async function runClientSsoMutation<T>(operation: () => Promise<T>) {
   try {
-    return await runAdminMutation(operation);
+    return await operation();
   } catch (error) {
     if (error instanceof TRPCClientError && error.data?.httpStatus >= 400 && error.data?.httpStatus < 500) {
       throw new ClientSsoMutationRejectedError(error);

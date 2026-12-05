@@ -234,7 +234,7 @@ test("denies HR protocol changes before writing", async () => {
   expect(candidate.invalidateClient).not.toHaveBeenCalled();
 });
 
-test("no-op normalizes config, audits intent, preserves timestamps; required failure reports committed and does not replay", async () => {
+test("no-op normalizes config, audits intent, preserves timestamps; cache invalidation failure still returns success", async () => {
   await seed();
   const candidate = system();
   await candidate.service.selectProtocol("portal", {
@@ -256,7 +256,7 @@ test("no-op normalizes config, audits intent, preserves timestamps; required fai
   const committed = await request(http(candidate), "selectProtocol", {
     config: custom,
   });
-  expect(JSON.stringify(committed.body)).toContain(DirectoryErrorCode.AdminMutationCommitted);
+  expect(committed.status).toBe(200);
   const committedFacts = await facts();
   expect(committedFacts.clients[0]!.ssoConfig).toEqual(custom);
   expect(committedFacts.audits).toHaveLength(3);
@@ -292,8 +292,6 @@ function decoratedService(
   return createClientSsoService(
     {
       client: createClientSsoRepository(getPg().db),
-      logger,
-
       invalidateRuntimeSnapshot: async () => undefined,
       createCredential: () => ({
         secret: generatedSecret,
@@ -470,14 +468,12 @@ test("same-row lock serializes concurrent protocol selection and creates exactly
   expect(after.audits).toHaveLength(2);
 });
 
-test("unknown COMMIT after actual PG commit preserves original error, conservatively invalidates and never replays", async () => {
+test("unknown COMMIT after actual PG commit preserves the original error without replay or invalidation", async () => {
   await seed();
   const originalError = new Error("commit acknowledgement lost");
   const invalidateClient = mock(async () => undefined);
   const service = createClientSsoService({
     client: createClientSsoRepository(getPg().db),
-    logger,
-
     invalidateRuntimeSnapshot: invalidateClient,
     createCredential: () => ({
       secret: "new-current-secret",
@@ -496,7 +492,7 @@ test("unknown COMMIT after actual PG commit preserves original error, conservati
     }),
   });
   expect(await captureRejection(service.selectProtocol("portal", oidc))).toBe(originalError);
-  expect(invalidateClient).toHaveBeenCalledTimes(1);
+  expect(invalidateClient).not.toHaveBeenCalled();
   const after = await facts();
   expect(after.clients[0]!.ssoConfig).toEqual(oidc);
   expect(after.audits).toHaveLength(1);

@@ -3,18 +3,11 @@ import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__te
 import { captureRejection } from "@iam/test-support/assertions";
 import { ClientMutationTargetRequiredError, createAdminClientMutation } from "../internal/client-mutation";
 
-function createLogger() {
-  return {
-    error: mock((_fields: Record<string, unknown>, _message: string) => undefined),
-  };
-}
-
 describe("Admin Client target-bound mutation", () => {
   test("rejects a successful transaction callback that never binds a Client target", async () => {
     const invalidateClient = mock(async () => undefined);
     const mutation = createAdminClientMutation({
       invalidateRuntimeSnapshot: invalidateClient,
-      logger: createLogger(),
       uow: createSourceCommandTestUnitOfWork(),
     });
     const rejected = await captureRejection(mutation.transaction(async () => "unbound"));
@@ -23,17 +16,34 @@ describe("Admin Client target-bound mutation", () => {
     expect(invalidateClient).not.toHaveBeenCalled();
   });
 
-  test("logs a safe repair requirement when conservative invalidation also fails", async () => {
-    const databaseFailure = new Error("commit outcome unknown");
-    const logger = createLogger();
-    logger.error.mockImplementationOnce(() => {
-      throw new Error("logger unavailable");
+  test("keeps a committed result when Snapshot and generic invalidations fail", async () => {
+    const snapshotInvalidation = mock(async () => {
+      throw new Error("snapshot unavailable");
+    });
+    const genericInvalidation = mock(async () => {
+      throw new Error("generic cache unavailable");
     });
     const mutation = createAdminClientMutation({
-      invalidateRuntimeSnapshot: mock(async () => {
-        throw new Error("redis://secret@cache.internal/runtime payload");
+      invalidateRuntimeSnapshot: snapshotInvalidation,
+      uow: createSourceCommandTestUnitOfWork(),
+    });
+    const result = await mutation.transaction(async (_tx, bindTarget) =>
+      bindTarget("canary-client", async (registerGenericCacheInvalidation) => {
+        registerGenericCacheInvalidation(genericInvalidation);
+        return "updated";
       }),
-      logger,
+    );
+
+    expect(result).toBe("updated");
+    expect(snapshotInvalidation).toHaveBeenCalledWith("canary-client");
+    expect(genericInvalidation).toHaveBeenCalledTimes(1);
+  });
+
+  test("returns the original error when COMMIT is unconfirmed without invalidating", async () => {
+    const databaseFailure = new Error("commit outcome unknown");
+    const invalidateClient = mock(async () => undefined);
+    const mutation = createAdminClientMutation({
+      invalidateRuntimeSnapshot: invalidateClient,
       uow: {
         async transaction(callback) {
           await createSourceCommandTestUnitOfWork().transaction((tx) =>
@@ -50,17 +60,10 @@ describe("Admin Client target-bound mutation", () => {
       },
     });
     const rejected = await captureRejection(
-      mutation.transaction(async (_tx, bindTarget) => await bindTarget("canary-client", async () => "updated")),
+      mutation.transaction(async (_tx, bindTarget) => bindTarget("canary-client", async () => "updated")),
     );
 
     expect(rejected).toBe(databaseFailure);
-    expect(logger.error).toHaveBeenCalledWith(
-      {
-        clientCode: "canary-client",
-        operation: "client_runtime_snapshot_invalidation",
-        outcome: "repair_required",
-      },
-      "Client Runtime Snapshot requires explicit repair",
-    );
+    expect(invalidateClient).not.toHaveBeenCalled();
   });
 });

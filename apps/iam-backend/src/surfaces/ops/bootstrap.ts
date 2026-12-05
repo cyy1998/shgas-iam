@@ -55,10 +55,6 @@ const commands = {
     apply: { load: () => import("./commands/session-clear/session-clear"), prefix: ["apply"] },
     verify: { load: () => import("./commands/session-clear/session-clear"), prefix: ["verify"] },
   },
-  "client-snapshot": {
-    repair: { load: () => import("./commands/client-runtime/client-snapshot-maintenance"), prefix: ["repair"] },
-    verify: { load: () => import("./commands/client-runtime/client-snapshot-maintenance"), prefix: ["verify"] },
-  },
   employment: { verify: { load: () => import("./commands/employment/employment-verify"), prefix: [] } },
   initialize: {
     source: { load: () => import("./commands/initialization/initialize"), prefix: ["source"] },
@@ -89,8 +85,6 @@ function help(group?: keyof typeof commands, operation?: string) {
       "backfill: --batch-size <n>; repair: --limit <n> --stale-before <date>; all operations: --deadline-ms <ms>",
     session:
       "--layout unified --owner <all|kernel|custom-sso|oidc> --kernel-namespace <value> --custom-namespace <value> --oidc-namespace <value> --writers-stopped --drained [--deadline-ms <ms>]",
-    "client-snapshot":
-      "repair: --client-code <code>; full repair / verify: --all --writers-stopped --drained; --deadline-ms <ms>",
     employment: "verify is a read-only full inventory diagnostic; no repair or filtering options",
     initialize: "source / access: --input <file> [--deadline-ms <ms>]",
     "audit-action": "inventory / verify are read-only; apply requires --writers-stopped",

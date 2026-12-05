@@ -44,15 +44,15 @@ export async function getClient(clientCode: string) {
 }
 
 export function createClient(body: AdminClientInputs["create"]) {
-  return runAdminMutation(() => apiClient.admin.client.create.mutate(body));
+  return apiClient.admin.client.create.mutate(body);
 }
 
 export function updateClient(clientCode: string, data: AdminClientInputs["update"]["data"]) {
-  return runAdminMutation(() => apiClient.admin.client.update.mutate({ clientCode, data }));
+  return apiClient.admin.client.update.mutate({ clientCode, data });
 }
 
 export function updateClientStatus(clientCode: string, status: AdminClientInputs["updateStatus"]["status"]) {
-  return runAdminMutation(() => apiClient.admin.client.updateStatus.mutate({ clientCode, status }));
+  return apiClient.admin.client.updateStatus.mutate({ clientCode, status });
 }
 
 export function deleteClient(clientCode: string) {

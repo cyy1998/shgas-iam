@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
 import type { ZodType } from "zod";
-import type { ClientSnapshotRedis } from "./contract";
+import { type ClientSnapshotRedis, DEFAULT_TTL_SECONDS } from "./contract";
 
 export type GenericClientCacheRedis = ClientSnapshotRedis;
 
@@ -17,47 +16,9 @@ interface GenericClientCacheSource<T> {
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-const CLIENT_CACHE_PREFIX = "cache:client";
-const INVALIDATION_GENERATION_KEY = `${CLIENT_CACHE_PREFIX}:invalidation-generation`;
-export const GENERIC_CLIENT_CACHE_INVENTORY = [
-  cacheKey("code", "*"),
-  cacheKey("secret", "*"),
-  INVALIDATION_GENERATION_KEY,
-] as const;
-
-const READ = `
-local generation = redis.call("GET", KEYS[1])
-if not generation then
-  generation = ARGV[1]
-  redis.call("SET", KEYS[1], generation)
-end
-local kind = redis.call("TYPE", KEYS[2]).ok
-if kind == "string" then
-  return {generation, redis.call("GET", KEYS[2])}
-end
-if kind ~= "none" then redis.call("DEL", KEYS[2]) end
-return {generation, false}
-`;
-
-const DELETE_CORRUPT = `
-if redis.call("TYPE", KEYS[1]).ok == "string" and redis.call("GET", KEYS[1]) == ARGV[1] then
-  redis.call("DEL", KEYS[1])
-end
-`;
-
-const PUBLISH = `
-if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
-redis.call("MSET", KEYS[2], ARGV[2], KEYS[3], ARGV[2])
-return 1
-`;
-
-const INVALIDATE = `
-redis.call("SET", KEYS[1], ARGV[1])
-return redis.call("DEL", unpack(KEYS, 2))
-`;
 
 function cacheKey(kind: LookupKind, value: string) {
-  return `${CLIENT_CACHE_PREFIX}:${kind}:${value}`;
+  return `client-cache:v1:${kind}:${value}`;
 }
 
 function clientKeys(client: GenericClientCacheIdentity) {
@@ -76,63 +37,55 @@ function decode<T>(schema: ZodType<T>, payload: string) {
         ? new Date(field)
         : field,
     );
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
+  } catch {
+    return null;
   }
   const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
-export function createGenericClientCache<T extends GenericClientCacheIdentity>(options: {
+export function createGenericClientCache<T extends GenericClientCacheIdentity>({
+  redis,
+  source,
+  schema,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
+}: {
   redis: GenericClientCacheRedis;
   source: GenericClientCacheSource<T>;
   schema: ZodType<T>;
+  ttlSeconds?: number;
 }) {
-  const { redis, schema, source } = options;
-
-  async function evalCache(script: string, keys: string[], ...args: string[]) {
-    try {
-      return await redis.eval(script, keys.length, ...keys, ...args);
-    } catch {
-      // Redis command errors can carry the key and payload, including the Internal API Secret.
-      throw new Error("Generic Client cache unavailable");
-    }
-  }
+  if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0)
+    throw new RangeError("Generic Client cache TTL must be a positive safe integer");
 
   async function read(kind: LookupKind, value: string, load: () => Promise<T | null>): Promise<T | null> {
     const key = cacheKey(kind, value);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      // Either lookup can backfill both aliases, so observe the shared generation before loading the source.
-      const observed = await evalCache(READ, [INVALIDATION_GENERATION_KEY, key], randomUUID());
-      if (
-        !Array.isArray(observed) ||
-        observed.length !== 2 ||
-        typeof observed[0] !== "string" ||
-        (observed[1] !== null && typeof observed[1] !== "string")
-      ) {
-        throw new Error("Invalid generic Client cache read result");
-      }
-      const [generation, payload] = observed;
-      if (typeof payload === "string") {
-        const cached = decode(schema, payload);
-        if (cached && matches(cached, kind, value)) return cached;
-        await evalCache(DELETE_CORRUPT, [key], payload);
-      }
-      const current = await load();
-      if (current === null) return null;
-      if (!matches(current, kind, value))
-        throw new Error("Generic Client source lookup returned a mismatched identity");
-      const published = await evalCache(
-        PUBLISH,
-        [INVALIDATION_GENERATION_KEY, ...clientKeys(current)],
-        generation,
-        JSON.stringify(current),
-      );
-      if (published === 1) return current;
-      if (published !== 0) throw new Error("Invalid generic Client cache publish result");
+    let payload: string | null = null;
+    try {
+      payload = await redis.get(key);
+    } catch {
+      // Redis command errors can include the Internal API Secret.
     }
-    throw new Error("Generic Client cache changed repeatedly during lookup");
+    if (payload !== null) {
+      const cached = decode(schema, payload);
+      if (cached && matches(cached, kind, value)) return cached;
+      try {
+        await redis.del(key);
+      } catch {
+        // A malformed or mismatched entry is a cache miss.
+      }
+    }
+    const current = await load();
+    if (current === null) return null;
+    if (!matches(current, kind, value)) throw new Error("Generic Client source lookup returned a mismatched identity");
+
+    try {
+      const encoded = JSON.stringify(current);
+      await Promise.allSettled(clientKeys(current).map(async (alias) => redis.set(alias, encoded, "EX", ttlSeconds)));
+    } catch {
+      // Return the source result even if it could not be cached.
+    }
+    return current;
   }
 
   return {
@@ -143,11 +96,11 @@ export function createGenericClientCache<T extends GenericClientCacheIdentity>(o
 
 export function createGenericClientCacheInvalidation({ redis }: { redis: GenericClientCacheRedis }) {
   async function invalidate(...clients: GenericClientCacheIdentity[]) {
-    const keys = [INVALIDATION_GENERATION_KEY, ...new Set(clients.flatMap(clientKeys))];
+    const keys = [...new Set(clients.flatMap(clientKeys))];
     try {
-      await redis.eval(INVALIDATE, keys.length, ...keys, randomUUID());
+      await redis.del(...keys);
     } catch {
-      throw new Error("Generic Client cache invalidation failed");
+      // Cached aliases expire even when deletion fails.
     }
   }
   return {

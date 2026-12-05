@@ -1,107 +1,92 @@
-import { randomUUID } from "node:crypto";
 import { ClientCodeSchema } from "@iam/contracts-core";
-import type { z } from "zod";
-import { z as schemaBuilder } from "zod";
-import type { ClientSnapshotAtomicStore } from "./atomic-store";
+import { z } from "zod";
 import type { ClientSnapshot, ClientSnapshotRedis, ClientSnapshotSource } from "./contract";
-import { ClientSnapshotUnavailableError, ClientSnapshotValueSchema } from "./contract";
+import { ClientSnapshotUnavailableError, ClientSnapshotValueSchema, DEFAULT_TTL_SECONDS } from "./contract";
 import type { ClientCredentialSource } from "./credentials";
 import { ClientCredentialValueSchema } from "./credentials";
 
-import { createClientSnapshotInvalidator } from "./invalidation";
-import { createClientSnapshotRedisStore } from "./redis-store";
+type SnapshotKind = "client" | "credential";
+
+function cacheKey(kind: SnapshotKind, clientCode: string) {
+  return `client-cache:v1:${kind}:${clientCode}`;
+}
 
 export interface ClientSnapshotsOptions {
   readonly redis: ClientSnapshotRedis;
   readonly source: ClientSnapshotSource & ClientCredentialSource;
-  readonly presentTtlMs?: number;
-  readonly absentTtlMs?: number;
+  readonly ttlSeconds?: number;
+  readonly logger?: { warn: (fields: { clientCode: string }, message: string) => void };
 }
 
-export function createClientSnapshots(options: ClientSnapshotsOptions) {
-  return createClientSnapshotsWithStore(options, createClientSnapshotRedisStore(options.redis));
-}
+export function createClientSnapshots({
+  redis,
+  source,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
+  logger,
+}: ClientSnapshotsOptions) {
+  if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0)
+    throw new RangeError("Snapshot TTL must be a positive safe integer");
 
-function createClientSnapshotsWithStore(options: ClientSnapshotsOptions, store: ClientSnapshotAtomicStore) {
-  const presentTtlMs = options.presentTtlMs ?? 30_000;
-  const absentTtlMs = options.absentTtlMs ?? 3_000;
-  for (const ttl of [presentTtlMs, absentTtlMs]) {
-    if (!Number.isSafeInteger(ttl) || ttl <= 0) throw new RangeError("Snapshot TTL must be a positive safe integer");
-  }
   function reader<T>(
-    kind: "client" | "credential",
+    kind: SnapshotKind,
     schema: z.ZodType<T>,
     load: (code: string) => Promise<unknown>,
     matches: (value: T, code: string) => boolean = () => true,
   ) {
-    const inFlight = new Map<string, Promise<{ snapshot: ClientSnapshot<T>; published: boolean }>>();
-    const envelopeSchema = zEnvelope(schema);
+    const envelopeSchema = z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("absent") }),
+      z.object({ kind: z.literal("present"), value: schema }),
+    ]);
     async function acquire(code: string): Promise<ClientSnapshot<T>> {
       ClientCodeSchema.parse(code);
+      const key = cacheKey(kind, code);
+      let payload: string | null = null;
       try {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          // Each caller observes Redis before joining a source load. A warm response
-          // delayed across another process's invalidation cannot admit a new caller.
-          const state = await store.readOrBootstrap(code, kind, randomUUID());
-          const cached = decode(state.payload, envelopeSchema);
-          if (
-            cached &&
-            cached.clientCode === code &&
-            cached.reader === kind &&
-            cached.epoch === state.control.epoch &&
-            cached.generation === state.control.generation &&
-            (cached.snapshot.kind === "absent" || matches(cached.snapshot.value, code))
-          ) {
-            return cached.snapshot;
-          }
-          const key = JSON.stringify([code, state.control.epoch, state.control.generation]);
-          let operation = inFlight.get(key);
-          if (!operation) {
-            operation = (async () => {
-              const row = await load(code);
-              const snapshot: ClientSnapshot<T> =
-                row === null ? { kind: "absent" } : { kind: "present", value: schema.parse(row) };
-              if (snapshot.kind === "present" && !matches(snapshot.value, code))
-                throw new ClientSnapshotUnavailableError();
-              const payload = JSON.stringify({
-                version: 1,
-                clientCode: code,
-                reader: kind,
-                ...state.control,
-                snapshot,
-              });
-              const result = await store.publishIfCurrent(
-                code,
-                kind,
-                state.control,
-                payload,
-                snapshot.kind === "present" ? presentTtlMs : absentTtlMs,
-              );
-              return { snapshot, published: result === "published" };
-            })();
-            inFlight.set(key, operation);
-          }
-          try {
-            const result = await operation;
-            if (result.published) return result.snapshot;
-          } finally {
-            if (inFlight.get(key) === operation) inFlight.delete(key);
-          }
+        payload = await redis.get(key);
+      } catch {
+        // PostgreSQL can serve the read while Redis is unavailable.
+      }
+      if (payload !== null) {
+        const cached = decode(payload, envelopeSchema);
+        if (cached && (cached.kind === "absent" || matches(cached.value, code))) return cached;
+        try {
+          await redis.del(key);
+        } catch {
+          // Continue to PostgreSQL even if the corrupt entry cannot be deleted.
+        }
+      }
+
+      let snapshot: ClientSnapshot<T>;
+      try {
+        const row = await load(code);
+        if (row === null) {
+          snapshot = { kind: "absent" };
+        } else {
+          const value = schema.parse(row);
+          if (!matches(value, code)) throw new Error("Client Snapshot source returned a different Client");
+          snapshot = { kind: "present", value };
         }
       } catch {
         throw new ClientSnapshotUnavailableError();
       }
-      throw new ClientSnapshotUnavailableError();
+
+      try {
+        await redis.set(key, JSON.stringify(snapshot), "EX", ttlSeconds);
+      } catch {
+        // The PostgreSQL result is usable even if Redis could not store it.
+      }
+      return snapshot;
     }
     return { acquire };
   }
+
   const client = reader(
     "client",
     ClientSnapshotValueSchema,
-    (code) => options.source.loadClient(code),
+    (code) => source.loadClient(code),
     (value, code) => value.clientCode === code,
   );
-  const credential = reader("credential", ClientCredentialValueSchema, (code) => options.source.loadCredential(code));
+  const credential = reader("credential", ClientCredentialValueSchema, (code) => source.loadCredential(code));
   return {
     client,
     credential,
@@ -119,30 +104,23 @@ function createClientSnapshotsWithStore(options: ClientSnapshotsOptions, store: 
             };
       },
     },
-    invalidateClient: createClientSnapshotInvalidator(store),
+    async invalidateClient(clientCode: string) {
+      try {
+        await redis.del(cacheKey("client", clientCode), cacheKey("credential", clientCode));
+      } catch {
+        try {
+          logger?.warn({ clientCode }, "Client Snapshot invalidation failed");
+        } catch {
+          // Logging cannot fail a best-effort invalidation.
+        }
+      }
+    },
   };
 }
 
-function zEnvelope<T>(schema: z.ZodType<T>) {
-  return schemaBuilder.object({
-    version: schemaBuilder.literal(1),
-    clientCode: ClientCodeSchema,
-    reader: schemaBuilder.enum(["client", "credential"]),
-    epoch: schemaBuilder.string().min(1),
-    generation: schemaBuilder.string().regex(/^\d+$/u),
-    snapshot: schemaBuilder.discriminatedUnion("kind", [
-      schemaBuilder.object({ kind: schemaBuilder.literal("absent") }),
-      schemaBuilder.object({
-        kind: schemaBuilder.literal("present"),
-        value: schema,
-      }),
-    ]),
-  });
-}
-function decode<T>(raw: string | null, schema: z.ZodType<T>): T | null {
-  if (raw === null) return null;
+function decode<T>(payload: string, schema: z.ZodType<T>): T | null {
   try {
-    return schema.parse(JSON.parse(raw));
+    return schema.parse(JSON.parse(payload));
   } catch {
     return null;
   }

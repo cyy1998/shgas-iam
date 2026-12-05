@@ -425,7 +425,6 @@ export function createClientAdmissionManagement(
     },
     adminClientCodes: options.adminClientCodes,
     invalidateRuntimeSnapshot: options.invalidation.invalidateClient,
-    logger: options.logger,
     uow,
   });
 }
@@ -444,7 +443,6 @@ export function createClientSsoManagement(
     client: createClientSsoRepository(options.db),
     uow,
     invalidateRuntimeSnapshot: options.invalidation.invalidateClient,
-    logger: options.logger,
   });
 }
 
@@ -461,19 +459,18 @@ export function createClientSsoSnapshotManagement(
   const snapshots = createClientSnapshots({
     redis: options.redis,
     source: createClientSnapshotRepository(options.db),
+    logger: options.logger,
   });
   const genericClients = createClientRepository(options.db);
   const invalidation = {
     async invalidateClient(clientCode: string) {
-      const results = await Promise.allSettled([
+      await Promise.all([
         snapshots.invalidateClient(clientCode),
         (async () => {
           const client = await genericClients.getAnyClientByCode(clientCode);
           if (client) await options.clientCache.invalidateClient(client);
         })(),
       ]);
-      const failure = results.find((result) => result.status === "rejected");
-      if (failure?.status === "rejected") throw failure.reason;
     },
   };
   return {
@@ -634,7 +631,6 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       clientRepository: repositories.client,
       ...runtime.clientCache,
       invalidateRuntimeSnapshot: clientSso.snapshots.invalidateClient,
-      logger: runtime.logger,
       saveClientDetails: clientSso.management.save,
       deleteClient: clientSso.management.deleteClient,
       uow: source.uow,

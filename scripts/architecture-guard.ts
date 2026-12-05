@@ -162,7 +162,6 @@ const namedInterfacesByOwner = {
     "client-snapshot/credentials.ts",
     "client-snapshot/generic-cache.ts",
     "client-snapshot/index.ts",
-    "client-snapshot/maintenance.ts",
     "credentials/password-hasher.ts",
     "credentials/recovery.ts",
     "credentials/self-commands.ts",
