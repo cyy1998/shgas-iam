@@ -5,27 +5,37 @@ const CLIENT_SNAPSHOT_KINDS = ["client", "credential"] as const;
 
 const NAMESPACE = "client-snapshot:v1";
 
-const ACQUIRE_SCRIPT = `-- client-snapshot:acquire
-local controlType = redis.call("TYPE", KEYS[1]).ok
-local valid = false
-local epoch = false
-local generation = false
-if controlType == "hash" then
+const CONTROL_RECORD_LUA = `
+local function readControl()
+  if redis.call("TYPE", KEYS[1]).ok ~= "hash" then
+    return nil
+  end
   local schemaVersion = redis.call("HGET", KEYS[1], "schemaVersion")
-  epoch = redis.call("HGET", KEYS[1], "epoch")
-  generation = redis.call("HGET", KEYS[1], "generation")
-  valid = schemaVersion == "1"
+  local epoch = redis.call("HGET", KEYS[1], "epoch")
+  local generation = redis.call("HGET", KEYS[1], "generation")
+  if schemaVersion == "1"
     and type(epoch) == "string" and string.len(epoch) > 0
     and type(generation) == "string" and string.len(generation) <= 15
-    and (generation == "0" or string.match(generation, "^[1-9]%d*$") ~= nil)
+    and (generation == "0" or string.match(generation, "^[1-9]%d*$") ~= nil) then
+    return epoch, generation
+  end
+  return nil
 end
-local bootstrapped = "0"
-if not valid then
+
+local function resetControl(epoch)
   redis.call("DEL", KEYS[1])
-  redis.call("HSET", KEYS[1], "schemaVersion", "1", "epoch", ARGV[1], "generation", "0")
+  redis.call("HSET", KEYS[1], "schemaVersion", "1", "epoch", epoch, "generation", "0")
   redis.call("DEL", KEYS[2], KEYS[3])
-  epoch = ARGV[1]
-  generation = "0"
+  return epoch, "0"
+end
+`;
+
+const ACQUIRE_SCRIPT = `-- client-snapshot:acquire
+${CONTROL_RECORD_LUA}
+local epoch, generation = readControl()
+local bootstrapped = "0"
+if not epoch then
+  epoch, generation = resetControl(ARGV[1])
   bootstrapped = "1"
 end
 local payloadKey = KEYS[tonumber(ARGV[2]) + 2]
@@ -53,20 +63,13 @@ return 1
 `;
 
 const INVALIDATE_SCRIPT = `-- client-snapshot:invalidate
-local valid = redis.call("TYPE", KEYS[1]).ok == "hash"
-  and redis.call("HGET", KEYS[1], "schemaVersion") == "1"
-  and type(redis.call("HGET", KEYS[1], "epoch")) == "string"
-  and string.len(redis.call("HGET", KEYS[1], "epoch")) > 0
-  and string.len(redis.call("HGET", KEYS[1], "generation") or "") <= 15
-  and (redis.call("HGET", KEYS[1], "generation") == "0"
-    or string.match(redis.call("HGET", KEYS[1], "generation") or "", "^[1-9]%d*$") ~= nil)
-if valid then
+${CONTROL_RECORD_LUA}
+if readControl() then
   redis.call("HINCRBY", KEYS[1], "generation", 1)
+  redis.call("DEL", KEYS[2], KEYS[3])
 else
-  redis.call("DEL", KEYS[1])
-  redis.call("HSET", KEYS[1], "schemaVersion", "1", "epoch", ARGV[1], "generation", "0")
+  resetControl(ARGV[1])
 end
-redis.call("DEL", KEYS[2], KEYS[3])
 return 1
 `;
 
@@ -74,14 +77,21 @@ export interface ClientSnapshotRedis {
   readonly eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
 }
 
-export function clientSnapshotKeys(clientCode: string) {
-  const hashTag = encodeURIComponent(clientCode);
+function clientSnapshotKeyFamily(hashTag: string) {
   const prefix = `${NAMESPACE}:{${hashTag}}`;
+  const [client, credential] = CLIENT_SNAPSHOT_KINDS;
   return {
     control: `${prefix}:control`,
-    payloads: CLIENT_SNAPSHOT_KINDS.map((kind) => `${prefix}:payload:${kind}`) as [string, string],
+    payloads: [`${prefix}:payload:${client}`, `${prefix}:payload:${credential}`] satisfies [string, string],
   };
 }
+
+export function clientSnapshotKeys(clientCode: string) {
+  return clientSnapshotKeyFamily(encodeURIComponent(clientCode));
+}
+
+const scanKeys = clientSnapshotKeyFamily("*");
+export const CLIENT_SNAPSHOT_INVENTORY = [scanKeys.control, ...scanKeys.payloads] as const;
 
 export function createClientSnapshotRedisStore(redis: ClientSnapshotRedis): ClientSnapshotAtomicStore {
   return {

@@ -1,4 +1,4 @@
-import { type ClientSnapshotReader, ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
+import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
 import {
   requireSubjectAccessOperation,
@@ -7,11 +7,10 @@ import {
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
-import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { InvalidSsoClientError } from "../authorization.error";
-import { CustomSsoTrafficGateUnavailableError } from "../internal/traffic-gate";
-import { type CustomSsoStateRedis, createCustomSsoState } from "./state";
+import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { acquireCustomSsoClient } from "../internal/traffic-gate";
+import { createCustomSsoState } from "./state";
+import type { CustomSsoStateRedis } from "./state-redis";
 
 interface CustomSsoContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -33,26 +32,8 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
-      async function client(clientCode: string) {
-        let snapshot: Awaited<ReturnType<typeof options.clients.acquire>>;
-        try {
-          snapshot = await options.clients.acquire(clientCode);
-        } catch (error) {
-          if (error instanceof ClientSnapshotUnavailableError) throw new CustomSsoTrafficGateUnavailableError();
-          throw error;
-        }
-        if (snapshot.kind === "present" && snapshot.value.status === ClientStatus.Maintenance)
-          throw new AuthzMaintenanceError();
-        if (
-          snapshot.kind !== "present" ||
-          snapshot.value.clientCode !== clientCode ||
-          snapshot.value.status !== ClientStatus.Enable ||
-          !snapshot.value.ssoEnabled ||
-          snapshot.value.ssoConfig?.protocol !== ClientSsoProtocol.CustomSso
-        ) {
-          throw new InvalidSsoClientError("非法Client");
-        }
-        return { ...snapshot.value, ssoConfig: snapshot.value.ssoConfig };
+      function client(clientCode: string) {
+        return acquireCustomSsoClient(options.clients, clientCode);
       }
       async function continuation(handle: string, browserBinding?: string) {
         const saved = await state.readContinuation(handle, browserBinding ?? "");

@@ -1,3 +1,8 @@
+import {
+  GET_WITH_TIME_LUA,
+  parseRedisValueWithTime,
+  SET_PXAT_NX_LUA,
+} from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
@@ -30,7 +35,7 @@ export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
       if (value.digest !== digest(bearer)) throw new OidcStateUnavailableError("corrupt");
       try {
         const result = await redis.eval(
-          "return redis.call('SET',KEYS[1],ARGV[1],'PXAT',ARGV[2],'NX')",
+          SET_PXAT_NX_LUA,
           1,
           `${prefix}token:${value.digest}`,
           JSON.stringify(value),
@@ -45,17 +50,14 @@ export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
       if (!/^oa_[\w-]{43}$/u.test(bearer)) return null;
       let raw: Awaited<ReturnType<typeof redis.eval>>;
       try {
-        raw = await redis.eval(
-          "local v=redis.call('GET',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
-          1,
-          `${prefix}token:${digest(bearer)}`,
-        );
+        raw = await redis.eval(GET_WITH_TIME_LUA, 1, `${prefix}token:${digest(bearer)}`);
       } catch {
         throw new OidcStateUnavailableError();
       }
-      if (raw === null) return null;
       try {
-        const [text, now] = z.tuple([z.string(), z.number()]).parse(raw);
+        const timedValue = parseRedisValueWithTime(raw);
+        if (timedValue === null) return null;
+        const [text, now] = timedValue;
         const record = tokenRecordSchema.parse(JSON.parse(text));
         if (record.digest !== digest(bearer) || record.issuedAt > now || record.expiresAt <= record.issuedAt)
           throw new Error("Token integrity failure");

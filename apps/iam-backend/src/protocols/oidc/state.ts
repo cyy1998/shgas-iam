@@ -1,4 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import {
+  GET_WITH_TIME_LUA,
+  parseRedisValueWithTime,
+  SET_PXAT_NX_LUA,
+} from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import { OidcResponseModeSchema, OidcReturnHandleSchema } from "./wire";
@@ -85,13 +90,11 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
   }
   async function readContinuation(handle: string, browserBinding: string) {
     if (!OidcReturnHandleSchema.safeParse(handle).success || !browserBinding) return null;
-    const raw = await execute(
-      "local v=redis.call('GET',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
-      `${prefix}continuation:${digest(handle)}`,
-    );
-    if (raw === null) return null;
+    const raw = await execute(GET_WITH_TIME_LUA, `${prefix}continuation:${digest(handle)}`);
     try {
-      const [text, now] = z.tuple([z.string(), z.number()]).parse(raw);
+      const timedValue = parseRedisValueWithTime(raw);
+      if (timedValue === null) return null;
+      const [text, now] = timedValue;
       const value = continuationSchema.parse(JSON.parse(text));
       if (value.expiresAt <= now || value.browserDigest !== digest(browserBinding)) return null;
       return value;
@@ -113,7 +116,7 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
     async saveCode(record: OidcCodeRecord) {
       const value = codeRecordSchema.parse(record);
       const result = await execute(
-        "return redis.call('SET',KEYS[1],ARGV[1],'PXAT',ARGV[2],'NX')",
+        SET_PXAT_NX_LUA,
         `${prefix}code:${codeDigest(value.clientId, value)}`,
         JSON.stringify(value),
         String(value.expiresAt),

@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { ClientCodeSchema } from "@iam/contracts-core";
 import type { ClientSnapshotRedis } from "./contract";
 import { ClientSnapshotInvalidationError, ClientSnapshotUnavailableError } from "./contract";
 import { GENERIC_CLIENT_CACHE_INVENTORY } from "./generic-cache";
-import { createClientSnapshotRedisStore } from "./redis-store";
+import { createClientSnapshotInvalidator } from "./invalidation";
+import { CLIENT_SNAPSHOT_INVENTORY, createClientSnapshotRedisStore } from "./redis-store";
 
 interface ClientRuntimeRestoreScanRedis {
   scan: (cursor: string, match: "MATCH", pattern: string, count: "COUNT", limit: string) => Promise<[string, string[]]>;
@@ -22,11 +21,9 @@ function add(current: number, increment: number) {
   if (!Number.isSafeInteger(next)) throw new Error("Snapshot maintenance count exceeded budget");
   return next;
 }
-export const CLIENT_SNAPSHOT_INVENTORY = [
-  "client-snapshot:v1:{*}:control",
-  "client-snapshot:v1:{*}:payload:client",
-  "client-snapshot:v1:{*}:payload:credential",
-] as const;
+
+export { CLIENT_SNAPSHOT_INVENTORY };
+
 const CLIENT_RUNTIME_INVENTORY = [...CLIENT_SNAPSHOT_INVENTORY, ...GENERIC_CLIENT_CACHE_INVENTORY];
 function inventory(redis: ClientRuntimeRestoreScanRedis) {
   return {
@@ -70,14 +67,7 @@ export function createClientSnapshotVerifier(redis: ClientRuntimeRestoreScanRedi
 export function createClientSnapshotMaintenance(redis: ClientSnapshotRedis & ClientRuntimeRestoreRepairRedis) {
   const store = createClientSnapshotRedisStore(redis);
   return {
-    async repairClient(code: string) {
-      ClientCodeSchema.parse(code);
-      try {
-        await store.invalidateClient(code, randomUUID());
-      } catch {
-        throw new ClientSnapshotInvalidationError();
-      }
-    },
+    repairClient: createClientSnapshotInvalidator(store),
     async repairAllAfterRedisRestore(confirmation: Confirmation) {
       try {
         requireStopped(confirmation);

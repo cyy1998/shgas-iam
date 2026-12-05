@@ -9,8 +9,9 @@ import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 import { createCustomSsoAuthorizationContext, type LoginContinuationInput } from "./continuation";
-import type { AcceptedAuthorization, CustomSsoStateRedis } from "./state";
-import { CustomSsoStateUnavailableError, randomHandle } from "./state";
+import type { AcceptedAuthorization } from "./state";
+import { randomHandle } from "./state";
+import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 
 interface AuthorizationInput {
   clientCode: string;

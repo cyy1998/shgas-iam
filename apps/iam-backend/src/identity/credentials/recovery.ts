@@ -17,6 +17,7 @@ import { AuthErrorCode, type PasswordResetResult, SMS_CODE_REGEX } from "@iam/co
 import { SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import type Redis from "ioredis";
+import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
 import { assertStrongPassword, type UserPasswordHelper } from "./password-hasher";
 
 interface AccountRecoveryUser {
@@ -220,21 +221,12 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
 
 export type ResetPasswordUseCase = ReturnType<typeof createResetPasswordUseCase>;
 
-type UserAuditTarget = {
-  id: number;
-  username: string;
-  name?: string | null;
-};
-
 function buildPasswordResetFailureAudit(user: UserAuditTarget, phoneNumber: string): AuditLogInput {
   return {
     action: "auth.password.reset",
     outcome: "failure",
     actorType: "anonymous",
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details: {
       phoneNumber: maskMobileForAudit(phoneNumber),
       reason: "invalid_verification_code",
@@ -247,10 +239,7 @@ function buildPasswordResetSuccessAudit(user: UserAuditTarget, phoneNumber: stri
     action: "auth.password.reset",
     outcome: "success",
     actorType: "anonymous",
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details: {
       phoneNumber: maskMobileForAudit(phoneNumber),
       passwordReset: true,
@@ -273,10 +262,7 @@ function buildPasswordResetRevocationAudit(
     action: "auth.password.reset.revoke_sessions",
     outcome: details.captureFailed || details.batchUnconfirmed || details.unfinished > 0 ? "failure" : "success",
     actorType: "anonymous",
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details: { reason: "password_reset", ...details },
   };
 }

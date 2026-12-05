@@ -37,6 +37,23 @@ export interface RegisterPurveyorContactOptions {
 class ConcurrentContactAppearedError extends Error {}
 class ConcurrentContactDisappearedError extends Error {}
 
+async function requirePurveyorPlacement(
+  facts: Pick<ReturnType<typeof bindPurveyorFacts>, "getPositionByCode" | "getOrganizationByCode">,
+  orgCode: string,
+) {
+  const [position, organization] = await Promise.all([
+    facts.getPositionByCode("P001"),
+    facts.getOrganizationByCode(orgCode),
+  ]);
+  if (organization === null) {
+    throw new OrganizationNotFoundError("供应商尚未注册");
+  }
+  if (position === null) {
+    throw new CustomError("系统基本信息缺失");
+  }
+  return { position, organization };
+}
+
 export function createRegisterPurveyorContactUseCase(
   deps: RegisterPurveyorContactDeps,
   bindFacts = bindPurveyorFacts,
@@ -56,16 +73,7 @@ export function createRegisterPurveyorContactUseCase(
           const existingUser = await facts.getUserByMobile(mobile);
           if (existingUser === null) throw new ConcurrentContactDisappearedError();
 
-          const [position, organization] = await Promise.all([
-            facts.getPositionByCode("P001"),
-            facts.getOrganizationByCode(input.orgCode),
-          ]);
-          if (organization === null) {
-            throw new OrganizationNotFoundError("供应商尚未注册");
-          }
-          if (position === null) {
-            throw new CustomError("系统基本信息缺失");
-          }
+          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
           const existingEmployment = await facts.getEmploymentByUserOrgPosId(
             existingUser.id,
             organization.id,
@@ -98,16 +106,7 @@ export function createRegisterPurveyorContactUseCase(
                     if (existingUser !== null) throw new ConcurrentContactAppearedError();
                   }
 
-                  const [position, organization] = await Promise.all([
-                    facts.getPositionByCode("P001"),
-                    facts.getOrganizationByCode(input.orgCode),
-                  ]);
-                  if (organization === null) {
-                    throw new OrganizationNotFoundError("供应商尚未注册");
-                  }
-                  if (position === null) {
-                    throw new CustomError("系统基本信息缺失");
-                  }
+                  const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
 
                   const user = await facts.setUser({
                     username: input.username,

@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
+import {
+  GET_WITH_TIME_LUA,
+  parseRedisValueWithTime,
+  SET_PXAT_NX_LUA,
+} from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { z } from "zod";
-
-export interface CustomSsoStateRedis {
-  eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
-}
+import { type CustomSsoStateRedis, CustomSsoStateUnavailableError, createCustomSsoStateRedis } from "./state-redis";
 
 const acceptedSchema = z
   .object({
@@ -37,40 +38,19 @@ export const continuationSchema = acceptedSchema
 export const randomHandle = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-export class CustomSsoStateUnavailableError extends Error {
-  readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
-  constructor(readonly outcome: "unknown" | "corrupt" = "unknown") {
-    super("Custom SSO state unavailable");
-  }
-}
+const codeLocatorSchema = z.tuple([ContinuationHandleSchema, z.uuid(), z.uuid()]);
 
 export function parseBusinessCode(code: string) {
   if (code.length > 200) return null;
-  const parts = code.split(".");
-  if (
-    parts.length !== 3 ||
-    !ContinuationHandleSchema.safeParse(parts[0]).success ||
-    !z.uuid().safeParse(parts[1]).success ||
-    !z.uuid().safeParse(parts[2]).success
-  ) {
-    return null;
-  }
-  return { codeId: parts[0]!, userSessionId: parts[1]!, clientSessionId: parts[2]! };
+  const parsed = codeLocatorSchema.safeParse(code.split("."));
+  if (!parsed.success) return null;
+  const [codeId, userSessionId, clientSessionId] = parsed.data;
+  return { codeId, userSessionId, clientSessionId };
 }
 
 /** All state is owned by this protocol. No legacy namespace or consumed record is read. */
 export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: string) {
-  const prefix = `${z
-    .string()
-    .regex(/^[\w:-]+$/u)
-    .parse(namespace)}:custom-sso:v1:`;
-  async function execute(script: string, key: string, ...args: string[]) {
-    try {
-      return await redis.eval(script, 1, key, ...args);
-    } catch {
-      throw new CustomSsoStateUnavailableError();
-    }
-  }
+  const { prefix, execute } = createCustomSsoStateRedis(redis, namespace);
   const codeKey = (clientCode: string, userSessionId: string, clientSessionId: string, codeId: string) =>
     `${prefix}code:${digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]))}`;
   const continuationKey = (handle: string) => `${prefix}continuation:${digest(handle)}`;
@@ -90,7 +70,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
     async saveCode(record: CustomSsoCodeRecord) {
       const value = codeRecordSchema.parse(record);
       const result = await execute(
-        "return redis.call('SET', KEYS[1], ARGV[1], 'PXAT', ARGV[2], 'NX')",
+        SET_PXAT_NX_LUA,
         codeKey(value.clientCode, value.userSessionId, value.clientSessionId, value.codeId),
         JSON.stringify(value),
         String(value.expiresAt),
@@ -98,17 +78,9 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       if (result !== "OK") throw new CustomSsoStateUnavailableError();
     },
     async readCode(clientCode: string, code: string) {
-      if (code.length > 200) return null;
-      const parts = code.split(".");
-      if (
-        parts.length !== 3 ||
-        !ContinuationHandleSchema.safeParse(parts[0]).success ||
-        !z.uuid().safeParse(parts[1]).success ||
-        !z.uuid().safeParse(parts[2]).success
-      ) {
-        return null;
-      }
-      const [codeId, userSessionId, clientSessionId] = parts as [string, string, string];
+      const locator = parseBusinessCode(code);
+      if (!locator) return null;
+      const { codeId, userSessionId, clientSessionId } = locator;
       const raw = await execute(
         "return redis.call('GET', KEYS[1])",
         codeKey(clientCode, userSessionId, clientSessionId, codeId),
@@ -149,13 +121,11 @@ return nil
     },
     async readContinuation(handle: string, browserBinding: string) {
       if (!ContinuationHandleSchema.safeParse(handle).success || !browserBinding) return null;
-      const raw = await execute(
-        "local v=redis.call('GET',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
-        continuationKey(handle),
-      );
-      if (raw === null) return null;
+      const raw = await execute(GET_WITH_TIME_LUA, continuationKey(handle));
       try {
-        const [text, now] = z.tuple([z.string(), z.number()]).parse(raw);
+        const timedValue = parseRedisValueWithTime(raw);
+        if (timedValue === null) return null;
+        const [text, now] = timedValue;
         const { browserDigest, ...value } = continuationSchema.parse(JSON.parse(text));
         if (value.expiresAt <= now || browserDigest !== digest(browserBinding)) return null;
         return value;

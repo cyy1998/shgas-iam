@@ -24,6 +24,7 @@ import { createSubjectAccessTransitionRepository } from "@backend/platform/db/su
 import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
 import type { UserPasswordHelper } from "./password-hasher";
 
 interface UserRequestOptions {
@@ -263,12 +264,6 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
 
 export type UserMobileBinding = ReturnType<typeof createUserMobileBinding>;
 
-type UserAuditTarget = {
-  id: number;
-  username: string;
-  name?: string | null;
-};
-
 function buildSelfPasswordChangeFailureAudit(user: UserAuditTarget): AuditLogInput {
   return {
     action: "self.password.change",
@@ -276,10 +271,7 @@ function buildSelfPasswordChangeFailureAudit(user: UserAuditTarget): AuditLogInp
     actorType: "user",
     actorUserId: user.id,
     actorUsername: user.username,
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details: {
       reason: "invalid_old_password",
     },
@@ -293,10 +285,7 @@ function buildSelfPasswordChangeSuccessAudit(user: UserAuditTarget): AuditLogInp
     actorType: "user",
     actorUserId: user.id,
     actorUsername: user.username,
-    targetType: "user",
-    targetId: user.id,
-    targetCode: user.username,
-    targetName: user.name,
+    ...userAuditTarget(user),
     details: {
       passwordChanged: true,
     },

@@ -1,17 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  createFixedWindowCounter,
+  parseFixedWindowCounterConfig,
+} from "@backend/platform/runtime/redis/fixed-window-counter";
 import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
-import { z } from "zod";
-
-const BLOCK_STATUS_SCRIPT = `
-local count = tonumber(redis.call('GET', KEYS[1]) or '0')
-if count < tonumber(ARGV[1]) then return 0 end
-return math.max(redis.call('TTL', KEYS[1]), 1)
-`;
-const RECORD_FAILURE_SCRIPT = `
-local count = redis.call('INCR', KEYS[1])
-if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-return count
-`;
 
 class ClientAuthRateLimitUnavailableError extends Error {
   readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
@@ -28,27 +20,19 @@ export function createCustomSsoClientAuthRateLimiter(options: {
   limit?: number;
   windowSeconds?: number;
 }) {
-  const namespace = z
-    .string()
-    .regex(/^[\w:-]+$/u)
-    .parse(options.namespace);
-  const limit = z
-    .number()
-    .int()
-    .positive()
-    .parse(options.limit ?? 5);
-  const windowSeconds = z
-    .number()
-    .int()
-    .positive()
-    .parse(options.windowSeconds ?? 60);
+  const { namespace, limit, windowSeconds } = parseFixedWindowCounterConfig(options);
+  const counter = createFixedWindowCounter(options.redis, { limit, windowSeconds });
 
-  async function execute(script: string, clientCode: string, ip: string, ...args: string[]) {
+  function key(clientCode: string, ip: string) {
     const identity = createHash("sha256")
       .update(JSON.stringify([clientCode, ip]))
       .digest("base64url");
+    return `${namespace}:custom-sso:client-auth-failures:${identity}`;
+  }
+
+  async function execute<T>(operation: () => Promise<T>) {
     try {
-      return await options.redis.eval(script, 1, `${namespace}:custom-sso:client-auth-failures:${identity}`, ...args);
+      return await operation();
     } catch {
       throw new ClientAuthRateLimitUnavailableError();
     }
@@ -56,16 +40,14 @@ export function createCustomSsoClientAuthRateLimiter(options: {
 
   return {
     async isBlocked(clientCode: string, ip: string) {
-      const ttl = await execute(BLOCK_STATUS_SCRIPT, clientCode, ip, String(limit));
-      if (typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl < 0)
-        throw new ClientAuthRateLimitUnavailableError();
+      const ttl = await execute(() => counter.retryAfterSeconds(key(clientCode, ip)));
       return ttl === 0 ? ({ blocked: false } as const) : ({ blocked: true, retryAfterSeconds: ttl } as const);
     },
     async recordFailure(clientCode: string, ip: string) {
-      await execute(RECORD_FAILURE_SCRIPT, clientCode, ip, String(windowSeconds));
+      await execute(() => counter.increment(key(clientCode, ip)));
     },
     async clear(clientCode: string, ip: string) {
-      await execute("return redis.call('DEL', KEYS[1])", clientCode, ip);
+      await execute(() => counter.clear(key(clientCode, ip)));
     },
   };
 }

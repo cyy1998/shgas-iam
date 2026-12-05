@@ -4,10 +4,11 @@ import type { z } from "zod";
 import { z as schemaBuilder } from "zod";
 import type { ClientSnapshotAtomicStore } from "./atomic-store";
 import type { ClientSnapshot, ClientSnapshotRedis, ClientSnapshotSource } from "./contract";
-import { ClientSnapshotInvalidationError, ClientSnapshotUnavailableError, ClientSnapshotValueSchema } from "./contract";
+import { ClientSnapshotUnavailableError, ClientSnapshotValueSchema } from "./contract";
 import type { ClientCredentialSource } from "./credentials";
 import { ClientCredentialValueSchema } from "./credentials";
 
+import { createClientSnapshotInvalidator } from "./invalidation";
 import { createClientSnapshotRedisStore } from "./redis-store";
 
 export interface ClientSnapshotsOptions {
@@ -118,14 +119,7 @@ function createClientSnapshotsWithStore(options: ClientSnapshotsOptions, store: 
             };
       },
     },
-    async invalidateClient(code: string) {
-      ClientCodeSchema.parse(code);
-      try {
-        await store.invalidateClient(code, randomUUID());
-      } catch {
-        throw new ClientSnapshotInvalidationError();
-      }
-    },
+    invalidateClient: createClientSnapshotInvalidator(store),
   };
 }
 
