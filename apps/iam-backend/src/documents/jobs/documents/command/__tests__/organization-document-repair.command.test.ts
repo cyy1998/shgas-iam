@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runOrganizationDocumentRepairCommand } from "@backend/surfaces/ops/commands/organization-document/organization-document-repair";
+import { runOrganizationDocumentRepairCommand } from "../organization";
 
 test("repair reports stage wakeups separately from publication and fails a partially delivered batch", async () => {
   const report = {

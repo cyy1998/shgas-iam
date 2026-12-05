@@ -7,13 +7,7 @@ async function main(args: string[], context: CommandContext) {
   parseArgs({ args, strict: true, allowPositionals: false, options: {} });
   const { parseEmploymentCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseEmploymentCommandEnv(context.env, context.stderr);
-  const { LoggerSourceApp } = await import("@backend/platform/runtime/logger");
-  const logger = createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
+  const logger = createCommandLogger(context, env);
   const command = createEmploymentVerifyCommandComposition(env.databaseUrl);
   try {
     logger.info({}, "Employment verification started");

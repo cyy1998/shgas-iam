@@ -8,11 +8,10 @@ import {
 } from "@iam/contracts-core";
 import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
+import { DocumentVersionSchema } from "../version";
 import { compareCodes } from "./build/user-document-build.helpers";
 
 export const USER_DOCUMENT_SCHEMA_VERSION = 2;
-
-export const DocumentSourceVersionSchema = z.string().regex(/^[1-9]\d*$/u);
 
 export function clientRoleBucketKey(clientCode: string) {
   return `c:${clientCode}`;
@@ -74,7 +73,7 @@ export const PublishedUserDocumentMetadataSchema = z
     userId: z.number().int().positive(),
     subjectIdentifier: z.uuid(),
     schemaVersion: z.literal(USER_DOCUMENT_SCHEMA_VERSION),
-    sourceVersion: DocumentSourceVersionSchema,
+    sourceVersion: DocumentVersionSchema,
     publishedAt: z.date(),
   })
   .strict();
@@ -109,7 +108,7 @@ const cacheMetadata = {
   userId: z.number().int().positive(),
   subjectIdentifier: z.uuid(),
   schemaVersion: z.literal(USER_DOCUMENT_SCHEMA_VERSION),
-  sourceVersion: DocumentSourceVersionSchema,
+  sourceVersion: DocumentVersionSchema,
   publishedAt: z.iso.datetime(),
 };
 

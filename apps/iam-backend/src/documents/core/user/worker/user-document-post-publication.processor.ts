@@ -6,16 +6,15 @@ import { inArray, sql } from "drizzle-orm";
 import type { DocumentRepairOptions } from "../../update";
 import type { PublishedUserDocument } from "../document";
 import { parsePublishedUserDocumentRow, publishedUserDocumentColumns } from "../publication/user-document-columns";
-import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE } from "../work.types";
+import {
+  assertUserDocumentPostPublicationTarget,
+  MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE,
+  type UserDocumentPostPublicationTarget,
+} from "../work.types";
 import type { UserDocumentProjectionBundle } from "./user-document-projection";
 import type { SubjectAccessRepairPort, UserDocumentRebuildLoggerPort } from "./user-document-rebuild.processor";
 
 export const USER_DOCUMENT_POST_PUBLICATION_MAX_ATTEMPTS = 5;
-
-export interface UserDocumentPostPublicationRequest {
-  readonly userId: number;
-  readonly version: string;
-}
 
 export interface UserDocumentPostPublicationReport {
   selected: number;
@@ -25,7 +24,7 @@ export interface UserDocumentPostPublicationReport {
   exhausted: number;
 }
 
-interface PostPublicationClaim extends UserDocumentPostPublicationRequest {
+interface PostPublicationClaim extends UserDocumentPostPublicationTarget {
   readonly token: string;
 }
 
@@ -128,7 +127,7 @@ export function createUserDocumentPostPublicationProcessor<
         state.post_publication_token::text AS token`);
   }
 
-  async function claimRequests(requests: readonly UserDocumentPostPublicationRequest[]) {
+  async function claimRequests(requests: readonly UserDocumentPostPublicationTarget[]) {
     return await input.db.transaction(async (tx) => {
       await setMetadataBudgets(tx);
       // Lock in the same order as publication before any multi-row update.
@@ -211,7 +210,7 @@ export function createUserDocumentPostPublicationProcessor<
     }
   }
 
-  function warnExhausted(request: UserDocumentPostPublicationRequest) {
+  function warnExhausted(request: UserDocumentPostPublicationTarget) {
     input.logger.warn(
       { userId: request.userId, version: request.version, maxAttempts: USER_DOCUMENT_POST_PUBLICATION_MAX_ATTEMPTS },
       "User Document post-publication attempts exhausted; explicit retry required",
@@ -335,7 +334,7 @@ export function createUserDocumentPostPublicationProcessor<
     );
   }
 
-  async function processMany(raw: readonly UserDocumentPostPublicationRequest[]) {
+  async function processMany(raw: readonly UserDocumentPostPublicationTarget[]) {
     const requests = normalizeRequests(raw);
     const report = emptyReport(requests.length);
     for (let offset = 0; offset < requests.length; offset += batchSize) {
@@ -361,8 +360,8 @@ export function createUserDocumentPostPublicationProcessor<
       };
     },
     processMany,
-    async retryExhausted(options: UserDocumentPostPublicationRequest & { staleBefore: Date; signal?: AbortSignal }) {
-      normalizeRequests([options]);
+    async retryExhausted(options: UserDocumentPostPublicationTarget & { staleBefore: Date; signal?: AbortSignal }) {
+      assertUserDocumentPostPublicationTarget(options);
       if (!Number.isFinite(options.staleBefore.getTime()))
         throw new RangeError("Explicit retry requires a valid staleBefore");
       options.signal?.throwIfAborted();
@@ -449,16 +448,10 @@ export function createUserDocumentPostPublicationProcessor<
   };
 }
 
-function normalizeRequests(raw: readonly UserDocumentPostPublicationRequest[]) {
-  const requests = new Map<number, UserDocumentPostPublicationRequest>();
+function normalizeRequests(raw: readonly UserDocumentPostPublicationTarget[]) {
+  const requests = new Map<number, UserDocumentPostPublicationTarget>();
   for (const request of raw) {
-    if (
-      !Number.isSafeInteger(request.userId) ||
-      request.userId < 1 ||
-      typeof request.version !== "string" ||
-      !/^[1-9]\d*$/u.test(request.version)
-    )
-      throw new TypeError("User Document post-publication requires a positive target and canonical version");
+    assertUserDocumentPostPublicationTarget(request);
     const previous = requests.get(request.userId);
     if (!previous || BigInt(request.version) > BigInt(previous.version)) requests.set(request.userId, request);
   }

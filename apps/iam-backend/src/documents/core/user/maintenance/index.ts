@@ -1,3 +1,4 @@
+export { isDocumentVersion } from "../../version";
 export {
   createCurrentUserDocumentPostgresReadiness,
   createCurrentUserDocumentReadiness,

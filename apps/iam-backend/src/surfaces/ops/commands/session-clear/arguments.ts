@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { hasRepeatedLongOptions } from "../arguments";
+import { parseCommandDeadline } from "../deadline-option";
 
 export function parseSessionClearArgs(argv: string[]) {
   const args = argv.filter((arg) => arg !== "--");
@@ -18,8 +20,7 @@ export function parseSessionClearArgs(argv: string[]) {
       "deadline-ms": { type: "string" },
     },
   });
-  const flags = args.filter((value) => value.startsWith("--")).map((value) => value.split("=")[0]);
-  if (new Set(flags).size !== flags.length || positionals.length !== 1 || !values["writers-stopped"] || !values.drained)
+  if (hasRepeatedLongOptions(args) || positionals.length !== 1 || !values["writers-stopped"] || !values.drained)
     throw new Error("Explicit stopped and drained scope required");
   const mode = z.enum(["inventory", "apply", "verify"]).parse(positionals[0]);
   const layout = z.literal("unified").parse(values.layout);
@@ -37,9 +38,6 @@ export function parseSessionClearArgs(argv: string[]) {
   ) {
     throw new Error("Maintenance scope is incomplete");
   }
-  const deadlineMs =
-    values["deadline-ms"] === undefined
-      ? 300_000
-      : z.coerce.number().int().positive().max(300_000).parse(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"], 300_000);
   return { mode, layout, owner, kernelNamespace, customNamespace, oidcNamespace, deadlineMs };
 }

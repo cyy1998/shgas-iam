@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import type { OrganizationDocumentVerificationReport } from "@backend/documents/core/organization/maintenance";
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
+import { type CommandContext, createCommandLogger, runDocumentCommand } from "@backend/surfaces/ops/command-context";
 import { parseCommandDeadline } from "../deadline-option";
 
 export async function runOrganizationDocumentVerifyCommand(
@@ -28,13 +28,7 @@ async function main(args: string[], context: CommandContext) {
   const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
   const { parseOrganizationDocumentVerifyCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseOrganizationDocumentVerifyCommandEnv(context.env, context.stderr);
-  const { LoggerSourceApp } = await import("@backend/platform/runtime/logger");
-  const logger = createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
+  const logger = createCommandLogger(context, env);
   const { createOrganizationDocumentVerifyCommandComposition } = await import("@backend/surfaces/ops/bootstrap");
   const composition = createOrganizationDocumentVerifyCommandComposition({
     logger,
@@ -51,12 +45,9 @@ async function main(args: string[], context: CommandContext) {
 }
 
 export async function run(args: string[], context: CommandContext = process) {
-  try {
-    await main(args, context);
-  } catch {
-    context.exitCode = context.exitCode || 1;
-    context.stderr.write(
-      "Organization document verification failed; keep maintenance active and inspect the full report.\n",
-    );
-  }
+  await runDocumentCommand(
+    context,
+    "Organization document verification failed; keep maintenance active and inspect the full report.",
+    () => main(args, context),
+  );
 }

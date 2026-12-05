@@ -5,9 +5,8 @@ import { initializeSourceFacts } from "@backend/directory/initialization/source"
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import { DocumentFactsCacheRecordSchema } from "@backend/documents/core/user/subject-facts";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
-import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/command";
 import { SubjectAccessRecordSchema } from "@backend/identity/subject-access";
-import { SUBJECT_ACCESS_REDIS_KEY_PREFIX } from "@backend/identity/subject-access/redis";
+import { createSubjectAccessBootstrap, SUBJECT_ACCESS_REDIS_KEY_PREFIX } from "@backend/identity/subject-access/redis";
 import { UserDocumentWorkStatus, userDocumentRebuildStates } from "@backend/platform/db/schema/public";
 import { completePublishedInitializationAccess } from "@backend/surfaces/ops/bootstrap";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
@@ -131,7 +130,7 @@ test("PG 已发布但 Redis Facts 缺失时不种 Barrier", async () => {
 
 test("PG 新版本与旧 Redis Facts 不一致时保留已有 Barrier 代际", async () => {
   await publish();
-  const { bootstrap } = createDocumentSubjectAccess({ redis: redis!.writer, clock });
+  const bootstrap = createSubjectAccessBootstrap({ redis: redis!.writer, random: { uuid: randomUUID } });
   await bootstrap.seedMany([{ subjectIdentifier: source.subjectIdentifier, state: "enabled" }], clock.nowDate());
   const before = await redis!.observer.get(barrierKey);
   await publish("2", false);
@@ -196,7 +195,7 @@ test("完整 publication 后种缺失 Barrier，重复执行保留 PG/Facts/Barr
   expect(first.output).toContain('"access":"verified"');
   expect(first.output).toContain('"seeded":1');
   const initialBarrier = await redis!.observer.get(barrierKey);
-  const { bootstrap } = createDocumentSubjectAccess({ redis: redis!.writer, clock });
+  const bootstrap = createSubjectAccessBootstrap({ redis: redis!.writer, random: { uuid: randomUUID } });
   const inspected = await bootstrap.inspectMany([source.subjectIdentifier]);
   expect(inspected[0]).toMatchObject({
     status: "valid",
@@ -215,7 +214,7 @@ test("完整 publication 后种缺失 Barrier，重复执行保留 PG/Facts/Barr
 
 test("已有 enabled Barrier 的原 transitionId/updatedAt 保持原样", async () => {
   await publish();
-  const { bootstrap } = createDocumentSubjectAccess({ redis: redis!.writer, clock });
+  const bootstrap = createSubjectAccessBootstrap({ redis: redis!.writer, random: { uuid: randomUUID } });
   await bootstrap.seedMany(
     [{ subjectIdentifier: source.subjectIdentifier, state: "enabled" }],
     new Date("2026-08-01T00:00:00Z"),

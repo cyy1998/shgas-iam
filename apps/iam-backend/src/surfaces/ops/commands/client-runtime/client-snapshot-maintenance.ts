@@ -3,14 +3,12 @@ import {
   createClientSnapshotMaintenance,
   createClientSnapshotVerifier,
 } from "@backend/identity/client-snapshot/maintenance";
-import {
-  createOfflineMaintenanceRedis,
-  runMaintenanceCommandWithLifecycle,
-} from "@backend/platform/runtime/maintenance";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
-import { parseOfflineMaintenanceEnv } from "@backend/surfaces/ops/env";
+import { runOfflineRedisCommand } from "@backend/surfaces/ops/offline-redis-command";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
+import { hasRepeatedLongOptions } from "../arguments";
+import { parseCommandDeadline } from "../deadline-option";
 
 export function parseClientSnapshotMaintenanceArgs(argv: string[]) {
   const mode = z.enum(["repair", "verify"]).parse(argv[0]);
@@ -27,8 +25,7 @@ export function parseClientSnapshotMaintenanceArgs(argv: string[]) {
       "deadline-ms": { type: "string" },
     },
   });
-  const flags = args.filter((value) => value.startsWith("--")).map((value) => value.split("=")[0]);
-  if (new Set(flags).size !== flags.length) throw new Error("Repeated maintenance input");
+  if (hasRepeatedLongOptions(args)) throw new Error("Repeated maintenance input");
   const clientCode = values["client-code"] === undefined ? undefined : ClientCodeSchema.parse(values["client-code"]);
   if (
     clientCode
@@ -37,19 +34,14 @@ export function parseClientSnapshotMaintenanceArgs(argv: string[]) {
   ) {
     throw new Error("Explicit maintenance scope required");
   }
-  const deadlineMs =
-    values["deadline-ms"] === undefined
-      ? clientCode
-        ? 10_000
-        : 300_000
-      : z.coerce.number().int().positive().max(300_000).parse(values["deadline-ms"]);
+  const deadlineMs = parseCommandDeadline(values["deadline-ms"], clientCode ? 10_000 : 300_000);
   return { mode, clientCode, deadlineMs };
 }
 
 export async function runClientSnapshotMaintenance(
   args: string[],
   environment: NodeJS.ProcessEnv,
-  signals?: Parameters<typeof runMaintenanceCommandWithLifecycle>[0]["signals"],
+  signals?: Parameters<typeof runOfflineRedisCommand>[0]["signals"],
 ) {
   let input: ReturnType<typeof parseClientSnapshotMaintenanceArgs>;
   try {
@@ -75,18 +67,12 @@ export async function runClientSnapshotMaintenance(
     scope: input.clientCode ? "client-protocol-snapshot" : "all-client-runtime-caches",
     ...(input.clientCode ? { clientCode: input.clientCode } : {}),
   };
-  let connection: ReturnType<typeof createOfflineMaintenanceRedis> | undefined;
   try {
-    await runMaintenanceCommandWithLifecycle({
+    await runOfflineRedisCommand({
       signals,
       deadlineMs: input.deadlineMs,
-      shutdown: async () => {
-        connection?.close();
-      },
-      run: async (signal) => {
-        connection = createOfflineMaintenanceRedis(parseOfflineMaintenanceEnv(environment), signal);
-        await connection.connect();
-        const redis = connection.redis;
+      environment,
+      run: async (redis, signal) => {
         if (input.mode === "verify") {
           const verifier = createClientSnapshotVerifier({
             scan: async (cursor, match, pattern, count, limit) =>

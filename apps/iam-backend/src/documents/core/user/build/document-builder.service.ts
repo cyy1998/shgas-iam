@@ -1,5 +1,6 @@
 import { OrganizationResponsibilityIntegrityError } from "@backend/directory/assignment-resolution/organization-responsibility";
-import { DocumentSourceVersionSchema, type PublishedUserDocument } from "../document";
+import { DocumentVersionSchema } from "../../version";
+import type { PublishedUserDocument } from "../document";
 import { UserDocumentSourceIntegrityError } from "./document-build.error";
 import type { DocumentBuildRepository } from "./document-build.repository";
 import {
@@ -29,7 +30,7 @@ export function createDocumentBuilder(deps: DocumentBuilderDeps) {
     for (const target of targets) {
       if (!Number.isSafeInteger(target.userId) || target.userId < 1)
         throw new TypeError("Document target ID must be positive");
-      const version = DocumentSourceVersionSchema.parse(target.sourceVersion);
+      const version = DocumentVersionSchema.parse(target.sourceVersion);
       if (versions.has(target.userId) && versions.get(target.userId) !== version)
         throw new Error("Document build contains conflicting versions");
       if (rejectDuplicates && versions.has(target.userId)) throw new Error("Document build contains duplicate targets");

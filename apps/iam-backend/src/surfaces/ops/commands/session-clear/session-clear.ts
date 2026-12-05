@@ -1,10 +1,6 @@
 import { createSessionClearMaintenance } from "@backend/identity/session-management/offline";
-import {
-  createOfflineMaintenanceRedis,
-  runMaintenanceCommandWithLifecycle,
-} from "@backend/platform/runtime/maintenance";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
-import { parseOfflineMaintenanceEnv } from "@backend/surfaces/ops/env";
+import { runOfflineRedisCommand } from "@backend/surfaces/ops/offline-redis-command";
 import { parseSessionClearArgs } from "./arguments";
 
 async function main(args: string[], context: CommandContext) {
@@ -31,18 +27,14 @@ async function main(args: string[], context: CommandContext) {
       unknown?: number;
     }>,
   };
-  let connection: ReturnType<typeof createOfflineMaintenanceRedis> | undefined;
   try {
-    await runMaintenanceCommandWithLifecycle({
+    await runOfflineRedisCommand({
       signals: context,
       deadlineMs: input.deadlineMs,
-      shutdown: async () => {
-        connection?.close();
-      },
-      run: async (signal) => {
-        connection = createOfflineMaintenanceRedis(parseOfflineMaintenanceEnv(context.env, context.stderr), signal);
-        await connection.connect();
-        for (const owner of createSessionClearMaintenance(connection.redis, input, signal)) {
+      environment: context.env,
+      stderr: context.stderr,
+      run: async (redis, signal) => {
+        for (const owner of createSessionClearMaintenance(redis, input, signal)) {
           signal.throwIfAborted();
           try {
             const result = await owner.run();

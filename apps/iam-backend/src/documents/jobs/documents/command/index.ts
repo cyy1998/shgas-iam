@@ -1,3 +1,3 @@
-export { createOrganizationDocumentCommandComposition } from "./organization";
-export { createDocumentSubjectAccess } from "./subject-access";
-export { createUserDocumentCommandComposition } from "./user";
+export { createOrganizationDocumentCommandComposition, executeOrganizationDocumentRepair } from "./organization";
+export { createDocumentSubjectAccessRecovery } from "./subject-access";
+export { createUserDocumentCommandComposition, executeUserDocumentRepair } from "./user";

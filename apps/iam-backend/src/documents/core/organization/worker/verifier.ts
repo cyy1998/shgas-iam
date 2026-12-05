@@ -8,6 +8,8 @@ import {
 } from "@backend/platform/db/schema/public";
 import { asc, sql } from "drizzle-orm";
 import { ZodError, z } from "zod";
+import { hasCompletedReceipt, hasDuplicateReceiptTargets, isRebuildReceiptSatisfied } from "../../update/receipts";
+import { DocumentVersionSchema } from "../../version";
 import {
   organizationDocumentColumns,
   organizationDocumentRowColumns,
@@ -204,7 +206,7 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             changes.map((row) => [
               row.id,
               z
-                .object({ targetId: z.number().int().positive(), version: z.string().regex(/^[1-9]\d*$/u) })
+                .object({ targetId: z.number().int().positive(), version: DocumentVersionSchema })
                 .array()
                 .safeParse(row.rebuildRequests),
             ]),
@@ -217,7 +219,7 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
               !requests?.success ||
               (row.organizationId !== null &&
                 !requests.data.some((request) => request.targetId === row.organizationId)) ||
-              new Set(requests.data.map((request) => request.targetId)).size !== requests.data.length
+              hasDuplicateReceiptTargets(requests.data)
             );
           });
           if (invalidChangeReceipts.length)
@@ -232,16 +234,10 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
             return (
               row.status === "processed" &&
               requests?.success === true &&
-              requests.data.some((request) => {
-                const work = dirtyById.get(request.targetId);
-                const publication = storedById.get(request.targetId);
-                return (
-                  !work ||
-                  !publication ||
-                  BigInt(work.version) < BigInt(request.version) ||
-                  BigInt(publication.sourceVersion) < BigInt(request.version)
-                );
-              })
+              requests.data.some(
+                ({ targetId, version }) =>
+                  !isRebuildReceiptSatisfied(version, dirtyById.get(targetId), storedById.get(targetId)),
+              )
             );
           });
           if (unfulfilledChanges.length)
@@ -300,20 +296,6 @@ export function createOrganizationDocumentVerifier(input: { db: Database; clock?
 function outboxOrganizationIds(changes: readonly { organizationId: number | null }[]) {
   const ids = changes.flatMap(({ organizationId }) => (organizationId === null ? [] : [organizationId]));
   return [...new Set(ids)].sort((left, right) => left - right);
-}
-
-function hasCompletedReceipt(row: {
-  processedAt: Date | null;
-  processingToken: string | null;
-  processingStartedAt: Date | null;
-  lastError: string | null;
-}) {
-  return (
-    row.processedAt !== null &&
-    row.processingToken === null &&
-    row.processingStartedAt === null &&
-    row.lastError === null
-  );
 }
 
 export type OrganizationDocumentVerifier = ReturnType<typeof createOrganizationDocumentVerifier>;

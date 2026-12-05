@@ -2,7 +2,7 @@ import type { DbClient } from "@backend/platform/db";
 import { organizationDocuments as table } from "@backend/platform/db/schema/public";
 import type { DocumentPage, DocumentSelectionPlan, DocumentSort } from "@iam/contracts-directory";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { directoryOrderBy, readDirectoryPage } from "../../query/directory-page";
+import { readDirectoryResults } from "../../query/directory-page";
 import { DirectoryIntegrityError } from "../../query/directory-search";
 import { organizationDocumentRowSelection } from "../columns";
 import type { OrganizationDocument } from "../schema";
@@ -46,23 +46,15 @@ export function createOrganizationDocumentQueryRepository(db: DbClient) {
           direction,
         })) ?? [];
       const selection = selectOrganizationFields(plan);
-      if (pagination !== undefined) {
-        return await readDirectoryPage(db, {
-          table,
-          id: table.organizationId,
-          where: condition,
-          order,
-          pagination,
-          selection,
-        });
-      }
-      const rows = await db
-        .select(selection)
-        .from(table)
-        .where(condition)
-        .orderBy(...directoryOrderBy(order, table.organizationId))
-        .limit(ORGANIZATION_DOCUMENT_RESULT_LIMIT + 1);
-      return { rows, total: rows.length };
+      return await readDirectoryResults(db, {
+        table,
+        id: table.organizationId,
+        where: condition,
+        order,
+        selection,
+        pagination,
+        resultLimit: ORGANIZATION_DOCUMENT_RESULT_LIMIT,
+      });
     },
   };
 }

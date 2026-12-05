@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
+import { type CommandContext, createCommandLogger, runDocumentCommand } from "@backend/surfaces/ops/command-context";
 import { parseCommandDeadline } from "../deadline-option";
 
 export interface UserDocumentBackfillCommandDeps {
@@ -40,13 +40,7 @@ async function main(args: string[], context: CommandContext) {
     values["batch-size"] === undefined ? env.userDocument.backfillBatchSize : Number(values["batch-size"]);
   if (!Number.isSafeInteger(batchSize) || batchSize < 1)
     throw new RangeError("batchSize must be a positive safe integer");
-  const { LoggerSourceApp } = await import("@backend/platform/runtime/logger");
-  const logger = createCommandLogger(context, {
-    nodeEnv: env.nodeEnv,
-    logLevel: env.log.level,
-    logFormat: env.log.format,
-    sourceApp: LoggerSourceApp.Ops,
-  });
+  const logger = createCommandLogger(context, env);
   const { createUserDocumentCommandComposition } = await import("@backend/documents/jobs/documents/command");
   let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
   await runMaintenanceCommandWithLifecycle({
@@ -70,10 +64,7 @@ async function main(args: string[], context: CommandContext) {
   });
 }
 export async function run(args: string[], context: CommandContext = process) {
-  try {
-    await main(args, context);
-  } catch {
-    context.exitCode = context.exitCode || 1;
-    context.stderr.write("User Document backfill failed; durable work remains for retry.\n");
-  }
+  await runDocumentCommand(context, "User Document backfill failed; durable work remains for retry.", () =>
+    main(args, context),
+  );
 }

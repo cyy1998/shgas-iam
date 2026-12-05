@@ -1,6 +1,7 @@
 import { organizationDocuments } from "@backend/platform/db/schema/public";
 import { getColumns, sql } from "drizzle-orm";
 import { z } from "zod";
+import { DocumentVersionSchema } from "../version";
 import {
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
   type OrganizationDocument,
@@ -49,7 +50,7 @@ export function organizationDocumentRowColumns({
 const publicationMetadataSchema = z.object({
   organizationId: z.number().int().positive(),
   schemaVersion: z.literal(ORGANIZATION_DOCUMENT_SCHEMA_VERSION),
-  sourceVersion: z.string().regex(/^[1-9]\d*$/u),
+  sourceVersion: DocumentVersionSchema,
   rebuiltAt: z.date(),
   searchVisible: z.boolean(),
   attributesPresent: z.boolean(),

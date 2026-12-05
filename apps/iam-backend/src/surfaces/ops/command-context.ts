@@ -1,5 +1,4 @@
-import { createLogger, type LoggerConfig } from "@backend/platform/runtime/logger";
-
+import { createLogger, type LogFormat, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import type { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 
 type CommandSignals = NonNullable<Parameters<typeof runMaintenanceCommandWithLifecycle>[0]["signals"]>;
@@ -11,6 +10,23 @@ export type CommandContext = CommandSignals & {
   logger?: typeof createLogger;
 };
 
-export function createCommandLogger(context: CommandContext, config: LoggerConfig) {
-  return (context.logger ?? createLogger)(config);
+export function createCommandLogger(
+  context: CommandContext,
+  env: { nodeEnv: string; log: { level: string; format: LogFormat } },
+) {
+  return (context.logger ?? createLogger)({
+    nodeEnv: env.nodeEnv,
+    logLevel: env.log.level,
+    logFormat: env.log.format,
+    sourceApp: LoggerSourceApp.Ops,
+  });
+}
+
+export async function runDocumentCommand(context: CommandContext, errorMessage: string, run: () => Promise<void>) {
+  try {
+    await run();
+  } catch {
+    context.exitCode = context.exitCode || 1;
+    context.stderr.write(`${errorMessage}\n`);
+  }
 }

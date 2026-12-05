@@ -76,6 +76,20 @@ test("repair reports exhausted obligations and executes only an explicitly selec
   expect(info).toHaveBeenCalledWith(expect.objectContaining({ ...stage, force: true }), publicationLog);
 });
 
+test("rejects an invalid targeted retry before reaping Subject Access transitions", async () => {
+  const { deps, reapStalePending } = fixture();
+  const retryPostPublication = mock(async () => ({ enqueued: 0, failed: 0, exhausted: 0 }));
+  const failure = await captureRejection(
+    repairUserDocument(
+      { ...deps, maintenance: { ...deps.maintenance, retryPostPublication } },
+      { retryPostPublication: { userId: 7, version: "01" } },
+    ),
+  );
+  expect(failure).toBeInstanceOf(TypeError);
+  expect(reapStalePending).not.toHaveBeenCalled();
+  expect(retryPostPublication).not.toHaveBeenCalled();
+});
+
 test("repair rejects and reports a failed durable post-publication stage", async () => {
   const stage = { enqueued: 0, failed: 1, postPublication: { selected: 1, completed: 0, failed: 1 } };
   const { deps, info } = fixture({ documents: stage });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { verifyEmployments } from "@backend/directory/employment/verify";
 import {
@@ -16,8 +17,8 @@ import {
   createDocumentFactsCacheRecord,
   createSubjectFactsRedisInspector,
 } from "@backend/documents/core/user/subject-facts";
-import { createDocumentSubjectAccess } from "@backend/documents/jobs/documents/command";
 import { completeInitializationAccess } from "@backend/identity/account-lifecycle/initialization";
+import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { createOwnedDatabase, type Database } from "@backend/platform/db";
 import { type AuditActionMaintenanceMode, runAuditActionMaintenance } from "@backend/platform/db/audit";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
@@ -157,7 +158,7 @@ export function createUserDocumentReadinessCommandComposition(options: {
     ? createCurrentUserDocumentRedisAccessReadiness({
         ...verifierInput,
         subjectFactsRedis: redis.redis,
-        subjectAccessBootstrap: createDocumentSubjectAccess({ redis: redis.redis, clock }).bootstrap,
+        subjectAccessBootstrap: createSubjectAccessBootstrap({ redis: redis.redis, random: { uuid: randomUUID } }),
       })
     : createCurrentUserDocumentPostgresReadiness(verifierInput);
   let closing: Promise<void> | undefined;
@@ -212,7 +213,7 @@ export async function completePublishedInitializationAccess(input: {
   signal?: AbortSignal;
 }) {
   const { db, runtime, source, config, signal } = input;
-  const { bootstrap } = createDocumentSubjectAccess(runtime);
+  const bootstrap = createSubjectAccessBootstrap({ redis: runtime.redis, random: { uuid: randomUUID } });
   const readinessInput = { db, clock: runtime.clock, config: { buildBatchSize: config.buildBatchSize } };
   const postgres = createCurrentUserDocumentPostgresReadiness(readinessInput);
   const access = createCurrentUserDocumentRedisAccessReadiness({

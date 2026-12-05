@@ -5,6 +5,7 @@ import { applyTransactionTimeouts } from "@backend/platform/db/sql";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import { isDocumentVersion } from "../version";
 import { createDocumentBatchRebuilder, type DocumentBuildResult } from "./batch-rebuild";
 
 export type {
@@ -77,12 +78,7 @@ export interface DocumentRepairStageReport {
 }
 
 export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): DocumentRebuildRequest {
-  if (
-    !Number.isSafeInteger(value.targetId) ||
-    value.targetId < 1 ||
-    typeof value.version !== "string" ||
-    !/^[1-9]\d*$/u.test(value.version)
-  )
+  if (!Number.isSafeInteger(value.targetId) || value.targetId < 1 || !isDocumentVersion(value.version))
     throw new TypeError("Document rebuild requires a positive target and canonical version");
   return value;
 }
