@@ -1,4 +1,4 @@
-import { LoggerSourceApp } from "@backend/platform/runtime/logger";
+import { getLoggerSourceApp } from "@backend/platform/runtime/logger";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { ApiReferenceConfiguration } from "@scalar/hono-api-reference";
 import { Scalar as ScalarHonoAPIReference } from "@scalar/hono-api-reference";
@@ -13,6 +13,7 @@ import { createErrorHandler, type DescribeHandledError, type RedactLogPath } fro
 import notFound from "../middlewares/not-found-handler";
 import { createRouter } from "./create-router";
 import type { AppConfig, MiddlewareWithExcept, OpenAPIConfig, TierConfig, TierMiddleware } from "./define-config";
+import { getRequestLogContext, getRequestLogger } from "./request-context";
 
 export type AnyRouter = OpenAPIHono<any>;
 type TierApps = Array<{ tierApp: AnyRouter; tier: TierConfig; basePath: string }>;
@@ -32,7 +33,6 @@ function resolveTierBasePath(tier: TierConfig, config: AppConfig): string {
   }
 
   const prefix = config.prefix ?? "/api";
-  // const version = config.version ? `/${config.version}` : "";
   return `${prefix}/${tier.name}`;
 }
 
@@ -57,14 +57,9 @@ function resolveTierMiddlewares(
     return tier.middlewares;
   }
   const dirName = tier.routeDir ?? tier.name;
-  return Object.values(
-    Object.fromEntries(
-      Object.entries(allMiddlewares).filter(([path]) => {
-        const match = path.match(/[/\\]+routes[/\\]+([^/\\]+)[/\\]+/);
-        return match?.[1] === dirName;
-      }),
-    ),
-  ).flatMap((mod) => mod.default);
+  return Object.entries(allMiddlewares)
+    .filter(([path]) => isTierRouteModulePath(path, dirName))
+    .flatMap(([, mod]) => mod.default);
 }
 
 /** Type guard / 类型守卫 */
@@ -77,20 +72,6 @@ function resolveEnabled(enabled: OpenAPIConfig["enabled"], env: Record<string, u
   if (typeof enabled === "function") return enabled(env);
   if (typeof enabled === "boolean") return enabled;
   return env.NODE_ENV !== "production";
-}
-
-function getHeader(c: Context, name: string): string | undefined {
-  return c.req.header(name) ?? c.req.header(name.toLowerCase());
-}
-
-function getSourceApp(logger: Logger) {
-  const sourceApp = logger.bindings?.().sourceApp;
-  return typeof sourceApp === "string" ? sourceApp : LoggerSourceApp.Api;
-}
-
-function getRoutePath(c: Context) {
-  const request = c.req as typeof c.req & { routePath?: string };
-  return request.routePath ?? c.req.path;
 }
 
 function getResponseStatus(c: Context) {
@@ -106,18 +87,15 @@ function createIamRequestLogger(
     await next();
     const durationMs = Math.round(performance.now() - startedAt);
     const statusCode = getResponseStatus(c);
-    const logger = c.get("logger" as never) as Pick<Logger, "info" | "warn" | "error">;
+    const logger = getRequestLogger(c);
     const level = getStatusLogLevel(statusCode);
     const redactedPath = redactLogPath?.(c.req.path, c.req.method);
 
-    logger[level](
+    logger?.[level](
       buildHttpRequestLogFields({
         sourceApp,
-        requestId: c.get("requestId" as never),
-        readHeader: (name) => getHeader(c, name),
-        method: c.req.method,
-        path: redactedPath ?? c.req.path,
-        route: redactedPath ?? getRoutePath(c),
+        ...getRequestLogContext(c, redactedPath),
+        readHeader: (name) => c.req.header(name),
         statusCode,
         durationMs,
       }),
@@ -177,7 +155,7 @@ export default function createApp(config: AppConfig, options: CreateAppOptions) 
 
   app.use(requestId());
   app.use(pinoLogger({ pino: options.logger, http: false }));
-  app.use(createIamRequestLogger(getSourceApp(options.logger), options.redactLogPath));
+  app.use(createIamRequestLogger(getLoggerSourceApp(options.logger), options.redactLogPath));
 
   app.notFound(notFound);
   app.onError(createErrorHandler(options.logger, options.redactLogPath, options.describeHandledError));

@@ -1,5 +1,7 @@
 import type { LoggerOptions, TransportTargetOptions } from "pino";
 import pino from "pino";
+import type { z } from "zod";
+import type { logFormatSchema } from "../env-schema";
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -15,7 +17,7 @@ export const LoggerSourceApp = {
 
 export type LoggerSourceAppValue = (typeof LoggerSourceApp)[keyof typeof LoggerSourceApp];
 
-export type LogFormat = "auto" | "json" | "pretty";
+export type LogFormat = z.output<ReturnType<typeof logFormatSchema>>;
 
 export type ResolvedLogFormat = Exclude<LogFormat, "auto">;
 

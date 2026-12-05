@@ -1,7 +1,7 @@
 import {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,
-  expireCustomSsoCookies,
+  expireSessionCookies,
   mapRetryableUnavailableError,
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
@@ -57,7 +57,7 @@ export function createLocalSessionAuthzHandler(deps: {
         !(error instanceof CustomSsoRequestMismatchError) &&
         localSessionCookie !== undefined
       ) {
-        expireCustomSsoCookies(c, [localSessionCookieName]);
+        expireSessionCookies(c, [localSessionCookieName]);
       }
       throw error;
     }

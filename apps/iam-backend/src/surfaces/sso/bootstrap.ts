@@ -29,6 +29,7 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
+import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -111,7 +112,9 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     await ownedDb.close(5);
   }
 
-  try {
+  return runWithCleanupOnError(createApplication, close, "SSO API startup and cleanup failed");
+
+  function createApplication() {
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       ...env.sessionKernel,
@@ -210,13 +213,6 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     };
     const app = createApp(appConfig, { env, logger, routes, middlewares: {}, redactLogPath: redactRetiredLoginPath });
     return { app, port: env.port, hostname: env.hostname, logger, close };
-  } catch (error) {
-    try {
-      await close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "SSO API startup and cleanup failed");
-    }
-    throw error;
   }
 }
 
@@ -432,44 +428,23 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
 
 export async function startSsoApi() {
   const { app, close, logger, port, hostname } = await createSsoApiApp();
-  const server = await bind();
-
-  async function bind() {
-    try {
-      return Bun.serve({ hostname, port, fetch: app.fetch });
-    } catch (error) {
-      try {
-        await close();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "SSO API listen and cleanup failed");
-      }
-      throw error;
-    }
-  }
-
-  let stopping = false;
-  function stop() {
-    if (stopping) return;
-    stopping = true;
-    void (async () => {
-      try {
-        await server.stop(false);
-      } finally {
-        await close();
-      }
-    })().then(
-      () => {
-        logger.info({ event: "sso.api.stopped" }, "SSO API stopped");
-        process.exit(0);
-      },
-      () => {
-        logger.error({ event: "sso.api.shutdown_failed" }, "SSO API shutdown failed");
-        process.exit(1);
-      },
-    );
-  }
-
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  logger.info({ event: "sso.api.started", port: server.port }, `server: http://localhost:${server.port}`);
+  const { stopped } = await serveHttpServer({
+    listen: { hostname, port, fetch: app.fetch },
+    close,
+    listenFailureMessage: "SSO API listen and cleanup failed",
+    oncePerSignal: true,
+    drainTimeoutMs: null,
+    onStarted: (server) =>
+      logger.info({ event: "sso.api.started", port: server.port }, `server: http://localhost:${server.port}`),
+  });
+  void stopped.then(
+    () => {
+      logger.info({ event: "sso.api.stopped" }, "SSO API stopped");
+      process.exit(0);
+    },
+    () => {
+      logger.error({ event: "sso.api.shutdown_failed" }, "SSO API shutdown failed");
+      process.exit(1);
+    },
+  );
 }

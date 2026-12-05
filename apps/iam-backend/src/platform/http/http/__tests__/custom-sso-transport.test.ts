@@ -3,9 +3,7 @@ import {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,
   encodeCustomSsoClientCode,
-  expireCustomSsoCookies,
 } from "@backend/platform/http/http";
-import { Hono } from "hono";
 
 test("round-trips opaque Client codes and rejects malformed percent encoding", () => {
   const clientCode = "legacy:客户端/!%";
@@ -14,20 +12,6 @@ test("round-trips opaque Client codes and rejects malformed percent encoding", (
   expect(decodeCustomSsoClientCode(encoded)).toBe(clientCode);
   expect(decodeCustomSsoClientCode("%E5%")).toBeNull();
   expect(customSsoLocalSessionCookieName(clientCode)).toBe(`local_${encoded}_session`);
-});
-
-test("expires only the named session cookies at the root path", async () => {
-  const app = new Hono();
-  app.get("/", (c) => {
-    expireCustomSsoCookies(c, ["local_gateway_session"]);
-    return c.text("done");
-  });
-  const response = await app.request("/", {
-    headers: { Cookie: "global_session=root; local_gateway_session=local" },
-  });
-  expect(response.headers.getSetCookie()).toEqual([
-    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax",
-  ]);
 });
 
 describe("Custom SSO Client Code transport", () => {

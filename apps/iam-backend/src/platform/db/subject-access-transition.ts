@@ -9,6 +9,18 @@ import type { DbClient } from "./index";
 import { firstRow } from "./query-utils";
 import { subjectAccessTransitions } from "./schema/core/subject-access-transitions";
 
+function matchesOwnerReceipt(receipt: SubjectAccessMutationReceipt) {
+  return and(
+    eq(subjectAccessTransitions.id, receipt.transitionId),
+    eq(subjectAccessTransitions.subjectIdentifier, receipt.subjectIdentifier),
+    eq(subjectAccessTransitions.ownerToken, receipt.ownerToken),
+  );
+}
+
+function pendingFence() {
+  return and(eq(subjectAccessTransitions.status, "pending"), isNull(subjectAccessTransitions.targetState));
+}
+
 export function createSubjectAccessTransitionRepository(db: DbClient) {
   async function create(receipt: SubjectAccessMutationReceipt) {
     await db.insert(subjectAccessTransitions).values({
@@ -29,15 +41,7 @@ export function createSubjectAccessTransitionRepository(db: DbClient) {
           targetState: "rollback",
           updateTime: new Date(),
         })
-        .where(
-          and(
-            eq(subjectAccessTransitions.id, receipt.transitionId),
-            eq(subjectAccessTransitions.subjectIdentifier, receipt.subjectIdentifier),
-            eq(subjectAccessTransitions.ownerToken, receipt.ownerToken),
-            eq(subjectAccessTransitions.status, "pending"),
-            isNull(subjectAccessTransitions.targetState),
-          ),
-        )
+        .where(and(matchesOwnerReceipt(receipt), pendingFence()))
         .returning({ id: subjectAccessTransitions.id }),
     );
     if (updated !== null) return;
@@ -63,17 +67,7 @@ export function createSubjectAccessTransitionRepository(db: DbClient) {
     resolveTarget: (result: T) => SubjectAccessTransitionTarget,
   ): Promise<T> {
     const locked = firstRow(
-      await db
-        .select()
-        .from(subjectAccessTransitions)
-        .where(
-          and(
-            eq(subjectAccessTransitions.id, receipt.transitionId),
-            eq(subjectAccessTransitions.subjectIdentifier, receipt.subjectIdentifier),
-            eq(subjectAccessTransitions.ownerToken, receipt.ownerToken),
-          ),
-        )
-        .for("update"),
+      await db.select().from(subjectAccessTransitions).where(matchesOwnerReceipt(receipt)).for("update"),
     );
     if (locked?.status !== "pending" || locked.targetState !== null) {
       throw new SubjectAccessTransitionOwnershipError("Subject Access transition mutation owner is no longer pending");
@@ -89,15 +83,7 @@ export function createSubjectAccessTransitionRepository(db: DbClient) {
           targetState,
           updateTime: new Date(),
         })
-        .where(
-          and(
-            eq(subjectAccessTransitions.id, receipt.transitionId),
-            eq(subjectAccessTransitions.subjectIdentifier, receipt.subjectIdentifier),
-            eq(subjectAccessTransitions.ownerToken, receipt.ownerToken),
-            eq(subjectAccessTransitions.status, "pending"),
-            isNull(subjectAccessTransitions.targetState),
-          ),
-        )
+        .where(and(matchesOwnerReceipt(receipt), pendingFence()))
         .returning({ id: subjectAccessTransitions.id }),
     );
     if (committed === null) {
@@ -172,8 +158,7 @@ export function createSubjectAccessTransitionRepository(db: DbClient) {
           and(
             eq(subjectAccessTransitions.id, input.transitionId),
             eq(subjectAccessTransitions.subjectIdentifier, input.subjectIdentifier),
-            eq(subjectAccessTransitions.status, "pending"),
-            isNull(subjectAccessTransitions.targetState),
+            pendingFence(),
           ),
         )
         .returning({ id: subjectAccessTransitions.id }),
@@ -185,19 +170,7 @@ export function createSubjectAccessTransitionRepository(db: DbClient) {
   }
 
   async function readExact(receipt: SubjectAccessMutationReceipt) {
-    return firstRow(
-      await db
-        .select()
-        .from(subjectAccessTransitions)
-        .where(
-          and(
-            eq(subjectAccessTransitions.id, receipt.transitionId),
-            eq(subjectAccessTransitions.subjectIdentifier, receipt.subjectIdentifier),
-            eq(subjectAccessTransitions.ownerToken, receipt.ownerToken),
-          ),
-        )
-        .limit(1),
-    );
+    return firstRow(await db.select().from(subjectAccessTransitions).where(matchesOwnerReceipt(receipt)).limit(1));
   }
 
   return {

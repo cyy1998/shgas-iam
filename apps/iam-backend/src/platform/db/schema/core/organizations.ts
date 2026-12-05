@@ -32,23 +32,25 @@ export const organizations = snakeCase.table(
   ],
 );
 
-export const selectOrganizationSchema = createSelectSchema(organizations, {
+const organizationSchemaRefinements = {
   customAttributes: () => CustomAttributeValuesSchema,
   level: () => z.enum(OrganizationLevel),
   orgType: () => z.enum(OrganizationType),
   status: () => z.enum(OrganizationStatus),
+};
+
+export const selectOrganizationSchema = createSelectSchema(organizations, organizationSchemaRefinements);
+export const insertOrganizationSchema = createInsertSchema(organizations, organizationSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
 });
-export const insertOrganizationSchema = createInsertSchema(organizations, {
-  customAttributes: () => CustomAttributeValuesSchema,
-  level: () => z.enum(OrganizationLevel),
-  orgType: () => z.enum(OrganizationType),
-  status: () => z.enum(OrganizationStatus),
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
-export const updateOrganizationSchema = createUpdateSchema(organizations, {
-  customAttributes: () => CustomAttributeValuesSchema,
-  level: () => z.enum(OrganizationLevel),
-  orgType: () => z.enum(OrganizationType),
-  status: () => z.enum(OrganizationStatus),
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
+export const updateOrganizationSchema = createUpdateSchema(organizations, organizationSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
+});
 
 export type Organization = z.infer<typeof selectOrganizationSchema>;

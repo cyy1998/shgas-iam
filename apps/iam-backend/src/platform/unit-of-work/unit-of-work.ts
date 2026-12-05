@@ -55,7 +55,7 @@ export function consumeTransactionRollbackConfirmation(error: unknown) {
   return true;
 }
 
-export function markTransactionRollbackConfirmed(error: unknown) {
+function markTransactionRollbackConfirmed(error: unknown) {
   if (typeof error === "object" && error !== null) rollbackConfirmedErrors.add(error);
 }
 

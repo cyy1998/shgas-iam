@@ -6,7 +6,8 @@ import {
 } from "@backend/identity/client-snapshot";
 import {
   decodeCustomSsoClientCode,
-  expireCustomSsoCookies,
+  expireSessionCookies,
+  GLOBAL_SESSION_COOKIE_NAME,
   mapRetryableUnavailableError,
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
@@ -129,17 +130,17 @@ export function createLogoutHandler(deps: LogoutHandlerOptions) {
   const logout: SsoRouteHandler<"logout"> = async (c) => {
     const query = c.req.valid("query");
     const redirectUrl = await resolveLogoutRedirect(deps, query);
-    const globalSessionCookie = getCookie(c, "global_session");
+    const globalSessionCookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const sessionToken = globalSessionCookie ?? query.token;
     await runCustomSsoHttpBoundary(
       c,
       {
-        clearCookiesOnInvalidSession: globalSessionCookie === undefined ? [] : ["global_session"],
+        clearCookiesOnInvalidSession: globalSessionCookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
         retryAfterSeconds: deps.config.projectionRetryAfterSeconds,
       },
       () => deps.logout(sessionToken, globalSessionCookie === undefined),
     );
-    expireCustomSsoCookies(c, ["global_session"]);
+    expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
     return c.redirect(redirectUrl);
   };
 

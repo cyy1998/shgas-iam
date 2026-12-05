@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { relations } from "./relations";
+import { createDrizzle } from "./index";
 
 export function createMaintenancePostgresResources(options: {
   databaseUrl: string;
@@ -17,7 +16,7 @@ export function createMaintenancePostgresResources(options: {
     connect_timeout: 2,
     connection: { application_name: applicationName, statement_timeout: options.deadlineMs },
   });
-  const db = drizzle({ client, relations });
+  const db = createDrizzle(client);
   let closing: Promise<void> | undefined;
 
   return {

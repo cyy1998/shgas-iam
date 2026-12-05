@@ -51,21 +51,26 @@ export const subjectAccessTransitions = snakeCase.table(
   ],
 );
 
-export const selectSubjectAccessTransitionSchema = createSelectSchema(subjectAccessTransitions, {
+const subjectAccessTransitionSchemaRefinements = {
   status: () => z.enum(subjectAccessTransitionStatuses),
   targetState: () => z.enum(subjectAccessTransitionTargets).nullable(),
-});
-export const insertSubjectAccessTransitionSchema = createInsertSchema(subjectAccessTransitions, {
-  status: () => z.enum(subjectAccessTransitionStatuses),
-  targetState: () => z.enum(subjectAccessTransitionTargets).nullable(),
-}).omit({
+};
+
+export const selectSubjectAccessTransitionSchema = createSelectSchema(
+  subjectAccessTransitions,
+  subjectAccessTransitionSchemaRefinements,
+);
+export const insertSubjectAccessTransitionSchema = createInsertSchema(
+  subjectAccessTransitions,
+  subjectAccessTransitionSchemaRefinements,
+).omit({
   createTime: true,
   updateTime: true,
 });
-export const updateSubjectAccessTransitionSchema = createUpdateSchema(subjectAccessTransitions, {
-  status: () => z.enum(subjectAccessTransitionStatuses),
-  targetState: () => z.enum(subjectAccessTransitionTargets).nullable(),
-}).omit({
+export const updateSubjectAccessTransitionSchema = createUpdateSchema(
+  subjectAccessTransitions,
+  subjectAccessTransitionSchemaRefinements,
+).omit({
   id: true,
   subjectIdentifier: true,
   ownerToken: true,

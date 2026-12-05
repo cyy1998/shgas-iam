@@ -1,23 +1,13 @@
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { AdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
+import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { AuthzForbiddenError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import type { Context, Next } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { getCookie } from "hono/cookie";
 
-const GLOBAL_SESSION_COOKIE = "global_session";
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
-
-function clearGlobalSessionCookies(c: Context) {
-  setCookie(c, GLOBAL_SESSION_COOKIE, "", {
-    expires: new Date(0),
-    maxAge: 0,
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/",
-  });
-}
 
 export type AdminAuthenticationHandlers = ReturnType<typeof createAdminRootAuthenticationHandlers>;
 
@@ -41,23 +31,23 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
     if (!clientCode || !deps.config.allowedClientCodes.includes(clientCode))
       throw new AuthzForbiddenError("无管理端访问权限");
 
-    const sessionCookie = getCookie(c, GLOBAL_SESSION_COOKIE);
+    const sessionCookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const token = sessionCookie ?? c.req.header("Authorization") ?? null;
     if (!token) {
-      if (sessionCookie !== undefined) clearGlobalSessionCookies(c);
+      if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
       throw new AuthzUnauthorizedError("未登录");
     }
 
     return await subjectAccessHttp.run(
       c,
       {
-        clearCookiesOnInvalidSession: sessionCookie === undefined ? [] : [GLOBAL_SESSION_COOKIE],
+        clearCookiesOnInvalidSession: sessionCookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
       },
       async () =>
         await deps.subjectAccess.run(async (operation) => {
           const principal = await deps.resolveRoot(token, operation);
           if (principal === null) {
-            if (sessionCookie !== undefined) clearGlobalSessionCookies(c);
+            if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
             throw new AuthzUnauthorizedError("未登录");
           }
           await operation.acquireForSession({
@@ -69,7 +59,7 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
             .getUserDetailForPermittedAdmin(operation, principal.subjectIdentifier)
             .catch((error: unknown) => {
               if (error instanceof UserNotFoundError) {
-                if (sessionCookie !== undefined) clearGlobalSessionCookies(c);
+                if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
                 throw new AuthzUnauthorizedError("未登录");
               }
               throw error;

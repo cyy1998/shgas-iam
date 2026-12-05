@@ -1,6 +1,10 @@
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
-import { expireCustomSsoCookies, mapRetryableUnavailableError } from "@backend/platform/http/http";
+import {
+  expireSessionCookies,
+  GLOBAL_SESSION_COOKIE_NAME,
+  mapRetryableUnavailableError,
+} from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { CustomSsoLoggerPort } from "@backend/protocols/custom-sso/custom-sso.port";
@@ -59,7 +63,7 @@ export function createAuthorizationHandlers(deps: {
       return await boundary.run(
         c,
         {
-          clearCookiesOnInvalidSession: cookie === undefined ? [] : ["global_session"],
+          clearCookiesOnInvalidSession: cookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
           retryAfterSeconds: deps.retryAfterSeconds,
         },
         () => deps.operations.run((operation) => action(deps.authorization.forOperation(operation))),
@@ -70,7 +74,7 @@ export function createAuthorizationHandlers(deps: {
   }
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
     const { client, redirectUrl, state, token } = c.req.valid("query");
-    const cookie = getCookie(c, "global_session");
+    const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.authorize({
         clientCode: client,
@@ -81,7 +85,7 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     if (data.kind !== "login") return redirectAuthorization(c, data);
-    if (data.clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
+    if (data.clearGlobalSessionCookie && cookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
     setCookie(c, "custom_sso_continuation", data.browserBinding, {
       httpOnly: true,
       sameSite: "Lax",
@@ -94,7 +98,7 @@ export function createAuthorizationHandlers(deps: {
   };
   const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
     const { ssoReturn } = c.req.valid("query");
-    const cookie = getCookie(c, "global_session");
+    const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.checkLoginContinuation({
         continuation: ssoReturn,
@@ -103,12 +107,12 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     const { decision, clientCode, clientName, clearGlobalSessionCookie } = data;
-    if (clearGlobalSessionCookie && cookie !== undefined) expireCustomSsoCookies(c, ["global_session"]);
+    if (clearGlobalSessionCookie && cookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
     return c.json(resp.ok({ decision, clientCode, clientName }), HttpStatusCodes.OK);
   };
   const resume: SsoRouteHandler<"resume"> = async (c) => {
     const { ssoReturn } = c.req.valid("query");
-    const cookie = getCookie(c, "global_session");
+    const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.resume({
         continuation: ssoReturn,
@@ -117,7 +121,7 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     if (data.kind === "login_required") {
-      if (data.clearGlobalSessionCookie) expireCustomSsoCookies(c, ["global_session"]);
+      if (data.clearGlobalSessionCookie) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
       throw new BadRequestError("登录状态已失效，请重新登录");
     }
     return redirectAuthorization(c, data);

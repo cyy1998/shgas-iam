@@ -18,6 +18,7 @@ import {
 } from "@backend/platform/db/subject-access-transition";
 import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import { parseDocumentRepairInvocation, parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
 import { createWorkerModules } from "@backend/surfaces/worker/modules/definitions";
@@ -127,7 +128,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       env,
       logger,
       redis,
-      clock: options.clock ?? { now: Date.now, nowDate: () => new Date() },
+      clock: options.clock ?? createRuntimeClock(),
       config: { redis: env.redis, userDocument: env.userDocument, organizationDocument: env.organizationDocument },
     };
     const subjectAccess = createWorkerSubjectAccessRepair(db, runtime);

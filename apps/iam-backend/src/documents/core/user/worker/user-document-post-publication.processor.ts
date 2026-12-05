@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Database, DbTransaction } from "@backend/platform/db";
 import { userDocumentRebuildStates, userDocuments } from "@backend/platform/db/schema/public";
+import { applyTransactionTimeouts } from "@backend/platform/db/sql";
 import { inArray, sql } from "drizzle-orm";
 import type { DocumentRepairOptions } from "../../update";
 import type { PublishedUserDocument } from "../document";
@@ -474,14 +475,6 @@ function emptyReport(selected: number): UserDocumentPostPublicationReport {
   return { selected, completed: 0, skipped: 0, failed: 0, exhausted: 0 };
 }
 
-async function setMetadataBudgets(tx: DbTransaction) {
-  // LOCAL caps disappear on both commit and rollback and never widen a
-  // stricter session setting. This also bounds conditional failure cleanup.
-  await tx.execute(sql`SELECT
-    set_config('statement_timeout', least(
-      coalesce(nullif(extract(epoch FROM current_setting('statement_timeout')::interval)*1000,0),15000),15000
-    )::bigint::text || 'ms',true),
-    set_config('lock_timeout', least(
-      coalesce(nullif(extract(epoch FROM current_setting('lock_timeout')::interval)*1000,0),5000),5000
-    )::bigint::text || 'ms',true)`);
+function setMetadataBudgets(tx: DbTransaction) {
+  return applyTransactionTimeouts(tx, { statementTimeoutMs: 15_000, lockTimeoutMs: 5_000 });
 }

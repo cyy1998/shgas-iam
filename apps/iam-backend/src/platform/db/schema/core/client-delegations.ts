@@ -26,12 +26,16 @@ export const clientDelegations = snakeCase.table(
     index("client_delegation_organization_idx").on(table.organizationScopeId),
   ],
 );
-export const selectClientDelegationSchema = createSelectSchema(clientDelegations, {
+const clientDelegationSchemaRefinements = {
   status: () => z.enum(ClientDelegationStatus),
-});
-export const insertClientDelegationSchema = createInsertSchema(clientDelegations, {
-  status: () => z.enum(ClientDelegationStatus),
-}).omit({ id: true, createTime: true, updateTime: true });
-export const updateClientDelegationSchema = createUpdateSchema(clientDelegations, {
-  status: () => z.enum(ClientDelegationStatus),
-}).pick({ startTime: true, endTime: true, status: true, description: true });
+};
+
+export const selectClientDelegationSchema = createSelectSchema(clientDelegations, clientDelegationSchemaRefinements);
+export const insertClientDelegationSchema = createInsertSchema(
+  clientDelegations,
+  clientDelegationSchemaRefinements,
+).omit({ id: true, createTime: true, updateTime: true });
+export const updateClientDelegationSchema = createUpdateSchema(
+  clientDelegations,
+  clientDelegationSchemaRefinements,
+).pick({ startTime: true, endTime: true, status: true, description: true });

@@ -2,12 +2,9 @@ import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runti
 import { ClientCodeSchema } from "@iam/contracts-core";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
-import {
-  customSsoLocalSessionCookieName,
-  decodeCustomSsoClientCode,
-  expireCustomSsoCookies,
-} from "../http/custom-sso-transport";
+import { customSsoLocalSessionCookieName, decodeCustomSsoClientCode } from "../http/custom-sso-transport";
 import { type MapRetryableUnavailableErrorOptions, mapRetryableUnavailableError } from "../http/retryable-unavailable";
+import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "../http/session-cookie";
 import { createSubjectAccessHttpAdapter } from "../http/subject-access";
 import type { AuthenticatedSubjectVariables } from "../types/lib";
 
@@ -41,7 +38,8 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
     if (!clientCodeResult.success) throw new BadRequestError("非法请求");
     const clientCode = clientCodeResult.data;
 
-    const sessionCookieName = clientCode === "iam" ? "global_session" : customSsoLocalSessionCookieName(clientCode);
+    const sessionCookieName =
+      clientCode === "iam" ? GLOBAL_SESSION_COOKIE_NAME : customSsoLocalSessionCookieName(clientCode);
     const sessionCookie = getCookie(c, sessionCookieName);
     const token = sessionCookie ?? c.req.header("Authorization");
     if (token === undefined) throw new AuthzUnauthorizedError("未登录");
@@ -67,7 +65,7 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
         sourceCookies.length > 0 &&
         !deps.shouldPreserveSessionCookie(error, clientCode)
       ) {
-        expireCustomSsoCookies(c, sourceCookies);
+        expireSessionCookies(c, sourceCookies);
       }
       throw mapRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }

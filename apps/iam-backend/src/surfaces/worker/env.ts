@@ -13,6 +13,11 @@ import {
   postgresUrlString,
   rootRelativePathString,
 } from "@backend/platform/runtime/env-schema";
+import {
+  MAX_DOCUMENT_REPAIR_DEADLINE_MS,
+  repairStaleSecondsEnvOptions,
+  repairStaleSecondsSchema,
+} from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/definitions";
 import { z } from "zod";
@@ -22,7 +27,6 @@ const routePathRule = "must not include a query or a fragment";
 const dashboardAuthRule = "must be true when dashboard is enabled in production";
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
 const repairDeadlineRule = "must not exceed the repair interval (REPAIR_INTERVAL_MS)";
-const maxRepairStaleSeconds = 86_400;
 
 export type WorkerModuleSelection = {
   mode: "all" | "none" | "list";
@@ -84,22 +88,26 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_BULL_BOARD_READ_ONLY: booleanString(true),
     IAM_WORKER_USER_DOCUMENT_CONCURRENCY: intString({ default: 2, min: 1 }),
     IAM_WORKER_USER_DOCUMENT_REBUILD_BATCH_SIZE: intString({ default: 100, min: 1 }),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString({ default: 300, min: 1, max: maxRepairStaleSeconds }),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_STALE_SECONDS: intString(repairStaleSecondsEnvOptions),
     IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: booleanString(false),
     IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: intString({ default: 60_000, min: 1, max: 2_147_483_647 }),
     IAM_WORKER_USER_DOCUMENT_REPAIR_LIMIT: intString({ default: 500, min: 1 }),
-    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: intString({ default: 30_000, min: 1, max: 300_000 }),
+    IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: intString({
+      default: 30_000,
+      min: 1,
+      max: MAX_DOCUMENT_REPAIR_DEADLINE_MS,
+    }),
     IAM_WORKER_ORGANIZATION_DOCUMENT_CONCURRENCY: intString({ default: 2, min: 1 }),
     IAM_WORKER_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString({
-      default: 300,
-      min: 1,
-      max: maxRepairStaleSeconds,
-    }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString(repairStaleSecondsEnvOptions),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: booleanString(false),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_INTERVAL_MS: intString({ default: 60_000, min: 1, max: 2_147_483_647 }),
     IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_LIMIT: intString({ default: 500, min: 1 }),
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: intString({ default: 30_000, min: 1, max: 300_000 }),
+    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_DEADLINE_MS: intString({
+      default: 30_000,
+      min: 1,
+      max: MAX_DOCUMENT_REPAIR_DEADLINE_MS,
+    }),
   })
   .superRefine((raw, ctx) => {
     for (const document of ["USER_DOCUMENT", "ORGANIZATION_DOCUMENT"] as const) {
@@ -259,7 +267,7 @@ const DocumentRepairInvocationSchema = z.object({
   document: z.enum(["user", "organization"]),
   postgresInvocationId: z.uuid(),
   limit: z.number().int().positive(),
-  deadlineMs: z.number().int().positive().max(300_000),
+  deadlineMs: z.number().int().positive().max(MAX_DOCUMENT_REPAIR_DEADLINE_MS),
   env: z.object({
     nodeEnv: nodeEnvSchema().removeDefault(),
     databaseUrl: postgresUrlString(),
@@ -273,10 +281,10 @@ const DocumentRepairInvocationSchema = z.object({
     log: z.object({ level: logLevelSchema().removeDefault(), format: logFormatSchema().removeDefault() }),
     userDocument: z.object({
       rebuildBatchSize: z.number().int().positive(),
-      repairStaleSeconds: z.number().int().positive().max(maxRepairStaleSeconds),
+      repairStaleSeconds: repairStaleSecondsSchema,
     }),
     organizationDocument: z.object({
-      repairStaleSeconds: z.number().int().positive().max(maxRepairStaleSeconds),
+      repairStaleSeconds: repairStaleSecondsSchema,
     }),
   }),
 });

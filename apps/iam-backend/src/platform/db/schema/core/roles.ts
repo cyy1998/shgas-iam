@@ -47,15 +47,22 @@ export const roles = snakeCase.table(
   ],
 );
 
-export const selectRoleSchema = createSelectSchema(roles, {
+const roleSchemaRefinements = {
   roleType: () => z.enum(RoleType),
   status: () => z.enum(RoleStatus),
+};
+
+export const selectRoleSchema = createSelectSchema(roles, roleSchemaRefinements);
+export const insertRoleSchema = createInsertSchema(roles, roleSchemaRefinements).omit({
+  id: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
 });
-export const insertRoleSchema = createInsertSchema(roles, {
-  roleType: () => z.enum(RoleType),
-  status: () => z.enum(RoleStatus),
-}).omit({ id: true, createTime: true, updateTime: true, isDelete: true });
-export const updateRoleSchema = createUpdateSchema(roles, {
-  roleType: () => z.enum(RoleType),
-  status: () => z.enum(RoleStatus),
-}).omit({ id: true, roleKind: true, createTime: true, updateTime: true, isDelete: true });
+export const updateRoleSchema = createUpdateSchema(roles, roleSchemaRefinements).omit({
+  id: true,
+  roleKind: true,
+  createTime: true,
+  updateTime: true,
+  isDelete: true,
+});

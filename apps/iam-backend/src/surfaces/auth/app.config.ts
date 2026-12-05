@@ -2,7 +2,6 @@ import { defineConfig } from "@backend/platform/http/core/define-config";
 
 export default defineConfig({
   prefix: "",
-  version: "1.0.0",
   openapi: { enabled: (env) => env.nodeEnv !== "production" },
   tiers: [
     { name: "health", basePath: "/", title: "Auth API probes" },
