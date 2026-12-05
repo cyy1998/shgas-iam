@@ -34,7 +34,11 @@ export interface UserSelfCommandsDeps {
   getMobileByUsername: (username: string) => Promise<string | null>;
   consumeBindingCode: UserMobileBinding["consumeBindingCode"];
   passwordHelper: UserPasswordHelper;
-  revokeUserSessions: (input: { subjectIdentifier: string; reason: "user_disabled" }) => Promise<unknown>;
+  revokeUserSessions: (input: {
+    subjectIdentifier: string;
+    reason: "user_disabled";
+    onlyBeforeAccessVersion?: number;
+  }) => Promise<unknown>;
   invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   recordUserDocumentChange: (
     tx: SourceTx,
@@ -111,6 +115,7 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
           await deps.revokeUserSessions({
             subjectIdentifier: updatedUser.subjectIdentifier,
             reason: "user_disabled",
+            onlyBeforeAccessVersion: updatedUser.accessVersion,
           });
         });
         return updatedUser;

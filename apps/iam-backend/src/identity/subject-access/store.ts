@@ -5,12 +5,17 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { SubjectAccessUnavailableError } from "./errors";
 
-const SubjectAccessRecordSchema = z.discriminatedUnion("kind", [
+const CachedSubjectAccessRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("absent") }),
-  z.strictObject({ kind: z.literal("present"), enabled: z.boolean(), accessVersion: z.number().int().positive() }),
+  z.strictObject({
+    kind: z.literal("present"),
+    subjectIdentifier: z.uuid(),
+    enabled: z.boolean(),
+    accessVersion: z.number().int().positive(),
+  }),
 ]);
 
-export type SubjectAccessRecord = z.infer<typeof SubjectAccessRecordSchema>;
+export type SubjectAccessRecord = { kind: "absent" } | { kind: "present"; enabled: boolean; accessVersion: number };
 
 interface SubjectAccessStoreOptions {
   db: Pick<DbClient, "select">;
@@ -50,32 +55,39 @@ export function createSubjectAccessStore({ db, redis, ttlSeconds = 15, logger }:
     }
     if (cached !== null) {
       try {
-        return SubjectAccessRecordSchema.parse(JSON.parse(cached));
+        const parsed = CachedSubjectAccessRecordSchema.parse(JSON.parse(cached));
+        if (parsed.kind === "absent") return { kind: "absent" };
+        if (parsed.subjectIdentifier === subjectIdentifier) {
+          return { kind: "present", enabled: parsed.enabled, accessVersion: parsed.accessVersion };
+        }
+        await invalidate(subjectIdentifier);
       } catch {
         await invalidate(subjectIdentifier);
       }
     }
 
     let record: SubjectAccessRecord;
+    let cacheEnvelope: z.infer<typeof CachedSubjectAccessRecordSchema>;
     try {
       const [row] = await db
         .select({ status: users.status, isDelete: users.isDelete, accessVersion: users.accessVersion })
         .from(users)
         .where(eq(users.subjectIdentifier, subjectIdentifier))
         .limit(1);
-      record = row
-        ? {
-            kind: "present",
-            enabled: !row.isDelete && row.status === UserStatus.Enable,
-            accessVersion: row.accessVersion,
-          }
-        : { kind: "absent" };
+      if (row) {
+        const enabled = !row.isDelete && row.status === UserStatus.Enable;
+        record = { kind: "present", enabled, accessVersion: row.accessVersion };
+        cacheEnvelope = { kind: "present", subjectIdentifier, enabled, accessVersion: row.accessVersion };
+      } else {
+        record = { kind: "absent" };
+        cacheEnvelope = { kind: "absent" };
+      }
     } catch (cause) {
       throw new SubjectAccessUnavailableError(cause);
     }
 
     try {
-      await redis.set(key, JSON.stringify(record), "EX", ttlSeconds);
+      await redis.set(key, JSON.stringify(cacheEnvelope), "EX", ttlSeconds);
     } catch {
       // The PostgreSQL result is usable even if Redis could not store it.
     }

@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createSessionKernel, type SessionKernel, type UserSession } from "@backend/identity/session-kernel";
 import { createSubjectAccessOperations, type SubjectAccessOperation } from "../../operation";
+import { encodeSubjectAccessContext } from "../../subject-context";
 import { createSubjectAccessSessionRevocation } from "../session-kernel.adapter";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
@@ -70,6 +71,7 @@ function fixture(capturePage: CaptureSessions) {
   });
   return {
     revoke: () => revocation.revokeForPasswordReset(subjectIdentifier),
+    revokeUser: revocation.revokeUserSessions,
     execute: revocation.executeCapturedSessions,
     captureSessions,
     executeCapturedSessions,
@@ -156,4 +158,34 @@ test("rejects more than 10,000 distinct captured sessions before any execution",
 
   expect(error).toEqual(new Error("Session capture exceeds the request budget"));
   expect(executeCapturedSessions).not.toHaveBeenCalled();
+});
+
+test("onlyBeforeAccessVersion revokes older and legacy sessions while sparing newer re-enabled sessions", async () => {
+  const legacyRootId = "20000000-0000-4000-8000-000000000003";
+  const page = rootPage(rootId, laterRootId, legacyRootId);
+  page.records[0] = {
+    ...(page.records[0] as UserSession),
+    subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion: 1 }),
+  };
+  page.records[1] = {
+    ...(page.records[1] as UserSession),
+    subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion: 2 }),
+  };
+  const { revokeUser, captureSessions, executeCapturedSessions } = fixture(async ({ scope }) => {
+    if ("subjectIdentifier" in scope) return page;
+    return rootPage();
+  });
+
+  const summary = await revokeUser({ subjectId: subjectIdentifier }, "user_disabled", { onlyBeforeAccessVersion: 2 });
+
+  expect(summary.userSessionsTerminated).toBe(2);
+  expect(executeCapturedSessions.mock.calls.flatMap(([input]) => input.targets.map((target) => target.id))).toEqual([
+    rootId,
+    legacyRootId,
+  ]);
+  expect(captureSessions).not.toHaveBeenCalledWith({
+    scope: { userSessionId: laterRootId },
+    offset: 0,
+    limit: 1_000,
+  });
 });

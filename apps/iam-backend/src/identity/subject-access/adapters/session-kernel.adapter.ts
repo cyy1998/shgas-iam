@@ -1,6 +1,7 @@
 import type { CapturedSession, SessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "../operation";
 import type { SubjectAccessRevocationSummary } from "../operation.port";
+import { parseSubjectAccessContext } from "../subject-context";
 
 interface OperationScope {
   run: <T>(callback: (operation: SubjectAccessOperation) => Promise<T>) => Promise<T>;
@@ -11,16 +12,36 @@ export function createSubjectAccessSessionRevocation(
   kernel: SessionKernel<SubjectAccessOperation>,
   operations: OperationScope,
 ) {
+  function matchesAccessVersionCeiling(subjectContext: string, onlyBeforeAccessVersion?: number) {
+    if (onlyBeforeAccessVersion === undefined) return true;
+    try {
+      return parseSubjectAccessContext(subjectContext).accessVersion < onlyBeforeAccessVersion;
+    } catch {
+      return true;
+    }
+  }
+
   async function capture(
     operation: SubjectAccessOperation,
     scope: { subjectIdentifier: string } | { userSessionId: string } | { clientId: string },
+    onlyBeforeAccessVersion?: number,
   ) {
     const targets: CapturedSession[] = [];
     let offset: number | null = 0;
     do {
       if (offset >= 10000) throw new Error("Session capture exceeds the request budget");
       const page = await kernel.forOperation(operation).captureSessions({ scope, offset, limit: 1000 });
-      targets.push(...page.targets);
+      if (onlyBeforeAccessVersion === undefined) {
+        targets.push(...page.targets);
+      } else {
+        for (let index = 0; index < page.targets.length; index++) {
+          const target = page.targets[index];
+          const record = page.records[index];
+          if (target && (!record || matchesAccessVersionCeiling(record.subjectContext, onlyBeforeAccessVersion))) {
+            targets.push(target);
+          }
+        }
+      }
       offset = page.nextOffset;
     } while (offset !== null);
     return targets;
@@ -57,8 +78,12 @@ export function createSubjectAccessSessionRevocation(
     return summary;
   }
 
-  async function captureRootTargets(operation: SubjectAccessOperation, subjectIdentifier: string) {
-    const targets = await capture(operation, { subjectIdentifier });
+  async function captureRootTargets(
+    operation: SubjectAccessOperation,
+    subjectIdentifier: string,
+    onlyBeforeAccessVersion?: number,
+  ) {
+    const targets = await capture(operation, { subjectIdentifier }, onlyBeforeAccessVersion);
     for (const root of [...targets]) {
       targets.push(...(await capture(operation, { userSessionId: root.userSessionId })));
       if (targets.length > 10000) throw new Error("Session capture exceeds the request budget");
@@ -66,19 +91,23 @@ export function createSubjectAccessSessionRevocation(
     return targets;
   }
 
-  async function revokeRoots(subjectIdentifier: string, excludeUserSessionId?: string) {
+  async function revokeRoots(
+    subjectIdentifier: string,
+    excludeUserSessionId?: string,
+    onlyBeforeAccessVersion?: number,
+  ) {
     return await operations.run(async (operation) => {
-      const targets = await captureRootTargets(operation, subjectIdentifier);
+      const targets = await captureRootTargets(operation, subjectIdentifier, onlyBeforeAccessVersion);
       return await execute(operation, targets, excludeUserSessionId);
     });
   }
 
   return {
-    async revokeForPasswordReset(subjectIdentifier: string) {
+    async revokeForPasswordReset(subjectIdentifier: string, onlyBeforeAccessVersion?: number) {
       let executionStarted = false;
       try {
         const batch = await operations.run(async (operation) => {
-          const targets = await captureRootTargets(operation, subjectIdentifier);
+          const targets = await captureRootTargets(operation, subjectIdentifier, onlyBeforeAccessVersion);
           return await execute(operation, targets, undefined, () => {
             executionStarted = true;
           });
@@ -112,9 +141,9 @@ export function createSubjectAccessSessionRevocation(
     async revokeUserSessions(
       principal: { readonly subjectId: string },
       _reason: string,
-      options: { exceptPrincipalSessionId?: string } = {},
+      options: { exceptPrincipalSessionId?: string; onlyBeforeAccessVersion?: number } = {},
     ) {
-      return await revokeRoots(principal.subjectId, options.exceptPrincipalSessionId);
+      return await revokeRoots(principal.subjectId, options.exceptPrincipalSessionId, options.onlyBeforeAccessVersion);
     },
   };
 }

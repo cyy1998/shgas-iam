@@ -83,9 +83,9 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
           participants,
         );
         const userChanged = current.status !== UserStatus.Disable;
-        const updatedUser = await participants.userStore.updateUserByUsername(username, {
-          status: UserStatus.Disable,
-        });
+        const updatedUser = userChanged
+          ? await participants.userStore.updateUserByUsername(username, { status: UserStatus.Disable })
+          : current;
         if (updatedUser === null) throw new Error("Locked User resignation returned no row");
         const changed = userChanged || documentChanges.length > 0;
         await participants.auditService.recordAuditLog(
@@ -111,6 +111,7 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
             userId: current.id,
             subjectIdentifier: current.subjectIdentifier,
             reason: "user_disabled",
+            onlyBeforeAccessVersion: updatedUser.accessVersion,
             auditContext,
           });
         });

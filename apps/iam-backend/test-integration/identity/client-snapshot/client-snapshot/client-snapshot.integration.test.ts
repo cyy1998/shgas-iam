@@ -160,3 +160,17 @@ test("invalid or failed source reads surface the retryable Snapshot error", asyn
   expect(await captureRejection(snapshots.credential.acquire(code))).toBeInstanceOf(ClientSnapshotUnavailableError);
   expect(await observer.exists(clientKey, credentialKey)).toBe(0);
 });
+
+test("a credential cache entry bound to another clientCode is ignored and reloaded from source", async () => {
+  await redis.set(
+    credentialKey,
+    JSON.stringify({ kind: "present", clientCode: "other-client", value: { ...credential, secret: "wrong-secret" } }),
+    "EX",
+    30,
+  );
+  const f = fixture();
+  const { credential: reader } = createClientSnapshots({ redis, source: f.source });
+  expect(await reader.acquire(code)).toEqual({ kind: "present", value: credential });
+  f.setCredential(null);
+  expect(await reader.acquire(code)).toEqual({ kind: "present", value: credential });
+});

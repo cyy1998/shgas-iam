@@ -75,7 +75,13 @@ export function createGenericClientCache<T extends GenericClientCacheIdentity>({
         // A malformed or mismatched entry is a cache miss.
       }
     }
-    const current = await load();
+    let current: T | null;
+    try {
+      current = await load();
+    } catch {
+      // Database query errors can carry bound parameters, including the Internal API Secret.
+      throw new Error("Generic Client lookup failed");
+    }
     if (current === null) return null;
     if (!matches(current, kind, value)) throw new Error("Generic Client source lookup returned a mismatched identity");
 

@@ -276,8 +276,12 @@ function createAuthApiRoutes(options: {
     ...userDocumentQuery,
     consumeBindingCode: userMobileBinding.consumeBindingCode,
     passwordHelper,
-    revokeUserSessions: ({ reason, subjectIdentifier }) =>
-      sessionRevocation.revokeUserSessions({ subjectId: subjectIdentifier }, reason),
+    revokeUserSessions: ({ reason, subjectIdentifier, onlyBeforeAccessVersion }) =>
+      sessionRevocation.revokeUserSessions(
+        { subjectId: subjectIdentifier },
+        reason,
+        onlyBeforeAccessVersion === undefined ? undefined : { onlyBeforeAccessVersion },
+      ),
     invalidateSubjectAccess: subjectAccess.invalidate,
     recordUserDocumentChange: (tx, change) => bindUserDocumentInvalidation(tx).recordChanges([change]),
     uow,

@@ -30,6 +30,7 @@ export function createAdminLifecycleRevocation(
     subjectIdentifier: string;
     reason: "user_disabled" | "user_deleted" | "admin_revoke";
     exceptPrincipalSessionId?: string;
+    onlyBeforeAccessVersion?: number;
     auditContext?: AdminAuditContext;
   };
   return {

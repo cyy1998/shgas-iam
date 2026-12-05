@@ -144,6 +144,7 @@ export async function createWarmSubjectFixture(
       `iam:subject-access:v1:${subjectIdentifier}`,
       JSON.stringify({
         kind: "present",
+        subjectIdentifier,
         enabled: true,
         accessVersion: 1,
       }),

@@ -1836,7 +1836,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
   }
 
   for (const scoped of [false, true]) {
-    test(`Resignation ${scoped ? "HR" : "Full"} retry bumps access version and retries best-effort Sessions`, async () => {
+    test(`Resignation ${scoped ? "HR" : "Full"} retry preserves user facts and retries best-effort Sessions`, async () => {
       const fixture = await seed();
       await seedAssignments(fixture.employmentId, fixture.org.id);
       const authorization = scoped
@@ -1865,11 +1865,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         result: null,
       });
       const repeated = await facts();
-      expect(repeated.users[0]?.accessVersion).toBe((committed.users[0]?.accessVersion ?? 0) + 1);
-      const { accessVersion: _repeatedVersion, updateTime: _repeatedTime, ...repeatedUser } = repeated.users[0]!;
-      const { accessVersion: _committedVersion, updateTime: _committedTime, ...committedUser } = committed.users[0]!;
-      expect(repeatedUser).toEqual(committedUser);
-      expect({ ...repeated, audits: committed.audits, users: committed.users }).toEqual(committed);
+      expect({ ...repeated, audits: committed.audits }).toEqual(committed);
       expect(repeated.audits.at(-1)).toMatchObject({
         action: "admin.employment.resign_user",
         details: { changed: false },

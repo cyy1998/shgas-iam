@@ -197,9 +197,6 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
       const values = prepared.map(publicationValues);
       return await input.projection.createRowRepository(tx).upsertPreparedValues(values);
     },
-    afterPublish: async (prepared) => {
-      await invalidatePublished([prepared]);
-    },
     jobProducer: { enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries, enqueueRebuilds },
   });
 

@@ -120,3 +120,26 @@ test("closed Redis connections allow source reads and best-effort invalidation",
   expect(await cache.getClientBySecret(client.clientSecret)).toEqual(updated);
   expect(await adminRedis.get(codeKey)).toBe(JSON.stringify(client));
 });
+
+test("source lookup failures sanitize database errors so Internal API Secrets are not exposed", async () => {
+  const secretValue = "super-sensitive-internal-secret";
+  const cache = createGenericClientCache({
+    redis: readerRedis,
+    schema,
+    source: {
+      getClientByCode: async () => null,
+      getClientBySecret: async (secret) => {
+        throw new Error(`Failed query: select * from client where client_secret = $1 params: ${secret}`);
+      },
+    },
+  });
+  let failure: unknown;
+  try {
+    await cache.getClientBySecret(secretValue);
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(Error);
+  expect((failure as Error).message).toBe("Generic Client lookup failed");
+  expect((failure as Error).message).not.toContain(secretValue);
+});

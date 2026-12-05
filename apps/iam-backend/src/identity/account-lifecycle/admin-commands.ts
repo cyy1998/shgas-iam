@@ -36,6 +36,7 @@ export interface AdminUserCommandDeps<SessionEffect = unknown>
       subjectIdentifier: string;
       reason: "user_disabled" | "user_deleted" | "admin_revoke";
       exceptPrincipalSessionId?: string;
+      onlyBeforeAccessVersion?: number;
       auditContext?: AdminAuditContext;
     }) => Promise<unknown>;
   };
@@ -267,6 +268,7 @@ export function createAdminUserCommands<SessionEffect = never>(
                 userId: current.id,
                 subjectIdentifier: current.subjectIdentifier,
                 reason: "user_disabled",
+                onlyBeforeAccessVersion: updatedUser.accessVersion,
                 auditContext,
               });
             });
@@ -359,6 +361,7 @@ export function createAdminUserCommands<SessionEffect = never>(
           userId: current.id,
           subjectIdentifier: current.subjectIdentifier,
           reason: "user_deleted",
+          onlyBeforeAccessVersion: deletedUser.accessVersion,
           auditContext,
         });
       });

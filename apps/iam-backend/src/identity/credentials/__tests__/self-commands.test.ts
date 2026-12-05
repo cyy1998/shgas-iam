@@ -138,6 +138,7 @@ describe("createUserSelfCommands", () => {
     expect(deps.revokeUserSessions).toHaveBeenCalledWith({
       subjectIdentifier: deps.user.subjectIdentifier,
       reason: "user_disabled",
+      onlyBeforeAccessVersion: deps.user.accessVersion,
     });
   });
 });

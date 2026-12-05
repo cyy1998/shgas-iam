@@ -35,7 +35,7 @@ export function createClientSnapshots({
   ) {
     const envelopeSchema = z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("absent") }),
-      z.object({ kind: z.literal("present"), value: schema }),
+      z.object({ kind: z.literal("present"), clientCode: ClientCodeSchema, value: schema }),
     ]);
     async function acquire(code: string): Promise<ClientSnapshot<T>> {
       ClientCodeSchema.parse(code);
@@ -48,7 +48,9 @@ export function createClientSnapshots({
       }
       if (payload !== null) {
         const cached = decode(payload, envelopeSchema);
-        if (cached && (cached.kind === "absent" || matches(cached.value, code))) return cached;
+        if (cached && (cached.kind === "absent" || (cached.clientCode === code && matches(cached.value, code)))) {
+          return cached.kind === "absent" ? { kind: "absent" } : { kind: "present", value: cached.value };
+        }
         try {
           await redis.del(key);
         } catch {
@@ -57,21 +59,24 @@ export function createClientSnapshots({
       }
 
       let snapshot: ClientSnapshot<T>;
+      let cacheEnvelope: z.infer<typeof envelopeSchema>;
       try {
         const row = await load(code);
         if (row === null) {
           snapshot = { kind: "absent" };
+          cacheEnvelope = { kind: "absent" };
         } else {
           const value = schema.parse(row);
           if (!matches(value, code)) throw new Error("Client Snapshot source returned a different Client");
           snapshot = { kind: "present", value };
+          cacheEnvelope = { kind: "present", clientCode: code, value };
         }
       } catch {
         throw new ClientSnapshotUnavailableError();
       }
 
       try {
-        await redis.set(key, JSON.stringify(snapshot), "EX", ttlSeconds);
+        await redis.set(key, JSON.stringify(cacheEnvelope), "EX", ttlSeconds);
       } catch {
         // The PostgreSQL result is usable even if Redis could not store it.
       }
