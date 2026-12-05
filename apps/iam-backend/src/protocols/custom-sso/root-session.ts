@@ -18,12 +18,11 @@ interface RootSessionServiceDeps {
   projection: import("@iam/contracts-core/subject-projection").PermittedClientSubjectProjectionService<SubjectAccessOperation>;
 }
 
-/** IAM root consumption. Protocol tokens remain with their respective owners. */
 export function createRootSessionService(deps: RootSessionServiceDeps) {
   const roots = createIamRootSessionService(deps);
   return {
     forOperation(operation: SubjectAccessOperation) {
-      const { resolvePermittedRoot, acceptClient, logout } = roots.forOperation(operation);
+      const { resolvePermittedRoot, acceptClient, logout: logoutIamRoot } = roots.forOperation(operation);
       return {
         resolvePermittedRoot,
         async resolvePublicAuthentication(token: string, clientCode: string) {
@@ -54,7 +53,7 @@ export function createRootSessionService(deps: RootSessionServiceDeps) {
         },
         logout(token?: string, allowApplicationToken = false) {
           const logoutApplicationToken = deps.logoutApplicationToken;
-          return logout(
+          return logoutIamRoot(
             token,
             allowApplicationToken && logoutApplicationToken
               ? (missing) => logoutApplicationToken(missing, operation)

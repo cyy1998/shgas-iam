@@ -27,7 +27,7 @@ import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
 import { type CustomSsoCodeRecord, createCustomSsoState, parseBusinessCode, randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import {
-  createCustomSsoTokenAuthenticator,
+  authenticateCustomSsoToken,
   matchesSessionInstances,
   resolvePermittedClientSession,
 } from "./token-authentication";
@@ -108,13 +108,21 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   }
   const codes = createCustomSsoState(options.redis, options.namespace);
   const tokens = createCustomSsoTokenState(options.redis, options.namespace);
-  const tokenAuthenticator = createCustomSsoTokenAuthenticator(options);
   return {
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
       const permitted = (target: ClientSessionTarget) => resolvePermittedClientSession(sessions, operation, target);
-      const { authenticateToken } = tokenAuthenticator.forOperation(operation);
+      const authenticateToken = (bearer: string, clientCode: string, purpose?: "business" | "managed") =>
+        authenticateCustomSsoToken({
+          tokens,
+          sessions,
+          operation,
+          clients: options.clients,
+          bearer,
+          clientCode,
+          purpose,
+        });
       async function project(
         clientCode: string,
         access: Awaited<ReturnType<typeof permitted>>,

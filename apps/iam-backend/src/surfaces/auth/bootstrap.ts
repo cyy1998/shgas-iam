@@ -66,7 +66,7 @@ import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connecti
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import {
-  createCustomSsoTokenAuthenticator,
+  createCustomSsoPublicTokenAuthenticator,
   createCustomSsoWechatQrContinuation,
   InvalidSsoClientError,
   shouldPreserveCustomSsoSessionCookie,
@@ -289,7 +289,7 @@ function createAuthApiRoutes(options: {
   const retryAfterSeconds = env.sso.projectionRetryAfterSeconds;
   const clients = clientSnapshots.client;
   const iamRoots = createIamRootSessionService({ kernel, clients });
-  const customSsoTokens = createCustomSsoTokenAuthenticator({
+  const customSsoTokens = createCustomSsoPublicTokenAuthenticator({
     kernel,
     clients,
     redis,

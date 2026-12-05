@@ -3,6 +3,7 @@ import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identit
 import { createSessionKernel, SessionStorageError, type UserSession } from "@backend/identity/session-kernel";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { captureRejection } from "@iam/test-support/assertions";
 import { z } from "zod";
 import { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "../errors";
 import type { SubjectAccessReadPort } from "../operation";
@@ -92,14 +93,6 @@ function fixture(
   return { run: operations.run, roots, kernel };
 }
 
-async function failureOf(task: Promise<unknown>) {
-  try {
-    await task;
-  } catch (error) {
-    return error;
-  }
-}
-
 test("authenticates an active root with the accepted IAM config", async () => {
   const { run, roots } = fixture();
   const result = await run((operation) => roots.forOperation(operation).authenticateRoot(token));
@@ -109,14 +102,14 @@ test("authenticates an active root with the accepted IAM config", async () => {
 
 test("distinguishes a missing root from IAM client rejection", async () => {
   const missing = fixture({ root: "missing", clientStatus: ClientStatus.Disable });
-  const missingError = await failureOf(
+  const missingError = await captureRejection(
     missing.run((operation) => missing.roots.forOperation(operation).authenticateRoot(token)),
   );
   expect(missingError).toBeInstanceOf(AuthzUnauthorizedError);
   expect(missingError).not.toBeInstanceOf(IamRootClientUnauthorizedError);
 
   const disabled = fixture({ clientStatus: ClientStatus.Disable });
-  const rejected = await failureOf(
+  const rejected = await captureRejection(
     disabled.run((operation) =>
       disabled.roots.forOperation(operation).authenticateRoot(token, { rejectedMessage: "非法访问" }),
     ),
@@ -127,7 +120,7 @@ test("distinguishes a missing root from IAM client rejection", async () => {
 
 test("reports IAM client maintenance as retryable maintenance", async () => {
   const { run, roots } = fixture({ clientStatus: ClientStatus.Maintenance });
-  const error = await failureOf(run((operation) => roots.forOperation(operation).authenticateRoot(token)));
+  const error = await captureRejection(run((operation) => roots.forOperation(operation).authenticateRoot(token)));
   expect(error).toBeInstanceOf(AuthzMaintenanceError);
 });
 
@@ -135,9 +128,11 @@ test.each(["corrupt", "unreachable"] as const)("maps %s root state to subject ac
   const { run, roots } = fixture({ root });
   await run(async (operation) => {
     const sessions = roots.forOperation(operation);
-    expect(await failureOf(sessions.resolvePermittedRoot(token))).toBeInstanceOf(SubjectAccessUnavailableError);
-    expect(await failureOf(sessions.resolveOptionalPermittedRoot(token))).toBeInstanceOf(SubjectAccessUnavailableError);
-    expect(await failureOf(sessions.logout(token))).toBeInstanceOf(SubjectAccessUnavailableError);
+    expect(await captureRejection(sessions.resolvePermittedRoot(token))).toBeInstanceOf(SubjectAccessUnavailableError);
+    expect(await captureRejection(sessions.resolveOptionalPermittedRoot(token))).toBeInstanceOf(
+      SubjectAccessUnavailableError,
+    );
+    expect(await captureRejection(sessions.logout(token))).toBeInstanceOf(SubjectAccessUnavailableError);
   });
 });
 
@@ -146,16 +141,20 @@ test("OA treats operation denial as missing and reports identity mismatch as una
   expect(
     await disabled.run((operation) => disabled.roots.forOperation(operation).resolveOptionalPermittedRoot(token)),
   ).toBeNull();
+  const deniedOutcome = await disabled.run((operation) =>
+    resolveOptionalPermittedRootSession(disabled.kernel.forOperation(operation), operation, token),
+  );
+  expect(deniedOutcome.status).toBe("denied");
 
   const mismatch = fixture({ root: "identity_mismatch" });
-  const error = await failureOf(
+  const error = await captureRejection(
     mismatch.run((operation) => mismatch.roots.forOperation(operation).resolveOptionalPermittedRoot(token)),
   );
   expect(error).toBeInstanceOf(SubjectAccessUnavailableError);
   expect(error).toHaveProperty("cause.reason", "identity_mismatch");
 });
 
-test("OA propagates a plain disabled error while continuations can treat it as a missing root", async () => {
+test("OA propagates a plain disabled error while optional resolution reports a disabled outcome", async () => {
   const disabled = new SubjectAccessDisabledError();
   const { run, roots, kernel } = fixture({
     readAccess: async () => {
@@ -163,18 +162,21 @@ test("OA propagates a plain disabled error while continuations can treat it as a
     },
   });
   await run(async (operation) => {
-    expect(await failureOf(roots.forOperation(operation).resolveOptionalPermittedRoot(token))).toBe(disabled);
-    const resolved = await resolveOptionalPermittedRootSession(kernel.forOperation(operation), operation, token);
-    expect(resolved).toBeNull();
+    expect(await captureRejection(roots.forOperation(operation).resolveOptionalPermittedRoot(token))).toBe(disabled);
+    const outcome = await resolveOptionalPermittedRootSession(kernel.forOperation(operation), operation, token);
+    expect(outcome).toEqual({ status: "disabled", error: disabled });
   });
 });
 
-test("optional resolution preserves storage errors by default", async () => {
+test("optional resolution reports storage errors as a storage_error outcome", async () => {
   const { run, kernel } = fixture({ root: "unreachable" });
-  const error = await failureOf(
-    run((operation) => resolveOptionalPermittedRootSession(kernel.forOperation(operation), operation, token)),
+  const outcome = await run((operation) =>
+    resolveOptionalPermittedRootSession(kernel.forOperation(operation), operation, token),
   );
-  expect(error).toBeInstanceOf(SessionStorageError);
+  expect(outcome.status).toBe("storage_error");
+  if (outcome.status === "storage_error") {
+    expect(outcome.error).toBeInstanceOf(SessionStorageError);
+  }
 });
 
 test("logout revokes the root without account permission and only falls back for a missing token", async () => {
@@ -195,6 +197,6 @@ test("logout revokes the root without account permission and only falls back for
 
 test.each(["failed", "unreachable"] as const)("logout reports %s revocation as unavailable", async (revoke) => {
   const { run, roots } = fixture({ revoke });
-  const error = await failureOf(run((operation) => roots.forOperation(operation).logout(token)));
+  const error = await captureRejection(run((operation) => roots.forOperation(operation).logout(token)));
   expect(error).toBeInstanceOf(SubjectAccessUnavailableError);
 });

@@ -21,7 +21,6 @@ export const oidcContinuationModules: ReadonlySet<string> = new Set([
 export const customSsoAuthModules: ReadonlySet<string> = new Set([
   "auth",
   "authorization.error",
-  "client-delivery.error",
   "protocol-validation.error",
   "internal/traffic-gate",
   "protocol/continuation",

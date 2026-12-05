@@ -13,7 +13,11 @@ export {
   SubjectAccessOperationDeniedError,
   SubjectAccessPermissionRequiredError,
 } from "./operation";
-export { createIamRootSessionService, resolveOptionalPermittedRootSession } from "./root-session";
+export {
+  createIamRootSessionService,
+  type OptionalRootSessionOutcome,
+  resolveOptionalPermittedRootSession,
+} from "./root-session";
 export { createSubjectAccessRuntime, createSubjectAccessSessionStack } from "./runtime";
 export { createSubjectAccessStore, type SubjectAccessStore } from "./store";
 export type { SubjectAccessContext } from "./subject-context";

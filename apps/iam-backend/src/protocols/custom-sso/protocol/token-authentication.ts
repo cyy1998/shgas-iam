@@ -51,7 +51,42 @@ export function matchesSessionInstances(
   );
 }
 
-export function createCustomSsoTokenAuthenticator({
+type TokenState = Pick<ReturnType<typeof createCustomSsoTokenState>, "read">;
+
+export async function authenticateCustomSsoToken({
+  tokens,
+  sessions,
+  operation,
+  clients,
+  bearer,
+  clientCode,
+  purpose,
+}: {
+  tokens: TokenState;
+  sessions: ScopedSessions;
+  operation: SubjectAccessOperation;
+  clients: ClientSnapshotReader;
+  bearer: string;
+  clientCode: string;
+  purpose?: CustomSsoTokenRecord["purpose"];
+}) {
+  const token = await tokens.read(bearer);
+  if (!token) throw new AuthzUnauthorizedError();
+  const { record } = token;
+  if (record.clientCode !== clientCode || (purpose !== undefined && record.purpose !== purpose)) {
+    throw new CustomSsoRequestMismatchError();
+  }
+  const access = await resolvePermittedClientSession(sessions, operation, {
+    userSessionId: record.userSessionId,
+    clientSessionId: record.clientSessionId,
+    clientId: clientCode,
+  });
+  if (!matchesSessionInstances(record, access.observation)) throw new AuthzUnauthorizedError();
+  const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
+  return { access, config };
+}
+
+export function createCustomSsoPublicTokenAuthenticator({
   kernel,
   clients,
   redis,
@@ -67,28 +102,16 @@ export function createCustomSsoTokenAuthenticator({
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
       const sessions = kernel.forOperation(operation);
-
-      async function authenticateToken(bearer: string, clientCode: string, purpose?: CustomSsoTokenRecord["purpose"]) {
-        const token = await tokens.read(bearer);
-        if (!token) throw new AuthzUnauthorizedError();
-        const { record } = token;
-        if (record.clientCode !== clientCode || (purpose !== undefined && record.purpose !== purpose)) {
-          throw new CustomSsoRequestMismatchError();
-        }
-        const access = await resolvePermittedClientSession(sessions, operation, {
-          userSessionId: record.userSessionId,
-          clientSessionId: record.clientSessionId,
-          clientId: clientCode,
-        });
-        if (!matchesSessionInstances(record, access.observation)) throw new AuthzUnauthorizedError();
-        const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
-        return { access, config, record };
-      }
-
       return {
-        authenticateToken,
         async authenticatePublicToken(bearer: string, clientCode: string) {
-          const { access } = await authenticateToken(bearer, clientCode);
+          const { access } = await authenticateCustomSsoToken({
+            tokens,
+            sessions,
+            operation,
+            clients,
+            bearer,
+            clientCode,
+          });
           return {
             authenticationContext: {
               subjectIdentifier: access.observation.userSession.subjectIdentifier,

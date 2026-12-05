@@ -6,30 +6,14 @@ import { type SubjectAccessOperation, SubjectAccessOperationDeniedError } from "
 
 type ScopedSessions = ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>;
 
-interface RootLookupOptions {
-  corruptError?: () => Error;
-  onLookupError?: (error: unknown) => null;
-}
-
-interface OptionalRootOptions extends RootLookupOptions {
-  onPermissionError?: (error: unknown) => null;
-}
-
-async function readRootSession(
-  sessions: Pick<ScopedSessions, "resolveUserSession">,
-  token: string,
-  { corruptError = () => new SubjectAccessUnavailableError(), onLookupError }: RootLookupOptions = {},
-) {
-  let result: Awaited<ReturnType<ScopedSessions["resolveUserSession"]>>;
-  try {
-    result = await sessions.resolveUserSession(token);
-  } catch (error) {
-    if (onLookupError) return onLookupError(error);
-    throw error;
-  }
-  if (result.status === "corrupt") throw corruptError();
-  return result.status === "resolved" ? result.value : null;
-}
+export type OptionalRootSessionOutcome =
+  | { readonly status: "resolved"; readonly observation: UserSessionObservation }
+  | { readonly status: "absent" }
+  | { readonly status: "corrupt" }
+  | { readonly status: "storage_error"; readonly error: SessionStorageError }
+  | { readonly status: "disabled"; readonly error: SubjectAccessDisabledError }
+  | { readonly status: "unauthorized"; readonly error: AuthzUnauthorizedError }
+  | { readonly status: "denied"; readonly error: SubjectAccessOperationDeniedError };
 
 function acquireRootPermission(operation: SubjectAccessOperation, { userSession }: UserSessionObservation) {
   return operation.acquireForSession({
@@ -43,33 +27,39 @@ export async function resolveOptionalPermittedRootSession(
   sessions: Pick<ScopedSessions, "resolveUserSession">,
   operation: SubjectAccessOperation,
   token: string | undefined,
-  options?: OptionalRootOptions,
-) {
-  if (!token) return null;
-  const root = await readRootSession(sessions, token, options);
-  if (!root) return null;
+): Promise<OptionalRootSessionOutcome> {
+  if (!token) return { status: "absent" };
+  let result: Awaited<ReturnType<ScopedSessions["resolveUserSession"]>>;
   try {
-    await acquireRootPermission(operation, root);
+    result = await sessions.resolveUserSession(token);
   } catch (error) {
-    if (options?.onPermissionError) return options.onPermissionError(error);
-    if (error instanceof SubjectAccessDisabledError) return null;
+    if (error instanceof SessionStorageError) return { status: "storage_error", error };
+    if (error instanceof AuthzUnauthorizedError) return { status: "unauthorized", error };
     throw error;
   }
-  return root;
-}
-
-function mapRootStorageError(error: unknown): never {
-  if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-  throw error;
-}
-
-function onOptionalRootPermissionError(error: unknown): null {
-  if (error instanceof AuthzUnauthorizedError) return null;
-  if (error instanceof SubjectAccessOperationDeniedError) {
-    if (error.reason === "identity_mismatch") throw new SubjectAccessUnavailableError(error);
-    return null;
+  if (result.status === "corrupt") return { status: "corrupt" };
+  if (result.status !== "resolved") return { status: "absent" };
+  try {
+    await acquireRootPermission(operation, result.value);
+  } catch (error) {
+    if (error instanceof SubjectAccessOperationDeniedError) return { status: "denied", error };
+    if (error instanceof SubjectAccessDisabledError) return { status: "disabled", error };
+    if (error instanceof AuthzUnauthorizedError) return { status: "unauthorized", error };
+    throw error;
   }
-  throw error;
+  return { status: "resolved", observation: result.value };
+}
+
+async function readRootSessionForService(sessions: Pick<ScopedSessions, "resolveUserSession">, token: string) {
+  let result: Awaited<ReturnType<ScopedSessions["resolveUserSession"]>>;
+  try {
+    result = await sessions.resolveUserSession(token);
+  } catch (error) {
+    if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
+    throw error;
+  }
+  if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
+  return result.status === "resolved" ? result.value : null;
 }
 
 interface RootClientOptions {
@@ -86,7 +76,7 @@ export function createIamRootSessionService({
   return {
     forOperation(operation: SubjectAccessOperation) {
       const sessions = kernel.forOperation(operation);
-      const readRoot = (token: string) => readRootSession(sessions, token, { onLookupError: mapRootStorageError });
+      const readRoot = (token: string) => readRootSessionForService(sessions, token);
 
       async function resolvePermittedRoot(token: string) {
         const observation = await readRoot(token);
@@ -104,14 +94,23 @@ export function createIamRootSessionService({
 
       return {
         resolvePermittedRoot,
-        resolveOptionalPermittedRoot(token: string) {
-          return resolveOptionalPermittedRootSession(sessions, operation, token, {
-            onLookupError(error) {
-              if (error instanceof AuthzUnauthorizedError) return null;
-              return mapRootStorageError(error);
-            },
-            onPermissionError: onOptionalRootPermissionError,
-          });
+        async resolveOptionalPermittedRoot(token: string) {
+          const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
+          switch (outcome.status) {
+            case "resolved":
+              return outcome.observation;
+            case "absent":
+            case "unauthorized":
+              return null;
+            case "corrupt":
+            case "storage_error":
+              throw new SubjectAccessUnavailableError();
+            case "disabled":
+              throw outcome.error;
+            case "denied":
+              if (outcome.error.reason === "identity_mismatch") throw new SubjectAccessUnavailableError(outcome.error);
+              return null;
+          }
         },
         acceptClient,
         async authenticateRoot(token: string, options?: RootClientOptions) {

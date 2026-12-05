@@ -421,6 +421,26 @@ function createClientSsoDualInvalidation(db: DbClient, clientCache: ClientCacheI
   };
 }
 
+function createClientSsoDualCacheManagement(
+  options: {
+    db: Database;
+    clientCache: ClientCacheInvalidationRuntime;
+    logger: AfterCommitLoggerPort;
+    sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
+  },
+  uow = createSourceUnitOfWork(options.db, options.logger),
+) {
+  return createClientSsoManagement(
+    {
+      db: options.db,
+      logger: options.logger,
+      sessionTermination: options.sessionTermination,
+      invalidation: createClientSsoDualInvalidation(options.db, options.clientCache),
+    },
+    uow,
+  );
+}
+
 export function createClientSsoSnapshotManagement(
   options: {
     db: Database;
@@ -434,12 +454,12 @@ export function createClientSsoSnapshotManagement(
   const { db, redis, logger } = options;
   const clientCache = options.clientCache ?? createClientCacheInvalidationRuntime({ redis, logger });
   return {
-    management: createClientSsoManagement(
+    management: createClientSsoDualCacheManagement(
       {
         db,
+        clientCache,
         logger,
         sessionTermination: options.sessionTermination,
-        invalidation: createClientSsoDualInvalidation(db, clientCache),
       },
       uow,
     ),
@@ -542,18 +562,21 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     session.runtime,
   );
 
-  const clientSso = createClientSsoManagement({
-    db: options.db,
-    logger: runtime.logger,
-    invalidation: createClientSsoDualInvalidation(options.db, runtime.clientCache),
-    sessionTermination: {
-      async revokeClientSessions(clientCode) {
-        const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
-        if (result.unfinished.length > 0) throw new Error("Client session termination was not confirmed");
-        return result;
+  const clientSso = createClientSsoDualCacheManagement(
+    {
+      db: options.db,
+      clientCache: runtime.clientCache,
+      logger: runtime.logger,
+      sessionTermination: {
+        async revokeClientSessions(clientCode) {
+          const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
+          if (result.unfinished.length > 0) throw new Error("Client session termination was not confirmed");
+          return result;
+        },
       },
     },
-  });
+    source.uow,
+  );
   const clientService = createClientAdmin({
     clientRepository: repositories.client,
     invalidateClient: runtime.clientCache.invalidateClient,

@@ -1,14 +1,12 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
-  SubjectAccessDisabledError,
   type SubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { BadRequestError } from "@backend/platform/runtime/errors";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { createCustomSsoState } from "./state";
 import type { CustomSsoStateRedis } from "./state-redis";
@@ -46,23 +44,24 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
         }
         return { accepted, client: snapshot, expiresAt };
       }
-      function root(token?: string, failOnIdentityMismatch = false) {
-        function onRootError(error: unknown): null {
-          if (
-            failOnIdentityMismatch &&
-            error instanceof SubjectAccessOperationDeniedError &&
-            error.reason === "identity_mismatch"
-          ) {
-            throw new SubjectAccessUnavailableError(error);
-          }
-          if (error instanceof SubjectAccessDisabledError || error instanceof AuthzUnauthorizedError) return null;
-          if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-          throw error;
+      async function root(token?: string, failOnIdentityMismatch = false) {
+        const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
+        switch (outcome.status) {
+          case "resolved":
+            return outcome.observation;
+          case "absent":
+          case "disabled":
+          case "unauthorized":
+            return null;
+          case "corrupt":
+          case "storage_error":
+            throw new SubjectAccessUnavailableError();
+          case "denied":
+            if (failOnIdentityMismatch && outcome.error.reason === "identity_mismatch") {
+              throw new SubjectAccessUnavailableError(outcome.error);
+            }
+            return null;
         }
-        return resolveOptionalPermittedRootSession(sessions, operation, token, {
-          onLookupError: onRootError,
-          onPermissionError: onRootError,
-        });
       }
       return {
         client,
