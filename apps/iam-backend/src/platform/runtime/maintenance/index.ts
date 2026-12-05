@@ -5,6 +5,13 @@ export {
   repairStaleSecondsEnvOptions,
   repairStaleSecondsSchema,
 } from "./document-repair-config";
+export {
+  createLegacyCacheMaintenance,
+  LEGACY_CACHE_SCOPES,
+  type LegacyCacheMode,
+  type LegacyCacheOwner,
+  type LegacyCacheOwnerSelection,
+} from "./legacy-cache";
 export { createOfflineMaintenanceRedis } from "./offline-redis";
 export {
   createMaintenanceInventory,

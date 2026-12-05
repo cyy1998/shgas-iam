@@ -10,20 +10,29 @@ export async function runOpsCommand(
   interruptWhen?: (signal: AbortSignal) => Promise<void>,
 ) {
   let output = "";
+  let stdout = "";
+  let stderr = "";
   const emitter = new EventEmitter();
-  const sink = {
+  const stdoutSink = {
     write: (message: string) => {
       output += message;
+      stdout += message;
+    },
+  };
+  const stderrSink = {
+    write: (message: string) => {
+      output += message;
+      stderr += message;
     },
   };
   const context: CommandContext = {
     env: options.env,
-    stdout: sink,
-    stderr: sink,
+    stdout: stdoutSink,
+    stderr: stderrSink,
     exitCode: 0,
     once: emitter.once.bind(emitter),
     off: emitter.off.bind(emitter),
-    logger: (config) => pino(buildLoggerOptions(config), sink),
+    logger: (config) => pino(buildLoggerOptions(config), stdoutSink),
   };
   const completion = runOps(options.args, context, () => {});
   if (interruptWhen) {
@@ -47,5 +56,5 @@ export async function runOpsCommand(
   }
   await completion;
   expect({ exitCode: context.exitCode, output }).toMatchObject({ exitCode: options.expectedExitCode ?? 0 });
-  return { exitCode: context.exitCode, output };
+  return { exitCode: context.exitCode, output, stdout, stderr };
 }

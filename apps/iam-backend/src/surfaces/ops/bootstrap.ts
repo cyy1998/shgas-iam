@@ -62,6 +62,11 @@ const commands = {
     apply: { load: () => import("./commands/session-clear/session-clear"), prefix: ["apply"] },
     verify: { load: () => import("./commands/session-clear/session-clear"), prefix: ["verify"] },
   },
+  "legacy-cache": {
+    inventory: { load: () => import("./commands/legacy-cache/legacy-cache"), prefix: ["inventory"] },
+    apply: { load: () => import("./commands/legacy-cache/legacy-cache"), prefix: ["apply"] },
+    verify: { load: () => import("./commands/legacy-cache/legacy-cache"), prefix: ["verify"] },
+  },
   employment: {
     verify: {
       load: loadWithDependency(
@@ -99,6 +104,8 @@ function help(group?: keyof typeof commands, operation?: string) {
       "backfill: --batch-size <n>; repair: --limit <n> --stale-before <date>; all operations: --deadline-ms <ms>",
     session:
       "--layout unified --owner <all|kernel|custom-sso|oidc> --kernel-namespace <value> --custom-namespace <value> --oidc-namespace <value> --writers-stopped --drained [--deadline-ms <ms>]",
+    "legacy-cache":
+      "inventory / verify are read-only; apply requires --writers-stopped; [--owner <all|client-cache|client-snapshot|subject-access|subject-facts>] [--deadline-ms <ms>]",
     employment: "verify is a read-only full inventory diagnostic; no repair or filtering options",
     initialize: "source: --input <file> [--deadline-ms <ms>]",
     "audit-action": "inventory / verify are read-only; apply requires --writers-stopped",

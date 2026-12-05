@@ -27,3 +27,9 @@ pnpm --filter @iam/backend iam-ops <group> --help
 ## 审计规范化
 
 `iam-ops audit-action <inventory|apply|verify>` 使用 `IAM_OPS_DATABASE_URL`。先用只读的 `inventory` 盘点历史 action。确认审计写入已停止后，传 `--writers-stopped` 执行 `apply`，再用只读的 `verify` 核验。
+
+## 旧版 Redis 缓存清理
+
+`iam-ops legacy-cache <inventory|apply|verify>` 使用 `IAM_OPS_REDIS_URL`。默认处理全部旧版缓存，可用 `--owner` 选择 `client-cache`、`client-snapshot`、`subject-access` 或 `subject-facts`。默认超时为 300000 毫秒，可用 `--deadline-ms` 调整。
+
+用只读的 `inventory` 盘点。确认旧版缓存写入已停止后，执行 `apply --writers-stopped`，再用只读的 `verify` 确认匹配数为零。退出码 0 表示完成，1 表示操作失败或核验仍有匹配，2 表示参数无效。保留数据需独立比对清理前后的基线。参见[切换到账号访问版本](../../../../../docs/releases/deployment.md#切换到账号访问版本)。

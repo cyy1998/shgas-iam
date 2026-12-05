@@ -116,7 +116,19 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
 ### 切换到账号访问版本
 
-从旧账号访问机制升级时，先停流并排空旧后端和 Worker，再应用迁移并启动匹配版本。迁移为现有用户建立访问版本，旧格式的会话上下文无法通过新版检查，用户须重新登录。放流前清理旧版无 TTL 缓存键（`cache:client:*`、`client-snapshot:v1:*`、`subject-access:v1:*`、`user-document:subject-facts:*`），避免旧明文 Internal API Secret 滞留 Redis 持久化数据，随后经受控入口验证新登录、应用授权及旧会话拒绝。回退到依赖旧表和运行状态的版本时，按[完成检查与回退](#完成检查与回退)处理。
+从旧账号访问机制升级时，先停流并排空旧后端和 Worker，再应用迁移并启动匹配版本。迁移为现有用户建立访问版本，旧格式的会话上下文无法通过新版检查，用户须重新登录。
+
+放流前确认旧版缓存写入已停止。在[一次性 Ops 维护环境](#一次性-ops-维护环境)配置目标 `IAM_OPS_REDIS_URL`，用 `iam-ops legacy-cache` 依次盘点、清理并核验。
+
+```bash
+docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --rm --no-deps -T ops legacy-cache inventory
+docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --rm --no-deps -T ops legacy-cache apply --writers-stopped
+docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --rm --no-deps -T ops legacy-cache verify
+```
+
+命令清理 `cache:client:*`、`client-snapshot:v1:*`、`subject-access:v1:*` 和 `user-document:subject-facts:*` 四组旧版无 TTL 缓存，避免旧明文 Internal API Secret 留在 Redis 中。清理范围保留 `user-document:subject-facts:v2:*`、其他现用短 TTL 缓存、会话及登录凭证 nonce。
+
+确认 `verify` 退出码为 0，并独立比对清理前后的保留数据基线。放流前经受控入口验证新登录、应用授权及旧会话拒绝。回退到依赖旧表和运行状态的版本时，按[完成检查与回退](#完成检查与回退)处理。
 
 ## 独立更新和回退前端
 
