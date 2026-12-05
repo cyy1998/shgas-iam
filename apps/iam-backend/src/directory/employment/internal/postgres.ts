@@ -1,16 +1,15 @@
 import { EmploymentAlreadyExistsError } from "@backend/directory/domain/employment/errors";
+import {
+  findEnabledOrganizationByCode,
+  loadOrganizationAncestorPaths,
+} from "@backend/directory/organization/internal/records";
 import { findPositionByCode } from "@backend/directory/position/internal/lookup";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import type { Employment, Organization, User } from "@backend/platform/db/schema/public";
 import { employments, organizationClosures, organizations, positions, users } from "@backend/platform/db/schema/public";
 import type { SqlSession } from "@backend/platform/unit-of-work";
-import {
-  type EmploymentStatus,
-  OPEN_EMPLOYMENT_STATUSES,
-  OrganizationStatus,
-  OrganizationType,
-} from "@iam/contracts-core";
+import { type EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -94,49 +93,40 @@ export function createEmploymentRepository(db: EmploymentSql) {
     if (rows.length !== selectedIds.length) throw new Error("Selected Employment lock returned missing rows");
     return rows;
   }
+  async function getOpenEmploymentIds(userId: number, primaryOnly = false) {
+    const rows = await db
+      .select({ id: employments.id })
+      .from(employments)
+      .where(
+        and(
+          eq(employments.userId, userId),
+          eq(employments.isDelete, false),
+          inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
+          primaryOnly ? eq(employments.isPrimary, true) : undefined,
+        ),
+      );
+    return rows.map((row) => row.id);
+  }
+
+  async function attachLifecycleParents(employment: Employment | null) {
+    if (employment === null) return null;
+    const [organization, position] = await Promise.all([
+      db.query.organizations.findFirst({ where: { id: employment.orgId } }),
+      db.query.positions.findFirst({ where: { id: employment.posId } }),
+    ]);
+    return { employment, organization: organization ?? null, position: position ?? null };
+  }
+
   return {
     lockEmploymentsByIds,
-    async getOpenEmploymentIdsByUserId(userId: number) {
-      return (
-        await db
-          .select({ id: employments.id })
-          .from(employments)
-          .where(
-            and(
-              eq(employments.userId, userId),
-              eq(employments.isDelete, false),
-              inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-            ),
-          )
-      ).map((row) => row.id);
-    },
-    async getOpenPrimaryEmploymentIdsByUserId(userId: number) {
-      return (
-        await db
-          .select({ id: employments.id })
-          .from(employments)
-          .where(
-            and(
-              eq(employments.userId, userId),
-              eq(employments.isPrimary, true),
-              eq(employments.isDelete, false),
-              inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-            ),
-          )
-      ).map((row) => row.id);
-    },
+    getOpenEmploymentIdsByUserId: (userId: number) => getOpenEmploymentIds(userId),
+    getOpenPrimaryEmploymentIdsByUserId: (userId: number) => getOpenEmploymentIds(userId, true),
     async lockEmploymentByIdForAdmin(id: number) {
       const row = await writes.lockEmploymentById(id);
       return (await attachEmploymentRelations(row === null ? [] : [row], db))[0] ?? null;
     },
     async lockEmploymentLifecycleContextById(id: number) {
-      const employment = await writes.lockEmploymentById(id);
-      if (employment === null) return null;
-      const [organization, position] = await Promise.all([
-        db.query.organizations.findFirst({ where: { id: employment.orgId } }),
-        db.query.positions.findFirst({ where: { id: employment.posId } }),
-      ]);
-      return { employment, organization: organization ?? null, position: position ?? null };
+      return await attachLifecycleParents(await writes.lockEmploymentById(id));
     },
     async getAllEmploymentsByUserIdForAdmin(userId: number) {
       const rows = await db.query.employments.findMany({
@@ -151,19 +141,7 @@ export function createEmploymentRepository(db: EmploymentSql) {
       const employment = await db.query.employments.findFirst({
         where: { id, isDelete: false },
       });
-      if (employment === undefined) {
-        return null;
-      }
-
-      const [organization, position] = await Promise.all([
-        db.query.organizations.findFirst({ where: { id: employment.orgId } }),
-        db.query.positions.findFirst({ where: { id: employment.posId } }),
-      ]);
-      return {
-        employment,
-        organization: organization ?? null,
-        position: position ?? null,
-      };
+      return await attachLifecycleParents(employment ?? null);
     },
     async getOpenEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number, exceptEmploymentId?: number) {
       return firstRow(
@@ -265,50 +243,24 @@ async function attachEmploymentRelations(rows: Employment[], tx: EmploymentSql):
   const userIds = [...new Set(rows.map((row) => row.userId))];
   const orgIds = [...new Set(rows.map((row) => row.orgId))];
   const posIds = [...new Set(rows.map((row) => row.posId))];
-  const ancestor = alias(organizations, "employment_org_ancestor");
-
-  const [userRows, orgPathRows, posRows] = await Promise.all([
+  const [userRows, ancestorPaths, posRows] = await Promise.all([
     tx.select().from(users).where(inArray(users.id, userIds)),
-    tx
-      .select({
-        descendantId: organizationClosures.descendantId,
-        depth: organizationClosures.depth,
-        id: ancestor.id,
-        orgCode: ancestor.orgCode,
-        orgName: ancestor.orgName,
-        orgType: ancestor.orgType,
-        level: ancestor.level,
-        parentId: ancestor.parentId,
-        isVirtual: ancestor.isVirtual,
-        isEntity: ancestor.isEntity,
-      })
-      .from(organizationClosures)
-      .innerJoin(ancestor, eq(organizationClosures.ancestorId, ancestor.id))
-      .where(and(inArray(organizationClosures.descendantId, orgIds), eq(ancestor.isDelete, false))),
+    loadOrganizationAncestorPaths(tx, orgIds),
     tx.select().from(positions).where(inArray(positions.id, posIds)),
   ]);
 
   const userMap = new Map(userRows.map((user) => [user.id, user]));
   const posMap = new Map(posRows.map((pos) => [pos.id, pos]));
-  const orgPathMap = new Map<number, EmploymentOrgNode[]>();
-  for (const { descendantId, depth, ...org } of orgPathRows) {
-    const path = orgPathMap.get(descendantId) ?? [];
-    path.push({
-      ...org,
-      pathIndex: 0,
-      distanceToAssignedOrg: depth,
-    });
-    orgPathMap.set(descendantId, path);
-  }
-
-  for (const [orgId, path] of orgPathMap) {
-    orgPathMap.set(
+  const orgPathMap = new Map(
+    [...ancestorPaths].map(([orgId, path]) => [
       orgId,
-      path
-        .sort((a, b) => b.distanceToAssignedOrg - a.distanceToAssignedOrg || a.id - b.id)
-        .map((node, pathIndex) => ({ ...node, pathIndex })),
-    );
-  }
+      path.map(({ depth, status: _status, isDelete: _isDelete, ...org }, pathIndex) => ({
+        ...org,
+        pathIndex,
+        distanceToAssignedOrg: depth,
+      })),
+    ]),
+  );
 
   return rows
     .map((row) => {
@@ -520,13 +472,7 @@ function buildEmploymentFuzzyTextCondition(text: string | undefined, tx: Employm
 
 export function createEmploymentOrganizationReader(db: Pick<SqlSession, "query" | "select">) {
   return {
-    async getOrganizationByCode(orgCode: string) {
-      return (
-        (await db.query.organizations.findFirst({
-          where: { orgCode, status: OrganizationStatus.Enable, isDelete: false },
-        })) ?? null
-      );
-    },
+    getOrganizationByCode: (orgCode: string) => findEnabledOrganizationByCode(db, orgCode),
     async isOrganizationDescendantOf(descendantOrgCode: string, ancestorOrgCode: string) {
       const descendant = alias(organizations, "ancestor_check_descendant");
       const ancestor = alias(organizations, "ancestor_check_ancestor");

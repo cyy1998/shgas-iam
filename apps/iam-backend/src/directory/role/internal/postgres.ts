@@ -1,3 +1,5 @@
+import { findEnabledOrganizationByCode } from "@backend/directory/organization/internal/records";
+import { findPositionByCode } from "@backend/directory/position/internal/lookup";
 import type { Database } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
@@ -12,13 +14,7 @@ import {
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import type { SqlSession } from "@backend/platform/unit-of-work";
-import {
-  EmploymentStatus,
-  OrganizationStatus,
-  PositionStatus,
-  RoleAssignmentTargetType,
-  RoleStatus,
-} from "@iam/contracts-core";
+import { EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, count, eq, exists, inArray, or, sql } from "drizzle-orm";
 import type {
@@ -263,68 +259,28 @@ export function createRoleRepository(db: Database | SqlSession) {
     },
 
     async getAssignableOrganizationByCode(orgCode: string) {
-      const row = await db.query.organizations.findFirst({
-        where: { orgCode, status: OrganizationStatus.Enable, isDelete: false },
-      });
-      return row === undefined
-        ? null
-        : ({
-            id: row.id,
-            code: row.orgCode,
-            name: row.orgName,
-            status: row.status,
-            description: null,
-          } satisfies RoleAssignmentTargetSummaryDto);
+      const row = await findEnabledOrganizationByCode(db, orgCode);
+      return row === null ? null : toOrganizationTargetSummary(row);
     },
 
     async getAssignablePositionByCode(posCode: string) {
-      const row = await db.query.positions.findFirst({
-        where: { posCode, status: PositionStatus.Enable, isDelete: false },
-      });
-      return row === undefined
-        ? null
-        : ({
-            id: row.id,
-            code: row.posCode,
-            name: row.posName,
-            status: row.status,
-            description: row.description,
-          } satisfies RoleAssignmentTargetSummaryDto);
+      const row = await findPositionByCode(db, posCode, { enabledOnly: true });
+      return row === null ? null : toPositionTargetSummary(row);
     },
 
     async getAssignableEmploymentById(employmentId: number) {
-      const rows = await db
-        .select({
-          id: employments.id,
-          status: employments.status,
-          description: employments.description,
-          username: users.username,
-          userName: users.name,
-          orgName: organizations.orgName,
-          posName: positions.posName,
-        })
-        .from(employments)
-        .innerJoin(users, eq(users.id, employments.userId))
-        .innerJoin(organizations, eq(organizations.id, employments.orgId))
-        .innerJoin(positions, eq(positions.id, employments.posId))
-        .where(
-          and(
-            eq(employments.id, employmentId),
-            eq(employments.status, EmploymentStatus.Enable),
-            eq(employments.isDelete, false),
-          ),
-        )
-        .limit(1);
-      const row = firstRow(rows);
-      return row === null
-        ? null
-        : ({
-            id: row.id,
-            code: String(row.id),
-            name: `${row.userName} / ${row.orgName} / ${row.posName}`,
-            status: row.status,
-            description: row.description ?? row.username,
-          } satisfies RoleAssignmentTargetSummaryDto);
+      const row = firstRow(
+        await selectEmploymentTargets(db)
+          .where(
+            and(
+              eq(employments.id, employmentId),
+              eq(employments.status, EmploymentStatus.Enable),
+              eq(employments.isDelete, false),
+            ),
+          )
+          .limit(1),
+      );
+      return row === null ? null : toEmploymentTargetSummary(row);
     },
 
     async searchAssignmentsPaged(roleId: number, input: RoleAssignmentPaginationQueryDto) {
@@ -516,6 +472,47 @@ async function attachRoleContext(rows: RoleRow[], tx: Database | SqlSession) {
   }));
 }
 
+function selectEmploymentTargets(db: Pick<SqlSession, "select">) {
+  return db
+    .select({
+      id: employments.id,
+      status: employments.status,
+      description: employments.description,
+      username: users.username,
+      userName: users.name,
+      orgName: organizations.orgName,
+      posName: positions.posName,
+    })
+    .from(employments)
+    .innerJoin(users, eq(users.id, employments.userId))
+    .innerJoin(organizations, eq(organizations.id, employments.orgId))
+    .innerJoin(positions, eq(positions.id, employments.posId));
+}
+
+function toOrganizationTargetSummary(
+  row: Pick<typeof organizations.$inferSelect, "id" | "orgCode" | "orgName" | "status">,
+): RoleAssignmentTargetSummaryDto {
+  return { id: row.id, code: row.orgCode, name: row.orgName, status: row.status, description: null };
+}
+
+function toPositionTargetSummary(
+  row: Pick<typeof positions.$inferSelect, "id" | "posCode" | "posName" | "status" | "description">,
+): RoleAssignmentTargetSummaryDto {
+  return { id: row.id, code: row.posCode, name: row.posName, status: row.status, description: row.description };
+}
+
+function toEmploymentTargetSummary(
+  row: Awaited<ReturnType<typeof selectEmploymentTargets>>[number],
+): RoleAssignmentTargetSummaryDto {
+  return {
+    id: row.id,
+    code: String(row.id),
+    name: `${row.userName} / ${row.orgName} / ${row.posName}`,
+    status: row.status,
+    description: row.description ?? row.username,
+  };
+}
+
 async function attachAssignmentTargets(rows: RoleAssignmentRow[], tx: Database | SqlSession) {
   if (rows.length === 0) {
     return [];
@@ -531,50 +528,18 @@ async function attachAssignmentTargets(rows: RoleAssignmentRow[], tx: Database |
     posIds.length === 0 ? Promise.resolve([]) : tx.select().from(positions).where(inArray(positions.id, posIds)),
     employmentIds.length === 0
       ? Promise.resolve([])
-      : tx
-          .select({
-            id: employments.id,
-            status: employments.status,
-            description: employments.description,
-            username: users.username,
-            userName: users.name,
-            orgName: organizations.orgName,
-            posName: positions.posName,
-          })
-          .from(employments)
-          .innerJoin(users, eq(users.id, employments.userId))
-          .innerJoin(organizations, eq(organizations.id, employments.orgId))
-          .innerJoin(positions, eq(positions.id, employments.posId))
-          .where(inArray(employments.id, employmentIds)),
+      : selectEmploymentTargets(tx).where(inArray(employments.id, employmentIds)),
   ]);
 
   const targetMap = new Map<string, RoleAssignmentTargetSummaryDto>();
   for (const row of orgRows) {
-    targetMap.set(targetKey(RoleAssignmentTargetType.Organization, row.id), {
-      id: row.id,
-      code: row.orgCode,
-      name: row.orgName,
-      status: row.status,
-      description: null,
-    });
+    targetMap.set(targetKey(RoleAssignmentTargetType.Organization, row.id), toOrganizationTargetSummary(row));
   }
   for (const row of posRows) {
-    targetMap.set(targetKey(RoleAssignmentTargetType.Position, row.id), {
-      id: row.id,
-      code: row.posCode,
-      name: row.posName,
-      status: row.status,
-      description: row.description,
-    });
+    targetMap.set(targetKey(RoleAssignmentTargetType.Position, row.id), toPositionTargetSummary(row));
   }
   for (const row of employmentRows) {
-    targetMap.set(targetKey(RoleAssignmentTargetType.Employment, row.id), {
-      id: row.id,
-      code: String(row.id),
-      name: `${row.userName} / ${row.orgName} / ${row.posName}`,
-      status: row.status,
-      description: row.description ?? row.username,
-    });
+    targetMap.set(targetKey(RoleAssignmentTargetType.Employment, row.id), toEmploymentTargetSummary(row));
   }
 
   return rows.map((row) => ({

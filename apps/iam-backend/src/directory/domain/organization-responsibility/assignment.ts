@@ -20,6 +20,13 @@ import {
   OrganizationResponsibilityTargetOrganizationUnavailableError,
 } from "./errors";
 
+export const OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES: readonly OrganizationResponsibilityAssignmentStatus[] =
+  [ResponsibilityAssignmentStatus.Enable, ResponsibilityAssignmentStatus.Pause];
+
+export function isOpenOrganizationResponsibilityAssignmentStatus(status: OrganizationResponsibilityAssignmentStatus) {
+  return OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES.includes(status);
+}
+
 export interface OrganizationResponsibilityAssignmentRecordCreate {
   employmentId: number;
   targetOrganizationId: number;

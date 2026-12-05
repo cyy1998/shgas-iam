@@ -11,27 +11,15 @@ import {
   getEmploymentDate,
   getEmploymentStatusForDate,
 } from "@backend/directory/domain/employment/employment-date";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentInvalidPeriodError,
-  EmploymentUserDisabledError,
-  PositionNotFoundError,
-} from "@backend/directory/domain/employment/errors";
+import { EmploymentInvalidPeriodError, EmploymentUserDisabledError } from "@backend/directory/domain/employment/errors";
 import type { Organization } from "@backend/directory/domain/organization";
-import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import type { User } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { assertEmploymentOrganizationScope } from "@backend/directory/employment/internal/organization-scope";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import {
-  EmploymentStatus,
-  isOpenEmploymentStatus,
-  OrganizationStatus,
-  PositionStatus,
-  UserStatus,
-} from "@iam/contracts-core";
+import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
+import { assertEmploymentMutationScope, assertEmploymentOrganizationScope } from "./organization-scope";
 import type { EmploymentRepository } from "./postgres";
 import {
   createEmploymentOrganizationReader,
@@ -39,6 +27,12 @@ import {
   createEmploymentRepository,
   createEmploymentUserReader,
 } from "./postgres";
+import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
+import {
+  assertEnabledEmploymentOrganization,
+  assertEnabledEmploymentPosition,
+  assertOpenEmploymentRelationshipAvailable,
+} from "./target-prechecks";
 
 interface CreateEmploymentInput {
   username: string;
@@ -105,20 +99,14 @@ export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
       if (user === null || user.isDelete) {
         throw new UserNotFoundError("用户不存在");
       }
-      if (organization === null || organization.status !== OrganizationStatus.Enable || organization.isDelete) {
-        throw new OrganizationNotFoundError("组织未启用或不存在");
-      }
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(organization.id)) {
-        authorization.denyMutation({
-          operationId: "admin.employment.create",
-          resourceIdentifier: input.orgCode,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      if (position === null || position.status !== PositionStatus.Enable || position.isDelete) {
-        throw new PositionNotFoundError("岗位未启用或不存在");
-      }
+      assertEnabledEmploymentOrganization(organization);
+      assertEmploymentMutationScope({
+        authorization,
+        operationId: "admin.employment.create",
+        resourceIdentifier: input.orgCode,
+        orgId: organization.id,
+      });
+      assertEnabledEmploymentPosition(position);
       if (user.status === UserStatus.Disable) {
         throw new EmploymentUserDisabledError();
       }
@@ -131,16 +119,15 @@ export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
 
       const { startTime, endTime = null } = input;
       assertValidEmploymentPeriod({ startTime: startTime ?? null, endTime });
-      const existing = await tx.employmentStore.getOpenEmploymentByUserOrgPosId(user.id, organization.id, position.id);
-      if (existing !== null) {
-        throw new EmploymentAlreadyExistsError();
-      }
+      await assertOpenEmploymentRelationshipAvailable(tx.employmentStore, {
+        userId: user.id,
+        orgId: organization.id,
+        posId: position.id,
+      });
 
       const isPrimary = input.isPrimary ?? false;
       const selected = isPrimary
-        ? await tx.employmentStore.lockEmploymentsByIds(
-            await tx.employmentStore.getOpenPrimaryEmploymentIdsByUserId(user.id),
-          )
+        ? await lockPrimaryEmploymentSelection(tx.employmentStore, { primaryUserId: user.id })
         : [];
       const observedAt = deps.clock.nowDate();
       const operationDate = getEmploymentDate(observedAt);
@@ -150,13 +137,7 @@ export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
         throw new EmploymentInvalidPeriodError("任职截止日必须晚于今天");
       }
 
-      const clearedPrimaryEmploymentIds: number[] = [];
-      for (const employment of selected) {
-        if (employment.isDelete || !employment.isPrimary || !isOpenEmploymentStatus(employment.status)) continue;
-        const updated = await tx.employmentStore.updateEmploymentRecord(employment.id, { isPrimary: false });
-        if (updated == null) throw new Error("Locked Employment primary update returned no row");
-        clearedPrimaryEmploymentIds.push(employment.id);
-      }
+      const clearedPrimaryEmploymentIds = await clearLockedPrimaryEmployments(tx.employmentStore, selected);
 
       const created = await tx.employmentStore.createEmploymentRecord({
         userId: user.id,

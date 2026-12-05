@@ -13,8 +13,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
-import type { Context } from "hono";
+import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 
 const ClientSsoSecretSchema = ClientCredentialValueSchema.nullable();
 
@@ -45,36 +44,37 @@ export function createClientSsoAdapter(service: ClientSsoService) {
       });
     },
   });
-  const auditContext = (hono: Context) => ({ ...getAdminAuditActor(hono), ...getAdminAuditRequestContext(hono) });
   const deleteClient = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.delete",
     input: target,
 
-    handler: ({ clientCode }, { hono }) => service.deleteClient(clientCode, auditContext(hono)),
+    handler: ({ clientCode }, { hono }) => service.deleteClient(clientCode, getAdminAuditContext(hono)),
   });
   const save = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.save",
     input: target.extend({ data: ClientSsoSaveSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) => service.save(clientCode, data, auditContext(hono)),
+    handler: ({ clientCode, data }, { hono }) => service.save(clientCode, data, getAdminAuditContext(hono)),
   });
   const selectProtocol = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.selectProtocol",
     input: target.extend({ data: ClientSsoSelectSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) => service.selectProtocol(clientCode, data.config, auditContext(hono)),
+    handler: ({ clientCode, data }, { hono }) =>
+      service.selectProtocol(clientCode, data.config, getAdminAuditContext(hono)),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.setEnabled",
     input: target.extend({ data: ClientSsoEnabledSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) => service.setEnabled(clientCode, data.enabled, auditContext(hono)),
+    handler: ({ clientCode, data }, { hono }) =>
+      service.setEnabled(clientCode, data.enabled, getAdminAuditContext(hono)),
   });
   const rotateSecret = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.rotateSecret",
     input: target,
 
-    handler: ({ clientCode }, { hono }) => service.rotateSecret(clientCode, auditContext(hono)),
+    handler: ({ clientCode }, { hono }) => service.rotateSecret(clientCode, getAdminAuditContext(hono)),
   });
   const readSecret = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.readSecret",
@@ -82,7 +82,7 @@ export function createClientSsoAdapter(service: ClientSsoService) {
 
     handler: async ({ clientCode }, { hono }) => {
       hono.header("Cache-Control", "no-store");
-      return ClientSsoSecretSchema.parse(await service.readSecret(clientCode, auditContext(hono)));
+      return ClientSsoSecretSchema.parse(await service.readSecret(clientCode, getAdminAuditContext(hono)));
     },
   });
   const trpc = router({

@@ -1,4 +1,3 @@
-import type { AdminOperationId } from "@backend/directory/authorization/admin";
 import type {
   ChangeEmploymentAvailabilityUseCase,
   CreateEmploymentUseCase,
@@ -22,8 +21,7 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import {
-  authorizeAdminOperationForContext,
-  getAdminAuthorizationContext,
+  resolveAdminEmploymentAuthorizationForContext,
   resolveAdminUserAuthorizationForContext,
 } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
@@ -44,18 +42,6 @@ export interface CreateEmploymentAdapterDeps {
 }
 
 export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
-  async function resolveEmploymentAuthorization(
-    hono: Parameters<typeof getAdminAuthorizationContext>[0],
-    operationId: AdminOperationId,
-  ) {
-    const { actor, policy } = getAdminAuthorizationContext(hono);
-    const operationAuthorization = await authorizeAdminOperationForContext(hono, {
-      operationId,
-      operationInput: undefined,
-    });
-    return await policy.getEmploymentAuthorization(actor, operationAuthorization.hrAdministrationScope);
-  }
-
   const searchEmployment = defineAdminApiQueryOperation({
     operationId: "admin.employment.search",
     input: EmploymentAdminPaginationQueryDtoSchema,
@@ -63,7 +49,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     handler: async (input, context) => {
       const { result, ...rest } = await deps.employmentService.searchEmploymentsFuzzyForAdmin(
         input,
-        await resolveEmploymentAuthorization(context.hono, "admin.employment.search"),
+        await resolveAdminEmploymentAuthorizationForContext(context.hono, "admin.employment.search"),
       );
       return {
         result: result.map((e) => toEmploymentVo(e)),
@@ -77,7 +63,10 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     input: idInput,
 
     handler: async ({ id }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.detail");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(
+        context.hono,
+        "admin.employment.detail",
+      );
       const detail = await deps.employmentService.getEmploymentDetailByIdForAdmin(id, authorization);
       return toEmploymentDetailVo(
         detail,
@@ -107,7 +96,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
           description: input.description,
         },
         {
-          authorization: await resolveEmploymentAuthorization(context.hono, "admin.employment.create"),
+          authorization: await resolveAdminEmploymentAuthorizationForContext(context.hono, "admin.employment.create"),
           auditContext: resolveAdminAuditContext(context),
         },
       ),
@@ -125,7 +114,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
         { employmentId: id, ...data },
         {
           auditContext: resolveAdminAuditContext(context),
-          authorization: await resolveEmploymentAuthorization(context.hono, "admin.employment.update"),
+          authorization: await resolveAdminEmploymentAuthorizationForContext(context.hono, "admin.employment.update"),
         },
       ),
   });
@@ -135,7 +124,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     input: idInput,
 
     handler: async ({ id }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.pause");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(context.hono, "admin.employment.pause");
       return deps.changeEmploymentAvailability.execute(
         {
           command: "pause",
@@ -157,7 +146,10 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     }),
 
     handler: async ({ id, expectedAncestorOrgCode }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.resume");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(
+        context.hono,
+        "admin.employment.resume",
+      );
       return deps.changeEmploymentAvailability.execute(
         {
           command: "resume",
@@ -177,7 +169,7 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     input: idInput,
 
     handler: async ({ id }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.end");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(context.hono, "admin.employment.end");
       return deps.endEmployment.execute(
         {
           employmentId: id,
@@ -198,7 +190,10 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     }),
 
     handler: async ({ id, data }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.transfer");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(
+        context.hono,
+        "admin.employment.transfer",
+      );
       return deps.transferEmployment.execute(
         {
           employmentId: id,
@@ -222,7 +217,10 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     input: idInput,
 
     handler: async ({ id }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.setPrimary");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(
+        context.hono,
+        "admin.employment.setPrimary",
+      );
       return deps.managePrimaryEmployment.execute(
         {
           command: "set",
@@ -241,7 +239,10 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
     input: idInput,
 
     handler: async ({ id }, context) => {
-      const authorization = await resolveEmploymentAuthorization(context.hono, "admin.employment.clearPrimary");
+      const authorization = await resolveAdminEmploymentAuthorizationForContext(
+        context.hono,
+        "admin.employment.clearPrimary",
+      );
       return deps.managePrimaryEmployment.execute(
         {
           command: "clear",

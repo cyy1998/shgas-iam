@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
@@ -59,14 +60,7 @@ export function createEmploymentService(deps: AdminEmploymentServiceDeps) {
       readScope(authorization),
     );
     const result = rows.map((e) => toEmploymentDto(e));
-    const pages = total === 0 ? 0 : Math.ceil(total / dto.pageSize);
-    return {
-      result,
-      total,
-      pageNum: scopedDto.pageNum,
-      pageSize: scopedDto.pageSize,
-      pages,
-    };
+    return createPageResult({ ...scopedDto, result, total });
   }
 
   return {

@@ -1,3 +1,4 @@
+import { createPageResult } from "@backend/directory/admin/pagination";
 import {
   type RoleAssignmentPaginationQueryDto,
   RoleNotFoundError,
@@ -10,11 +11,7 @@ import type { RoleRepository } from "./internal/postgres";
 export function createRoleQueries(roleRepository: RoleRepository) {
   async function searchRolesForAdmin(input: RolePaginationQueryDto) {
     const { rows, total } = await roleRepository.searchRolesPaged(input);
-    return pageResult(
-      rows.map((row) => toRoleDto(row)),
-      total,
-      input,
-    );
+    return createPageResult({ ...input, result: rows.map((row) => toRoleDto(row)), total });
   }
 
   async function getRoleDetailByCode(roleCode: string) {
@@ -31,11 +28,7 @@ export function createRoleQueries(roleRepository: RoleRepository) {
       throw new RoleNotFoundError();
     }
     const { rows, total } = await roleRepository.searchAssignmentsPaged(role.id, input);
-    return pageResult(
-      rows.map((row) => toRoleAssignmentDto(row)),
-      total,
-      input,
-    );
+    return createPageResult({ ...input, result: rows.map((row) => toRoleAssignmentDto(row)), total });
   }
 
   return { getRoleDetailByCode, searchAssignments, searchRolesForAdmin };
@@ -44,13 +37,3 @@ export function createRoleQueries(roleRepository: RoleRepository) {
 export type RoleQueries = ReturnType<typeof createRoleQueries>;
 
 export { createRoleRepository, type RoleRepository } from "./internal/postgres";
-
-function pageResult<T>(rows: T[], total: number, input: { pageNum: number; pageSize: number }) {
-  return {
-    result: rows,
-    total,
-    pageNum: input.pageNum,
-    pageSize: input.pageSize,
-    pages: total === 0 ? 0 : Math.ceil(total / input.pageSize),
-  };
-}

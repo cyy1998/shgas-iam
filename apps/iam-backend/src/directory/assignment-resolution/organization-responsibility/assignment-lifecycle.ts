@@ -1,3 +1,4 @@
+import { isOpenOrganizationResponsibilityAssignmentStatus } from "@backend/directory/domain/organization-responsibility";
 import {
   OrganizationResponsibilityAssignmentStatus,
   type OrganizationResponsibilityTypeCode,
@@ -68,12 +69,7 @@ export async function endLockedResponsibilityAssignments(
   for (const assignment of input.selectedAssignments) {
     if (input.employmentId !== undefined && assignment.employmentId !== input.employmentId)
       throw new Error("Locked Assignment does not belong to the selected Employment");
-    if (
-      assignment.status !== OrganizationResponsibilityAssignmentStatus.Enable &&
-      assignment.status !== OrganizationResponsibilityAssignmentStatus.Pause
-    ) {
-      continue;
-    }
+    if (!isOpenOrganizationResponsibilityAssignmentStatus(assignment.status)) continue;
     changes.push(
       await store.updateLockedAssignmentLifecycle({
         assignment,

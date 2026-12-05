@@ -1,6 +1,8 @@
 import {
   getOrganizationResponsibilityOpenCardinalityViolation,
   getOrganizationResponsibilityParentLifecycleViolation,
+  isOpenOrganizationResponsibilityAssignmentStatus,
+  OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
 } from "@backend/directory/domain/organization-responsibility";
 import type { DbClient } from "@backend/platform/db";
 import {
@@ -30,8 +32,7 @@ const KNOWN_ORGANIZATION_STATUSES = new Set<OrganizationStatus>([
 ]);
 const KNOWN_TYPE_CODES = new Set(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => type.code));
 const KNOWN_ASSIGNMENT_STATUSES = new Set<OrganizationResponsibilityAssignmentStatus>([
-  OrganizationResponsibilityAssignmentStatus.Enable,
-  OrganizationResponsibilityAssignmentStatus.Pause,
+  ...OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
   OrganizationResponsibilityAssignmentStatus.Disable,
 ]);
 
@@ -58,7 +59,7 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
       const result = new Map<number, EffectiveOrganizationResponsibility[]>(employmentIds.map((id) => [id, []]));
       if (employmentIds.length === 0) return result;
 
-      const rows = await loadAssignmentsByEmploymentIds(db, employmentIds);
+      const rows = await loadAssignmentsByIds(db, organizationResponsibilityAssignments.employmentId, employmentIds);
       await assertBatchIntegrity(db, rows, input.at);
       for (const row of rows) {
         if (!isEffective(row, input.at)) continue;
@@ -90,7 +91,11 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
       }
       if (affectedTargetIds.length === 0) return [];
 
-      const rows = await loadAssignmentsByTargetIds(db, affectedTargetIds);
+      const rows = await loadAssignmentsByIds(
+        db,
+        organizationResponsibilityAssignments.targetOrganizationId,
+        affectedTargetIds,
+      );
       await assertBatchIntegrity(db, rows, input.at);
       return unique(
         rows
@@ -112,25 +117,16 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
   };
 }
 
-async function loadAssignmentsByEmploymentIds(db: DbClient, employmentIds: number[]) {
+async function loadAssignmentsByIds(
+  db: DbClient,
+  column:
+    | typeof organizationResponsibilityAssignments.employmentId
+    | typeof organizationResponsibilityAssignments.targetOrganizationId,
+  ids: readonly number[],
+) {
   const rows: AssignmentRow[] = [];
-  for (const batch of queryIdBatches(employmentIds)) {
-    const batchRows = await currentAssignmentQuery(
-      db,
-      inArray(organizationResponsibilityAssignments.employmentId, batch),
-    );
-    for (const row of batchRows) rows.push(row);
-  }
-  return rows;
-}
-
-async function loadAssignmentsByTargetIds(db: DbClient, targetOrganizationIds: number[]) {
-  const rows: AssignmentRow[] = [];
-  for (const batch of queryIdBatches(targetOrganizationIds)) {
-    const batchRows = await currentAssignmentQuery(
-      db,
-      inArray(organizationResponsibilityAssignments.targetOrganizationId, batch),
-    );
+  for (const batch of queryIdBatches(ids)) {
+    const batchRows = await currentAssignmentQuery(db, inArray(column, batch));
     for (const row of batchRows) rows.push(row);
   }
   return rows;
@@ -175,9 +171,13 @@ async function assertBatchIntegrity(db: DbClient, rows: AssignmentRow[], at: Dat
 
   const targetOrganizationIds = unique(rows.map((row) => row.targetOrganizationId));
   if (targetOrganizationIds.length === 0) return;
-  const targetRows = await loadAssignmentsByTargetIds(db, targetOrganizationIds);
+  const targetRows = await loadAssignmentsByIds(
+    db,
+    organizationResponsibilityAssignments.targetOrganizationId,
+    targetOrganizationIds,
+  );
   for (const row of targetRows) assertAssignmentIntegrity(row, at);
-  assertCardinality(targetRows.filter(isOpenAssignment));
+  assertCardinality(targetRows.filter((row) => isOpenOrganizationResponsibilityAssignmentStatus(row.assignmentStatus)));
 }
 
 function assertAssignmentIntegrity(row: AssignmentRow, at: Date) {
@@ -265,13 +265,6 @@ function isEffective(row: AssignmentRow, at: Date) {
     isHolderEmploymentEffective(row) &&
     row.targetOrganizationStatus === OrganizationStatus.Enable &&
     row.targetOrganizationIsDelete === false
-  );
-}
-
-function isOpenAssignment(row: AssignmentRow) {
-  return (
-    row.assignmentStatus === OrganizationResponsibilityAssignmentStatus.Enable ||
-    row.assignmentStatus === OrganizationResponsibilityAssignmentStatus.Pause
   );
 }
 

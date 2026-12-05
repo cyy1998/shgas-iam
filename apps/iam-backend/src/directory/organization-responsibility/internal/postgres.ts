@@ -4,10 +4,12 @@ import type { OrganizationResponsibilityReadScope } from "@backend/directory/aut
 import type { OrganizationResponsibilityAssignmentRecordCreate } from "@backend/directory/domain/organization-responsibility";
 import {
   getOrganizationResponsibilityParentLifecycleViolation,
+  OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
   OrganizationResponsibilityAssignmentCardinalityConflictError,
   OrganizationResponsibilityAssignmentDuplicateOpenError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
 } from "@backend/directory/domain/organization-responsibility";
+import { loadOrganizationAncestorPaths } from "@backend/directory/organization/internal/records";
 import type {
   OrganizationResponsibilityAssignmentData,
   OrganizationResponsibilityAssignmentLifecycle,
@@ -30,11 +32,6 @@ import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or } from "drizzle-
 import { alias } from "drizzle-orm/pg-core";
 
 type OrganizationPathNode = OrganizationResponsibilityAssignmentData["targetOrganization"]["fullPath"][number];
-
-const OPEN_ASSIGNMENT_STATUSES = [
-  OrganizationResponsibilityAssignmentStatus.Enable,
-  OrganizationResponsibilityAssignmentStatus.Pause,
-] as const;
 
 type AssignmentSql = Pick<SqlSession, "select" | "update" | "insert" | "$count">;
 
@@ -73,7 +70,7 @@ export function createAssignmentStore(db: AssignmentSql) {
           and(
             eq(organizationResponsibilityAssignments.targetOrganizationId, input.targetOrganizationId),
             eq(organizationResponsibilityAssignments.typeCode, input.typeCode),
-            inArray(organizationResponsibilityAssignments.status, [...OPEN_ASSIGNMENT_STATUSES]),
+            inArray(organizationResponsibilityAssignments.status, OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES),
             input.excludeAssignmentId === undefined
               ? undefined
               : ne(organizationResponsibilityAssignments.id, input.excludeAssignmentId),
@@ -204,7 +201,10 @@ export function createAssignmentStore(db: AssignmentSql) {
           input.typeCode === undefined ? undefined : eq(organizationResponsibilityAssignments.typeCode, input.typeCode),
           input.cursorId === undefined ? undefined : lt(organizationResponsibilityAssignments.id, input.cursorId),
           input.id === undefined && input.lifecycle === "open"
-            ? inArray(organizationResponsibilityAssignments.status, [...OPEN_ASSIGNMENT_STATUSES])
+            ? inArray(
+                organizationResponsibilityAssignments.status,
+                OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
+              )
             : undefined,
           input.id === undefined && input.lifecycle === "ended"
             ? eq(organizationResponsibilityAssignments.status, OrganizationResponsibilityAssignmentStatus.Disable)
@@ -232,7 +232,13 @@ export function createAssignmentStore(db: AssignmentSql) {
       requireValue(row.holderOrganizationId, row.id, "holder Organization"),
       requireValue(row.targetOrganizationId, row.id, "target Organization"),
     ]);
-    const paths = await readOrganizationPaths(organizationIds);
+    const ancestorPaths = await loadOrganizationAncestorPaths(db, organizationIds, { includeDeletedAncestors: true });
+    const paths = new Map(
+      [...ancestorPaths].map(([id, path]) => [
+        id,
+        path.map(({ id, orgCode, orgName, isDelete }) => ({ id, orgCode, orgName, isDelete })),
+      ]),
+    );
 
     const items = rows.map((row) => {
       assertAssignmentParentLifecycle({
@@ -295,37 +301,6 @@ export function createAssignmentStore(db: AssignmentSql) {
       };
     });
     return { items, total };
-  }
-
-  async function readOrganizationPaths(orgIds: number[]) {
-    if (orgIds.length === 0) {
-      return new Map<number, OrganizationPathNode[]>();
-    }
-    const ancestor = alias(organizations, "responsibility_path_ancestor");
-    const rows = await db
-      .select({
-        descendantId: organizationClosures.descendantId,
-        depth: organizationClosures.depth,
-        id: ancestor.id,
-        orgCode: ancestor.orgCode,
-        orgName: ancestor.orgName,
-        isDelete: ancestor.isDelete,
-      })
-      .from(organizationClosures)
-      .innerJoin(ancestor, eq(organizationClosures.ancestorId, ancestor.id))
-      .where(inArray(organizationClosures.descendantId, [...new Set(orgIds)]));
-    const result = new Map<number, (OrganizationPathNode & { depth: number })[]>();
-    for (const { descendantId, ...node } of rows) {
-      const path = result.get(descendantId) ?? [];
-      path.push(node);
-      result.set(descendantId, path);
-    }
-    return new Map(
-      [...result].map(([id, path]) => [
-        id,
-        path.sort((a, b) => b.depth - a.depth || a.id - b.id).map(({ depth: _depth, ...node }) => node),
-      ]),
-    );
   }
 
   return {
@@ -538,7 +513,7 @@ export function createOrganizationResponsibilityRepository(db: DbClient) {
         .where(
           and(
             eq(organizationClosures.ancestorId, organizationId),
-            inArray(organizationResponsibilityAssignments.status, [...OPEN_ASSIGNMENT_STATUSES]),
+            inArray(organizationResponsibilityAssignments.status, OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES),
             or(
               isNull(employments.id),
               eq(employments.isDelete, true),

@@ -103,28 +103,8 @@ export function toEmploymentDto(input: unknown) {
   });
 }
 
-const EmploymentDetailWithRolesSchema = EmploymentDtoSchema.extend({
+export const EmploymentDetailDtoSchema = EmploymentDtoSchema.extend({
   roles: z.array(z.string()).default([]),
-});
-
-export const EmploymentDetailDtoSchema = EmploymentDetailWithRolesSchema.pick({
-  id: true,
-  userId: true,
-  orgId: true,
-  posId: true,
-  isPrimary: true,
-  status: true,
-  startTime: true,
-  endTime: true,
-  description: true,
-  isDelete: true,
-  createTime: true,
-  updateTime: true,
-  user: true,
-  position: true,
-  organization: true,
-  roles: true,
-}).extend({
   roleNames: z.record(z.string(), z.string()).default({}),
 });
 
@@ -160,6 +140,7 @@ export const EmploymentAdminPaginationQueryDtoSchema = z.object({
 });
 
 const employmentDateInput = EmploymentDateSchema.nullable().optional();
+const employmentDescriptionInput = z.string().max(500).nullable().optional();
 
 export const EmploymentAdminCreateDtoSchema = z
   .object({
@@ -172,7 +153,7 @@ export const EmploymentAdminCreateDtoSchema = z
     isPrimary: z.boolean().optional(),
     startTime: employmentDateInput,
     endTime: employmentDateInput,
-    description: z.string().max(500).nullable().optional(),
+    description: employmentDescriptionInput,
   })
   .refine((dto) => dto.orgCode !== undefined || dto.deptOrgCode !== undefined, {
     message: "orgCode 或 deptOrgCode 至少提供一个",
@@ -180,7 +161,7 @@ export const EmploymentAdminCreateDtoSchema = z
 
 export const EmploymentUpdateDtoSchema = z
   .object({
-    description: z.string().max(500).nullable().optional(),
+    description: employmentDescriptionInput,
     startTime: employmentDateInput,
     endTime: employmentDateInput,
   })
@@ -200,7 +181,7 @@ export const EmploymentTransferDtoSchema = z
     newPosCode: z.string(),
     isPrimary: z.boolean(),
     endTime: employmentDateInput,
-    description: z.string().max(500).nullable().optional(),
+    description: employmentDescriptionInput,
   })
   .strict();
 

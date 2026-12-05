@@ -279,6 +279,19 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     return actor.roles.includes(FULL_ADMIN_ROLE_CODE);
   }
 
+  async function resolveAuthorizedHrScope(
+    actor: AdminAuthorizationActor,
+    resolvedScope?: HrAdministrationScope | null,
+  ) {
+    if (hasFullAdminCapability(actor)) return null;
+    const scope =
+      resolvedScope === undefined
+        ? await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId)
+        : resolvedScope;
+    if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
+    return scope;
+  }
+
   function logMutationDenial(
     actor: AdminAuthorizationActor,
     input: {
@@ -331,13 +344,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     actor: AdminAuthorizationActor,
     resolvedScope?: HrAdministrationScope | null,
   ): Promise<AdminUserAuthorization> {
-    if (hasFullAdminCapability(actor)) return createUserAuthorization(actor, null);
-    const scope =
-      resolvedScope === undefined
-        ? await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId)
-        : resolvedScope;
-    if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
-    return createUserAuthorization(actor, scope);
+    return createUserAuthorization(actor, await resolveAuthorizedHrScope(actor, resolvedScope));
   }
 
   function createEmploymentAuthorization(
@@ -371,18 +378,12 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     actor: AdminAuthorizationActor,
     resolvedScope?: HrAdministrationScope | null,
   ): Promise<AdminEmploymentAuthorization> {
-    if (hasFullAdminCapability(actor)) return createEmploymentAuthorization(actor, null);
-    const scope =
-      resolvedScope === undefined
-        ? await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId)
-        : resolvedScope;
-    if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
-    return createEmploymentAuthorization(actor, scope);
+    return createEmploymentAuthorization(actor, await resolveAuthorizedHrScope(actor, resolvedScope));
   }
 
   function createOrganizationAuthorization(
     actor: AdminAuthorizationActor,
-    scope: Awaited<ReturnType<HrAdministrationScopeResolver["resolveForActor"]>>,
+    scope: HrAdministrationScope | null,
   ): AdminOrganizationAuthorization {
     const denyMutation = (input: AdminOrganizationMutationDenial): never => {
       logMutationDenial(actor, { ...input, resourceType: "organization" });
@@ -407,10 +408,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
   }
 
   async function getOrganizationAuthorization(actor: AdminAuthorizationActor): Promise<AdminOrganizationAuthorization> {
-    if (hasFullAdminCapability(actor)) return createOrganizationAuthorization(actor, null);
-    const scope = await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId);
-    if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
-    return createOrganizationAuthorization(actor, scope);
+    return createOrganizationAuthorization(actor, await resolveAuthorizedHrScope(actor));
   }
 
   async function getOrganizationResponsibilityAuthorization(
@@ -425,7 +423,8 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
       if (input.reason === "RESOURCE_OUT_OF_SCOPE") throw new OrganizationResponsibilityAssignmentNotFoundError();
       throw new AuthzForbiddenError("无管理端操作权限");
     };
-    if (hasFullAdminCapability(actor)) {
+    const scope = await resolveAuthorizedHrScope(actor, resolvedScope);
+    if (scope === null) {
       return {
         kind: "full",
         readScope: { kind: "full" },
@@ -433,11 +432,6 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         denyMutation,
       };
     }
-    const scope =
-      resolvedScope === undefined
-        ? await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId)
-        : resolvedScope;
-    if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
     return {
       kind: "scoped",
       readScope: {

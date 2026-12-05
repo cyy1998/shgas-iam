@@ -1,3 +1,4 @@
+import { OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES } from "@backend/directory/domain/organization-responsibility";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import type { SqlSession } from "@backend/platform/unit-of-work";
@@ -7,11 +8,6 @@ import type {
   OrganizationResponsibilityAssignmentLifecycleChange,
   OrganizationResponsibilityAssignmentWriteTarget,
 } from "./assignment-lifecycle";
-
-const OPEN_ASSIGNMENT_STATUSES = [
-  OrganizationResponsibilityAssignmentStatus.Enable,
-  OrganizationResponsibilityAssignmentStatus.Pause,
-] as const;
 
 export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pick<SqlSession, "select" | "update">) {
   async function lockAssignmentsByIds(
@@ -54,7 +50,10 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
           inArray(organizationResponsibilityAssignments.employmentId, [...input.employmentIds]),
           input.command === "pause"
             ? eq(organizationResponsibilityAssignments.status, OrganizationResponsibilityAssignmentStatus.Enable)
-            : inArray(organizationResponsibilityAssignments.status, OPEN_ASSIGNMENT_STATUSES),
+            : inArray(
+                organizationResponsibilityAssignments.status,
+                OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
+              ),
         ),
       );
     return lockAssignmentsByIds(selected.map((row) => row.id));

@@ -19,7 +19,7 @@ import {
   getEmploymentDate,
   getEmploymentStatusForDate,
 } from "@backend/directory/domain/employment/employment-date";
-import { EmploymentNotEditableError, EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
+import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import { createEmploymentAssignmentLifecycleParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
@@ -27,6 +27,7 @@ import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import type { EmploymentDetail, EmploymentUpdateDto } from "../admin-schema";
 import { buildEmploymentAudit } from "./audit";
+import { assertEmploymentMutationScope, throwMissingEmployment } from "./organization-scope";
 import { type AdminEmploymentRecordUpdate, createEmploymentRepository } from "./postgres";
 
 type UpdateEmploymentInput = EmploymentUpdateDto & { employmentId: number };
@@ -84,25 +85,17 @@ export function createUpdateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
     const { auditContext, authorization } = options;
     const editsPeriod = startTime !== undefined || endTime !== undefined;
     if (!editsPeriod && description === undefined) throw new BadRequestError("至少提交一个任职更新字段");
-    const notFound = () => {
-      if (authorization?.kind === "scoped") {
-        authorization.denyMutation({
-          operationId: "admin.employment.update",
-          resourceIdentifier: employmentId,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
-      return new EmploymentNotFoundError();
-    };
 
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
       const employment = await tx.employmentStore.lockEmploymentByIdForAdmin(employmentId);
-      if (employment === null) throw notFound();
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(employment.orgId)) {
-        throw notFound();
-      }
+      const target = {
+        authorization,
+        operationId: "admin.employment.update",
+        resourceIdentifier: employmentId,
+      } as const;
+      if (employment === null) throwMissingEmployment(target);
+      assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
       if (!isOpenEmploymentStatus(employment.status)) throw new EmploymentNotEditableError();
 
       const descriptionChanged = description !== undefined && description !== employment.description;

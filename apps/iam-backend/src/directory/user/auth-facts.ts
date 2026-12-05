@@ -1,4 +1,3 @@
-import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
 import type { Database } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
@@ -38,7 +37,11 @@ export function createAuthUserFacts(db: Database | SqlSession) {
 
   const shared = createUserStore(db);
   return {
+    getUserById: shared.getUserById,
     getUserByMobile: shared.getUserByMobile,
+    getUserBySubjectIdentifier: shared.getUserBySubjectIdentifier,
+    getUserByUsername: shared.getUserByUsername,
+    getUserByWxId: shared.getUserByWxId,
     setPassword: shared.setPassword,
     findRegisteredWechatExternalIdentity,
     async isMobileRegisteredByOtherUser(mobile: string, userId: number) {
@@ -60,39 +63,6 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         ) ?? null
       );
     },
-    async getUserById(userId: number) {
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            id: userId,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
-    },
-    async getUserBySubjectIdentifier(subjectIdentifier: string) {
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            subjectIdentifier,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
-    },
-    async getUserByUsername(username: string) {
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            username,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
-    },
     async findUserIdentityByUsername(username: string) {
       return (
         (await db.query.users.findFirst({
@@ -107,19 +77,6 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         where: { wxId, isDelete: false },
       });
       return user ? { userId: user.id, subjectIdentifier: user.subjectIdentifier } : null;
-    },
-    async getUserByWxId(wxId: string) {
-      const registeredWxId = normalizeRegisteredIdentifier(wxId);
-      if (registeredWxId === null) return null;
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            wxId: registeredWxId,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
     },
     async resetPasswordForBoundMobile(userId: number, mobile: string, password: string): Promise<boolean> {
       const activeBinding = and(

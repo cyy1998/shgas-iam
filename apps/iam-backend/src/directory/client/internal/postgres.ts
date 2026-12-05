@@ -12,19 +12,27 @@ import type { ClientSsoStorageUpdate } from "./sso-types";
 
 type ClientSql = Omit<SqlSession, "rollback" | "setTransaction">;
 
-const clientColumns = {
+function undeletedClientByCode(clientCode: string) {
+  return and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false));
+}
+
+const clientSsoColumns = {
   id: clients.id,
   clientCode: clients.clientCode,
   clientName: clients.clientName,
-  clientSecret: clients.clientSecret,
-  url: clients.url,
   status: clients.status,
-  description: clients.description,
   isDelete: clients.isDelete,
+  url: clients.url,
+  description: clients.description,
+  ssoConfig: clients.ssoConfig,
+  ssoEnabled: clients.ssoEnabled,
+};
+
+const clientColumns = {
+  ...clientSsoColumns,
+  clientSecret: clients.clientSecret,
   createTime: clients.createTime,
   updateTime: clients.updateTime,
-  ssoEnabled: clients.ssoEnabled,
-  ssoConfig: clients.ssoConfig,
   hasSsoSecret: isNotNull(clients.ssoSecret),
 };
 
@@ -54,21 +62,12 @@ export function createClientRepository(db: ClientSql) {
       }
     },
     async getClientByCode(clientCode: string) {
-      const row = firstRow(
-        await db
-          .select(clientColumns)
-          .from(clients)
-          .where(and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false))),
-      );
+      const row = firstRow(await db.select(clientColumns).from(clients).where(undeletedClientByCode(clientCode)));
       return row === null ? null : toAdminClientRecord(row);
     },
     async lockClientByCode(clientCode: string) {
       const row = firstRow(
-        await db
-          .select(clientColumns)
-          .from(clients)
-          .where(and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false)))
-          .for("update"),
+        await db.select(clientColumns).from(clients).where(undeletedClientByCode(clientCode)).for("update"),
       );
       return row === null ? null : toAdminClientRecord(row);
     },
@@ -106,7 +105,7 @@ export function createClientRepository(db: ClientSql) {
       const rows = await db
         .update(clients)
         .set(toClientStorageUpdate(data))
-        .where(and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false)))
+        .where(undeletedClientByCode(clientCode))
         .returning(clientColumns);
       const row = firstRow(rows);
       return row === null ? null : toAdminClientRecord(row);
@@ -149,50 +148,33 @@ function toClientStorageUpdate(data: ClientUpdateDto | Omit<ClientInputDto, "cli
 }
 
 const ssoColumns = {
-  id: clients.id,
-  clientCode: clients.clientCode,
-  clientName: clients.clientName,
-  status: clients.status,
-  isDelete: clients.isDelete,
-  url: clients.url,
-  description: clients.description,
-  ssoConfig: clients.ssoConfig,
-  ssoEnabled: clients.ssoEnabled,
+  ...clientSsoColumns,
   ssoSecret: clients.ssoSecret,
   ssoCredentialId: clients.ssoCredentialId,
   ssoSecretUpdatedAt: clients.ssoSecretUpdatedAt,
 };
 
 const detailColumns = {
-  id: clients.id,
-  clientCode: clients.clientCode,
-  clientName: clients.clientName,
-  status: clients.status,
-  isDelete: clients.isDelete,
-  url: clients.url,
-  description: clients.description,
-  ssoConfig: clients.ssoConfig,
-  ssoEnabled: clients.ssoEnabled,
+  ...clientSsoColumns,
   hasSsoSecret: isNotNull(clients.ssoSecret),
 };
 
 export function createClientSsoRepository(db: ClientSql) {
-  const where = (clientCode: string) => and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false));
   const parse = (rows: unknown[]) => (rows[0] === undefined ? null : ClientSsoAdminRecordSchema.parse(rows[0]));
   return {
     async getDetail(clientCode: string) {
-      const rows = await db.select(detailColumns).from(clients).where(where(clientCode));
+      const rows = await db.select(detailColumns).from(clients).where(undeletedClientByCode(clientCode));
       return rows[0] === undefined ? null : ClientSsoAdminDtoSchema.parse(rows[0]);
     },
     async get(clientCode: string) {
-      return parse(await db.select(ssoColumns).from(clients).where(where(clientCode)));
+      return parse(await db.select(ssoColumns).from(clients).where(undeletedClientByCode(clientCode)));
     },
     async lock(clientCode: string, includeDeleted = false) {
       return parse(
         await db
           .select(ssoColumns)
           .from(clients)
-          .where(includeDeleted ? eq(clients.clientCode, clientCode) : where(clientCode))
+          .where(includeDeleted ? eq(clients.clientCode, clientCode) : undeletedClientByCode(clientCode))
           .for("update"),
       );
     },
@@ -216,7 +198,9 @@ export function createClientSsoRepository(db: ClientSql) {
     },
     async update(clientCode: string, patch: ClientSsoStorageUpdate) {
       try {
-        return parse(await db.update(clients).set(patch).where(where(clientCode)).returning(ssoColumns));
+        return parse(
+          await db.update(clients).set(patch).where(undeletedClientByCode(clientCode)).returning(ssoColumns),
+        );
       } catch {
         // Drizzle driver errors may contain SQL parameters, including the new plaintext Secret.
         throw new Error("Client SSO storage update failed");
@@ -232,7 +216,6 @@ const admissionColumns = {
   enabled: clients.admissionEnabled,
   filter: clients.admissionFilter,
 };
-const activeClient = (clientCode: string) => and(eq(clients.clientCode, clientCode), eq(clients.isDelete, false));
 
 export function createClientAdmissionRepository(db: ClientSql) {
   async function update(
@@ -241,7 +224,11 @@ export function createClientAdmissionRepository(db: ClientSql) {
       | { admissionFilter: NonNullable<typeof clients.$inferInsert.admissionFilter> }
       | { admissionEnabled: boolean },
   ) {
-    const rows = await db.update(clients).set(patch).where(activeClient(clientCode)).returning({ id: clients.id });
+    const rows = await db
+      .update(clients)
+      .set(patch)
+      .where(undeletedClientByCode(clientCode))
+      .returning({ id: clients.id });
     return rows.length === 1;
   }
 
@@ -254,11 +241,15 @@ export function createClientAdmissionRepository(db: ClientSql) {
       return row?.subjectIdentifier ?? null;
     },
     async get(clientCode: string) {
-      const [row] = await db.select(admissionColumns).from(clients).where(activeClient(clientCode));
+      const [row] = await db.select(admissionColumns).from(clients).where(undeletedClientByCode(clientCode));
       return row ?? null;
     },
     async lock(clientCode: string) {
-      const [row] = await db.select(admissionColumns).from(clients).where(activeClient(clientCode)).for("update");
+      const [row] = await db
+        .select(admissionColumns)
+        .from(clients)
+        .where(undeletedClientByCode(clientCode))
+        .for("update");
       return row ?? null;
     },
     save(clientCode: string, filter: NonNullable<typeof clients.$inferInsert.admissionFilter>) {

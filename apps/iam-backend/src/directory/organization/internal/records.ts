@@ -11,7 +11,7 @@ import { organizationClosures, organizations } from "@backend/platform/db/schema
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 type OrganizationCreateValues = OrganizationCreateDto & { customAttributes?: CustomAttributeValues };
 type OrganizationUpdateValues = OrganizationUpdateDto & { customAttributes?: CustomAttributeValues };
@@ -22,18 +22,68 @@ type OrganizationWithRelations = OrganizationRecord & {
 };
 
 export async function readEnabledOrganizationByCode(db: Database | SqlSession, orgCode: string) {
+  const row = await findEnabledOrganizationByCode(db, orgCode);
+  return row === null ? null : firstRow(await attachOrganizationRelations([row], db));
+}
+
+export async function findEnabledOrganizationByCode(db: Pick<SqlSession, "select">, orgCode: string) {
+  return firstRow(
+    await db
+      .select()
+      .from(organizations)
+      .where(
+        and(
+          eq(organizations.orgCode, orgCode),
+          eq(organizations.status, OrganizationStatus.Enable),
+          eq(organizations.isDelete, false),
+        ),
+      )
+      .limit(1),
+  );
+}
+
+type OrganizationAncestorPathRow = Pick<
+  Organization,
+  "id" | "orgCode" | "orgName" | "orgType" | "status" | "level" | "parentId" | "isVirtual" | "isEntity" | "isDelete"
+> & { depth: number };
+
+export async function loadOrganizationAncestorPaths(
+  db: Pick<SqlSession, "select">,
+  descendantIds: readonly number[],
+  { includeDeletedAncestors = false }: { includeDeletedAncestors?: boolean } = {},
+) {
+  const paths = new Map<number, OrganizationAncestorPathRow[]>();
+  if (descendantIds.length === 0) return paths;
   const rows = await db
-    .select()
-    .from(organizations)
+    .select({
+      descendantId: organizationClosures.descendantId,
+      depth: organizationClosures.depth,
+      id: organizations.id,
+      orgCode: organizations.orgCode,
+      orgName: organizations.orgName,
+      orgType: organizations.orgType,
+      status: organizations.status,
+      level: organizations.level,
+      parentId: organizations.parentId,
+      isVirtual: organizations.isVirtual,
+      isEntity: organizations.isEntity,
+      isDelete: organizations.isDelete,
+    })
+    .from(organizationClosures)
+    .innerJoin(organizations, eq(organizationClosures.ancestorId, organizations.id))
     .where(
       and(
-        eq(organizations.orgCode, orgCode),
-        eq(organizations.status, OrganizationStatus.Enable),
-        eq(organizations.isDelete, false),
+        inArray(organizationClosures.descendantId, [...new Set(descendantIds)]),
+        includeDeletedAncestors ? undefined : eq(organizations.isDelete, false),
       ),
     )
-    .limit(1);
-  return firstRow(await attachOrganizationRelations(rows, db)) ?? null;
+    .orderBy(desc(organizationClosures.depth), asc(organizations.id));
+  for (const { descendantId, ...node } of rows) {
+    const path = paths.get(descendantId) ?? [];
+    path.push(node);
+    paths.set(descendantId, path);
+  }
+  return paths;
 }
 
 export function createOrganizationRecords(db: Database | SqlSession) {

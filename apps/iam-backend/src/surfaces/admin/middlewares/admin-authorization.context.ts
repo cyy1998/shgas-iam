@@ -49,35 +49,43 @@ export async function authorizeAdminOperationForContext(
 ) {
   const { actor, policy } = getAdminAuthorizationContext(c);
   const authorizationInput = { ...input, actor };
-  policy.assertOperationInputAllowed(authorizationInput);
   let authorizations = operationAuthorizationsByContext.get(c);
   const cached = authorizations?.get(input.operationId);
-  if (cached) return cached;
+  if (cached) {
+    policy.assertOperationInputAllowed(authorizationInput);
+    return { actor, policy, ...cached };
+  }
 
   const authorization = await policy.assertOperationAllowed(authorizationInput);
   authorizations ??= new Map();
   authorizations.set(input.operationId, authorization);
   operationAuthorizationsByContext.set(c, authorizations);
-  return authorization;
+  return { actor, policy, ...authorization };
 }
 
 export async function resolveAdminUserAuthorizationForContext(c: Context, operationId: AdminOperationId) {
-  const { actor, policy } = getAdminAuthorizationContext(c);
-  const operationAuthorization = await authorizeAdminOperationForContext(c, {
+  const { actor, policy, hrAdministrationScope } = await authorizeAdminOperationForContext(c, {
     operationId,
     operationInput: undefined,
   });
-  return await policy.getUserAuthorization(actor, operationAuthorization.hrAdministrationScope);
+  return await policy.getUserAuthorization(actor, hrAdministrationScope);
+}
+
+export async function resolveAdminEmploymentAuthorizationForContext(c: Context, operationId: AdminOperationId) {
+  const { actor, policy, hrAdministrationScope } = await authorizeAdminOperationForContext(c, {
+    operationId,
+    operationInput: undefined,
+  });
+  return await policy.getEmploymentAuthorization(actor, hrAdministrationScope);
 }
 
 export async function resolveAdminOrganizationResponsibilityAuthorizationForContext(
   c: Context,
   operationId: AdminOperationId,
 ) {
-  const { actor, policy } = getAdminAuthorizationContext(c);
-  const operationAuthorization = await authorizeAdminOperationForContext(c, {
+  const { actor, policy, hrAdministrationScope } = await authorizeAdminOperationForContext(c, {
     operationId,
     operationInput: undefined,
   });
-  return await policy.getOrganizationResponsibilityAuthorization(actor, operationAuthorization.hrAdministrationScope);
+  return await policy.getOrganizationResponsibilityAuthorization(actor, hrAdministrationScope);
 }

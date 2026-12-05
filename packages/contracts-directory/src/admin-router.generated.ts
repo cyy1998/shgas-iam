@@ -899,7 +899,7 @@ type Shape124 = { roleCode: string; assignmentId: number };
 
 type Shape126 = { userId?: undefined | number };
 
-type Shape125 = { conditions?: undefined | Shape126; pageNum?: undefined | number; pageSize?: undefined | number };
+type Shape125 = { pageNum?: undefined | number; pageSize?: undefined | number; conditions?: undefined | Shape126 };
 
 type Shape129 = {
   id: number;
@@ -924,7 +924,7 @@ type Shape131 = {
   userSessionId?: undefined | string;
 };
 
-type Shape130 = { conditions?: undefined | Shape131; pageNum?: undefined | number; pageSize?: undefined | number };
+type Shape130 = { pageNum?: undefined | number; pageSize?: undefined | number; conditions?: undefined | Shape131 };
 
 type Shape134 = {
   id: null | number;
@@ -1078,7 +1078,9 @@ type Shape162 = {
 
 type Shape164 = { id: number; username: string; name: string; mobile: null | string; wxId: null | string };
 
-type Shape166 = {
+type Shape165 = { id: number; posCode: string; posName: string };
+
+type Shape167 = {
   id: number;
   orgCode: string;
   level:
@@ -1102,9 +1104,7 @@ type Shape166 = {
   distanceToAssignedOrg: number;
 };
 
-type Shape165 = { assignedOrg: Shape166; fullOrgPath: Array<Shape166>; companyNodes: Array<Shape166> };
-
-type Shape167 = { id: number; posCode: string; posName: string };
+type Shape166 = { assignedOrg: Shape167; fullOrgPath: Array<Shape167>; companyNodes: Array<Shape167> };
 
 type Shape168 = {
   editDescription: Shape9 | Shape10;
@@ -1118,9 +1118,6 @@ type Shape168 = {
 };
 
 type Shape163 = {
-  user: Shape164;
-  organization: Shape165;
-  position: Shape167;
   id: number;
   userId: number;
   startTime: null | string;
@@ -1133,6 +1130,9 @@ type Shape163 = {
   posId: number;
   orgId: number;
   isPrimary: false | true;
+  user: Shape164;
+  position: Shape165;
+  organization: Shape166;
   roles: Array<string>;
   roleNames: Shape161;
   allowedActions: Shape168;
@@ -1167,12 +1167,12 @@ type Shape170 = {
   userType: UserType.Formal | UserType.Informal | UserType.External;
   username: string;
   name: string;
+  status?: undefined | UserStatus.Enable | UserStatus.Pause | UserStatus.Disable;
   orderNum?: undefined | number;
-  customAttributes?: undefined | Shape53;
   mobile?: undefined | null | string;
   wxId?: undefined | null | string;
   password?: undefined | string;
-  status?: undefined | UserStatus.Enable | UserStatus.Pause | UserStatus.Disable;
+  customAttributes?: undefined | Shape53;
 };
 
 type Shape172 = { user: Shape158; username: string; generatedPassword: null | string };
@@ -1251,8 +1251,8 @@ type Shape188 = {
   orgId: number;
   isPrimary: false | true;
   user: Shape164;
-  position: Shape167;
-  organization: Shape165;
+  position: Shape165;
+  organization: Shape166;
   statusText: string;
 };
 
@@ -1261,9 +1261,6 @@ type Shape187 = { total: number; pageNum: number; pageSize: number; pages: numbe
 type Shape189 = { id: unknown };
 
 type Shape190 = {
-  user: Shape164;
-  organization: Shape165;
-  position: Shape167;
   id: number;
   userId: number;
   startTime: null | string;
@@ -1276,6 +1273,9 @@ type Shape190 = {
   posId: number;
   orgId: number;
   isPrimary: false | true;
+  user: Shape164;
+  position: Shape165;
+  organization: Shape166;
   roleNames: Shape161;
   allowedActions: Shape168;
   statusText: string;

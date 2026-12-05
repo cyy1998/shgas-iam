@@ -34,6 +34,19 @@ export function rethrowUserWriteError(error: unknown, operation: "admin" | "regi
 }
 
 export function createUserStore(db: Pick<SqlSession, "query" | "select" | "update" | "insert">) {
+  async function findActiveUser(
+    where:
+      | { id: number }
+      | { subjectIdentifier: string }
+      | { username: string }
+      | { mobile: string }
+      | { wxId: string },
+  ) {
+    return (
+      (await db.query.users.findFirst({ where: { ...where, status: UserStatus.Enable, isDelete: false } })) ?? null
+    );
+  }
+
   return {
     async getAnyUserByUsername(username: string) {
       return (await db.query.users.findFirst({ where: { username } })) ?? null;
@@ -56,18 +69,16 @@ export function createUserStore(db: Pick<SqlSession, "query" | "select" | "updat
           .returning(),
       );
     },
+    getUserById: (id: number) => findActiveUser({ id }),
+    getUserBySubjectIdentifier: (subjectIdentifier: string) => findActiveUser({ subjectIdentifier }),
+    getUserByUsername: (username: string) => findActiveUser({ username }),
     async getUserByMobile(mobile: string) {
       const registeredMobile = normalizeRegisteredIdentifier(mobile);
-      if (registeredMobile === null) return null;
-      return (
-        (await db.query.users.findFirst({
-          where: {
-            mobile: registeredMobile,
-            status: UserStatus.Enable,
-            isDelete: false,
-          },
-        })) ?? null
-      );
+      return registeredMobile === null ? null : await findActiveUser({ mobile: registeredMobile });
+    },
+    async getUserByWxId(wxId: string) {
+      const registeredWxId = normalizeRegisteredIdentifier(wxId);
+      return registeredWxId === null ? null : await findActiveUser({ wxId: registeredWxId });
     },
     async setUser(data: UserCreateValues, operation: "admin" | "registration") {
       try {

@@ -14,21 +14,24 @@ import type { OrganizationResponsibilityAssignmentWriteTarget } from "@backend/d
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { getEmploymentDate, getEmploymentStatusForDate } from "@backend/directory/domain/employment/employment-date";
-import {
-  EmploymentAlreadyExistsError,
-  EmploymentNotEditableError,
-  EmploymentNotFoundError,
-  PositionNotFoundError,
-} from "@backend/directory/domain/employment/errors";
-import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import { assertEmploymentOrganizationScope } from "@backend/directory/employment/internal/organization-scope";
+import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import { createEmploymentAssignmentLifecycleParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import { EmploymentStatus, isOpenEmploymentStatus, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
+import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
+import {
+  assertEmploymentMutationScope,
+  assertEmploymentOrganizationScope,
+  throwMissingEmployment,
+} from "./organization-scope";
 import type { EmploymentRepository } from "./postgres";
 import { createEmploymentOrganizationReader, createEmploymentRepository } from "./postgres";
+import {
+  assertEnabledEmploymentOrganization,
+  assertEnabledEmploymentPosition,
+  assertOpenEmploymentRelationshipAvailable,
+} from "./target-prechecks";
 
 type ChangeEmploymentAvailabilityInput =
   | {
@@ -98,27 +101,17 @@ export function createChangeEmploymentAvailabilityUseCase(
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
       const context = await tx.employmentStore.lockEmploymentLifecycleContextById(input.employmentId);
-      if (context === null) {
-        if (authorization?.kind === "scoped") {
-          authorization.denyMutation({
-            operationId: input.command === "pause" ? "admin.employment.pause" : "admin.employment.resume",
-            resourceIdentifier: input.employmentId,
-            reason: "RESOURCE_OUT_OF_SCOPE",
-            concealExistence: true,
-          });
-        }
-        throw new EmploymentNotFoundError();
-      }
-      const { employment } = context;
-      if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(employment.orgId)) {
-        authorization.denyMutation({
-          operationId: input.command === "pause" ? "admin.employment.pause" : "admin.employment.resume",
-          resourceIdentifier: employment.id,
-          reason: "RESOURCE_OUT_OF_SCOPE",
-          concealExistence: true,
-        });
-      }
       const action = input.command === "pause" ? "admin.employment.pause" : "admin.employment.resume";
+      if (context === null) {
+        throwMissingEmployment({ authorization, operationId: action, resourceIdentifier: input.employmentId });
+      }
+      const { employment, organization, position } = context;
+      assertEmploymentMutationScope({
+        authorization,
+        operationId: action,
+        resourceIdentifier: employment.id,
+        orgId: employment.orgId,
+      });
       async function recordAvailabilityChange(
         details: Record<string, unknown>,
         documentChanges: readonly EmploymentLifecycleDocumentChange[],
@@ -171,32 +164,16 @@ export function createChangeEmploymentAvailabilityUseCase(
       if (employment.status !== EmploymentStatus.Pause) {
         throw new EmploymentNotEditableError("当前任职状态不允许恢复");
       }
-      if (
-        context.organization === null ||
-        context.organization.status !== OrganizationStatus.Enable ||
-        context.organization.isDelete
-      ) {
-        throw new OrganizationNotFoundError("组织未启用或不存在");
-      }
-      if (context.position === null || context.position.status !== PositionStatus.Enable || context.position.isDelete) {
-        throw new PositionNotFoundError("岗位未启用或不存在");
-      }
+      assertEnabledEmploymentOrganization(organization);
+      assertEnabledEmploymentPosition(position);
       await assertEmploymentOrganizationScope(
         tx.organizationReader,
-        context.organization.orgCode,
+        organization.orgCode,
         input.expectedAncestorOrgCode,
         "任职组织不属于期望组织范围",
       );
 
-      const conflict = await tx.employmentStore.getOpenEmploymentByUserOrgPosId(
-        employment.userId,
-        employment.orgId,
-        employment.posId,
-        employment.id,
-      );
-      if (conflict !== null) {
-        throw new EmploymentAlreadyExistsError();
-      }
+      await assertOpenEmploymentRelationshipAvailable(tx.employmentStore, employment, employment.id);
 
       let instant = deps.clock.nowDate();
       let operationDate = getEmploymentDate(instant);

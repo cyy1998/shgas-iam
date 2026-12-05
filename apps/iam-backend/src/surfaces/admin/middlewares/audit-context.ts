@@ -1,4 +1,4 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
+import { ADMIN_SYSTEM_AUDIT_ACTOR, type AdminAuditContext } from "@backend/directory/admin/audit";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { normalizeAuditActor } from "@iam/contracts-directory/audit";
@@ -29,20 +29,17 @@ export function getAdminAuditActor(c: Context) {
   };
 }
 
+export function getAdminAuditContext(hono: Context): AdminAuditContext;
+export function getAdminAuditContext(hono?: Context | null): AdminAuditContext | undefined;
+export function getAdminAuditContext(hono?: Context | null): AdminAuditContext | undefined {
+  return hono ? { ...getAdminAuditActor(hono), ...getAdminAuditRequestContext(hono) } : undefined;
+}
+
 export function resolveAdminAuditContext(context?: unknown): AdminAuditContext {
   const auditContext = context as AdminAuditContext | undefined;
   if (auditContext?.actorType !== undefined) {
     return auditContext;
   }
   const hono = (context as { hono?: Context } | undefined)?.hono;
-  if (!hono) {
-    return {
-      actorType: "system",
-      actorSystemKey: "admin-api",
-    };
-  }
-  return {
-    ...getAdminAuditActor(hono),
-    ...getAdminAuditRequestContext(hono),
-  };
+  return getAdminAuditContext(hono) ?? { ...ADMIN_SYSTEM_AUDIT_ACTOR };
 }

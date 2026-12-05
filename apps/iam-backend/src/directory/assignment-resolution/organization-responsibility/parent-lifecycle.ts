@@ -1,7 +1,7 @@
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@backend/directory/domain/organization";
+import { OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES } from "@backend/directory/domain/organization-responsibility";
 import type { DbClient } from "@backend/platform/db";
 import { organizationClosures, organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { and, eq, inArray } from "drizzle-orm";
 
 export function createOrganizationResponsibilityParentLifecycleReader(db: DbClient) {
@@ -17,10 +17,7 @@ export function createOrganizationResponsibilityParentLifecycleReader(db: DbClie
         .where(
           and(
             eq(organizationClosures.ancestorId, organizationId),
-            inArray(organizationResponsibilityAssignments.status, [
-              OrganizationResponsibilityAssignmentStatus.Enable,
-              OrganizationResponsibilityAssignmentStatus.Pause,
-            ]),
+            inArray(organizationResponsibilityAssignments.status, OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES),
           ),
         )
         .limit(1);
