@@ -8,12 +8,12 @@ import {
   createClientSsoRepository,
   createClientSsoService,
 } from "@backend/directory/client/sso-admin";
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import {
-  createGenericClientCache,
-  createGenericClientCacheInvalidation,
-} from "@backend/identity/client-snapshot/generic-cache";
+  type ClientCacheInvalidationRuntime,
+  createClientCacheInvalidationRuntime,
+  createClientSnapshotRuntime,
+  createGenericClientRuntime,
+} from "@backend/identity/client-snapshot";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import {
@@ -31,8 +31,8 @@ import {
   requireSubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import type { DbTransaction } from "@backend/platform/db";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
+import type { Database, DbTransaction } from "@backend/platform/db";
+import { relations } from "@backend/platform/db/relations";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
@@ -84,6 +84,7 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import pino from "pino";
 
@@ -304,7 +305,7 @@ type RootSecurityFixture = Awaited<ReturnType<typeof fixture>>;
 
 function clientSsoManagement(
   f: RootSecurityFixture,
-  { db = getPg().db, clientCache = createGenericClientCacheInvalidation({ redis: f.redis }) } = {},
+  { db = getPg().db, clientCache }: { db?: Database; clientCache?: ClientCacheInvalidationRuntime } = {},
 ) {
   return createClientSsoSnapshotManagement({
     db,
@@ -877,21 +878,13 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     const { management, snapshots } = clientSsoManagement(f);
     const warm = await snapshots.client.acquire(code);
     const credential = await snapshots.credential.acquire(code);
-    const source = createClientSnapshotRepository(getPg().db);
-    const reads = { client: 0, credential: 0 };
-    const probe = createClientSnapshots({
-      redis: f.redis,
-      source: {
-        async loadClient(value) {
-          reads.client++;
-          return source.loadClient(value);
-        },
-        async loadCredential(value) {
-          reads.credential++;
-          return source.loadCredential(value);
-        },
-      },
+    const queries: string[] = [];
+    const db = drizzle({
+      client: getPg().sql,
+      relations,
+      logger: { logQuery: (query) => queries.push(query) },
     });
+    const probe = createClientSnapshotRuntime({ db, redis: f.redis });
     const failure = await captureRejection(management.deleteClient(code));
     expect(failure).toMatchObject({ code: DirectoryErrorCode.ClientHasRole, httpStatus: 409 });
     const after = await getPg().db.query.clients.findMany({ where: { clientCode: code } });
@@ -902,7 +895,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     const observedCredential = await probe.credential.acquire(code);
     expect(observed).toEqual(warm);
     expect(observedCredential).toEqual(credential);
-    expect(reads).toEqual({ client: 0, credential: 0 });
+    expect(queries).toHaveLength(0);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
 });
@@ -917,7 +910,7 @@ test.each(["confirmed", "unknown"] as const)(
         clientName: "Independent credentials",
         clientSecret: "original-internal-secret",
       });
-      const clientCache = createGenericClientCacheInvalidation({ redis: f.redis });
+      const clientCache = createClientCacheInvalidationRuntime({ redis: f.redis });
       const { management, snapshots } = clientSsoManagement(f, { clientCache });
       await management.selectProtocol(code, {
         protocol: ClientSsoProtocol.Oidc,
@@ -932,20 +925,7 @@ test.each(["confirmed", "unknown"] as const)(
       const original = await f.create(f.account.subjectIdentifier, code);
       const credentialBefore = await snapshots.credential.acquire(code);
       expect(credentialBefore.kind).toBe("present");
-      const genericCache = createGenericClientCache({
-        redis: f.redisObserver,
-        schema: GenericClientRuntimeDtoSchema,
-        source: {
-          async getClientByCode(clientCode) {
-            const row = await createClientRepository(getPg().db).getAnyClientByCode(clientCode);
-            return row ? toGenericClientRuntimeDto(row) : null;
-          },
-          async getClientBySecret(secret) {
-            const row = await getPg().db.query.clients.findFirst({ where: { clientSecret: secret } });
-            return row ? toGenericClientRuntimeDto(row) : null;
-          },
-        },
-      });
+      const genericCache = createGenericClientRuntime({ db: getPg().db, redis: f.redisObserver });
       const beforeRotation = await genericCache.getClientByCode(code);
       expect(beforeRotation).toMatchObject({ clientSecret: "original-internal-secret" });
       await f.redis.set("client-cache:v1:secret:rotated-internal-secret", "stale-new-alias", "EX", 30);
@@ -953,7 +933,6 @@ test.each(["confirmed", "unknown"] as const)(
       const service = createAdminClientCommands({
         clientRepository: createClientRepository(getPg().db),
         ...clientCache,
-        invalidateRuntimeSnapshot: snapshots.invalidateClient,
         saveClientDetails: management.save,
         deleteClient: management.deleteClient,
         uow: createUnitOfWork({

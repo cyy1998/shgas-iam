@@ -74,8 +74,12 @@ import {
   createResignUser,
 } from "@backend/identity/account-lifecycle/admin-commands";
 import { createAdminAccountQueries } from "@backend/identity/account-lifecycle/admin-queries";
-import { type ClientSnapshotsOptions, createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createGenericClientCacheInvalidation } from "@backend/identity/client-snapshot/generic-cache";
+import {
+  type ClientCacheInvalidationRuntime,
+  type ClientSnapshotRedis,
+  createClientCacheInvalidationRuntime,
+  createClientSnapshotRuntime,
+} from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel, type SessionKernel } from "@backend/identity/session-kernel";
@@ -98,7 +102,6 @@ import {
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
@@ -294,7 +297,7 @@ function createAdminApiRuntime(options: {
     random: { ...createRuntimeRandom(), password: generateRandomPassword },
     clock: createRuntimeClock(),
     config: runtimeEnv,
-    clientCache: createGenericClientCacheInvalidation({ redis: runtimeRedis }),
+    clientCache: createClientCacheInvalidationRuntime({ redis: runtimeRedis, logger: runtimeLogger }),
   };
 }
 
@@ -430,42 +433,44 @@ export function createClientSsoManagement(
   });
 }
 
+function createClientSsoDualInvalidation(db: DbClient, clientCache: ClientCacheInvalidationRuntime) {
+  const genericClients = createClientRepository(db);
+
+  async function invalidateGenericClient(clientCode: string) {
+    const client = await genericClients.getAnyClientByCode(clientCode);
+    if (client) await clientCache.invalidateClient(client);
+  }
+
+  return {
+    async invalidateClient(clientCode: string) {
+      await Promise.all([clientCache.invalidateRuntimeSnapshot(clientCode), invalidateGenericClient(clientCode)]);
+    },
+  };
+}
+
 export function createClientSsoSnapshotManagement(
   options: {
     db: Database;
-    clientCache: ReturnType<typeof createGenericClientCacheInvalidation>;
-    redis: ClientSnapshotsOptions["redis"];
+    clientCache?: ClientCacheInvalidationRuntime;
+    redis: ClientSnapshotRedis;
     logger: AfterCommitLoggerPort;
     sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
   },
   uow = createSourceUnitOfWork(options.db, options.logger),
 ) {
-  const snapshots = createClientSnapshots({
-    redis: options.redis,
-    source: createClientSnapshotRepository(options.db),
-    logger: options.logger,
-  });
-  const genericClients = createClientRepository(options.db);
-  const invalidation = {
-    async invalidateClient(clientCode: string) {
-      await Promise.all([
-        snapshots.invalidateClient(clientCode),
-        (async () => {
-          const client = await genericClients.getAnyClientByCode(clientCode);
-          if (client) await options.clientCache.invalidateClient(client);
-        })(),
-      ]);
-    },
-  };
+  const { db, redis, logger } = options;
+  const clientCache = options.clientCache ?? createClientCacheInvalidationRuntime({ redis, logger });
   return {
     management: createClientSsoManagement(
       {
-        ...options,
-        invalidation,
+        db,
+        logger,
+        sessionTermination: options.sessionTermination,
+        invalidation: createClientSsoDualInvalidation(db, clientCache),
       },
       uow,
     ),
-    snapshots,
+    snapshots: createClientSnapshotRuntime({ db, redis, logger }),
   };
 }
 
@@ -590,11 +595,10 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     session.runtime,
   );
 
-  const clientSso = createClientSsoSnapshotManagement({
-    clientCache: runtime.clientCache,
+  const clientSso = createClientSsoManagement({
     db: options.db,
-    redis: runtime.redis,
     logger: runtime.logger,
+    invalidation: createClientSsoDualInvalidation(options.db, runtime.clientCache),
     sessionTermination: {
       async revokeClientSessions(clientCode) {
         const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
@@ -607,10 +611,11 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     ...createAdminClientQueries(repositories.client),
     ...createAdminClientCommands({
       clientRepository: repositories.client,
-      ...runtime.clientCache,
-      invalidateRuntimeSnapshot: clientSso.snapshots.invalidateClient,
-      saveClientDetails: clientSso.management.save,
-      deleteClient: clientSso.management.deleteClient,
+      invalidateClient: runtime.clientCache.invalidateClient,
+      invalidateUpdatedClient: runtime.clientCache.invalidateUpdatedClient,
+      invalidateRuntimeSnapshot: runtime.clientCache.invalidateRuntimeSnapshot,
+      saveClientDetails: clientSso.save,
+      deleteClient: clientSso.deleteClient,
       uow: source.uow,
     }),
   };
@@ -637,12 +642,12 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       {
         db: options.db,
         adminClientCodes: runtime.config.auth.adminClientCodes,
-        invalidation: clientSso.snapshots,
+        invalidation: { invalidateClient: runtime.clientCache.invalidateRuntimeSnapshot },
         logger: runtime.logger,
       },
       source.uow,
     ),
-    clientSso: clientSso.management,
+    clientSso,
     customAttribute: {
       ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
       ...createCustomAttributeDefinitionCommands(source),

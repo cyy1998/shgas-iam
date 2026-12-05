@@ -1,4 +1,3 @@
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
 import {
@@ -35,8 +34,7 @@ import {
   createWechatQrMobileUseCase,
   createWechatQrState,
 } from "@backend/identity/authentication/wechat-qr";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
+import { createClientSnapshotRuntime, createGenericClientRuntime } from "@backend/identity/client-snapshot";
 import { createUserPasswordHelper } from "@backend/identity/credentials/password-hasher";
 import {
   createBoundRecoveryAccountResolver,
@@ -59,7 +57,6 @@ import {
 } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
@@ -201,15 +198,8 @@ function createAuthApiRoutes(options: {
     },
   });
   const { operations, revocation: sessionRevocation } = createSubjectAccessRuntime(kernel, subjectAccess);
-  const clientService = createGenericClientCache({
-    redis,
-    schema: GenericClientRuntimeDtoSchema,
-    source: createGenericClientRepository(db, toGenericClientRuntimeDto),
-  });
-  const clientSnapshots = createClientSnapshots({
-    redis,
-    source: createClientSnapshotRepository(db),
-  });
+  const clientService = createGenericClientRuntime({ db, redis });
+  const clientSnapshots = createClientSnapshotRuntime({ db, redis });
 
   const smsChallenge = createSmsChallengeService({
     redis: smsChallengeRedis,

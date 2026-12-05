@@ -1,8 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import {
+  ClientSnapshotUnavailableError,
+  createClientSecretAuthenticator,
+  createClientSnapshots,
+} from "@backend/identity/client-snapshot";
 import { ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";

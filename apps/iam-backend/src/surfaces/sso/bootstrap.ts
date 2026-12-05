@@ -5,8 +5,7 @@ import {
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
 } from "@backend/documents/core/user/subject-facts";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   type createSubjectAccessOperations,
@@ -17,7 +16,6 @@ import {
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -124,8 +122,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       cache: createSubjectFactsRedisCache(redis),
       observability: createSubjectFactsLoggerObservability(logger),
     });
-    const clientRepository = createClientSnapshotRepository(db);
-    const snapshots = createClientSnapshots({ redis, source: clientRepository });
+    const snapshots = createClientSnapshotRuntime({ db, redis });
     const credentials = createClientSecretAuthenticator(snapshots.credential);
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
@@ -139,7 +136,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     };
     const customSso = createCustomSsoComposition({
       ...transport,
-      listEnabledSsoRedirectTargets: clientRepository.listEnabledSsoRedirectTargets,
+      listEnabledSsoRedirectTargets: snapshots.listEnabledSsoRedirectTargets,
       authorization: {
         ...shared,
         namespace: env.sessionKernel.namespace,

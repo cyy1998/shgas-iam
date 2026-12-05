@@ -157,9 +157,6 @@ const namedInterfacesByOwner = {
     "authentication/login.ts",
     "authentication/sms-challenge.ts",
     "authentication/wechat-qr.ts",
-    "client-snapshot/composition.ts",
-    "client-snapshot/credentials.ts",
-    "client-snapshot/generic-cache.ts",
     "client-snapshot/index.ts",
     "credentials/password-hasher.ts",
     "credentials/recovery.ts",
@@ -216,7 +213,6 @@ const namedInterfacesByOwner = {
   ],
   platform: [
     "db/audit/index.ts",
-    "db/client-snapshot.ts",
     "db/index.ts",
     "db/maintenance.ts",
     "db/postgres-error.ts",

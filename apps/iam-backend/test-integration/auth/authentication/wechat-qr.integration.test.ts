@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
@@ -9,7 +9,6 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import {
   auditLogs,
   userDocumentOutboxEntries,
@@ -190,7 +189,7 @@ async function setup(
   const operations = createSubjectAccessOperations({
     store,
   });
-  const clients = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) }).client;
+  const clients = createClientSnapshotRuntime({ db: pg.db, redis }).client;
   const protocolOptions = {
     kernel,
     clients,

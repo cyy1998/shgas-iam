@@ -1,9 +1,9 @@
+import type { DbClient } from "@backend/platform/db";
+import { clients } from "@backend/platform/db/schema/public";
 import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
 import { and, eq } from "drizzle-orm";
-import type { DbClient } from "./index";
-import { clients } from "./schema/core/clients";
 
-const genericClientSelection = {
+const selectGenericClientColumns = () => ({
   id: clients.id,
   clientCode: clients.clientCode,
   clientName: clients.clientName,
@@ -14,22 +14,19 @@ const genericClientSelection = {
   isDelete: clients.isDelete,
   createTime: clients.createTime,
   updateTime: clients.updateTime,
-};
+});
 
-type GenericClientRow = Pick<typeof clients.$inferSelect, keyof typeof genericClientSelection>;
+type GenericClientRow = Pick<typeof clients.$inferSelect, keyof ReturnType<typeof selectGenericClientColumns>>;
 
 export function createGenericClientRepository<T>(db: DbClient, toRuntime: (row: GenericClientRow) => T) {
+  const selection = selectGenericClientColumns();
   return {
     async getClientByCode(code: string) {
-      const [row] = await db.select(genericClientSelection).from(clients).where(eq(clients.clientCode, code)).limit(1);
+      const [row] = await db.select(selection).from(clients).where(eq(clients.clientCode, code)).limit(1);
       return row ? toRuntime(row) : null;
     },
     async getClientBySecret(secret: string) {
-      const [row] = await db
-        .select(genericClientSelection)
-        .from(clients)
-        .where(eq(clients.clientSecret, secret))
-        .limit(1);
+      const [row] = await db.select(selection).from(clients).where(eq(clients.clientSecret, secret)).limit(1);
       return row ? toRuntime(row) : null;
     },
   };

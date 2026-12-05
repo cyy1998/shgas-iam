@@ -2,9 +2,11 @@ import { expect } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import {
+  ClientSnapshotUnavailableError,
+  createClientSecretAuthenticator,
+  createClientSnapshots,
+} from "@backend/identity/client-snapshot";
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";

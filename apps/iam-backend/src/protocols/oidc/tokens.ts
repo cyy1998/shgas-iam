@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import type { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import type {
+  ClientSnapshotReader,
+  ClientSnapshotValue,
+  createClientSecretAuthenticator,
+} from "@backend/identity/client-snapshot";
 import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@backend/identity/subject-access";

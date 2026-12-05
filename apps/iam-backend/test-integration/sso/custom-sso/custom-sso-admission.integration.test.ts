@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { clients, userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -36,10 +35,7 @@ async function admissionFixture({ callbackType = ClientSsoCallbackType.Business,
     const { db } = getDatabase();
     const scope = await redisHarness().openScope("custom-sso-admission", ["snapshots"]);
     resources.registerCleanup(scope.close);
-    const snapshots = createClientSnapshots({
-      redis: scope.clients.snapshots,
-      source: createClientSnapshotRepository(db),
-    });
+    const snapshots = createClientSnapshotRuntime({ db, redis: scope.clients.snapshots });
     const f = await fixture(redisHarness(), {
       admission: createApplicationAdmissionEvaluator(db),
       clients: snapshots.client,

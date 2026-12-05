@@ -4,8 +4,7 @@ import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend
 import { createImageCaptchaService } from "@backend/identity/authentication/human-verification";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
@@ -14,7 +13,6 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
@@ -187,7 +185,7 @@ async function fixture(
 
   async function issueLocalSession(root: string) {
     await seedSsoClient("app");
-    const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) });
+    const snapshots = createClientSnapshotRuntime({ db: pg.db, redis });
     const shared = { redis, namespace: env.sessionKernel.namespace, kernel, clients: snapshots.client };
     const authorization = createCustomSsoAuthorization({
       ...shared,

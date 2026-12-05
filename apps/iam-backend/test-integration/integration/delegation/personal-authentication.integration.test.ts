@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
@@ -73,7 +72,7 @@ test("personal delegation accepts the root cookie and token while enforcing Clie
     });
     expect(deniedCreate.status).toBe(401);
 
-    const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) });
+    const snapshots = createClientSnapshotRuntime({ db: pg.db, redis });
     const headers = { Client: "iam", Cookie: `global_session=${root.bearer}` };
     for (const [status, expectedStatus, expectedCode] of [
       [ClientStatus.Disable, 401, CommonErrorCode.Unauthorized],

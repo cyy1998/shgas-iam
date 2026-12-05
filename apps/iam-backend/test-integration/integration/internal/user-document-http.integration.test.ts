@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { userDocumentPublicationValues } from "@backend/documents/core/testing";
 import {
   createInternalUserDocumentQueryRepository,
@@ -21,8 +20,7 @@ import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
-import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
-import { createGenericClientRepository } from "@backend/platform/db/client-snapshot";
+import { createGenericClientRuntime } from "@backend/identity/client-snapshot";
 import {
   roleInclusions,
   roles,
@@ -585,11 +583,7 @@ function createCompositeRolePublicationFixture() {
   const fixture = createPublicationFixture();
   const { subjectIdentifier } = publication(1);
   const factsReader = createDocumentFactsReader({ db: pg.db, cache: fixture.cache });
-  const clientService = createGenericClientCache({
-    redis: fixture.redis,
-    schema: GenericClientRuntimeDtoSchema,
-    source: createGenericClientRepository(pg.db, toGenericClientRuntimeDto),
-  });
+  const clientService = createGenericClientRuntime({ db: pg.db, redis: fixture.redis });
   const request = createUserRequest(clientService.getClientBySecret);
   const searchPage = (client: string, filter: unknown, page = 1) =>
     request("/search-dsl", { filter, paginate: true, page, pageSize: 1, select: ["employments.roles"] }, client);

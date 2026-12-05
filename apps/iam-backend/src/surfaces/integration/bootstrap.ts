@@ -4,7 +4,6 @@ import {
   createClientDelegationResolutionReader,
   createResolveClientDelegationsUseCase,
 } from "@backend/directory/delegation/resolve";
-import { GenericClientRuntimeDtoSchema, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import {
   createInternalOrganizationQueries,
@@ -24,9 +23,11 @@ import {
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import { createRegisterPurveyorContactUseCase } from "@backend/identity/account-lifecycle/purveyor-registration";
-import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
-import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
+import {
+  type ClientSnapshotReader,
+  createClientSnapshotRuntime,
+  createGenericClientRuntime,
+} from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import {
@@ -41,7 +42,6 @@ import {
 } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
@@ -220,13 +220,9 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       auditRepository: createAuditRepository(primary.db),
     });
     const uow = createSourceUnitOfWork(primary.db, logger);
-    const client = createGenericClientCache({
-      redis,
-      schema: GenericClientRuntimeDtoSchema,
-      source: createGenericClientRepository(primary.db, toGenericClientRuntimeDto),
-    });
+    const client = createGenericClientRuntime({ db: primary.db, redis });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
-    const snapshots = createClientSnapshots({ redis, source: createClientSnapshotRepository(primary.db) });
+    const snapshots = createClientSnapshotRuntime({ db: primary.db, redis });
     const subjectAccessStore = createSubjectAccessStore({ db: primary.db, redis, logger });
     const subjectAccess = createIntegrationSubjectAccess(
       redis,

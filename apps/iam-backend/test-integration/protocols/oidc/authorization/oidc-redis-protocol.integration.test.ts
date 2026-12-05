@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, expect, test } from "bun:test";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
+import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
 import type { OidcAuthorizationResult } from "@backend/protocols/oidc/authorization";
 import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/errors";
 import { createOidcLogout } from "@backend/protocols/oidc/logout";

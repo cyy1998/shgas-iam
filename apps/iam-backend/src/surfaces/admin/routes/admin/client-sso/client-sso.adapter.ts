@@ -6,7 +6,7 @@ import {
   ClientSsoSelectSchema,
   ClientSsoTargetSchema,
 } from "@backend/directory/client/sso-schema";
-import { ClientCredentialValueSchema } from "@backend/identity/client-snapshot/credentials";
+import { ClientCredentialValueSchema } from "@backend/identity/client-snapshot";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
