@@ -14,12 +14,11 @@ import {
   endEmploymentsForResignation,
 } from "@backend/directory/employment/resignation";
 import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
-import type { SubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
-import { bindTransitionMutation } from "./admin-user-participants";
-import { runAdminSubjectAccessMutation } from "./subject-access-mutation";
+
+import type { AdminUserCommandDeps } from "../admin-commands";
 
 interface ResignUserOptions {
   auditContext?: AdminAuditContext;
@@ -34,17 +33,8 @@ interface ResignUserDeps extends AdminSourceCommandDeps {
     | "getOpenEmploymentOrganizationIdsByUserId"
     | "getEndedEmploymentOrganizationIdsByUserId"
   >;
-  subjectAccessLifecycle: Pick<SubjectAccessLifecycle, "run">;
-  sessionRevocation: {
-    prepareUserSessionRevocation: (input: {
-      userId: number;
-      subjectIdentifier: string;
-      reason: "user_disabled";
-      auditContext?: AdminAuditContext;
-    }) => Promise<{
-      revoke: (input: { onlySubjectAccessTransitionId?: string }) => Promise<unknown>;
-    }>;
-  };
+  invalidateSubjectAccess: AdminUserCommandDeps["invalidateSubjectAccess"];
+  sessionRevocation: AdminUserCommandDeps["sessionRevocation"];
 }
 
 export function bindResignationParticipants(
@@ -54,7 +44,6 @@ export function bindResignationParticipants(
   return {
     ...bindEmploymentResignation(tx),
     userStore: createUserFacts(tx.db),
-    subjectAccessMutation: bindTransitionMutation(tx),
     auditService: createAdminAuditWriter(createAuditRepository(tx.db)),
     userDocumentInvalidation: {
       recordChanges: (changes: Parameters<typeof recordUserDocumentChanges>[1]) =>
@@ -75,78 +64,60 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
     if (user === null) throw new UserNotFoundError("用户不存在");
     await assertResignationAllowed(deps.userReader, user, authorization);
 
-    let revocationPlan: Awaited<ReturnType<ResignUserDeps["sessionRevocation"]["prepareUserSessionRevocation"]>>;
-    return await runAdminSubjectAccessMutation(deps.subjectAccessLifecycle, {
-      subjectIdentifier: user.subjectIdentifier,
-      disposition: "disabled",
-      mutate: async (receipt) => {
-        revocationPlan = await deps.sessionRevocation.prepareUserSessionRevocation({
-          userId: user.id,
-          subjectIdentifier: user.subjectIdentifier,
-          reason: "user_disabled",
-          auditContext,
-        });
-        return await mutation.locked(
-          async (tx) => {
-            const participants = bind(tx, deps.recordUserDocumentChanges);
-            const current = await participants.userStore.lockUserByUsername(username, authorization?.kind === "scoped");
-            return current === null ? null : { current, participants };
+    return await mutation.locked(
+      async (tx) => {
+        const participants = bind(tx, deps.recordUserDocumentChanges);
+        const current = await participants.userStore.lockUserByUsername(username, authorization?.kind === "scoped");
+        return current === null ? null : { current, participants };
+      },
+      () => new UserNotFoundError("用户不存在"),
+      async (tx, { current, participants }) => {
+        const { documentChanges, endedEmployments, transactionTime } = await endEmploymentsForResignation(
+          tx,
+          {
+            user: current,
+            authorization,
+            auditContext,
+            clock: deps.clock,
           },
-          () => new UserNotFoundError("用户不存在"),
-          async (tx, { current, participants }) =>
-            await participants.subjectAccessMutation.runMutation(
-              receipt,
-              async () => {
-                const { documentChanges, endedEmployments, transactionTime } = await endEmploymentsForResignation(
-                  tx,
-                  {
-                    user: current,
-                    authorization,
-                    auditContext,
-                    clock: deps.clock,
-                  },
-                  participants,
-                );
-                const userChanged = current.status !== UserStatus.Disable;
-                if (userChanged) {
-                  const updatedUser = await participants.userStore.updateUserByUsername(username, {
-                    status: UserStatus.Disable,
-                  });
-                  if (updatedUser === null) throw new Error("Locked User resignation returned no row");
-                }
-                const changed = userChanged || documentChanges.length > 0;
-                await participants.auditService.recordAuditLog(
-                  buildEmploymentResignUserAudit(
-                    current,
-                    auditContext,
-                    changed,
-                    endedEmployments,
-                    changed ? transactionTime : undefined,
-                  ),
-                );
-                if (changed) {
-                  await participants.userDocumentInvalidation.recordChanges([
-                    ...(userChanged ? [{ kind: "user" as const, userId: current.id }] : []),
-                    ...documentChanges,
-                  ]);
-                }
-                return { changed, result: null };
-              },
-              () => "disabled",
-            ),
-          adminAuditTransactionOptions(auditContext),
+          participants,
         );
-      },
-      revokeSessions: async (_result, context) => {
-        await revocationPlan.revoke({
-          onlySubjectAccessTransitionId: context.invalidatedSubjectAccessTransitionId,
+        const userChanged = current.status !== UserStatus.Disable;
+        const updatedUser = await participants.userStore.updateUserByUsername(username, {
+          status: UserStatus.Disable,
         });
+        if (updatedUser === null) throw new Error("Locked User resignation returned no row");
+        const changed = userChanged || documentChanges.length > 0;
+        await participants.auditService.recordAuditLog(
+          buildEmploymentResignUserAudit(
+            current,
+            auditContext,
+            changed,
+            endedEmployments,
+            changed ? transactionTime : undefined,
+          ),
+        );
+        if (changed) {
+          await participants.userDocumentInvalidation.recordChanges([
+            ...(userChanged ? [{ kind: "user" as const, userId: current.id }] : []),
+            ...documentChanges,
+          ]);
+        }
+        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
+          deps.invalidateSubjectAccess(current.subjectIdentifier),
+        );
+        tx.afterCommit.bestEffort("admin.session_revoke.user", async () => {
+          await deps.sessionRevocation.revokeUserSessions({
+            userId: current.id,
+            subjectIdentifier: current.subjectIdentifier,
+            reason: "user_disabled",
+            auditContext,
+          });
+        });
+        return { changed, result: null };
       },
-      observability: {
-        requestId: auditContext?.requestId ?? undefined,
-        traceId: auditContext?.traceId ?? undefined,
-      },
-    });
+      adminAuditTransactionOptions(auditContext),
+    );
   }
 
   return { execute };

@@ -1,6 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { AdminMutationCommittedError } from "@backend/directory/admin/mutation";
 import { createCustomAttributeDefinitionCommands } from "@backend/directory/custom-attribute/admin-commands";
 import { createCustomAttributeDefinitionQueries } from "@backend/directory/custom-attribute/admin-queries";
 import { createDelegationService } from "@backend/directory/delegation";
@@ -16,13 +15,10 @@ import {
   type AdminUserParticipants,
   bindAdminUserParticipants,
 } from "@backend/identity/account-lifecycle/internal/admin-user-participants";
-import { createSubjectAccessBarrier, createSubjectAccessOperations } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
+import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clientDelegations, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import {
   seedClient,
   seedEmployment,
@@ -92,12 +88,8 @@ function pauseAfter<Args extends unknown[], Result>(
 
 function createCommand({
   decorate = () => ({}),
-  prepareRepairError,
-  store = createInMemorySubjectAccessStore(),
 }: {
   decorate?: (tx: AdminUserParticipants) => UserPortOverrides;
-  prepareRepairError?: Error;
-  store?: ReturnType<typeof createInMemorySubjectAccessStore>;
 } = {}) {
   const repositories = createAdminApiRepositories(getPg().db);
   const warn = mock(() => undefined);
@@ -107,30 +99,13 @@ function createCommand({
   });
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(() => "Random123!") };
-  const barrier = createSubjectAccessBarrier({ clock, random, store });
-  const subjectAccessLifecycle = createSubjectAccessLifecycle({
-    barrier: prepareRepairError
-      ? {
-          ...barrier,
-          prepareRepair: async () => {
-            throw prepareRepairError;
-          },
-        }
-      : barrier,
-    logger: { warn },
-    random,
-    transitionIntent: createSubjectAccessTransitionRepository(getPg().db),
-  });
+  const invalidateSubjectAccess = mock(async (_subjectIdentifier: string) => undefined);
   const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
   const { employment } = createAdminApiCommands({
     source,
     userReader: repositories.user,
-    sessionRevocation: {
-      prepareUserSessionRevocation: async () => {
-        throw new Error("Unexpected session revocation");
-      },
-    },
-    subjectAccessLifecycle,
+    sessionRevocation: { revokeUserSessions },
+    invalidateSubjectAccess,
   });
   const queries = createAdminUserQueries({
     userRepository: repositories.user,
@@ -142,8 +117,7 @@ function createCommand({
   return {
     employment: employment.createEmployment,
     endEmployment: employment.endEmployment,
-    barrier,
-    store,
+    invalidateSubjectAccess,
     enqueueRebuildJobs,
     revokeUserSessions,
     warn,
@@ -165,7 +139,7 @@ function createCommand({
           passwordHasher: { hashPassword: async (password) => `hash:${password}` },
           random,
           sessionRevocation: { revokeUserSessions },
-          subjectAccessLifecycle,
+          invalidateSubjectAccess,
         },
         (tx, recordUserDocumentChanges) => {
           const participants = bindAdminUserParticipants(tx, recordUserDocumentChanges);
@@ -296,22 +270,6 @@ async function deletionFacts() {
   };
 }
 
-function stableStore(subjectIdentifier: string, state: "enabled" | "disabled" = "enabled") {
-  return createInMemorySubjectAccessStore([
-    {
-      version: 1,
-      subjectIdentifier,
-      state,
-      transitionId: randomUUID(),
-      updatedAt: "2026-09-07T00:00:00Z",
-    },
-  ]);
-}
-
-async function transitions() {
-  return await getPg().db.query.subjectAccessTransitions.findMany({ orderBy: { createTime: "asc" } });
-}
-
 describe("User lifecycle mutations through production PostgreSQL UnitOfWork", () => {
   test("Full Admin restores Pause before HR rehires and enables an ended-only User", async () => {
     const user = await seedUser();
@@ -323,7 +281,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       posId: position!.id,
       startTime: "2026-01-01",
     });
-    const subject = createCommand({ store: stableStore(user.subjectIdentifier) });
+    const subject = createCommand();
     const policy = createTestAdminPolicy(getPg().db);
     const hrActor = await seedHrActor(getPg().db, [organization.id]);
     const hrUser = await policy.getUserAuthorization(hrActor);
@@ -335,7 +293,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     await subject.endEmployment.execute({ employmentId: tenure.id });
     const historical = await getPg().db.query.employments.findMany({ where: { userId: user.id } });
     const before = await facts();
-    const intentsBefore = await transitions();
     for (const status of [UserStatus.Pause, UserStatus.Enable]) {
       const error = await captureRejection(subject.service.updateUserStatus("user", status, undefined, hrUser));
       expect(error).toMatchObject({ httpStatus: 403 });
@@ -346,9 +303,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     );
     expect(deniedCreate).toMatchObject({ code: "EMPLOYMENT.USER_DISABLED", httpStatus: 409 });
     const afterDenial = await facts();
-    const intentsAfter = await transitions();
     expect(afterDenial).toEqual(before);
-    expect(intentsAfter).toEqual(intentsBefore);
 
     const restored = await subject.service.updateUserStatus("user", UserStatus.Pause, undefined, full);
     expect(restored).toEqual({ changed: true, result: null });
@@ -371,8 +326,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       historical[0]!,
       { id: created.result.id, status: EmploymentStatus.Enable, endTime: null, orgId: organization.id },
     ]);
-    const access = await subject.barrier.read(user.subjectIdentifier);
-    expect(access).toMatchObject({ state: "blocking" });
   });
 
   test("missing status/delete and repeated delete return not found without additional effects", async () => {
@@ -383,22 +336,18 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     ]) {
       expect(await captureRejection(operation())).toBeInstanceOf(UserNotFoundError);
     }
-    expect(await transitions()).toEqual([]);
     await seedUser();
     const result = await service.deleteUser("user");
     expect(result).toEqual({ changed: true, result: null });
     const before = await facts();
-    const intentsBefore = await transitions();
     const error = await captureRejection(service.deleteUser("user"));
     expect(error).toBeInstanceOf(UserNotFoundError);
     const after = await facts();
-    const intentsAfter = await transitions();
     expect(after).toEqual(before);
-    expect(intentsAfter).toEqual(intentsBefore);
   });
 
   for (const status of [EmploymentStatus.Enable, EmploymentStatus.Pause, EmploymentStatus.Pending]) {
-    test(`Open Employment ${status} blocks deletion and restores the barrier`, async () => {
+    test(`Open Employment ${status} blocks deletion without writing access facts`, async () => {
       const user = await seedUser();
       const organization = await seedOrganization(getPg().db, {
         orgCode: "ORG",
@@ -412,25 +361,20 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         posId: position.id,
         status,
       });
-      const { service, store, revokeUserSessions } = createCommand({ store: stableStore(user.subjectIdentifier) });
-      const barrierBefore = await store.read(user.subjectIdentifier);
+      const { service, revokeUserSessions } = createCommand();
       const before = await facts();
       expect(await captureRejection(service.deleteUser("user"))).toBeInstanceOf(UserHasOpenEmploymentError);
       const after = await facts();
-      const barrierAfter = await store.read(user.subjectIdentifier);
-      const intents = await transitions();
       expect(after).toEqual(before);
-      expect(barrierAfter).toEqual(barrierBefore);
-      expect(intents).toMatchObject([{ status: "rolled_back", targetState: "rollback" }]);
       expect(revokeUserSessions).not.toHaveBeenCalled();
     });
   }
 
   test("an open delegation between other Users does not block deletion", async () => {
-    const user = await seedUser();
+    await seedUser();
     const unrelated = await seedUserRow(getPg().db, { username: "unrelated", name: "Unrelated" });
     await seedDelegation(unrelated.id, "delegator", ClientDelegationStatus.Enable, "current");
-    const { service } = createCommand({ store: stableStore(user.subjectIdentifier) });
+    const { service } = createCommand();
     const before = await deletionFacts();
     const result = await service.deleteUser("user");
     const after = await deletionFacts();
@@ -441,7 +385,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
   test("deletion returns the stable delegation conflict without effects", async () => {
     const user = await seedUser();
     await seedDelegation(user.id, "delegatee", ClientDelegationStatus.Enable, "past");
-    const command = createCommand({ store: stableStore(user.subjectIdentifier) });
+    const command = createCommand();
     const { app } = createUserWriteApp(command);
     const before = await deletionFacts();
     const response = await requestAdminMutation(app, "admin.user.delete", { username: "user" });
@@ -454,15 +398,11 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     expect(command.revokeUserSessions).not.toHaveBeenCalled();
   });
 
-  test("open Delegations on either side block deletion throughout their periods and restore access", async () => {
+  test("open Delegations on either side block deletion throughout their periods", async () => {
     const { db } = getPg();
     const user = await seedUser();
     const delegation = await seedDelegation(user.id, "delegator", ClientDelegationStatus.Enable, "current");
-    const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand({
-      store: stableStore(user.subjectIdentifier),
-    });
-    const barrierBefore = await store.read(user.subjectIdentifier);
-    let attempts = 0;
+    const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand();
 
     for (const [delegatorUserId, delegateeUserId] of [
       [delegation.delegatorUserId, delegation.delegateeUserId],
@@ -483,10 +423,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
           const failure = await captureRejection(service.deleteUser("user"));
           expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
           expect(await deletionFacts()).toEqual(before);
-          expect(await store.read(user.subjectIdentifier)).toEqual(barrierBefore);
-          const intents = await transitions();
-          expect(intents).toHaveLength(++attempts);
-          expect(intents.at(-1)).toMatchObject({ status: "rolled_back", targetState: "rollback" });
           expect(enqueueRebuildJobs).not.toHaveBeenCalled();
           expect(revokeUserSessions).not.toHaveBeenCalled();
         }
@@ -498,24 +434,22 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     test("an ended delegation permits deletion and preserves history", async () => {
       const user = await seedUser();
       await seedDelegation(user.id, side, ClientDelegationStatus.Disable, "current");
-      const { service, barrier, revokeUserSessions } = createCommand({ store: stableStore(user.subjectIdentifier) });
+      const { service, revokeUserSessions } = createCommand();
       const before = await deletionFacts();
       const result = await service.deleteUser("user");
       const after = await deletionFacts();
-      const access = await barrier.read(user.subjectIdentifier);
       expect(result).toEqual({ changed: true, result: null });
       expect(after.users[0]).toMatchObject({ id: user.id, isDelete: true });
       expect(after.delegations).toEqual(before.delegations);
       expect(after.audits).toMatchObject([{ action: "admin.user.delete", details: { changed: true } }]);
       expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-      expect(access.state).toBe("disabled");
       expect(revokeUserSessions).toHaveBeenCalledTimes(1);
     });
 
     test("ending the delegation through the Internal command releases the deletion gate", async () => {
       const user = await seedUser();
       const delegation = await seedDelegation(user.id, side, ClientDelegationStatus.Pause, "future");
-      const { service } = createCommand({ store: stableStore(user.subjectIdentifier) });
+      const { service } = createCommand();
       const error = await captureRejection(service.deleteUser("user"));
       expect(error).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION" });
       const delegations = createDelegationService({
@@ -543,45 +477,17 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
   for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
     test(`same status ${status} records intent audit without dirty or awaiting publication`, async () => {
       const user = await seedUser(status);
-      const initialStore = stableStore(user.subjectIdentifier, status === UserStatus.Enable ? "enabled" : "disabled");
-      const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand({ store: initialStore });
-      const barrierBefore = await store.read(user.subjectIdentifier);
+      const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand();
       const result = await service.updateUserStatus("user", status);
       const after = await facts();
-      const barrierAfter = await store.read(user.subjectIdentifier);
-      const backlog = await store.inspectRepairBacklog();
-      const intents = await transitions();
       expect(result).toEqual({ changed: false, result: null });
       expect(after.users).toEqual([user]);
       expect(after.audits).toMatchObject([{ action: "admin.user.status_update", details: { changed: false } }]);
       expect(after.dirty).toEqual([]);
-      expect(barrierAfter).toEqual(barrierBefore);
-      expect(backlog.count).toBe(0);
-      expect(intents).toMatchObject([{ status: "committed", targetState: "rollback" }]);
       expect(enqueueRebuildJobs).not.toHaveBeenCalled();
       expect(revokeUserSessions).not.toHaveBeenCalled();
     });
   }
-
-  test("enabling commits facts and leaves access blocking until publication", async () => {
-    const user = await seedUser(UserStatus.Disable);
-    const { service, store, barrier, revokeUserSessions } = createCommand({
-      store: stableStore(user.subjectIdentifier, "disabled"),
-    });
-    const result = await service.updateUserStatus("user", UserStatus.Enable);
-    const after = await facts();
-    const record = await barrier.read(user.subjectIdentifier);
-    const backlog = await store.inspectRepairBacklog();
-    const intents = await transitions();
-    expect(result).toEqual({ changed: true, result: null });
-    expect(after.users[0]).toMatchObject({ status: UserStatus.Enable });
-    expect(after.audits).toMatchObject([{ action: "admin.user.status_update", details: { changed: true } }]);
-    expect(after.dirty).toMatchObject([{ version: "1" }]);
-    expect(intents).toMatchObject([{ status: "committed", targetState: "enabled" }]);
-    expect(record.state).toBe("blocking");
-    expect(backlog.count).toBe(1);
-    expect(revokeUserSessions).not.toHaveBeenCalled();
-  });
 
   for (const operation of ["status", "delete"] as const) {
     const action = operation === "status" ? "admin.user.status_update" : "admin.user.delete";
@@ -591,10 +497,10 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     const remove = (service: ReturnType<typeof createCommand>["service"]) => service.deleteUser("user");
     const mutate = operation === "status" ? disable : remove;
     test(`${operation} rolls back at each stage of the User lifecycle transaction`, async () => {
-      const user = await seedUser();
+      await seedUser();
       for (const stage of ["audit", "dirty", "zero-row"] as const) {
         const sentinel = new Error(`injected ${stage}`);
-        const { service, store, enqueueRebuildJobs, revokeUserSessions } = createCommand({
+        const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand({
           decorate: (tx) => ({
             ...(stage === "audit"
               ? {
@@ -614,67 +520,35 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
                     },
                   }),
           }),
-          store: stableStore(user.subjectIdentifier),
         });
         const before = await facts();
-        const barrierBefore = await store.read(user.subjectIdentifier);
-        const priorIntents = await transitions();
         const error = await captureRejection(mutate(service));
         if (stage === "zero-row") expect(error).toBeInstanceOf(Error);
         else expect(error).toBe(sentinel);
         const after = await facts();
-        const barrierAfter = await store.read(user.subjectIdentifier);
-        const intents = await transitions();
         expect(after).toEqual(before);
-        expect(barrierAfter).toEqual(barrierBefore);
-        expect(intents).toHaveLength(priorIntents.length + 1);
-        expect(intents.at(-1)).toMatchObject({ status: "rolled_back", targetState: "rollback" });
         expect(enqueueRebuildJobs).not.toHaveBeenCalled();
         expect(revokeUserSessions).not.toHaveBeenCalled();
       }
     });
 
-    test(`${operation} committed lifecycle failure uses the dedicated error`, async () => {
-      const user = await seedUser();
-      const { service, barrier } = createCommand({
-        prepareRepairError: new Error("repair unavailable"),
-        store: stableStore(user.subjectIdentifier),
-      });
-      const error = await captureRejection(mutate(service));
-      expect(error).toBeInstanceOf(AdminMutationCommittedError);
-      const after = await facts();
-      const intents = await transitions();
-      const record = await barrier.read(user.subjectIdentifier);
-      expect(after.users[0]).toMatchObject(
-        operation === "status" ? { status: UserStatus.Disable } : { isDelete: true },
-      );
-      expect(after.audits).toMatchObject([{ action, details: { changed: true } }]);
-      expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-      expect(intents).toMatchObject([{ status: "committed", targetState: "disabled" }]);
-      expect(record.state).toBe("blocking");
-    });
-
     test(`${operation} bestEffort session failure preserves committed success`, async () => {
       const user = await seedUser();
-      const { service, barrier, revokeUserSessions, warn } = createCommand({
-        store: stableStore(user.subjectIdentifier),
-      });
+      const { service, revokeUserSessions, warn } = createCommand();
       revokeUserSessions.mockImplementation(async () => {
         throw new Error("session unavailable");
       });
       const result = await mutate(service);
       const after = await facts();
-      const record = await barrier.read(user.subjectIdentifier);
       expect(result).toEqual({ changed: true, result: null });
       expect(after.audits).toMatchObject([{ action, details: { changed: true } }]);
       expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-      expect(record.state).toBe("disabled");
       expect(revokeUserSessions).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalled();
     });
 
     test(`${operation} waits for an independent profile transaction and keeps its committed fields`, async () => {
-      const user = await seedUser();
+      await seedUser();
       const written = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const first = createCommand({
@@ -686,7 +560,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       }).service;
       const firstPending = first.updateUser("user", { name: "Concurrent profile" });
       await Promise.race([written.promise, firstPending]);
-      const second = createCommand({ store: stableStore(user.subjectIdentifier) }).service;
+      const second = createCommand({}).service;
       const secondPending = mutate(second);
       try {
         await waitForPostgresLock(getPg().sql, '"user"');
@@ -706,48 +580,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       });
       expect(after.audits.map((audit) => audit.action)).toEqual(["admin.user.update", action]);
       expect(after.dirty).toMatchObject([{ version: "2" }]);
-    });
-
-    test(`pending ${operation} lifecycle rejects the competing lifecycle through the durable intent fence`, async () => {
-      const user = await seedUser();
-      const locked = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const profile = createCommand({
-        decorate: (tx) => ({
-          userRepository: {
-            lockUserByUsername: pauseAfter(tx.userRepository.lockUserByUsername, locked, release.promise),
-          },
-        }),
-      }).service;
-      const profilePending = profile.updateUser("user", { name: "Concurrent profile" });
-      await Promise.race([locked.promise, profilePending]);
-      const store = stableStore(user.subjectIdentifier);
-      const first = createCommand({ store }).service;
-      const second = createCommand({ store }).service;
-      const firstPending = mutate(first);
-      try {
-        await waitForPostgresLock(getPg().sql, '"user"');
-        const error = await captureRejection((operation === "status" ? remove : disable)(second));
-        expect(extractPostgresError(error)).toEqual({
-          code: "23505",
-          constraint: "subject_access_transition_pending_subject_idx",
-        });
-      } finally {
-        release.resolve();
-        await Promise.allSettled([profilePending, firstPending]);
-      }
-      const result = await firstPending;
-      const after = await facts();
-      const intents = await transitions();
-      expect(result).toEqual({ changed: true, result: null });
-      expect(after.users[0]).toMatchObject({
-        name: "Concurrent profile",
-        status: operation === "status" ? UserStatus.Disable : UserStatus.Enable,
-        isDelete: operation === "delete",
-      });
-      expect(after.audits.map((audit) => audit.action)).toEqual(["admin.user.update", action]);
-      expect(after.dirty).toMatchObject([{ version: "2" }]);
-      expect(intents).toMatchObject([{ status: "committed", targetState: "disabled" }]);
     });
   }
 });
@@ -774,7 +606,7 @@ describe("User custom attributes through Admin and PostgreSQL", () => {
     await publication.publishPending();
     const published = await publication.get(username);
     expect(published.customAttributes).toEqual({ remote: false });
-    expect(publication.facts.get(published.subjectIdentifier ?? "")).toMatchObject({
+    expect(await publication.facts.read(published.subjectIdentifier ?? "")).toMatchObject({
       facts: { profile: { customAttributes: { remote: false } } },
     });
 
@@ -1446,20 +1278,6 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(after.dirty).toEqual([]);
   });
 
-  test("create reports committed failure when Subject Access repair preparation fails", async () => {
-    const { service } = createCommand({ prepareRepairError: new Error("repair unavailable") });
-    const error = await captureRejection(
-      service.setUserForAdmin({ username: "user", name: "User", userType: UserType.Formal }),
-    );
-    expect(error).toBeInstanceOf(AdminMutationCommittedError);
-    expect(error).toMatchObject({ code: "ADMIN_MUTATION_COMMITTED", httpStatus: 500 });
-    const after = await facts();
-    expect(after.users).toHaveLength(1);
-    expect(after.audits).toMatchObject([{ action: "admin.user.create", details: { changed: true } }]);
-    expect(after.dirty).toMatchObject([{ version: "1" }]);
-    expect(JSON.stringify(error)).not.toContain("Random123!");
-  });
-
   test("create failure before commit preserves the original failure and rolls back", async () => {
     const sentinel = new Error("audit unavailable");
     const { service, enqueueRebuildJobs } = createCommand({
@@ -1692,20 +1510,14 @@ for (const profileState of [
   test(`permitted Admin reads retained PostgreSQL profile ${JSON.stringify(profileState)}`, async () => {
     const user = await seedUser(profileState.status, profileState.isDelete);
     const command = createCommand();
-    const readBarrier = mock(async () => "20000000-0000-4000-8000-000000000001");
-    const operations = createSubjectAccessOperations({
-      barrier: { readCommittedTransitionId: readBarrier },
-      revocation: {
-        revokePrincipalSession: command.revokeUserSessions,
-        revokeUserSessions: command.revokeUserSessions,
-      },
-    });
+    const read = mock(async () => ({ kind: "present" as const, enabled: true, accessVersion: 1 }));
+    const operations = createSubjectAccessOperations({ store: { read } });
     const detail = await operations.run(async (operation) => {
-      await operation.acquireForAuthentication(user.subjectIdentifier);
+      await operation.acquireForLogin(user.subjectIdentifier);
       return await command.service.getUserDetailForPermittedAdmin(operation, user.subjectIdentifier);
     });
     expect(detail).toMatchObject({ id: user.id, ...profileState });
-    expect(readBarrier).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
     expect(command.revokeUserSessions).toHaveBeenCalledTimes(0);
   });
 }

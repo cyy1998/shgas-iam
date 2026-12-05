@@ -152,7 +152,6 @@ const namedInterfacesByOwner = {
   identity: [
     "account-lifecycle/admin-commands.ts",
     "account-lifecycle/admin-queries.ts",
-    "account-lifecycle/initialization.ts",
     "account-lifecycle/purveyor-registration.ts",
     "authentication/human-verification.ts",
     "authentication/login.ts",
@@ -175,9 +174,6 @@ const namedInterfacesByOwner = {
     "session-management/offline.ts",
     "sms/index.ts",
     "subject-access/index.ts",
-    "subject-access/lifecycle.ts",
-    "subject-access/recovery/index.ts",
-    "subject-access/redis.ts",
     "subject-access/session-kernel.ts",
   ],
   documents: [
@@ -229,7 +225,6 @@ const namedInterfacesByOwner = {
     "db/schema/public.ts",
     "db/schema/role-assignments.ts",
     "db/sql.ts",
-    "db/subject-access-transition.ts",
     "http/audit-request-context.ts",
     "http/core/create-app.ts",
     "http/core/create-router.ts",

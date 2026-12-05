@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import {
   createDocumentFactsCacheRecord,
@@ -51,16 +50,14 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     resources.registerCleanup(scope.close);
     const { reader: redis, cleanup } = scope.clients;
     const ownedKeys = new Set<string>();
-    const cache = createSubjectFactsRedisCache(
-      {
-        async get(key) {
-          ownedKeys.add(key);
-          return await redis.get(key);
-        },
-        eval: (...args) => redis.eval(...args),
+    const cache = createSubjectFactsRedisCache({
+      async get(key) {
+        ownedKeys.add(key);
+        return await redis.get(key);
       },
-      { keyPrefix: `iam189-facts:${randomUUID()}:` },
-    );
+      setex: (key, seconds, value) => redis.setex(key, seconds, value),
+      del: (key) => redis.del(key),
+    });
     const queries: string[] = [];
     const reader = createSubjectFactsReader({
       db: drizzle({
@@ -264,7 +261,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
         ],
       },
     };
-    await cache.publish(createDocumentFactsCacheRecord(published));
+    await cache.write(createDocumentFactsCacheRecord(published));
     const refreshed = await f.me(issued.access_token);
     expect(refreshed.status).toBe(200);
     const refreshedPayload = await refreshed.json();
@@ -314,7 +311,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       .set({ enabled: false })
       .where(eq(customAttributeDefinitions.code, "worksite"));
     const withoutUserAttributes = await publishUserDocument(pg.db, user.id, "3");
-    await cache.publish(createDocumentFactsCacheRecord(withoutUserAttributes));
+    await cache.write(createDocumentFactsCacheRecord(withoutUserAttributes));
     await f.scopes([OidcScope.OpenId]);
     const onlySub = await f.me(issued.access_token);
     expect(onlySub.status).toBe(200);
@@ -334,7 +331,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     redis.disconnect();
     const redisFailure = await f.me(issued.access_token);
     expect(redisFailure.status).toBe(503);
-    expect(queries).toHaveLength(0);
+    expect(queries).toHaveLength(1);
     await redis.connect();
     await pg.sql.end();
     const pgFailure = await f.me(issued.access_token);

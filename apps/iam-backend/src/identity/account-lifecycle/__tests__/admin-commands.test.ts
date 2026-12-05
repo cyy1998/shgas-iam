@@ -12,6 +12,7 @@ import { bindAdminUserParticipants } from "../internal/admin-user-participants";
 const now = new Date("2026-01-01");
 const user = {
   id: 1,
+  accessVersion: 1,
   subjectIdentifier: "00000000-0000-4000-8000-000000000001",
   username: "zhangsan",
   wxId: null,
@@ -40,15 +41,8 @@ function fixture(target: typeof user) {
       },
       passwordHasher: { hashPassword: unexpectedTestCall },
       random: { password: unexpectedTestCall, uuid: unexpectedTestCall },
+      invalidateSubjectAccess: unexpectedTestCall,
       sessionRevocation: { revokeUserSessions: unexpectedTestCall },
-      subjectAccessLifecycle: {
-        run: (input) =>
-          input.mutate({
-            subjectIdentifier: user.subjectIdentifier,
-            transitionId: "10000000-0000-4000-8000-000000000001",
-            ownerToken: "10000000-0000-4000-8000-000000000002",
-          }),
-      },
       recordUserDocumentChanges: unexpectedTestCall,
       uow: createSourceCommandTestUnitOfWork(),
     },
@@ -63,7 +57,6 @@ function fixture(target: typeof user) {
           updateUserByUsername: async () => null,
         },
         auditService: { recordAuditLog },
-        subjectAccessMutation: { runMutation: (_receipt, mutate) => mutate() },
       };
     },
   );

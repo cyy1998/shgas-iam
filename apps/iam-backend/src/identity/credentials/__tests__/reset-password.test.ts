@@ -22,6 +22,7 @@ function setup() {
     reserveSubmission: async () => async () => {},
     hashUserPassword: async () => "hashed",
     consumeSmsCode: async () => "verified",
+    invalidateSubjectAccess: async () => undefined,
     revokeForPasswordReset,
     logger: { warn() {}, error() {} },
     uow: {

@@ -1,23 +1,14 @@
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSubjectAccessSessionRevocation } from "./adapters/session-kernel.adapter";
 import { createSubjectAccessOperations, type SubjectAccessOperation } from "./operation";
-import type { SubjectAccessOperationBarrierPort } from "./operation.port";
-
-export { createSubjectAccessSessionContext } from "./adapters/session-context";
+import type { SubjectAccessReadPort } from "./operation.port";
 
 export { createSubjectAccessSessionRevocation };
 
 export function createSubjectAccessRuntime(
   kernel: SessionKernel<SubjectAccessOperation>,
-  barrier: SubjectAccessOperationBarrierPort,
+  store: SubjectAccessReadPort,
 ) {
-  const revocation = createSubjectAccessSessionRevocation(kernel, {
-    run: (callback) => operations.run(callback),
-  });
-  const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
-    barrier,
-    revocation,
-  });
-
-  return { operations, revocation };
+  const operations = createSubjectAccessOperations({ store });
+  return { operations, revocation: createSubjectAccessSessionRevocation(kernel, operations) };
 }

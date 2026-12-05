@@ -1,12 +1,9 @@
-import type { PublishedUserDocument } from "@backend/documents/core/user";
-import type { SubjectFactsRedisClient } from "@backend/documents/core/user/subject-facts";
+import { createSubjectFactsRedisCache, type SubjectFactsRedisClient } from "@backend/documents/core/user/subject-facts";
 import type {
   RebuildUserDocumentJobPayload,
-  SubjectAccessRepairPort,
   UserDocumentJobName,
   UserDocumentJobPayload,
   UserDocumentOutboxJobPayload,
-  UserDocumentProjectionBundle,
 } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -50,7 +47,6 @@ export interface UserDocumentJobProcessorRebuildPort {
     options?: { jobId?: string },
   ) => Promise<{
     status: string;
-    cacheStatus?: "failed" | "published" | "retained-newer";
   }>;
 }
 
@@ -103,7 +99,6 @@ export function createUserDocumentJobProcessor(deps: CreateUserDocumentJobProces
           jobId: job.id,
           jobName: job.name,
           status: result.status,
-          cacheStatus: result.cacheStatus,
         },
         "user document rebuild job processed",
       );
@@ -131,7 +126,6 @@ export interface CreateUserDocumentWorkerModuleInput {
   db: Database;
   redis: BullMqRedisConfig;
   subjectFactsRedis: SubjectFactsRedisClient;
-  subjectAccessRepair: SubjectAccessRepairPort;
   logger: UserDocumentWorkerModuleLogger;
   clock: {
     nowDate: () => Date;
@@ -172,8 +166,7 @@ export interface UserDocumentWorkerModule {
     repairFailedOrStale(input: {
       staleBefore: Date;
       limit?: number;
-      force?: boolean;
-    }): Promise<{ enqueued: number; failed: number; exhausted: number }>;
+    }): ReturnType<ReturnType<typeof createUserDocumentUpdateProcessor>["repairFailedOrStale"]>;
   };
   queueRegistrations: Array<{
     moduleKey: typeof USER_DOCUMENT_WORKER_MODULE_KEY;
@@ -185,20 +178,7 @@ export interface UserDocumentWorkerModule {
 }
 
 export function createUserDocumentWorkerModule(input: CreateUserDocumentWorkerModuleInput): UserDocumentWorkerModule {
-  return createUserDocumentWorkerModuleWithProjection(input, createCurrentUserDocumentProjectionBundle());
-}
-
-function createUserDocumentWorkerModuleWithProjection<
-  TDocument extends PublishedUserDocument,
-  TFactsRecord extends {
-    subjectIdentifier: string;
-    sourceVersion: string;
-  },
->(
-  input: CreateUserDocumentWorkerModuleInput,
-  projection: UserDocumentProjectionBundle<TDocument, TFactsRecord>,
-): UserDocumentWorkerModule {
-  const subjectFactsPublisher = projection.subjectFacts.createPublisher(input.subjectFactsRedis);
+  const subjectFactsCache = createSubjectFactsRedisCache(input.subjectFactsRedis, input.logger);
   const queue = (input.factories?.createQueue ?? createJobQueue<UserDocumentJobPayload, unknown, UserDocumentJobName>)({
     name: USER_DOCUMENT_QUEUE_NAME,
     redis: input.redis,
@@ -206,12 +186,10 @@ function createUserDocumentWorkerModuleWithProjection<
   const jobProducer = createUserDocumentJobProducer(queue, { batchSize: input.config.rebuildBatchSize });
   const rebuildProcessor = createUserDocumentUpdateProcessor({
     db: input.db,
-    projection,
+    projection: createCurrentUserDocumentProjectionBundle(),
     jobProducer,
     batchSize: input.config.rebuildBatchSize,
-    subjectFactsPublisher,
-    subjectAccessRepair: input.subjectAccessRepair,
-    logger: input.logger,
+    subjectFactsCache,
     clock: input.clock,
   });
   const jobProcessor = createUserDocumentJobProcessor({
@@ -225,7 +203,7 @@ function createUserDocumentWorkerModuleWithProjection<
         signal: options.signal,
         batchSize: options.batchSize ?? input.config.backfillBatchSize,
       }),
-    repairFailedOrStale(options: { staleBefore: Date; limit?: number; force?: boolean }) {
+    repairFailedOrStale(options: { staleBefore: Date; limit?: number }) {
       return rebuildProcessor.repairFailedOrStale({
         ...options,
         limit: options.limit ?? input.config.backfillBatchSize,
@@ -251,7 +229,6 @@ function createUserDocumentWorkerModuleWithProjection<
             jobId: job.id,
             jobName: job.name,
             status: extractReturnStatus(job.returnvalue),
-            cacheStatus: extractReturnCacheStatus(job.returnvalue),
             ...extractRebuildJobLogFields(job),
           },
           "user document job completed",
@@ -314,11 +291,4 @@ function extractReturnStatus(returnvalue: unknown) {
 
   const status = (returnvalue as { status?: unknown }).status;
   return typeof status === "string" ? status : undefined;
-}
-
-function extractReturnCacheStatus(returnvalue: unknown) {
-  if (typeof returnvalue !== "object" || returnvalue === null || !("cacheStatus" in returnvalue)) return undefined;
-
-  const cacheStatus = (returnvalue as { cacheStatus?: unknown }).cacheStatus;
-  return typeof cacheStatus === "string" ? cacheStatus : undefined;
 }

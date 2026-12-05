@@ -4,7 +4,6 @@ import { createSubjectAccessOperations, type SubjectAccessOperation } from "../.
 import { createSubjectAccessSessionRevocation } from "../session-kernel.adapter";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
-const transitionId = "10000000-0000-4000-8000-000000000001";
 const rootId = "20000000-0000-4000-8000-000000000001";
 const laterRootId = "20000000-0000-4000-8000-000000000002";
 
@@ -67,8 +66,7 @@ function fixture(capturePage: CaptureSessions) {
     run: (callback) => operations.run(callback),
   });
   operations = createSubjectAccessOperations({
-    barrier: { readCommittedTransitionId: async () => transitionId },
-    revocation,
+    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
   });
   return {
     revoke: () => revocation.revokeForPasswordReset(subjectIdentifier),

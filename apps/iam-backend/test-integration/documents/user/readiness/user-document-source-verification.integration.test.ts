@@ -81,9 +81,6 @@ describe("User Document source verification", () => {
       publications.map(({ userId }) => ({
         userId,
         processedAt: OBSERVED_AT,
-        postPublicationVersion: "1",
-        postPublicationStatus: "processed" as const,
-        postPublicationCompletedAt: OBSERVED_AT,
       })),
     );
   }

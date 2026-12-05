@@ -1,9 +1,5 @@
 import type { SessionKernel, SessionOrigin, UserSessionObservation } from "@backend/identity/session-kernel";
-import type {
-  createSubjectAccessOperations,
-  SubjectAccessOperation,
-  SubjectAccessPermission,
-} from "@backend/identity/subject-access";
+import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
 
 type PrincipalSessionOptions = { amr?: readonly string[]; origin?: SessionOrigin };
 
@@ -14,13 +10,13 @@ export function createUserSessionAuthenticationAdapter(
 ) {
   async function issuePrincipalSession(
     operation: SubjectAccessOperation,
-    permission: SubjectAccessPermission,
+    subjectContext: string,
     subjectIdentifier: string,
     options: PrincipalSessionOptions,
   ) {
     const { bearer, observation } = await kernel.forOperation(operation).createUserSession({
       subjectIdentifier,
-      subjectContext: operation.getSubjectContext(permission),
+      subjectContext,
       amr: [...(options.amr ?? [])],
       origin: options.origin,
     });
@@ -30,8 +26,8 @@ export function createUserSessionAuthenticationAdapter(
   return {
     async createPrincipalSession(subjectIdentifier: string, options: PrincipalSessionOptions = {}) {
       return await subjectAccess.run(async (operation) => {
-        const permission = await operation.acquireForAuthentication(subjectIdentifier);
-        const result = await issuePrincipalSession(operation, permission, subjectIdentifier, options);
+        const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+        const result = await issuePrincipalSession(operation, subjectContext, subjectIdentifier, options);
         return { token: result.token, remainingSeconds: result.observation.remainingSeconds };
       });
     },
@@ -42,9 +38,9 @@ export function createUserSessionAuthenticationAdapter(
       beforeDelivery: (observation: UserSessionObservation) => Promise<void>,
     ) {
       return await subjectAccess.run(async (operation) => {
-        const permission = await operation.acquireForAuthentication(subjectIdentifier);
+        const subjectContext = await operation.acquireForLogin(subjectIdentifier);
         if (!(await claim())) return null;
-        const session = await issuePrincipalSession(operation, permission, subjectIdentifier, options);
+        const session = await issuePrincipalSession(operation, subjectContext, subjectIdentifier, options);
         try {
           await beforeDelivery(session.observation);
         } catch (error) {

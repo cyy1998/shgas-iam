@@ -3,11 +3,10 @@ import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -59,23 +58,12 @@ test("standalone managed login appends an audit and serves the two canonical del
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     },
   });
-  await createSubjectAccessBootstrap({ redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const { operations } = createSubjectAccessRuntime(
-    kernel,
-    createSubjectAccessBarrier({
-      clock: { nowDate: () => new Date() },
-      random: { uuid: randomUUID },
-      store: createRedisSubjectAccessStore({ redis }),
-    }),
-  );
+  const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: db, redis }));
   const root = await createTestUserSession(kernel, operations, subjectIdentifier);
   const authorize = await app.request(`/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl })}`, {
     headers: { Cookie: `global_session=${root}` },

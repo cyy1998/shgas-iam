@@ -37,13 +37,6 @@ export const userDocumentRebuildStates = snakeCase.table(
     lastJobId: varchar({ length: 255 }),
     requestId: varchar({ length: 128 }),
     traceId: varchar({ length: 128 }),
-    postPublicationVersion: bigint({ mode: "string" }),
-    postPublicationStatus: text().$type<DocumentWorkStatus>(),
-    postPublicationToken: uuid(),
-    postPublicationStartedAt: timestamp(),
-    postPublicationCompletedAt: timestamp(),
-    postPublicationError: text(),
-    postPublicationAttempts: integer().notNull().default(0),
     createTime: timestamp("created_at").notNull().defaultNow(),
     updateTime: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -51,16 +44,8 @@ export const userDocumentRebuildStates = snakeCase.table(
     index("user_document_rebuild_state_status_idx").on(table.status),
     index("user_document_rebuild_state_status_dirty_at_idx").on(table.status, table.dirtyAt),
     index("user_document_rebuild_state_status_processing_started_at_idx").on(table.status, table.processingStartedAt),
-    index("user_document_rebuild_state_post_publication_idx").on(
-      table.postPublicationStatus,
-      table.postPublicationStartedAt,
-    ),
     check("user_document_rebuild_state_version_positive_check", sql`${table.version} > 0`),
     documentWorkProcessingCheck("user_document_rebuild_state_processing_check", table),
-    check(
-      "user_document_rebuild_state_post_publication_check",
-      sql`(${table.postPublicationStatus} IS NULL AND ${table.postPublicationVersion} IS NULL AND ${table.postPublicationToken} IS NULL AND ${table.postPublicationStartedAt} IS NULL) OR (${table.postPublicationStatus} IS NOT NULL AND ${table.postPublicationVersion} IS NOT NULL AND ${table.postPublicationVersion} > 0 AND ${table.postPublicationStatus} IN ('pending','processing','processed','failed') AND ((${table.postPublicationStatus} = 'processing') = (${table.postPublicationToken} IS NOT NULL AND ${table.postPublicationStartedAt} IS NOT NULL)))`,
-    ),
   ],
 );
 

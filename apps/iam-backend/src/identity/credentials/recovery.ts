@@ -47,6 +47,7 @@ export interface ResetPasswordUseCaseDeps {
     warn: (data: object, message: string) => void;
     error: (data: object, message: string) => void;
   };
+  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   revokeForPasswordReset: ReturnType<typeof createSubjectAccessSessionRevocation>["revokeForPasswordReset"];
   reserveSubmission: ReturnType<typeof createRecoveryRateLimit>["reserveSubmission"];
   hashUserPassword: UserPasswordHelper["hashUserPassword"];
@@ -210,6 +211,9 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
           ...options.requestContext,
           ...buildPasswordResetSuccessAudit(user, phoneNumber),
         });
+        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
+          deps.invalidateSubjectAccess(user.subjectIdentifier),
+        );
       },
       { observability: options.requestContext },
     );

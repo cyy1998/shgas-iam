@@ -10,25 +10,17 @@ import { Hono } from "hono";
 import pino from "pino";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
-const transitionId = "00000000-0000-4000-8000-000000001002";
 
 function fixture() {
   const mismatch = new AuthzUnauthorizedError("Client or purpose mismatch");
-  const noRevocation = async () => ({
-    userSessionsTerminated: 0,
-    clientSessionsTerminated: 0,
-    results: [],
-    unfinished: [],
-  });
   let blocked = false;
   const operations = createSubjectAccessOperations({
-    barrier: {
-      async readCommittedTransitionId() {
+    store: {
+      async read() {
         if (blocked) throw new SubjectAccessUnavailableError();
-        return transitionId;
+        return { kind: "present", enabled: true, accessVersion: 1 };
       },
     },
-    revocation: { revokePrincipalSession: noRevocation, revokeUserSessions: noRevocation },
   });
   type DeliverSubject = () => Promise<string>;
   const app = new Hono<PublicBindings>();
@@ -42,13 +34,13 @@ function fixture() {
           if (token !== (clientCode === "iam" ? "root" : "local") && token !== "raw header token") {
             throw new AuthzUnauthorizedError("未登录");
           }
-          await operation.acquireForAuthentication(subjectIdentifier);
-          // The barrier becomes unavailable after authentication and before projection.
+          await operation.acquireForLogin(subjectIdentifier);
+          // PostgreSQL access becomes unavailable after authentication and before projection.
           blocked = true;
           return await deliver({
             authenticationContext: { subjectIdentifier, authenticatedClientCode: clientCode },
             subjectDeliveryCapability: async () => {
-              await operation.acquireForAuthentication(subjectIdentifier);
+              await operation.acquireForLogin(subjectIdentifier);
               return subjectIdentifier;
             },
           });

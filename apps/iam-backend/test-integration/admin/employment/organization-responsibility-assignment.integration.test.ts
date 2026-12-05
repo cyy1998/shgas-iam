@@ -30,9 +30,6 @@ import {
   bindResignationParticipants,
   createAdminUserCommands,
 } from "@backend/identity/account-lifecycle/admin-commands";
-import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createInMemorySubjectAccessStore } from "@backend/identity/subject-access/testing";
 import type { DbClient } from "@backend/platform/db";
 import {
   auditLogs,
@@ -41,12 +38,10 @@ import {
   organizationResponsibilityAssignments,
   organizations,
   positions,
-  subjectAccessTransitions,
   UserDocumentRebuildReason,
   userDocumentRebuildStates,
   users,
 } from "@backend/platform/db/schema/public";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedEmployment,
@@ -103,10 +98,6 @@ function auditRows() {
 
 function dirtyRows() {
   return getHarness().db.select().from(userDocumentRebuildStates);
-}
-
-function transitionRows() {
-  return getHarness().db.select().from(subjectAccessTransitions);
 }
 
 function auditActions() {
@@ -754,7 +745,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await userStatuses(fixture.userId)).toEqual([{ status: UserStatus.Enable }]);
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
-    expect(await transitionRows()).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(revokeUserSessions).not.toHaveBeenCalled();
   });
@@ -807,7 +797,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     ]);
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
-    expect(await transitionRows()).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(revokeUserSessions).not.toHaveBeenCalled();
   });
@@ -900,11 +889,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         userStatus: UserStatus.Disable,
       },
     ]);
-    expect(
-      await getHarness()
-        .db.select({ status: subjectAccessTransitions.status, targetState: subjectAccessTransitions.targetState })
-        .from(subjectAccessTransitions),
-    ).toEqual([{ status: "committed", targetState: "disabled" }]);
 
     const auditRowsBeforeRetry = await auditRows();
     const dirtyRowsBeforeRetry = await dirtyRows();
@@ -927,14 +911,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         employmentStatuses: [EmploymentStatus.Disable, EmploymentStatus.Disable],
         userStatus: UserStatus.Disable,
       },
-    ]);
-    expect(
-      await getHarness()
-        .db.select({ status: subjectAccessTransitions.status, targetState: subjectAccessTransitions.targetState })
-        .from(subjectAccessTransitions),
-    ).toEqual([
-      { status: "committed", targetState: "disabled" },
-      { status: "committed", targetState: "disabled" },
     ]);
   });
 
@@ -975,11 +951,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await userStatuses(fixture.userId)).toEqual([{ status: UserStatus.Enable }]);
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
-    expect(
-      await getHarness()
-        .db.select({ status: subjectAccessTransitions.status, targetState: subjectAccessTransitions.targetState })
-        .from(subjectAccessTransitions),
-    ).toEqual([{ status: "rolled_back", targetState: "rollback" }]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(revokeUserSessions).not.toHaveBeenCalled();
   });
@@ -1962,8 +1933,8 @@ function directoryCommands(
     {
       source: uow.source,
       userReader: createAdminApiRepositories(getHarness().db).user,
-      subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(subjectIdentifier, now),
-      sessionRevocation: { prepareUserSessionRevocation: async () => ({ revoke }) },
+      invalidateSubjectAccess: async () => {},
+      sessionRevocation: { revokeUserSessions: revoke },
     },
     (tx, recordUserDocumentChanges) => {
       const participants = bindResignationParticipants(tx, recordUserDocumentChanges);
@@ -2122,33 +2093,6 @@ function createEmploymentAvailabilityUseCase(
   return availabilityCommand(unitOfWork);
 }
 
-function createPostgresSubjectAccessLifecycle(subjectIdentifier: string | undefined, now: Date) {
-  const random = { uuid: randomUUID };
-  const barrier = createSubjectAccessBarrier({
-    clock: { nowDate: () => now },
-    random,
-    store: createInMemorySubjectAccessStore(
-      subjectIdentifier
-        ? [
-            {
-              version: 1,
-              subjectIdentifier,
-              state: "enabled",
-              transitionId: "20000000-0000-4000-8000-000000000001",
-              updatedAt: now.toISOString(),
-            },
-          ]
-        : [],
-    ),
-  });
-  return createSubjectAccessLifecycle({
-    barrier,
-    logger: { warn: mock() },
-    random,
-    transitionIntent: createSubjectAccessTransitionRepository(getHarness().db),
-  });
-}
-
 async function createHolderRootUserAuthorization(fixture: { holderRootOrganizationId: number }) {
   const db = getHarness().db;
   return await createTestAdminPolicy(db).getUserAuthorization(
@@ -2217,7 +2161,7 @@ function createHistoryParentCommands(
       passwordHasher: { hashPassword: async (password) => `hash:${password}` },
       random: { uuid: randomUUID, password: () => "Random123!" },
       sessionRevocation: { revokeUserSessions: async () => undefined },
-      subjectAccessLifecycle: createPostgresSubjectAccessLifecycle(fixture.subjectIdentifier, now),
+      invalidateSubjectAccess: async () => {},
     }),
   };
 }

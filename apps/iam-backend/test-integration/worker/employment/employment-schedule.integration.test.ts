@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
-import { createSubjectFactsRedisInspector } from "@backend/documents/core/user/worker";
-import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
+import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import {
   auditLogs,
   employments,
@@ -358,8 +357,7 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
   const pg = getPostgres();
   const redis = await createWorkerRedisTestHarness();
   stopExecutors.push(redis.close);
-  const factsInspector = createSubjectFactsRedisInspector(redis.observer);
-  const bootstrap = createSubjectAccessBootstrap({ redis: redis.writer, random: { uuid: randomUUID } });
+  const factsReader = createSubjectFactsReader({ db: pg.db, cache: createSubjectFactsRedisCache(redis.observer) });
   const [organization] = await pg.db
     .insert(organizations)
     .values({
@@ -402,7 +400,6 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
       .values({ ...input, userId: user.id, orgId, posId })
       .returning({ id: employments.id });
     if (!employment) throw new Error("Missing fixture employment");
-    await bootstrap.seedMany([{ subjectIdentifier, state: "enabled" }], new Date(beforeMidnight));
     return { ...employment, subjectIdentifier, userId: user.id };
   }
 
@@ -444,15 +441,10 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
         `Document and Facts for user ${employment.userId}`,
         async () => {
           const row = await readPublishedUserDocument(pg.db, employment.userId);
-          const [facts] = await factsInspector.inspectMany([employment.subjectIdentifier]);
-          if (
-            facts?.status !== "valid" ||
-            facts.record.kind !== "document" ||
-            row?.sourceVersion !== facts.record.sourceVersion ||
-            facts.record.facts.employments.length !== count
-          )
+          const facts = await factsReader.read(employment.subjectIdentifier);
+          if (!facts || !row || row?.sourceVersion !== facts.sourceVersion || facts.employments.length !== count)
             return;
-          expect(row.document).toMatchObject({ employments: facts.record.facts.employments });
+          expect(row.document).toMatchObject({ employments: facts.employments });
           return row;
         },
         details,

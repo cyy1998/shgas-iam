@@ -68,15 +68,6 @@ export async function verifyUserDocumentWork(db: DbClient, signal?: AbortSignal)
     if (!sourceIds.has(row.userId)) fail("orphan-rebuild-state", sample);
     if (row.status !== "processed") fail("unprocessed-rebuild-state", sample);
     else if (!hasCompletedReceipt(row)) fail("invalid-rebuild-receipt", sample);
-    if (row.postPublicationStatus !== "processed") fail("post-publication-incomplete", sample);
-    else if (
-      row.postPublicationVersion !== documentsById.get(row.userId)?.sourceVersion ||
-      row.postPublicationCompletedAt === null ||
-      row.postPublicationToken !== null ||
-      row.postPublicationStartedAt !== null ||
-      row.postPublicationError !== null
-    )
-      fail("invalid-post-publication-receipt", sample);
   }
   for (const row of outbox) {
     const sample = `outbox:${row.id}`;

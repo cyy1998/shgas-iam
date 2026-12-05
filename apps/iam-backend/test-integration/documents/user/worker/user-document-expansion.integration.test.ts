@@ -6,7 +6,6 @@ import {
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
 import { createUserDocumentAffectedUserRepository } from "@backend/documents/core/user/worker/affected-user.repository";
-import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
 import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { resetUserDocuments, seedUserOutbox, useDocumentsPostgres } from "../../support/documents-testkit";
@@ -19,19 +18,9 @@ function runtime() {
   const processor = createUserDocumentUpdateProcessor({
     db: pg.db,
     clock: { nowDate: () => observedAt },
-    logger: { warn() {} },
     batchSize: 10,
     projection: createCurrentUserDocumentProjectionBundle(),
-    subjectFactsPublisher: {
-      async publish() {
-        return { status: "published" as const };
-      },
-    },
-    subjectAccessRepair: {
-      async repairSubject() {
-        return { status: "stable" };
-      },
-    },
+    subjectFactsCache: { invalidate: async () => {} },
     jobProducer: {
       async enqueueOutboxEntries(entries) {
         return { enqueued: entries.length, jobIds: entries.map(() => randomUUID()) };
@@ -179,39 +168,6 @@ test("large responsibility employment lists retain every distinct affected user"
   expect(ids).toContain(1_000);
   expect(ids).not.toContain(1001);
   expect(ids).not.toContain(1_002);
-});
-
-test("large post-publication repair rolls back only the rejected ownership page", async () => {
-  const count = 21;
-  await pg.sql`INSERT INTO user_document_rebuild_state
-    (user_id, status, post_publication_version, post_publication_status, post_publication_token, post_publication_started_at)
-    SELECT id, 'processed', 1, 'processing', gen_random_uuid(), '2000-01-01'::timestamp
-    FROM generate_series(1, ${count}) AS id`;
-  await pg.sql.unsafe(`CREATE FUNCTION reject_later_repair() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN IF NEW.user_id=15 AND NEW.post_publication_status='processing'
-      AND NEW.post_publication_token IS DISTINCT FROM OLD.post_publication_token
-      THEN RAISE EXCEPTION 'LaterRepairRejected'; END IF; RETURN NEW; END $$`);
-  await pg.sql.unsafe(
-    "CREATE TRIGGER reject_later_repair BEFORE UPDATE ON user_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_later_repair()",
-  );
-  let failure: unknown;
-  try {
-    await runtime().processor.repairFailedOrStale({ staleBefore: observedAt, limit: count });
-  } catch (error) {
-    failure = error;
-  } finally {
-    await pg.sql.unsafe("DROP TRIGGER reject_later_repair ON user_document_rebuild_state");
-    await pg.sql.unsafe("DROP FUNCTION reject_later_repair()");
-  }
-  const [remaining] = await pg.sql`SELECT count(*)::integer AS count,
-    count(*) FILTER (WHERE user_id<=10 AND post_publication_status='failed'
-      AND post_publication_token IS NULL AND post_publication_attempts=1)::integer AS recorded,
-    count(*) FILTER (WHERE user_id>10 AND post_publication_status='processing'
-      AND post_publication_token IS NOT NULL AND post_publication_attempts=0
-      AND post_publication_started_at='2000-01-01'::timestamp)::integer AS untouched
-    FROM user_document_rebuild_state`;
-  expect(extractPostgresError(failure)?.code).toBe("P0001");
-  expect(remaining).toEqual({ count, recorded: 10, untouched: count - 10 });
 });
 
 async function seedEmployments(count: number) {

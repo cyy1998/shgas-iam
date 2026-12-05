@@ -156,12 +156,8 @@ test(
                       db,
                     });
                     try {
-                      const error = await injected.session.subjectAccessLifecycle.run({
-                        subjectIdentifier: "missing",
-                        disposition: "disabled",
-                        mutate: () => { throw new Error("unexpected mutation"); },
-                      }).catch(error => error);
-                      assert.equal(error, expectedError);
+                      const record = await injected.session.subjectAccess.read("10000000-0000-4000-8000-000000000001");
+                      assert.equal(record.kind, "absent");
                       const user = await injected.repositories.user.getAnyUserByUsername("missing");
                       assert.equal(user, null);
                     } finally {

@@ -17,25 +17,18 @@ function createPermittedProjectionFixture(
   options: Omit<Parameters<typeof createPermittedClientSubjectProjectionService>[0], "assertPermission">,
 ) {
   const operations = createSubjectAccessOperations({
-    barrier: {
-      async readCommittedTransitionId(subjectIdentifier) {
+    store: {
+      async read(subjectIdentifier) {
         if (subjectIdentifier !== SUBJECT_IDENTIFIER) throw new Error("unexpected subject in projection fixture");
-        return "00000000-0000-4000-8000-000000000001";
-      },
-    },
-    revocation: {
-      async revokePrincipalSession() {
-        throw new Error("unexpected root revocation");
-      },
-      async revokeUserSessions() {
-        throw new Error("unexpected subject revocation");
+        return { kind: "present", enabled: true, accessVersion: 1 };
       },
     },
   });
   return {
     async resolve(input: ResolveClientSubjectInput) {
       return await operations.run(async (operation) => {
-        const permission = await operation.acquireForAuthentication(input.subjectIdentifier);
+        await operation.acquireForLogin(input.subjectIdentifier);
+        const permission = operation.requirePermission(input.subjectIdentifier);
         const projection = createPermittedClientSubjectProjectionService({
           ...options,
           assertPermission(value, subjectIdentifier) {
@@ -63,7 +56,7 @@ function readerFixture({
 }: {
   read: () => Promise<string | null>;
   load?: () => Promise<unknown[]>;
-  publish?: Parameters<typeof createSubjectFactsReader>[0]["cache"]["publish"];
+  publish?: Parameters<typeof createSubjectFactsReader>[0]["cache"]["write"];
   now?: () => number;
 }) {
   const limit = mock(load);
@@ -77,7 +70,7 @@ function readerFixture({
   const observations: SubjectFactsReaderObservation[] = [];
   const reader = createSubjectFactsReader({
     db: { select } as never,
-    cache: { read, publish: refill },
+    cache: { read, write: refill },
     clock: { now },
     observability: { record: (observation) => observations.push(observation) },
   });
@@ -191,27 +184,27 @@ test.each([null, "{broken", JSON.stringify({ ...cacheRecord("8"), schemaVersion:
   },
 );
 
-test.each(["Redis", "PostgreSQL"] as const)("propagates a %s read error", async (source) => {
-  const failure = new Error(`${source} unavailable`);
-  const { reader, select, refill, observations } = readerFixture({
+test("uses PostgreSQL when the Redis read fails", async () => {
+  const { reader, refill } = readerFixture({
     read: async () => {
-      if (source === "Redis") throw failure;
-      return null;
+      throw new Error("Redis unavailable");
     },
+    load: async () => [profileRow("8")],
+  });
+  expect(await reader.read(SUBJECT_IDENTIFIER)).toEqual(facts("8"));
+  expect(refill).toHaveBeenCalledTimes(1);
+});
+
+test("propagates a PostgreSQL read error", async () => {
+  const failure = new Error("PostgreSQL unavailable");
+  const { reader, refill } = readerFixture({
+    read: async () => null,
     load: async () => {
       throw failure;
     },
   });
   expect(await captureRejection(reader.read(SUBJECT_IDENTIFIER))).toBe(failure);
   expect(refill).not.toHaveBeenCalled();
-  if (source === "Redis") {
-    expect(select).not.toHaveBeenCalled();
-  } else {
-    expect(observations).toEqual([
-      { operation: "cache-read", outcome: "miss", durationMs: 0 },
-      { operation: "document-load", outcome: "error", durationMs: 0 },
-    ]);
-  }
 });
 
 function cacheRecord(sourceVersion: string): Extract<DocumentFactsCacheRecord, { kind: "document" }> {

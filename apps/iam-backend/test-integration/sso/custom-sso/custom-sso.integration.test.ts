@@ -249,7 +249,7 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
     expect(denied.status).toBe(401);
     expect(denied.headers.get("set-cookie")).toContain("Max-Age=0");
     f.state.permission = "enabled";
-    f.state.generation = randomUUID();
+    f.state.generation++;
     const old = await f.app.request("/sso/user-info", { headers });
     expect(old.status).toBe(401);
     const fresh = await f.login();
@@ -733,11 +733,10 @@ test("managed Gateway dynamically trims published facts and preserves temporary 
     expect(unknown.status).toBe(503);
     expect(unknown.headers.get("set-cookie")).toBeNull();
     f.state.permission = "enabled";
-    f.state.generation = randomUUID();
+    f.state.generation++;
     const stale = await useCookie();
     expect(stale.status).toBe(401);
-    const terminated = await f.scope.inspect(target);
-    expect(terminated.record?.state).toBe("terminated");
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
     const freshRoot = await f.login();
     const freshCode = await f.authorize("app", freshRoot);
     const freshDelivery = await f.callback(freshCode);
@@ -1242,7 +1241,7 @@ test("new protocol marker does not invalidate old Token, but protocol selection 
     f.state.permission = "disabled";
     expect((await f.use(data.sid)).status).toBe(401);
     f.state.permission = "enabled";
-    f.state.generation = randomUUID();
+    f.state.generation++;
     expect((await f.use(data.sid)).status).toBe(401);
     const newRoot = await f.login();
     const newCode = await f.authorize("app", newRoot);

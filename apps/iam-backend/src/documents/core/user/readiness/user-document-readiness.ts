@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import { OrganizationResponsibilityIntegrityError } from "@backend/directory/assignment-resolution/organization-responsibility";
-import type { SubjectAccessRecord } from "@backend/identity/subject-access";
 import { ZodError } from "zod";
 import { UserDocumentSourceIntegrityError } from "../build/document-build.error";
 import type { DocumentBuildResult } from "../build/document-builder.service";
@@ -18,7 +17,6 @@ export interface UserDocumentReadinessPageRow<
 > {
   userId: number;
   subjectIdentifier: string;
-  accountAvailable: boolean;
   currentDocument: TDocument | null;
   documentIssue: string | null;
   publicationMatches?: (expected: TDocument) => boolean;
@@ -51,8 +49,6 @@ export interface UserDocumentGateFailure {
   samples: string[];
 }
 
-type InspectionResult<T> = { status: "invalid" | "missing" } | { status: "valid"; record: T };
-
 export function createUserDocumentPostgresGate<TDocument extends UserDocumentReadinessProjection>(deps: {
   schemaVersion: number;
   repository: UserDocumentReadinessInventoryPort<TDocument> & {
@@ -69,7 +65,6 @@ export function createUserDocumentPostgresGate<TDocument extends UserDocumentRea
       const observedAt = deps.clock.nowDate();
       return await runUserDocumentInventoryGate({
         version: deps.schemaVersion,
-        gate: "postgres",
         observedAt,
         batchSize: input.batchSize,
         signal: input.signal,
@@ -129,71 +124,8 @@ export function createUserDocumentPostgresGate<TDocument extends UserDocumentRea
   };
 }
 
-export function createUserDocumentRedisAccessGate<
-  TDocument extends UserDocumentReadinessProjection,
-  TFactsRecord,
->(deps: {
-  schemaVersion: number;
-  inventory: UserDocumentReadinessInventoryPort<TDocument>;
-  subjectFacts: {
-    createRecord: (profile: TDocument) => TFactsRecord;
-    inspectMany: (subjectIdentifiers: string[]) => Promise<Array<InspectionResult<TFactsRecord>>>;
-  };
-  subjectAccess: {
-    inspectMany: (subjectIdentifiers: string[]) => Promise<Array<InspectionResult<SubjectAccessRecord>>>;
-  };
-  clock: { nowDate: () => Date };
-}) {
-  return {
-    async verify(input: { batchSize: number; signal?: AbortSignal }) {
-      const observedAt = deps.clock.nowDate();
-      return await runUserDocumentInventoryGate({
-        version: deps.schemaVersion,
-        gate: "redis-access",
-        observedAt,
-        batchSize: input.batchSize,
-        signal: input.signal,
-        inventory: deps.inventory,
-        async checkPage(page, failures) {
-          const subjectIdentifiers = page.map((row) => row.subjectIdentifier);
-          input.signal?.throwIfAborted();
-          const facts = await deps.subjectFacts.inspectMany(subjectIdentifiers);
-          input.signal?.throwIfAborted();
-          const access = await deps.subjectAccess.inspectMany(subjectIdentifiers);
-          input.signal?.throwIfAborted();
-          if (facts.length !== page.length || access.length !== page.length) {
-            throw new Error("User Document Redis gate inspection returned an incomplete batch");
-          }
-          page.forEach((row, index) => {
-            const factsResult = facts[index]!;
-            if (factsResult.status !== "valid") {
-              failures.add(`facts-${factsResult.status}`, row.userId);
-            } else if (row.currentDocument === null) {
-              failures.add("facts-without-current-document", row.userId);
-            } else {
-              const expected = deps.subjectFacts.createRecord(row.currentDocument);
-              if (!isDeepStrictEqual(factsResult.record, expected)) failures.add("facts-mismatch", row.userId);
-            }
-
-            const accessResult = access[index]!;
-            if (accessResult.status !== "valid") {
-              failures.add(`barrier-${accessResult.status}`, row.userId);
-            } else if (
-              accessResult.record.subjectIdentifier !== row.subjectIdentifier ||
-              accessResult.record.state !== (row.accountAvailable ? "enabled" : "disabled")
-            ) {
-              failures.add("barrier-state-mismatch", row.userId);
-            }
-          });
-        },
-      });
-    },
-  };
-}
-
 async function runUserDocumentInventoryGate<TDocument extends UserDocumentReadinessProjection>(input: {
   version: number;
-  gate: "postgres" | "redis-access";
   batchSize: number;
   signal?: AbortSignal;
   observedAt: Date;
@@ -235,7 +167,7 @@ async function runUserDocumentInventoryGate<TDocument extends UserDocumentReadin
   const report = failures.report();
   return {
     version: input.version,
-    gate: input.gate,
+    gate: "postgres" as const,
     verifiedAt: input.observedAt.toISOString(),
     status: report.length === 0 ? ("passed" as const) : ("failed" as const),
     counts: {

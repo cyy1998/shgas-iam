@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import {
@@ -10,12 +9,11 @@ import { createClientSnapshots } from "@backend/identity/client-snapshot/composi
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot/credentials";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
   type createSubjectAccessOperations,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -120,14 +118,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       ...env.sessionKernel,
       assertOperationActive: requireSubjectAccessOperation,
     });
-    const { operations } = createSubjectAccessRuntime(
-      kernel,
-      createSubjectAccessBarrier({
-        clock: { nowDate: () => new Date() },
-        random: { uuid: randomUUID },
-        store: createRedisSubjectAccessStore({ redis }),
-      }),
-    );
+    const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db, redis, logger }));
     const subjectFacts = createSubjectFactsReader({
       db,
       cache: createSubjectFactsRedisCache(redis),

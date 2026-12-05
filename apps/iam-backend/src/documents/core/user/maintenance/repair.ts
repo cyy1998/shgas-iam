@@ -1,95 +1,16 @@
-import { assertUserDocumentPostPublicationTarget, type UserDocumentPostPublicationTarget } from "../work.types";
+import type { createUserDocumentUpdateProcessor } from "../worker/user-document-update.processor";
 
-export interface SubjectAccessRepairDependencies {
-  subjectAccessRepair: {
-    repairPending: (input: { limit: number }) => Promise<{
-      disabled: number;
-      enabled: number;
-      deferred: number;
-      failed: number;
-      stable: number;
-    }>;
-  };
-  subjectAccessRepairBacklog: {
-    inspectRepairBacklog: () => Promise<{
-      count: number;
-      oldestAgeMs: number | null;
-    }>;
-  };
-  subjectAccessTransitionReaper: {
-    reapStalePending: (input: { staleAfterSeconds: number; limit: number }) => Promise<{ rolledBack: number }>;
-  };
-  subjectAccessTransitionRecovery: {
-    recoverPending: (input: { limit: number }) => Promise<{
-      deferred: number;
-      failed: number;
-      prepared: number;
-      rolledBack: number;
-    }>;
-  };
-  logger: {
-    info: (data: Record<string, unknown>, message: string) => void;
-  };
-  config: {
-    limit: number;
-    transitionStaleSeconds: number;
-  };
-}
-
-export interface UserDocumentRepairDependencies extends SubjectAccessRepairDependencies {
-  maintenance: {
-    repairFailedOrStale: (input: {
-      staleBefore: Date;
-      limit: number;
-      signal?: AbortSignal;
-      force?: boolean;
-    }) => Promise<{
-      enqueued: number;
-      failed?: number;
-      exhausted?: number;
-      userIds?: number[];
-    }>;
-    retryPostPublication?: (
-      input: UserDocumentPostPublicationTarget & { staleBefore: Date; signal?: AbortSignal },
-    ) => Promise<{ enqueued: number; failed: number; exhausted: number }>;
-  };
-  clock: {
-    nowDate: () => Date;
-  };
-  config: SubjectAccessRepairDependencies["config"] & { repairStaleSeconds: number };
+export interface UserDocumentRepairDependencies {
+  maintenance: Pick<ReturnType<typeof createUserDocumentUpdateProcessor>, "repairFailedOrStale">;
+  clock: { nowDate: () => Date };
+  logger: { info: (data: Record<string, unknown>, message: string) => void };
+  config: { limit: number; repairStaleSeconds: number };
 }
 
 export interface UserDocumentRepairOptions {
   staleBefore?: Date;
   limit?: number;
   signal?: AbortSignal;
-  retryPostPublication?: UserDocumentPostPublicationTarget;
-  force?: boolean;
-}
-
-export async function repairSubjectAccess(
-  deps: SubjectAccessRepairDependencies,
-  options: Pick<UserDocumentRepairOptions, "limit" | "signal"> = {},
-) {
-  options.signal?.throwIfAborted();
-  const limit = options.limit ?? deps.config.limit;
-  const { transitionReap, transitionRecovery } = await recoverSubjectAccessTransitions(deps, limit, options.signal);
-  deps.logger.info(
-    {
-      ...transitionRecovery,
-      limit,
-    },
-    "Subject Access transition recovery backlog processed",
-  );
-  options.signal?.throwIfAborted();
-  const subjectAccess = await deps.subjectAccessRepair.repairPending({ limit });
-  options.signal?.throwIfAborted();
-  await observeRepairBacklog(deps, "after-processing", {
-    ...subjectAccess,
-    limit,
-  });
-  options.signal?.throwIfAborted();
-  return { subjectAccess, transitionReap, transitionRecovery };
 }
 
 export async function repairUserDocument(
@@ -97,125 +18,15 @@ export async function repairUserDocument(
   options: UserDocumentRepairOptions = {},
 ) {
   options.signal?.throwIfAborted();
-  if (options.force && options.retryPostPublication)
-    throw new RangeError("force cannot be combined with a targeted post-publication retry");
   const staleBefore =
     options.staleBefore ?? new Date(deps.clock.nowDate().getTime() - deps.config.repairStaleSeconds * 1000);
   const limit = options.limit ?? deps.config.limit;
-  const retryPostPublication = deps.maintenance.retryPostPublication;
-  if (options.retryPostPublication) {
-    if (!retryPostPublication) throw new Error("Explicit User Document post-publication retry is unavailable");
-    assertUserDocumentPostPublicationTarget(options.retryPostPublication);
-    if (!Number.isFinite(staleBefore.getTime())) throw new RangeError("Explicit retry requires a valid staleBefore");
-  }
-  const { transitionReap, transitionRecovery } = await recoverSubjectAccessTransitions(deps, limit, options.signal);
-  options.signal?.throwIfAborted();
-  const [result, subjectAccess] = await Promise.all([
-    options.retryPostPublication && retryPostPublication
-      ? retryPostPublication({
-          ...options.retryPostPublication,
-          staleBefore,
-          ...(options.signal ? { signal: options.signal } : {}),
-        })
-      : deps.maintenance.repairFailedOrStale({
-          staleBefore,
-          limit,
-          ...(options.signal ? { signal: options.signal } : {}),
-          ...(options.force ? { force: true } : {}),
-        }),
-    deps.subjectAccessRepair.repairPending({ limit }),
-  ]);
+  const result = await deps.maintenance.repairFailedOrStale({ staleBefore, limit, signal: options.signal });
   options.signal?.throwIfAborted();
   deps.logger.info(
-    {
-      ...result,
-      publication: "not-verified",
-      staleBefore: staleBefore.toISOString(),
-      limit,
-      ...(options.force ? { force: true } : {}),
-    },
+    { ...result, publication: "not-verified", staleBefore: staleBefore.toISOString(), limit },
     "User Document repair wakeups finished; wait for publication and run verification",
   );
-  deps.logger.info(
-    {
-      ...transitionRecovery,
-      limit,
-    },
-    "Subject Access transition recovery backlog processed",
-  );
-  options.signal?.throwIfAborted();
-  await observeRepairBacklog(deps, "after-processing", {
-    ...subjectAccess,
-    limit,
-  });
-  if ((result.failed ?? 0) > 0 || (result.exhausted ?? 0) > 0)
-    throw new Error("User Document repair remains incomplete");
-  return {
-    ...result,
-    subjectAccess,
-    transitionReap,
-    transitionRecovery,
-  };
-}
-
-async function recoverSubjectAccessTransitions(
-  deps: SubjectAccessRepairDependencies,
-  limit: number,
-  signal?: AbortSignal,
-) {
-  deps.logger.info(
-    {
-      limit,
-      staleAfterSeconds: deps.config.transitionStaleSeconds,
-    },
-    "Subject Access stale transition intent reap started",
-  );
-  const transitionReap = await deps.subjectAccessTransitionReaper.reapStalePending({
-    staleAfterSeconds: deps.config.transitionStaleSeconds,
-    limit,
-  });
-  signal?.throwIfAborted();
-  deps.logger.info(
-    {
-      ...transitionReap,
-      limit,
-      staleAfterSeconds: deps.config.transitionStaleSeconds,
-    },
-    "Subject Access stale transition intents reaped",
-  );
-  await observeRepairBacklog(deps, "before-processing");
-  signal?.throwIfAborted();
-  const transitionRecovery = await deps.subjectAccessTransitionRecovery.recoverPending({ limit });
-  return { transitionReap, transitionRecovery };
-}
-
-type RepairBacklogObservationDeps = Pick<SubjectAccessRepairDependencies, "logger" | "subjectAccessRepairBacklog">;
-
-async function observeRepairBacklog(
-  deps: RepairBacklogObservationDeps,
-  phase: "before-processing" | "after-processing",
-  data: Record<string, unknown> = {},
-) {
-  try {
-    const backlog = await deps.subjectAccessRepairBacklog.inspectRepairBacklog();
-    deps.logger.info(
-      {
-        ...data,
-        repairBacklogCount: backlog.count,
-        repairBacklogOldestAgeMs: backlog.oldestAgeMs,
-      },
-      phase === "before-processing"
-        ? "Subject Access repair backlog observed before processing"
-        : "Subject Access repair backlog processed",
-    );
-  } catch {
-    deps.logger.info(
-      {
-        ...data,
-        repairBacklogMetricsAvailable: false,
-        repairBacklogPhase: phase,
-      },
-      "Subject Access repair backlog observation unavailable",
-    );
-  }
+  if (result.failed > 0) throw new Error("User Document repair remains incomplete");
+  return result;
 }

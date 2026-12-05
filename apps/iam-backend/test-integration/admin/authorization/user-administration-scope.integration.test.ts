@@ -3,7 +3,6 @@ import type { AdminUserAuthorization } from "@backend/directory/authorization/ad
 import { createAdminUserCommands } from "@backend/identity/account-lifecycle/admin-commands";
 import { bindAdminUserParticipants } from "@backend/identity/account-lifecycle/internal/admin-user-participants";
 import type { createAdminLifecycleRevocation } from "@backend/identity/session-management/admin-commands";
-import type { SubjectAccessMutationReceipt, SubjectAccessTransitionTarget } from "@backend/identity/subject-access";
 import type { DbClient } from "@backend/platform/db";
 import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -169,7 +168,7 @@ describe("User administration PostgreSQL authorization", () => {
 
     expect(persistedUsers).toEqual(usernames.map((username) => ({ username, status: UserStatus.Enable })));
     expect(persistedAudits).toEqual([]);
-    expect(fixture.subjectAccessLifecycle.run).not.toHaveBeenCalled();
+    expect(fixture.invalidateSubjectAccess).not.toHaveBeenCalled();
     expect(sessionRevocation).not.toHaveBeenCalled();
   });
 
@@ -236,23 +235,7 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
     password: mock((_length: number) => "Rand1234"),
     uuid: mock(() => "10000000-0000-4000-8000-000000000001"),
   };
-  const subjectAccessLifecycle = {
-    run: mock(
-      async (input: {
-        mutate: (receipt: never) => Promise<unknown>;
-        revokeSessions?: (
-          result: unknown,
-          context: { invalidatedSubjectAccessTransitionId: string },
-        ) => Promise<unknown>;
-      }) => {
-        const result = await input.mutate({} as never);
-        await input.revokeSessions?.(result, {
-          invalidatedSubjectAccessTransitionId: "20000000-0000-4000-8000-000000000001",
-        });
-        return result;
-      },
-    ),
-  };
+  const invalidateSubjectAccess = mock(async () => {});
   const service = createAdminUserCommands(
     {
       ...source,
@@ -261,23 +244,14 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
         hashPassword: mock(async (password: string) => `hashed:${password}`),
       },
       random,
+      invalidateSubjectAccess,
       sessionRevocation: { revokeUserSessions },
-      subjectAccessLifecycle: subjectAccessLifecycle as never,
     },
     (tx, recordUserDocumentChanges) => ({
       ...bindAdminUserParticipants(tx, recordUserDocumentChanges),
-      subjectAccessMutation: {
-        async runMutation<T>(
-          _receipt: SubjectAccessMutationReceipt,
-          mutation: () => Promise<T>,
-          _resolveTarget: (result: T) => SubjectAccessTransitionTarget,
-        ) {
-          return await mutation();
-        },
-      },
     }),
   );
-  return { random, service, subjectAccessLifecycle };
+  return { random, service, invalidateSubjectAccess };
 }
 
 function revokeSummary() {

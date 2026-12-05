@@ -19,6 +19,7 @@ const PositionDtoSchema = z.object(
 export const EmploymentSchema = z.object(selectEmploymentSchema.shape);
 const DbUserSchema = z.object(selectUserSchema.shape).omit({
   subjectIdentifier: true,
+  accessVersion: true,
   customAttributes: true,
 });
 

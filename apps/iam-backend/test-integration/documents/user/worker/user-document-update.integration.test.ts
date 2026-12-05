@@ -4,19 +4,16 @@ import { createDocumentFactsCacheRecord } from "@backend/documents/core/user/doc
 import { createUserDocumentInvalidation, type UserDocumentSourceChange } from "@backend/documents/core/user/producer";
 import { createInternalUserDocumentQueryRepository } from "@backend/documents/core/user/query/internal-user-query.repository";
 import { createInternalUserDocumentQueryService } from "@backend/documents/core/user/query/internal-user-query.service";
-import type { DocumentFactsCacheRecord } from "@backend/documents/core/user/subject-facts";
 import { createDocumentFactsReader, createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
-  createSubjectAccessAuthorityRepository,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
-import { createSubjectAccessRepair } from "@backend/identity/subject-access/recovery";
+import { createSubjectAccessStore } from "@backend/identity/subject-access";
 import {
   organizationResponsibilityAssignments,
   userDocumentOutboxEntries,
-  userDocumentRebuildStates,
   users,
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
@@ -46,7 +43,6 @@ import {
   readUserPublicationRows,
   readUserRebuildStates,
   resetUserDocuments,
-  seedUserOutbox,
 } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness, type RedisTestScope } from "../support/redis-test-harness";
@@ -86,9 +82,7 @@ afterAll(async () => {
 function runtime(
   scope: RedisTestScope,
   options: {
-    logger?: { warn(data: unknown, message: string): void };
-    publish?: (record: DocumentFactsCacheRecord) => ReturnType<RedisTestScope["firstFactsPublisher"]["publish"]>;
-    repair?: { repairSubject(subjectIdentifier: string): Promise<unknown> };
+    invalidate?: (subjectIdentifier: string) => Promise<void>;
     projection?: ReturnType<typeof createCurrentUserDocumentProjectionBundle>;
   } = {},
 ) {
@@ -121,15 +115,9 @@ function runtime(
     db: pg.db,
     jobProducer,
     clock,
-    logger: options.logger ?? logger,
     batchSize: 10,
     projection: options.projection ?? createCurrentUserDocumentProjectionBundle(),
-    subjectFactsPublisher: { publish: options.publish ?? scope.firstFactsPublisher.publish },
-    subjectAccessRepair: options.repair ?? {
-      async repairSubject() {
-        return { status: "stable" };
-      },
-    },
+    subjectFactsCache: { invalidate: options.invalidate ?? scope.firstCache.invalidate },
   });
   return {
     uow,
@@ -163,7 +151,7 @@ async function batchRequests(context: ReturnType<typeof runtime>) {
 
 async function seedInitialPublication() {
   const publication = await publishReadyUser(pg.db, 1, observedAt);
-  await scope.firstFactsPublisher.publish(createDocumentFactsCacheRecord(publication));
+  await scope.firstCache.write(createDocumentFactsCacheRecord(publication));
 }
 async function createSecondUser() {
   await seedUser(pg.db, {
@@ -225,195 +213,25 @@ test("a newer request fences only its stale member of an in-flight batch", async
   ]);
 });
 
-test("a missing post-publication registration cannot acknowledge the corresponding document", async () => {
-  await createSecondUser();
-  const context = runtime(scope);
-  await context.record([
-    { kind: "user", userId: 1 },
-    { kind: "user", userId: 2 },
-  ]);
-  const requests = await batchRequests(context);
-  await pg.sql.unsafe(`CREATE FUNCTION suppress_post_registration() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN IF NEW.user_id=1 AND NEW.post_publication_status='pending' THEN RETURN NULL; END IF; RETURN NEW; END $$`);
-  await pg.sql.unsafe(
-    "CREATE TRIGGER suppress_post_registration BEFORE UPDATE ON user_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION suppress_post_registration()",
-  );
-  let failure: unknown;
-  try {
-    await context.processor.processBatch(requests);
-  } catch (error) {
-    failure = error;
-  } finally {
-    await pg.sql.unsafe("DROP TRIGGER suppress_post_registration ON user_document_rebuild_state");
-    await pg.sql.unsafe("DROP FUNCTION suppress_post_registration()");
-  }
-  const documents = await pg.sql`SELECT user_id FROM user_document ORDER BY user_id`;
-  const work =
-    await pg.sql`SELECT user_id,status,post_publication_status FROM user_document_rebuild_state ORDER BY user_id`;
-  expect(failure).toBeInstanceOf(AggregateError);
-  expect([...documents]).toEqual([{ user_id: 2 }]);
-  expect([...work]).toEqual([
-    { user_id: 1, status: "failed", post_publication_status: null },
-    { user_id: 2, status: "processed", post_publication_status: "processed" },
-  ]);
-});
-
-function accessRuntime(scope: RedisTestScope, publish?: NonNullable<Parameters<typeof runtime>[1]>["publish"]) {
-  const authority = createSubjectAccessAuthorityRepository({
-    db: pg.db,
-    subjectFactsPublisher: scope.firstFactsPublisher,
-  });
-  const access = createSubjectAccessRepair({
-    barrier: scope.subjectAccessBarrier,
-    backlog: scope.subjectAccessStore,
-    authority,
-    logger,
-    retryDelayMs: 1,
-  });
-  return { context: runtime(scope, { publish, repair: access }), authority, access };
-}
-
-async function commitDeletion(context: ReturnType<typeof runtime>, scope: RedisTestScope) {
-  const deleting = await scope.subjectAccessBarrier.beginBlocking(subject);
-  await context.uow.transaction(async (tx) => {
-    await tx.db.update(users).set({ isDelete: true }).where(eq(users.id, 1));
-    await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
-  });
-  // Represent the recoverable gap after source commit and before lifecycle finalization.
-  await scope.subjectAccessBarrier.prepareRepair(deleting, "disabled");
-}
-
-async function settleBarrier(
-  scope: RedisTestScope,
-  access: ReturnType<typeof createSubjectAccessRepair>,
-  state: "enabled" | "disabled",
-) {
-  const deadline = performance.now() + 2_000;
-  let observed = await scope.subjectAccessBarrier.read(subject);
-  while (observed.state !== state && performance.now() < deadline) {
-    await access.repairPending({ limit: 1 });
-    observed = await scope.subjectAccessBarrier.read(subject);
-  }
-  expect(observed.state).toBe(state);
-}
-
-test("a delayed read-through cannot replace the deletion tombstone or hide its distinct reader result", async () => {
-  const { context, access } = accessRuntime(scope);
-  await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  const reader = createDocumentFactsReader({ db: pg.db, cache: scope.firstCache });
-  const missing = await reader.read(subject);
-  expect(missing).toEqual({ kind: "missing" });
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
-  const full = await reader.read(subject);
-  expect(full.kind).toBe("document");
-
-  // Drop only the pre-deletion cache to start a real PostgreSQL read-through.
-  await scope.clearPublishedUserDocumentRecord(subject);
-  const loaded = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const delayedReader = createDocumentFactsReader({
-    db: pg.db,
-    cache: {
-      read: scope.firstCache.read,
-      async publish(record) {
-        loaded.resolve();
-        await release.promise;
-        return await scope.firstCache.publish(record);
-      },
-    },
-  });
-  const delayed = delayedReader.read(subject);
-  try {
-    await Promise.race([
-      loaded.promise,
-      delayed.then(() => {
-        throw new Error("Expected a pending PostgreSQL read-through publication");
-      }),
-    ]);
-    await commitDeletion(context, scope);
-    await context.drain();
-  } finally {
-    release.resolve();
-    await delayed;
-  }
-  await settleBarrier(scope, access, "disabled");
-  const tombstone = await reader.read(subject);
-  const projectedFacts = await createSubjectFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  const [published] = await readUserPublicationRows(pg.db);
-  expect(tombstone).toMatchObject({ kind: "tombstone", record: { kind: "tombstone", sourceVersion: "2" } });
-  expect(projectedFacts).toBeNull();
-  expect(cached).toMatchObject({ kind: "tombstone", sourceVersion: "2" });
-  expect(cached).not.toHaveProperty("facts");
-  expect(published).toMatchObject({ userId: 1, subjectIdentifier: subject, sourceVersion: "2", searchVisible: false });
-});
-
-test("a deleted user's committed tombstone retains failed cache work and still repairs its disabled barrier", async () => {
-  let failDeletionCache = false;
-  const { context, authority, access } = accessRuntime(scope, async (record) => {
-    if (failDeletionCache && record.kind === "tombstone") throw new Error("RedisUnavailable");
-    return await scope.firstFactsPublisher.publish(record);
-  });
-  await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await seedInitialPublication();
-  const oldFacts = await scope.readPublishedUserDocumentRecord(subject);
-  if (oldFacts?.kind !== "document") throw new Error("Expected complete initial Facts");
-  await commitDeletion(context, scope);
-  failDeletionCache = true;
-  await context.drain();
-  const [committed] = await readUserPublicationRows(pg.db);
-  const [pending] = await readUserRebuildStates(pg.db);
-  const authoritative = await authority.resolve(subject);
-  const blocked = await scope.subjectAccessBarrier.read(subject);
-  const failedCache = await scope.readPublishedUserDocumentRecord(subject);
-  expect(committed).toMatchObject({ searchVisible: false, sourceVersion: "2" });
-  expect(pending).toMatchObject({ status: "processed", postPublicationVersion: "2", postPublicationStatus: "failed" });
-  expect(authoritative).toEqual({ accountState: "disabled", factsState: "not_current" });
-  expect(blocked.state).toBe("blocking");
-  expect(failedCache).toEqual(oldFacts);
-
-  failDeletionCache = false;
-  await scope.clearPublishedUserDocumentRecord(subject);
-  const readThrough = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
-  const [unacknowledged] = await readUserRebuildStates(pg.db);
-  const notRestoredByCache = await scope.subjectAccessBarrier.read(subject);
-  expect(readThrough).toMatchObject({ kind: "tombstone", record: { sourceVersion: "2" } });
-  expect(unacknowledged?.postPublicationStatus).toBe("failed");
-  expect(notRestoredByCache.state).toBe("blocking");
-  const repaired = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 10 });
-  await settleBarrier(scope, access, "disabled");
-  const delayed = await scope.secondFactsPublisher.publish(oldFacts);
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  const [finished] = await readUserRebuildStates(pg.db);
-  expect(repaired).toMatchObject({ failed: 0, postPublication: { completed: 1 } });
-  expect(delayed.status).toBe("retained-newer");
-  expect(cached).toMatchObject({ kind: "tombstone", sourceVersion: "2" });
-  expect(cached).not.toHaveProperty("facts");
-  expect(finished?.postPublicationStatus).toBe("processed");
-});
-
 test.each([UserStatus.Pause, UserStatus.Disable])(
   "a non-deleted %s account retains full directory/Facts while access stays disabled",
   async (status) => {
-    const { context, access, authority } = accessRuntime(scope);
-    await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-    const blocking = await scope.subjectAccessBarrier.beginBlocking(subject);
+    const context = runtime(scope);
     await context.uow.transaction(async (tx) => {
       await tx.db.update(users).set({ status }).where(eq(users.id, 1));
       await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
     });
-    await scope.subjectAccessBarrier.prepareRepair(blocking, "disabled");
     await context.drain();
-    await settleBarrier(scope, access, "disabled");
     const detail = await createInternalUserDocumentQueryService({
       documentRepository: createInternalUserDocumentQueryRepository(pg.db),
     }).getDetailByUsername("first", "internal");
     const facts = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
-    const resolved = await authority.resolve(subject);
     expect(detail.status).toBe(status);
+    expect(await createSubjectAccessStore({ db: pg.db, redis: scope.firstRedis }).read(subject)).toMatchObject({
+      kind: "present",
+      enabled: false,
+    });
     expect(facts).toMatchObject({ kind: "document", facts: { profile: { username: "first" }, employments: [] } });
-    expect(resolved).toEqual({ accountState: "disabled", factsState: "not_current" });
   },
 );
 
@@ -434,168 +252,12 @@ test.each([
     await context.drain();
     const [stored] = await readUserPublicationRows(pg.db);
     const [state] = await readUserRebuildStates(pg.db);
-    const facts = await scope.readPublishedUserDocumentRecord(subject);
+    const facts = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
     expect(stored).toMatchObject({ schemaVersion: 2, sourceVersion: expectedVersion, searchVisible: true });
-    expect(state).toMatchObject({ version: expectedVersion, status: "processed", postPublicationStatus: "processed" });
-    expect(facts).toMatchObject({ kind: "document", sourceVersion: expectedVersion });
+    expect(state).toMatchObject({ status: "processed", version: expectedVersion });
+    expect(facts).toMatchObject({ kind: "document", facts: { sourceVersion: expectedVersion } });
   },
 );
-
-test("an equal-version cache tombstone cannot acknowledge full PG Facts or unblock an enabled account", async () => {
-  const { context, authority, access } = accessRuntime(scope);
-  await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await seedInitialPublication();
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  if (cached?.kind !== "document") throw new Error("Expected complete initial Facts");
-  await scope.secondFactsPublisher.publish({
-    userId: cached.userId,
-    subjectIdentifier: cached.subjectIdentifier,
-    schemaVersion: cached.schemaVersion,
-    sourceVersion: cached.sourceVersion,
-    publishedAt: cached.publishedAt,
-    kind: "tombstone",
-  });
-  const enabling = await scope.subjectAccessBarrier.beginBlocking(subject);
-  await scope.subjectAccessBarrier.prepareRepair(enabling, "enabled");
-  await pg.db.update(userDocumentRebuildStates).set({ postPublicationStatus: "pending" });
-  const repair = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 10 });
-  const resolved = await authority.resolve(subject);
-  const attempted = await access.repairSubject(subject);
-  const blocked = await scope.subjectAccessBarrier.read(subject);
-  const [pending] = await readUserRebuildStates(pg.db);
-  expect(repair).toMatchObject({ failed: 1, postPublication: { completed: 0, failed: 1 } });
-  expect(resolved).toEqual({ accountState: "enabled", factsState: "not_current" });
-  expect(attempted.status).toBe("deferred");
-  expect(blocked.state).toBe("blocking");
-  expect(pending?.postPublicationStatus).toBe("failed");
-
-  await context.processor.backfillAllUsers();
-  await context.drain();
-  await settleBarrier(scope, access, "enabled");
-  const current = await scope.readPublishedUserDocumentRecord(subject);
-  expect(current).toMatchObject({ kind: "document", sourceVersion: "2" });
-});
-
-test.each(["cache", "access"])(
-  "processed PostgreSQL work retains and repairs its failed %s publication",
-  async (stage) => {
-    let fail = false;
-    const context = runtime(scope, {
-      async publish(record) {
-        if (fail && stage === "cache") {
-          fail = false;
-          throw new Error("RedisUnavailable");
-        }
-        return await scope.firstFactsPublisher.publish(record);
-      },
-      repair: {
-        async repairSubject() {
-          if (fail && stage === "access") {
-            fail = false;
-            return { status: "failed" };
-          }
-          return { status: "stable" };
-        },
-      },
-    });
-    await seedInitialPublication();
-    const oldCache = await scope.readPublishedUserDocumentRecord(subject);
-    await context.uow.transaction(async (tx) => {
-      await tx.db.update(users).set({ name: "Current" }).where(eq(users.id, 1));
-      await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
-    });
-    fail = true;
-    await context.drain();
-    const [committed] = await readUserRebuildStates(pg.db);
-    const cachedBeforeRepair = await scope.readPublishedUserDocumentRecord(subject);
-    expect(committed).toMatchObject({
-      version: "2",
-      status: "processed",
-      postPublicationVersion: "2",
-      postPublicationStatus: "failed",
-    });
-    expect(cachedBeforeRepair?.sourceVersion).toBe(stage === "cache" ? "1" : "2");
-    const repair = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 10 });
-    const cached = await scope.readPublishedUserDocumentRecord(subject);
-    const [finished] = await readUserRebuildStates(pg.db);
-    expect(repair).toMatchObject({ postPublication: { selected: 1, completed: 1, failed: 0 } });
-    expect(cached).toMatchObject({ sourceVersion: "2", facts: { profile: { name: "Current" } } });
-    expect(finished).toMatchObject({ version: "2", postPublicationStatus: "processed" });
-    const late = await scope.firstFactsPublisher.publish(oldCache!);
-    const retained = await scope.readPublishedUserDocumentRecord(subject);
-    expect(late.status).toBe("retained-newer");
-    expect(retained?.sourceVersion).toBe("2");
-  },
-);
-
-test("publication of a new version resets its exhausted post-publication budget", async () => {
-  const context = runtime(scope);
-  await seedInitialPublication();
-  await pg.db.update(userDocumentRebuildStates).set({ postPublicationStatus: "failed", postPublicationAttempts: 5 });
-  const exhausted = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 1 });
-  expect(exhausted).toMatchObject({ exhausted: 1, postPublication: { selected: 0, exhausted: 1 } });
-  await context.record([{ kind: "user", userId: 1 }]);
-  await context.drain();
-  const [state] = await readUserRebuildStates(pg.db);
-  expect(state).toMatchObject({
-    version: "2",
-    postPublicationVersion: "2",
-    postPublicationStatus: "processed",
-    postPublicationAttempts: 1,
-  });
-  const record = await scope.readPublishedUserDocumentRecord(subject);
-  expect(record?.sourceVersion).toBe("2");
-});
-
-test("a retained newer Redis publication cannot acknowledge an older PG obligation or restore access", async () => {
-  const context = runtime(scope);
-  await seedInitialPublication();
-  const record = await scope.readPublishedUserDocumentRecord(subject);
-  if (!record) throw new Error("Missing initial publication");
-  await scope.firstFactsPublisher.publish({ ...record, sourceVersion: "10" });
-  await pg.db.update(userDocumentRebuildStates).set({ postPublicationStatus: "pending" });
-  const report = await context.processor.repairFailedOrStale({ staleBefore: observedAt, limit: 10 });
-  const authority = createSubjectAccessAuthorityRepository({
-    db: pg.db,
-    subjectFactsPublisher: scope.firstFactsPublisher,
-  });
-  const resolved = await authority.resolve(subject);
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  const [state] = await readUserRebuildStates(pg.db);
-  expect(report).toMatchObject({ failed: 1, postPublication: { selected: 1, completed: 0, failed: 1 } });
-  expect(resolved).toEqual({ accountState: "enabled", factsState: "not_current" });
-  expect(cached?.sourceVersion).toBe("10");
-  expect(state).toMatchObject({ status: "processed", postPublicationVersion: "1", postPublicationStatus: "failed" });
-});
-
-test("an Enable source commit cannot restore access before its direct Outbox is expanded and published", async () => {
-  const { context, access, authority } = accessRuntime(scope);
-  await scope.subjectAccessBootstrap.seedMany([{ subjectIdentifier: subject, state: "enabled" }], new Date());
-  await seedInitialPublication();
-  await seedUserOutbox(pg.db, { source: { change: { kind: "user", userId: 999 } } });
-  const unrelated = await authority.resolve(subject);
-  expect(unrelated).toEqual({ accountState: "enabled", factsState: "current" });
-  const disable = await scope.subjectAccessBarrier.beginBlocking(subject);
-  await pg.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, 1));
-  await scope.subjectAccessBarrier.prepareRepair(disable, "disabled");
-  await scope.subjectAccessBarrier.finalize(disable, "disabled");
-  const enabling = await scope.subjectAccessBarrier.beginBlocking(subject);
-  await context.uow.transaction(async (tx) => {
-    await tx.db.update(users).set({ status: UserStatus.Enable }).where(eq(users.id, 1));
-    await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
-  });
-  await scope.subjectAccessBarrier.prepareRepair(enabling, "enabled");
-  const before = await authority.resolve(subject);
-  const attempted = await access.repairSubject(subject);
-  const barrierBefore = await scope.subjectAccessBarrier.read(subject);
-  expect(before).toEqual({ accountState: "enabled", factsState: "not_current" });
-  expect(attempted.status).toBe("deferred");
-  expect(barrierBefore.state).toBe("blocking");
-  await context.drain();
-  await settleBarrier(scope, access, "enabled");
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
-  expect(cached?.sourceVersion).toBe("2");
-});
 
 test("lost Outbox wakeups retain direct ended-user obligations and replay does not advance their version", async () => {
   const context = runtime(scope);
@@ -615,7 +277,7 @@ test("lost Outbox wakeups retain direct ended-user obligations and replay does n
   const [replayed] = await readUserRebuildStates(pg.db);
   expect(first).toMatchObject({ userId: 1, version: "2", status: "processed" });
   expect(replayed?.version).toBe(first?.version);
-  const cached = await scope.readPublishedUserDocumentRecord(subject);
+  const cached = await createSubjectFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
   expect(cached?.sourceVersion).toBe("2");
 });
 
@@ -702,12 +364,14 @@ test("each source change registers and wakes only its affected users", async () 
 
   await context.processor.processBatch([...pending.values()]);
   for (const [userId, version] of versions) {
-    const cached = await scope.readPublishedUserDocumentRecord(userId === 1 ? subject : secondSubject);
-    expect(cached?.sourceVersion).toBe(String(version));
+    const cached = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(
+      userId === 1 ? subject : secondSubject,
+    );
+    expect(cached).toMatchObject({ kind: "document", record: { sourceVersion: String(version) } });
   }
   expect(await readWork()).toMatchObject([
-    { userId: 1, status: "processed", postPublicationStatus: "processed" },
-    { userId: 2, status: "processed", postPublicationStatus: "processed" },
+    { userId: 1, status: "processed" },
+    { userId: 2, status: "processed" },
   ]);
 });
 
@@ -788,7 +452,7 @@ async function seedAssociations() {
   });
 }
 
-test("User Document row, processed state and pending external obligation roll back atomically before retry", async () => {
+test("User Document row and processed state roll back atomically before retry", async () => {
   const context = runtime(scope);
   await seedInitialPublication();
   await context.uow.transaction(async (tx) => {
@@ -802,9 +466,16 @@ test("User Document row, processed state and pending external obligation roll ba
   if (rebuild?.kind !== "rebuild") throw new Error("Missing next rebuild");
   const prepared = await context.processor.prepareRebuild({ targetId: 1, version: "2" });
   if (!prepared) throw new Error("Missing next candidate");
-  await pg.sql.unsafe(
-    `CREATE FUNCTION reject_pending_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.version=2 AND NEW.post_publication_status='pending' THEN RAISE EXCEPTION 'ControlledPublicationFailure'; END IF; RETURN NEW; END $$`,
-  );
+  await pg.sql.unsafe(`
+    CREATE FUNCTION reject_pending_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.status = 'processed' AND NEW.user_id = 1 THEN
+          RAISE EXCEPTION 'test rebuild receipt rejected';
+        END IF;
+        RETURN NEW;
+      END;
+    $$
+  `);
   await pg.sql.unsafe(
     "CREATE TRIGGER reject_pending_publication BEFORE UPDATE ON user_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_pending_publication()",
   );
@@ -825,8 +496,6 @@ test("User Document row, processed state and pending external obligation roll ba
   expect(state).toMatchObject({
     version: "2",
     status: "failed",
-    postPublicationVersion: "1",
-    postPublicationStatus: "processed",
   });
   expect(cached?.sourceVersion).toBe("1");
   const result = await context.processor.process(rebuild.payload),
@@ -836,7 +505,41 @@ test("User Document row, processed state and pending external obligation roll ba
   expect(retried).toMatchObject({ sourceVersion: "2", name: "Retry source" });
   expect(completed).toMatchObject({
     status: "processed",
-    postPublicationVersion: "2",
-    postPublicationStatus: "processed",
   });
+});
+
+test("publication deletes the previous Facts and reads back the committed tombstone", async () => {
+  await seedInitialPublication();
+  const context = runtime(scope);
+  await context.uow.transaction(async (tx) => {
+    await tx.db.update(users).set({ isDelete: true }).where(eq(users.id, 1));
+    await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+  });
+  expect((await scope.readPublishedUserDocumentRecord(subject))?.kind).toBe("document");
+  await context.drain();
+  expect(await scope.readPublishedUserDocumentRecord(subject)).toBeNull();
+  const reader = createDocumentFactsReader({ db: pg.db, cache: scope.firstCache });
+  expect(await reader.read(subject)).toMatchObject({ kind: "tombstone", record: { sourceVersion: "2" } });
+  expect((await scope.readPublishedUserDocumentRecord(subject))?.kind).toBe("tombstone");
+});
+
+test("a failed cache deletion leaves the PostgreSQL publication processed", async () => {
+  await seedInitialPublication();
+  const attempted: string[] = [];
+  const context = runtime(scope, {
+    async invalidate(id) {
+      const [document] = await readUserPublicationRows(pg.db);
+      expect(document?.name).toBe("Updated");
+      attempted.push(id);
+      throw new Error("Redis unavailable");
+    },
+  });
+  await context.uow.transaction(async (tx) => {
+    await tx.db.update(users).set({ name: "Updated" }).where(eq(users.id, 1));
+    await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+  });
+  await context.drain();
+  expect(attempted).toEqual([subject]);
+  expect(await readUserRebuildStates(pg.db)).toMatchObject([{ status: "processed", version: "2" }]);
+  expect((await scope.readPublishedUserDocumentRecord(subject))?.sourceVersion).toBe("1");
 });

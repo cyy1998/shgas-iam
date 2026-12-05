@@ -1,30 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { verifyEmployments } from "@backend/directory/employment/verify";
 import {
   type InitializationInput,
   type InitializationSecrets,
   initializeSourceFacts,
-  verifyInitializationSource,
 } from "@backend/directory/initialization/source";
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/maintenance";
-import { createInternalUserDocumentQueryRepository, parsePublishedUserDocumentRow } from "@backend/documents/core/user";
-import {
-  createCurrentUserDocumentPostgresReadiness,
-  createCurrentUserDocumentRedisAccessReadiness,
-} from "@backend/documents/core/user/maintenance";
-import {
-  createDocumentFactsCacheRecord,
-  createSubjectFactsRedisInspector,
-} from "@backend/documents/core/user/subject-facts";
-import { completeInitializationAccess } from "@backend/identity/account-lifecycle/initialization";
-import { createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
-import { createOwnedDatabase, type Database } from "@backend/platform/db";
+import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/maintenance";
+import { createOwnedDatabase } from "@backend/platform/db";
 import { type AuditActionMaintenanceMode, runAuditActionMaintenance } from "@backend/platform/db/audit";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
-import { closeMaintenanceResources, createOfflineMaintenanceRedis } from "@backend/platform/runtime/maintenance";
-import type { RedisConfig } from "@backend/platform/runtime/redis/config";
-import type Redis from "ioredis";
+import { closeMaintenanceResources } from "@backend/platform/runtime/maintenance";
 import type { Logger } from "pino";
 import type { CommandContext } from "./command-context";
 import { loadOpsEnvironment } from "./env";
@@ -38,11 +23,7 @@ const commands = {
     repair: { load: () => import("./commands/user-document/user-document-repair"), prefix: [] },
     "verify-postgres": {
       load: () => import("./commands/user-document/user-document-readiness"),
-      prefix: ["verify-postgres"],
-    },
-    "verify-redis": {
-      load: () => import("./commands/user-document/user-document-readiness"),
-      prefix: ["verify-redis"],
+      prefix: [],
     },
   },
   "organization-document": {
@@ -57,8 +38,7 @@ const commands = {
   },
   employment: { verify: { load: () => import("./commands/employment/employment-verify"), prefix: [] } },
   initialize: {
-    source: { load: () => import("./commands/initialization/initialize"), prefix: ["source"] },
-    access: { load: () => import("./commands/initialization/initialize"), prefix: ["access"] },
+    source: { load: () => import("./commands/initialization/initialize"), prefix: [] },
   },
   "audit-action": {
     inventory: { load: () => import("./commands/audit-action-maintenance"), prefix: ["inventory"] },
@@ -80,13 +60,13 @@ function help(group?: keyof typeof commands, operation?: string) {
   }
   const options: Record<string, string> = {
     "user-document":
-      "backfill / verify: --batch-size <n> --deadline-ms <ms>; repair: --limit <n> --stale-before <date> --deadline-ms <ms> [--subject-access-only | --force | --retry-user-id <id> --retry-version <version>]",
+      "backfill / verify: --batch-size <n> --deadline-ms <ms>; repair: --limit <n> --stale-before <date> --deadline-ms <ms>",
     "organization-document":
       "backfill: --batch-size <n>; repair: --limit <n> --stale-before <date>; all operations: --deadline-ms <ms>",
     session:
       "--layout unified --owner <all|kernel|custom-sso|oidc> --kernel-namespace <value> --custom-namespace <value> --oidc-namespace <value> --writers-stopped --drained [--deadline-ms <ms>]",
     employment: "verify is a read-only full inventory diagnostic; no repair or filtering options",
-    initialize: "source / access: --input <file> [--deadline-ms <ms>]",
+    initialize: "source: --input <file> [--deadline-ms <ms>]",
     "audit-action": "inventory / verify are read-only; apply requires --writers-stopped",
   };
   if (group) console.log(options[group]);
@@ -141,32 +121,24 @@ export function createUserDocumentReadinessCommandComposition(options: {
   buildBatchSize: number;
   logger: { info: Logger["info"] };
   deadlineMs: number;
-  signal: AbortSignal;
-  redis?: RedisConfig;
 }) {
   const postgres = createMaintenancePostgresResources({ ...options, scope: "user" });
-  const clock = { nowDate: () => new Date(), now: Date.now };
-  const redis = options.redis ? createOfflineMaintenanceRedis(options.redis, options.signal) : undefined;
-  const verifierInput = { db: postgres.db, clock, config: { buildBatchSize: options.buildBatchSize } };
-  const gate = redis
-    ? createCurrentUserDocumentRedisAccessReadiness({
-        ...verifierInput,
-        subjectFactsRedis: redis.redis,
-        subjectAccessBootstrap: createSubjectAccessBootstrap({ redis: redis.redis, random: { uuid: randomUUID } }),
-      })
-    : createCurrentUserDocumentPostgresReadiness(verifierInput);
+  const gate = createCurrentUserDocumentPostgresReadiness({
+    db: postgres.db,
+    clock: { nowDate: () => new Date() },
+    config: { buildBatchSize: options.buildBatchSize },
+  });
   let closing: Promise<void> | undefined;
   return {
     async verify(input: { batchSize: number; signal?: AbortSignal }) {
-      if (redis) await redis.connect();
       return await gate.verify(input);
     },
     shutdown(reason: string) {
       options.logger.info(
         { reason, applicationName: postgres.applicationName },
-        `User Document ${redis ? "Redis" : "PostgreSQL"} readiness command shutting down`,
+        "User Document PostgreSQL readiness command shutting down",
       );
-      closing ??= closeMaintenanceResources([Promise.resolve().then(() => redis?.close()), postgres.close(reason)]);
+      closing ??= postgres.close(reason);
       return closing;
     },
   };
@@ -190,51 +162,8 @@ export function createInitializationCommandComposition(options: { databaseUrl: s
   return {
     initializeSource: (input: InitializationInput, secrets: InitializationSecrets) =>
       initializeSourceFacts(postgres.db, input, secrets),
-    verifySource: (input: InitializationInput, secrets: InitializationSecrets) =>
-      verifyInitializationSource(postgres.db, input, secrets),
-    completePublishedAccess: (input: Omit<Parameters<typeof completePublishedInitializationAccess>[0], "db">) =>
-      completePublishedInitializationAccess({ ...input, db: postgres.db }),
     close: postgres.close,
   };
-}
-
-export async function completePublishedInitializationAccess(input: {
-  db: Database;
-  runtime: { redis: Redis; clock: { now: () => number; nowDate: () => Date } };
-  source: { userId: number; subjectIdentifier: string };
-  username: string;
-  config: { buildBatchSize: number; batchSize: number };
-  signal?: AbortSignal;
-}) {
-  const { db, runtime, source, config, signal } = input;
-  const bootstrap = createSubjectAccessBootstrap({ redis: runtime.redis, random: { uuid: randomUUID } });
-  const readinessInput = { db, clock: runtime.clock, config: { buildBatchSize: config.buildBatchSize } };
-  const postgres = createCurrentUserDocumentPostgresReadiness(readinessInput);
-  const access = createCurrentUserDocumentRedisAccessReadiness({
-    ...readinessInput,
-    subjectFactsRedis: runtime.redis,
-    subjectAccessBootstrap: bootstrap,
-  });
-  const documents = createInternalUserDocumentQueryRepository(db);
-  const inspector = createSubjectFactsRedisInspector(runtime.redis);
-  const batch = { batchSize: config.batchSize, signal };
-  return await completeInitializationAccess({
-    subjectIdentifier: source.subjectIdentifier,
-    nowDate: () => runtime.clock.nowDate(),
-    signal,
-    verifyPostgres: () => postgres.verify(batch),
-    async factsArePublished() {
-      const row = await documents.getCurrentByUsername(input.username);
-      if (!row || row.userId !== source.userId || row.subjectIdentifier !== source.subjectIdentifier) return false;
-      const [facts] = await inspector.inspectMany([source.subjectIdentifier]);
-      return (
-        facts?.status === "valid" &&
-        isDeepStrictEqual(facts.record, createDocumentFactsCacheRecord(parsePublishedUserDocumentRow(row)))
-      );
-    },
-    seedMany: bootstrap.seedMany,
-    verifyAccess: () => access.verify(batch),
-  });
 }
 
 export async function runAuditActionMaintenanceCommand(databaseUrl: string, mode: AuditActionMaintenanceMode) {

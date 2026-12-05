@@ -3,11 +3,9 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
-import { createSubjectFactsRedisCache, DocumentFactsCacheRecordSchema } from "@backend/documents/core/user";
+import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
-import { createSubjectAccessBarrier } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import {
   closeMaintenancePostgresInvocation,
   createMaintenancePostgresResources,
@@ -39,20 +37,9 @@ const logger = createLogger({
   logFormat: "json",
 });
 
-test("User repair publishes and restores Subject Access while Organization repair times out and retries", async () => {
+test("User repair publishes while while Organization repair times out and retries", async () => {
   await withFixture(async (fixture) => {
     await fixture.seedOrganization();
-    const barrier = createSubjectAccessBarrier({
-      clock: { nowDate: () => new Date() },
-      random: { uuid: randomUUID },
-      store: createRedisSubjectAccessStore({ redis: fixture.redis.writer }),
-    });
-    const transition = await barrier.beginBlocking(fixture.subject);
-    await barrier.prepareRepair(transition, "enabled");
-    const bootstrap = createSubjectAccessBootstrap({
-      redis: fixture.redis.observer,
-      random: { uuid: randomUUID },
-    });
     const { release, lockOutcome } = await lockOrganizationOutbox(fixture);
     let recoveredUserWhileOrganizationWasBlocked = false;
     let document: Awaited<ReturnType<typeof fixture.published>>;
@@ -63,14 +50,7 @@ test("User repair publishes and restores Subject Access while Organization repai
         timeoutMs: 5_000,
         probe: async (output) => {
           const user = await fixture.published();
-          if (user?.document_name !== "Scheduled user" || user.post_publication_status !== "processed") return;
-          const [access] = await bootstrap.inspectMany([fixture.subject]);
-          if (
-            access?.status !== "valid" ||
-            access.record.state !== "enabled" ||
-            access.record.transitionId !== transition.transitionId
-          )
-            return;
+          if (user?.document_name !== "Scheduled user") return;
           if (!recoveredUserWhileOrganizationWasBlocked) {
             if (!output.includes('"event":"organization_document.repair.failed"')) return;
             expect(await fixture.publishedOrganization()).toBeUndefined();
@@ -86,27 +66,19 @@ test("User repair publishes and restores Subject Access while Organization repai
     } finally {
       release();
     }
-    const storedFacts = await createSubjectFactsRedisCache(fixture.redis.observer).read(fixture.subject);
-    const facts = storedFacts === null ? null : DocumentFactsCacheRecordSchema.parse(JSON.parse(storedFacts));
-    const [access] = await bootstrap.inspectMany([fixture.subject]);
+    const facts = await createSubjectFactsReader({
+      db: fixture.pg.db,
+      cache: createSubjectFactsRedisCache(fixture.redis.observer),
+    }).read(fixture.subject);
     const [outbox] = await fixture.pg.sql`SELECT status FROM user_document_outbox`;
     expect(document?.document_name).toBe("Scheduled user");
     expect(outbox?.status).toBe("processed");
     const [organizationOutbox] = await fixture.pg.sql`SELECT status FROM organization_document_outbox`;
     expect(organizationOutbox?.status).toBe("processed");
     expect(facts).toMatchObject({
-      kind: "document",
       subjectIdentifier: fixture.subject,
       sourceVersion: document?.source_version,
-      facts: { profile: { name: "Scheduled user" } },
-    });
-    expect(access).toMatchObject({
-      status: "valid",
-      record: {
-        state: "enabled",
-        subjectIdentifier: fixture.subject,
-        transitionId: transition.transitionId,
-      },
+      profile: { name: "Scheduled user" },
     });
   }, "disabled");
 }, 30_000);
@@ -178,9 +150,9 @@ test("a real repair cleanup failure stops only that schedule and leaves the othe
           release();
           const lockFailure = await lock;
           if (lockFailure) throw lockFailure;
-          const [user] = await fixture.pg.sql`SELECT user_document.name,post_publication_status
+          const [user] = await fixture.pg.sql`SELECT user_document.name,user_document_rebuild_state.status
             FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
-          if (user?.name !== "Scheduled user" || user.post_publication_status !== "processed") return;
+          if (user?.name !== "Scheduled user") return;
           if (performance.now() - cleanupObservedAt < organizationRetryMs + 50) return;
           const [outbox] = await fixture.pg.sql`SELECT status FROM organization_document_outbox`;
           const organization = await fixture.publishedOrganization();
@@ -204,11 +176,6 @@ test("Worker shutdown reclaims its blocked repair owner and preserves a peer and
       db: fixture.pg.db,
       redis: env.redis,
       subjectFactsRedis: fixture.redis.writer,
-      subjectAccessRepair: {
-        async repairSubject() {
-          return { status: "stable" as const };
-        },
-      },
       logger,
       clock: { nowDate: () => new Date() },
       config: { ...env.userDocument, backfillBatchSize: env.userDocument.repair.limit },
@@ -265,7 +232,7 @@ test("Worker shutdown reclaims its blocked repair owner and preserves a peer and
     });
     const repaired = await consumer.maintenance.repairFailedOrStale({ staleBefore: new Date(), limit: 10 });
     expect(repaired.failed).toBe(0);
-    await waitUntil(async () => (await fixture.published())?.post_publication_status === "processed");
+    await waitUntil(async () => (await fixture.published())?.status === "processed");
     expect(await fixture.redis.observer.ping()).toBe("PONG");
   });
 }, 25000);
@@ -487,10 +454,6 @@ async function createFixture(
     });
     await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
   });
-  await createSubjectAccessBootstrap({ redis: redis.writer, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier: subject, state: initialAccessState }],
-    new Date(),
-  );
   function environment(overrides: NodeJS.ProcessEnv = {}) {
     return {
       ...redis.commandEnvironment(),
@@ -540,8 +503,8 @@ async function createFixture(
       return parseFixtureWorkerEnv(environment(overrides));
     },
     async published() {
-      const [row] = await pg.sql<{ document_name: string; source_version: string; post_publication_status: string }[]>`
-        SELECT name AS document_name,source_version,post_publication_status
+      const [row] = await pg.sql<{ document_name: string; source_version: string; status: string }[]>`
+        SELECT name AS document_name,source_version,user_document_rebuild_state.status
         FROM user_document JOIN user_document_rebuild_state USING (user_id) WHERE user_id=1`;
       return row;
     },

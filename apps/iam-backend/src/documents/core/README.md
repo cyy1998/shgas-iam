@@ -30,18 +30,11 @@ Outbox 记录变更来源、直接关联的用户及必要的原有绑定关系�
 - `public_employments` 保存按公开白名单构造的任职、组织、岗位与责任。角色单独存入 `employment_roles`，包含按任职下标对齐的 `global` 与 `clients["c:" + clientCode]` 槽。Subject Facts 专用的责任目标组织属性保存在 `responsibility_target_org_attrs`，在任职与责任排序完成后生成下标。
 - `org_path_codes` 与 `role_keys` 保存去重的倒排数组。墓碑以 `search_visible = false` 保留身份与发布元数据，清空业务列。Redis Subject Facts v2 的任职各自保存 `clientRoles`（同样采用 `c:` 键前缀）与 `globalRoles`。
 
-- **重试预算与恢复** 发布事务会登记待执行的缓存与访问屏障任务，确认提交后再依次处理 Facts 缓存和 Subject Access。正常消费与 repair 共用同一版本的尝试预算，逐用户执行并按版本与 token 确认完成。
-  缓存更新失败会保留待恢复任务，预算耗尽后交人工处理，且重置预算与重新领取须原子完成。Access lease 在实际修复该主体时领取。账号解除 blocking 遵循 [Subject Access 恢复与重新启用](../../identity/subject-access/README.md#恢复与重新启用)。
-  [后处理器](user/worker/user-document-post-publication.processor.ts) · [日常修复](../../../../../docs/releases/data-maintenance.md#user-document-日常修复)
-
-- **墓碑与缓存回源** 只有已删除的用户发布墓碑，Pause/Disable 仍发布完整文档，源行缺失是异常。Redis 保留带版本墓碑以阻止旧发布或回填复活，比较保留 bigint 精度。
-  Facts 缓存缺失、损坏或主体错配时合并回源，由已发布 PG 文档派生同版本 Facts 或墓碑。回填失败可使用合法 PG 结果，Redis 读取故障直接失败。
+- 发布文档或墓碑的 PostgreSQL 事务提交后，Worker 尽力删除对应 Subject Facts 缓存键。源账号访问由 [Subject Access](../../identity/subject-access/README.md) 判定。
+- 只有已删除的用户发布墓碑。Pause/Disable 仍发布完整文档。Facts 缓存缺失、损坏、主体错配或 Redis 读取失败时，从已发布的 PostgreSQL 文档派生 Facts 或墓碑并尝试缓存 30 秒。
   [Facts reader](user/subject-facts/document-facts.reader.ts)
-
-- **双存储只读门禁** PG gate 在 `REPEATABLE READ READ ONLY` 事务中按源事实重建并比对全部物理列与衍生数组，同时核对 schema 代际、墓碑、Outbox、Rebuild State、处理凭据、后处理任务及孤立记录；
-  Redis gate 对照同一 PG 快照核验完整 Facts、墓碑与访问屏障。所有只读门禁均不写入、不入队也不触发修复，中途取消或中断不会返回完整核验通过结果。
-  任职完整性另由 [Ops 的独立只读诊断](../../surfaces/ops/README.md#任职只读诊断)检查。
-  [数据维护](../../../../../docs/releases/data-maintenance.md#document-全量重建) · [Ops 维护测试](../../../test-integration/ops/user-document/user-document-maintenance.integration.test.ts)
+- `iam-ops user-document verify-postgres` 在 `REPEATABLE READ READ ONLY` 事务中按源事实重建并比对物理列与衍生数组，同时核对墓碑、Outbox、Rebuild State、处理凭据和孤立记录。
+  [Ops 维护测试](../../../test-integration/ops/user-document/user-document-maintenance.integration.test.ts)
 
 ## Organization Search 发布与核验
 

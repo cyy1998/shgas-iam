@@ -500,14 +500,10 @@ function createSubject() {
       enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
     }),
     userReader: repositories.user,
+    invalidateSubjectAccess: async () => {},
     sessionRevocation: {
-      prepareUserSessionRevocation: async () => {
+      revokeUserSessions: async () => {
         throw new Error("unexpected session revocation");
-      },
-    },
-    subjectAccessLifecycle: {
-      run: async () => {
-        throw new Error("unexpected Subject Access transition");
       },
     },
   });

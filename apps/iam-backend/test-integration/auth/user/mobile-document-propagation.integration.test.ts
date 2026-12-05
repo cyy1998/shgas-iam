@@ -102,7 +102,7 @@ function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], re
     consumeBindingCode: mobileBinding.consumeBindingCode,
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },
     revokeUserSessions: unused,
-    runSubjectAccessLifecycle: unused,
+    invalidateSubjectAccess: unused,
     recordUserDocumentChange: (tx, change) =>
       createUserDocumentInvalidation({
         db: tx.db,

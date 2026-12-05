@@ -10,7 +10,7 @@ import {
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull } from "drizzle-orm";
-import { createUserStore, rethrowUserWriteError } from "./internal/records";
+import { createUserStore, nextUserAccessVersion, rethrowUserWriteError } from "./internal/records";
 
 type WechatExternalIdentity = { corpId: string; openId: string };
 
@@ -87,7 +87,11 @@ export function createAuthUserFacts(db: Database | SqlSession) {
       );
       const locked = await db.select({ id: users.id }).from(users).where(activeBinding).for("update");
       if (locked.length !== 1) return false;
-      const updated = await db.update(users).set({ password }).where(activeBinding).returning({ id: users.id });
+      const updated = await db
+        .update(users)
+        .set({ password, accessVersion: nextUserAccessVersion })
+        .where(activeBinding)
+        .returning({ id: users.id });
       return updated.length === 1;
     },
     async setFirstWechatBinding(userId: number, wxId: string) {
@@ -152,7 +156,7 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         firstRow(
           await db
             .update(users)
-            .set({ status })
+            .set({ status, accessVersion: status === UserStatus.Enable ? undefined : nextUserAccessVersion })
             .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
             .returning(),
         ) ?? null

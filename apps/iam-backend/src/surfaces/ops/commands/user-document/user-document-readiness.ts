@@ -5,7 +5,7 @@ import { parseCommandDeadline } from "../deadline-option";
 
 interface UserDocumentGateReport {
   version: number;
-  gate: "postgres" | "redis-access";
+  gate: "postgres";
   verifiedAt: string;
   status: "failed" | "passed";
   counts: Record<string, number>;
@@ -27,52 +27,27 @@ export async function runUserDocumentPostgresGateCommand(
   deps: GateCommandDeps,
   options: { batchSize: number; signal?: AbortSignal },
 ) {
-  return await runGateCommand(deps, options, "postgres", "User Document PostgreSQL gate completed");
-}
-
-export async function runUserDocumentRedisGateCommand(
-  deps: GateCommandDeps,
-  options: { batchSize: number; signal?: AbortSignal },
-) {
-  return await runGateCommand(deps, options, "redis-access", "User Document Redis and Subject Access gate completed");
+  requirePositiveSafeInteger(options.batchSize, "batchSize");
+  deps.logger.info({ gate: "postgres", batchSize: options.batchSize }, "User Document gate started");
+  const report = await deps.verifier.verify(options);
+  deps.logger.info({ ...report }, "User Document PostgreSQL gate completed");
+  return report;
 }
 
 export function userDocumentGateExitCode(report: Pick<UserDocumentGateReport, "status">) {
   return report.status === "failed" ? 1 : 0;
 }
 
-async function runGateCommand(
-  deps: GateCommandDeps,
-  options: { batchSize: number; signal?: AbortSignal },
-  gate: UserDocumentGateReport["gate"],
-  completedMessage: string,
-) {
-  requirePositiveSafeInteger(options.batchSize, "batchSize");
-  deps.logger.info({ gate, batchSize: options.batchSize }, "User Document gate started");
-  const report = await deps.verifier.verify(options);
-  deps.logger.info({ ...report }, completedMessage);
-  return report;
-}
-
-type UserDocumentReadinessOperation = "verify-postgres" | "verify-redis";
-
 function parseReadinessArgs(argv: string[]) {
-  const { values, positionals } = parseArgs({
+  const { values } = parseArgs({
     args: argv,
-    allowPositionals: true,
     options: {
       "batch-size": { type: "string" },
       "deadline-ms": { type: "string" },
     },
     strict: true,
   });
-  const operation = positionals[0] as UserDocumentReadinessOperation | undefined;
-  if (!operation || !["verify-postgres", "verify-redis"].includes(operation)) {
-    throw new Error("User Document readiness operation must be verify-postgres or verify-redis");
-  }
-  if (positionals.length !== 1) throw new Error("User Document readiness accepts exactly one operation");
   return {
-    operation,
     deadlineMs: parseCommandDeadline(values["deadline-ms"]),
     batchSize: values["batch-size"] === undefined ? undefined : Number(values["batch-size"]),
   };
@@ -80,12 +55,8 @@ function parseReadinessArgs(argv: string[]) {
 
 async function main(args: string[], context: CommandContext) {
   const options = parseReadinessArgs(args);
-  const { parseUserDocumentPostgresReadinessCommandEnv, parseOfflineMaintenanceEnv } = await import(
-    "@backend/surfaces/ops/env"
-  );
+  const { parseUserDocumentPostgresReadinessCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseUserDocumentPostgresReadinessCommandEnv(context.env, context.stderr);
-  const redis =
-    options.operation === "verify-redis" ? parseOfflineMaintenanceEnv(context.env, context.stderr) : undefined;
   const batchSize = options.batchSize ?? env.userDocument.backfillBatchSize;
   requirePositiveSafeInteger(batchSize, "batchSize");
   const logger = createCommandLogger(context, env);
@@ -103,12 +74,8 @@ async function main(args: string[], context: CommandContext) {
         buildBatchSize: env.userDocument.rebuildBatchSize,
         logger,
         deadlineMs: options.deadlineMs,
-        redis,
-        signal,
       });
-      const runGate =
-        options.operation === "verify-postgres" ? runUserDocumentPostgresGateCommand : runUserDocumentRedisGateCommand;
-      return await runGate({ verifier: composition, logger }, { batchSize, signal });
+      return await runUserDocumentPostgresGateCommand({ verifier: composition, logger }, { batchSize, signal });
     },
   });
   context.exitCode = userDocumentGateExitCode(report);

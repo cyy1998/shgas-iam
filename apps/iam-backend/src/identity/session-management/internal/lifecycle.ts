@@ -29,7 +29,6 @@ export function createAdminLifecycleRevocation(
     userId: number;
     subjectIdentifier: string;
     reason: "user_disabled" | "user_deleted" | "admin_revoke";
-    onlySubjectAccessTransitionId?: string;
     exceptPrincipalSessionId?: string;
     auditContext?: AdminAuditContext;
   };
@@ -38,33 +37,6 @@ export function createAdminLifecycleRevocation(
       return confirmed(
         await revocation.revokeUserSessions({ subjectId: input.subjectIdentifier }, input.reason, input),
       );
-    },
-    async prepareUserSessionRevocation(input: UserInput) {
-      let prepared: Awaited<ReturnType<typeof revocation.prepareUserSessionRevocation>> | undefined;
-      try {
-        prepared = await revocation.prepareUserSessionRevocation({ subjectId: input.subjectIdentifier });
-      } catch (error) {
-        try {
-          logger.error(
-            { errorName: error instanceof Error ? error.name : "Error" },
-            "Session revocation preparation failed; only the callback generation can be selected",
-          );
-        } catch {
-          /* Diagnostics cannot prevent the authoritative account mutation. */
-        }
-      }
-      const plan = prepared;
-      return {
-        async revoke(options: { onlySubjectAccessTransitionId?: string }) {
-          if (plan) return confirmed(await plan.revoke(input.reason, options));
-          if (options.onlySubjectAccessTransitionId !== undefined) {
-            return confirmed(
-              await revocation.revokeUserSessions({ subjectId: input.subjectIdentifier }, input.reason, options),
-            );
-          }
-          return confirmed(await revocation.executeCapturedSessions([]));
-        },
-      };
     },
     async revokeClientSessions(clientCode: string) {
       return confirmed(await revocation.revokeClientSessions(clientCode));

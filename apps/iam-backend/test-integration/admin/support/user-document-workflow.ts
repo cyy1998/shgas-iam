@@ -3,7 +3,7 @@ import {
   createUserDocumentSearchRepository,
   createUserDocumentSearchService,
 } from "@backend/documents/core/user/query";
-import type { DocumentFactsCacheRecord } from "@backend/documents/core/user/subject-facts";
+import { createDocumentFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { RebuildUserDocumentJobPayload } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
@@ -16,13 +16,12 @@ import { eq, sql } from "drizzle-orm";
 export function createUserDocumentPublicationFixture(db: Database) {
   const sourceJobs: { outboxId: string }[] = [];
   const rebuildJobs: RebuildUserDocumentJobPayload[] = [];
-  const facts = new Map<string, DocumentFactsCacheRecord>();
+  const facts = createDocumentFactsReader({ db, cache: { read: async () => null, write: async () => {} } });
   const processor = createUserDocumentUpdateProcessor({
     db,
     projection: createCurrentUserDocumentProjectionBundle(),
     clock: { nowDate: () => new Date() },
     batchSize: 100,
-    logger: { warn() {} },
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         sourceJobs.push(...payloads);
@@ -33,15 +32,7 @@ export function createUserDocumentPublicationFixture(db: Database) {
         return { enqueued: payloads.length, jobIds: payloads.map(({ userId }) => String(userId)) };
       },
     },
-    subjectFactsPublisher: {
-      async publish(record) {
-        facts.set(record.subjectIdentifier, record);
-        return { status: "published" };
-      },
-    },
-    subjectAccessRepair: {
-      async repairSubject() {},
-    },
+    subjectFactsCache: { invalidate: async () => {} },
   });
   const query = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
   const repair = { staleBefore: new Date(0), limit: 20 };
@@ -89,17 +80,7 @@ export function createUserDocumentSourceConsumer(
     projection: createCurrentUserDocumentProjectionBundle(),
     clock,
     batchSize: 500,
-    logger: { warn() {} },
-    subjectFactsPublisher: {
-      async publish() {
-        throw new Error("Source-only fixture must not publish Facts");
-      },
-    },
-    subjectAccessRepair: {
-      async repairSubject() {
-        throw new Error("Source-only fixture must not repair Subject Access");
-      },
-    },
+    subjectFactsCache: { invalidate: async () => {} },
   });
   return producer;
 }

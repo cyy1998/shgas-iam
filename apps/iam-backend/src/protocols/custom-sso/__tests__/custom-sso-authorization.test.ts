@@ -22,8 +22,7 @@ function unexpected(): never {
 
 function fixture(callbackType: ClientSsoCallbackType) {
   const operations = createSubjectAccessOperations({
-    barrier: { readCommittedTransitionId: unexpected },
-    revocation: { revokePrincipalSession: unexpected, revokeUserSessions: unexpected },
+    store: { read: unexpected },
   });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis: { eval: unexpected },

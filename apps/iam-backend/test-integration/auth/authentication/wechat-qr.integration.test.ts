@@ -4,13 +4,11 @@ import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-chal
 import { createClientSnapshots } from "@backend/identity/client-snapshot/composition";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
   createSubjectAccessOperations,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import {
   auditLogs,
@@ -183,21 +181,14 @@ async function setup(
             subjectClaims: [SubjectClaim.SubjectIdentifier],
           },
   });
-  const barrier = createSubjectAccessBarrier({
-    clock: { nowDate: () => new Date() },
-    random: { uuid: randomUUID },
-    store: createRedisSubjectAccessStore({ redis }),
-  });
+  const store = createSubjectAccessStore({ db: pg.db, redis });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const operations = createSubjectAccessOperations({
-    barrier,
-    revocation: createSubjectAccessSessionRevocation(kernel, {
-      run: (callback) => operations.run(callback),
-    }),
+    store,
   });
   const clients = createClientSnapshots({ redis, source: createClientSnapshotRepository(pg.db) }).client;
   const protocolOptions = {
@@ -468,16 +459,12 @@ test("WeCom codes are scoped to the QR request, the current account and its phon
   await db.update(users).set({ mobile: replacementPhone }).where(eq(users.id, f.userId));
   await expectCodeRejected(await bindSms(f, qr.requestId, code, replacementPhone));
 
-  const { id, subjectIdentifier } = await seedUser(db, {
+  const { id } = await seedUser(db, {
     username: "new-phone-owner",
     subjectIdentifier: randomUUID(),
     status: UserStatus.Enable,
     mobile,
   });
-  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
-    [{ subjectIdentifier, state: "enabled" }],
-    new Date(),
-  );
   await expectCodeRejected(await bindSms(f, qr.requestId, code));
 
   await db.update(users).set({ mobile: null }).where(eq(users.id, id));
@@ -548,10 +535,6 @@ test("WeCom SMS source limits different target phones before gateway delivery or
     status: UserStatus.Enable,
   }));
   await getDatabase().db.insert(users).values(subjects);
-  await createSubjectAccessBootstrap({ redis: f.redis, random: { uuid: randomUUID } }).seedMany(
-    subjects.map(({ subjectIdentifier }) => ({ subjectIdentifier, state: "enabled" })),
-    new Date(),
-  );
   const send = (phoneNumber: string, peerIp: string, realIp: string) =>
     postDesktopJson(f, `/${qr.requestId}/bind/sms/send`, { phoneNumber }, peerIp, { "X-Real-IP": realIp });
 

@@ -87,9 +87,6 @@ export async function publishReadyUser(db: DbClient, userId: number, observedAt:
     {
       userId,
       processedAt: observedAt,
-      postPublicationVersion: "1",
-      postPublicationStatus: "processed",
-      postPublicationCompletedAt: observedAt,
     },
   ]);
   return publication;

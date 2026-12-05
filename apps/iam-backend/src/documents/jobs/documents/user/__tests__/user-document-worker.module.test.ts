@@ -111,8 +111,7 @@ describe("createUserDocumentJobProcessor", () => {
     const module = createUserDocumentWorkerModule({
       db: {} as never,
       redis: { host: "localhost", port: 6379, db: 0 },
-      subjectFactsRedis: { eval: mock(async () => 1) },
-      subjectAccessRepair: { repairSubject: mock(async () => ({ status: "stable" as const })) },
+      subjectFactsRedis: { get: async () => null, setex: async () => "OK", del: async () => 0 },
       logger,
       clock: { nowDate: () => new Date("2026-11-02T00:00:00Z") },
       config: { concurrency: 1, rebuildBatchSize: 100, backfillBatchSize: 100 },
@@ -222,14 +221,13 @@ describe("createUserDocumentJobProcessor", () => {
     expect(process).not.toHaveBeenCalled();
   });
 
-  test("reports the cache publication result in the structured rebuild log", async () => {
+  test("reports the rebuild result in the structured log", async () => {
     const info = mock(() => {});
     const processor = createUserDocumentJobProcessor({
       rebuildProcessor: {
         processBatch: mock(async () => ({ status: "rebuilt", requested: 0, rebuilt: 0, skipped: 0, stale: 0 })),
         process: mock(async () => ({
           status: "rebuilt",
-          cacheStatus: "failed" as const,
         })),
       },
       logger: {
@@ -256,7 +254,6 @@ describe("createUserDocumentJobProcessor", () => {
         jobId: "rebuild-user-document|123|42",
         jobName: "rebuild-user-document",
         status: "rebuilt",
-        cacheStatus: "failed",
       },
       "user document rebuild job processed",
     );
@@ -285,12 +282,7 @@ describe("createUserDocumentWorkerModule", () => {
     const module = createUserDocumentWorkerModule({
       db: {} as never,
       redis: { host: "localhost", port: 6379, db: 0 },
-      subjectFactsRedis: {
-        eval: mock(async () => 1),
-      },
-      subjectAccessRepair: {
-        repairSubject: mock(async () => ({ status: "stable" as const })),
-      },
+      subjectFactsRedis: { get: async () => null, setex: async () => "OK", del: async () => 0 },
       logger: {
         info,
         warn: mock(() => {}),
@@ -345,7 +337,6 @@ describe("createUserDocumentWorkerModule", () => {
       },
       returnvalue: {
         status: "rebuilt",
-        cacheStatus: "failed",
       },
     });
 
@@ -354,7 +345,6 @@ describe("createUserDocumentWorkerModule", () => {
         jobId: "rebuild-user-document|123|42",
         jobName: "rebuild-user-document",
         status: "rebuilt",
-        cacheStatus: "failed",
         userId: 123,
         version: "42",
       },

@@ -11,7 +11,7 @@ import { USER_MOBILE_UNIQUE_INDEX, USER_WX_ID_UNIQUE_INDEX, users } from "@backe
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 type UserCreateValues = UserCreateDto & { subjectIdentifier: string; customAttributes?: CustomAttributeValues };
 
@@ -32,6 +32,8 @@ export function rethrowUserWriteError(error: unknown, operation: "admin" | "regi
   }
   throw error;
 }
+
+export const nextUserAccessVersion = sql`${users.accessVersion} + 1`;
 
 export function createUserStore(db: Pick<SqlSession, "query" | "select" | "update" | "insert">) {
   async function findActiveUser(
@@ -60,11 +62,11 @@ export function createUserStore(db: Pick<SqlSession, "query" | "select" | "updat
           .for("update"),
       );
     },
-    async setPassword(userId: number, password: string) {
+    async setPassword(userId: number, password: string, revokeAllSessions = false) {
       return firstRow(
         await db
           .update(users)
-          .set({ password })
+          .set({ password, accessVersion: revokeAllSessions ? nextUserAccessVersion : undefined })
           .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
           .returning(),
       );

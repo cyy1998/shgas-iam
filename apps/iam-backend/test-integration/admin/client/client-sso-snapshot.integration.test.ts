@@ -8,11 +8,10 @@ import { createGenericClientCacheInvalidation } from "@backend/identity/client-s
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
-  createSubjectAccessBarrier,
   createSubjectAccessOperations,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore, createSubjectAccessBootstrap } from "@backend/identity/subject-access/redis";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -366,7 +365,6 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       userType: UserType.External,
     });
     const clock = { nowDate: () => new Date() };
-    const random = { uuid: randomUUID };
     const projection = createCurrentUserDocumentProjectionBundle();
     const document = await projection
       .createBuilder({ db: getPg().db, clock, batchSize: 100 })
@@ -375,26 +373,8 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       throw new Error("Missing published admission document");
     }
 
-    const keyPrefix = `${code}:subject-access:`;
-    const barrier = createSubjectAccessBarrier({
-      store: createRedisSubjectAccessStore({ redis: scope.clients.observer, keyPrefix }),
-      clock,
-      random,
-    });
-    await createSubjectAccessBootstrap({ redis: scope.clients.observer, keyPrefix, random }).seedMany(
-      [{ subjectIdentifier, state: "enabled" }],
-      clock.nowDate(),
-    );
     const operations = createSubjectAccessOperations({
-      barrier,
-      revocation: {
-        async revokePrincipalSession() {
-          throw new Error("Unexpected Subject Access revocation");
-        },
-        async revokeUserSessions() {
-          throw new Error("Unexpected Subject Access revocation");
-        },
-      },
+      store: createSubjectAccessStore({ db: getPg().db, redis: scope.clients.observer }),
     });
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis: scope.clients.observer,
@@ -404,10 +384,10 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       assertOperationActive: requireSubjectAccessOperation,
     });
     const root = await operations.run(async (operation) => {
-      const permission = await operation.acquireForAuthentication(subjectIdentifier);
+      const subjectContext = await operation.acquireForLogin(subjectIdentifier);
       return kernel.forOperation(operation).createUserSession({
         subjectIdentifier,
-        subjectContext: operation.getSubjectContext(permission),
+        subjectContext,
         amr: ["pwd"],
       });
     });

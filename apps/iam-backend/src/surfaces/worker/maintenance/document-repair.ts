@@ -16,7 +16,7 @@ export async function executeDocumentRepairInvocation(input: DocumentRepairInvoc
   });
   try {
     if (input.document === "user") {
-      const report = await executeUserDocumentRepair({
+      await executeUserDocumentRepair({
         env: input.env,
         logger,
         signals: process,
@@ -25,7 +25,6 @@ export async function executeDocumentRepairInvocation(input: DocumentRepairInvoc
         postgresInvocationId: input.postgresInvocationId,
         repairOptions: { limit: input.limit },
       });
-      if (report.subjectAccess.failed || report.transitionRecovery.failed) process.exitCode = 1;
     } else {
       const report = await executeOrganizationDocumentRepair({
         env: input.env,

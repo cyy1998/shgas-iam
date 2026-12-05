@@ -91,12 +91,11 @@ import {
   createAdminSessionQueries,
 } from "@backend/identity/session-management/admin-queries";
 import {
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
-  type SubjectAccessOperationBarrierPort,
+  type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createRedisSubjectAccessBarrier } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import {
   createOwnedDatabase,
@@ -107,7 +106,6 @@ import {
 } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
@@ -234,7 +232,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     const useCases = createAdminApiCommands({
       source,
       sessionRevocation: services.rootSecurity.lifecycleRevocation,
-      subjectAccessLifecycle: session.subjectAccessLifecycle,
+      invalidateSubjectAccess: session.subjectAccess.invalidate,
       userReader: repositories.user,
     });
     const db = compositionDb;
@@ -322,26 +320,19 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
       redis: options.runtime.redis,
     }),
   });
-  const subjectAccess = createRedisSubjectAccessBarrier(options.runtime);
+  const subjectAccess = createSubjectAccessStore({ db: options.db, ...options.runtime });
   const sessionKernel = createSessionKernel<SubjectAccessOperation>({
     redis: options.runtime.redis,
     ...options.runtime.config.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const runtime = createSubjectAccessRuntime(sessionKernel, subjectAccess);
-  const subjectAccessLifecycle = createSubjectAccessLifecycle({
-    barrier: subjectAccess,
-    logger: options.runtime.logger,
-    random: options.runtime.random,
-    transitionIntent: createSubjectAccessTransitionRepository(options.db),
-  });
 
   return {
     kernel: sessionKernel,
     runtime,
     loginRestriction,
     subjectAccess,
-    subjectAccessLifecycle,
   };
 }
 
@@ -349,7 +340,7 @@ type AdminApiSession = ReturnType<typeof createAdminApiSession>;
 
 export interface RootSecurityCompositionOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
-  barrier: SubjectAccessOperationBarrierPort;
+  store: SubjectAccessReadPort;
   user: Omit<AdminUserCommandDeps, "sessionRevocation" | "resetPasswordSessionEffect"> &
     AdminUserQueryDeps & {
       userRepository: UserFacts;
@@ -366,7 +357,7 @@ export interface RootSecurityCompositionOptions {
 /** Authentication and management use the same root session generation. */
 export function createRootSecurityComposition(
   options: RootSecurityCompositionOptions,
-  { operations, revocation } = createSubjectAccessRuntime(options.kernel, options.barrier),
+  { operations, revocation } = createSubjectAccessRuntime(options.kernel, options.store),
 ) {
   const { audit, logger, loginRestrictions, users } = options.sessions;
   const lifecycleRevocation = createAdminLifecycleRevocation(revocation, logger);
@@ -541,7 +532,7 @@ export function createAdminApiCommands(
   options: {
     source: AdminSourceCommandDeps;
     sessionRevocation: ResignUserDeps["sessionRevocation"];
-    subjectAccessLifecycle: ResignUserDeps["subjectAccessLifecycle"];
+    invalidateSubjectAccess: ResignUserDeps["invalidateSubjectAccess"];
     userReader: ResignUserDeps["userReader"];
   },
   bindResignation?: typeof bindResignationParticipants,
@@ -557,7 +548,7 @@ export function createAdminApiCommands(
           ...options.source,
           userReader: options.userReader,
           sessionRevocation: options.sessionRevocation,
-          subjectAccessLifecycle: options.subjectAccessLifecycle,
+          invalidateSubjectAccess: options.invalidateSubjectAccess,
         },
         bindResignation,
       ),
@@ -588,7 +579,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
   const rootSecurity = createRootSecurityComposition(
     {
       kernel: session.kernel,
-      barrier: session.subjectAccess,
+      store: session.subjectAccess,
       config: { allowedClientCodes: runtime.config.auth.adminClientCodes },
       sessions: {
         audit: options.auditService,
@@ -604,7 +595,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
         roleRepository: repositories.role,
         passwordHasher: runtime.passwordHasher,
         random: runtime.random,
-        subjectAccessLifecycle: session.subjectAccessLifecycle,
+        invalidateSubjectAccess: session.subjectAccess.invalidate,
         uow: source.uow,
         recordUserDocumentChanges: source.recordUserDocumentChanges,
       },

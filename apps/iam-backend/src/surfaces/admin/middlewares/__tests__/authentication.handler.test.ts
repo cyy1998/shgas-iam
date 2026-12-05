@@ -37,7 +37,7 @@ function createProtectedApp(options: {
   resolvePrincipalSession: (token: string) => Promise<{ status: string; value?: PrincipalSession }>;
   getUserDetailBySubjectIdentifierForAdmin: (subjectIdentifier: string) => Promise<UserDetailDto>;
   allowedClientCodes?: string[];
-  readBarrier?: () => Promise<string>;
+  readBarrier?: () => Promise<number>;
 }) {
   const handlers = createAdminRootAuthenticationHandlers({
     resolveRoot: async (token) => {
@@ -45,15 +45,9 @@ function createProtectedApp(options: {
       return result.status === "resolved" ? (result.value ?? null) : null;
     },
     subjectAccess: createSubjectAccessOperations({
-      barrier: {
-        readCommittedTransitionId: options.readBarrier ?? (async () => "20000000-0000-4000-8000-000000000001"),
-      },
-      revocation: {
-        revokePrincipalSession: async () => {
-          throw new Error("cleanup failed");
-        },
-        revokeUserSessions: async () => {
-          throw new Error("cleanup failed");
+      store: {
+        async read() {
+          return { kind: "present", enabled: true, accessVersion: await (options.readBarrier?.() ?? 1) };
         },
       },
     }),
@@ -170,7 +164,7 @@ describe("admin authentication handler", () => {
       const app = createProtectedApp({
         resolvePrincipalSession: mock(async () => ({ status: "resolved", value: principalSession() })),
         readBarrier: async () => {
-          if (reason === "session_generation_stale") return "20000000-0000-4000-8000-000000000002";
+          if (reason === "session_generation_stale") return 2;
           throw new SubjectAccessDisabledError();
         },
         getUserDetailBySubjectIdentifierForAdmin: mock(async () => adminUser()),
@@ -246,7 +240,7 @@ function principalSession(overrides: Partial<PrincipalSession> = {}): PrincipalS
     subjectContext: encodeSubjectAccessContext({
       version: 1,
       subjectIdentifier: "00000000-0000-4000-8000-000000000001",
-      transitionId: "20000000-0000-4000-8000-000000000001",
+      accessVersion: 1,
     }),
     ...overrides,
   };
@@ -275,29 +269,26 @@ function adminUser(overrides: Partial<UserDetailDto> = {}): UserDetailDto {
 
 function createPermittedApp(
   options: {
-    readBarrier?: () => Promise<string>;
+    readBarrier?: () => Promise<number>;
     loadUser?: (operation: SubjectAccessOperation) => Promise<UserDetailDto>;
   } = {},
 ) {
   const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
-  const transitionId = "20000000-0000-4000-8000-000000000001";
-  const readBarrier = mock(options.readBarrier ?? (async () => transitionId));
-  const revokePrincipalSession = mock(async () => {
-    throw new Error("cleanup failed");
-  });
-  const revokeUserSessions = mock(async () => {
-    throw new Error("cleanup failed");
-  });
+  const accessVersion = 1;
+  const readBarrier = mock(options.readBarrier ?? (async () => accessVersion));
   const operations = createSubjectAccessOperations({
-    barrier: { readCommittedTransitionId: readBarrier },
-    revocation: { revokePrincipalSession, revokeUserSessions },
+    store: {
+      async read() {
+        return { kind: "present", enabled: true, accessVersion: await readBarrier() };
+      },
+    },
   });
   const loadUser = mock(options.loadUser ?? (async () => adminUser()));
   const handlers = createAdminRootAuthenticationHandlers({
     subjectAccess: operations,
     resolveRoot: async () => ({
       ...principalSession(),
-      subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, transitionId }),
+      subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion }),
     }),
     userService: { getUserDetailForPermittedAdmin: loadUser },
     config: { allowedClientCodes: ["iam"] },
@@ -326,7 +317,7 @@ function createPermittedApp(
         Cookie: "global_session=valid; third_party_session=external-token",
       },
     );
-  return { request, readBarrier, loadUser, revokePrincipalSession, revokeUserSessions };
+  return { request, readBarrier, loadUser };
 }
 
 describe("Admin tRPC operation permission", () => {
@@ -336,7 +327,7 @@ describe("Admin tRPC operation permission", () => {
     const app = createPermittedApp({
       readBarrier: async () => {
         if (disabled) throw new SubjectAccessDisabledError();
-        return "20000000-0000-4000-8000-000000000001";
+        return 1;
       },
       loadUser: async (operation) => {
         capturedOperation = operation;
@@ -358,7 +349,6 @@ describe("Admin tRPC operation permission", () => {
     expect(denied.headers.getSetCookie()).toHaveLength(1);
     expect(app.readBarrier).toHaveBeenCalledTimes(2);
     expect(app.loadUser).toHaveBeenCalledTimes(1);
-    expect(app.revokeUserSessions).toHaveBeenCalledTimes(1);
   });
 
   test("keeps independent role authorization after permission", async () => {
@@ -392,11 +382,9 @@ describe("Admin tRPC operation permission", () => {
     const response = await app.request();
     expect(response.status).toBe(500);
     expect(response.headers.getSetCookie()).toHaveLength(0);
-    expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
-    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
   });
 
-  test("preserves cookies and does not revoke on unavailable Barrier", async () => {
+  test("preserves cookies when PostgreSQL access is unavailable", async () => {
     const app = createPermittedApp({
       readBarrier: async () => {
         throw new SubjectAccessUnavailableError();
@@ -406,24 +394,17 @@ describe("Admin tRPC operation permission", () => {
     expect(response.status).toBe(503);
     expect(response.headers.getSetCookie()).toHaveLength(0);
     expect(app.loadUser).toHaveBeenCalledTimes(0);
-    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
-    expect(app.revokePrincipalSession).toHaveBeenCalledTimes(0);
     expect(app.readBarrier).toHaveBeenCalledTimes(1);
   });
 
-  test("rejects an old session generation and clears cookies despite cleanup failure", async () => {
+  test("rejects an old session generation and clears cookies", async () => {
     const app = createPermittedApp({
-      readBarrier: async () => "20000000-0000-4000-8000-000000000002",
+      readBarrier: async () => 2,
     });
     const response = await app.request();
     expect(response.status).toBe(401);
     expect(response.headers.getSetCookie()).toHaveLength(1);
     expect(app.readBarrier).toHaveBeenCalledTimes(1);
     expect(app.loadUser).toHaveBeenCalledTimes(0);
-    expect(app.revokePrincipalSession).toHaveBeenCalledWith(
-      "30000000-0000-4000-8000-000000000001",
-      "session_generation_stale",
-    );
-    expect(app.revokeUserSessions).toHaveBeenCalledTimes(0);
   });
 });

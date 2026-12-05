@@ -49,18 +49,16 @@ import { createLoginRestriction } from "@backend/identity/login-restriction/logi
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createSubjectAccessLifecycle } from "@backend/identity/subject-access/lifecycle";
-import { createRedisSubjectAccessBarrier } from "@backend/identity/subject-access/redis";
 import { createSubjectAccessRuntime } from "@backend/identity/subject-access/session-kernel";
 import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { createClientSnapshotRepository, createGenericClientRepository } from "@backend/platform/db/client-snapshot";
-import { createSubjectAccessTransitionRepository } from "@backend/platform/db/subject-access-transition";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
@@ -200,19 +198,13 @@ function createAuthApiRoutes(options: {
     });
   }
 
-  const subjectAccess = createRedisSubjectAccessBarrier({ redis, clock, random });
+  const subjectAccess = createSubjectAccessStore({ db, redis, logger });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
     assertOperationActive: (operation) => {
       requireSubjectAccessOperation(operation);
     },
-  });
-  const subjectAccessLifecycle = createSubjectAccessLifecycle({
-    barrier: subjectAccess,
-    logger,
-    random,
-    transitionIntent: createSubjectAccessTransitionRepository(db),
   });
   const { operations, revocation: sessionRevocation } = createSubjectAccessRuntime(kernel, subjectAccess);
   const subjectFacts = createSubjectFactsReader({
@@ -284,9 +276,9 @@ function createAuthApiRoutes(options: {
     ...userDocumentQuery,
     consumeBindingCode: userMobileBinding.consumeBindingCode,
     passwordHelper,
-    revokeUserSessions: ({ reason, onlySubjectAccessTransitionId, subjectIdentifier }) =>
-      sessionRevocation.revokeUserSessions({ subjectId: subjectIdentifier }, reason, { onlySubjectAccessTransitionId }),
-    runSubjectAccessLifecycle: subjectAccessLifecycle.run,
+    revokeUserSessions: ({ reason, subjectIdentifier }) =>
+      sessionRevocation.revokeUserSessions({ subjectId: subjectIdentifier }, reason),
+    invalidateSubjectAccess: subjectAccess.invalidate,
     recordUserDocumentChange: (tx, change) => bindUserDocumentInvalidation(tx).recordChanges([change]),
     uow,
   });
@@ -304,6 +296,7 @@ function createAuthApiRoutes(options: {
       resolveBoundAccount,
       hashUserPassword: passwordHelper.hashUserPassword,
       reserveSubmission: recoveryRateLimit.reserveSubmission,
+      invalidateSubjectAccess: subjectAccess.invalidate,
       revokeForPasswordReset: sessionRevocation.revokeForPasswordReset,
       logger,
       consumeSmsCode: smsChallenge.consume,
@@ -532,7 +525,7 @@ function createAuthApiRoutes(options: {
       auditLogWriter,
       requireAccess: (subjectIdentifier) =>
         operations.run(async (operation) => {
-          await operation.acquireForAuthentication(subjectIdentifier);
+          await operation.acquireForLogin(subjectIdentifier);
         }),
       uow,
       bindParticipants: (tx) => ({

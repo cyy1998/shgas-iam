@@ -245,7 +245,7 @@ test.each([{ callbackType: "managed" }, { callbackType: "business", callbackEndp
   },
 );
 
-test("recovery and responsibility indexes cover pending owners and every target organization", async () => {
+test("responsibility indexes cover every target organization", async () => {
   const { sql } = harness();
   const indexes = await sql`
     SELECT ind.indexrelid::regclass::text AS name, am.amname AS method, ind.indisvalid AS valid,
@@ -255,8 +255,7 @@ test("recovery and responsibility indexes cover pending owners and every target 
     JOIN pg_class idx ON idx.oid = ind.indexrelid
     JOIN pg_am am ON am.oid = idx.relam
     WHERE ind.indexrelid IN (
-      'org_resp_assignment_target_organization_id_idx'::regclass,
-      'subject_access_transition_pending_update_time_idx'::regclass
+      'org_resp_assignment_target_organization_id_idx'::regclass
     )
     ORDER BY name
   `;
@@ -268,14 +267,6 @@ test("recovery and responsibility indexes cover pending owners and every target 
       is_unique: false,
       predicate: null,
       columns: ["target_organization_id"],
-    },
-    {
-      name: "subject_access_transition_pending_update_time_idx",
-      method: "btree",
-      valid: true,
-      is_unique: false,
-      predicate: expect.stringMatching(/status.*pending.*target_state IS NULL/u),
-      columns: ["update_time", "id"],
     },
   ]);
 });

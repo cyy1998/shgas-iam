@@ -12,15 +12,13 @@ import {
 } from "@backend/documents/core/user";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import {
+  createDocumentFactsReader,
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
-  createSubjectFactsRedisInspector,
-  createSubjectFactsRedisPublisher,
 } from "@backend/documents/core/user/subject-facts";
 import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
-  createSubjectAccessAuthorityRepository,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
 import { createGenericClientCache } from "@backend/identity/client-snapshot/generic-cache";
@@ -507,16 +505,13 @@ function createPublicationFixture() {
       invalidation: createUserDocumentInvalidation({ db, lifecycle, jobProducer, clock }),
     }),
   });
-  const publisher = createSubjectFactsRedisPublisher(redis),
-    cache = createSubjectFactsRedisCache(redis);
+  const cache = createSubjectFactsRedisCache(redis);
   const processor = createUserDocumentUpdateProcessor({
     db: pg.db,
     projection: createCurrentUserDocumentProjectionBundle(),
     jobProducer,
-    subjectFactsPublisher: publisher,
-    subjectAccessRepair: { repairSubject: async () => ({ status: "stable" }) },
+    subjectFactsCache: cache,
     clock,
-    logger,
     batchSize: 10,
   });
   async function expandPending() {
@@ -545,12 +540,11 @@ function createPublicationFixture() {
     if (!prepared) throw new Error("Expected a prepared User Document");
     return prepared;
   }
-  return { redis, close, uow, publisher, cache, drain, recoverOutbox, preparePendingRebuild, processor };
+  return { redis, close, uow, cache, drain, recoverOutbox, preparePendingRebuild, processor };
 }
 
 test("source commit, durable Outbox, formal processor, Redis Facts and authenticated HTTP converge to one document", async () => {
-  const { close, uow, publisher, cache, drain } = createPublicationFixture();
-  const authority = createSubjectAccessAuthorityRepository({ db: pg.db, subjectFactsPublisher: publisher });
+  const { close, uow, cache, drain } = createPublicationFixture();
   const facts = createSubjectFactsReader({ db: pg.db, cache });
   const subject = publication(1).subjectIdentifier;
   try {
@@ -570,16 +564,12 @@ test("source commit, durable Outbox, formal processor, Redis Facts and authentic
       await tx.db.update(users).set({ name: "Second published" }).where(eq(users.id, 1));
       await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
     });
-    const pending = await authority.resolve(subject),
-      before = await request("/user-1");
-    expect(pending).toEqual({ accountState: "enabled", factsState: "not_current" });
+    const before = await request("/user-1");
     expect(before.body.data).toEqual(first.body.data);
     await drain();
-    const current = await authority.resolve(subject),
-      detail = await request("/user-1"),
+    const detail = await request("/user-1"),
       matches = await search({ field: "name", op: "eq", value: "Second published" }),
       currentFacts = await facts.read(subject);
-    expect(current).toEqual({ accountState: "enabled", factsState: "current" });
     expect(detail.body.data).toEqual(matches.body.data.items[0]);
     expect(currentFacts).toMatchObject({ sourceVersion: "2", profile: { name: "Second published" } });
     expect(detail.body.data.name).toBe(currentFacts?.profile.name);
@@ -594,7 +584,7 @@ const alphaInheritedRoles = ["alpha:approver", "alpha:reader", globalRole];
 function createCompositeRolePublicationFixture() {
   const fixture = createPublicationFixture();
   const { subjectIdentifier } = publication(1);
-  const inspector = createSubjectFactsRedisInspector(fixture.redis);
+  const factsReader = createDocumentFactsReader({ db: pg.db, cache: fixture.cache });
   const clientService = createGenericClientCache({
     redis: fixture.redis,
     schema: GenericClientRuntimeDtoSchema,
@@ -605,9 +595,8 @@ function createCompositeRolePublicationFixture() {
     request("/search-dsl", { filter, paginate: true, page, pageSize: 1, select: ["employments.roles"] }, client);
 
   async function readRedisFacts() {
-    const [cached] = await inspector.inspectMany([subjectIdentifier]);
-    if (cached?.status !== "valid" || cached.record.kind !== "document")
-      throw new Error("Expected published Redis Facts");
+    const cached = await factsReader.read(subjectIdentifier);
+    if (cached.kind !== "document") throw new Error("Expected published Redis Facts");
     return cached.record;
   }
 

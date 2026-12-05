@@ -9,13 +9,11 @@ import { createClientSecretAuthenticator } from "@backend/identity/client-snapsh
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessBarrier,
   createSubjectAccessOperations,
+  createSubjectAccessStore,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createRedisSubjectAccessStore } from "@backend/identity/subject-access/redis";
-import { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access/session-kernel";
 import { createClientSnapshotRepository } from "@backend/platform/db/client-snapshot";
 import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -138,14 +136,9 @@ async function fixture(
     ...env.sessionKernel,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const barrier = createSubjectAccessBarrier({
-    store: createRedisSubjectAccessStore({ redis }),
-    clock: { nowDate: () => new Date() },
-    random: { uuid: randomUUID },
-  });
+  const store = createSubjectAccessStore({ db: pg.db, redis });
   const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
-    barrier,
-    revocation: createSubjectAccessSessionRevocation(kernel, { run: (callback) => operations.run(callback) }),
+    store,
   });
   const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const issueRoot = async (subject = subjectIdentifier) =>
@@ -939,6 +932,8 @@ test("a recovery code resets the password once and revokes all captured roots an
   expect(await reset.json()).toMatchObject({
     data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
   });
+  const updated = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
+  expect(updated?.accessVersion).toBe(2);
   expect((await f.resolveRoot(root)).status).toBe("terminated");
   expect((await f.resolveRoot(secondRoot)).status).toBe("terminated");
   const fromClient = await f.post(
@@ -1090,6 +1085,8 @@ test("a failed password audit rolls back the password and spends the challenge",
     expect(failure).toBeDefined();
     expect(failure).not.toHaveProperty("err");
     expect((await f.resolveRoot(root)).status).toBe("resolved");
+    const unchanged = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
+    expect(unchanged?.accessVersion).toBe(1);
     await loginToken(await f.passwordLogin());
   } finally {
     await restoreAudit();

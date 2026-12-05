@@ -125,14 +125,10 @@ function runtime(
   const { employment, organizationResponsibility } = createAdminApiCommands({
     source,
     userReader: repositories.user,
+    invalidateSubjectAccess: async () => {},
     sessionRevocation: {
-      prepareUserSessionRevocation: async () => {
+      revokeUserSessions: async () => {
         throw new Error("Unexpected session revocation");
-      },
-    },
-    subjectAccessLifecycle: {
-      run: async () => {
-        throw new Error("Unexpected Subject Access transition");
       },
     },
   });
@@ -149,16 +145,7 @@ function runtime(
   const worker = createUserDocumentWorkerModule({
     db: getPg().db,
     redis: { host: "localhost", port: 6379, db: 0 },
-    subjectFactsRedis: options.factsRedis ?? {
-      async eval() {
-        return 1;
-      },
-    },
-    subjectAccessRepair: {
-      async repairSubject() {
-        return { status: "stable" };
-      },
-    },
+    subjectFactsRedis: options.factsRedis ?? { get: async () => null, setex: async () => "OK", del: async () => 0 },
     logger,
     clock: runtimeClock,
     config: { concurrency: 1, rebuildBatchSize: 10, backfillBatchSize: 10 },
@@ -178,7 +165,7 @@ function runtime(
           async read() {
             return null;
           },
-          async publish() {
+          async write() {
             return { status: "published" };
           },
         },
@@ -516,13 +503,13 @@ test.each([
       if (!row?.document) throw new Error("Expected a published User Document");
       if (previousVersion !== undefined) expect(BigInt(row.sourceVersion)).toBeGreaterThan(BigInt(previousVersion));
       const { document } = row;
+      const facts = await context.readFacts();
       const record = DocumentFactsCacheRecordSchema.parse(
         JSON.parse((await cache.read(row.subjectIdentifier)) ?? "null"),
       );
-      if (record.kind !== "document") throw new Error("Expected a published Facts cache record");
+      if (record.kind !== "document") throw new Error("Expected a read-through Facts cache record");
       expect(record.sourceVersion).toBe(row.sourceVersion);
       expect(record.facts.employments).toEqual(document.employments);
-      const facts = await context.readFacts();
       expect(facts.sourceVersion).toBe(row.sourceVersion);
       expect(facts.employments).toEqual(document.employments);
       expect(
@@ -543,7 +530,8 @@ test.each([
     const original = await readPublication([]);
     const legacy = await readPublishedUserDocument(getPg().db, 1);
     expect(legacy?.document?.employments[0]?.globalRoles).toEqual([]);
-    const emptyCache = createSubjectFactsRedisCache(scope.redis, { keyPrefix: "test:global-role:fallback:" });
+    const emptyCache = createSubjectFactsRedisCache(scope.redis);
+    await emptyCache.invalidate(subject.subjectIdentifier);
     expect(await emptyCache.read(subject.subjectIdentifier)).toBeNull();
     const fallbackReader = createSubjectFactsReader({ db: getPg().db, cache: emptyCache });
     expect(await fallbackReader.read(subject.subjectIdentifier)).toEqual(await context.readFacts());
