@@ -1,6 +1,6 @@
 import { searchOrganizationResponsibilityAssignments } from "@admin/services/organization-responsibility";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
-import { List, Skeleton, Space, Tag, Typography, theme } from "antd";
+import { Button, List, Skeleton, Space, Tag, Typography, theme } from "antd";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -25,26 +25,37 @@ function assignmentPath(employmentId: number, assignmentId?: number) {
 
 export default function EmploymentResponsibilitySummary({
   employmentId,
-  compact = false,
+  compact,
 }: {
   employmentId: number;
   compact?: boolean;
 }) {
+  return <EmploymentSummary key={employmentId} employmentId={employmentId} compact={compact} />;
+}
+
+function EmploymentSummary({ employmentId, compact = false }: { employmentId: number; compact?: boolean }) {
   const { token } = theme.useToken();
   const [result, setResult] = useState<Awaited<ReturnType<typeof searchOrganizationResponsibilityAssignments>> | null>(
     null,
   );
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retrying repeats the current employment query.
   useEffect(() => {
     let cancelled = false;
+    setResult(null);
+    setFailed(false);
     searchOrganizationResponsibilityAssignments({
       employmentId,
       lifecycle: "open",
       limit: 20,
     })
       .then((nextResult) => {
-        if (!cancelled) setResult(nextResult);
+        if (!cancelled) {
+          setResult(nextResult);
+          setFailed(false);
+        }
       })
       .catch(() => {
         if (!cancelled) setFailed(true);
@@ -52,7 +63,7 @@ export default function EmploymentResponsibilitySummary({
     return () => {
       cancelled = true;
     };
-  }, [employmentId]);
+  }, [employmentId, attempt]);
 
   if (!result && !failed) return <Skeleton active title={false} paragraph={{ rows: 1 }} />;
 
@@ -62,7 +73,12 @@ export default function EmploymentResponsibilitySummary({
   return (
     <Space orientation="vertical" size={compact ? 4 : 8} style={{ width: "100%", minWidth: 0 }}>
       {failed ? (
-        <Typography.Text type="danger">组织责任加载失败</Typography.Text>
+        <Space>
+          <Typography.Text type="danger">组织责任加载失败</Typography.Text>
+          <Button size="small" onClick={() => setAttempt((current) => current + 1)}>
+            重试
+          </Button>
+        </Space>
       ) : result?.items.length === 0 ? (
         <Typography.Text type="secondary">暂无组织责任</Typography.Text>
       ) : (

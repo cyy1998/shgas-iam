@@ -1,8 +1,10 @@
 import OrganizationsPage from "@admin/pages/organizations";
+import OrgTree from "@admin/pages/organizations/components/OrgTree";
+import type { OrganizationChildrenPage } from "@admin/services/organization";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
 import { adminCapabilitySummary, currentAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
@@ -64,6 +66,7 @@ it("warns about the subtree check and retains detail after a 409 for open respon
   await user.click(await screen.findByRole("button", { name: /状\s*态/ }));
   await user.click(await screen.findByText(/切为.*暂停/));
   const confirm = await screen.findByRole("button", { name: "确认变更" });
+  expect(screen.getByText(/授权根 A（ROOT-A）切为「暂停」/)).toBeVisible();
   expect(screen.getByText(/服务端将检查该组织及全部下级组织/)).toBeInTheDocument();
   expect(rpc.collectMutationRequests()).toEqual([]);
   await user.click(confirm);
@@ -316,4 +319,215 @@ it.each([true, false])("reports status changes=%s and keeps detail after a delet
   expect(await screen.findByText("已删除")).toBeVisible();
   expect(await screen.findByText("请选择左侧组织查看详情")).toBeVisible();
   expect(inputs("admin.organization.delete")).toHaveLength(2);
+});
+
+it("starts each edit, root create and child create form with its own initial values", async () => {
+  const other = scopedOrganizationRoots[1];
+  const { user, inputs } = await mountOrganization({
+    "admin.organization.detail": ({ orgCode }) =>
+      orgCode === other.orgCode ? { ...organization, ...other } : organization,
+    "admin.organization.update": () => done,
+  });
+  const name = (dialog: Awaited<ReturnType<typeof findModal>>) => dialog.getByRole("textbox", { name: "组织名称" });
+  const cancel = async (dialog: Awaited<ReturnType<typeof findModal>>) => {
+    await user.click(dialog.getByRole("button", { name: /取\s*消/ }));
+  };
+
+  const edit = await editOrganization();
+  fillField(name(edit), "未保存的组织 A");
+  await cancel(edit);
+  await user.click(screen.getByRole("button", { name: "新建根组织" }));
+  const createRoot = await findModal("新建根组织");
+  expect(name(createRoot)).toHaveValue("");
+  fillField(name(createRoot), "未保存的根组织");
+  await cancel(createRoot);
+  await user.click(screen.getByRole("button", { name: /下级组织/ }));
+  const createChild = await findModal("新建下级组织");
+  expect(name(createChild)).toHaveValue("");
+  expect(createChild.getByRole("textbox", { name: "上级组织" })).toHaveValue(root.orgCode);
+  await cancel(createChild);
+
+  await user.click(screen.getByText("(ROOT-B)"));
+  await screen.findByRole("heading", { name: /授权根 B/ });
+  const editOther = await editOrganization();
+  expect(name(editOther)).toHaveValue(other.orgName);
+  expect(editOther.getByRole("textbox", { name: "组织编码" })).toHaveValue(other.orgCode);
+  fireEvent.click(editOther.getByRole("button", { name: /确\s*定/ }));
+  await waitFor(() =>
+    expect(inputs("admin.organization.update")).toEqual([
+      { orgCode: other.orgCode, data: { orgName: other.orgName, orgType: other.orgType } },
+    ]),
+  );
+});
+
+it("keeps a late detail and children response out of the next selection and retries its failed detail", async () => {
+  const other = scopedOrganizationRoots[1];
+  const formerChild = { ...root, orgCode: "FORMER", orgName: "组织 A 的下级" };
+  const pendingDetail = Promise.withResolvers<typeof organization>();
+  const pendingChildren = Promise.withResolvers<ReturnType<typeof children>>();
+  let nextReads = 0;
+  const rpc = mockAdminRpc({
+    "admin.organization.children": ({ parentOrgCode }) => {
+      if (parentOrgCode === root.orgCode) return pendingChildren.promise;
+      if (parentOrgCode === other.orgCode) return rpcFailure(503, undefined, "下级组织暂时不可用");
+      return children(parentOrgCode);
+    },
+    "admin.organization.detail": ({ orgCode }) =>
+      orgCode === root.orgCode
+        ? pendingDetail.promise
+        : ++nextReads === 1
+          ? rpcFailure(503, undefined, "组织详情暂时不可用")
+          : { ...organization, ...other },
+    "admin.organization.selector": () => [],
+  });
+  server.use(rpc.handler);
+  const { user } = render(<OrganizationsPage />);
+  await user.click(await screen.findByText("(ROOT-A)"));
+  await waitFor(() =>
+    expect(rpc.requests.some(({ procedure }) => procedure === "admin.organization.detail")).toBe(true),
+  );
+  expect(screen.queryByText("请选择左侧组织查看详情")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /编\s*辑/ })).not.toBeInTheDocument();
+  await user.click(screen.getByText("(ROOT-B)"));
+  expect(await screen.findByText("组织详情暂时不可用")).toBeVisible();
+  expect(screen.getByRole("button", { name: /重\s*试/ })).toBeVisible();
+  await user.click(screen.getByText("(ROOT-B)"));
+  await screen.findByRole("heading", { name: /授权根 B/ });
+  await act(async () => {
+    pendingDetail.resolve(organization);
+    pendingChildren.resolve({ ...children(root.orgCode), result: [formerChild], total: 1 });
+  });
+  expect(await screen.findByText("无下级组织")).toBeVisible();
+  expect(screen.queryByText(formerChild.orgName)).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /授权根 B/ })).toBeVisible();
+});
+
+it("retries a search, reveals a deep result and preserves the tree through definition and edit refreshes", async () => {
+  const parent = { ...root, isLeaf: false };
+  const section = { ...root, id: 11, orgCode: "SECTION", orgName: "中间组织", isLeaf: false };
+  const group = { ...root, id: 12, orgCode: "GROUP", orgName: "搜索目标" };
+  let rootReads = 0;
+  let searchReads = 0;
+  let name = group.orgName;
+  const rpc = mockAdminRpc({
+    "admin.organization.children": ({ parentOrgCode }) => {
+      let result: typeof scopedOrganizationRoots;
+      if (parentOrgCode === null) {
+        if (++rootReads === 1) return rpcFailure(503, undefined, "组织树暂时不可用");
+        result = [parent];
+      } else if (parentOrgCode === parent.orgCode) result = [section];
+      else if (parentOrgCode === section.orgCode) result = [{ ...group, orgName: name }];
+      else result = [];
+      return { result, total: result.length, pageNum: 1, pageSize: 50 };
+    },
+    "admin.organization.search": () =>
+      ++searchReads === 1 ? rpcFailure(503, undefined, "组织搜索暂时不可用") : { result: [group], total: 1 },
+    "admin.organization.selector": () => [{ ...group, fullPath: [parent, section, group] }],
+    "admin.organization.detail": () => ({ ...organization, ...group, orgName: name }),
+    "admin.organization.update": ({ data }) => {
+      name = data.orgName ?? name;
+      return done;
+    },
+  });
+  server.use(rpc.handler);
+  const { user } = render(<OrganizationsPage />);
+  const retry = () => user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  expect(await screen.findAllByText("组织树暂时不可用")).not.toHaveLength(0);
+  expect(screen.queryByText("暂无组织数据")).not.toBeInTheDocument();
+  await retry();
+  await screen.findByText("(ROOT-A)");
+
+  const search = screen.getByRole("searchbox", { name: "搜索组织名称或编码" });
+  fillField(search, "目标");
+  expect(await screen.findByText("组织搜索暂时不可用")).toBeVisible();
+  expect(screen.queryByText("无匹配结果")).not.toBeInTheDocument();
+  await retry();
+  await screen.findByText("搜索目标");
+  fillField(search, "目标 ");
+  await user.click(screen.getByText("搜索目标"));
+  const tree = within(screen.getByRole("tree"));
+  expect(await tree.findByText("(GROUP)")).toBeVisible();
+  expect(tree.getByText("(GROUP)").closest("[role=treeitem]")).toHaveAttribute("aria-selected", "true");
+  expect(tree.getByText("(SECTION)")).toBeVisible();
+  expect(searchReads).toBe(2);
+
+  await user.click(screen.getByRole("button", { name: "自定义属性" }));
+  const definitions = await findModal("自定义属性定义");
+  await user.click(definitions.getByRole("button", { name: "关闭" }));
+  const edit = await editOrganization();
+  expect(rootReads).toBe(2);
+  expect(tree.getByText("(GROUP)")).toBeVisible();
+  fillField(edit.getByRole("textbox", { name: "组织名称" }), "已改名的搜索目标");
+  fireEvent.click(edit.getByRole("button", { name: /确\s*定/ }));
+  expect(await screen.findByRole("heading", { name: /已改名的搜索目标/ })).toBeVisible();
+  await waitFor(() => {
+    const refreshedTree = within(screen.getByRole("tree"));
+    expect(refreshedTree.getByText("已改名的搜索目标")).toBeVisible();
+    expect(refreshedTree.getByText("(SECTION)")).toBeVisible();
+  });
+});
+
+it("disables write actions while enabling an organization and submits once", async () => {
+  const pending = Promise.withResolvers<typeof done>();
+  const { user, inputs } = await mountOrganization({
+    "admin.organization.detail": () => ({ ...organization, status: OrganizationStatus.Pause }),
+    "admin.organization.updateStatus": () => pending.promise,
+  });
+  const status = () => screen.getByRole("button", { name: /状\s*态/ });
+  await user.hover(status());
+  await user.click(await screen.findByText("切为「正常」"));
+  expect(status()).toBeDisabled();
+  expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeDisabled();
+  await user.click(status());
+  await act(async () => pending.resolve(done));
+  expect(await screen.findByText("状态已更新")).toBeVisible();
+  expect(inputs("admin.organization.updateStatus")).toEqual([
+    { orgCode: root.orgCode, status: OrganizationStatus.Enable },
+  ]);
+});
+
+it("discards lazy children that arrive after the tree is refreshed", async () => {
+  const parent = { ...root, isLeaf: false };
+  const former = { ...root, orgCode: "OLD", orgName: "刷新前的下级" };
+  const current = { ...root, orgCode: "NEW", orgName: "刷新后的下级" };
+  const pending = Promise.withResolvers<OrganizationChildrenPage>();
+  const loadChildrenPage = vi.fn(async (parentOrgCode: string | null) => {
+    if (parentOrgCode === null) return { ...children(null), result: [parent], total: 1 };
+    return refreshed ? { ...children(parentOrgCode), result: [current], total: 1 } : pending.promise;
+  });
+  let refreshed = false;
+  const onSelect = vi.fn();
+  const { rerender } = render(<OrgTree loadChildrenPage={loadChildrenPage} onSelect={onSelect} />);
+  const toggle = (await screen.findByText("(ROOT-A)")).closest("[role=treeitem]")?.querySelector(".ant-tree-switcher");
+  if (!toggle) throw new Error("Missing organization tree expander");
+  fireEvent.click(toggle);
+  await waitFor(() => expect(loadChildrenPage).toHaveBeenCalledWith(parent.orgCode, 1));
+  refreshed = true;
+  rerender(<OrgTree loadChildrenPage={loadChildrenPage} onSelect={onSelect} reloadSeq={1} />);
+  expect(await screen.findByText("(NEW)")).toBeVisible();
+  await act(async () => pending.resolve({ ...children(parent.orgCode), result: [former], total: 1 }));
+  expect(screen.queryByText("(OLD)")).not.toBeInTheDocument();
+  expect(screen.getByText("(NEW)")).toBeVisible();
+});
+
+it("requests a load-more page once and keeps overlapping organization codes unique", async () => {
+  const other = scopedOrganizationRoots[1];
+  const pending = Promise.withResolvers<OrganizationChildrenPage>();
+  const loadChildrenPage = vi.fn(async (_parentOrgCode: string | null, pageNum: number) =>
+    pageNum === 1 ? { result: [root], total: 3, pageNum, pageSize: 1, pages: 3 } : pending.promise,
+  );
+  render(<OrgTree loadChildrenPage={loadChildrenPage} onSelect={vi.fn()} />);
+  const more = await screen.findByText(/加载更多/);
+  act(() => {
+    fireEvent.click(more);
+    fireEvent.click(more);
+  });
+  expect(screen.getByLabelText("正在加载更多组织")).toBeVisible();
+  expect(loadChildrenPage.mock.calls).toEqual([
+    [null, 1],
+    [null, 2],
+  ]);
+  await act(async () => pending.resolve({ result: [root, other], total: 3, pageNum: 2, pageSize: 1, pages: 3 }));
+  expect(await screen.findByText("(ROOT-B)")).toBeVisible();
+  expect(screen.getAllByText("(ROOT-A)")).toHaveLength(1);
 });

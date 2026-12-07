@@ -83,7 +83,6 @@ export default function OrganizationResponsibilityAssignmentsPage() {
         <Alert type="error" showIcon message="责任任命链接参数无效" description="请检查筛选条件或详情链接。" />
       ) : (
         <OrganizationResponsibilityAssignmentModule
-          key={location.search}
           host={{
             kind: "global",
             state,

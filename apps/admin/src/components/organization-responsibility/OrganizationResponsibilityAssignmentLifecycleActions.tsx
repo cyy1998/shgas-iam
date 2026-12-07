@@ -1,28 +1,37 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
+import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
 import { StopOutlined } from "@ant-design/icons";
 import {
-  type AdminOrganizationResponsibilityAllowedActions,
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
 } from "@iam/contracts-directory";
 import { Button, Modal, theme } from "antd";
+import { formatOrganizationResponsibilityType } from "./organizationResponsibilityPresentation";
 
 export default function OrganizationResponsibilityAssignmentLifecycleActions({
   loading,
-  allowedActions,
+  assignment,
   onCommand,
 }: {
   loading: boolean;
-  allowedActions: AdminOrganizationResponsibilityAllowedActions;
+  assignment: OrganizationResponsibilityAssignmentView;
   onCommand: (command: OrganizationResponsibilityAssignmentLifecycleCommandType) => Promise<void>;
 }) {
   const { token } = theme.useToken();
+  const { allowedActions, targetOrganization, typeCode, holder } = assignment;
   if (!allowedActions.pause.allowed && !allowedActions.resume.allowed && !allowedActions.end.allowed) return null;
 
   const confirmEnd = () => {
     Modal.confirm({
       title: "结束责任任命？",
-      content: "结束后不可恢复；如需重新任命，必须创建新的责任任命。",
+      content: (
+        <>
+          <p>{`目标组织：${targetOrganization.orgName}（${targetOrganization.orgCode}）`}</p>
+          <p>{`责任类型：${formatOrganizationResponsibilityType(typeCode)}`}</p>
+          <p>{`持有人：${holder.user.name}（${holder.user.username}），${holder.organization.orgName} / ${holder.position.posName}`}</p>
+          <p>结束后不可恢复；如需重新任命，必须创建新的责任任命。</p>
+        </>
+      ),
       okText: "确认结束",
       okButtonProps: { danger: true },
       cancelText: "取消",

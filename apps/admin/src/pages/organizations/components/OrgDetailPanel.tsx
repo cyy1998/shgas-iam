@@ -10,24 +10,29 @@ import {
   type OrganizationTreeNode,
   updateOrganizationStatus,
 } from "@admin/services/organization";
+import { LoadingOutlined } from "@ant-design/icons";
 import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts-core";
-import { Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
+import { Alert, Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { useRef, useState } from "react";
 import styles from "../OrganizationsPage.module.less";
 import OrganizationResponsibilityAssignmentsPanel from "./OrganizationResponsibilityAssignmentsPanel";
 
 type Props = {
   loading: boolean;
   detail: OrganizationDetailVo | null;
+  selectedCode?: string;
+  detailError?: string | null;
+  retryDetail?: () => void;
   pathLabel?: string;
   childrenPage: OrganizationChildrenPage | null;
   childrenLoading: boolean;
   onChildrenPageChange: (pageNum: number, pageSize: number) => void;
   onEdit: () => void;
-  onCreateChild: () => void;
+  onCreateChild: (parentCode: string) => void;
   onSelectChild: (orgCode: string) => void;
   onChanged: () => void;
-  onDeleted?: () => void;
+  onDeleted?: (orgCode: string) => void;
 };
 
 const childColumns = (onSelectChild: (orgCode: string) => void): ColumnsType<OrganizationTreeNode> => [
@@ -52,6 +57,9 @@ const childColumns = (onSelectChild: (orgCode: string) => void): ColumnsType<Org
 export default function OrgDetailPanel({
   loading,
   detail,
+  selectedCode,
+  detailError,
+  retryDetail,
   pathLabel,
   childrenPage,
   childrenLoading,
@@ -63,10 +71,18 @@ export default function OrgDetailPanel({
   onDeleted,
 }: Props) {
   const access = useAccess();
+  const [statusLoading, setStatusLoading] = useState(false);
+  const statusInFlightRef = useRef(false);
   if (!detail) {
     return (
       <div style={{ padding: "40px 16px" }}>
-        <Empty description="请选择左侧组织查看详情" />
+        {loading ? (
+          <Spin />
+        ) : detailError ? (
+          <Alert type="error" showIcon title={detailError} action={<Button onClick={retryDetail}>重试</Button>} />
+        ) : (
+          <Empty description="请选择左侧组织查看详情" />
+        )}
       </div>
     );
   }
@@ -88,14 +104,23 @@ export default function OrgDetailPanel({
     message.error(err instanceof Error ? err.message : "操作失败");
   };
 
-  const onStatusChange = async (status: number) => {
+  const actionsDisabled = loading || statusLoading || (selectedCode !== undefined && detail.orgCode !== selectedCode);
+
+  const onStatusChange = async ({ value: status, label }: ReturnType<typeof getOrganizationStatusOptions>[number]) => {
+    if (actionsDisabled || statusInFlightRef.current) return;
     const mutate = async () => {
+      if (statusInFlightRef.current) return;
+      statusInFlightRef.current = true;
+      setStatusLoading(true);
       try {
         const outcome = await updateOrganizationStatus(detail.orgCode, status);
         message.success(outcome.changed ? "状态已更新" : "无需修改");
         onChanged();
       } catch (err) {
         handleError(err);
+      } finally {
+        statusInFlightRef.current = false;
+        setStatusLoading(false);
       }
     };
     if (status === OrganizationStatus.Enable) {
@@ -104,7 +129,7 @@ export default function OrgDetailPanel({
     }
     Modal.confirm({
       title: "确认变更组织状态？",
-      content: "服务端将检查该组织及全部下级组织；任一组织仍是开放责任任命目标时，本次变更会被阻止。",
+      content: `将 ${detail.orgName}（${detail.orgCode}）切为「${label}」。服务端将检查该组织及全部下级组织；任一组织仍是开放责任任命目标时，本次变更会被阻止。`,
       okText: "确认变更",
       onOk: mutate,
     });
@@ -119,7 +144,8 @@ export default function OrgDetailPanel({
         try {
           const outcome = await deleteOrganization(detail.orgCode);
           message.success(outcome.changed ? "已删除" : "无需修改");
-          (onDeleted ?? onChanged)();
+          if (onDeleted) onDeleted(detail.orgCode);
+          else onChanged();
         } catch (err) {
           handleError(err);
         }
@@ -137,8 +163,11 @@ export default function OrgDetailPanel({
           </h3>
           <StatusTag domain="org" status={detail.status} />
         </Space>
-        <Space className={styles.actions}>
-          <AuthorizationActionButton decision={detail.allowedActions.createChild} onClick={onCreateChild}>
+        <fieldset className={styles.actions} disabled={actionsDisabled}>
+          <AuthorizationActionButton
+            decision={detail.allowedActions.createChild}
+            onClick={() => onCreateChild(detail.orgCode)}
+          >
             + 下级组织
           </AuthorizationActionButton>
           <AuthorizationActionButton type="primary" decision={detail.allowedActions.edit} onClick={onEdit}>
@@ -152,16 +181,17 @@ export default function OrgDetailPanel({
                 .map((o) => ({
                   key: String(o.value),
                   label: `切为「${o.label}」`,
-                  onClick: () => onStatusChange(o.value),
+                  disabled: actionsDisabled,
+                  onClick: () => onStatusChange(o),
                 })),
             }}
           >
-            状态
+            {statusLoading && <LoadingOutlined />} 状态
           </AuthorizationActionDropdown>
           <AuthorizationActionButton danger decision={detail.allowedActions.delete} onClick={onDelete}>
             删除
           </AuthorizationActionButton>
-        </Space>
+        </fieldset>
       </div>
 
       <Tabs

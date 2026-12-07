@@ -1,6 +1,6 @@
 import StatusTag from "@admin/components/StatusTag";
 import { type OrganizationVo, searchOrganizations } from "@admin/services/organization";
-import { Empty, Input, List, Spin } from "antd";
+import { Alert, Button, Empty, Input, List, Spin } from "antd";
 import { useEffect, useState } from "react";
 
 type Props = {
@@ -22,7 +22,7 @@ export default function OrgSearchPanel({ onSelect }: Props) {
       />
       {text ? (
         <OrgSearchResults
-          key={keyword}
+          key={text}
           text={text}
           onSelect={(orgCode) => {
             onSelect(orgCode);
@@ -42,7 +42,10 @@ type ResultsProps = {
 function OrgSearchResults({ text, onSelect }: ResultsProps) {
   const [results, setResults] = useState<OrganizationVo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retrying repeats the current search.
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(async () => {
@@ -56,6 +59,8 @@ function OrgSearchResults({ text, onSelect }: ResultsProps) {
           },
         });
         if (!cancelled) setResults(data.result);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "搜索组织失败");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -65,7 +70,7 @@ function OrgSearchResults({ text, onSelect }: ResultsProps) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [text, attempt]);
 
   return (
     <div
@@ -80,6 +85,23 @@ function OrgSearchResults({ text, onSelect }: ResultsProps) {
         <div style={{ padding: 12, textAlign: "center" }}>
           <Spin size="small" />
         </div>
+      ) : error ? (
+        <Alert
+          type="error"
+          showIcon
+          title={error}
+          action={
+            <Button
+              onClick={() => {
+                setError(null);
+                setLoading(true);
+                setAttempt((current) => current + 1);
+              }}
+            >
+              重试
+            </Button>
+          }
+        />
       ) : results.length === 0 ? (
         <Empty style={{ padding: 12 }} image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配结果" />
       ) : (

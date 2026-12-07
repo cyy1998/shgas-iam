@@ -30,8 +30,6 @@ export default function OrganizationResponsibilityAssignmentFormModal({
   onFailure,
   onSuccess,
 }: Props) {
-  const [messageApi, messageContextHolder] = message.useMessage();
-
   return (
     <ModalForm<FormValues>
       title="新建责任任命"
@@ -53,18 +51,16 @@ export default function OrganizationResponsibilityAssignmentFormModal({
             typeCode: values.typeCode,
             employmentId: values.employmentId,
           });
-          messageApi.success("责任任命已创建");
-          onOpenChange(false);
+          message.success("责任任命已创建");
           onSuccess(created.result.id);
           return true;
         } catch (error) {
-          messageApi.error(error instanceof Error ? error.message : "创建责任任命失败");
+          message.error(error instanceof Error ? error.message : "创建责任任命失败");
           await onFailure();
           return false;
         }
       }}
     >
-      {messageContextHolder}
       {orgCode ? (
         <Alert type="info" showIcon title={`目标组织：${orgCode}`} style={{ marginBottom: 16 }} />
       ) : (
