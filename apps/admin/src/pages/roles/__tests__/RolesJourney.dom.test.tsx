@@ -242,6 +242,74 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
 
 describe("Role mutations", () => {
   registerRoleMutationFixture();
+  it.each(["delete", "reset"])("returns to page one after %s from page two", async (action) => {
+    const lastRole = { ...role, id: 2, roleCode: "last", roleName: "末页角色" };
+    let deleted = false;
+    const rpc = mockAdminRpc({
+      "admin.role.search": ({ pageNum }) => ({
+        result: pageNum === 2 ? (deleted ? [] : [lastRole]) : [role],
+        total: deleted ? 20 : 21,
+      }),
+      "admin.role.delete": () => {
+        deleted = true;
+        return { changed: true, result: null };
+      },
+    });
+    server.use(rpc.handler);
+    const { user } = await page();
+    if (action === "reset") {
+      const search = screen.getByPlaceholderText("搜索角色编码或名称");
+      fill(search, "角色");
+      await user.type(search, "{Enter}");
+      await waitFor(() =>
+        expect(rpc.requests.at(-1)?.input).toMatchObject({ conditions: { fuzzyConditions: { text: "角色" } } }),
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    await screen.findByText(lastRole.roleName);
+    if (action === "delete") {
+      await user.click(screen.getByRole("button", { name: "删除" }));
+      await confirmModal(`删除角色 ${lastRole.roleName}？`);
+    } else {
+      await user.click(screen.getByRole("button", { name: /重\s*置/ }));
+    }
+    expect(await screen.findByText(role.roleName)).toBeVisible();
+    expect(rpc.requests.at(-1)?.input).toMatchObject({ pageNum: 1, conditions: { fuzzyConditions: {} } });
+  });
+
+  it("retries a failed initial role detail read inside the drawer", async () => {
+    reads.detail.mockReturnValueOnce(rpcFailure(503, undefined, "详情不可用"));
+    const { user } = await page();
+    await user.click(screen.getByRole("button", { name: "详情" }));
+    const drawer = within(await screen.findByRole("dialog"));
+    expect(await drawer.findByText("详情不可用")).toBeVisible();
+    await user.click(drawer.getByRole("button", { name: /重\s*试/ }));
+    expect(await drawer.findByRole("region", { name: "基本信息" })).toBeVisible();
+  });
+
+  it("retries a failed member search without discarding the search term", async () => {
+    let attempts = 0;
+    const rpc = mockAdminRpc({
+      "admin.role.search": ({ conditions }) => {
+        if (conditions.fuzzyConditions.text !== "阅读") return { result: [composite], total: 1, pages: 1 };
+        return ++attempts === 1 ? rpcFailure(503) : { result: [{ ...role, id: 2 }], total: 1, pages: 1 };
+      },
+      "admin.role.detail": () => composite,
+      "admin.role.assignments.search": () => ({ result: [], total: 0 }),
+    });
+    server.use(rpc.handler);
+    const { user } = render(<RolesPage />);
+    await user.click(await screen.findByRole("button", { name: "编辑" }));
+    const picker = await screen.findByRole("combobox", { name: "添加直接成员" });
+    await user.click(picker);
+    fill(picker, "阅读");
+    expect(await screen.findByText("成员角色加载失败")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(attempts).toBe(2));
+    await user.click(await screen.findByText(/阅读角色（reader）/));
+    expect(within(screen.getByRole("region", { name: "直接成员" })).getByText(role.roleName)).toBeVisible();
+  });
+
   it("lists Global Roles with no Client and filters by Role type", async () => {
     const globalRole: RoleDetailVo = {
       ...role,
@@ -303,6 +371,30 @@ describe("Role mutations", () => {
       await waitFor(() => expect(screen.queryByRole("menuitem", { name: "切为「暂停」" })).not.toBeInTheDocument());
       expect(requests).toHaveLength(1);
     }
+  });
+
+  it("disables only the role with a pending status update", async () => {
+    const gate = Promise.withResolvers<{ changed: true; result: null }>();
+    const otherRole = { ...role, id: 2, roleCode: "other", roleName: "其他角色" };
+    const rpc = mockAdminRpc({
+      "admin.role.search": () => ({ result: [role, otherRole], total: 2 }),
+      "admin.role.updateStatus": () => gate.promise,
+    });
+    server.use(rpc.handler);
+    const { user } = await page();
+    const target = within(screen.getByRole("row", { name: /阅读角色/ })).getByRole("button", { name: "状态" });
+    const other = within(screen.getByRole("row", { name: /其他角色/ })).getByRole("button", { name: "状态" });
+    try {
+      await user.hover(target);
+      await user.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      await waitFor(() => expect(target).toBeDisabled());
+      expect(other).toBeEnabled();
+      await user.click(target);
+    } finally {
+      gate.resolve({ changed: true, result: null });
+    }
+    expect(await screen.findByText("状态已更新")).toBeVisible();
+    expect(rpc.collectMutationRequests()).toHaveLength(1);
   });
 
   it("keeps a rejected role visible and confirms deletion again on retry", async () => {

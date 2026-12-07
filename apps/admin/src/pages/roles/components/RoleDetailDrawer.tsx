@@ -13,10 +13,12 @@ import {
   updateRole,
   updateRoleAssignmentScope,
 } from "@admin/services/role";
+import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import {
+  Alert,
   Button,
   ConfigProvider,
   Drawer,
@@ -50,8 +52,13 @@ export default function RoleDetailDrawer(props: Props) {
 function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, initialEditing = false }: Props) {
   const { token } = theme.useToken();
   const assignmentActionRef = useRef<ActionType>(undefined);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(false);
+  const togglingAssignmentIdsRef = useRef(new Set<number>());
+  const [togglingAssignmentIds, setTogglingAssignmentIds] = useState<ReadonlySet<number>>(new Set());
   const [detail, setDetail] = useState<RoleDetailVo | null>(null);
   const [loading, setLoading] = useState(open && roleCode !== null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [assignmentFormOpen, setAssignmentFormOpen] = useState(false);
   const [editing, setEditing] = useState(initialEditing);
   const [saving, setSaving] = useState(false);
@@ -59,29 +66,39 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
 
   const handleError = useCallback((err: unknown) => message.error(err instanceof Error ? err.message : "操作失败"), []);
 
-  const load = useCallback(async () => {
-    if (!open || !roleCode) return;
-    setLoading(true);
-    try {
-      setDetail(await getRole(roleCode));
-    } finally {
-      setLoading(false);
-    }
-  }, [open, roleCode]);
+  const load = useCallback(
+    async (refreshFailurePrefix?: string) => {
+      if (!open || !roleCode || !mountedRef.current) return;
+      const sequence = ++requestSeqRef.current;
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const nextDetail = await getRole(roleCode);
+        if (sequence === requestSeqRef.current) setDetail(nextDetail);
+      } catch (error) {
+        if (sequence !== requestSeqRef.current) return;
+        const description = error instanceof Error ? error.message : "请稍后重试";
+        if (refreshFailurePrefix) message.error(`${refreshFailurePrefix}：${description}`);
+        else setLoadError(description);
+      } finally {
+        if (sequence === requestSeqRef.current) setLoading(false);
+      }
+    },
+    [open, roleCode],
+  );
 
   useEffect(() => {
-    void load().catch((error: unknown) => {
-      handleError(error);
-      setDetail(null);
-    });
-  }, [load, handleError]);
+    mountedRef.current = true;
+    void load();
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, [load]);
 
   const reloadAssignments = () => {
     assignmentActionRef.current?.reload();
-    void load().catch((error: unknown) => {
-      handleError(error);
-      setDetail(null);
-    });
+    void load("角色详情刷新失败");
     void onChanged();
   };
 
@@ -98,11 +115,7 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
         return false;
       }
       setEditing(false);
-      try {
-        await load();
-      } catch (error) {
-        message.error(`角色已保存，但详情刷新失败：${error instanceof Error ? error.message : "请稍后重试"}`);
-      }
+      await load("角色已保存，但详情刷新失败");
       try {
         await onChanged();
       } catch (error) {
@@ -133,13 +146,19 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
   };
 
   const onToggleScope = async (row: RoleAssignmentVo) => {
-    if (!detail) return;
+    const pending = togglingAssignmentIdsRef.current;
+    if (!detail || pending.has(row.id)) return;
+    pending.add(row.id);
+    setTogglingAssignmentIds(new Set(pending));
     try {
       const outcome = await updateRoleAssignmentScope(detail.roleCode, row.id, !row.includeDescendants);
       message.success(outcome.changed ? "作用范围已更新" : "无需修改");
       reloadAssignments();
     } catch (err) {
       handleError(err);
+    } finally {
+      pending.delete(row.id);
+      setTogglingAssignmentIds(new Set(pending));
     }
   };
 
@@ -204,6 +223,8 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
               key="scope"
               type="link"
               size="small"
+              loading={togglingAssignmentIds.has(row.id)}
+              disabled={togglingAssignmentIds.has(row.id)}
               style={{ paddingInline: 0, fontSize: 13, fontWeight: 400 }}
               onClick={() => onToggleScope(row)}
             >
@@ -254,7 +275,16 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
         }
       >
         {loading && !detail ? <Skeleton active /> : null}
-        {!loading && !detail ? <Empty /> : null}
+        {loadError ? (
+          <Alert
+            type="error"
+            showIcon
+            title="角色详情加载失败"
+            description={loadError}
+            action={<Button onClick={() => void load()}>重试</Button>}
+          />
+        ) : null}
+        {!loading && !detail && !loadError ? <Empty /> : null}
         {detail ? (
           <Tabs
             activeKey={activeTab}
@@ -364,6 +394,20 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
                                 },
                               },
                             });
+                            const fallback = resolveEmptyPageFallback({
+                              current,
+                              pageSize,
+                              total: data.total,
+                              itemCount: data.result.length,
+                            });
+                            if (
+                              fallback !== null &&
+                              fallback < current &&
+                              assignmentActionRef.current?.pageInfo?.current === current
+                            ) {
+                              assignmentActionRef.current.setPageInfo?.({ current: fallback, total: data.total });
+                              return { data: [], total: data.total, success: false };
+                            }
                             return {
                               data: data.result,
                               total: data.total,
