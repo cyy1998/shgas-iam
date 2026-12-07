@@ -1,13 +1,13 @@
 import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
-import { ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
 import { adminClientDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { render, screen, waitFor, within } from "~admin/test/render";
 import { registerAdminAppLifecycle, renderAdminApp } from "~admin/test/render-app";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
@@ -31,16 +31,11 @@ const configured: ClientSsoDetail = {
   ...initial,
   ssoConfig: {
     protocol: ClientSsoProtocol.CustomSso,
-    callbackType: ClientSsoCallbackType.Business,
-    callbackEndpoint: "https://business.example/cb",
+    callbackEndpoints: ["https://business.example/cb"],
     validRedirectUrls: ["https://business.example/*"],
     subjectClaims: ["subjectIdentifier"],
   },
 };
-
-function fillCallback(url: string) {
-  fireEvent.change(screen.getByLabelText("回调地址"), { target: { value: url } });
-}
 
 const saveButton = () => screen.getByRole("button", { name: "保存协议及配置" });
 const unknownResult = /操作未确认成功，可能已经生效/;
@@ -128,8 +123,9 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
   await user.click(enable);
   expect(await screen.findByRole("button", { name: "停用 SSO" })).toBeEnabled();
   await select("SSO 协议", "Custom SSO");
-  await select("回调类型", "业务回调");
-  fillCallback("https://business.example/cb");
+  const callbacks = screen.getByLabelText("回调地址");
+  await user.type(callbacks, "https://business.example/cb{Enter}");
+  await user.type(callbacks, "https://business.example/alternate-cb{Enter}");
   await user.type(screen.getByLabelText("Redirect URIs", { exact: true }), "https://business.example/*{Enter}");
   await user.click(saveButton());
   await waitFor(() => expect(current.ssoConfig?.protocol).toBe(ClientSsoProtocol.CustomSso));
@@ -159,8 +155,7 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
         data: {
           config: {
             protocol: ClientSsoProtocol.CustomSso,
-            callbackType: ClientSsoCallbackType.Business,
-            callbackEndpoint: "https://business.example/cb",
+            callbackEndpoints: ["https://business.example/cb", "https://business.example/alternate-cb"],
             validRedirectUrls: ["https://business.example/*"],
             subjectClaims: ["subjectIdentifier"],
           },
@@ -185,15 +180,15 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   });
   server.use(mockCurrentAdminUser(), rpc.handler);
   const app = openSso();
-  await screen.findByLabelText("回调地址");
-  fillCallback("https://business.example/new");
+  await app.user.type(await screen.findByLabelText("回调地址"), "https://business.example/new{Enter}");
   await app.user.click(saveButton());
   expect(await screen.findByText(unknownResult)).toBeVisible();
   await waitFor(() => expect(saveButton()).toBeDisabled());
   await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
   app.unmount();
   openSso();
-  expect(await screen.findByLabelText("回调地址")).toHaveValue("https://business.example/new");
+  expect(await screen.findByTitle("https://business.example/new")).toBeVisible();
+  expect(screen.getByTitle("https://business.example/cb")).toBeVisible();
   expect(saveButton()).toBeDisabled();
   expect(rpc.collectMutationRequests()).toHaveLength(1);
 });
@@ -201,20 +196,23 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
 it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
   "preserves drafts through refresh and blocks other actions and navigation at %s",
   async (entry) => {
-    const rpc = mockAdminRpc({ "admin.clientSso.detail": () => configured });
+    let current = configured;
+    const rpc = mockAdminRpc({ "admin.clientSso.detail": () => current });
     server.use(mockCurrentAdminUser(), rpc.handler);
     const { user } = renderAdminApp(entry);
     const callback = await screen.findByLabelText("回调地址");
-    fillCallback("https://business.example/draft");
+    await user.type(callback, "https://business.example/draft{Enter}");
     const rotate = screen.getByRole("button", { name: "轮换 SSO Secret" });
     const enable = screen.getByRole("button", { name: "启用 SSO" });
+    const read = screen.getByRole("button", { name: "读取当前 Secret" });
     expect(rotate).toBeDisabled();
     expect(enable).toBeDisabled();
+    expect(read).toBeEnabled();
+    current = { ...current, allowedActions: { ...current.allowedActions, readSecret: false } };
     await user.click(screen.getByRole("button", { name: "刷新详情" }));
-    await waitFor(() =>
-      expect(rpc.requests.filter(({ procedure }) => procedure === "admin.clientSso.detail")).toHaveLength(2),
-    );
-    expect(callback).toHaveValue("https://business.example/draft");
+    await waitFor(() => expect(read).toBeDisabled());
+    expect(screen.getByTitle("https://business.example/draft")).toBeVisible();
+    expect(screen.getByTitle("https://business.example/cb")).toBeVisible();
     expect(rotate).toBeDisabled();
     expect(enable).toBeDisabled();
     const beforeUnload = new Event("beforeunload", { cancelable: true });
@@ -225,7 +223,7 @@ it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
     const dialog = within(screen.getByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(callback).toHaveValue("https://business.example/draft");
+    expect(screen.getByTitle("https://business.example/draft")).toBeVisible();
     expect(rpc.collectMutationRequests()).toEqual([]);
   },
 );

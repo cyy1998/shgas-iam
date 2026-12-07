@@ -1,5 +1,4 @@
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   EmploymentStatus,
@@ -144,7 +143,7 @@ export const adminClients = [
     ssoEnabled: false,
     ssoConfig: {
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: ClientSsoCallbackType.Managed,
+      callbackEndpoints: ["http://localhost:8001/iam-admin/sso/callback"],
       validRedirectUrls: ["http://localhost:8001/iam-admin/*"],
       subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername],
     },

@@ -6,14 +6,13 @@ import {
   clientSsoService,
 } from "@admin/services/client-sso";
 import {
-  ClientSsoCallbackType,
   ClientSsoConfigSchema,
   ClientSsoProtocol,
   OidcClientType,
   OidcScope,
   SUBJECT_CLAIMS,
 } from "@iam/contracts-core";
-import { Alert, Button, Card, Form, Input, Modal, message, Select, Space, Spin, Typography } from "antd";
+import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -25,8 +24,7 @@ type FormValues = {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   allowedScopes: OidcScope[];
-  callbackType: ClientSsoCallbackType;
-  callbackEndpoint: string;
+  callbackEndpoints: string[];
   validRedirectUrls: string[];
   subjectClaims: string[];
 };
@@ -54,7 +52,6 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const secretRequestRef = useRef(0);
   const [form] = Form.useForm<FormValues>();
   const protocol = Form.useWatch("protocol", form);
-  const callbackType = Form.useWatch("callbackType", form);
 
   const refresh = useCallback(
     async (savedFields: (keyof FormValues)[] = []) => {
@@ -73,11 +70,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
           redirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.redirectUris : [],
           postLogoutRedirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.postLogoutRedirectUris : [],
           allowedScopes: config?.protocol === ClientSsoProtocol.Oidc ? config.allowedScopes : [OidcScope.OpenId],
-          callbackType: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackType : undefined,
-          callbackEndpoint:
-            config?.protocol === ClientSsoProtocol.CustomSso && config.callbackType === ClientSsoCallbackType.Business
-              ? config.callbackEndpoint
-              : "",
+          callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
           validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
           subjectClaims:
             config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
@@ -159,10 +152,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
           }
         : {
             protocol: values.protocol,
-            callbackType: values.callbackType,
-            ...(values.callbackType === ClientSsoCallbackType.Business
-              ? { callbackEndpoint: values.callbackEndpoint }
-              : {}),
+            callbackEndpoints: values.callbackEndpoints,
             validRedirectUrls: values.validRedirectUrls,
             subjectClaims: values.subjectClaims,
           },
@@ -179,8 +169,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         "redirectUris",
         "postLogoutRedirectUris",
         "allowedScopes",
-        "callbackType",
-        "callbackEndpoint",
+        "callbackEndpoints",
         "validRedirectUrls",
         "subjectClaims",
       ],
@@ -262,26 +251,9 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
               )}
               {protocol === ClientSsoProtocol.CustomSso && (
                 <>
-                  <Form.Item name="callbackType" label="回调类型" required>
-                    <Select
-                      placeholder="请选择回调类型"
-                      options={[
-                        {
-                          value: ClientSsoCallbackType.Managed,
-                          label: "托管回调",
-                        },
-                        {
-                          value: ClientSsoCallbackType.Business,
-                          label: "业务回调",
-                        },
-                      ]}
-                    />
+                  <Form.Item name="callbackEndpoints" label="回调地址" required>
+                    <Select mode="tags" open={false} suffixIcon={null} />
                   </Form.Item>
-                  {callbackType === ClientSsoCallbackType.Business && (
-                    <Form.Item name="callbackEndpoint" label="回调地址" required>
-                      <Input />
-                    </Form.Item>
-                  )}
                   <Form.Item name="validRedirectUrls" label="Redirect URIs">
                     <Select mode="tags" open={false} suffixIcon={null} />
                   </Form.Item>

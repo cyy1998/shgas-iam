@@ -283,7 +283,6 @@ it("restores query and hash from the first-party callback after password login",
   fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
 
-  callback.searchParams.set("token", "local-session");
   if (state) callback.searchParams.set("state", state);
   loginView.unmount();
   server.resetHandlers();

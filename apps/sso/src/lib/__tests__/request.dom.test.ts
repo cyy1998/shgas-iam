@@ -73,9 +73,8 @@ describe("request auth redirect", () => {
     expect(loginUrl.searchParams.get("state")).toBe("iam-first-party-navigation:v1:?tab=%E5%90%AF%E7%94%A8#profile");
     expect(loginUrl.searchParams.has("tab")).toBe(false);
 
-    const callbackUrl = new URL(loginUrl.searchParams.get("redirectUrl")!);
-    callbackUrl.searchParams.set("token", "local-session");
-    callbackUrl.searchParams.set("state", loginUrl.searchParams.get("state")!);
+    const callbackUrl = new URL(loginUrl.searchParams.get("redirectUrl") ?? "");
+    callbackUrl.searchParams.set("state", loginUrl.searchParams.get("state") ?? "");
     const replaceState = vi.fn();
     const eventTarget = { dispatchEvent: vi.fn() };
     expect(
