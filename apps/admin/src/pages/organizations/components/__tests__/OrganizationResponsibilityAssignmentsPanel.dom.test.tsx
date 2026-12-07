@@ -11,6 +11,7 @@ import {
   adminEmploymentSearchResult,
   responsibilityAssignment as assignment,
   responsibilityAllowedActions,
+  supervisingResponsibilityType,
 } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
@@ -108,7 +109,7 @@ it("refreshes scoped facts and returns to the previous page when its last assign
   const second = {
     ...assignment,
     id: 102,
-    typeCode: "supervising",
+    type: supervisingResponsibilityType,
     holder: { ...assignment.holder, user: { ...assignment.holder.user, name: "李四" } },
   };
   const detail = () => ({ ...second, status: current, allowedActions: responsibilityAllowedActions(current) });

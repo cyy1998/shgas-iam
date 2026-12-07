@@ -1,41 +1,50 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import { requestEmploymentOptionsWithoutId } from "@admin/services/employment-select-options";
-import { createOrganizationResponsibilityAssignment } from "@admin/services/organization-responsibility";
-import { ModalForm, ProForm, ProFormSelect } from "@ant-design/pro-components";
 import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityTypeCode,
-  OrganizationStatus,
-} from "@iam/contracts-core";
-import { Alert, message } from "antd";
+  createOrganizationResponsibilityAssignment,
+  type OrganizationResponsibilityAssignmentCreateInput,
+  type OrganizationResponsibilityTypeView,
+} from "@admin/services/organization-responsibility";
+import { ModalForm, ProForm, ProFormSelect } from "@ant-design/pro-components";
+import { OrganizationStatus } from "@iam/contracts-core";
+import { Alert, Button, message } from "antd";
 
 type Props = {
   open: boolean;
   orgCode?: string;
+  types: readonly OrganizationResponsibilityTypeView[];
+  typesLoading: boolean;
+  typesError: string | null;
+  onRetryTypes: () => void;
   onOpenChange: (open: boolean) => void;
   onFailure: () => void | Promise<void>;
   onSuccess: (id: number) => void;
 };
 
-type FormValues = {
+type FormValues = Pick<OrganizationResponsibilityAssignmentCreateInput, "typeCode" | "employmentId"> & {
   targetOrganizationCode?: string;
-  typeCode: OrganizationResponsibilityTypeCode;
-  employmentId: number;
 };
 
 export default function OrganizationResponsibilityAssignmentFormModal({
   open,
   orgCode,
+  types,
+  typesLoading,
+  typesError,
+  onRetryTypes,
   onOpenChange,
   onFailure,
   onSuccess,
 }: Props) {
+  const enabledTypes = types.filter((type) => type.enabled);
+  const typeSelectionDisabled = typesLoading || enabledTypes.length === 0;
+
   return (
     <ModalForm<FormValues>
       title="新建责任任命"
       open={open}
       name="organization-responsibility-assignment-create"
-      initialValues={{ typeCode: OrganizationResponsibilityTypeCode.Head }}
+      submitter={{ submitButtonProps: { disabled: typeSelectionDisabled } }}
       modalProps={{
         destroyOnHidden: true,
         mask: { closable: false },
@@ -45,7 +54,11 @@ export default function OrganizationResponsibilityAssignmentFormModal({
       onFinish={async (values) => {
         try {
           const targetOrganizationCode = orgCode ?? values.targetOrganizationCode;
-          if (!targetOrganizationCode) return false;
+          if (!targetOrganizationCode || typeSelectionDisabled) return false;
+          if (!enabledTypes.some(({ code }) => code === values.typeCode)) {
+            message.error("此责任类型已不可用，请重新选择");
+            return false;
+          }
           const created = await createOrganizationResponsibilityAssignment({
             orgCode: targetOrganizationCode,
             typeCode: values.typeCode,
@@ -80,7 +93,18 @@ export default function OrganizationResponsibilityAssignmentFormModal({
         name="typeCode"
         label="责任类型"
         rules={[{ required: true, message: "请选择责任类型" }]}
-        options={ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => ({
+        disabled={typeSelectionDisabled}
+        fieldProps={{ loading: typesLoading }}
+        extra={
+          typesError ? (
+            <Button type="link" onClick={onRetryTypes}>
+              责任类型加载失败，重试
+            </Button>
+          ) : (
+            !typesLoading && enabledTypes.length === 0 && "暂无启用的责任类型。"
+          )
+        }
+        options={enabledTypes.map((type) => ({
           label: type.name,
           value: type.code,
         }))}

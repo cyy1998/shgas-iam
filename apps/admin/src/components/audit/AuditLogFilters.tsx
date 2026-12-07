@@ -118,6 +118,7 @@ export default function AuditLogFilters({
             aria-label="目标类型"
             placeholder="全部目标类型"
             allowClear
+            virtual={false}
             options={options(targetTypeLabels)}
             value={values.targetType}
             onChange={(targetType) => update({ targetType })}

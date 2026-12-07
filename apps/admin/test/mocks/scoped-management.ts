@@ -5,6 +5,7 @@ import {
   hrAdminCapabilitySummary,
   hrAdminEmploymentDetail,
   hrAdminUserDetail,
+  responsibilityTypes,
 } from "./fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers } from "./rpc";
 import { server } from "./server";
@@ -56,6 +57,7 @@ export function mockScopedManagement(overrides: RpcResolvers = {}) {
     "admin.authorization.capabilitySummary": () => hrAdminCapabilitySummary,
     "admin.user.detail": () => hrAdminUserDetail,
     "admin.organization.selector": () => scopedOrganizationOptions,
+    "admin.organizationResponsibility.listTypes": () => responsibilityTypes,
     "admin.organizationResponsibility.searchAssignments": () => ({ items: [], total: 0, nextCursor: null }),
     "admin.organizationResponsibility.listAssignments": () => ({ items: [], total: 0, nextCursor: null }),
     "admin.employment.search": () => adminEmploymentSearchResult,

@@ -3,12 +3,11 @@ import OrganizationResponsibilityAssignmentModule, {
 } from "@admin/components/organization-responsibility/OrganizationResponsibilityAssignmentModule";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLES } from "@admin/services/organization-responsibility";
 import { PageContainer } from "@ant-design/pro-components";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG, type OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { OrganizationResponsibilityTypeCodeSchema } from "@iam/contracts-core";
 import { Alert } from "antd";
 import { useLocation, useNavigate } from "react-router";
 
 const assignmentPath = "/organization-responsibilities/assignments";
-const typeCodes = new Set<string>(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => type.code));
 const lifecycles = new Set<string>(ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLES);
 
 function parsePositiveInteger(value: string | null) {
@@ -39,7 +38,7 @@ function parseOrganizationResponsibilityAssignmentState(
     (pageSize !== undefined && pageSize > 100) ||
     (params.has("target") && !targetOrganizationCode) ||
     (userText !== undefined && userText.length > 128) ||
-    (typeCode !== null && !typeCodes.has(typeCode)) ||
+    (typeCode !== null && !OrganizationResponsibilityTypeCodeSchema.safeParse(typeCode).success) ||
     !lifecycles.has(lifecycle)
   ) {
     return null;
@@ -49,7 +48,7 @@ function parseOrganizationResponsibilityAssignmentState(
     ...(targetOrganizationCode ? { targetOrganizationCode } : {}),
     ...(employmentId === undefined ? {} : { employmentId }),
     ...(userText ? { userText } : {}),
-    ...(typeCode === null ? {} : { typeCode: typeCode as OrganizationResponsibilityTypeCode }),
+    ...(typeCode === null ? {} : { typeCode }),
     lifecycle: lifecycle as OrganizationResponsibilityAssignmentState["lifecycle"],
     assignmentId: assignmentId ?? null,
     ...(pageNum === undefined ? {} : { pageNum }),

@@ -14,12 +14,7 @@ import {
 } from "@admin/services/organization-responsibility";
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ProColumns, ProTable } from "@ant-design/pro-components";
-import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityAssignmentStatus,
-  type OrganizationResponsibilityTypeCode,
-  OrganizationStatus,
-} from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus, OrganizationStatus } from "@iam/contracts-core";
 import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
@@ -48,6 +43,7 @@ import {
   formatOrganizationResponsibilityStatus,
   formatOrganizationResponsibilityType,
 } from "./organizationResponsibilityPresentation";
+import { useOrganizationResponsibilityTypes } from "./useOrganizationResponsibilityTypes";
 
 const PAGE_SIZE = 20;
 
@@ -76,7 +72,7 @@ export type OrganizationResponsibilityAssignmentState = {
   targetOrganizationCode?: string;
   employmentId?: number;
   userText?: string;
-  typeCode?: OrganizationResponsibilityTypeCode;
+  typeCode?: string;
   lifecycle: OrganizationResponsibilityAssignmentLifecycle;
   assignmentId: number | null;
   pageNum?: number;
@@ -98,7 +94,7 @@ type AssignmentFilterValues = {
   targetOrganizationCode?: string;
   employmentId?: number;
   userText?: string;
-  typeCode?: OrganizationResponsibilityTypeCode;
+  typeCode?: string;
   lifecycle?: OrganizationResponsibilityAssignmentLifecycle;
 };
 
@@ -121,12 +117,8 @@ function assignmentColumns(onOpenDetail: (id: number) => void): ProColumns<Organ
   return [
     {
       title: "责任类型",
-      dataIndex: "typeCode",
-      valueType: "select",
-      valueEnum: Object.fromEntries(
-        ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => [type.code, { text: `${type.name}（${type.code}）` }]),
-      ),
-      render: (_, row) => formatOrganizationResponsibilityType(row.typeCode),
+      key: "type",
+      render: (_, row) => formatOrganizationResponsibilityType(row.type),
     },
     {
       title: "状态",
@@ -193,7 +185,7 @@ function assignmentDetailItems(detail: OrganizationResponsibilityAssignmentView)
       key: "type",
       label: "责任类型",
       style: { width: "50%" },
-      children: formatOrganizationResponsibilityType(detail.typeCode, { includeCode: false }),
+      children: formatOrganizationResponsibilityType(detail.type, { includeCode: false }),
     },
     {
       key: "target",
@@ -259,7 +251,7 @@ function assignmentMatchesFilters(assignment: OrganizationResponsibilityAssignme
   if (filters.employmentId && assignment.holder.employmentId !== filters.employmentId) {
     return false;
   }
-  if (filters.typeCode && assignment.typeCode !== filters.typeCode) return false;
+  if (filters.typeCode && assignment.type.code !== filters.typeCode) return false;
   if (filters.userText) {
     const keyword = filters.userText.toLowerCase();
     if (
@@ -277,6 +269,7 @@ function assignmentMatchesFilters(assignment: OrganizationResponsibilityAssignme
 
 export default function OrganizationResponsibilityAssignmentModule({ host }: { host: Host }) {
   const access = useAccess();
+  const { types, loading: typesLoading, error: typesError, reload: reloadTypes } = useOrganizationResponsibilityTypes();
   const { token } = theme.useToken();
   const fixedTarget = host.kind === "organization" ? host.targetOrganizationCode : undefined;
   const [localListState, setLocalListState] = useState<AssignmentListState>({
@@ -583,12 +576,18 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
                 placeholder="全部责任类型"
                 allowClear
                 value={filters.typeCode}
-                options={ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => ({
+                loading={typesLoading}
+                options={types.map((type) => ({
                   value: type.code,
-                  label: type.name,
+                  label: type.enabled ? type.name : `${type.name}（已停用）`,
                 }))}
                 onChange={(typeCode) => updateFilters({ typeCode })}
               />
+              {typesError && (
+                <Button type="link" onClick={() => void reloadTypes()}>
+                  责任类型加载失败，重试
+                </Button>
+              )}
               <Select
                 className={toolbarStyles.lifecycle}
                 aria-label="生命周期"
@@ -652,8 +651,14 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
         <OrganizationResponsibilityAssignmentFormModal
           open={createOpen}
           orgCode={fixedTarget}
+          types={types}
+          typesLoading={typesLoading}
+          typesError={typesError}
+          onRetryTypes={() => void reloadTypes()}
           onOpenChange={setCreateOpen}
-          onFailure={() => loadPage(undefined, undefined, { preserveOnError: true })}
+          onFailure={async () => {
+            await Promise.all([loadPage(undefined, undefined, { preserveOnError: true }), reloadTypes()]);
+          }}
           onSuccess={() => void loadPage(1)}
         />
       )}
@@ -664,7 +669,7 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
             <Space size={6} wrap>
               <span>{formatReference(detail.targetOrganization.orgName, detail.targetOrganization.isDelete)}</span>
               <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                {formatOrganizationResponsibilityType(detail.typeCode, { includeCode: false })}
+                {formatOrganizationResponsibilityType(detail.type, { includeCode: false })}
               </Typography.Text>
               <Tag
                 color={

@@ -27,7 +27,7 @@ describe("Admin route registry", () => {
     );
   });
 
-  it("applies scoped module capabilities to every registered route without granting collection writes", () => {
+  it("applies scoped module capabilities and distinguishes assignment creation from type management", () => {
     const permissions = access({ capabilities: hrAdminCapabilitySummary });
     const routePermissions = new Map(Object.entries(permissions));
     const allowedPaths = new Set([
@@ -43,10 +43,11 @@ describe("Admin route registry", () => {
       expect(routePermissions.get(getAdminRouteAccess(path)), path).toBe(allowedPaths.has(path));
     }
     expect(permissions.canCreateEmployment).toBe(true);
+    expect(permissions.canCreateOrganizationResponsibility).toBe(true);
     for (const action of [
       "canCreateUser",
       "canCreateOrganizationRoot",
-      "canCreateOrganizationResponsibility",
+      "canManageOrganizationResponsibilityTypes",
       "canCreatePosition",
       "canEditPosition",
       "canChangePositionStatus",

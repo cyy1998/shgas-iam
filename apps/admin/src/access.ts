@@ -18,6 +18,8 @@ export default function access(initialState: { capabilities?: AdminCapabilitySum
     canCreateOrganizationRoot: capabilities?.collectionActions.organization.createRoot.allowed ?? false,
     canCreateOrganizationResponsibility:
       capabilities?.collectionActions.organizationResponsibility.create.allowed ?? false,
+    canManageOrganizationResponsibilityTypes:
+      capabilities?.collectionActions.organizationResponsibility.manageTypes.allowed ?? false,
     canCreatePosition: capabilities?.collectionActions.position.create.allowed ?? false,
     canEditPosition: capabilities?.collectionActions.position.edit.allowed ?? false,
     canChangePositionStatus: capabilities?.collectionActions.position.changeStatus.allowed ?? false,

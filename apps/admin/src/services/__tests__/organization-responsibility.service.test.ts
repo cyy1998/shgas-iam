@@ -1,17 +1,23 @@
 import {
   createOrganizationResponsibilityAssignment,
+  createOrganizationResponsibilityType,
   endOrganizationResponsibilityAssignment,
   OrganizationResponsibilityMutationError,
   OrganizationResponsibilityMutationErrorKind,
   pauseOrganizationResponsibilityAssignment,
   resumeOrganizationResponsibilityAssignment,
+  setOrganizationResponsibilityTypeEnabled,
+  updateOrganizationResponsibilityType,
 } from "@admin/services/organization-responsibility";
-import { CommonErrorCode, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { CommonErrorCode, OrganizationResponsibilityAssignmentCardinality } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   create: vi.fn(),
+  createType: vi.fn(),
+  updateType: vi.fn(),
+  setTypeEnabled: vi.fn(),
   end: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
@@ -22,6 +28,9 @@ vi.mock("@admin/lib/api-client", () => ({
     admin: {
       organizationResponsibility: {
         createAssignment: { mutate: api.create },
+        createType: { mutate: api.createType },
+        updateType: { mutate: api.updateType },
+        setTypeEnabled: { mutate: api.setTypeEnabled },
         endAssignment: { mutate: api.end },
         pauseAssignment: { mutate: api.pause },
         resumeAssignment: { mutate: api.resume },
@@ -39,11 +48,35 @@ describe("Organization Responsibility mutation service", () => {
 
     const result = await createOrganizationResponsibilityAssignment({
       orgCode: "FIN",
-      typeCode: OrganizationResponsibilityTypeCode.Head,
+      typeCode: "head",
       employmentId: 42,
     });
 
     expect(result).toEqual(outcome);
+  });
+
+  it("forwards responsibility type commands and preserves their results", async () => {
+    const code = "security_reviewer";
+    const createInput = {
+      code,
+      name: "安全审查员",
+      description: null,
+      assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
+      displayOrder: 0,
+    };
+    const created = { changed: true, result: { ...createInput, enabled: true } };
+    const updated = { changed: true, result: null };
+    const enabled = { changed: false, result: null };
+    api.createType.mockResolvedValueOnce(created);
+    api.updateType.mockResolvedValueOnce(updated);
+    api.setTypeEnabled.mockResolvedValueOnce(enabled);
+
+    expect(await createOrganizationResponsibilityType(createInput)).toEqual(created);
+    expect(await updateOrganizationResponsibilityType({ code, patch: { name: "安全审核员" } })).toEqual(updated);
+    expect(await setOrganizationResponsibilityTypeEnabled({ code, enabled: true })).toEqual(enabled);
+    expect(api.createType).toHaveBeenCalledExactlyOnceWith(createInput);
+    expect(api.updateType).toHaveBeenCalledExactlyOnceWith({ code, patch: { name: "安全审核员" } });
+    expect(api.setTypeEnabled).toHaveBeenCalledExactlyOnceWith({ code, enabled: true });
   });
 
   it.each([
@@ -67,6 +100,14 @@ describe("Organization Responsibility mutation service", () => {
     ],
     [DirectoryErrorCode.EmploymentNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
     [DirectoryErrorCode.OrganizationNotFound, OrganizationResponsibilityMutationErrorKind.NotFound],
+    [
+      DirectoryErrorCode.OrganizationResponsibilityTypeNotFound,
+      OrganizationResponsibilityMutationErrorKind.TypeUnavailable,
+    ],
+    [
+      DirectoryErrorCode.OrganizationResponsibilityTypeUnavailable,
+      OrganizationResponsibilityMutationErrorKind.TypeUnavailable,
+    ],
     [
       DirectoryErrorCode.OrganizationResponsibilityHolderEmploymentUnavailable,
       OrganizationResponsibilityMutationErrorKind.HolderUnavailable,

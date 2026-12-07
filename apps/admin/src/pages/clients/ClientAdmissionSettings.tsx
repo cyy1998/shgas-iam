@@ -1,3 +1,4 @@
+import { useOrganizationResponsibilityTypes } from "@admin/components/organization-responsibility/useOrganizationResponsibilityTypes";
 import {
   type ClientAdmissionDetail,
   type ClientAdmissionPolicy,
@@ -16,11 +17,11 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Card, message, Select, Space, Typography } from "antd";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ClientAdmissionConditionEditor } from "./ClientAdmissionConditionEditor";
 import styles from "./ClientAdmissionSettings.module.less";
 import { type ConditionDraft, fieldDraft, readDraft, writeFilter } from "./client-admission-draft";
-import { userScope } from "./client-admission-fields";
+import { buildUserScope, userScope as emptyUserScope } from "./client-admission-fields";
 
 const previewPresentation = {
   match: { label: "匹配", icon: CheckCircleOutlined },
@@ -52,7 +53,9 @@ export function ClientAdmissionSettings({
   const [policy, setPolicy] = useState<ClientAdmissionPolicy>();
   const [allowedActions, setAllowedActions] = useState<ClientAdmissionDetail["allowedActions"]>();
   const [loadFailed, setLoadFailed] = useState(false);
-  const [draft, setDraft] = useState<ConditionDraft>(() => fieldDraft(userScope));
+  const [draft, setDraft] = useState<ConditionDraft>(() => fieldDraft(emptyUserScope));
+  const { types, error: typesError, reload: reloadTypes } = useOrganizationResponsibilityTypes();
+  const userScope = useMemo(() => buildUserScope(types), [types]);
   const [savedDraft, setSavedDraft] = useState(draft);
   const [busy, setBusy] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserOption>();
@@ -69,7 +72,7 @@ export function ClientAdmissionSettings({
 
   const receivePolicy = useCallback((value: ClientAdmissionPolicy, preserveDraft: boolean) => {
     setPolicy(value);
-    const received = value.filter === null ? fieldDraft(userScope) : readDraft(value.filter);
+    const received = value.filter === null ? fieldDraft(emptyUserScope) : readDraft(value.filter);
     setSavedDraft(received);
     if (!preserveDraft) {
       setDraft(received);
@@ -280,6 +283,11 @@ export function ClientAdmissionSettings({
               <div className={styles.columns}>
                 <section className={styles["editor-panel"]}>
                   <h3>准入条件</h3>
+                  {typesError && (
+                    <Button type="link" onClick={() => void reloadTypes()}>
+                      责任类型加载失败，重试
+                    </Button>
+                  )}
                   <ClientAdmissionConditionEditor
                     clientCode={clientCode}
                     scope={userScope}

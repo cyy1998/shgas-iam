@@ -1,10 +1,5 @@
-import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityAssignmentStatus,
-  type OrganizationResponsibilityTypeCode,
-} from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 
-const typeNames = new Map(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => [type.code, type.name]));
 const statusNames: Record<OrganizationResponsibilityAssignmentStatus, string> = {
   [OrganizationResponsibilityAssignmentStatus.Enable]: "启用",
   [OrganizationResponsibilityAssignmentStatus.Pause]: "暂停",
@@ -12,11 +7,10 @@ const statusNames: Record<OrganizationResponsibilityAssignmentStatus, string> = 
 };
 
 export function formatOrganizationResponsibilityType(
-  typeCode: OrganizationResponsibilityTypeCode,
+  { code, name }: { code: string; name: string },
   { includeCode = true }: { includeCode?: boolean } = {},
 ) {
-  const name = typeNames.get(typeCode) ?? typeCode;
-  return includeCode ? `${name}（${typeCode}）` : name;
+  return includeCode ? `${name}（${code}）` : name;
 }
 
 export function formatOrganizationResponsibilityStatus(status: OrganizationResponsibilityAssignmentStatus) {
