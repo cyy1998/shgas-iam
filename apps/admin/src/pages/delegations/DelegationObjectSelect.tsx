@@ -62,7 +62,6 @@ export default function DelegationObjectSelect({
     },
     [kind, purpose],
   );
-  // A new field requests its own safe selector; stale searches never replace a later result.
   useEffect(() => {
     void load();
     return () => {

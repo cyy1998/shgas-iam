@@ -76,7 +76,6 @@ it("reloads a switched entity from the first page, closes its old detail, and ig
   await user.click(within(drawer).getByRole("button", { name: /close|关闭/i }));
   fireEvent.click(await screen.findByRole("button", { name: "页 2" }));
   await waitFor(() => expect(searchAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2 })));
-  // Keep the detail open across the entity switch while page two is loading.
   fireEvent.click(screen.getByRole("button", { name: "详情" }));
   expect(await screen.findByRole("dialog")).toBeVisible();
 

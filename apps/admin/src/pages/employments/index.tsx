@@ -91,11 +91,8 @@ export default function EmploymentsPage() {
 
   const getSearchOrgCode = useCallback(() => searchOrgCodeRef.current || null, []);
 
-  // URL presets open either Employment detail or the create modal.
   useEffect(() => {
     const preset = parseQuery(location.search);
-    // The route query is an external navigation source. Hydrate its UI snapshot
-    // together so the requested destination opens consistently.
     if (preset.employmentId && access.canAccessEmployment) {
       setDrawerId(preset.employmentId);
     }

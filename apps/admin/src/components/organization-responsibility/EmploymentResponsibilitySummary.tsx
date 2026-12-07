@@ -1,7 +1,7 @@
 import { searchOrganizationResponsibilityAssignments } from "@admin/services/organization-responsibility";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { Button, List, Skeleton, Space, Tag, Typography, theme } from "antd";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   formatOrganizationResponsibilityStatus,
@@ -39,31 +39,33 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
     null,
   );
   const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const requestIdRef = useRef(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Retrying repeats the current employment query.
-  useEffect(() => {
-    let cancelled = false;
+  const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setResult(null);
     setFailed(false);
-    searchOrganizationResponsibilityAssignments({
-      employmentId,
-      lifecycle: "open",
-      limit: 20,
-    })
-      .then((nextResult) => {
-        if (!cancelled) {
-          setResult(nextResult);
-          setFailed(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+    try {
+      const nextResult = await searchOrganizationResponsibilityAssignments({
+        employmentId,
+        lifecycle: "open",
+        limit: 20,
       });
+      if (requestId === requestIdRef.current) {
+        setResult(nextResult);
+        setFailed(false);
+      }
+    } catch {
+      if (requestId === requestIdRef.current) setFailed(true);
+    }
+  }, [employmentId]);
+
+  useEffect(() => {
+    void load();
     return () => {
-      cancelled = true;
+      requestIdRef.current += 1;
     };
-  }, [employmentId, attempt]);
+  }, [load]);
 
   if (!result && !failed) return <Skeleton active title={false} paragraph={{ rows: 1 }} />;
 
@@ -75,7 +77,7 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
       {failed ? (
         <Space>
           <Typography.Text type="danger">组织责任加载失败</Typography.Text>
-          <Button size="small" onClick={() => setAttempt((current) => current + 1)}>
+          <Button size="small" onClick={() => void load()}>
             重试
           </Button>
         </Space>

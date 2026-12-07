@@ -185,7 +185,6 @@ export default function ClientsPage() {
               action.pageInfo.pageSize === pageSize
             ) {
               action.setPageInfo({ current: fallback });
-              // The next request will supply rows and a total for the corrected page.
               return { success: false };
             }
             return {

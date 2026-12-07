@@ -1,6 +1,6 @@
 import { listCustomAttributeDefinitions } from "@admin/services/custom-attribute";
 import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type State =
   | { status: "loading" }
@@ -12,23 +12,30 @@ type State =
 
 export function useCustomAttributeDefinitions(entityType: CustomAttributeEntityType, open: boolean) {
   const [state, setState] = useState<State>({ status: "loading" });
-  const [version, setVersion] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload explicitly starts a fresh read for the same category.
-  useEffect(() => {
+  const requestIdRef = useRef(0);
+
+  const load = useCallback(() => {
+    const requestId = ++requestIdRef.current;
     setState({ status: "loading" });
     if (!open) return;
-    let active = true;
     void listCustomAttributeDefinitions(entityType).then(
       (definitions) => {
-        if (active) setState({ status: "ready", definitions });
+        if (requestId === requestIdRef.current) setState({ status: "ready", definitions });
       },
       (err: unknown) => {
-        if (active) setState({ status: "error", message: err instanceof Error ? err.message : undefined });
+        if (requestId === requestIdRef.current) {
+          setState({ status: "error", message: err instanceof Error ? err.message : undefined });
+        }
       },
     );
+  }, [entityType, open]);
+
+  useEffect(() => {
+    load();
     return () => {
-      active = false;
+      requestIdRef.current += 1;
     };
-  }, [open, entityType, version]);
-  return { state, reload: () => setVersion((previous) => previous + 1) };
+  }, [load]);
+
+  return { state, reload: load };
 }

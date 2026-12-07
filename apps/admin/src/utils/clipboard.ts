@@ -4,9 +4,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // Try the legacy copy path if the browser rejects clipboard access.
-  }
+  } catch {}
 
   try {
     const focusedElement = document.activeElement;

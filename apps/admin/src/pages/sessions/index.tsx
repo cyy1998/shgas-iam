@@ -88,11 +88,16 @@ export default function SessionsPage() {
     };
   }, []);
   const [unfinished, setUnfinished] = useState<NonNullable<SessionRevokeResult["result"]["batch"]>["unfinished"]>([]);
+  const refreshTimerRef = useRef<number | null>(null);
 
   useEffect(
     () => () => {
       requestSequenceRef.current += 1;
       capabilityRequestRef.current += 1;
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
     },
     [],
   );
@@ -102,11 +107,21 @@ export default function SessionsPage() {
     clientActionRef.current?.reload();
   };
 
+  const scheduleRefreshSessions = () => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      refreshSessions();
+    }, 0);
+  };
+
   const executeRevoke = async (input: SessionRevokeInput, targetKey: string) => {
     setRevokingTarget(targetKey);
     try {
       const result = await revokeSessions(input);
-      window.setTimeout(refreshSessions, 0);
+      scheduleRefreshSessions();
       const sessions = result.result.sessions;
       setUnfinished(result.result.batch?.unfinished ?? []);
       const batch = result.result.batch;
@@ -137,7 +152,7 @@ export default function SessionsPage() {
       } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.RequestFailed) {
         message.warning("会话下线结果未确认，请核对最新会话状态后再决定是否重新操作");
         beginCapabilityRead()(false);
-        window.setTimeout(refreshSessions, 0);
+        scheduleRefreshSessions();
       } else {
         message.error("会话下线失败");
       }

@@ -4,39 +4,36 @@ import {
 } from "@admin/services/organization-responsibility";
 import { PageContainer } from "@ant-design/pro-components";
 import { Alert, Button, Card, Table, Tag, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export default function OrganizationResponsibilityTypeCatalogPage() {
   const [catalog, setCatalog] = useState<OrganizationResponsibilityTypeView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const requestIdRef = useRef(0);
 
-  const reload = () => {
+  const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
-    setAttempt((current) => current + 1);
-  };
+    try {
+      const types = await listOrganizationResponsibilityTypes();
+      if (requestId === requestIdRef.current) setCatalog(types);
+    } catch (err: unknown) {
+      if (requestId === requestIdRef.current) {
+        setError(err instanceof Error ? err.message : "加载责任类型目录失败");
+      }
+    } finally {
+      if (requestId === requestIdRef.current) setLoading(false);
+    }
+  }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Retrying repeats the current catalog query.
   useEffect(() => {
-    let active = true;
-    listOrganizationResponsibilityTypes()
-      .then((types) => {
-        if (active) setCatalog(types);
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setError(error instanceof Error ? error.message : "加载责任类型目录失败");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    void load();
     return () => {
-      active = false;
+      requestIdRef.current += 1;
     };
-  }, [attempt]);
+  }, [load]);
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
@@ -48,7 +45,7 @@ export default function OrganizationResponsibilityTypeCatalogPage() {
           style={{ marginBottom: 16 }}
         />
         {error ? (
-          <Alert type="error" showIcon title={error} action={<Button onClick={reload}>重试</Button>} />
+          <Alert type="error" showIcon title={error} action={<Button onClick={() => void load()}>重试</Button>} />
         ) : (
           <Table<OrganizationResponsibilityTypeView>
             size="small"

@@ -86,6 +86,7 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
   const levelsRef = useRef(levels);
   const previousLevelsRef = useRef(levels);
   const generationRef = useRef(0);
+  const lastReloadSeqRef = useRef<number | null>(null);
   const pendingPages = useRef(new Map<string, Promise<Level | undefined>>());
   const [loading, setLoading] = useState(true);
   const [rootError, setRootError] = useState<string | null>(null);
@@ -150,10 +151,12 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
     }
   }, [restoreLevel]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSeq requests a fresh tree after a mutation.
   useEffect(() => {
+    if (lastReloadSeqRef.current === reloadSeq) return;
+    lastReloadSeqRef.current = reloadSeq;
     void reloadRoots();
     return () => {
+      lastReloadSeqRef.current = null;
       generationRef.current += 1;
     };
   }, [reloadRoots, reloadSeq]);
@@ -174,11 +177,10 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
     };
 
     const revealPath = async () => {
-      // 管理范围内的可见根可能是完整路径中的任一层。
-      const root = await findInLevel(null, selectedPath);
-      if (!root || !isCurrent()) return;
+      const visibleRoot = await findInLevel(null, selectedPath);
+      if (!visibleRoot || !isCurrent()) return;
       const ancestors: string[] = [];
-      let parent = root.orgCode;
+      let parent = visibleRoot.orgCode;
       for (const code of selectedPath.slice(selectedPath.indexOf(parent) + 1)) {
         const child = await findInLevel(parent, [code]);
         if (!child || !isCurrent()) return;
