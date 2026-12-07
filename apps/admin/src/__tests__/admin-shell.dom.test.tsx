@@ -1,7 +1,7 @@
 import * as auth from "@admin/utils/auth";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
-import { currentHrAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
+import { currentAdminUser, currentHrAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { act, screen, waitFor, within } from "~admin/test/render";
@@ -24,6 +24,73 @@ it("routes unavailable links to forbidden and omits the retired system-log item"
     .map((link) => link.getAttribute("href"));
   expect(destinations).toContain("/iam-admin/audit-logs");
   expect(destinations).not.toContain("/iam-admin/system-logs");
+});
+
+it("returns from a missing page to the first accessible module in registry order", async () => {
+  const { handler, requests } = mockAdminRpc({
+    "admin.authorization.capabilitySummary": () => ({
+      ...hrAdminCapabilitySummary,
+      visibleModules: ["client", "position"],
+    }),
+  });
+  server.use(mockCurrentAdminUser(), handler);
+  const { router, user } = renderAdminApp("/iam-admin/unknown");
+  await screen.findByText("当前页面无权访问或不存在");
+  expect(screen.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "返回首页" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/positions"));
+  expect(requests.filter(({ procedure }) => procedure === "admin.authorization.capabilitySummary")).toHaveLength(1);
+  expect(requests.some(({ procedure }) => procedure === "admin.user.search")).toBe(false);
+});
+
+it("opens users from the index when it is accessible", async () => {
+  server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
+  const { router } = renderAdminApp("/iam-admin/");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/users"));
+});
+
+it("keeps an account with no visible modules on the 403 page", async () => {
+  server.use(
+    mockCurrentAdminUser(),
+    mockAdminRpc({ "admin.authorization.capabilitySummary": () => emptyCapabilities }).handler,
+  );
+  const { router } = renderAdminApp("/iam-admin/");
+  await screen.findByRole("button", { name: "退出登录" });
+  expect(router.state.location.pathname).toBe("/iam-admin/403");
+  expect(screen.queryByRole("button", { name: "返回首页" })).not.toBeInTheDocument();
+});
+
+it("retries a transient session failure on the original route before loading protected data", async () => {
+  const retry = Promise.withResolvers<void>();
+  const { handler, requests } = mockAdminRpc();
+  let userInfoRequests = 0;
+  server.use(
+    http.get("*/api/iam/sso/user-info", async () => {
+      userInfoRequests += 1;
+      if (userInfoRequests === 1) return new HttpResponse(null, { status: 503 });
+      await retry.promise;
+      return HttpResponse.json({ code: 200, data: currentAdminUser });
+    }),
+    handler,
+  );
+  const { router, user } = renderAdminApp("/iam-admin/users");
+  await screen.findByText("加载登录状态失败");
+  expect(router.state.location.pathname).toBe("/iam-admin/users");
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
+
+  const button = screen.getByRole("button", { name: /重\s*试/ });
+  try {
+    await user.click(button);
+    await waitFor(() => expect(userInfoRequests).toBe(2));
+    expect(requests).toEqual([]);
+  } finally {
+    retry.resolve();
+  }
+  await screen.findByRole("menu");
+  await waitFor(() => expect(requests.some(({ procedure }) => procedure === "admin.user.search")).toBe(true));
+  await act(async () => router.navigate("/positions"));
+  expect(userInfoRequests).toBe(2);
 });
 
 it.each([

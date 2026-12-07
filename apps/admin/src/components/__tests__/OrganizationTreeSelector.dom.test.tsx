@@ -3,7 +3,7 @@ import type { OrganizationSelectorNode } from "@admin/services/organization";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { message } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 
 const organizationService = vi.hoisted(() => ({ getNodes: vi.fn() }));
 
@@ -34,7 +34,107 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
+function branchToggle(title: string) {
+  const toggle = screen
+    .getByText(title)
+    .closest(".ant-select-tree-treenode")
+    ?.querySelector(".ant-select-tree-switcher");
+  if (!toggle) throw new Error("Expected a branch expansion control");
+  return toggle;
+}
+
 describe("OrganizationTreeSelector request filters", () => {
+  it("clears the search and discards a pending response when the dropdown closes", async () => {
+    const pending = Promise.withResolvers<OrganizationSelectorNode[]>();
+    organizationService.getNodes.mockImplementation(({ text }: { text?: string }) =>
+      text ? pending.promise : Promise.resolve([node("ROOT")]),
+    );
+    const { user } = render(
+      <>
+        <OrganizationTreeSelector />
+        <button type="button">关闭树选择</button>
+      </>,
+    );
+    const input = screen.getByRole("combobox");
+    await user.click(input);
+    await screen.findByText("ROOT (ROOT)");
+    await user.type(input, "x");
+    expect(input.closest(".ant-select")).toHaveClass("ant-select-loading");
+    await user.click(screen.getByRole("button", { name: "关闭树选择" }));
+    await waitFor(() => expect(input).toHaveValue(""));
+    expect(input.closest(".ant-select")).not.toHaveClass("ant-select-loading");
+    await act(async () => pending.resolve([node("LATE")]));
+    await user.click(input);
+    expect(await screen.findByText("ROOT (ROOT)")).toBeVisible();
+    expect(screen.queryByText("LATE (LATE)")).not.toBeInTheDocument();
+  });
+
+  it("selects a search result as a leaf and reopens on the organization tree", async () => {
+    organizationService.getNodes.mockImplementation(({ text }: { text?: string }) =>
+      Promise.resolve(text ? [{ ...node("FOUND"), isLeaf: false }] : [node("ROOT")]),
+    );
+    const onChange = vi.fn();
+    const { user } = render(<OrganizationTreeSelector onChange={onChange} />);
+    const input = screen.getByRole("combobox");
+    await user.click(input);
+    await screen.findByText("ROOT (ROOT)");
+    await user.type(input, "x");
+    const result = await screen.findByText("FOUND (FOUND)");
+    expect(branchToggle("FOUND (FOUND)")).toHaveClass("ant-select-tree-switcher-noop");
+    await user.click(result);
+    expect(onChange).toHaveBeenCalledWith("FOUND");
+    await user.click(input);
+    expect(await screen.findByText("ROOT (ROOT)")).toBeVisible();
+    expect(input).toHaveValue("");
+  });
+
+  it("allows expanding a branch again after loading its children fails", async () => {
+    const failed = Promise.withResolvers<OrganizationSelectorNode[]>();
+    let childRequests = 0;
+    organizationService.getNodes.mockImplementation(({ parentOrgCode }: { parentOrgCode?: string | null }) => {
+      if (parentOrgCode !== "ROOT") return Promise.resolve([{ ...node("ROOT"), isLeaf: false }]);
+      childRequests += 1;
+      return childRequests === 1 ? failed.promise : Promise.resolve([node("CHILD")]);
+    });
+    render(<OrganizationTreeSelector />);
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    await screen.findByText("ROOT (ROOT)");
+    fireEvent.click(branchToggle("ROOT (ROOT)"));
+    await waitFor(() => expect(childRequests).toBe(1));
+    await act(async () => failed.reject(new Error("下级组织暂不可用")));
+    expect(message.error).toHaveBeenCalledWith("下级组织暂不可用");
+    expect(branchToggle("ROOT (ROOT)").closest("[role=treeitem]")).not.toHaveClass("ant-select-tree-treenode-loading");
+    fireEvent.click(branchToggle("ROOT (ROOT)"));
+    fireEvent.click(branchToggle("ROOT (ROOT)"));
+    expect(await screen.findByText("CHILD (CHILD)")).toBeVisible();
+    expect(childRequests).toBe(2);
+  });
+
+  it("removes the selected fallback when its real parent loads or the selection changes", async () => {
+    const children = Promise.withResolvers<OrganizationSelectorNode[]>();
+    organizationService.getNodes.mockImplementation(
+      ({ orgCode, parentOrgCode }: { orgCode?: string; parentOrgCode?: string | null }) =>
+        parentOrgCode === "ROOT"
+          ? children.promise
+          : Promise.resolve(orgCode ? [node(orgCode)] : [{ ...node("ROOT"), isLeaf: false }]),
+    );
+    const { rerender } = render(<OrganizationTreeSelector value="CHILD" />);
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    await screen.findByText("ROOT (ROOT)");
+    const tree = within(screen.getByRole("tree"));
+    expect(await tree.findByText("CHILD (CHILD)")).toBeVisible();
+    fireEvent.click(branchToggle("ROOT (ROOT)"));
+    await act(async () => children.resolve([node("CHILD")]));
+    expect(tree.getAllByText("CHILD (CHILD)")).toHaveLength(1);
+    fireEvent.click(branchToggle("ROOT (ROOT)"));
+    await waitFor(() => expect(tree.queryByText("CHILD (CHILD)")).not.toBeInTheDocument());
+
+    rerender(<OrganizationTreeSelector value="MISSING" />);
+    expect(await tree.findByText("MISSING (MISSING)")).toBeVisible();
+    rerender(<OrganizationTreeSelector value="CHILD" />);
+    expect(tree.queryByText("MISSING (MISSING)")).not.toBeInTheDocument();
+  });
+
   it("keeps the latest search result when older responses finish later and ignores searches cleared by the user", async () => {
     const first = Promise.withResolvers<OrganizationSelectorNode[]>();
     const second = Promise.withResolvers<OrganizationSelectorNode[]>();

@@ -36,65 +36,23 @@ function toTreeNode(node: OrganizationSelectorNode): TreeNode {
   };
 }
 
-function mergeChildren(nodes: TreeNode[], parentOrgCode: string, children: TreeNode[]): TreeNode[] {
+function buildTree(
+  nodes: OrganizationSelectorNode[],
+  childrenByParent: ReadonlyMap<string, OrganizationSelectorNode[]>,
+): TreeNode[] {
   return nodes.map((node) => {
-    if (node.value === parentOrgCode) {
-      return { ...node, children };
-    }
-    if (node.children) {
-      return {
-        ...node,
-        children: mergeChildren(node.children as TreeNode[], parentOrgCode, children),
-      };
-    }
-    return node;
+    const children = childrenByParent.get(node.orgCode);
+    return children ? { ...toTreeNode(node), children: buildTree(children, childrenByParent) } : toTreeNode(node);
   });
 }
 
-function findTreeNode(nodes: TreeNode[], value: string): TreeNode | null {
-  for (const node of nodes) {
-    if (node.value === value) return node;
-    if (node.children) {
-      const child = findTreeNode(node.children as TreeNode[], value);
-      if (child) return child;
-    }
-  }
-  return null;
+function containsNode(nodes: TreeNode[], value: string): boolean {
+  return nodes.some((node) => node.value === value || (node.children && containsNode(node.children, value)));
 }
 
-function preserveLoadedChildren(nextNodes: TreeNode[], previousNodes: TreeNode[]): TreeNode[] {
-  const previousNodeMap = new Map(previousNodes.map((node) => [node.value, node]));
+type SearchState = { text: string; status: "idle" | "loading" } | { text: string; status: "ready"; nodes: TreeNode[] };
 
-  return nextNodes.map((node) => {
-    const previousNode = previousNodeMap.get(node.value);
-    return previousNode?.children ? { ...node, children: previousNode.children } : node;
-  });
-}
-
-function replaceTreeNode(nodes: TreeNode[], nextNode: TreeNode): { nodes: TreeNode[]; replaced: boolean } {
-  let replaced = false;
-  const nextNodes = nodes.map((node) => {
-    if (node.value === nextNode.value) {
-      replaced = true;
-      return { ...nextNode, children: node.children };
-    }
-    if (node.children) {
-      const result = replaceTreeNode(node.children as TreeNode[], nextNode);
-      if (result.replaced) {
-        replaced = true;
-        return { ...node, children: result.nodes };
-      }
-    }
-    return node;
-  });
-
-  return { nodes: nextNodes, replaced };
-}
-
-function upsertTreeNode(nodes: TreeNode[], nextNode: TreeNode): TreeNode[] {
-  const result = replaceTreeNode(nodes, nextNode);
-  return result.replaced ? result.nodes : [nextNode, ...nodes];
-}
+const closedSearch: SearchState = { text: "", status: "idle" };
 
 export default function OrganizationTreeSelector(props: Props) {
   const scopeKey = JSON.stringify([
@@ -114,11 +72,11 @@ function OrganizationTreeSelectorContent({
   selectableOrgTypes,
   selectableStatuses,
 }: Props) {
-  const [treeData, setTreeData] = useState<TreeNode[]>([]);
-  const [searchData, setSearchData] = useState<TreeNode[] | null>(null);
+  const [roots, setRoots] = useState<OrganizationSelectorNode[]>([]);
+  const [childrenByParent, setChildrenByParent] = useState(new Map<string, OrganizationSelectorNode[]>());
+  const [selectedNode, setSelectedNode] = useState<OrganizationSelectorNode>();
+  const [search, setSearch] = useState<SearchState>(closedSearch);
   const [loadedBaseQuery, setLoadedBaseQuery] = useState<object | null>(null);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const valueRef = useRef(value);
   const activeRef = useRef(true);
   const searchRequestRef = useRef(0);
 
@@ -135,6 +93,13 @@ function OrganizationTreeSelectorContent({
     [selectableOrgTypesKey, selectableStatusesKey, visibleStatusesKey],
   );
   const loading = loadedBaseQuery !== baseQuery;
+  const treeData = useMemo(() => {
+    const nodes = buildTree(roots, childrenByParent);
+    if (selectedNode && selectedNode.orgCode === value && !containsNode(nodes, value)) {
+      return [...buildTree([selectedNode], childrenByParent), ...nodes];
+    }
+    return nodes;
+  }, [roots, childrenByParent, selectedNode, value]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -145,10 +110,6 @@ function OrganizationTreeSelectorContent({
   }, []);
 
   useEffect(() => {
-    valueRef.current = value;
-  }, [value]);
-
-  useEffect(() => {
     let cancelled = false;
     getOrganizationSelectorNodes({
       ...baseQuery,
@@ -156,14 +117,7 @@ function OrganizationTreeSelectorContent({
       pageSize: 100,
     })
       .then((nodes) => {
-        if (!cancelled) {
-          const rootNodes = nodes.map(toTreeNode);
-          setTreeData((prev) => {
-            const nextNodes = preserveLoadedChildren(rootNodes, prev);
-            const selectedNode = valueRef.current ? findTreeNode(prev, valueRef.current) : null;
-            return selectedNode ? upsertTreeNode(nextNodes, selectedNode) : nextNodes;
-          });
-        }
+        if (!cancelled) setRoots(nodes);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -179,6 +133,7 @@ function OrganizationTreeSelectorContent({
   }, [baseQuery]);
 
   useEffect(() => {
+    setSelectedNode(undefined);
     if (!value) return;
 
     let cancelled = false;
@@ -187,12 +142,8 @@ function OrganizationTreeSelectorContent({
       orgCode: value,
       pageSize: 1,
     })
-      .then((nodes) => {
-        if (cancelled) return;
-        const [node] = nodes;
-        if (!node) return;
-        const selectedNode = toTreeNode(node);
-        setTreeData((prev) => upsertTreeNode(prev, selectedNode));
+      .then(([node]) => {
+        if (!cancelled) setSelectedNode(node);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -206,56 +157,67 @@ function OrganizationTreeSelectorContent({
   }, [baseQuery, value]);
 
   const loadData: TreeSelectProps["loadData"] = async (node) => {
-    const children = await getOrganizationSelectorNodes({
-      ...baseQuery,
-      parentOrgCode: String(node.value),
-      pageSize: 200,
-    });
-    if (activeRef.current) {
-      setTreeData((prev) => mergeChildren(prev, String(node.value), children.map(toTreeNode)));
+    const parentOrgCode = String(node.value);
+    try {
+      const children = await getOrganizationSelectorNodes({ ...baseQuery, parentOrgCode, pageSize: 200 });
+      if (activeRef.current) {
+        setChildrenByParent((previous) => new Map(previous).set(parentOrgCode, children));
+      }
+    } catch (error) {
+      if (activeRef.current) {
+        message.error(error instanceof Error ? error.message : "加载下级组织失败");
+      }
+      throw error;
     }
+  };
+
+  const clearSearch = () => {
+    searchRequestRef.current += 1;
+    setSearch(closedSearch);
   };
 
   const onSearch = async (text: string) => {
     const request = ++searchRequestRef.current;
     const keyword = text.trim();
     if (!keyword) {
-      setSearchData(null);
-      setSearchLoading(false);
+      setSearch({ text, status: "idle" });
       return;
     }
-    setSearchLoading(true);
-    setSearchData([]);
+    setSearch({ text, status: "loading" });
     try {
       const nodes = await getOrganizationSelectorNodes({
         ...baseQuery,
         text: keyword,
         pageSize: 80,
       });
-      if (activeRef.current && request === searchRequestRef.current) setSearchData(nodes.map(toTreeNode));
+      if (activeRef.current && request === searchRequestRef.current) {
+        setSearch({ text, status: "ready", nodes: nodes.map((node) => ({ ...toTreeNode(node), isLeaf: true })) });
+      }
     } catch (error) {
       if (activeRef.current && request === searchRequestRef.current) {
         message.error(error instanceof Error ? error.message : "搜索组织失败");
+        setSearch({ text, status: "ready", nodes: [] });
       }
-    } finally {
-      if (activeRef.current && request === searchRequestRef.current) setSearchLoading(false);
     }
   };
 
   return (
-    <TreeSelect
+    <TreeSelect<string | undefined>
       value={value}
-      onChange={onChange}
+      onChange={(next) => {
+        clearSearch();
+        onChange?.(next);
+      }}
+      onOpenChange={(open) => {
+        if (!open) clearSearch();
+      }}
       disabled={disabled}
-      loading={loading || searchLoading}
+      loading={loading || search.status === "loading"}
       allowClear
-      showSearch
+      showSearch={{ searchValue: search.text, filterTreeNode: false, onSearch }}
       treeLine
-      treeDefaultExpandAll={searchData !== null}
-      filterTreeNode={false}
       loadData={loadData}
-      onSearch={onSearch}
-      treeData={searchData ?? treeData}
+      treeData={search.status === "idle" ? treeData : search.status === "ready" ? search.nodes : []}
       placeholder={placeholder}
       popupMatchSelectWidth={480}
       popupAlign={{ overflow: { adjustX: true, adjustY: true, shiftX: 16 } }}

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 type State =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; message?: string }
   | {
       status: "ready";
       definitions: CustomAttributeDefinition[];
@@ -15,15 +15,15 @@ export function useCustomAttributeDefinitions(entityType: CustomAttributeEntityT
   const [version, setVersion] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reload explicitly starts a fresh read for the same category.
   useEffect(() => {
+    setState({ status: "loading" });
     if (!open) return;
     let active = true;
-    setState({ status: "loading" });
     void listCustomAttributeDefinitions(entityType).then(
       (definitions) => {
         if (active) setState({ status: "ready", definitions });
       },
-      () => {
-        if (active) setState({ status: "error" });
+      (err: unknown) => {
+        if (active) setState({ status: "error", message: err instanceof Error ? err.message : undefined });
       },
     );
     return () => {

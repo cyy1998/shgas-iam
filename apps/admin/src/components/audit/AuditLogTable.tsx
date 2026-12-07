@@ -1,9 +1,10 @@
 import type { AuditLogSearchConditions, AuditLogVo } from "@admin/services/audit";
 import { searchAuditLogs } from "@admin/services/audit";
-import type { ProColumns } from "@ant-design/pro-components";
+import { resetTableToFirstPage } from "@admin/utils/table-pagination";
+import type { ActionType, ProColumns } from "@ant-design/pro-components";
 import { ProTable } from "@ant-design/pro-components";
-import { Button, message, Space, Tag, Typography } from "antd";
-import { useState } from "react";
+import { Alert, Button, Space, Tag, Typography } from "antd";
+import { useLayoutEffect, useRef, useState } from "react";
 import AuditLogDetailDrawer from "./AuditLogDetailDrawer";
 import AuditLogFilters, { type AuditLogFilterValues } from "./AuditLogFilters";
 import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./auditLogDisplay";
@@ -67,8 +68,26 @@ type Props = {
 };
 
 export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, search = true, size = "small" }: Props) {
+  const fixedConditionsKey = JSON.stringify(Object.entries(fixedConditions).sort(([a], [b]) => a.localeCompare(b)));
+  const actionRef = useRef<ActionType>(null);
+  const requestSequence = useRef(0);
   const [filters, setFilters] = useState<AuditLogFilterValues>({});
+  const filtersKey = JSON.stringify(filters);
+  const previousQuery = useRef({ fixedConditionsKey, filtersKey });
   const [selectedLog, setSelectedLog] = useState<AuditLogVo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousQuery.current;
+    if (previous.fixedConditionsKey !== fixedConditionsKey || previous.filtersKey !== filtersKey) {
+      resetTableToFirstPage(actionRef);
+      if (previous.fixedConditionsKey !== fixedConditionsKey) setSelectedLog(null);
+      previousQuery.current = { fixedConditionsKey, filtersKey };
+    }
+    return () => {
+      requestSequence.current += 1;
+    };
+  }, [fixedConditionsKey, filtersKey]);
 
   const columns: ProColumns<AuditLogTableRow>[] = [
     {
@@ -179,29 +198,46 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
         defaultSize={size}
         columns={columns}
         search={false}
-        params={filters}
+        params={{ ...filters, fixedConditionsKey }}
+        actionRef={actionRef}
         headerTitle={search ? <AuditLogFilters values={filters} onChange={setFilters} /> : false}
         options={search ? undefined : false}
         pagination={{ defaultPageSize: pageSize, showSizeChanger: search }}
         request={async (params) => {
+          const sequence = ++requestSequence.current;
           try {
             const data = await searchAuditLogs({
               pageNum: params.current ?? 1,
               pageSize: params.pageSize ?? pageSize,
-              conditions: buildConditions(params as Record<string, unknown>, fixedConditions),
+              conditions: buildConditions(params, fixedConditions),
             });
+            if (sequence !== requestSequence.current) return { success: false };
+            setLoadError(null);
             return {
               data: data.result,
               total: data.total,
               success: true,
             };
           } catch (err) {
-            message.error(err instanceof Error ? err.message : "加载日志失败");
-            return { data: [], total: 0, success: false };
+            if (sequence !== requestSequence.current) return { success: false };
+            setLoadError(err instanceof Error && err.message ? err.message : "加载日志失败");
+            return { data: [], total: actionRef.current?.pageInfo?.total };
           }
         }}
         scroll={{ x: 1400 }}
-        locale={{ emptyText: "暂无审计日志" }}
+        locale={{
+          emptyText:
+            loadError === null ? (
+              "暂无审计日志"
+            ) : (
+              <Alert
+                type="error"
+                title={loadError}
+                showIcon
+                action={<Button onClick={() => void actionRef.current?.reload()}>重试</Button>}
+              />
+            ),
+        }}
       />
 
       <AuditLogDetailDrawer open={selectedLog !== null} auditLog={selectedLog} onClose={() => setSelectedLog(null)} />
