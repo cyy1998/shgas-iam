@@ -89,6 +89,7 @@ export default function DelegationsPage() {
   const [observedAt, setObservedAt] = useState(Date.now());
   const [businessState, setBusinessState] = useState<BusinessState>();
   const requestSequence = useRef(0);
+  const writeInFlight = useRef(false);
   const load = useCallback(async () => {
     const request = ++requestSequence.current;
     const values = filterForm.getFieldsValue(true);
@@ -147,15 +148,23 @@ export default function DelegationsPage() {
     } else message.error(cause instanceof Error ? cause.message : "操作失败");
     void load();
   };
+  const refresh = () => {
+    setWarning(undefined);
+    void load();
+  };
   const changeStatus = async (row: DelegationVo, status: ClientDelegationStatus) => {
+    if (writeInFlight.current) return;
+    writeInFlight.current = true;
     setSaving(true);
     try {
       const outcome = await updateDelegation(row.id, { status });
+      setWarning(undefined);
       message.success(outcome.changed ? "委托已更新" : "无需修改");
       await load();
     } catch (cause) {
       failure(cause);
     } finally {
+      writeInFlight.current = false;
       setSaving(false);
     }
   };
@@ -171,27 +180,25 @@ export default function DelegationsPage() {
     setOpen(true);
   };
   const submit = async () => {
-    const values = await form.validateFields().catch(() => null);
-    if (!values) return;
-    const startTime =
-      editing && values.startTime.isSame(editing.startTime, "minute")
-        ? new Date(editing.startTime)
-        : values.startTime.startOf("minute").toDate();
-    const endTime =
-      editing && values.endTime.isSame(editing.endTime, "minute")
-        ? new Date(editing.endTime)
-        : values.endTime.startOf("minute").toDate();
-    if (startTime >= endTime) {
-      message.error("结束时间必须晚于开始时间");
-      return;
-    }
+    if (saving || writeInFlight.current) return;
+    writeInFlight.current = true;
     setSaving(true);
-    const period = {
-      startTime,
-      endTime,
-      description: values.description ?? null,
-    };
     try {
+      const values = await form.validateFields().catch(() => null);
+      if (!values) return;
+      const startTime =
+        editing && values.startTime.isSame(editing.startTime, "minute")
+          ? new Date(editing.startTime)
+          : values.startTime.startOf("minute").toDate();
+      const endTime =
+        editing && values.endTime.isSame(editing.endTime, "minute")
+          ? new Date(editing.endTime)
+          : values.endTime.startOf("minute").toDate();
+      if (startTime >= endTime) {
+        message.error("结束时间必须晚于开始时间");
+        return;
+      }
+      const period = { startTime, endTime, description: values.description ?? null };
       const outcome = editing
         ? await updateDelegation(editing.id, period)
         : await createDelegation({
@@ -201,35 +208,22 @@ export default function DelegationsPage() {
             clientId: values.clientId,
             orgCode: values.orgCode,
           });
+      setWarning(undefined);
       message.success(outcome.changed ? (editing ? "委托已更新" : "委托已创建") : "无需修改");
       setOpen(false);
       await load();
     } catch (cause) {
       failure(cause);
     } finally {
+      writeInFlight.current = false;
       setSaving(false);
     }
   };
   return (
     <PageContainer title={false} breadcrumbRender={false}>
       <Space orientation="vertical" style={{ width: "100%" }} size="middle">
-        {warning && <Alert title={warning} type="warning" showIcon />}
-        {error && (
-          <Alert
-            title={error}
-            type="error"
-            showIcon
-            action={
-              <Button
-                onClick={() => {
-                  void load();
-                }}
-              >
-                重试查询
-              </Button>
-            }
-          />
-        )}
+        {warning && <Alert title={warning} type="warning" showIcon closable onClose={() => setWarning(undefined)} />}
+        {error && <Alert title={error} type="error" showIcon action={<Button onClick={refresh}>重试查询</Button>} />}
         <Card className={styles.surface} styles={{ body: { padding: 16 } }}>
           <Form
             className={styles.filters}
@@ -283,48 +277,41 @@ export default function DelegationsPage() {
               </div>
               <Space size={8} className={styles.actions}>
                 {access.canCreateDelegation && (
-                  <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => edit()}>
+                  <Button type="primary" icon={<PlusOutlined aria-hidden />} disabled={saving} onClick={() => edit()}>
                     新建委托
                   </Button>
                 )}
                 <Tooltip title="刷新">
-                  <Button
-                    type="text"
-                    aria-label="刷新"
-                    icon={<ReloadOutlined aria-hidden />}
-                    onClick={() => void load()}
-                  />
+                  <Button type="text" aria-label="刷新" icon={<ReloadOutlined aria-hidden />} onClick={refresh} />
                 </Tooltip>
               </Space>
             </div>
-            {moreFiltersOpen && (
-              <div className={styles["more-filters"]}>
-                <Form.Item name="orgCode">
-                  <DelegationObjectSelect
-                    kind="organization"
-                    purpose="filter"
-                    aria-label="组织筛选"
-                    placeholder="全部组织"
-                  />
-                </Form.Item>
-                <Form.Item name="startTime">
-                  <DatePicker
-                    aria-label="期间起点"
-                    showTime={{ format: "HH:mm" }}
-                    format="YYYY-MM-DD HH:mm"
-                    placeholder="期间起点"
-                  />
-                </Form.Item>
-                <Form.Item name="endTime">
-                  <DatePicker
-                    aria-label="期间终点"
-                    showTime={{ format: "HH:mm" }}
-                    format="YYYY-MM-DD HH:mm"
-                    placeholder="期间终点"
-                  />
-                </Form.Item>
-              </div>
-            )}
+            <div className={styles["more-filters"]} style={moreFiltersOpen ? undefined : { display: "none" }}>
+              <Form.Item name="orgCode">
+                <DelegationObjectSelect
+                  kind="organization"
+                  purpose="filter"
+                  aria-label="组织筛选"
+                  placeholder="全部组织"
+                />
+              </Form.Item>
+              <Form.Item name="startTime">
+                <DatePicker
+                  aria-label="期间起点"
+                  showTime={{ format: "HH:mm" }}
+                  format="YYYY-MM-DD HH:mm"
+                  placeholder="期间起点"
+                />
+              </Form.Item>
+              <Form.Item name="endTime">
+                <DatePicker
+                  aria-label="期间终点"
+                  showTime={{ format: "HH:mm" }}
+                  format="YYYY-MM-DD HH:mm"
+                  placeholder="期间终点"
+                />
+              </Form.Item>
+            </div>
           </Form>
           <Table<DelegationVo>
             size="small"
@@ -427,7 +414,10 @@ export default function DelegationsPage() {
                         onClick={() =>
                           Modal.confirm({
                             title: "结束此委托？",
-                            content: "结束后不可恢复。",
+                            content: `将结束 ${row.delegatorName} → ${row.delegateeName} 在「${row.client.clientName}」的委托，结束后不可恢复。`,
+                            okType: "danger",
+                            okText: "确认结束",
+                            cancelText: "取消",
                             onOk: () => changeStatus(row, ClientDelegationStatus.Disable),
                           })
                         }
@@ -445,7 +435,12 @@ export default function DelegationsPage() {
       <Modal
         open={open}
         title={editing ? "编辑委托" : "新建委托"}
-        onCancel={() => setOpen(false)}
+        closable={!saving}
+        keyboard={!saving}
+        mask={{ closable: false }}
+        onCancel={() => {
+          if (!saving) setOpen(false);
+        }}
         onOk={() => {
           void submit();
         }}
@@ -462,7 +457,7 @@ export default function DelegationsPage() {
             ]}
           />
         )}
-        <Form name="delegation-editor" form={form} layout="vertical" preserve={false}>
+        <Form name="delegation-editor" form={form} layout="vertical" preserve={false} clearOnDestroy disabled={saving}>
           {!editing && (
             <>
               <Form.Item name="delegatorUsername" label="委托人" rules={[{ required: true }]}>

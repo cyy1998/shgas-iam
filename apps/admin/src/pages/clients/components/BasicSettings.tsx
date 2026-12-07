@@ -1,12 +1,13 @@
 import { type ClientDetailVo, deleteClient, updateClient, updateClientStatus } from "@admin/services/client";
 import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Card, Form, Input, message, Select, Space, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "../ClientSettings.module.less";
 import { confirmClientSettingAction } from "./settingsHelpers";
 
 type Props = {
   client: ClientDetailVo;
+  mutationsDisabled: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onMutated: () => Promise<void>;
   onDeleted: () => void;
@@ -17,34 +18,88 @@ type BasicFormValues = {
   url?: string;
   description?: string;
 };
+type ActiveAction = "basic" | "secret" | "status" | "delete" | null;
 
-export default function BasicSettings({ client, onDirtyChange, onMutated, onDeleted }: Props) {
+function hasBasicChanges(values: BasicFormValues, client: ClientDetailVo) {
+  return (
+    values.clientName !== client.clientName ||
+    (values.url || null) !== (client.url || null) ||
+    (values.description || null) !== (client.description || null)
+  );
+}
+
+export default function BasicSettings({ client, mutationsDisabled, onDirtyChange, onMutated, onDeleted }: Props) {
   const [form] = Form.useForm<BasicFormValues>();
   const [secretForm] = Form.useForm<{ clientSecret: string }>();
   const [secretDirty, setSecretDirty] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<ClientStatus | null>(null);
   const [formDirty, setFormDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [activeAction, setActiveAction] = useState<ActiveAction>(null);
+  const actionInFlight = useRef<ActiveAction>(null);
+  const confirmedAction = useRef<ActiveAction>(null);
   const status = pendingStatus ?? client.status;
   const statusDirty = pendingStatus !== null && pendingStatus !== client.status;
 
-  useEffect(() => {
-    if (!formDirty)
+  const syncClient = useEffectEvent((client: ClientDetailVo) => {
+    if (!formDirty || confirmedAction.current === "basic") {
       form.setFieldsValue({
         clientName: client.clientName,
-        url: client.url ?? undefined,
-        description: client.description ?? undefined,
+        url: client.url ?? "",
+        description: client.description ?? "",
       });
-    if (!secretDirty) secretForm.setFieldsValue({ clientSecret: client.clientSecret });
-  }, [client, form, secretForm, formDirty, secretDirty]);
+      setFormDirty(false);
+    } else {
+      setFormDirty(hasBasicChanges(form.getFieldsValue(true), client));
+    }
+    if (!secretDirty || confirmedAction.current === "secret") {
+      secretForm.setFieldsValue({ clientSecret: client.clientSecret });
+      setSecretDirty(false);
+    } else {
+      setSecretDirty(secretForm.getFieldValue("clientSecret") !== client.clientSecret);
+    }
+    if (confirmedAction.current === "status" || pendingStatus === client.status) setPendingStatus(null);
+    confirmedAction.current = null;
+  });
+  useEffect(() => syncClient(client), [client]);
+
+  useEffect(
+    () => () => {
+      actionInFlight.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     onDirtyChange(formDirty || secretDirty || statusDirty);
   }, [formDirty, secretDirty, onDirtyChange, statusDirty]);
 
-  const handleError = (err: unknown) => {
-    message.error(err instanceof Error ? err.message : "操作失败");
-  };
+  async function runAction(action: NonNullable<ActiveAction>, operation: () => Promise<void>) {
+    if (mutationsDisabled || actionInFlight.current) return;
+    actionInFlight.current = action;
+    setActiveAction(action);
+    try {
+      await operation();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "操作失败");
+    } finally {
+      if (actionInFlight.current === action) {
+        actionInFlight.current = null;
+        setActiveAction(null);
+      }
+    }
+  }
+
+  async function refreshAfterWrite(action: "basic" | "secret" | "status", changed: boolean, notice: string) {
+    if (actionInFlight.current !== action) return;
+    confirmedAction.current = action;
+    if (changed) message.success(notice);
+    else message.info("无需修改");
+    await onMutated();
+  }
+
+  const disabled = mutationsDisabled || activeAction !== null;
+  const actionDisabled = (action: NonNullable<ActiveAction>) =>
+    mutationsDisabled || (activeAction !== null && activeAction !== action);
 
   return (
     <div className={styles["basic-layout"]}>
@@ -52,26 +107,19 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
         <Form<BasicFormValues>
           form={form}
           layout="vertical"
-          onValuesChange={() => setFormDirty(true)}
-          onFinish={async (values) => {
-            setSaving(true);
-            try {
+          disabled={disabled}
+          onValuesChange={(_, values) => setFormDirty(hasBasicChanges(values, client))}
+          onFinish={(values) =>
+            runAction("basic", async () => {
               const outcome = await updateClient(client.clientCode, {
                 clientName: values.clientName,
                 url: values.url || null,
                 description: values.description || null,
                 extAttributes: {},
               });
-              setFormDirty(false);
-              if (outcome.changed) message.success("基础信息已保存");
-              else message.info("无需修改");
-              await onMutated();
-            } catch (err) {
-              handleError(err);
-            } finally {
-              setSaving(false);
-            }
-          }}
+              await refreshAfterWrite("basic", outcome.changed, "基础信息已保存");
+            })
+          }
         >
           <Form.Item name="clientName" label="应用名称" rules={[{ required: true, message: "请输入应用名称" }]}>
             <Input />
@@ -82,7 +130,12 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={3} />
           </Form.Item>
-          <Button type="primary" htmlType="submit" loading={saving}>
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={activeAction === "basic"}
+            disabled={actionDisabled("basic")}
+          >
             保存基础信息
           </Button>
         </Form>
@@ -92,22 +145,16 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
         <Form
           form={secretForm}
           layout="vertical"
-          onValuesChange={() => setSecretDirty(true)}
-          onFinish={async ({ clientSecret }) => {
-            setSaving(true);
-            try {
+          disabled={disabled}
+          onValuesChange={(_, values) => setSecretDirty(values.clientSecret !== client.clientSecret)}
+          onFinish={({ clientSecret }) => {
+            if (formDirty) return;
+            return runAction("secret", async () => {
               const outcome = await updateClient(client.clientCode, {
                 clientSecret,
               });
-              setSecretDirty(false);
-              if (outcome.changed) message.success("内部 API 凭据已保存");
-              else message.info("无需修改");
-              await onMutated();
-            } catch (error) {
-              handleError(error);
-            } finally {
-              setSaving(false);
-            }
+              await refreshAfterWrite("secret", outcome.changed, "内部 API 凭据已保存");
+            });
           }}
         >
           <Form.Item
@@ -118,7 +165,11 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
           >
             <Input.Password />
           </Form.Item>
-          <Button htmlType="submit" loading={saving} disabled={formDirty}>
+          <Button
+            htmlType="submit"
+            loading={activeAction === "secret"}
+            disabled={formDirty || actionDisabled("secret")}
+          >
             保存内部 API 凭据
           </Button>
         </Form>
@@ -127,36 +178,33 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
         <Space wrap>
           <Select
             aria-label="全局状态"
+            disabled={disabled}
             value={status}
             style={{ width: 180 }}
             options={getClientStatusOptions().map((option) => ({
               label: option.label,
               value: option.value,
             }))}
-            onChange={setPendingStatus}
+            onChange={(value) => setPendingStatus(value === client.status ? null : value)}
           />
           <Button
-            disabled={formDirty || secretDirty || status === client.status}
-            onClick={async () => {
-              if (
-                status === ClientStatus.Disable &&
-                !(await confirmClientSettingAction(
-                  "更新应用全局状态？",
-                  "协议配置与启用意图会保留，已有会话不会因此终止。",
-                ))
-              ) {
-                return;
-              }
-              try {
+            disabled={formDirty || secretDirty || !statusDirty || actionDisabled("status")}
+            loading={activeAction === "status"}
+            onClick={() =>
+              runAction("status", async () => {
+                if (
+                  status === ClientStatus.Disable &&
+                  !(await confirmClientSettingAction(
+                    "更新应用全局状态？",
+                    "协议配置与启用意图会保留，已有会话不会因此终止。",
+                  ))
+                )
+                  return;
+                if (actionInFlight.current !== "status") return;
                 const outcome = await updateClientStatus(client.clientCode, status);
-                setPendingStatus(null);
-                if (outcome.changed) message.success("全局状态已更新");
-                else message.info("无需修改");
-                await onMutated();
-              } catch (err) {
-                handleError(err);
-              }
-            }}
+                await refreshAfterWrite("status", outcome.changed, "全局状态已更新");
+              })
+            }
           >
             更新全局状态
           </Button>
@@ -171,23 +219,22 @@ export default function BasicSettings({ client, onDirtyChange, onMutated, onDele
           </Typography.Text>
           <Button
             danger
-            onClick={async () => {
-              if (
-                !(await confirmClientSettingAction(
+            loading={activeAction === "delete"}
+            disabled={actionDisabled("delete")}
+            onClick={() =>
+              runAction("delete", async () => {
+                const confirmed = await confirmClientSettingAction(
                   `删除应用 ${client.clientName}？`,
                   "删除后将返回应用列表，该操作不会物理删除历史记录。",
-                ))
-              ) {
-                return;
-              }
-              try {
+                  "danger",
+                );
+                if (!confirmed || actionInFlight.current !== "delete") return;
                 await deleteClient(client.clientCode);
+                if (actionInFlight.current !== "delete") return;
                 message.success("已删除");
                 onDeleted();
-              } catch (err) {
-                handleError(err);
-              }
-            }}
+              })
+            }
           >
             删除应用
           </Button>

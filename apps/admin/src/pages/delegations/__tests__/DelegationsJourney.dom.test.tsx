@@ -174,9 +174,69 @@ it.each([false, true])("rereads pause facts without replay (unknown response=%s)
     expect(screen.getByText(/操作结果尚未确认/).closest("[role=alert]")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /刷\s*新/ }));
     await waitFor(() => expect(inputs("search")).toHaveLength(3));
-    expect(screen.getByText(/操作结果尚未确认/).closest("[role=alert]")).toBeVisible();
+    expect(screen.queryByText(/操作结果尚未确认/)).not.toBeInTheDocument();
   }
   expect(inputs("update")).toEqual([{ id: row.id, data: { status: 2 } }]);
+});
+
+it("preserves the label for an organization found by remote search across filter collapse", async () => {
+  const remote = { id: 12, orgCode: "FIN", orgName: "财务部", isDelete: false };
+  const { user, inputs } = await mountDelegations({
+    "admin.delegation.selectOrganizations": ({ search }) => (search === "财务" ? [remote] : [row.organizationScope]),
+  });
+  const toggle = () => screen.getByRole("button", { name: /更多筛选/ });
+  await user.click(toggle());
+  const organization = screen.getByRole("combobox", { name: "组织筛选" });
+  await user.type(organization, "财务");
+  await selectAntdOption(organization, "财务部（FIN）");
+  await waitFor(() => expect(inputs("search").at(-1)).toEqual({ orgCodes: ["FIN"] }));
+  await user.click(toggle());
+  expect(screen.queryByRole("combobox", { name: "组织筛选" })).not.toBeInTheDocument();
+  await user.click(toggle());
+  expect(organization.closest(".ant-select")).toHaveTextContent("财务部（FIN）");
+  expect(inputs("selectOrganizations")).toEqual([{ purpose: "filter" }, { purpose: "filter", search: "财务" }]);
+});
+
+it("keeps the editor open and sends one update while a submit is pending", async () => {
+  const response = Promise.withResolvers<typeof done>();
+  let current = row;
+  const { user, inputs } = await mountDelegations({
+    "admin.delegation.search": () => [current],
+    "admin.delegation.update": async ({ data }) => {
+      const result = await response.promise;
+      current = { ...current, description: data.description ?? null };
+      return result;
+    },
+  });
+  await user.click(screen.getByRole("button", { name: "编辑" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const save = dialog.getByRole("button", { name: /确\s*定/ });
+  fillField(dialog.getByLabelText("说明"), "更新的说明");
+  fireEvent.click(save);
+  fireEvent.click(save);
+  try {
+    await waitFor(() => expect(inputs("update")).toHaveLength(1));
+    await user.click(dialog.getByRole("button", { name: /取\s*消/ }));
+    await user.keyboard("{Escape}");
+    expect(dialog.getByLabelText("说明")).toBeVisible();
+    expect(screen.getByRole("button", { name: "新建委托", hidden: true })).toBeDisabled();
+  } finally {
+    response.resolve(done);
+  }
+  expect(await screen.findByRole("cell", { name: "更新的说明" })).toBeVisible();
+  expect(inputs("update")).toHaveLength(1);
+});
+
+it("identifies the people and application before ending a delegation", async () => {
+  const { user, inputs } = await mountDelegations({
+    "admin.delegation.update": () => done,
+  });
+  await user.click(screen.getByRole("button", { name: /^结\s*束$/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/Alice → Bob.*报销应用.*结束后不可恢复/)).toBeVisible();
+  expect(inputs("update")).toEqual([]);
+  await user.click(dialog.getByRole("button", { name: "确认结束" }));
+  await waitFor(() => expect(inputs("update")).toEqual([{ id: row.id, data: { status: 3 } }]));
 });
 
 it("distinguishes expired, future and inclusive-end delegations and keeps deleted history read-only", async () => {

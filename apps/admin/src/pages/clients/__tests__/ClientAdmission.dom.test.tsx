@@ -267,6 +267,36 @@ it("builds and reopens a nested condition scoped to one active employment", asyn
   expect(screen.getByText("是", { exact: true })).toBeVisible();
 });
 
+it("blocks saving and simulating a cleared reference, and debounces preview user search", async () => {
+  const filter = { exists: { path: "employments", where: { field: "position.code", op: "eq", value: "OLD" } } };
+  const rpc = mockAdminRpc({
+    "admin.clientAdmission.detail": () => ({ enabled: false, filter, allowedActions }),
+    "admin.position.detail": () => rpcFailure(404, DirectoryErrorCode.PositionNotFound),
+  });
+  server.use(rpc.handler);
+  const { user } = open();
+  const reference = await screen.findByLabelText("条件值", { exact: true });
+  expect(reference).toHaveValue("OLD");
+  await screen.findByText(/找不到岗位编码「OLD」/);
+  fill(reference, "");
+  const chooser = screen.getByRole("combobox", { name: "试算用户" });
+  const selected = adminUsers[0];
+  await user.type(chooser, selected.username);
+  await user.click(await screen.findByTitle(`${selected.name} (${selected.username})`));
+  expect(saveButton()).toBeDisabled();
+  expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
+  expect(screen.getByText("请填写完整且有效的条件。")).toBeVisible();
+  expect(rpc.requests.filter(({ procedure }) => procedure === "admin.position.detail")).toHaveLength(1);
+  expect(rpc.requests.filter(({ procedure }) => procedure === "admin.user.search").map(({ input }) => input)).toEqual([
+    {
+      pageNum: 1,
+      pageSize: 20,
+      conditions: { fuzzyConditions: { text: selected.username }, exactConditions: {} },
+    },
+  ]);
+  expect(rpc.collectMutationRequests()).toEqual([]);
+});
+
 it("explains null semantics and round-trips missing reference codes while editing another condition", async () => {
   const filter = {
     or: [

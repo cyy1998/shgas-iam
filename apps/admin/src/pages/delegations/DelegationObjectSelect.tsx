@@ -28,6 +28,7 @@ export default function DelegationObjectSelect({
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const sequence = useRef(0);
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useCallback(
     async (search?: string) => {
       const request = ++sequence.current;
@@ -66,6 +67,7 @@ export default function DelegationObjectSelect({
     void load();
     return () => {
       sequence.current += 1;
+      clearTimeout(searchTimer.current);
     };
   }, [load]);
   return (
@@ -79,7 +81,10 @@ export default function DelegationObjectSelect({
       showSearch={{
         filterOption: false,
         onSearch: (text) => {
-          void load(text);
+          sequence.current += 1;
+          clearTimeout(searchTimer.current);
+          setLoading(true);
+          searchTimer.current = setTimeout(() => void load(text), 300);
         },
       }}
       allowClear

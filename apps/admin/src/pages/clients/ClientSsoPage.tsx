@@ -5,6 +5,7 @@ import {
   ClientSsoSecretReadError,
   clientSsoService,
 } from "@admin/services/client-sso";
+import { copyTextToClipboard } from "@admin/utils/clipboard";
 import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
@@ -12,7 +13,7 @@ import {
   OidcScope,
   SUBJECT_CLAIMS,
 } from "@iam/contracts-core";
-import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Typography } from "antd";
+import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Tooltip, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -30,6 +31,7 @@ type FormValues = {
 };
 
 export default function ClientSsoPage() {
+  const { clientCode = "" } = useParams<{ clientCode: string }>();
   const [dirty, setDirty] = useState(false);
   const [discardRevision, setDiscardRevision] = useState(0);
   const shouldBlock = useCallback(() => dirty, [dirty]);
@@ -37,7 +39,7 @@ export default function ClientSsoPage() {
     setDirty(false);
     setDiscardRevision((current) => current + 1);
   });
-  return <ClientSsoSettings key={discardRevision} onDirtyChange={setDirty} />;
+  return <ClientSsoSettings key={`${clientCode}:${discardRevision}`} onDirtyChange={setDirty} />;
 }
 
 export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
@@ -48,17 +50,24 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const [dirty, setDirty] = useState(false);
   const dirtyFieldsRef = useRef(new Set<keyof FormValues>());
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [secret, setSecret] = useState<ClientSsoSecret>();
   const secretRequestRef = useRef(0);
+  const detailRequestRef = useRef(0);
+  const mounted = useRef(false);
   const [form] = Form.useForm<FormValues>();
   const protocol = Form.useWatch("protocol", form);
 
   const refresh = useCallback(
     async (savedFields: (keyof FormValues)[] = []) => {
+      if (!mounted.current) return;
+      const requestId = ++detailRequestRef.current;
       secretRequestRef.current += 1;
       setSecret(undefined);
+      setRefreshing(true);
       try {
         const value = await clientSsoService.detail(clientCode);
+        if (requestId !== detailRequestRef.current) return;
         setClient(value);
         for (const field of savedFields) dirtyFieldsRef.current.delete(field);
         setDirty(dirtyFieldsRef.current.size > 0);
@@ -78,14 +87,19 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         for (const field of dirtyFieldsRef.current) delete refreshed[field];
         form.setFieldsValue(refreshed);
       } catch {
-        setError(true);
+        if (requestId === detailRequestRef.current) setError(true);
+      } finally {
+        if (requestId === detailRequestRef.current) setRefreshing(false);
       }
     },
     [clientCode, form],
   );
   useEffect(() => {
+    mounted.current = true;
     void refresh();
     return () => {
+      mounted.current = false;
+      detailRequestRef.current += 1;
       secretRequestRef.current += 1;
     };
   }, [refresh]);
@@ -96,14 +110,17 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
     operation: () => ReturnType<typeof clientSsoService.save>,
     savedFields: (keyof FormValues)[] = [],
   ) {
+    if (busy || refreshing || !mounted.current) return;
     setBusy(true);
     setSecret(undefined);
     setOperationNotice(undefined);
     try {
       const result = await operation();
+      if (!mounted.current) return;
       message.success(result.changed ? "已保存" : "无需修改");
       await refresh(savedFields);
     } catch (failure) {
+      if (!mounted.current) return;
       setOperationNotice(
         failure instanceof ClientSsoMutationRejectedError
           ? failure.message
@@ -111,7 +128,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
       );
       await refresh();
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -131,7 +148,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         failure instanceof ClientSsoSecretReadError ? failure.message : "当前 Secret 未取得，请主动重新读取。",
       );
     } finally {
-      setBusy(false);
+      if (requestId === secretRequestRef.current) setBusy(false);
     }
   }
 
@@ -177,11 +194,27 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   }
 
   if (!client && !error) return <Spin aria-label="加载应用" />;
+  const draftHint = dirty ? "请先保存协议配置或放弃未保存的修改。" : undefined;
+  const enabledHint = !client?.allowedActions.setEnabled
+    ? "没有更改 SSO 启用状态的权限。"
+    : client.ssoConfig === null
+      ? "请先配置 SSO 协议。"
+      : draftHint;
+  const rotateHint = !client?.allowedActions.rotateSecret ? "没有轮换 SSO Secret 的权限。" : draftHint;
+  const actionsDisabled = busy || error || refreshing;
   return (
     <div className={styles["sso-layout"]}>
       {operationNotice && <Alert type="error" showIcon title={operationNotice} />}
       {error && (
-        <Alert type="error" title="应用详情加载失败" action={<Button onClick={() => void refresh()}>刷新</Button>} />
+        <Alert
+          type="error"
+          title="应用详情加载失败"
+          action={
+            <Button loading={refreshing} disabled={busy || refreshing} onClick={() => void refresh()}>
+              刷新
+            </Button>
+          }
+        />
       )}
       {client && (
         <>
@@ -190,7 +223,14 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
             title="协议配置"
             size="small"
             extra={
-              <Button type="text" size="small" disabled={busy} onClick={() => void refresh()}>
+              <Button
+                type="text"
+                size="small"
+                aria-label="刷新详情"
+                loading={refreshing}
+                disabled={busy || refreshing}
+                onClick={() => void refresh()}
+              >
                 刷新详情
               </Button>
             }
@@ -198,7 +238,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
             <Form
               form={form}
               layout="vertical"
-              disabled={busy || error}
+              disabled={busy || error || !client.allowedActions.selectProtocol}
               onValuesChange={(changed: Partial<FormValues>) => {
                 for (const field of Object.keys(changed) as (keyof FormValues)[]) dirtyFieldsRef.current.add(field);
                 setDirty(true);
@@ -271,20 +311,24 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
               <Space wrap className={styles["config-actions"]}>
                 <Button
                   type="primary"
-                  disabled={busy || error || !client.allowedActions.selectProtocol}
+                  disabled={actionsDisabled || !client.allowedActions.selectProtocol}
                   onClick={saveConfig}
                 >
                   保存协议及配置
                 </Button>
-                <Button
-                  disabled={busy || error || dirty || !client.allowedActions.setEnabled || client.ssoConfig === null}
-                  onClick={() => void run(() => clientSsoService.setEnabled(clientCode, !client.ssoEnabled))}
-                >
-                  {client.ssoEnabled ? "停用 SSO" : "启用 SSO"}
-                </Button>
+                <Tooltip title={enabledHint}>
+                  <span>
+                    <Button
+                      disabled={actionsDisabled || Boolean(enabledHint)}
+                      onClick={() => void run(() => clientSsoService.setEnabled(clientCode, !client.ssoEnabled))}
+                    >
+                      {client.ssoEnabled ? "停用 SSO" : "启用 SSO"}
+                    </Button>
+                  </span>
+                </Tooltip>
                 <Button
                   danger
-                  disabled={busy || error || !client.allowedActions.selectProtocol || client.ssoConfig === null}
+                  disabled={actionsDisabled || !client.allowedActions.selectProtocol || client.ssoConfig === null}
                   onClick={() => {
                     Modal.confirm({
                       title: "移除 SSO 配置？",
@@ -308,13 +352,29 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
           <Card title="SSO Secret" size="small" className={styles["secret-panel"]}>
             <Space orientation="vertical" size={16} style={{ width: "100%" }}>
               <Space wrap>
+                <Tooltip title={rotateHint}>
+                  <span>
+                    <Button
+                      disabled={actionsDisabled || Boolean(rotateHint)}
+                      onClick={() =>
+                        Modal.confirm({
+                          title: `轮换应用 ${clientCode} 的 SSO Secret？`,
+                          content: "轮换后，旧 Secret 将立即失效。",
+                          okText: "确认轮换",
+                          cancelText: "取消",
+                          okType: "danger",
+                          onOk: () => run(() => clientSsoService.rotateSecret(clientCode)),
+                        })
+                      }
+                    >
+                      轮换 SSO Secret
+                    </Button>
+                  </span>
+                </Tooltip>
                 <Button
-                  disabled={busy || dirty || error || !client.allowedActions.rotateSecret}
-                  onClick={() => void run(() => clientSsoService.rotateSecret(clientCode))}
+                  disabled={actionsDisabled || !client.allowedActions.readSecret}
+                  onClick={() => void readSecret()}
                 >
-                  轮换 SSO Secret
-                </Button>
-                <Button disabled={busy || error || !client.allowedActions.readSecret} onClick={() => void readSecret()}>
                   读取当前 Secret
                 </Button>
               </Space>
@@ -329,7 +389,17 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
                         凭据身份：{secret.credentialId}；更新时间：
                         {secret.updatedAt}
                       </Typography.Text>
-                      <Button onClick={() => setSecret(undefined)}>隐藏 Secret</Button>
+                      <Space>
+                        <Button
+                          onClick={async () => {
+                            if (await copyTextToClipboard(secret.secret)) message.success("已复制 Secret");
+                            else message.error("复制失败，请手动复制");
+                          }}
+                        >
+                          复制 Secret
+                        </Button>
+                        <Button onClick={() => setSecret(undefined)}>隐藏 Secret</Button>
+                      </Space>
                     </Space>
                   }
                 />

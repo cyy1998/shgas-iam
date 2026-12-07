@@ -4,6 +4,7 @@ import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-cor
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
+import { confirmModal } from "~admin/test/mocks/factories";
 import { adminClientDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
@@ -39,6 +40,7 @@ const configured: ClientSsoDetail = {
 
 const saveButton = () => screen.getByRole("button", { name: "保存协议及配置" });
 const unknownResult = /操作未确认成功，可能已经生效/;
+const rotationTitle = `轮换应用 ${clientCode} 的 SSO Secret？`;
 
 it("handles lost Secret responses and audit failures without replay or leaking a Secret", async () => {
   const current = { ...initial, hasSsoSecret: true };
@@ -66,7 +68,15 @@ it("handles lost Secret responses and audit failures without replay or leaking a
     rpc.handler,
   );
   const app = openSso();
-  await app.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
+  const rotate = await screen.findByRole("button", { name: "轮换 SSO Secret" });
+  await app.user.click(rotate);
+  const dialog = within(await screen.findByRole("dialog", { name: rotationTitle }));
+  expect(dialog.getByText("轮换后，旧 Secret 将立即失效。")).toBeVisible();
+  await app.user.click(dialog.getByRole("button", { name: /取\s*消/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(rpc.collectMutationRequests()).toEqual([]);
+  await app.user.click(rotate);
+  await confirmModal(rotationTitle, "确认轮换");
   expect(await screen.findByText(unknownResult)).toBeVisible();
   expect(reads).toBe(0);
   const read = async () => {
@@ -79,6 +89,8 @@ it("handles lost Secret responses and audit failures without replay or leaking a
   expect(reads).toBe(1);
   await read();
   expect(await screen.findByText(secret, { exact: true })).toBeVisible();
+  await app.user.click(screen.getByRole("button", { name: "复制 Secret" }));
+  expect(await navigator.clipboard.readText()).toBe(secret);
   expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(secret);
   await read();
   expect(await screen.findByText(/读取审计未确认，未交付 Secret/)).toBeVisible();
@@ -86,11 +98,17 @@ it("handles lost Secret responses and audit failures without replay or leaking a
   expect(reads).toBe(3);
   await read();
   await screen.findByText(secret);
+  const refresh = screen.getByRole("button", { name: "刷新详情" });
+  await app.user.click(refresh);
+  expect(screen.queryByText(secret)).not.toBeInTheDocument();
+  await waitFor(() => expect(refresh).toBeEnabled());
+  await read();
+  await screen.findByText(secret);
   app.unmount();
   openSso();
   await screen.findByRole("button", { name: "读取当前 Secret" });
   expect(screen.queryByText(secret)).not.toBeInTheDocument();
-  expect(reads).toBe(4);
+  expect(reads).toBe(5);
   expect(rpc.collectMutationRequests().filter(({ procedure }) => procedure.endsWith("rotateSecret"))).toHaveLength(1);
 });
 
@@ -246,9 +264,12 @@ it("refreshes permissions after an unknown Secret rotation and never reads a for
   const read = screen.getByRole("button", { name: "读取当前 Secret" });
   expect(read).toBeDisabled();
   await user.click(rotate);
+  await confirmModal(rotationTitle, "确认轮换");
   expect(await screen.findByText(/操作未确认成功，可能已经生效/)).toBeVisible();
   await waitFor(() => expect(rotate).toBeDisabled());
-  await user.click(screen.getByRole("button", { name: "刷新详情" }));
+  const refresh = screen.getByRole("button", { name: "刷新详情" });
+  await waitFor(() => expect(refresh).toBeEnabled());
+  await user.click(refresh);
   await waitFor(() =>
     expect(rpc.requests.filter(({ procedure }) => procedure === "admin.clientSso.detail")).toHaveLength(3),
   );
@@ -256,4 +277,26 @@ it("refreshes permissions after an unknown Secret rotation and never reads a for
   expect(rotate).toBeDisabled();
   expect(rotations).toBe(1);
   expect(rpc.collectMutationRequests()).toEqual([]);
+});
+
+it("allows changing SSO state with read-only protocol configuration", async () => {
+  let current = { ...configured, allowedActions: { ...configured.allowedActions, selectProtocol: false } };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.setEnabled": ({ data }) => {
+      current = { ...current, ssoEnabled: data.enabled };
+      return { changed: true, result: current };
+    },
+  });
+  server.use(rpc.handler);
+  const { user } = openSso();
+  expect(await screen.findByLabelText("回调地址")).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
+  const enable = screen.getByRole("button", { name: "启用 SSO" });
+  expect(enable).toBeEnabled();
+  await user.click(enable);
+  expect(await screen.findByRole("button", { name: "停用 SSO" })).toBeEnabled();
+  expect(rpc.collectMutationRequests()).toMatchObject([
+    { procedure: "admin.clientSso.setEnabled", input: { clientCode, data: { enabled: true } } },
+  ]);
 });
