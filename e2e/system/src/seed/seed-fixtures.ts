@@ -1,6 +1,5 @@
 import type { clients } from "@iam/backend/platform/db/schema/public";
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
@@ -10,7 +9,7 @@ import {
 } from "@iam/contracts-core";
 import { smsBindingMobile, smsBindingUsername } from "../stubs/sms-provider";
 import { wecomBoundMember, wecomUnlinkMember } from "../stubs/wecom-provider";
-import type { E2EScenarioOwner, E2EScenarioReferences } from "./seed.ts";
+import { createE2ESsoSecrets, type E2EScenarioOwner, type E2EScenarioReferences } from "./seed.ts";
 import type { CreateProductionE2EScenarioOwnerInput } from "./seed-owner.ts";
 
 type SeedClient = typeof clients.$inferInsert;
@@ -20,14 +19,19 @@ export function createSeedClients(
   input: Pick<CreateProductionE2EScenarioOwnerInput, "clock" | "random">,
 ) {
   const entryOrigins = [...new Set([scenario.canonicalOrigin, scenario.internalOrigin ?? scenario.canonicalOrigin])];
+  const ssoSecrets = createE2ESsoSecrets(scenario.runId);
   const withClientDefaults = ({
     clientSecret,
+    ssoSecret = null,
     ...client
   }: Omit<SeedClient, "clientSecret" | "extAttributes"> & { clientSecret?: string }): SeedClient => ({
     status: ClientStatus.Enable,
     extAttributes: {},
     clientSecret: clientSecret ?? input.random.uuid(),
-    ssoSecret: null,
+    ssoSecret,
+    ...(ssoSecret === null
+      ? {}
+      : { ssoCredentialId: input.random.uuid(), ssoSecretUpdatedAt: input.clock.nowDate().toISOString() }),
     ...client,
   });
 
@@ -38,9 +42,10 @@ export function createSeedClients(
       clientSecret: scenario.gatewayApiKey,
       url: `${scenario.canonicalOrigin}/portal`,
       ssoEnabled: true,
+      ssoSecret: ssoSecrets.portal,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
+        callbackEndpoints: entryOrigins.map((origin) => `${origin}/portal/sso/callback`),
         validRedirectUrls: entryOrigins.map((origin) => `${origin}/portal/*`),
         subjectClaims: [
           SubjectClaim.SubjectIdentifier,
@@ -56,10 +61,11 @@ export function createSeedClients(
       clientName: `E2E Admin ${scenario.runId}`,
       url: `${scenario.canonicalOrigin}/iam-admin`,
       ssoEnabled: true,
+      ssoSecret: ssoSecrets.admin,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
-        validRedirectUrls: [scenario.adminRedirectUri],
+        callbackEndpoints: entryOrigins.map((origin) => `${origin}/iam-admin/sso/callback`),
+        validRedirectUrls: entryOrigins.map((origin) => `${origin}/iam-admin/*`),
         subjectClaims: [
           SubjectClaim.SubjectIdentifier,
           SubjectClaim.ProfileUsername,
@@ -109,12 +115,13 @@ export function createSeedClients(
     }),
     withClientDefaults({
       clientCode: `${scenario.customSsoClientCode}-dual`,
-      clientName: `E2E Managed Origins ${scenario.runId}`,
+      clientName: `E2E Dual Entry Custom SSO ${scenario.runId}`,
       url: `${scenario.canonicalOrigin}/e2e/custom-sso/callback`,
       ssoEnabled: true,
+      ssoSecret: ssoSecrets.dual,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
+        callbackEndpoints: entryOrigins.map((origin) => `${origin}/e2e/dual/sso/callback`),
         validRedirectUrls: entryOrigins.map((origin) => `${origin}/e2e/custom-sso/*`),
         subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername],
       },
@@ -127,14 +134,11 @@ export function createSeedClients(
       ssoEnabled: true,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Business,
-        callbackEndpoint: `${scenario.canonicalOrigin}/e2e/business/callback?registered=1`,
+        callbackEndpoints: [`${scenario.canonicalOrigin}/e2e/business/callback?registered=1`],
         validRedirectUrls: entryOrigins.map((origin) => `${origin}/e2e/business/*`),
         subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername, SubjectClaim.ProfileEmployments],
       },
       ssoSecret: "e2e-business-secret-local-only",
-      ssoCredentialId: input.random.uuid(),
-      ssoSecretUpdatedAt: input.clock.nowDate().toISOString(),
     }),
   ];
 }

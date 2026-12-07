@@ -61,13 +61,9 @@ async function expectCustomIdentity(
   client: string,
   username: string,
 ) {
-  await expect(page).toHaveURL((url) => url.origin + url.pathname === authorization.redirectUrl);
-  const callback = new URL(page.url());
-  expect(callback.searchParams.get("state")).toBe(authorization.state);
-  const token = callback.searchParams.get("token");
-  if (!token) throw new Error("The original Custom SSO callback did not receive a session");
+  await expect(page).toHaveURL(`${authorization.redirectUrl}?state=${encodeURIComponent(authorization.state)}`);
   const identity = await page.request.get(`${authorization.url.origin}/api/iam/sso/user-info`, {
-    headers: { Client: client, Authorization: token },
+    headers: { Client: client },
   });
   expect(identity.status()).toBe(200);
   expect(await identity.json()).toMatchObject({ data: { profile: { username } } });

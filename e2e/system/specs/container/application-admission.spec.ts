@@ -77,7 +77,7 @@ test("Admin admission changes govern new Custom SSO and OIDC grants while existi
       const customDenied = await deniedPage.goto(customRequest.authorization.href);
       expect(customDenied?.status()).toBe(200);
       await expect(deniedPage).toHaveURL(admissionDeniedUrl(origin, customClient));
-      await expectPublicClientStatus(customClientStatus, customClient, `E2E Managed Origins ${runId}`);
+      await expectPublicClientStatus(customClientStatus, customClient, `E2E Dual Entry Custom SSO ${runId}`);
       expect(new URL(deniedPage.url()).searchParams.has("token")).toBe(false);
 
       const interactive = newOidcRequest(oidc);
@@ -169,14 +169,15 @@ function newCustomRequest(origin: string, clientCode: string) {
 
 async function customGrant(page: Page, origin: string, clientCode: string) {
   const { authorization, redirectUrl, state } = newCustomRequest(origin, clientCode);
+  const cookieName = `local_${clientCode}_session`;
+  const previous = (await page.context().cookies(origin)).find(({ name }) => name === cookieName);
   const response = await page.goto(authorization.href);
   expect(response?.status()).toBe(200);
-  const callback = new URL(page.url());
-  expect(`${callback.origin}${callback.pathname}`).toBe(redirectUrl);
-  expect(callback.searchParams.get("state")).toBe(state);
-  const token = callback.searchParams.get("token");
-  if (!token) throw new Error("Custom SSO callback did not receive a session token");
-  return token;
+  await expect(page).toHaveURL(`${redirectUrl}?state=${encodeURIComponent(state)}`);
+  const current = (await page.context().cookies(origin)).find(({ name }) => name === cookieName);
+  if (!current?.value) throw new Error("Gateway callback did not set the application session Cookie");
+  expect(current.value).not.toBe(previous?.value);
+  return current.value;
 }
 
 interface OidcRp {

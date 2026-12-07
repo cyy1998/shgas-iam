@@ -11,6 +11,7 @@ import {
   createE2EGatewayApiKey,
   createE2EScenarioIdentity,
   createE2EScenarioInternalApiKey,
+  createE2ESsoSecrets,
   seedE2EScenario,
 } from "../seed/seed.ts";
 import { createProductionE2EScenarioOwner } from "../seed/seed-owner.ts";
@@ -423,9 +424,12 @@ async function publishContainerRoutes(options: {
     readFile(new URL("wecom-mobile-cert.pem", assets), "utf8"),
     readFile(new URL("wecom-mobile-key.pem", assets), "utf8"),
   ]);
+  const ssoSecrets = createE2ESsoSecrets(options.seedRunId);
+  const { customSsoClientCode } = createE2EScenarioIdentity(options.seedRunId);
   await publishGateway({
     yaml,
     clientSecret: createE2EGatewayApiKey(options.seedRunId),
+    dualCustomSsoClientCode: `${customSsoClientCode}-dual`,
     gatewayOrigin: options.gatewayOrigin,
     adminUrl: options.apisixAdminUrl,
     adminKey: apisixAdminKey,
@@ -433,6 +437,9 @@ async function publishContainerRoutes(options: {
     variables: {
       IAM_SSO_INTERNAL_HOST: new URL(options.internalOrigin).host,
       IAM_SSO_EXTERNAL_HOST: new URL(options.origin).host,
+      IAM_SSO_SECRET: ssoSecrets.portal,
+      IAM_ADMIN_SSO_SECRET: ssoSecrets.admin,
+      E2E_CUSTOM_SSO_DUAL_SECRET: ssoSecrets.dual,
       DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_HOST: "auth-api-internal",
       DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_PORT: "30000",
       DEV_IAM_AUTH_API_EXTERNAL_UPSTREAM_HOST: "auth-api",
@@ -462,10 +469,13 @@ async function verifyRoutes(
 ) {
   const routes = [
     ["/portal/login", 200],
+    ["/portal/sso/callback", 400],
     ["/iam-admin/", 200],
+    ["/iam-admin/sso/callback", 400],
     ["/api/iam/rpc/admin.user.search", 403],
     ["/api/iam/auth/capabilities", 200],
     ["/e2e/oidc/callback", 200],
+    ["/e2e/dual/sso/callback", 400],
     ["/oidc/.well-known/openid-configuration", 200],
     ["/sso/.well-known/authentication-configuration", 200],
   ] as const;

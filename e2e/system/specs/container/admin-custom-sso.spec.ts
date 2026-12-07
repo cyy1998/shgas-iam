@@ -24,6 +24,8 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   const customSsoClientCode = runtime.references.customSsoClientCode;
   const customSsoRedirectUri = runtime.references.customSsoRedirectUri;
   const adminClientCode = runtime.references.adminClientCode;
+  const adminRpcOptions = { origin, clientCode: adminClientCode };
+  const callbackEndpoint = `${origin}/e2e/custom-sso/callback`;
   const actualRedirectUri = customSsoRedirectUri.replace(/\/\*$/u, "/callback");
   await loginToAdmin({ adminPassword, adminUsername, origin, page });
 
@@ -32,8 +34,8 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   expect(await readClientSsoDetail(page, customSsoClientCode)).toMatchObject({ ssoEnabled: false, ssoConfig: null });
   await page.getByLabel("SSO 协议", { exact: true }).click();
   await page.getByTitle("Custom SSO", { exact: true }).click();
-  await page.getByLabel("回调类型", { exact: true }).click();
-  await page.getByTitle("托管回调", { exact: true }).click();
+  await page.getByLabel("回调地址", { exact: true }).fill(callbackEndpoint);
+  await page.getByLabel("回调地址", { exact: true }).press("Enter");
   await page.getByLabel("Redirect URIs", { exact: true }).fill(customSsoRedirectUri);
   await page.getByLabel("Redirect URIs", { exact: true }).press("Enter");
   for (const claim of ["profile:username", "profile:employments", "iam:authorization"]) {
@@ -50,17 +52,49 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     "admin.clientSso.selectProtocol",
     true,
     expect.objectContaining({
-      ssoConfig: expect.objectContaining({ callbackType: "managed" }),
+      ssoConfig: expect.objectContaining({ callbackEndpoints: [callbackEndpoint] }),
     }),
   );
   await saveUnchangedClientProtocolConfiguration(page, customSsoClientCode, "custom-sso", false);
   await runClientProtocolLifecycleAction(page, "启用");
+  const credential = await callAdminTrpcMutation(
+    context.request,
+    "admin.clientSso.readSecret",
+    { clientCode: customSsoClientCode },
+    adminRpcOptions,
+  );
+  if (!credential?.secret) throw new Error("Custom SSO configuration did not provision a Secret");
+  const transportClientCode = encodeURIComponent(customSsoClientCode);
+  const basic = Buffer.from(`${transportClientCode}:${credential.secret}`).toString("base64");
   const authorize = new URL("/sso/authorize", origin);
+  const state = "maintenance-e2e";
   authorize.search = new URLSearchParams({
     client: customSsoClientCode,
     redirectUrl: actualRedirectUri,
-    state: "maintenance-e2e",
+    state,
   }).toString();
+  async function authorizeAndExchange() {
+    await page.goto(authorize.href);
+    const callback = new URL(page.url());
+    expect(`${callback.origin}${callback.pathname}`).toBe(callbackEndpoint);
+    expect(callback.searchParams.get("client")).toBe(customSsoClientCode);
+    expect(callback.searchParams.get("redirectUrl")).toBe(actualRedirectUri);
+    expect(callback.searchParams.get("state")).toBe(state);
+    expect(callback.searchParams.has("token")).toBe(false);
+    const code = callback.searchParams.get("code");
+    if (!code) throw new Error("Custom SSO callback did not receive a Code");
+    const response = await context.request.post(`${origin}/sso/token`, {
+      headers: { Authorization: `Basic ${basic}` },
+      form: { code, redirect_uri: actualRedirectUri },
+    });
+    expect(response.status()).toBe(200);
+    const result = await response.json();
+    expect(result.code).toBe(200);
+    const sid: unknown = result.data?.sid;
+    if (typeof sid !== "string" || sid.length === 0) throw new Error("Custom SSO exchange did not return a sid");
+    return sid;
+  }
+
   const maintenanceAuthorize = await context.request.get(authorize.href, {
     maxRedirects: 0,
   });
@@ -74,17 +108,13 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   expect(configuration.status()).toBe(200);
 
   await updateClientStatus(page, customSsoClientCode, "正常");
-  await page.goto(authorize.href);
-  const callback = new URL(page.url());
-  expect(callback.pathname).toBe("/e2e/custom-sso/callback");
-  const localSession = callback.searchParams.get("token");
-  expect(localSession).toEqual(expect.any(String));
+  const localSession = await authorizeAndExchange();
 
   const userInfoRequest = (path = "/api/iam/sso/user-info") =>
     context.request.get(new URL(path, origin).href, {
       headers: {
-        Authorization: String(localSession),
-        Client: encodeURIComponent(customSsoClientCode),
+        Authorization: localSession,
+        Client: transportClientCode,
       },
     });
   const initialUserInfo = await userInfoRequest();
@@ -105,8 +135,8 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     },
   });
   const authzHeaders = {
-    Authorization: String(localSession),
-    Client: encodeURIComponent(customSsoClientCode),
+    Authorization: localSession,
+    Client: transportClientCode,
     "X-Forwarded-Uri": "/e2e/custom-sso/callback",
   };
   const authzResponse = await context.request.get(`${origin}/api/iam/sso/authz`, { headers: authzHeaders });
@@ -140,15 +170,15 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     },
   });
 
-  await updateClientStatus(page, customSsoClientCode, "维护中");
   await openClientSection(page, customSsoClientCode, "custom-sso");
   await runClientProtocolLifecycleAction(page, "禁用");
+  const disabledAuthorize = await context.request.get(authorize.href, { maxRedirects: 0 });
+  expect(disabledAuthorize.status()).toBe(400);
+  expect(await disabledAuthorize.json()).toMatchObject({ code: "SSO.INVALID_CLIENT" });
   await runClientProtocolLifecycleAction(page, "启用");
-  await updateClientStatus(page, customSsoClientCode, "正常");
   const enabledAgainUserInfo = await userInfoRequest();
   expect(enabledAgainUserInfo.status()).toBe(200);
 
-  const adminRpcOptions = { origin, clientCode: adminClientCode };
   const inventory = await callAdminTrpcQuery(
     context.request,
     "admin.sessionManagement.listSessions",
@@ -186,16 +216,12 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
   const revokedUserInfo = await userInfoRequest();
   expect(revokedUserInfo.status()).toBe(401);
 
-  await page.goto(authorize.href);
-  const renewedCallback = new URL(page.url());
-  expect(renewedCallback.pathname).toBe("/e2e/custom-sso/callback");
-  const renewedLocalSession = renewedCallback.searchParams.get("token");
-  expect(renewedLocalSession).toEqual(expect.any(String));
+  const renewedLocalSession = await authorizeAndExchange();
   expect(renewedLocalSession).not.toBe(localSession);
   const renewedUserInfo = await context.request.get(`${origin}/api/iam/sso/user-info`, {
     headers: {
-      Authorization: String(renewedLocalSession),
-      Client: encodeURIComponent(customSsoClientCode),
+      Authorization: renewedLocalSession,
+      Client: transportClientCode,
     },
   });
   expect(renewedUserInfo.status()).toBe(200);
@@ -207,7 +233,7 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     ssoEnabled: true,
     ssoConfig: {
       protocol: "custom-sso",
-      callbackType: "managed",
+      callbackEndpoints: [callbackEndpoint],
       validRedirectUrls: [customSsoRedirectUri],
       subjectClaims: expect.arrayContaining(["profile:username", "profile:employments", "iam:authorization"]),
     },

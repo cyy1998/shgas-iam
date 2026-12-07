@@ -14,7 +14,6 @@ export interface E2EScenarioReferences {
   positionCode: string;
   adminRoleCode: string;
   adminClientCode: string;
-  adminRedirectUri: string;
   customSsoClientCode: string;
   customSsoRedirectUri: string;
   internalClientCode: string;
@@ -71,7 +70,6 @@ export async function seedE2EScenario(input: SeedE2EScenarioInput): Promise<E2ES
     unboundSubjectIdentifier: input.random.uuid(),
     smsBindingSubjectIdentifier: input.random.uuid(),
     ...identity,
-    adminRedirectUri: `${origin}/iam-admin/*`,
     customSsoRedirectUri: `${origin}/e2e/custom-sso/*`,
     oidcRedirectUri: `${origin}/e2e/oidc/callback`,
     oidcPostLogoutRedirectUri: `${origin}/e2e/oidc/logged-out`,
@@ -104,6 +102,15 @@ export function createE2EScenarioIdentity(runId: string): E2EScenarioIdentity {
 
 export function createE2EGatewayApiKey(runId: string) {
   return `iam-e2e-gateway-api-key-${requireRunKey(runId)}`;
+}
+
+export function createE2ESsoSecrets(runId: string) {
+  const runKey = requireRunKey(runId);
+  return {
+    portal: `e2e-portal-sso-secret-${runKey}`,
+    admin: `e2e-admin-sso-secret-${runKey}`,
+    dual: `e2e-dual-sso-secret-${runKey}`,
+  };
 }
 
 export function createE2EScenarioInternalApiKey(runId: string) {

@@ -37,7 +37,7 @@ test("managed browser failures retain native reasons while removing private inpu
     new AggregateError(
       [
         new Error(`login DUMMY_LOGIN ${value.databaseUrl} DUMMY_REDIS`),
-        new Error("navigation http://example.invalid/sso/callback?code=DUMMY_CODE&state=public"),
+        new Error("navigation http://example.invalid/iam-admin/sso/callback?code=DUMMY_CODE&state=public"),
         new Error("Authorization: Bearer DUMMY_AUTH\nCookie: sid=DUMMY_COOKIE\nSet-Cookie: sid=DUMMY_SET_COOKIE"),
       ],
       "managed failure",

@@ -42,6 +42,40 @@ routes:
 
 只有 `<env>:iam` 可以声明集群共享的 `plugin_metadata`。其他应用 scope 声明此资源时，三个端点均返回 `400 GATEWAY_VALIDATION_FAILED`，`data.issues` 包含 `PLUGIN_METADATA_SCOPE_FORBIDDEN`。
 
+## 发布 Custom SSO 回调
+
+为每个已登记的 APISIX 回调地址发布按 Host 和路径匹配的 GET 路由。使用 `terminal: true` 让插件完成响应，使用 `plugin_config: api` 取得请求 ID 和所在环境的共享策略。选择能优先于前端通配路由的优先级。以下为 `<env>:tender` 的示例。
+
+```yaml
+service:
+  plugin_configs:
+    - key: api
+      plugins:
+        request-id:
+          header_name: X-Request-Id
+          include_in_response: true
+routes:
+  - key: sso-callback
+    uri: /tender/sso/callback
+    methods: [GET]
+    priority: 10
+    terminal: true
+    vars: [[http_host, "==", "${TENDER_HOST}"]]
+    plugin_config: api
+    plugins:
+      iam-sso-callback:
+        client_code: tender
+        client_secret: "${TENDER_SSO_SECRET}"
+        token_endpoint: "${IAM_SSO_TOKEN_ENDPOINT}"
+```
+
+- 将 Client 当前的 SSO Secret 通过私有发布变量注入，将 `token_endpoint` 指向网关可达的对应 IAM SSO API `/sso/token`。
+- 应用 scope 的 `client_code` 须匹配 scope 应用名，否则校验返回 `IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN`。`<env>:iam` 可以发布其他 Client 的回调。
+- 插件默认仅允许落地地址与 APISIX 看到的请求协议和 Host 同 origin。前置代理终止 TLS 或业务需要跨 origin 跳转时，显式配置 `allowed_redirect_origins`，只登记受信任的完整 origin。Cookie 始终写在回调域。
+- `cookie_secure` 默认 `auto`，依据 APISIX 的 HTTPS 请求或 `X-Forwarded-Proto: https` 设置 `Secure`。仅从受信任的前置代理接受转发头，也可在 HTTPS 入口将 `cookie_secure` 显式设为 `true`。保留 `append_token_query` 的默认值 `false`。
+
+各入口分别配置对应的 Host 和兑换端点。完整示例见[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml)。
+
 ## 校验、预览、发布
 
 三个端点均为 `POST` JSON，响应 `{code, data, message}`：

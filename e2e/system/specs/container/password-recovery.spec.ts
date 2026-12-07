@@ -10,9 +10,10 @@ test("two-step password recovery through APISIX revokes the old browser session"
 }) => {
   const { origin } = runtime;
   const authorization = new URL("/sso/authorize", origin);
+  const destination = `${origin}/e2e/custom-sso/callback`;
   authorization.search = new URLSearchParams({
     client: `${runtime.references.customSsoClientCode}-dual`,
-    redirectUrl: `${origin}/e2e/custom-sso/callback`,
+    redirectUrl: destination,
   }).toString();
 
   async function signIn(browserPage: Page, password: string) {
@@ -20,9 +21,7 @@ test("two-step password recovery through APISIX revokes the old browser session"
     await browserPage.getByLabel("工号 / 账号").fill(smsBindingUsername);
     await browserPage.getByPlaceholder("请输入登录密码").fill(password);
     await browserPage.getByRole("button", { name: "安全登录" }).click();
-    await expect(browserPage).toHaveURL(
-      (url) => url.pathname === "/e2e/custom-sso/callback" && url.searchParams.has("token"),
-    );
+    await expect(browserPage).toHaveURL(destination);
   }
 
   const identity = (browserPage: Page) =>

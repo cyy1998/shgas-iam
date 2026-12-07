@@ -90,6 +90,8 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
    使用一次性 Ops 容器时将 JSON 只读挂载，以 `compose run -e 变量名` 注入凭据。`initialize source` 在单事务创建初始对象，提交后依次登记用户与组织文档回填。相同输入可重跑并保留已有密码及凭据，事实冲突时命令报错。保持停流，直到两种核验均返回 `status=passed` 且以 0 退出。
 
+   在初始化 JSON 的 Custom SSO 配置中填写 `callbackEndpoints`。为 `iam` 登记各入口的 `/portal/sso/callback`，为 `iam-admin` 登记各入口的 `/iam-admin/sso/callback`。向对应网关路由交付与初始化一致的 SSO Secret。
+
 5. **发布网关路由并放流**：按[网关管理](apisix-gateway-release.md)发布目标环境配置，经受限入口通过[完成检查](#完成检查与回退)后开放公共流量。
 
 ## 常规更新
@@ -117,6 +119,13 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 ### 切换到账号访问版本
 
 从旧账号访问机制升级时，先停流并排空旧后端和 Worker，再应用迁移并启动匹配版本。迁移为现有用户建立访问版本，旧格式的会话上下文无法通过新版检查，用户须重新登录。放流前清理旧版无 TTL 缓存键（`cache:client:*`、`client-snapshot:v1:*`、`subject-access:v1:*`、`user-document:subject-facts:*`），避免旧明文 Internal API Secret 滞留 Redis 持久化数据，随后经受控入口验证新登录、应用授权及旧会话拒绝。回退到依赖旧表和运行状态的版本时，按[完成检查与回退](#完成检查与回退)处理。
+
+### 切换 Custom SSO 回调
+
+1. 切走受影响入口的流量，排空在途授权。迁移前核对使用旧托管回调的 Client。若 `validRedirectUrls` 使用通配主机，先用实际使用的主机替换通配项，否则迁移会拒绝执行。
+2. 应用迁移。原业务回调转为单项 `callbackEndpoints`。迁移按原落地 origin 为旧托管回调生成完整地址，Portal 和 Admin 使用各自子路径，其他应用保留原 `/sso/callback` 路径作为应用回调。没有 SSO Secret 的 Custom SSO Client 会获得新凭据。
+3. 部署匹配版本的后端、Admin 与网关插件。将原先代理到 IAM `GET /sso/callback` 的路由替换为应用后端或 APISIX 终止路由。多个 Client 共用原 Host 和路径时，为它们登记不同回调路径并分别发布路由。
+4. 按[网关管理](apisix-gateway-release.md#iam-路由与代理配置)发布配置。为每个兑换方注入对应 Client 的当前 SSO Secret。逐入口核验 Portal、Admin 和受影响业务应用的授权、兑换和落地，再恢复流量。
 
 ## 独立更新和回退前端
 

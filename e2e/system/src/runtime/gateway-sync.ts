@@ -5,6 +5,7 @@ export async function publishGateway(
     yaml: string;
     variables: Record<string, string>;
     clientSecret: string;
+    dualCustomSsoClientCode: string;
     gatewayOrigin: string;
     adminUrl: string;
     adminKey: string;
@@ -54,8 +55,25 @@ export async function publishGateway(
   for (const [entry, authority] of [
     ["internal", input.variables.IAM_SSO_INTERNAL_HOST],
     ["external", input.variables.IAM_SSO_EXTERNAL_HOST],
-  ]) {
+  ] as const) {
     if (!authority) throw new Error(`E2E Gateway ${entry} authority is missing`);
+    const ssoUpstream = `DEV_IAM_SSO_API_${entry.toUpperCase()}_UPSTREAM`;
+    source.routes.push({
+      key: `e2e-dual-sso-callback-${entry}`,
+      uri: "/e2e/dual/sso/callback",
+      methods: ["GET"],
+      priority: 10,
+      terminal: true,
+      vars: [["http_host", "==", authority]],
+      plugin_config: "api",
+      plugins: {
+        "iam-sso-callback": {
+          client_code: input.dualCustomSsoClientCode,
+          client_secret: "${E2E_CUSTOM_SSO_DUAL_SECRET}",
+          token_endpoint: `http://\${${ssoUpstream}_HOST}:\${${ssoUpstream}_PORT}/sso/token`,
+        },
+      },
+    });
     source.routes.push({
       key: `e2e-rp-${entry}`,
       uris: ["/e2e/custom-sso/callback", "/e2e/business/callback", "/e2e/business/landing", "/e2e/oidc/callback"],

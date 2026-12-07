@@ -7,7 +7,6 @@ import { test } from "../../src/runtime/e2e-test.ts";
 test("SSO rejects an existing Custom SSO session after Admin disables its subject", async ({
   browser,
   page,
-  request,
   runtime,
 }) => {
   const { origin, adminPassword, references } = runtime;
@@ -26,10 +25,8 @@ test("SSO rejects an existing Custom SSO session after Admin disables its subjec
     await subjectPage.getByPlaceholder("请输入登录密码").fill(adminPassword);
     await subjectPage.getByRole("button", { name: "安全登录" }).click();
     await subjectPage.getByRole("button", { name: "跳过", exact: true }).click();
-    await expect(subjectPage).toHaveURL((url) => url.origin === callback.origin && url.pathname === callback.pathname);
-    const token = new URL(subjectPage.url()).searchParams.get("token");
-    if (!token) throw new Error("Custom SSO callback did not issue a session");
-    const userInfo = () => request.get("/api/iam/sso/user-info", { headers: { Authorization: token, Client: client } });
+    await expect(subjectPage).toHaveURL(`${callback.href}?state=subject-access`);
+    const userInfo = () => subjectPage.request.get(`${origin}/api/iam/sso/user-info`, { headers: { Client: client } });
 
     const allowed = await userInfo();
     expect(allowed.status()).toBe(200);

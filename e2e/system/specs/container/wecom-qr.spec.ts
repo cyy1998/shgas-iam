@@ -56,11 +56,9 @@ test("public Custom SSO completes with WeCom QR on the same hostname", async ({ 
     const resumeResponse = await resumed;
     expect(resumeResponse.status()).toBe(302);
     expect(new URL(resumeResponse.url()).search).toBe(login.search);
-    await expect(page).toHaveURL((url) => `${url.origin}${url.pathname}` === destination);
-    const callback = new URL(page.url());
-    expect(callback.searchParams.get("state")).toBe(state);
-    expect(callback.searchParams.get("token")).toBeTruthy();
+    await expect(page).toHaveURL(`${destination}?state=${encodeURIComponent(state)}`);
     const cookies = await page.context().cookies(desktopOrigin);
+    expect(cookies.find(({ name }) => name === `local_${client}_session`)?.value).toBeTruthy();
     expect(cookies.find(({ name }) => name === "global_session")).toMatchObject({
       domain: new URL(desktopOrigin).hostname,
       path: "/",
@@ -245,14 +243,10 @@ test("WeCom confirmation continues the original Custom SSO request after switchi
     await qrSwitch.click();
     const delivered = await completion;
     expect(delivered.ok()).toBe(true);
-    await expect(page).toHaveURL((url) => `${url.origin}${url.pathname}` === destination);
-    const result = new URL(page.url());
-    expect(result.searchParams.get("state")).toBe(state);
-    const token = result.searchParams.get("token");
-    if (!token) throw new Error("The original Custom SSO callback did not receive a session");
+    await expect(page).toHaveURL(`${destination}?state=${encodeURIComponent(state)}`);
     expect(completionRequests).toHaveLength(1);
     const identity = await page.request.get(`${desktopOrigin}/api/iam/sso/user-info`, {
-      headers: { Client: client, Authorization: token },
+      headers: { Client: client },
     });
     expect(identity.status()).toBe(200);
     expect(await identity.json()).toMatchObject({ data: { profile: { username: delegatee } } });
