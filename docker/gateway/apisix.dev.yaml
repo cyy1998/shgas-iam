@@ -19,6 +19,7 @@ deployment:
       - http://apisix-etcd:2379
 
 apisix:
+  extra_lua_path: "/usr/local/apisix/custom-plugins/?.lua"
   node_listen: 9080
   enable_admin: true
   ssl:
@@ -38,6 +39,7 @@ nginx_config:
     access_log_format: '$remote_addr [$time_local] $http_host "$request_method $iam_log_path" $status $request_time "$apisix_request_id"'
 
 plugins:
+  - iam-sso-callback
   - request-id
   - real-ip
   - limit-req

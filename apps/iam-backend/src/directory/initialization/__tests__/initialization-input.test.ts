@@ -1,11 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  OrganizationType,
-  SubjectClaim,
-  UserType,
-} from "@iam/contracts-core";
+import { ClientSsoProtocol, OrganizationType, SubjectClaim, UserType } from "@iam/contracts-core";
 import { type InitializationInput, InitializationInputSchema, resolveInitializationSecrets } from "../source";
 
 function input(url = "http://approved.test:18031/"): InitializationInput {
@@ -26,7 +20,7 @@ function input(url = "http://approved.test:18031/"): InitializationInput {
       url,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
+        callbackEndpoints: ["http://iam.test/iam-admin/sso/callback"],
         validRedirectUrls: ["http://approved.test:18031/*"],
         subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername, SubjectClaim.IamAuthorization],
       },
@@ -42,7 +36,7 @@ test("正式初始化要求显式身份、组织和三个真实 Client，不补�
   expect(() => InitializationInputSchema.parse(duplicate)).toThrow();
 });
 
-test("Client 复用正式严格 SSO 合同，managed 不接受遗留 callbackEndpoint", () => {
+test("Client 复用正式严格 SSO 合同，拒绝遗留 callbackEndpoint", () => {
   const value = input();
   Object.assign(value.clients[0]!.ssoConfig, { callbackEndpoint: "http://unapproved.test/callback" });
   expect(() => InitializationInputSchema.parse(value)).toThrow();

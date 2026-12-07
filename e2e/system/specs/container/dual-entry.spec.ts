@@ -167,7 +167,7 @@ for (const entry of ["internal", "external"] as const) {
       else expect(retainedRoot).toBeUndefined();
     });
   }
-  test(`${entry} Custom browser derives the managed callback from its landing origin`, async ({
+  test(`${entry} Custom browser completes gateway callback via iam-sso-callback plugin`, async ({
     page,
     request,
     runtime,
@@ -175,7 +175,7 @@ for (const entry of ["internal", "external"] as const) {
     const entryOrigin = entry === "internal" ? runtime.internalOrigin : runtime.origin;
     const customClient = `${runtime.references.customSsoClientCode}-dual`;
     const destination = `${entryOrigin}/e2e/custom-sso/callback?view=orders&filter=a%2Bb`;
-    const state = `managed-${entry}`;
+    const state = `dual-entry-${entry}`;
     const authorization = new URL("/sso/authorize", entryOrigin);
     authorization.search = new URLSearchParams({ client: customClient, redirectUrl: destination, state }).toString();
     const firstResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/sso/authorize");
@@ -183,12 +183,15 @@ for (const entry of ["internal", "external"] as const) {
     const loginLocation = (await firstResponse).headers().location;
     if (!loginLocation) throw new Error("Custom SSO authorization did not redirect to login");
     expect(loginLocation).toMatch(/^\/portal\/login\?ssoReturn=[\w-]{43}$/u);
-    await expect(page.locator(".client-badge")).toHaveText(`E2E Managed Origins ${runtime.references.runId}`);
+    await expect(page.locator(".client-badge")).toHaveText(`E2E Dual Entry Custom SSO ${runtime.references.runId}`);
     const resumed = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.origin === entryOrigin && url.pathname === "/sso/resume";
     });
-    const managedCallback = page.waitForRequest((request) => new URL(request.url()).pathname === "/sso/callback");
+    const gatewayCallback = page.waitForResponse(
+      (response) =>
+        response.request().isNavigationRequest() && new URL(response.url()).pathname === "/e2e/dual/sso/callback",
+    );
     const landingResponse = page.waitForResponse(
       (response) =>
         response.request().isNavigationRequest() &&
@@ -200,24 +203,18 @@ for (const entry of ["internal", "external"] as const) {
     expect(resumeResponse.request().method()).toBe("GET");
     expect(new URL(resumeResponse.url()).search).toBe(new URL(loginLocation, entryOrigin).search);
     expect(resumeResponse.status()).toBe(302);
-    const actualCallback = new URL((await managedCallback).url());
+    const callbackResponse = await gatewayCallback;
+    const actualCallback = new URL(callbackResponse.url());
     expect(actualCallback.origin).toBe(entryOrigin);
-    expect(actualCallback.pathname).toBe("/sso/callback");
     expect(actualCallback.searchParams.get("client")).toBe(customClient);
     expect(actualCallback.searchParams.get("code")).toBeTruthy();
     expect(actualCallback.searchParams.get("redirectUrl")).toBe(destination);
-    await expect(page).toHaveURL(
-      (url) =>
-        url.origin === entryOrigin && url.pathname === "/e2e/custom-sso/callback" && url.searchParams.has("token"),
-    );
+    expect(actualCallback.searchParams.get("state")).toBe(state);
+    const landingUrl = `${destination}&state=${encodeURIComponent(state)}`;
+    expect(callbackResponse.status()).toBe(302);
+    expect(callbackResponse.headers().location).toBe(landingUrl);
+    await expect(page).toHaveURL(landingUrl);
     expect((await landingResponse).status()).toBe(200);
-    const final = new URL(page.url());
-    expect(final.searchParams.get("state")).toBe(state);
-    const token = final.searchParams.get("token")!;
-    expect(token).toBeTruthy();
-    final.searchParams.delete("state");
-    final.searchParams.delete("token");
-    expect(final.href).toBe(destination);
     const roots = (await page.context().cookies()).filter((cookie) => cookie.name === "global_session");
     expect(roots).toHaveLength(1);
     expect(roots[0]).toMatchObject({
@@ -227,29 +224,31 @@ for (const entry of ["internal", "external"] as const) {
       sameSite: "Lax",
     });
     const other = entry === "internal" ? runtime.origin : runtime.internalOrigin;
-    if (other !== entryOrigin)
-      expect((await page.context().cookies(other)).find((cookie) => cookie.name === "global_session")).toBeUndefined();
+    const otherCookies = await page.context().cookies(other);
+    expect(otherCookies.find((cookie) => cookie.name === "global_session")).toBeUndefined();
     const localCookieName = `local_${customClient}_session`;
-    expect((await page.context().cookies(entryOrigin)).find((cookie) => cookie.name === localCookieName)).toMatchObject(
-      {
-        value: token,
-        domain: new URL(entryOrigin).hostname,
-        path: "/",
-        httpOnly: true,
-        sameSite: "Lax",
-      },
-    );
-    if (other !== entryOrigin)
-      expect((await page.context().cookies(other)).find((cookie) => cookie.name === localCookieName)).toBeUndefined();
+    const localCookie = (await page.context().cookies(entryOrigin)).find((cookie) => cookie.name === localCookieName);
+    if (!localCookie?.value) throw new Error("Gateway callback did not set the application session Cookie");
+    expect(localCookie).toMatchObject({
+      domain: new URL(entryOrigin).hostname,
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    });
+    expect(otherCookies.find((cookie) => cookie.name === localCookieName)).toBeUndefined();
+    const cookieUserInfo = await gatewayRequest(page.request, entryOrigin, "/api/iam/sso/user-info", {
+      headers: { Client: customClient },
+    });
+    expect(cookieUserInfo.status()).toBe(200);
+    const expectedUserInfo = { data: { profile: { username: runtime.references.adminUsername } } };
+    expect(await cookieUserInfo.json()).toMatchObject(expectedUserInfo);
     const userInfo = () =>
       gatewayRequest(request, entryOrigin, "/api/iam/sso/user-info", {
-        headers: { Authorization: token, Client: customClient },
+        headers: { Authorization: localCookie.value, Client: customClient },
       });
     const before = await userInfo();
     expect(before.status()).toBe(200);
-    expect(await before.json()).toMatchObject({
-      data: { profile: { username: runtime.references.adminUsername } },
-    });
+    expect(await before.json()).toMatchObject(expectedUserInfo);
     await page.goto(`${entryOrigin}/sso/logout?${new URLSearchParams({ redirectUrl: `${entryOrigin}/portal/login` })}`);
     await expect(page).toHaveURL(`${entryOrigin}/portal/login`);
     const after = await userInfo();
@@ -257,6 +256,8 @@ for (const entry of ["internal", "external"] as const) {
     expect(
       (await page.context().cookies(entryOrigin)).find((cookie) => cookie.name === "global_session"),
     ).toBeUndefined();
+    const removedCallback = await gatewayRequest(request, entryOrigin, "/sso/callback");
+    expect(removedCallback.status()).toBe(404);
   });
 
   test(`${entry} business callback stays registered and exchanges its Code through APISIX`, async ({

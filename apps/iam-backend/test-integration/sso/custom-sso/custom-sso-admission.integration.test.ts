@@ -4,14 +4,7 @@ import { createApplicationAdmissionEvaluator } from "@backend/documents/core/use
 import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { clients, userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import {
-  ClientSsoCallbackType,
-  ClientSsoConfigSchema,
-  ClientSsoProtocol,
-  CommonErrorCode,
-  SubjectClaim,
-  UserType,
-} from "@iam/contracts-core";
+import { ClientSsoConfigSchema, ClientSsoProtocol, CommonErrorCode, SubjectClaim, UserType } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { customSsoFixture as fixture, useSsoRedis } from "../support/sso-testkit";
@@ -28,7 +21,7 @@ const policy = {
   admissionFilter: { field: "userType", op: "eq", value: UserType.Formal },
 };
 
-async function admissionFixture({ callbackType = ClientSsoCallbackType.Business, admissionEnabled = true } = {}) {
+async function admissionFixture({ admissionEnabled = true } = {}) {
   const resources = createTestResourceCleanupStack();
   const close = redisHarness().registerStopExecutor(resources.close);
   try {
@@ -51,10 +44,9 @@ async function admissionFixture({ callbackType = ClientSsoCallbackType.Business,
       ssoEnabled: true,
       ssoConfig: ClientSsoConfigSchema.parse({
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType,
+        callbackEndpoints: [redirectUrl],
         validRedirectUrls: [redirectUrl],
         subjectClaims: [SubjectClaim.SubjectIdentifier],
-        ...(callbackType === ClientSsoCallbackType.Business ? { callbackEndpoint: redirectUrl } : {}),
       }),
     });
     await db.insert(users).values({
@@ -83,57 +75,54 @@ async function admissionFixture({ callbackType = ClientSsoCallbackType.Business,
   }
 }
 
-test.each([ClientSsoCallbackType.Business, ClientSsoCallbackType.Managed])(
-  "%s authorization sends a nonmatching user to the same IAM entry without an application session or Code",
-  async (callbackType) => {
-    const f = await admissionFixture({ callbackType });
-    try {
-      await publishUserDocument(f.db, 1);
-      const start = await f.authorize();
-      const login = new URL(start.headers.get("location")!, "https://internal.example");
-      const binding = start.headers.getSetCookie().find((cookie) => cookie.startsWith("custom_sso_continuation="));
-      if (!binding) throw new Error("Missing Custom SSO continuation Cookie");
-      const root = await f.login();
-      const resume = () =>
-        f.app.request(`/sso/resume${login.search}`, {
-          headers: {
-            Cookie: `${binding.split(";")[0]}; global_session=${root}`,
-            "X-Request-Id": "req-custom-admission",
-            "X-Trace-Id": "trace-custom-admission",
-          },
-        });
-      const response = await resume();
-      expect(response.status).toBe(302);
-      expect(response.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
-      expect(response.headers.getSetCookie()).toEqual([]);
-      expect(await f.scope.countRecords()).toBe(1);
-      const inventory = await f.codes.independentInventory();
-      expect(inventory.matching).toBe(0);
-      expect(f.warnings).toContainEqual({
-        event: "application.admission.denied",
-        outcome: "no-match",
-        protocol: "custom_sso",
-        clientCode: client,
-        requestId: "req-custom-admission",
-        traceId: "trace-custom-admission",
+test("authorization sends a nonmatching user to the same IAM entry without an application session or Code", async () => {
+  const f = await admissionFixture();
+  try {
+    await publishUserDocument(f.db, 1);
+    const start = await f.authorize();
+    const login = new URL(start.headers.get("location")!, "https://internal.example");
+    const binding = start.headers.getSetCookie().find((cookie) => cookie.startsWith("custom_sso_continuation="));
+    if (!binding) throw new Error("Missing Custom SSO continuation Cookie");
+    const root = await f.login();
+    const resume = () =>
+      f.app.request(`/sso/resume${login.search}`, {
+        headers: {
+          Cookie: `${binding.split(";")[0]}; global_session=${root}`,
+          "X-Request-Id": "req-custom-admission",
+          "X-Trace-Id": "trace-custom-admission",
+        },
       });
-      const replay = await resume();
-      expect(replay.status).toBe(400);
-      await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
-      const unpublished = await f.authorize(root);
-      expect(unpublished.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
-      await publishUserDocument(f.db, 1, "2");
-      const granted = await f.authorize(root);
-      expect(granted.status).toBe(302);
-      const callback = new URL(granted.headers.get("location")!);
-      expect(callback.pathname).toBe(callbackType === ClientSsoCallbackType.Business ? "/callback" : "/sso/callback");
-      expect(callback.searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
-      expect(await f.scope.countRecords()).toBe(2);
-    } finally {
-      await f.close();
-    }
-  },
-);
+    const response = await resume();
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await f.scope.countRecords()).toBe(1);
+    const inventory = await f.codes.independentInventory();
+    expect(inventory.matching).toBe(0);
+    expect(f.warnings).toContainEqual({
+      event: "application.admission.denied",
+      outcome: "no-match",
+      protocol: "custom_sso",
+      clientCode: client,
+      requestId: "req-custom-admission",
+      traceId: "trace-custom-admission",
+    });
+    const replay = await resume();
+    expect(replay.status).toBe(400);
+    await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
+    const unpublished = await f.authorize(root);
+    expect(unpublished.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
+    await publishUserDocument(f.db, 1, "2");
+    const granted = await f.authorize(root);
+    expect(granted.status).toBe(302);
+    const callback = new URL(granted.headers.get("location")!);
+    expect(callback.pathname).toBe("/callback");
+    expect(callback.searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(await f.scope.countRecords()).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
 
 test("closed admission skips document lookup; missing and corrupt documents return a retryable result", async () => {
   const f = await admissionFixture({ admissionEnabled: false });

@@ -208,42 +208,45 @@ test("Client lookups by code and Internal credential expose only the protocol-ne
   expect(extractPostgresError(credential)).toEqual({ code: "23514", constraint: "client_sso_credential_check" });
 });
 
-test.each([{ callbackType: "managed" }, { callbackType: "business", callbackEndpoint: "https://rp.example/callback" }])(
-  "accepts current Custom SSO $callbackType configuration and rejects retired fields",
-  async (callback) => {
-    const { sql } = harness();
-    const config = {
-      protocol: "custom-sso",
-      ...callback,
-      validRedirectUrls: ["https://rp.example/*"],
-      subjectClaims: ["subjectIdentifier"],
-    };
-    const insert = (code: string, value: typeof config) => sql`
+test("accepts explicit Custom SSO callback endpoints and enforces the storage shape", async () => {
+  const { sql } = harness();
+  const config = {
+    protocol: "custom-sso",
+    callbackEndpoints: ["https://rp.example/callback"],
+    validRedirectUrls: ["https://rp.example/*"],
+    subjectClaims: ["subjectIdentifier"],
+  };
+  await sql`
     INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
-    VALUES (${code}, 'Portal', 'fixture-secret', '{}', true, ${JSON.stringify(value)}::jsonb)
+    VALUES ('current', 'Portal', 'fixture-secret', '{}', true, ${JSON.stringify(config)}::jsonb)
   `;
-    await insert("current", config);
 
-    const invalidConfigs = [
-      { ...config, orcas: { enabled: true } },
-      { ...config, orcas: { enabled: false } },
-      { ...config, catalogVersion: 2 },
-      { ...config, callbackEndpoint: null },
-      { ...config, subjectClaims: [] },
-      callback.callbackType === "managed"
-        ? { ...config, callbackEndpoint: "https://rp.example/legacy" }
-        : { ...config, callbackEndpoint: undefined },
-    ];
-    for (const value of invalidConfigs) {
-      const failure = await captureRejection(sql`
+  for (const value of [
+    { ...config, orcas: { enabled: true } },
+    { ...config, orcas: { enabled: false } },
+    { ...config, catalogVersion: 2 },
+    { ...config, callbackType: "managed" },
+    { ...config, callbackEndpoint: "https://rp.example/legacy" },
+    { ...config, callbackEndpoints: undefined },
+    { ...config, callbackEndpoints: [] },
+    { ...config, callbackEndpoints: "https://rp.example/callback" },
+    { ...config, callbackEndpoints: null },
+    { ...config, callbackEndpoints: [null] },
+    { ...config, callbackEndpoints: [123] },
+    { ...config, callbackEndpoints: ["ftp://bad"] },
+    { ...config, callbackEndpoints: ["https://a.example/cb#frag"] },
+    { ...config, callbackEndpoints: ["https://a.example/*"] },
+    { ...config, callbackEndpoints: ["https://a.example/a b"] },
+    { ...config, subjectClaims: [] },
+  ]) {
+    const failure = await captureRejection(sql`
       UPDATE client SET sso_config = ${JSON.stringify(value)}::jsonb WHERE client_code = 'current'
     `);
-      expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
-    }
-    const [stored] = await sql`SELECT sso_config FROM client WHERE client_code = 'current'`;
-    expect(stored?.sso_config).toEqual(config);
-  },
-);
+    expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
+  }
+  const [stored] = await sql`SELECT sso_config FROM client WHERE client_code = 'current'`;
+  expect(stored?.sso_config).toEqual(config);
+});
 
 test("responsibility indexes cover every target organization", async () => {
   const { sql } = harness();

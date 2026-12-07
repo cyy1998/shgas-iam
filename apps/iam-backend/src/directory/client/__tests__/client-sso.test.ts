@@ -5,7 +5,7 @@ import { createClientSsoTestFixture, credential, oidc } from "./client-sso-fixtu
 
 test("rejects mixed protocol fields and invalid redirect schemes before reaching storage", () => {
   const { service, client } = createClientSsoTestFixture();
-  const mixed = { ...oidc, callbackEndpoint: "https://portal.example/custom" };
+  const mixed = { ...oidc, callbackEndpoints: ["https://portal.example/custom"] };
   expect(() => service.selectProtocol("portal", mixed)).toThrow();
   expect(() => service.selectProtocol("portal", { ...oidc, redirectUris: ["javascript:alert(1)"] })).toThrow();
   expect(client.lock).not.toHaveBeenCalled();

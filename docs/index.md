@@ -24,7 +24,6 @@
 - [ADR-0032](adr/0032-consume-published-subject-facts-for-authorization.md) — 共享主体投影、服务端 Catalog 与自定义属性统一披露
 - [ADR-0035](adr/0035-unify-user-and-client-session-lifecycles.md) — 两类会话模型、Redis 状态与时钟权威及一次消费
 - [ADR-0036](adr/0036-bind-oidc-to-internal-and-external-issuers.md) — 单实例固定 origin/issuer、多入口独立容器隔离与域名 Cookie 隔离
-- [ADR-0038](adr/0038-derive-managed-sso-callback-from-redirect-origin.md) — Custom SSO 显式回调类型与托管 origin 推导
 - [ADR-0044](adr/0044-publish-gateway-configurations-through-a-stateless-api.md) — 无状态 Gateway API、单实例串行与有界补偿
 - [ADR-0046](adr/0046-unify-user-and-organization-read-documents.md) — 统一用户/组织文档模型、Internal Filter DSL 与恢复
 - [ADR-0047](adr/0047-separate-operations-cli-from-worker.md) — 人工维护 Ops CLI 与常驻 Worker 分离
@@ -36,6 +35,7 @@
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 - [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) — PostgreSQL 持久权威、账号访问版本、短 TTL 缓存与审计日志降级
+- [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) — Custom SSO 显式回调地址、统一兑换与 APISIX 回调插件
 
 ### 工程文档
 
@@ -58,7 +58,7 @@
 - [接入通用约定](guides/shared-conventions.md) — 凭据与入口选择、非生产 OpenAPI、单点登录共同规则
 - [管理后台操作](guides/admin.md) — 凭据轮换、高影响操作边界、生效延迟与失败升级
 - [OIDC 接入指南](guides/oidc.md) — 端点、最小示例、Scope 披露、CORS 与退出
-- [Custom SSO 接入指南](guides/custom-sso.md) — 业务/托管接入、编码规则、OA/微信登录与错误表
+- [Custom SSO 接入指南](guides/custom-sso.md) — 业务后端与网关接入、编码规则、OA/微信登录与错误表
 - [Internal API 接入](guides/internal-api.md) — 目录 Filter DSL 语义避坑、精确详情与 M2M 委托解析
 - [网关配置接入](guides/gateway.md) — 凭据、YAML、校验/预览/发布与失败处理
 
@@ -85,4 +85,5 @@
 ### 已取代决策
 
 - [ADR-0021](adr/0021-bind-protocol-runtime-cache-consistency-to-snapshot-acquisition.md) — Client Snapshot 缓存代际控制与显式修复，已由 [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 取代
+- [ADR-0038](adr/0038-derive-managed-sso-callback-from-redirect-origin.md) — Custom SSO 显式回调类型与托管 origin 推导，已由 [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) 取代
 - [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排，已由 [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) 取代

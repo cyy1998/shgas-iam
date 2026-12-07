@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0064
 ---
 
 # 显式选择回调类型并从落地 origin 推导托管回调
+
+> 已由 [ADR-0064](0064-unify-custom-sso-callbacks-with-gateway-plugin.md) 取代。以下保留原决策。
 
 Custom SSO 由管理员显式选择 `managed` 或 `business`，绝不按 URL 路径猜测类型：`managed` 从首次已接受 `redirectUrl` 的 origin 推导固定 `/sso/callback`（禁止配置独立 `callbackEndpoint`）；`business` 使用显式登记的完整 `callbackEndpoint`（即使路径名为 `/sso/callback` 仍属 `business`）。
 

@@ -35,6 +35,7 @@ export const SsoTokenResultSchema = z
     sid: z.string().min(1),
     ttl: z.number().int().positive(),
     subject: CustomSsoSubjectProjectionSchema,
+    state: z.string().optional(),
   })
   .strict()
   .openapi("SsoTokenResult");

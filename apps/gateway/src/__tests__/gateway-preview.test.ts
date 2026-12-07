@@ -278,6 +278,42 @@ test("dry-run holds this instance's apply right until reading finishes and rerea
   expect(new Set(methods)).toEqual(new Set(["GET"]));
 });
 
+test.each([
+  { field: "client_secret", value: "inline-test-secret", status: 400 },
+  { field: "client_secret", value: "secret://tender/sso", status: 400 },
+  { field: "client_secret", value: "vault://tender/sso", status: 400 },
+  { field: "client_secret", value: "${TENDER_SSO_SECRET}", status: 200 },
+  { field: "sso_secret", value: "inline-test-secret", status: 400 },
+  { field: "password", value: "inline-test-secret", status: 400 },
+])("diff validates the rendered secret key $field with $value", async ({ field, value, status }) => {
+  const app = createApp(async () => Response.json({ list: [], total: 0 }));
+  const response = await request(app, "/diff", {
+    yaml: `service: {}
+routes:
+  - key: callback
+    uri: /sso/callback
+    terminal: true
+    plugins:
+      iam-sso-callback:
+        client_code: tender
+        token_endpoint: https://iam.example.test/sso/token
+        '\${FIELD}': '${value}'
+`,
+    variables: { FIELD: field, TENDER_SSO_SECRET: "resolved-test-secret" },
+  });
+  expect(response.status).toBe(status);
+  const body = await response.json();
+  if (status === 400) {
+    expect(body).toMatchObject({
+      code: "GATEWAY_VALIDATION_FAILED",
+      data: { issues: [{ code: "SECRET_REFERENCE_REQUIRED", path: "routes[0]" }] },
+    });
+  } else {
+    expect(body.data.plan.creates).toContainEqual({ kind: "routes", id: "tender.callback.test" });
+  }
+  expect(JSON.stringify(body)).not.toContain("resolved-test-secret");
+});
+
 test("diff observes changes to nested plugin keys while ignoring only resource-root metadata", async () => {
   const app = createApp(async (url) => {
     const path = new URL(String(url)).pathname.split("/").at(-1)!;

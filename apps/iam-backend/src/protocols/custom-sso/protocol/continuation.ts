@@ -39,7 +39,9 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
         if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
         const { expiresAt, ...accepted } = saved;
         const snapshot = await client(accepted.clientCode);
-        if (accepted.redeemer !== snapshot.ssoConfig.callbackType) {
+        if (
+          !snapshot.ssoConfig.callbackEndpoints.some((endpoint) => new URL(endpoint).href === accepted.callbackEndpoint)
+        ) {
           throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
         }
         return { accepted, client: snapshot, expiresAt };

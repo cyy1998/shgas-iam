@@ -36,7 +36,7 @@ export function splitFirstPartySsoNavigation(currentUrl: string): FirstPartySsoN
 
 export function resolveFirstPartySsoNavigation(callbackUrl: string): string | null {
   const url = new URL(callbackUrl);
-  if (!url.searchParams.get("token")) {
+  if (url.pathname.startsWith("//")) {
     return null;
   }
 

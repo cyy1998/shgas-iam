@@ -8,7 +8,7 @@ import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@b
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { SubjectClaimName } from "@iam/contracts-core";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import type { PermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
@@ -17,14 +17,10 @@ import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
 import { InvalidSsoClientError } from "../authorization.error";
 import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
-import {
-  buildGatewayLoginSuccessAudit,
-  buildIndependentLoginSuccessAudit,
-  withRequestContext,
-} from "../internal/audit";
+import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
-import { type CustomSsoCodeRecord, createCustomSsoState, parseBusinessCode, randomHandle } from "./state";
+import { type CustomSsoCodeRecord, createCustomSsoState, parseAuthorizationCode, randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import {
   authenticateCustomSsoToken,
@@ -45,10 +41,6 @@ export interface CustomSsoOperationsOptions {
   namespace: string;
   tokenTtlSeconds: number;
   business?: { audit: CustomSsoAuditPort; logger: CustomSsoLoggerPort };
-  managed?: {
-    audit: CustomSsoAuditPort;
-    logger: CustomSsoLoggerPort;
-  };
   /** Maximum wait for each of the two synchronous failure effects; neither is retried. */
   failureEffectTimeoutMs?: number;
 }
@@ -56,11 +48,6 @@ export interface CustomSsoExchangeResult {
   sid: string;
   ttl: number;
   subject: CustomSsoSubjectProjection;
-}
-export interface CustomSsoManagedResult {
-  token: string;
-  ttl: number;
-  redirectUrl: string;
   state?: string;
 }
 export type CodeConsumptionOutcome = "not_attempted" | "consumed" | "missing" | "changed" | "corrupt" | "unknown";
@@ -74,17 +61,7 @@ export class CustomSsoExchangeFailure extends Error {
     super("Custom SSO exchange failed; authorize again");
   }
 }
-export class CustomSsoManagedFailure extends Error {
-  constructor(
-    readonly failure: unknown,
-    readonly consumption: CodeConsumptionOutcome,
-    readonly tokenCompensation: CustomSsoExchangeFailure["tokenCompensation"],
-  ) {
-    super("Custom SSO managed callback failed; authorize again");
-  }
-}
-
-/** Complete business operation; delivery runs inside the same failure/revocation boundary. */
+/** Complete the exchange; delivery runs inside the same failure/revocation boundary. */
 export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   const tokenTtl = z.number().int().positive().parse(options.tokenTtlSeconds);
   const failureTimeout = z
@@ -113,7 +90,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
       const permitted = (target: ClientSessionTarget) => resolvePermittedClientSession(sessions, operation, target);
-      const authenticateToken = (bearer: string, clientCode: string, purpose?: "business" | "managed") =>
+      const authenticateToken = (bearer: string, clientCode: string) =>
         authenticateCustomSsoToken({
           tokens,
           sessions,
@@ -121,7 +98,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           clients: options.clients,
           bearer,
           clientCode,
-          purpose,
         });
       async function project(
         clientCode: string,
@@ -138,10 +114,10 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
         );
       }
-      function trackCodeDelivery(InvalidCodeError: typeof AuthzUnauthorizedError | typeof BadRequestError) {
+      function trackCodeDelivery() {
         let consumption: CodeConsumptionOutcome = "not_attempted";
         let pendingToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
-        const expiredCode = () => new InvalidCodeError("Code 已失效，请重新授权");
+        const expiredCode = () => new BadRequestError("Code 已失效，请重新授权");
 
         return {
           get consumption() {
@@ -166,14 +142,13 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             consumption = await codes.consumeCode(code);
             if (consumption !== "consumed") throw expiredCode();
           },
-          async issueToken(access: Awaited<ReturnType<typeof permitted>>, purpose: CustomSsoTokenRecord["purpose"]) {
+          async issueToken(access: Awaited<ReturnType<typeof permitted>>) {
             const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
             if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
             const { userSession, clientSession } = access.observation;
             const record: CustomSsoTokenRecord = {
-              version: 1,
+              version: 2,
               protocol: "custom_sso",
-              purpose,
               tokenId: randomUUID(),
               clientCode: clientSession.clientId,
               userSessionId: userSession.userSessionId,
@@ -199,67 +174,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
         };
       }
       return {
-        async completeCallback<T = CustomSsoManagedResult>(
-          input: {
-            clientCode: string;
-            code: string;
-            redirectUrl: string;
-            requestContext?: AuditRequestContext;
-          },
-          deliver?: (result: CustomSsoManagedResult) => Promise<T> | T,
-        ): Promise<T | CustomSsoManagedResult> {
-          const delivery = trackCodeDelivery(AuthzUnauthorizedError);
-          try {
-            const managed = options.managed;
-            const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode);
-            if (!managed || config.callbackType !== ClientSsoCallbackType.Managed) throw new InvalidSsoClientError();
-            const code = await delivery.readCode(input.clientCode, input.code);
-            // Original purpose is immutable: a later configuration edit cannot bypass the business Secret.
-            if (
-              code.redeemer !== "managed" ||
-              code.callbackEndpoint !== `${new URL(code.redirectUrl).origin}/sso/callback` ||
-              code.redirectUrl !== input.redirectUrl
-            ) {
-              throw new CustomSsoRequestMismatchError();
-            }
-            const access = await permitted({
-              userSessionId: code.userSessionId,
-              clientSessionId: code.clientSessionId,
-              clientId: input.clientCode,
-            });
-            if (!matchesSessionInstances(code, access.observation)) throw new AuthzUnauthorizedError();
-            await delivery.consumeCode(code);
-            const prepared = await delivery.issueToken(access, "managed");
-            try {
-              await managed.audit.recordAuditLog(
-                withRequestContext(
-                  input.requestContext,
-                  buildGatewayLoginSuccessAudit(access.observation.userSession.subjectIdentifier, input.clientCode),
-                ),
-              );
-            } catch {
-              managed.logger.warn(
-                {
-                  clientCode: input.clientCode,
-                  operation: "gateway_login_audit",
-                  outcome: "audit_failed",
-                  ...pickObservabilityContext(input.requestContext),
-                },
-                "custom sso Gateway login audit after-effect failed",
-              );
-            }
-            const result = {
-              token: prepared.bearer,
-              ttl: prepared.ttl,
-              redirectUrl: code.redirectUrl,
-              state: code.state,
-            };
-            return deliver ? await deliver(result) : result;
-          } catch (failure) {
-            // Q38: no root Cookie gate and no business-exchange revocation of the shared ClientSession.
-            throw new CustomSsoManagedFailure(failure, delivery.consumption, await delivery.compensateToken());
-          }
-        },
         async exchange<T = CustomSsoExchangeResult>(
           input: {
             clientCode: string;
@@ -273,7 +187,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
         ): Promise<T | CustomSsoExchangeResult> {
           const authenticated = await options.credentials.authenticate(input.clientCode, input.clientSecret);
           if (!authenticated || authenticated.clientCode !== input.clientCode) throw new InvalidSsoClientError();
-          const locator = parseBusinessCode(input.code);
+          const locator = parseAuthorizationCode(input.code);
           if (!locator) throw new BadRequestError("非法 Code");
           const target = {
             userSessionId: locator.userSessionId,
@@ -291,18 +205,16 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             if (located.status === "corrupt") throw new SubjectAccessUnavailableError();
             throw new BadRequestError("非法 Code 归属");
           }
-          const delivery = trackCodeDelivery(BadRequestError);
+          const delivery = trackCodeDelivery();
           try {
             const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode);
             if (input.invalidParameters || !z.url().safeParse(input.redirectUri).success) throw new BadRequestError();
             const code = await delivery.readCode(input.clientCode, input.code);
             if (
-              code.redeemer !== "business" ||
-              config.callbackType !== ClientSsoCallbackType.Business ||
-              code.callbackEndpoint !== new URL(config.callbackEndpoint).href ||
-              code.redirectUrl !== input.redirectUri
+              code.redirectUrl !== input.redirectUri ||
+              !config.callbackEndpoints.some((endpoint) => new URL(endpoint).href === code.callbackEndpoint)
             ) {
-              throw new BadRequestError("Code 用途或交付地址不匹配");
+              throw new BadRequestError("Code 重定向地址或回调地址不匹配");
             }
             const access = await permitted(target);
             if (
@@ -316,8 +228,13 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               claims: config.subjectClaims,
               includeCustomAttributes: true,
             });
-            const prepared = await delivery.issueToken(access, "business");
-            const result = { sid: prepared.bearer, ttl: prepared.ttl, subject };
+            const prepared = await delivery.issueToken(access);
+            const result = {
+              sid: prepared.bearer,
+              ttl: prepared.ttl,
+              subject,
+              ...(code.state === undefined ? {} : { state: code.state }),
+            };
             if (options.business) {
               try {
                 await options.business.audit.recordAuditLog(
@@ -383,8 +300,8 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },
-        async resolvePublicAuthentication(bearer: string, clientCode: string, purpose?: "business" | "managed") {
-          const { access, config } = await authenticateToken(bearer, clientCode, purpose);
+        async resolvePublicAuthentication(bearer: string, clientCode: string) {
+          const { access, config } = await authenticateToken(bearer, clientCode);
           return {
             authenticationContext: {
               subjectIdentifier: access.observation.userSession.subjectIdentifier,
@@ -396,8 +313,8 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             }),
           };
         },
-        async authorizeLocalSession(bearer: string, clientCode: string, purpose?: "business" | "managed") {
-          const { access, config } = await authenticateToken(bearer, clientCode, purpose);
+        async authorizeLocalSession(bearer: string, clientCode: string) {
+          const { access, config } = await authenticateToken(bearer, clientCode);
           const subject = await project(clientCode, access, {
             claims: config.subjectClaims.filter(
               (claim) =>

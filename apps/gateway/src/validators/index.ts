@@ -7,6 +7,7 @@ type Validator = (manifest: LoadedManifest) => ValidationIssue[];
 const validators: Validator[] = [
   validateSourceSchema,
   validatePluginMetadataOwnership,
+  validateIamSsoCallbackOwnership,
   validateTlsMaterial,
   validateSensitiveValues,
   validateTrustedProxy,
@@ -18,6 +19,26 @@ function validatePluginMetadataOwnership(manifest: LoadedManifest): ValidationIs
     return [{ code: "PLUGIN_METADATA_SCOPE_FORBIDDEN", file: manifest.manifest, path: "plugin_metadata" }];
   }
   return [];
+}
+
+function validateIamSsoCallbackOwnership(manifest: LoadedManifest): ValidationIssue[] {
+  if (manifest.scope.app === "iam") return [];
+
+  const issues: ValidationIssue[] = [];
+  for (const kind of ["routes", "plugin_configs", "services", "consumers"] as const) {
+    for (const [index, resource] of manifest.resources[kind].entries()) {
+      const plugins = getPlugins(resource);
+      if (!plugins || !Object.hasOwn(plugins, "iam-sso-callback")) continue;
+      const callback = plugins["iam-sso-callback"];
+      if (isRecord(callback) && callback.client_code === manifest.scope.app) continue;
+      issues.push({
+        code: "IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN",
+        file: manifest.manifest,
+        path: `${kind}[${index}].plugins.iam-sso-callback.client_code`,
+      });
+    }
+  }
+  return issues;
 }
 
 function validateTlsMaterial(manifest: LoadedManifest): ValidationIssue[] {
@@ -225,7 +246,7 @@ function getSourceListItems(value: unknown): ManifestObject[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-function validateSensitiveValues(manifest: LoadedManifest): ValidationIssue[] {
+export function validateSensitiveValues(manifest: LoadedManifest): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   for (const definition of resourceDefinitions) {
@@ -330,10 +351,18 @@ function collectSensitiveIssues(
       return;
     }
 
+    const field = segments.at(-1);
+    const callbackSecret =
+      segments.length === 3 &&
+      segments[0] === "plugins" &&
+      segments[1] === "iam-sso-callback" &&
+      field === "client_secret";
     if (
-      typeof currentValue === "string" &&
-      isSensitiveField(kind, segments) &&
-      !isAllowedSensitivePlaceholder(currentValue)
+      callbackSecret
+        ? typeof currentValue !== "string" || !envSecretReference.test(currentValue)
+        : typeof currentValue === "string" &&
+          isSensitiveField(kind, segments) &&
+          !isAllowedSensitivePlaceholder(currentValue, field)
     ) {
       issues.push({
         code: "SECRET_REFERENCE_REQUIRED",
@@ -393,6 +422,9 @@ function isAllAddressesCidr(value: string): boolean {
   return value === "0.0.0.0/0" || value === "::/0";
 }
 
+const ssoSecretField = /^(?:client|sso)_secret$/i;
+const envSecretReference = /^\$\{[A-Z0-9_]+\}$/;
+
 function isSensitiveField(kind: ResourceKind, segments: readonly (string | number)[]): boolean {
   const key = segments.at(-1);
   if (typeof key !== "string") return false;
@@ -402,6 +434,7 @@ function isSensitiveField(kind: ResourceKind, segments: readonly (string | numbe
     return true;
   }
   return (
+    ssoSecretField.test(key) ||
     (kind === "ssls" && segments.length === 1 && key === "key") ||
     (segments.length === 3 && segments[0] === "plugins" && segments[1] === "key-auth" && key === "key") ||
     (kind === "consumers" &&
@@ -413,10 +446,17 @@ function isSensitiveField(kind: ResourceKind, segments: readonly (string | numbe
   );
 }
 
-function isAllowedSensitivePlaceholder(value: string): boolean {
+function isAllowedSensitivePlaceholder(value: string, field: string | number | undefined): boolean {
+  if (typeof field === "string" && ssoSecretField.test(field)) {
+    return envSecretReference.test(value) || isExternalSecretReference(value);
+  }
   return isSecretReference(value) || value.startsWith("${") || value.endsWith("_REF");
 }
 
 function isSecretReference(value: string): boolean {
-  return /^\$\{[A-Z0-9_]+(?::[^}]*)?\}$/.test(value) || /^secret:\/\//.test(value) || /^vault:\/\//.test(value);
+  return /^\$\{[A-Z0-9_]+(?::[^}]*)?\}$/.test(value) || isExternalSecretReference(value);
+}
+
+function isExternalSecretReference(value: string): boolean {
+  return /^(?:secret|vault):\/\//.test(value);
 }

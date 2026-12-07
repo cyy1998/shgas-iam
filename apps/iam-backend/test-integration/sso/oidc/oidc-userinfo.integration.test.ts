@@ -7,7 +7,6 @@ import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
@@ -213,8 +212,7 @@ test("UserInfo protocol/enablement/maintenance changes recover original Token un
       {
         ssoConfig: {
           protocol: ClientSsoProtocol.CustomSso,
-          callbackType: ClientSsoCallbackType.Business,
-          callbackEndpoint: "https://rp.example/callback",
+          callbackEndpoints: ["https://rp.example/callback"],
           validRedirectUrls: ["https://rp.example/*"],
           subjectClaims: ["subjectIdentifier"],
         },

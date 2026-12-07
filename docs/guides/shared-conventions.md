@@ -10,7 +10,7 @@
 
 接入前向管理员确认目标环境、IAM 入口（内网或公网）与 `clientCode`。启用单点登录前登记回调地址与披露范围。密钥仅存于调用方服务端，日志对 Token、Code 与 Secret 脱敏。
 
-- **SSO Secret**：OIDC Confidential 与 Custom SSO 业务兑换使用（OIDC 两类客户端均须 PKCE S256；Public 仅传 `client_id`）。
+- OIDC Confidential Client 和所有 Custom SSO 的 Code 兑换均使用 **SSO Secret**。OIDC 两类客户端均须 PKCE S256，Public Client 仅传 `client_id`。
 - **Internal API Secret（通用应用密钥）**：搜索、委托、网关配置发布与 OA 可信登录签名使用。搜索与委托经 APISIX 访问 `/api/iam/internal/*` 并在请求头传 `apikey`（目标 Client 须启用且未删除）；网关配置发往 Gateway 服务且 `scope` 应用名须匹配认证 Client，认证同样使用 `apikey` 请求头。
 
 ## 单点登录的共同处理

@@ -17,7 +17,7 @@ import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/cli
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import type { ClientSsoConfig } from "@iam/contracts-core";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
@@ -34,8 +34,7 @@ const oidc = {
 } satisfies ClientSsoConfig;
 const custom = {
   protocol: ClientSsoProtocol.CustomSso,
-  callbackType: ClientSsoCallbackType.Business,
-  callbackEndpoint: "https://rp.example/cb",
+  callbackEndpoints: ["https://rp.example/cb"],
   validRedirectUrls: ["https://rp.example/*"],
   subjectClaims: ["subjectIdentifier"],
 } satisfies ClientSsoConfig;
@@ -524,39 +523,27 @@ test("unknown COMMIT after actual PG commit preserves the original error without
   expect(after.audits).toHaveLength(1);
 });
 
-test("Public and managed callback do not require initial secret; explicit callback type determines requirement", async () => {
+test("Custom SSO generates credentials and preserves them when the callback list changes", async () => {
   await seed();
   const candidate = system();
-  await candidate.service.selectProtocol("portal", {
-    ...oidc,
-    clientType: OidcClientType.Public,
-  });
+  await candidate.service.selectProtocol("portal", { ...oidc, clientType: OidcClientType.Public });
   await candidate.service.setEnabled("portal", true);
-  const publicFacts = await facts();
-  expect(publicFacts.clients[0]!.ssoSecret).toBeNull();
-  await candidate.service.selectProtocol("portal", {
-    protocol: custom.protocol,
-    validRedirectUrls: custom.validRedirectUrls,
-    subjectClaims: custom.subjectClaims,
-    callbackType: ClientSsoCallbackType.Managed,
+  expect(await candidate.service.readSecret("portal")).toBeNull();
+
+  await candidate.service.selectProtocol("portal", custom);
+  const credential = await candidate.service.readSecret("portal");
+  expect(credential).toEqual({
+    secret: expect.stringMatching(/^[a-zA-Z0-9_-]{43}$/u),
+    credentialId: expect.any(String),
+    updatedAt: expect.any(String),
   });
-  const managedFacts = await facts();
-  expect(managedFacts.clients[0]!.ssoSecret).toBeNull();
-  expect(managedFacts.clients[0]!.ssoEnabled).toBe(true);
+  expect((await facts()).clients[0]?.ssoEnabled).toBe(true);
+
   await candidate.service.selectProtocol("portal", {
     ...custom,
-    callbackEndpoint: "https://business.example/sso/callback",
+    callbackEndpoints: ["https://other.example/callback"],
   });
-  const businessFacts = await facts();
-  expect(businessFacts.clients[0]!.ssoSecret).toBeString();
-  await candidate.service.selectProtocol("portal", {
-    protocol: custom.protocol,
-    validRedirectUrls: custom.validRedirectUrls,
-    subjectClaims: custom.subjectClaims,
-    callbackType: ClientSsoCallbackType.Managed,
-  });
-  const retained = await facts();
-  expect(retained.clients[0]!.ssoSecret).toBe(businessFacts.clients[0]!.ssoSecret);
+  expect(await candidate.service.readSecret("portal")).toEqual(credential);
 });
 
 test("candidate HTTP detail serializes server capability without sensitive storage", async () => {

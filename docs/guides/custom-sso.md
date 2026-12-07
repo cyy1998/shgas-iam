@@ -1,13 +1,13 @@
 # 第三方 Custom SSO 接入指南
 
-先按[接入通用约定](shared-conventions.md)准备 Client，再选择回调类型。标准协议接入见 [OIDC 接入指南](oidc.md)。完整请求、响应 Schema 与错误码见受控非生产环境的 SSO API OpenAPI。
+按[接入通用约定](shared-conventions.md)准备 Client，登记回调地址并获取 SSO Secret。完整请求、响应 Schema 与错误码见受控非生产环境的 SSO API OpenAPI。标准协议接入见 [OIDC 接入指南](oidc.md)。
 
 ## 选择接入方式
 
-| 回调类型                          | 业务系统负责什么                                                        | IAM 交付什么                              |
-| --------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------- |
-| [business](#business业务后端兑换) | 后端接收 Code、兑换 Token，并建立与管理本地会话。                       | Token、剩余期限与获准披露的主体信息。     |
-| [managed](#managed托管回调)       | 为每个业务 origin 配置 `/sso/callback` 代理，并接入用户信息或网关鉴权。 | 业务域下的局部 Cookie，并跳回原落地地址。 |
+| 接入方式                        | 谁接收 Code 并调用 `POST /sso/token` | 谁建立本地会话                               |
+| ------------------------------- | ------------------------------------ | -------------------------------------------- |
+| [业务后端](#业务后端兑换)       | 业务后端                             | 业务后端管理会话与 Cookie                    |
+| [APISIX 网关](#apisix-网关回调) | `iam-sso-callback` 插件              | 插件在业务域写入局部 Cookie 并重定向到落地页 |
 
 本文中的 `UserSession` 指 IAM 根登录，`ClientSession` 指该根登录与单个应用之间的应用会话；业务自建的本地会话由业务自行管理。
 
@@ -15,16 +15,15 @@
 
 `{IAM_ORIGIN}` 为实际访问入口（如 `https://iam.example.com`）。先请求 `GET {IAM_ORIGIN}/sso/.well-known/authentication-configuration` 获取 `authorizationEndpoint`、`logoutEndpoint`、`thirdPartyOAEndpoint`（多入口部署时各入口各自发现）。
 
-| 端点                     | 方法与用途                                          |
-| ------------------------ | --------------------------------------------------- |
-| `/sso/authorize`         | `GET`，发起授权。                                   |
-| `/sso/callback`          | `GET`，IAM 托管回调。                               |
-| `/sso/token`             | `POST`，业务后端用 Code 换取协议 Token 与主体信息。 |
-| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。             |
-| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。              |
-| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。              |
+| 端点                     | 方法与用途                                                           |
+| ------------------------ | -------------------------------------------------------------------- |
+| `/sso/authorize`         | `GET`，发起授权。                                                    |
+| `/sso/token`             | `POST`，凭 SSO Secret 用 Code 换取 Token、主体信息与可选的 `state`。 |
+| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。                              |
+| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                               |
+| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                               |
 
-管理员为目标应用配置：不可变 `clientCode`、`ssoSecret`（`business` 兑换用）、`validRedirectUrls`（支持 origin、一级子域 `*` 与末尾 `/*`）、`subjectClaims`（必含 `subjectIdentifier`）、显式 `callbackType`（`managed` 或 `business`），以及 `business` 必填的完整固定 `callbackEndpoint`（`managed` 禁止配置）。目标 Client 须启用、未删除且开启 Custom SSO。
+管理员为已启用且未删除的 Client 保存 `callbackEndpoints`、`validRedirectUrls` 和 `subjectClaims`，然后开启 Custom SSO。披露字段须包含 `subjectIdentifier`。通过[管理后台](admin.md#凭据获取与轮换)读取该 Client 的 SSO Secret，仅交付实际调用兑换端点的服务。
 
 ## Client Code 与地址编码
 
@@ -37,9 +36,9 @@
 | `中文客户端`      | `%E4%B8%AD%E6%96%87%E5%AE%A2%E6%88%B7%E7%AB%AF` |
 | `legacy%3Aclient` | `legacy%253Aclient`                             |
 
-64 字符上限按原值 Unicode code point 计数；query 参数直接将原值交给 `URLSearchParams`（避免双重编码）；Cookie 名由 IAM 写入，业务端勿手工拼接。
+64 字符上限按原值 Unicode code point 计数。构建 query 参数时将原值交给 `URLSearchParams`，避免双重编码。
 
-`redirectUrl` 是登录后最终落地地址，`callbackEndpoint` 是接收 Code 的固定业务回调，二者不可混用。允许列表按协议、host、端口与 path segment 匹配（一级子域 `*` 或末尾 `/*` 允许实际 query）；允许列表含 fragment 时精确匹配，未指定时不限制原 fragment（fragment 内无通配），兑换时须保留完整原 fragment。
+`callbackEndpoints` 至少登记一个接收 Code 的完整 HTTP 或 HTTPS 地址。回调地址可以含固定 query，须省略通配符、fragment 和 URL 凭据。`redirectUrl` 是登录后的最终落地地址，按 `validRedirectUrls` 校验。允许列表按协议、主机、端口与路径段匹配，一级子域 `*` 或末尾 `/*` 允许实际 query。登记项含 fragment 时精确匹配，否则允许原 fragment。兑换时须保留完整原 fragment。
 
 ## 发起授权
 
@@ -47,15 +46,17 @@
 {IAM_ORIGIN}/sso/authorize?client=tender&redirectUrl=https%3A%2F%2Fbiz.example.com%2F&state=opaque-state
 ```
 
-`client`、`redirectUrl` 必填，`state` 可选。已有有效 `global_session` 时直接授权，否则先经统一登录页认证后继续。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页（不发 Code），暂态无法判断时返回 `503` 与 `Retry-After`（保留既有会话）。
+`client` 和 `redirectUrl` 必填。`state` 和 `callbackUrl` 可选。提供 `callbackUrl` 时，IAM 按规范化后的完整地址匹配登记项。省略时，IAM 使用唯一登记项。登记多项时，IAM 选择与 `redirectUrl` 同 origin 的唯一地址。匹配失败或有多个候选时返回 `400`。origin 由协议、主机和端口组成。
+
+已有有效 `global_session` 时直接授权，否则先经统一登录页认证后继续。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页（不发 Code），暂态无法判断时返回 `503` 与 `Retry-After`（保留既有会话）。
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
 Code 仅消费一次，不重放。`UserSession` 期限固定；Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限最小值，不提供 refresh 或滑动续期。新接入不要在 query 中传递 IAM 登录 Token。
 
-## business：业务后端兑换
+## 业务后端兑换
 
-IAM 跳转 `callbackEndpoint` 并附带 `code`、`client`、`redirectUrl` 及可选 `state`。业务后端提交：
+IAM 跳转到所选的回调地址，附带 `code`、`client`、`redirectUrl` 及可选 `state`。从回调读取 `code` 和 `redirectUrl`，由业务后端提交以下请求。
 
 ```http
 POST {IAM_ORIGIN}/sso/token
@@ -74,6 +75,7 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
   "data": {
     "sid": "opaque-custom-token",
     "ttl": 300,
+    "state": "opaque-state",
     "subject": {
       "version": 5,
       "subjectIdentifier": "00000000-0000-4000-8000-000000001001",
@@ -83,15 +85,21 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 }
 ```
 
+`data.state` 是 IAM 在授权时绑定到 Code 的值。授权省略 `state` 时，响应也省略该字段。应用若用 `state` 关联登录请求，应以 `data.state` 与发起授权前保存的值核对。
+
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
 首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换会清除该 Client Code 和来源 IP 的失败记录。
 
-其他兑换失败、返回 `500`/`503` 或结果未知时，弃用旧 Code 并重新授权。认证并定位原应用会话后的拒绝（含遇到 Maintenance）会尝试终止原 `ClientSession`（可能使同应用旧 Token 失效）；响应中可选的 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation`、`X-IAM-Token-Compensation` 诊断头仅供排障，出现 `unknown`/`failed` 时切勿假定撤销已成功。
+其他兑换失败、返回 `500` 或 `503`、结果未知时，弃用旧 Code 并重新授权。IAM 验证 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。在通过凭据认证并定位原应用会话后，IAM 会对失败（含 Maintenance 和已消费 Code）有界尝试撤销原 `ClientSession`，可能使该会话的旧 Token 失效。可选响应头 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation` 和 `X-IAM-Token-Compensation` 用于排障。仅在收到明确结果时确认撤销成功。
 
-## managed：托管回调
+## APISIX 网关回调
 
-为每个允许落地 origin 将根路径 `/sso/callback` 代理至 IAM；IAM 从已接受 `redirectUrl` 推导 `origin + "/sso/callback"`（不依赖请求 Host）。托管回调校验并一次消费 Code 后签发 Token，写入业务域 host-only Cookie `local_{transportClientCode}_session`（`HttpOnly`、`SameSite=Lax`、`Path=/`，当前无 `Secure`），再 302 回原落地地址并附带 `token` 与 `state`。失败返回 JSON，须返回业务应用重新授权，切勿刷新带旧 Code 的回调 URL。
+在登记的回调地址发布 `iam-sso-callback` 终止路由，配置 Client Code、SSO Secret 和对应入口的 `/sso/token` 上游端点。IAM 已移除自身的 `GET /sso/callback`。路由配置见[网关接入](gateway.md#发布-custom-sso-回调)。
+
+`client_secret` 必须用 `${VAR}` 引用私有发布变量。兑换请求的 `X-Real-IP` 和 `X-Forwarded-For` 均取 APISIX 的 `ngx.var.remote_addr`。
+
+插件完成兑换后写入业务域 host-only Cookie `local_{transportClientCode}_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和按 `ttl` 计算的期限。HTTPS 部署应确保 Cookie 带 `Secure`。插件返回 `302` 到原落地地址。插件移除 `redirectUrl` 中已有的 `state`，仅用兑换响应的 `data.state` 写入新值。开启 `append_token_query` 时，插件也以兑换得到的 `sid` 写入 `token`，替换已有同名参数。插件返回兑换错误时，回到应用重新授权。
 
 ## 用户信息与 Gateway 鉴权
 
@@ -156,4 +164,4 @@ return redirect(url.toString());
 
 浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略或留空 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和当前入口受管 IAM origin 下的地址。外部地址须匹配已启用且开启 SSO 的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供非空 `client` 时仅核对该应用，省略或留空时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
 
-`business` 模式应先清本地会话与 Cookie 再跳 IAM 退出，并在服务端妥善保管 `sid`。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。
+自行建立会话的业务后端应先清本地会话与 Cookie，再跳转到 IAM 退出。将 `sid` 保存在服务端。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。

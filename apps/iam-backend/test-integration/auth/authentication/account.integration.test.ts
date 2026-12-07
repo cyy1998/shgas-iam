@@ -27,7 +27,7 @@ import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
-import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
+import { ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
@@ -120,9 +120,12 @@ async function fixture(
       clientCode,
       clientSecret: internalSecret,
       ssoEnabled: true,
+      ssoSecret: internalSecret,
+      ssoCredentialId: randomUUID(),
+      ssoSecretUpdatedAt: new Date().toISOString(),
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
+        callbackEndpoints: ["https://app.example/account"],
         validRedirectUrls: [redirect],
         subjectClaims: [SubjectClaim.SubjectIdentifier],
       },
@@ -205,7 +208,6 @@ async function fixture(
       projection,
       tokenTtlSeconds: 60,
       credentials: createClientSecretAuthenticator(snapshots.credential),
-      managed: { logger, audit: { recordAuditLog: async () => {} } },
     });
     const granted = await operations.run((operation) =>
       authorization.forOperation(operation).authorize({
@@ -214,12 +216,13 @@ async function fixture(
         globalSessionToken: root,
       }),
     );
-    if (granted.kind !== "granted") throw new Error("Expected managed authorization");
+    if (granted.kind !== "granted") throw new Error("Expected Custom SSO authorization");
     return await operations.run((operation) =>
-      custom.forOperation(operation).completeCallback({
+      custom.forOperation(operation).exchange({
         clientCode: "app",
         code: granted.code,
-        redirectUrl: redirect,
+        clientSecret: internalSecret,
+        redirectUri: redirect,
       }),
     );
   }
@@ -366,9 +369,9 @@ test("rejects anonymous and application sessions at both binding endpoints and p
   const unauthorizedHeaders: Record<string, string>[] = [
     {},
     { Client: "iam" },
-    { Client: "app", Cookie: `${customSsoLocalSessionCookieName("app")}=${local.token}` },
-    { Client: "app", Authorization: local.token },
-    { Client: "iam", Authorization: local.token },
+    { Client: "app", Cookie: `${customSsoLocalSessionCookieName("app")}=${local.sid}` },
+    { Client: "app", Authorization: local.sid },
+    { Client: "iam", Authorization: local.sid },
     { Client: "app", Cookie: `global_session=${root}` },
   ];
   for (const headers of unauthorizedHeaders) {
@@ -941,7 +944,7 @@ test("a recovery code resets the password once and revokes all captured roots an
     { oldPassword: newPassword, newPassword: password },
     {
       Client: "app",
-      Cookie: `${customSsoLocalSessionCookieName("app")}=${local.token}`,
+      Cookie: `${customSsoLocalSessionCookieName("app")}=${local.sid}`,
     },
   );
   expect(fromClient.status).toBe(401);

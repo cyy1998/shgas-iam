@@ -44,7 +44,7 @@ test("SMS login consumes the delivered code through APISIX and opens an IAM root
   const identity = await page.request.get(`${origin}/api/iam/sso/user-info`, { headers: { Client: "iam" } });
   expect(identity.status()).toBe(200);
   expect(await identity.json()).toMatchObject({ data: { profile: { username: smsBindingUsername } } });
-  await expect(page).toHaveURL((url) => url.pathname === "/e2e/custom-sso/callback" && url.searchParams.has("token"));
+  await expect(page).toHaveURL(`${origin}/e2e/custom-sso/callback`);
 });
 
 test("the post-login phone prompt sends and binds only through the IAM root session", async ({ page, runtime }) => {
@@ -92,7 +92,7 @@ test("the post-login phone prompt sends and binds only through the IAM root sess
   expect(bound.request().postDataJSON()).toEqual({ ...data, code });
   expect(await bound.request().headerValue("client")).toBe("iam");
   expect(await bound.request().headerValue("cookie")).toContain("global_session=");
-  await expect(page).toHaveURL((url) => url.pathname === "/e2e/custom-sso/callback" && url.searchParams.has("token"));
+  await expect(page).toHaveURL(`${origin}/e2e/custom-sso/callback`);
   await expect
     .poll(
       async () => {

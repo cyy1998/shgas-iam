@@ -50,7 +50,7 @@ export function createAuthorizationHandlers(deps: {
     callback.searchParams.set("redirectUrl", data.redirectUrl);
     callback.searchParams.set("code", data.code);
     callback.searchParams.delete("state");
-    if (data.redeemer === "business" && data.state !== undefined) callback.searchParams.set("state", data.state);
+    if (data.state !== undefined) callback.searchParams.set("state", data.state);
     return c.redirect(callback.href);
   }
   async function run<T>(
@@ -72,12 +72,13 @@ export function createAuthorizationHandlers(deps: {
     }
   }
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
-    const { client, redirectUrl, state, token } = c.req.valid("query");
+    const { client, redirectUrl, callbackUrl, state, token } = c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.authorize({
         clientCode: client,
         redirectUrl,
+        callbackUrl,
         state,
         browserBinding: getCookie(c, "custom_sso_continuation"),
         globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,

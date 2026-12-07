@@ -9,10 +9,10 @@ class TestPopStateEvent {
 }
 
 describe("first-party Custom SSO navigation", () => {
-  test("restores the same-path query and hash after a trusted callback", () => {
+  test.each([undefined, "legacy-session"])("restores the same-path query and hash with token=%j", (token) => {
     const navigation = splitFirstPartySsoNavigation("https://iam.example.com/portal/users?tab=enabled#details");
     const callback = new URL(navigation.redirectUrl);
-    callback.searchParams.set("token", "local-session");
+    if (token !== undefined) callback.searchParams.set("token", token);
     callback.searchParams.set("state", navigation.state!);
     const replaceState = mock(() => undefined);
     const dispatchEvent = mock(() => undefined);
@@ -30,13 +30,18 @@ describe("first-party Custom SSO navigation", () => {
     expect(dispatchEvent).toHaveBeenCalledWith(new TestPopStateEvent("popstate", { state: historyState }));
   });
 
-  test("does not mutate navigation for an untrusted state", () => {
+  test.each([
+    ["/portal/users", "https://evil.example/"],
+    ["/portal/users", "iam-first-party-navigation:v1://evil.example/"],
+    ["/portal/users", "iam-first-party-navigation:v1:?tab=enabled\r\ninvalid"],
+    ["//evil.example/", "iam-first-party-navigation:v1:#details"],
+  ])("preserves browser history for invalid state or path %s %s", (path, state) => {
     const replaceState = mock(() => undefined);
     const dispatchEvent = mock(() => undefined);
 
     expect(
       restoreFirstPartySsoBrowserNavigation(
-        "https://iam.example.com/portal/users?token=local-session&state=https://evil.example/",
+        `https://iam.example.com${path}?${new URLSearchParams({ state })}`,
         { replaceState, state: null },
         { dispatchEvent },
         TestPopStateEvent,

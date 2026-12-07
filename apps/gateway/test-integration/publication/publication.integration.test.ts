@@ -45,6 +45,76 @@ function comparable(state: Record<ResourceKind, ManifestObject[]>) {
 
 const getDatabase = useGatewayTestDatabase();
 
+test("real APISIX accepts the Custom SSO callback route and rejects an invalid plugin timeout", async () => {
+  await withApisixFixture(async (fixture) => {
+    const database = getDatabase();
+    await seedGatewayClient(database, {
+      clientCode: "tender",
+      clientName: "Tender",
+      clientSecret: "publication-test-api-key",
+      status: ClientStatus.Enable,
+    });
+    const remote = new ApisixAdminClient(fixture);
+    const app = createGatewayApp({
+      service: createGatewayService({
+        credentials: createClientCredentialReader(database.sql),
+        remote,
+        writer: remote,
+      }),
+    });
+    const publish = (timeout_ms: number) =>
+      app.request("/apply", {
+        method: "POST",
+        headers: { "content-type": "application/json", apikey: "publication-test-api-key" },
+        body: JSON.stringify({
+          scope: "test:tender",
+          variables: { TENDER_SSO_SECRET: "callback-test-secret" },
+          yaml: stringify({
+            service: {},
+            routes: [
+              {
+                key: "callback",
+                uri: "/sso/callback",
+                terminal: true,
+                plugins: {
+                  "iam-sso-callback": {
+                    client_code: "tender",
+                    client_secret: "${TENDER_SSO_SECRET}",
+                    token_endpoint: "https://iam.example.test/sso/token",
+                    timeout_ms,
+                  },
+                },
+              },
+            ],
+          }),
+        }),
+      });
+
+    const published = await publish(5000);
+    expect(published.status).toBe(200);
+    const before = await remote.read();
+    expect(before.routes).toMatchObject([
+      {
+        id: "tender.callback.test",
+        plugins: {
+          "iam-sso-callback": {
+            client_code: "tender",
+            client_secret: "callback-test-secret",
+            timeout_ms: 5000,
+          },
+        },
+      },
+    ]);
+
+    const rejected = await publish(499);
+    const body = await rejected.json();
+    expect(rejected.status).toBe(502);
+    expect(body).toMatchObject({ code: "GATEWAY_APPLY_ROLLED_BACK", data: { outcome: "rolled_back" } });
+    const after = await remote.read();
+    expect(comparable(after)).toEqual(comparable(before));
+  });
+}, 180_000);
+
 test("real APISIX restores seven writable pre-states after prune failure and preserves unrelated resources", async () => {
   await withApisixFixture(async (fixture) => {
     const database = getDatabase();

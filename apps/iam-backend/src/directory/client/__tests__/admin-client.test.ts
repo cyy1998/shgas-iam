@@ -3,7 +3,7 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { createAdminClientCommands } from "../admin-commands";
 import { createAdminClientQueries } from "../admin-queries";
 import { ClientPaginationQueryDtoSchema } from "../admin-schema";
@@ -25,8 +25,7 @@ const client = {
   ssoEnabled: true,
   ssoConfig: {
     protocol: ClientSsoProtocol.CustomSso as const,
-    callbackType: ClientSsoCallbackType.Business as const,
-    callbackEndpoint: "https://portal.example.com/sso/callback",
+    callbackEndpoints: ["https://portal.example.com/sso/callback"],
     validRedirectUrls: ["https://portal.example.com/*"],
     subjectClaims: ["subjectIdentifier" as const],
   },

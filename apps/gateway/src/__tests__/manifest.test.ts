@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { isRecord, materializeManifest } from "../manifest";
-import { renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
+import { renderEnvKeysOnly, renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
 import { validateManifest } from "../validators";
 import { createManifestSource, createManifestVariables } from "./manifest-fixture";
 import { sourceOpenTelemetryPluginMetadata, sourcePluginConfig, sourceRoute, sourceUpstream } from "./test-helpers";
@@ -251,6 +251,107 @@ describe("caller-owned manifest validation", () => {
         },
       },
       "test:catalog",
+    );
+
+    expect(validateManifest(manifest)).toEqual([]);
+  });
+});
+
+describe("iam-sso-callback manifest validation", () => {
+  const callback = {
+    client_code: "tender",
+    client_secret: "${TENDER_SSO_SECRET}",
+    token_endpoint: "https://iam.example.test/sso/token",
+  };
+
+  function callbackRoute(plugin: typeof callback) {
+    return {
+      key: "callback",
+      uri: "/callback",
+      terminal: true,
+      plugins: { "request-id": {}, "iam-sso-callback": plugin },
+    };
+  }
+
+  it.each([
+    "synthetic-plaintext",
+    "SYNTHETIC_REF",
+    "${TENDER_SSO_SECRET:synthetic-default}",
+    "secret://tender/sso",
+    "vault://tender/sso",
+  ])("rejects a callback client_secret without a supported reference (%s)", (client_secret) => {
+    const manifest = materializeManifest(
+      { service: {}, routes: [callbackRoute({ ...callback, client_secret })] },
+      "test:tender",
+    );
+
+    expect(validateManifest(manifest)).toEqual([
+      {
+        code: "SECRET_REFERENCE_REQUIRED",
+        file: "request",
+        path: "routes[0].plugins.iam-sso-callback.client_secret",
+      },
+    ]);
+  });
+
+  it("rejects a plaintext sso_secret", () => {
+    const manifest = materializeManifest(
+      { service: { plugins: { "some-plugin": { sso_secret: "synthetic-plaintext" } } } },
+      "test:tender",
+    );
+
+    expect(validateManifest(manifest)).toEqual([
+      { code: "SECRET_REFERENCE_REQUIRED", file: "request", path: "services[0].plugins.some-plugin.sso_secret" },
+    ]);
+  });
+
+  it("accepts a callback owned by the app scope with a request variable", () => {
+    const manifest = materializeManifest({ service: {}, routes: [callbackRoute(callback)] }, "test:tender");
+    expect(validateManifest(manifest)).toEqual([]);
+  });
+
+  it("renders nested keys without resolving secret values", () => {
+    const rendered = renderEnvKeysOnly(
+      [{ "${FIELD}": "${TENDER_SSO_SECRET}", value: ["${UNSET}"] }],
+      { FIELD: "client_secret" },
+      "request",
+    );
+    expect(rendered).toEqual([{ client_secret: "${TENDER_SSO_SECRET}", value: ["${UNSET}"] }]);
+  });
+
+  it.each(["${TENDER_SSO_SECRET}", "secret://tender/sso", "vault://tender/sso"])(
+    "accepts a generic sso_secret with %s",
+    (sso_secret) => {
+      const manifest = materializeManifest({ service: { plugins: { "some-plugin": { sso_secret } } } }, "test:tender");
+      expect(validateManifest(manifest)).toEqual([]);
+    },
+  );
+
+  it("rejects a foreign client_code in every resource kind that holds plugins", () => {
+    const foreign = { ...callback, client_code: "iam-admin" };
+    const plugins = { "iam-sso-callback": foreign };
+    const manifest = materializeManifest(
+      {
+        service: { plugins, plugin_configs: [sourcePluginConfig({ plugins })] },
+        routes: [callbackRoute(foreign)],
+        consumers: [{ key: "reader", plugins }],
+      },
+      "test:tender",
+    );
+
+    expect(validateManifest(manifest)).toEqual(
+      ["routes", "plugin_configs", "services", "consumers"].map((kind) => ({
+        code: "IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN",
+        file: "request",
+        path: `${kind}[0].plugins.iam-sso-callback.client_code`,
+      })),
+    );
+  });
+
+  it("allows the IAM app scope to publish a callback for iam-admin", () => {
+    const manifest = materializeManifest(
+      { service: {}, routes: [callbackRoute({ ...callback, client_code: "iam-admin" })] },
+      "test:iam",
     );
 
     expect(validateManifest(manifest)).toEqual([]);

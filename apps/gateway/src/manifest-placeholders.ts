@@ -11,12 +11,20 @@ export function renderEnvPlaceholders(content: string, env: EnvMap, source = "ma
 }
 
 export function renderEnvValue(value: unknown, env: EnvMap, source: string): unknown {
+  return renderEnv(value, env, source, true);
+}
+
+export function renderEnvKeysOnly(value: unknown, env: EnvMap, source: string): unknown {
+  return renderEnv(value, env, source, false);
+}
+
+function renderEnv(value: unknown, env: EnvMap, source: string, renderValues: boolean): unknown {
   if (typeof value === "string") {
-    return renderEnvPlaceholders(value, env, source);
+    return renderValues ? renderEnvPlaceholders(value, env, source) : value;
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => renderEnvValue(item, env, source));
+    return value.map((item) => renderEnv(item, env, source, renderValues));
   }
 
   if (!isRecord(value)) {
@@ -26,7 +34,7 @@ export function renderEnvValue(value: unknown, env: EnvMap, source: string): unk
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       renderEnvPlaceholders(key, env, source),
-      renderEnvValue(child, env, source),
+      renderEnv(child, env, source, renderValues),
     ]),
   );
 }

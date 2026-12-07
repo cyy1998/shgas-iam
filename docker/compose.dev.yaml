@@ -83,6 +83,12 @@ services:
         bind:
           create_host_path: false
       - type: bind
+        source: ./gateway/plugins
+        target: /usr/local/apisix/custom-plugins
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
         source: ./gateway/iam-log-path.conf
         target: /usr/local/apisix/conf/iam-log-path.conf
         read_only: true

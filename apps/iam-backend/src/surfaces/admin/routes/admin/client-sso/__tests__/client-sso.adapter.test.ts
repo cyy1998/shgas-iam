@@ -3,7 +3,7 @@ import { createClientSsoTestFixture, oidc } from "@backend/directory/client/__te
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
-import { ClientSsoCallbackType, ClientSsoProtocol } from "@iam/contracts-core";
+import { ClientSsoProtocol } from "@iam/contracts-core";
 import { Hono } from "hono";
 
 test.each([
@@ -13,8 +13,7 @@ test.each([
     {
       config: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Business,
-        callbackEndpoint: "https://portal.example/custom",
+        callbackEndpoints: ["https://portal.example/custom"],
         validRedirectUrls: ["https://portal.example/*"],
         subjectClaims: ["subjectIdentifier"],
         logoutEndpoint: "https://portal.example/logout",

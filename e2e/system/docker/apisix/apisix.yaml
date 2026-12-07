@@ -19,6 +19,7 @@ deployment:
       - ${{IAM_E2E_APISIX_ETCD_URL:=http://apisix-etcd:2379}}
 
 apisix:
+  extra_lua_path: "/usr/local/apisix/custom-plugins/?.lua"
   node_listen:
     - ip: ${{IAM_E2E_APISIX_LISTEN_IP:=0.0.0.0}}
       port: ${{IAM_E2E_APISIX_HTTP_PORT:=9080}}
@@ -46,6 +47,7 @@ nginx_config:
     access_log_format: '$remote_addr [$time_local] $http_host "$request_method $iam_log_path" $status $request_time "$apisix_request_id"'
 
 plugins:
+  - iam-sso-callback
   - forward-auth
   - request-id
   - proxy-rewrite

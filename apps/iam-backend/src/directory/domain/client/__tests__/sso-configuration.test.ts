@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ClientSsoConfig } from "@iam/contracts-core";
 import {
-  ClientSsoCallbackType,
   ClientSsoConfigSchema,
   ClientSsoProtocol,
   ClientStatus,
@@ -23,24 +22,14 @@ const oidc = {
 } satisfies ClientSsoConfig;
 const custom = {
   protocol: ClientSsoProtocol.CustomSso,
-  callbackType: ClientSsoCallbackType.Business,
-  callbackEndpoint: "https://rp.example/cb",
+  callbackEndpoints: ["https://rp.example/cb"],
   validRedirectUrls: ["https://rp.example/*"],
   subjectClaims: ["subjectIdentifier"],
-} satisfies ClientSsoConfig;
-
-const managed = {
-  protocol: custom.protocol,
-  callbackType: ClientSsoCallbackType.Managed,
-  validRedirectUrls: custom.validRedirectUrls,
-  subjectClaims: custom.subjectClaims,
 } satisfies ClientSsoConfig;
 
 test("strict single protocol configuration derives authentication and rejects mixed/retired fields", () => {
   expect(ClientSsoConfigSchema.parse(oidc)).toEqual(oidc);
   expect(ClientSsoConfigSchema.parse(custom)).toEqual(custom);
-  expect(ClientSsoConfigSchema.parse(managed)).toEqual(managed);
-  expect(normalizeClientSsoConfig(managed)).toEqual(managed);
   expect(getClientSsoTokenEndpointAuthMethod(oidc)).toBe(OidcTokenEndpointAuthMethod.None);
   expect(
     getClientSsoTokenEndpointAuthMethod({
@@ -50,12 +39,12 @@ test("strict single protocol configuration derives authentication and rejects mi
   ).toBe(OidcTokenEndpointAuthMethod.ClientSecretBasic);
   for (const value of [
     { ...oidc, tokenEndpointAuthMethod: "none" },
-    { ...oidc, callbackEndpoint: custom.callbackEndpoint },
+    { ...oidc, callbackEndpoints: custom.callbackEndpoints },
     { ...oidc, allowedScopes: [OidcScope.Profile] },
     { ...oidc, redirectUris: ["https://rp.example/*"] },
     { ...custom, mode: "gateway" },
     { ...custom, logoutEndpoint: "https://rp.example/logout" },
-    { ...custom, callbackEndpoint: ["https://rp.example/cb"] },
+    { ...custom, callbackEndpoints: "https://rp.example/cb" },
     { ...custom, subjectClaims: [] },
     { ...custom, subjectClaims: ["profile:name"] },
     { ...custom, subjectClaims: ["subjectIdentifier", "subjectIdentifier"] },
@@ -66,15 +55,21 @@ test("strict single protocol configuration derives authentication and rejects mi
   expect(normalizeClientSsoConfig(custom)).toEqual(custom);
 });
 
-test.each([true, false])(
-  "configuration normalization rejects ORCAS enabled=%s instead of silently dropping it",
-  (enabled) => {
-    const storedManaged = { ...managed, orcas: { enabled } };
-    const storedBusiness = { ...custom, orcas: { enabled } };
-    expect(() => normalizeClientSsoConfig(storedManaged)).toThrow();
-    expect(() => normalizeClientSsoConfig(storedBusiness)).toThrow();
-  },
-);
+test("configuration normalization canonicalizes callback endpoints and sorts endpoints, redirects and claims", () => {
+  expect(
+    normalizeClientSsoConfig({
+      ...custom,
+      callbackEndpoints: ["https://RP.example:443/z", "https://rp.example/path/../a"],
+      validRedirectUrls: ["https://rp.example/z/*", "https://rp.example/a"],
+      subjectClaims: ["subjectIdentifier", "profile:name"],
+    }),
+  ).toEqual({
+    ...custom,
+    callbackEndpoints: ["https://rp.example/a", "https://rp.example/z"],
+    validRedirectUrls: ["https://rp.example/a", "https://rp.example/z/*"],
+    subjectClaims: ["profile:name", "subjectIdentifier"],
+  });
+});
 
 test("Client runtime mappers remove current plaintext and credential identity", () => {
   const row = {

@@ -13,7 +13,6 @@ export {
   type CustomSso,
   CustomSsoExchangeFailure,
   type CustomSsoExchangeResult,
-  CustomSsoManagedFailure,
   type CustomSsoOperations,
   type CustomSsoOperationsOptions,
   createCustomSsoOperations,

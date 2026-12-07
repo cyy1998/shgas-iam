@@ -33,14 +33,7 @@ import {
   createOidcComposition,
   type OidcCompositionOptions,
 } from "@backend/surfaces/sso/bootstrap";
-import {
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  ClientStatus,
-  OidcClientType,
-  OidcScope,
-  SubjectClaim,
-} from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import type { SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createTestResourceCleanupStack, waitForCondition } from "@iam/test-support/external-test-resources";
@@ -236,7 +229,6 @@ export async function customSsoFixture(
       factsReads: 0,
       clientReads: 0,
       clientUnavailable: false,
-      gatewayAuditFails: false,
       businessAuditFails: false,
     };
     const audits: Array<{ action: string; outcome: string }> = [];
@@ -259,8 +251,7 @@ export async function customSsoFixture(
       ssoEnabled: true,
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Business,
-        callbackEndpoint: "https://app.example/callback",
+        callbackEndpoints: ["https://app.example/callback"],
         validRedirectUrls: ["https://app.example/callback"],
         subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName],
       },
@@ -318,15 +309,6 @@ export async function customSsoFixture(
           audit: {
             async recordAuditLog(input) {
               if (state.businessAuditFails) throw new Error("Business audit unavailable");
-              audits.push(input);
-            },
-          },
-          logger,
-        },
-        managed: {
-          audit: {
-            async recordAuditLog(input) {
-              if (state.gatewayAuditFails) throw new Error("Gateway audit unavailable");
               audits.push(input);
             },
           },

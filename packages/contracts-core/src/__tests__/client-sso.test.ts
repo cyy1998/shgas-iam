@@ -1,47 +1,46 @@
 import { describe, expect, it } from "bun:test";
-import { ClientSsoConfigSchema } from "../client-sso";
+import { type ClientSsoConfig, ClientSsoConfigSchema, ClientSsoProtocol } from "../client-sso";
 
+const endpoint = "https://app.example.com/sso/callback";
 const config = {
-  protocol: "custom-sso",
+  protocol: ClientSsoProtocol.CustomSso,
+  callbackEndpoints: [endpoint, "http://localhost:8000/callback?tenant=local"],
   validRedirectUrls: ["https://app.example.com/home"],
   subjectClaims: ["subjectIdentifier"],
-};
+} satisfies ClientSsoConfig;
 
-describe("explicit Custom SSO callback type", () => {
-  it("requires an explicit type and accepts either type regardless of callback path", () => {
-    expect(ClientSsoConfigSchema.safeParse(config).success).toBe(false);
-    expect(ClientSsoConfigSchema.safeParse({ ...config, callbackType: "managed" }).success).toBe(true);
-    expect(
-      ClientSsoConfigSchema.safeParse({
-        ...config,
-        callbackType: "business",
-        callbackEndpoint: "https://app.example.com/sso/callback",
-      }).success,
-    ).toBe(true);
+describe("Custom SSO callback endpoints", () => {
+  it("accepts a list of exact endpoints", () => {
+    expect(ClientSsoConfigSchema.parse(config)).toEqual(config);
   });
 
-  it("rejects managed address fields and requires a valid business address", () => {
-    for (const callbackEndpoint of [null, "", "https://app.example/cb"])
-      expect(ClientSsoConfigSchema.safeParse({ ...config, callbackType: "managed", callbackEndpoint }).success).toBe(
-        false,
-      );
-    for (const callbackEndpoint of [undefined, null, "", "ftp://app.example/cb", "https://app.example/cb#fragment"])
-      expect(ClientSsoConfigSchema.safeParse({ ...config, callbackType: "business", callbackEndpoint }).success).toBe(
-        false,
-      );
+  it.each(
+    [
+      undefined,
+      null,
+      [],
+      [""],
+      ["ftp://app.example.com/cb"],
+      ["https://*.example.com/cb"],
+      ["https://%2a.example.com/cb"],
+      ["https://app.example.com/*"],
+      [`${endpoint}#fragment`],
+      [`${endpoint}#`],
+      [endpoint, endpoint],
+      [endpoint, "https://app.example.com:443/sso/callback"],
+      ["https://APP.example.com/sso/callback", endpoint],
+    ].map((value) => ({ value })),
+  )("rejects invalid callback endpoints $value", ({ value }) => {
+    expect(ClientSsoConfigSchema.safeParse({ ...config, callbackEndpoints: value }).success).toBe(false);
   });
 
-  it.each([true, false])("rejects retired ORCAS configuration with enabled=%s for either callback type", (enabled) => {
-    expect(
-      ClientSsoConfigSchema.safeParse({
-        ...config,
-        callbackType: "business",
-        callbackEndpoint: "https://app.example.com/cb",
-        orcas: { enabled },
-      }).success,
-    ).toBe(false);
-    expect(ClientSsoConfigSchema.safeParse({ ...config, callbackType: "managed", orcas: { enabled } }).success).toBe(
-      false,
-    );
+  it.each([
+    { callbackType: "managed" },
+    { callbackType: "business" },
+    { callbackEndpoint: endpoint },
+    { orcas: { enabled: true } },
+    { orcas: { enabled: false } },
+  ])("rejects retired configuration %j", (legacy) => {
+    expect(ClientSsoConfigSchema.safeParse({ ...config, ...legacy }).success).toBe(false);
   });
 });

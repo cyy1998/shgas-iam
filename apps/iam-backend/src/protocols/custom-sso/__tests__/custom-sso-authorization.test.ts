@@ -6,11 +6,11 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { InvalidRedirectUriError } from "../authorization.error";
 import { createCustomSsoAuthorization } from "../protocol/authorization";
-import { parseBusinessCode } from "../protocol/state";
+import { parseAuthorizationCode } from "../protocol/state";
 import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 
 const redirectUrl = "https://rp.example:8443/orders/view?tab=open";
@@ -20,7 +20,7 @@ function unexpected(): never {
   throw new Error("Unexpected session, admission or subject lookup");
 }
 
-function fixture(callbackType: ClientSsoCallbackType) {
+function fixture(callbackEndpoints = [callbackEndpoint]) {
   const operations = createSubjectAccessOperations({
     store: { read: unexpected },
   });
@@ -33,17 +33,15 @@ function fixture(callbackType: ClientSsoCallbackType) {
   const config = {
     protocol: ClientSsoProtocol.CustomSso as const,
     validRedirectUrls: ["https://rp.example:8443/orders/*"],
-    subjectClaims: [],
+    callbackEndpoints,
+    subjectClaims: [SubjectClaim.SubjectIdentifier],
   };
   const client: ClientSnapshotValue = {
     clientCode: "rp",
     clientName: "RP",
     status: ClientStatus.Enable,
     ssoEnabled: true,
-    ssoConfig:
-      callbackType === ClientSsoCallbackType.Managed
-        ? { ...config, callbackType }
-        : { ...config, callbackType, callbackEndpoint },
+    ssoConfig: config,
     admissionEnabled: false,
     admissionFilter: null,
   };
@@ -66,31 +64,32 @@ function fixture(callbackType: ClientSsoCallbackType) {
   });
   return {
     writes,
-    authorize(url: string) {
+    authorize(url: string, callbackUrl?: string) {
       return operations.run((operation) =>
-        authorization.forOperation(operation).authorize({ clientCode: "rp", redirectUrl: url, state: "original" }),
+        authorization
+          .forOperation(operation)
+          .authorize({ clientCode: "rp", redirectUrl: url, callbackUrl, state: "original" }),
       );
     },
   };
 }
 
-test.each([
-  [ClientSsoCallbackType.Managed, "https://rp.example:8443/sso/callback"],
-  [ClientSsoCallbackType.Business, callbackEndpoint],
-] as const)(
-  "freezes the %s callback and original redirect in the login continuation",
-  async (callbackType, callback) => {
-    const f = fixture(callbackType);
-    const result = await f.authorize(redirectUrl);
-    expect(result).toMatchObject({ kind: "login", continuationTtlSeconds: 60 });
-    expect(f.writes).toMatchObject([
-      { clientCode: "rp", redirectUrl, callbackEndpoint: callback, redeemer: callbackType, state: "original" },
-    ]);
-  },
-);
+test("freezes the configured callback and original redirect in the login continuation", async () => {
+  const f = fixture();
+  const result = await f.authorize(redirectUrl);
+  expect(result).toMatchObject({ kind: "login", continuationTtlSeconds: 60 });
+  expect(f.writes).toMatchObject([{ clientCode: "rp", redirectUrl, callbackEndpoint, state: "original" }]);
+});
+
+test("rejects an invalid explicit callback before issuing a continuation", async () => {
+  const f = fixture();
+  const error = await captureRejection(f.authorize(redirectUrl, "/callback"));
+  expect(error).toBeInstanceOf(InvalidRedirectUriError);
+  expect(f.writes).toEqual([]);
+});
 
 test("rejects an unregistered redirect before issuing a continuation", async () => {
-  const f = fixture(ClientSsoCallbackType.Managed);
+  const f = fixture();
   const error = await captureRejection(f.authorize("https://rp.example:8443/other"));
   expect(error).toBeInstanceOf(InvalidRedirectUriError);
   expect(f.writes).toEqual([]);
@@ -101,8 +100,8 @@ test("requires an opaque handle and both original session IDs in a Code", () => 
   const userSessionId = "00000000-0000-4000-8000-000000000001";
   const clientSessionId = "00000000-0000-4000-8000-000000000002";
   const code = `${codeId}.${userSessionId}.${clientSessionId}`;
-  expect(parseBusinessCode(code)).toEqual({ codeId, userSessionId, clientSessionId });
+  expect(parseAuthorizationCode(code)).toEqual({ codeId, userSessionId, clientSessionId });
   for (const invalid of [codeId, `${code}.extra`, `${codeId}.other.${clientSessionId}`, code.slice(1)]) {
-    expect(parseBusinessCode(invalid)).toBeNull();
+    expect(parseAuthorizationCode(invalid)).toBeNull();
   }
 });

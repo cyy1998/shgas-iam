@@ -7,28 +7,33 @@ export enum ClientSsoProtocol {
   CustomSso = "custom-sso",
 }
 
-export enum ClientSsoCallbackType {
-  Managed = "managed",
-  Business = "business",
-}
-
 const exactHttpUrl = z
   .string()
   .min(1)
-  .refine((value) => {
-    if (value !== value.trim() || /[\s*{}]/u.test(value)) return false;
-    try {
-      const url = new URL(value);
-      return (
-        ["http:", "https:"].includes(url.protocol) && url.hash === "" && url.username === "" && url.password === ""
-      );
-    } catch {
-      return false;
-    }
-  }, "必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址");
+  .refine(
+    (value) => {
+      if (value !== value.trim() || /[\s*{}#]/u.test(value)) return false;
+      try {
+        const url = new URL(value);
+        return (
+          ["http:", "https:"].includes(url.protocol) &&
+          !url.hostname.includes("*") &&
+          url.username === "" &&
+          url.password === ""
+        );
+      } catch {
+        return false;
+      }
+    },
+    { message: "必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址", abort: true },
+  );
 
 function unique<T>(values: T[]) {
   return new Set(values).size === values.length;
+}
+
+function uniqueNormalizedUrls(values: string[]) {
+  return unique(values.map((value) => new URL(value).href));
 }
 
 export const ClientSsoOidcConfigSchema = z
@@ -45,30 +50,18 @@ export const ClientSsoOidcConfigSchema = z
   })
   .strict();
 
-const customConfigFields = {
-  protocol: z.literal(ClientSsoProtocol.CustomSso),
-  validRedirectUrls: z.array(z.string().trim().min(1)).min(1).refine(unique, "地址不得重复"),
-  subjectClaims: z
-    .array(z.enum(SUBJECT_CLAIMS))
-    .min(1)
-    .refine((claims) => claims.includes(SubjectClaim.SubjectIdentifier), "必须包含 subjectIdentifier")
-    .refine(unique, "claim 不得重复"),
-};
-
-export const ClientSsoCustomConfigSchema = z.discriminatedUnion(
-  "callbackType",
-  [
-    z.object({ ...customConfigFields, callbackType: z.literal(ClientSsoCallbackType.Managed) }).strict(),
-    z
-      .object({
-        ...customConfigFields,
-        callbackType: z.literal(ClientSsoCallbackType.Business),
-        callbackEndpoint: exactHttpUrl,
-      })
-      .strict(),
-  ],
-  { error: "请选择回调类型" },
-);
+export const ClientSsoCustomConfigSchema = z
+  .object({
+    protocol: z.literal(ClientSsoProtocol.CustomSso),
+    callbackEndpoints: z.array(exactHttpUrl).min(1).refine(uniqueNormalizedUrls, "回调地址不得重复"),
+    validRedirectUrls: z.array(z.string().trim().min(1)).min(1).refine(unique, "地址不得重复"),
+    subjectClaims: z
+      .array(z.enum(SUBJECT_CLAIMS))
+      .min(1)
+      .refine((claims) => claims.includes(SubjectClaim.SubjectIdentifier), "必须包含 subjectIdentifier")
+      .refine(unique, "claim 不得重复"),
+  })
+  .strict();
 
 export const ClientSsoConfigSchema = z.discriminatedUnion("protocol", [
   ClientSsoOidcConfigSchema,

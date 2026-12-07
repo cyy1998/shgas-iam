@@ -1,6 +1,8 @@
 {
   "IAM_SSO_INTERNAL_HOST": "iam-sso.internal.localhost:30080",
   "IAM_SSO_EXTERNAL_HOST": "iam-sso.localhost:30080",
+  "IAM_SSO_SECRET": "dev-iam-sso-secret-change-me",
+  "IAM_ADMIN_SSO_SECRET": "dev-iam-admin-sso-secret-change-me",
   "IAM_WECHAT_MOBILE_HOST": "iam-sso.localhost:30443",
   "DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_HOST": "auth-api",
   "DEV_IAM_AUTH_API_INTERNAL_UPSTREAM_PORT": "30000",

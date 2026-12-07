@@ -166,6 +166,54 @@ routes:
     upstream: sso-api-external
     plugin_config: api
     plugins: *oidc-plugins
+  - key: portal-sso-callback-internal
+    uri: /portal/sso/callback
+    methods: [GET]
+    priority: 10
+    terminal: true
+    vars: [[http_host, "==", "${IAM_SSO_INTERNAL_HOST}"]]
+    plugin_config: api
+    plugins:
+      iam-sso-callback:
+        client_code: iam
+        client_secret: "${IAM_SSO_SECRET}"
+        token_endpoint: "http://${DEV_IAM_SSO_API_INTERNAL_UPSTREAM_HOST}:${DEV_IAM_SSO_API_INTERNAL_UPSTREAM_PORT}/sso/token"
+  - key: portal-sso-callback-external
+    uri: /portal/sso/callback
+    methods: [GET]
+    priority: 10
+    terminal: true
+    vars: [[http_host, "==", "${IAM_SSO_EXTERNAL_HOST}"]]
+    plugin_config: api
+    plugins:
+      iam-sso-callback:
+        client_code: iam
+        client_secret: "${IAM_SSO_SECRET}"
+        token_endpoint: "http://${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_HOST}:${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_PORT}/sso/token"
+  - key: admin-sso-callback-internal
+    uri: /iam-admin/sso/callback
+    methods: [GET]
+    priority: 10
+    terminal: true
+    vars: [[http_host, "==", "${IAM_SSO_INTERNAL_HOST}"]]
+    plugin_config: api
+    plugins:
+      iam-sso-callback:
+        client_code: iam-admin
+        client_secret: "${IAM_ADMIN_SSO_SECRET}"
+        token_endpoint: "http://${DEV_IAM_SSO_API_INTERNAL_UPSTREAM_HOST}:${DEV_IAM_SSO_API_INTERNAL_UPSTREAM_PORT}/sso/token"
+  - key: admin-sso-callback-external
+    uri: /iam-admin/sso/callback
+    methods: [GET]
+    priority: 10
+    terminal: true
+    vars: [[http_host, "==", "${IAM_SSO_EXTERNAL_HOST}"]]
+    plugin_config: api
+    plugins:
+      iam-sso-callback:
+        client_code: iam-admin
+        client_secret: "${IAM_ADMIN_SSO_SECRET}"
+        token_endpoint: "http://${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_HOST}:${DEV_IAM_SSO_API_EXTERNAL_UPSTREAM_PORT}/sso/token"
   - key: sso-frontend
     uris: [/portal, /portal/*]
     upstream: sso-frontend

@@ -61,6 +61,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${APISIX_CUSTOM_PLUGINS_PATH:-./gateway/plugins}
+        target: /usr/local/apisix/custom-plugins
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       apisix-etcd:
         condition: service_healthy

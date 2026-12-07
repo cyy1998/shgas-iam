@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
-import { customSsoFixture, oidcFixture, useSsoRedis } from "../support/sso-testkit";
+import { ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
+import { businessFixture, oidcFixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
 
@@ -25,23 +25,23 @@ test("OIDC form_post confines the form to the registered origin and escapes resp
   expect(html).toContain('name="state" value="quote&quot;&lt;&gt;&amp;"');
 });
 
-test("expired browser continuations and managed Codes cannot deliver credentials", async () => {
+test("expired browser continuations and Custom SSO Codes cannot deliver credentials", async () => {
   const ttl = 1;
   const [custom, oidc] = await Promise.all([
-    customSsoFixture(redisHarness(), { codeTtlSeconds: ttl, continuationTtlSeconds: ttl }),
+    businessFixture(redisHarness(), { codeTtlSeconds: ttl, continuationTtlSeconds: ttl }),
     oidcFixture(redisHarness(), { ttl: { code: ttl, continuation: ttl } }),
   ]);
-  const redirectUrl = "https://app.example/work";
+  const redirectUrl = "https://app.example/callback";
   custom.setClient({
     ...custom.getClient(),
     ssoConfig: {
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: ClientSsoCallbackType.Managed,
+      callbackEndpoints: ["https://app.example/callback"],
       validRedirectUrls: [redirectUrl],
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     },
   });
-  const authorizePath = `/sso/authorize?${new URLSearchParams({ client: "iam", redirectUrl })}`;
+  const authorizePath = `/sso/authorize?${new URLSearchParams({ client: "app", redirectUrl })}`;
   const [customStart, oidcStart] = await Promise.all([custom.app.request(authorizePath), oidc.authorize()]);
   expect(customStart.status).toBe(302);
   expect(oidcStart.status).toBe(302);
@@ -52,27 +52,27 @@ test("expired browser continuations and managed Codes cannot deliver credentials
 
   const [root] = await Promise.all([custom.login(), oidc.login()]);
   const headers = { Cookie: `global_session=${root}; ${binding.split(";")[0]}` };
-  const [managed, authorized, guard] = await Promise.all([
+  const [customGranted, authorized, guard] = await Promise.all([
     custom.app.request(authorizePath, { headers }),
     oidc.authorize(),
     custom.app.request(`/sso/login-guard${customSearch}`, { headers }),
   ]);
-  expect(managed.status).toBe(302);
+  expect(customGranted.status).toBe(302);
   expect(authorized.status).toBe(303);
   expect(guard.status).toBe(200);
   expect(guard.headers.getSetCookie()).toEqual([]);
-  const callback = new URL(managed.headers.get("Location")!);
+  const callback = new URL(customGranted.headers.get("Location")!);
   const code = new URL(authorized.headers.get("Location")!).searchParams.get("code")!;
   expect(await oidc.oidcState.readCode(oidc.clientId, code)).toMatchObject({ issuer: oidc.issuer });
 
   await Bun.sleep(ttl * 1_000);
   const [resume, delivery, guardAfterExpiry] = await Promise.all([
     custom.app.request(`/sso/resume${customSearch}`, { headers }),
-    custom.app.request(`/sso/callback${callback.search}`),
+    custom.exchange(callback.searchParams.get("code")!),
     oidc.request(`/oidc/login-guard${oidcSearch}`),
   ]);
   expect(resume.status).toBe(400);
-  expect(delivery.status).toBe(401);
+  expect(delivery.status).toBe(400);
   expect(guardAfterExpiry.status).toBe(400);
   for (const response of [resume, delivery, guardAfterExpiry]) {
     expect(response.headers.get("Location")).toBeNull();

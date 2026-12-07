@@ -19,9 +19,8 @@ describe("admin auth URL helpers", () => {
       buildLoginRedirectUrl("http://localhost:8001/iam-admin/users?tab=启用#details"),
       "http://localhost:8001",
     );
-    const callbackUrl = new URL(authorizeUrl.searchParams.get("redirectUrl")!);
-    callbackUrl.searchParams.set("token", "local-session");
-    callbackUrl.searchParams.set("state", authorizeUrl.searchParams.get("state")!);
+    const callbackUrl = new URL(authorizeUrl.searchParams.get("redirectUrl") ?? "");
+    callbackUrl.searchParams.set("state", authorizeUrl.searchParams.get("state") ?? "");
     const replaceState = vi.fn();
     const browserHistory = {
       state: { callback: true },
@@ -53,7 +52,7 @@ describe("admin auth URL helpers", () => {
       "iam-first-party-navigation:v1://evil.example/",
       "opaque-client-state",
     ]) {
-      const callbackUrl = new URL("http://localhost:8001/iam-admin/users?token=local-session");
+      const callbackUrl = new URL("http://localhost:8001/iam-admin/users");
       callbackUrl.searchParams.set("state", state);
       expect(restoreLoginRedirectState(callbackUrl.toString(), browserHistory, eventTarget)).toBe(false);
     }

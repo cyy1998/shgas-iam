@@ -18,5 +18,5 @@ UserSession 表示固定期限的根登录，ClientSession 表示根登录与单
 
 ## 一次消费、失败撤销与直接 Token 定位
 
-- **Code 单次消费与差异化补偿**：Code 消费后成败均不恢复，省去 reservation 与持久恢复；OIDC 与 Custom SSO 业务兑换在通过适用认证并可靠定位原 ClientSession 后失败（含遇到 Maintenance），有界尝试撤销原 ClientSession（可能影响同实例其他 Token），Custom SSO 托管回调则保留共享 ClientSession。
+- **Code 单次消费与失败补偿**。Code 消费后成败均不恢复，省去 reservation 与持久恢复。OIDC 与 Custom SSO 在通过适用认证并可靠定位原 ClientSession 后兑换失败（含遇到 Maintenance）时，有界尝试撤销原 ClientSession，可能使同实例其他 Token 失效。Custom SSO 统一经持有 Secret 的服务端调用 `POST /sso/token`。见 [ADR-0064](0064-unify-custom-sso-callbacks-with-gateway-plugin.md)。
 - **Bearer 摘要直接定位**：使用随机 bearer 摘要直接定位 Token 状态（内部 Token ID 与 bearer 分离），省去正向查找表，接受随机唯一性与防覆盖边界。

@@ -109,7 +109,7 @@ it("normalizes an unknown section and returns to the list after deletion", async
   ]);
 });
 
-it("validates, saves and reopens both Custom SSO callback types without retaining a discarded endpoint", async () => {
+it("validates, saves and reopens multiple Custom SSO callback addresses", async () => {
   let current = { ...defaultSso };
   const rpc = mockAdminRpc({
     "admin.clientSso.detail": () => current,
@@ -121,71 +121,50 @@ it("validates, saves and reopens both Custom SSO callback types without retainin
   server.use(mockCurrentAdminUser(), rpc.handler);
   const reopen = () =>
     render(<ClientSsoPage />, { path: "/clients/:clientCode/sso", initialEntry: "/clients/iam-admin/sso" });
-  let app = reopen();
-  const choose = async (label: string, option: string) => {
-    await app.user.click(await screen.findByLabelText(label, { exact: true }));
-    await app.user.click(await screen.findByTitle(option, { exact: true }));
-  };
+  const app = reopen();
   const save = () => app.user.click(screen.getByRole("button", { name: "保存协议及配置" }));
 
-  await choose("SSO 协议", "Custom SSO");
+  await app.user.click(await screen.findByLabelText("SSO 协议", { exact: true }));
+  await app.user.click(await screen.findByTitle("Custom SSO", { exact: true }));
   const redirects = screen.getByLabelText("Redirect URIs", { exact: true });
   await app.user.type(redirects, "https://app.test/home{Enter}");
   await screen.findByTitle("https://app.test/home");
   await save();
-  expect(await screen.findAllByText("请选择回调类型")).not.toHaveLength(0);
+  expect(await screen.findByRole("alert")).toBeVisible();
   expect(rpc.collectMutationRequests()).toEqual([]);
-  await choose("回调类型", "托管回调");
+
+  await act(async () => message.destroy());
+  const callbacks = screen.getByLabelText("回调地址");
+  const primary = "https://app.test/sso/callback";
+  const invalid = `${primary}#fragment`;
+  await app.user.type(callbacks, `${primary}{Enter}${invalid}{Enter}`);
+  await save();
+  expect(await screen.findByText("必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toEqual([]);
+
+  const removeInvalid = screen.getByTitle(invalid).querySelector(".ant-select-selection-item-remove");
+  if (!removeInvalid) throw new Error("Expected a removable callback tag");
+  await app.user.click(removeInvalid);
+  expect(screen.queryByTitle(invalid)).not.toBeInTheDocument();
+  const secondary = "https://app.test/alternate/callback";
+  await app.user.type(callbacks, `${secondary}{Enter}`);
   await save();
   await waitFor(() =>
     expect(current.ssoConfig).toEqual({
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: "managed",
+      callbackEndpoints: [primary, secondary],
       validRedirectUrls: ["https://app.test/home"],
       subjectClaims: ["subjectIdentifier"],
     }),
   );
+  await waitFor(() => expect(screen.getByRole("button", { name: "启用 SSO" })).toBeEnabled());
 
   app.unmount();
-  app = reopen();
-  await screen.findByLabelText("回调类型");
-  expect(screen.queryByLabelText("回调地址")).not.toBeInTheDocument();
-  await choose("回调类型", "业务回调");
-  fill(screen.getByLabelText("回调地址"), "https://app.test/sso/callback");
-  await save();
-  await waitFor(() =>
-    expect(current.ssoConfig).toMatchObject({
-      callbackType: "business",
-      callbackEndpoint: "https://app.test/sso/callback",
-    }),
-  );
-
-  app.unmount();
-  app = reopen();
-  expect(await screen.findByLabelText("回调地址")).toHaveValue("https://app.test/sso/callback");
-  await choose("回调类型", "托管回调");
-  await save();
-  await waitFor(() => expect(current.ssoConfig).toMatchObject({ callbackType: "managed" }));
-  expect(current.ssoConfig).not.toHaveProperty("callbackEndpoint");
-
-  app.unmount();
-  app = reopen();
-  await choose("回调类型", "业务回调");
-  const callback = screen.getByLabelText("回调地址");
-  expect(callback).toHaveValue("");
-  await act(async () => message.destroy());
-  await save();
-  expect(await screen.findByRole("alert")).toBeInTheDocument();
-  expect(rpc.collectMutationRequests()).toHaveLength(3);
-  fill(callback, "https://app.test/new/callback");
-  await save();
-  await waitFor(() =>
-    expect(current.ssoConfig).toMatchObject({
-      callbackType: "business",
-      callbackEndpoint: "https://app.test/new/callback",
-    }),
-  );
-  expect(rpc.collectMutationRequests()).toHaveLength(4);
+  reopen();
+  expect(await screen.findByTitle(primary)).toBeVisible();
+  expect(screen.getByTitle(secondary)).toBeVisible();
+  expect(screen.queryByTitle(invalid)).not.toBeInTheDocument();
+  expect(rpc.collectMutationRequests()).toHaveLength(1);
 });
 
 function renderEditor() {

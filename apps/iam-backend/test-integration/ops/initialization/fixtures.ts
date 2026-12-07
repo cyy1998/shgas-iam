@@ -1,11 +1,5 @@
 import { InitializationInputSchema, resolveInitializationSecrets } from "@backend/directory/initialization/source";
-import {
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  OrganizationType,
-  SubjectClaim,
-  UserType,
-} from "@iam/contracts-core";
+import { ClientSsoProtocol, OrganizationType, SubjectClaim, UserType } from "@iam/contracts-core";
 
 export function fixtureInput() {
   const input = InitializationInputSchema.parse({
@@ -25,7 +19,7 @@ export function fixtureInput() {
       url: "http://approved.test:18031/",
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
+        callbackEndpoints: ["https://iam.example/iam-admin/sso/callback"],
         validRedirectUrls: ["http://approved.test:18031/*"],
         subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername, SubjectClaim.IamAuthorization],
       },

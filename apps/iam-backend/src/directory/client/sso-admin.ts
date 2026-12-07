@@ -15,7 +15,7 @@ import {
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import { ClientSsoCallbackType, type ClientSsoConfig, ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
+import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
 import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import {
@@ -153,9 +153,7 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
   function secretIfRequired(client: ClientSsoRecord, config: ClientSsoConfig | null): ClientSsoStorageUpdate {
     if (client.ssoSecret !== null || config === null) return {};
     const required =
-      config.protocol === ClientSsoProtocol.Oidc
-        ? config.clientType === OidcClientType.Confidential
-        : config.callbackType === ClientSsoCallbackType.Business;
+      config.protocol === ClientSsoProtocol.CustomSso || config.clientType === OidcClientType.Confidential;
     if (!required) return {};
     const credential = createCredential();
     return { ssoSecret: credential.secret, ssoCredentialId: credential.id, ssoSecretUpdatedAt: credential.updatedAt };

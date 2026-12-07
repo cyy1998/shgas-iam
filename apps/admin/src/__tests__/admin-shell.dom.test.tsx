@@ -68,7 +68,6 @@ it("keeps management requests blocked during and after a failed capability load"
 it("restores a trusted callback query and hash before starting the Admin shell", async () => {
   server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
   const params = new URLSearchParams({
-    token: "local-session",
     state: "iam-first-party-navigation:v1:?tab=enabled#details",
   });
   const { router } = renderAdminApp(`/iam-admin/users?${params}`, { restoreCallback: true });

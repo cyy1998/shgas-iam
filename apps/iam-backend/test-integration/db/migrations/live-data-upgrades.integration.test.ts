@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
-import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
+import { ClientSsoConfigSchema, EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createEmptyPostgresTestHarness, type PostgresTestHarness } from "@iam/test-support/postgres-test-harness";
 import { migrateThrough, migrationJournal } from "../support/migration-fixture";
@@ -393,4 +393,159 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
   expect([...documents]).toEqual([]);
   await migrateThrough(harness.sql);
   expect(await migrationJournal(harness.sql)).toEqual(journalAfter);
+});
+
+const beforeUnifiedCallbacks = "20261205022923_simplify_subject_access_and_post_publication";
+
+function legacyCustomSsoClient(clientCode: string, redirectUrls: string[], callbackEndpoint?: string) {
+  const config = {
+    protocol: "custom-sso",
+    callbackType: callbackEndpoint ? "business" : "managed",
+    ...(callbackEndpoint ? { callbackEndpoint } : {}),
+    validRedirectUrls: redirectUrls,
+    subjectClaims: ["subjectIdentifier"],
+  };
+  return harness.sql`
+    INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+    VALUES (${clientCode}, ${clientCode}, 'internal-secret', '{}', true, ${JSON.stringify(config)}::jsonb)
+  `;
+}
+
+test("existing Custom SSO clients migrate to concrete, ordered callbacks and retain configured credentials", async () => {
+  await migrateThrough(harness.sql, beforeUnifiedCallbacks);
+  const validRedirectUrls = [
+    "https://second.example/work/*",
+    "https://FIRST.example:443/work",
+    "https://first.example/other",
+  ];
+  await legacyCustomSsoClient("iam", validRedirectUrls);
+  await legacyCustomSsoClient("iam-admin", ["http://admin.example:80/iam-admin/*"]);
+  await legacyCustomSsoClient("portal", ["https://portal.example/work/*"]);
+  await legacyCustomSsoClient(
+    "external",
+    ["https://*.example.com/work/*"],
+    "https://broker.example/complete?tenant=one#",
+  );
+  await harness.sql`
+    UPDATE client
+    SET sso_secret = 'configured-sso-secret', sso_credential_id = gen_random_uuid(), sso_secret_updated_at = now()
+    WHERE client_code = 'external'
+  `;
+
+  await migrateThrough(harness.sql);
+
+  const clients = await harness.sql`
+    SELECT client_code, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at
+    FROM client ORDER BY client_code COLLATE "C"
+  `;
+  expect(
+    clients.map((row) => ({
+      code: row.client_code,
+      config: row.sso_config,
+    })),
+  ).toEqual([
+    {
+      code: "external",
+      config: {
+        protocol: "custom-sso",
+        callbackEndpoints: ["https://broker.example/complete?tenant=one"],
+        validRedirectUrls: ["https://*.example.com/work/*"],
+        subjectClaims: ["subjectIdentifier"],
+      },
+    },
+    {
+      code: "iam",
+      config: {
+        protocol: "custom-sso",
+        callbackEndpoints: ["https://first.example/portal/sso/callback", "https://second.example/portal/sso/callback"],
+        validRedirectUrls,
+        subjectClaims: ["subjectIdentifier"],
+      },
+    },
+    {
+      code: "iam-admin",
+      config: {
+        protocol: "custom-sso",
+        callbackEndpoints: ["http://admin.example/iam-admin/sso/callback"],
+        validRedirectUrls: ["http://admin.example:80/iam-admin/*"],
+        subjectClaims: ["subjectIdentifier"],
+      },
+    },
+    {
+      code: "portal",
+      config: {
+        protocol: "custom-sso",
+        callbackEndpoints: ["https://portal.example/sso/callback"],
+        validRedirectUrls: ["https://portal.example/work/*"],
+        subjectClaims: ["subjectIdentifier"],
+      },
+    },
+  ]);
+  for (const client of clients) {
+    expect(ClientSsoConfigSchema.safeParse(client.sso_config).success).toBe(true);
+  }
+  expect(clients[0]?.sso_secret).toBe("configured-sso-secret");
+  for (const client of clients.slice(1)) {
+    expect(client.sso_secret).toMatch(/^[0-9a-f]{64}$/u);
+    expect(client.sso_credential_id).toBeString();
+    expect(Date.parse(client.sso_secret_updated_at)).toBeGreaterThan(0);
+  }
+});
+
+test.each(["*.example.com", "%2a.example.com", "nested.%2A.example.com"])(
+  "the callback migration rejects wildcard host %s and leaves the preceding schema and data intact",
+  async (host) => {
+    await migrateThrough(harness.sql, beforeUnifiedCallbacks);
+    await legacyCustomSsoClient("wildcard-rp", [`https://${host}/work/*`]);
+    await legacyCustomSsoClient("standard", ["https://standard.example/work/*"], "https://standard.example/callback");
+    const before = await harness.sql`SELECT client_code, sso_config, sso_secret FROM client ORDER BY client_code`;
+    const journal = await migrationJournal(harness.sql);
+
+    const failure = await captureRejection(migrateThrough(harness.sql));
+    expect(extractPostgresError(failure)?.code).toBe("P0001");
+    expect(failure).toMatchObject({
+      cause: {
+        message:
+          "Custom SSO client wildcard-rp has a wildcard redirect host. Supply concrete callbackEndpoints before cutover.",
+      },
+    });
+    const after = await harness.sql`SELECT client_code, sso_config, sso_secret FROM client ORDER BY client_code`;
+    expect([...after]).toEqual([...before]);
+    expect(await migrationJournal(harness.sql)).toEqual(journal);
+  },
+);
+
+test.each([
+  { redirect: "https://app.example/work/*", callback: "https://app.example/callback#fragment" },
+  { redirect: "https://app.example/*", callback: "https://app.example/call*" },
+  { redirect: "https://invalid host.example/work", callback: undefined },
+])("the callback migration identifies invalid endpoints for $redirect $callback", async ({ redirect, callback }) => {
+  await migrateThrough(harness.sql, beforeUnifiedCallbacks);
+  await legacyCustomSsoClient("invalid-rp", [redirect], callback);
+
+  const failure = await captureRejection(migrateThrough(harness.sql));
+  expect(extractPostgresError(failure)?.code).toBe("P0001");
+  expect(failure).toMatchObject({
+    cause: { message: expect.stringContaining("Custom SSO client invalid-rp has invalid callbackEndpoints.") },
+  });
+});
+
+test("the callback migration rejects non-ASCII managed hosts that could collide under Punycode normalization", async () => {
+  await migrateThrough(harness.sql, beforeUnifiedCallbacks);
+  await legacyCustomSsoClient("idn-rp", ["https://bücher.example/a", "https://xn--bcher-kva.example/b"]);
+  const before = await harness.sql`SELECT client_code, sso_config, sso_secret FROM client ORDER BY client_code`;
+  const journal = await migrationJournal(harness.sql);
+
+  const failure = await captureRejection(migrateThrough(harness.sql));
+  expect(extractPostgresError(failure)?.code).toBe("P0001");
+  expect(failure).toMatchObject({
+    cause: {
+      message:
+        "Custom SSO client idn-rp has a non-ASCII redirect host. Supply concrete ASCII/Punycode callbackEndpoints before cutover.",
+    },
+  });
+  expect([...(await harness.sql`SELECT client_code, sso_config, sso_secret FROM client ORDER BY client_code`)]).toEqual(
+    [...before],
+  );
+  expect(await migrationJournal(harness.sql)).toEqual(journal);
 });

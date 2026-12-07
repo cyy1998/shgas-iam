@@ -1,5 +1,5 @@
 import type { ClientSsoConfig } from "@iam/contracts-core";
-import { ClientSsoCallbackType, ClientSsoConfigSchema, ClientSsoProtocol } from "@iam/contracts-core";
+import { ClientSsoConfigSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import { validateRedirectUrlPattern } from "./redirect-url-pattern";
 
 export const ValidatedClientSsoConfigSchema = ClientSsoConfigSchema.superRefine((config, ctx) => {
@@ -25,9 +25,7 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
   }
   return {
     protocol: config.protocol,
-    ...(config.callbackType === ClientSsoCallbackType.Business
-      ? { callbackType: config.callbackType, callbackEndpoint: config.callbackEndpoint }
-      : { callbackType: config.callbackType }),
+    callbackEndpoints: config.callbackEndpoints.map((endpoint) => new URL(endpoint).href).sort(),
     validRedirectUrls: [...config.validRedirectUrls].sort(),
     subjectClaims: [...config.subjectClaims].sort(),
   };

@@ -37,29 +37,6 @@ export const endpointsConfiguration = createRoute({
   },
 });
 
-export const callback = createRoute({
-  middleware: [sensitiveNoStore],
-  method: "get",
-  path: `${routePrefix}/callback`,
-  description:
-    "授权码通过前置校验后一次消费。失败或响应丢失时返回业务应用重新发起访问；不要刷新携带旧 Code 的 callback。暂态失败可等待 Retry-After 后重新授权，有效根会话可续接。",
-  tags,
-  request: {
-    query: z.object({
-      code: z.string().openapi({ example: "dw98qr3hoi2hn" }),
-      client: CustomSsoClientCodeSchema,
-      redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
-    }),
-  },
-  responses: {
-    ...commonErrorResponses,
-    [HttpStatusCodes.MOVED_TEMPORARILY]: {
-      description: "本地会话回调成功",
-    },
-    [HttpStatusCodes.SERVICE_UNAVAILABLE]: customSsoUnavailableResponse,
-  },
-});
-
 export const token = createRoute({
   method: "post",
   path: `${routePrefix}/token`,
@@ -75,7 +52,7 @@ export const token = createRoute({
             .object({
               code: z.string().min(1).openapi({ example: "dw98qr3hoi2hn" }),
               redirect_uri: z.url().openapi({
-                example: "https://client.example.com/sso/callback",
+                example: "https://client.example.com/protected-page",
               }),
             })
             .strict(),
@@ -115,6 +92,7 @@ export const authorize = createRoute({
     query: z.object({
       client: CustomSsoClientCodeSchema,
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
+      callbackUrl: z.url().optional(),
       state: z.string().optional().openapi({ example: "opaque-client-state" }),
       token: z.string().optional().openapi({ example: "abcd" }),
     }),
@@ -195,7 +173,7 @@ export const authz = createRoute({
   path: `${routePrefix}/authz`,
   tags,
   description:
-    "Requires encoded Client and trusted X-Forwarded-Uri headers plus an authenticated Local Session. OpenAPI clients use the raw Local Session ID through the Authorization security scheme; browser calls may instead use the IAM-managed local_{encodedClientCode}_session cookie.",
+    "Requires encoded Client and trusted X-Forwarded-Uri headers plus an authenticated Local Session. OpenAPI clients use the raw Local Session ID through the Authorization security scheme; browser calls may instead use the local_{encodedClientCode}_session cookie set by the Gateway or client.",
   security: [{ [CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME]: [] }],
   request: {
     headers: GatewayAuthzRequestHeadersSchema,
@@ -222,7 +200,7 @@ export const userInfo = createRoute({
   path: `${routePrefix}/user-info`,
   tags,
   description:
-    "Requires the encoded Client header and an authenticated session. OpenAPI clients use the raw session ID through the Authorization security scheme; browser calls may instead use global_session for Client=iam or the IAM-managed local_{encodedClientCode}_session cookie for other clients.",
+    "Requires the encoded Client header and an authenticated session. OpenAPI clients use the raw session ID through the Authorization security scheme; browser calls may instead use global_session for Client=iam or the local_{encodedClientCode}_session cookie set by the Gateway or client for other clients.",
   security: [{ [CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME]: [] }],
   request: {
     headers: CustomSsoDeliveryRequestHeadersSchema,
