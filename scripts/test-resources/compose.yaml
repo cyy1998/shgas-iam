@@ -62,8 +62,8 @@ services:
     image: "${IAM_GATEWAY_TEST_APISIX_IMAGE:-}"
     pull_policy: never
     build:
-      context: ./scripts/test-resources/apisix
-      dockerfile: apisix.Dockerfile
+      context: .
+      dockerfile: scripts/test-resources/apisix/apisix.Dockerfile
       args:
         APISIX_IMAGE: "${IAM_GATEWAY_TEST_APISIX_BASE_IMAGE:-docker.xuanyuan.run/apache/apisix:3.16.0-debian}"
     ports:

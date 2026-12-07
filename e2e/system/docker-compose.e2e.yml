@@ -68,7 +68,8 @@ services:
   apisix:
     image: "iam-e2e-apisix:${E2E_IMAGE_TAG:-local}"
     build:
-      context: e2e/system/docker/apisix
+      context: .
+      dockerfile: e2e/system/docker/apisix/Dockerfile
       args:
         APISIX_IMAGE: "${IAM_E2E_APISIX_BASE_IMAGE:-docker.xuanyuan.run/apache/apisix:3.16.0-debian}"
     labels: *labels

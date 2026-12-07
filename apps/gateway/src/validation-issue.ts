@@ -2,6 +2,7 @@ export const validationIssueMessages = {
   SERVICE_REQUIRED: "source manifest must contain exactly one service object",
   PLUGIN_CONFIGS_LOCATION: "top-level plugin_configs are not allowed; use service.plugin_configs",
   PLUGIN_METADATA_SCOPE_FORBIDDEN: "Only the iam app scope may declare plugin_metadata",
+  IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN: "The callback client_code must match the app scope unless the scope is iam",
   LOCAL_KEY_REQUIRED: "Resource must declare a string key",
   LOCAL_KEY_INVALID: "Resource keys must be lowercase kebab-case segments",
   LOCAL_KEY_DUPLICATE: "Resource keys must be unique within their collection",

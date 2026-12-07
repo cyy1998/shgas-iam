@@ -42,6 +42,7 @@ install=/usr/local/apisix
 prefix="$infra/apisix"
 mkdir -p "$prefix/conf" "$prefix/logs" "$prefix/disk_cache_one"
 ln -s "$install/apisix" "$install/deps" "$prefix/"
+ln -s "$PWD/docker/gateway/plugins" "$prefix/custom-plugins"
 for entry in mime.types debug.yaml cert; do
   if [[ -e "$install/conf/$entry" ]]; then ln -s "$install/conf/$entry" "$prefix/conf/"; fi
 done
@@ -68,6 +69,7 @@ deployment:
       - http://127.0.0.1:2379
 
 apisix:
+  extra_lua_path: "/tmp/iam-test-infra/apisix/custom-plugins/?.lua"
   node_listen:
     - ip: 127.0.0.1
       port: 59080
@@ -78,6 +80,7 @@ apisix:
     enable: false
 
 plugins:
+  - iam-sso-callback
   - request-id
   - opentelemetry
   - key-auth
