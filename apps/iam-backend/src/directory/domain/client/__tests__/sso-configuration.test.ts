@@ -55,11 +55,11 @@ test("strict single protocol configuration derives authentication and rejects mi
   expect(normalizeClientSsoConfig(custom)).toEqual(custom);
 });
 
-test("configuration normalization sorts callback endpoints, redirects and subject claims", () => {
+test("configuration normalization canonicalizes callback endpoints and sorts endpoints, redirects and claims", () => {
   expect(
     normalizeClientSsoConfig({
       ...custom,
-      callbackEndpoints: ["https://rp.example/z", "https://rp.example/a"],
+      callbackEndpoints: ["https://RP.example:443/z", "https://rp.example/path/../a"],
       validRedirectUrls: ["https://rp.example/z/*", "https://rp.example/a"],
       subjectClaims: ["subjectIdentifier", "profile:name"],
     }),

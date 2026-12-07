@@ -15,13 +15,13 @@
 
 `{IAM_ORIGIN}` 为实际访问入口（如 `https://iam.example.com`）。先请求 `GET {IAM_ORIGIN}/sso/.well-known/authentication-configuration` 获取 `authorizationEndpoint`、`logoutEndpoint`、`thirdPartyOAEndpoint`（多入口部署时各入口各自发现）。
 
-| 端点                     | 方法与用途                                            |
-| ------------------------ | ----------------------------------------------------- |
-| `/sso/authorize`         | `GET`，发起授权。                                     |
-| `/sso/token`             | `POST`，凭 SSO Secret 用 Code 换取 Token 与主体信息。 |
-| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。               |
-| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                |
-| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                |
+| 端点                     | 方法与用途                                                           |
+| ------------------------ | -------------------------------------------------------------------- |
+| `/sso/authorize`         | `GET`，发起授权。                                                    |
+| `/sso/token`             | `POST`，凭 SSO Secret 用 Code 换取 Token、主体信息与可选的 `state`。 |
+| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。                              |
+| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                               |
+| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                               |
 
 管理员为已启用且未删除的 Client 保存 `callbackEndpoints`、`validRedirectUrls` 和 `subjectClaims`，然后开启 Custom SSO。披露字段须包含 `subjectIdentifier`。通过[管理后台](admin.md#凭据获取与轮换)读取该 Client 的 SSO Secret，仅交付实际调用兑换端点的服务。
 
@@ -75,6 +75,7 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
   "data": {
     "sid": "opaque-custom-token",
     "ttl": 300,
+    "state": "opaque-state",
     "subject": {
       "version": 5,
       "subjectIdentifier": "00000000-0000-4000-8000-000000001001",
@@ -83,6 +84,8 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
   }
 }
 ```
+
+`data.state` 是 IAM 在授权时绑定到 Code 的值。授权省略 `state` 时，响应也省略该字段。应用若用 `state` 关联登录请求，应以 `data.state` 与发起授权前保存的值核对。
 
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
@@ -94,7 +97,9 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 在登记的回调地址发布 `iam-sso-callback` 终止路由，配置 Client Code、SSO Secret 和对应入口的 `/sso/token` 上游端点。IAM 已移除自身的 `GET /sso/callback`。路由配置见[网关接入](gateway.md#发布-custom-sso-回调)。
 
-插件完成兑换后写入业务域 host-only Cookie `local_{transportClientCode}_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和按 `ttl` 计算的期限。HTTPS 部署应确保 Cookie 带 `Secure`。插件返回 `302` 到原落地地址，默认只附加可选的 `state`。插件返回兑换错误时，回到应用重新授权。
+`client_secret` 必须用 `${VAR}` 引用私有发布变量。兑换请求的 `X-Real-IP` 和 `X-Forwarded-For` 均取 APISIX 的 `ngx.var.remote_addr`。
+
+插件完成兑换后写入业务域 host-only Cookie `local_{transportClientCode}_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和按 `ttl` 计算的期限。HTTPS 部署应确保 Cookie 带 `Secure`。插件返回 `302` 到原落地地址。插件移除 `redirectUrl` 中已有的 `state`，仅用兑换响应的 `data.state` 写入新值。开启 `append_token_query` 时，插件也以兑换得到的 `sid` 写入 `token`，替换已有同名参数。插件返回兑换错误时，回到应用重新授权。
 
 ## 用户信息与 Gateway 鉴权
 

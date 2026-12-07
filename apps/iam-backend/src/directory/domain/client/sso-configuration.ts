@@ -25,7 +25,7 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
   }
   return {
     protocol: config.protocol,
-    callbackEndpoints: [...config.callbackEndpoints].sort(),
+    callbackEndpoints: config.callbackEndpoints.map((endpoint) => new URL(endpoint).href).sort(),
     validRedirectUrls: [...config.validRedirectUrls].sort(),
     subjectClaims: [...config.subjectClaims].sort(),
   };

@@ -89,7 +89,14 @@ end
 
 local function redirect_location(redirect_url, sid, state, append_token_query)
     local base, fragment = redirect_url:match("^([^#]*)(.*)$")
+    local path, query = base:match("^([^?]*)%??(.*)$")
     local params = {}
+    for pair in query:gmatch("[^&]+") do
+        local key = ngx.unescape_uri(pair:match("^[^=]*"))
+        if key ~= "state" and (key ~= "token" or not append_token_query) then
+            params[#params + 1] = pair
+        end
+    end
     if append_token_query then
         params[#params + 1] = "token=" .. rfc3986_encode(sid)
     end
@@ -97,10 +104,9 @@ local function redirect_location(redirect_url, sid, state, append_token_query)
         params[#params + 1] = "state=" .. rfc3986_encode(state)
     end
     if #params == 0 then
-        return redirect_url
+        return path .. fragment
     end
-    local separator = base:find("?", 1, true) and "&" or "?"
-    return base .. separator .. table.concat(params, "&") .. fragment
+    return path .. "?" .. table.concat(params, "&") .. fragment
 end
 
 local function json_error(status, body)
@@ -133,7 +139,7 @@ function _M.access(conf, ctx)
     if args_err then
         return bad_request("Invalid query parameters")
     end
-    local code, redirect_url, state = args.code, args.redirectUrl, args.state
+    local code, redirect_url = args.code, args.redirectUrl
     if not query_string(code) or code == "" then
         return bad_request("Invalid code")
     end
@@ -143,7 +149,7 @@ function _M.access(conf, ctx)
     if args.client ~= nil and args.client ~= conf.client_code then
         return bad_request("Invalid client")
     end
-    if state ~= nil and not query_string(state) then
+    if args.state ~= nil and not query_string(args.state) then
         return bad_request("Invalid state")
     end
 
@@ -161,7 +167,7 @@ function _M.access(conf, ctx)
                     or ngx.req.get_headers()["X-Request-Id"],
                 ["traceparent"] = ngx.var.http_traceparent,
                 ["X-Real-IP"] = ngx.var.remote_addr,
-                ["X-Forwarded-For"] = ngx.var.proxy_add_x_forwarded_for,
+                ["X-Forwarded-For"] = ngx.var.remote_addr,
             },
             body = "code=" .. rfc3986_encode(code) .. "&redirect_uri=" .. rfc3986_encode(redirect_url),
             ssl_verify = conf.ssl_verify ~= false,
@@ -190,7 +196,8 @@ function _M.access(conf, ctx)
     local data = type(body) == "table" and body.code == 200 and body.data
     if type(data) ~= "table" or type(data.sid) ~= "string" or data.sid == ""
         or data.sid:find('[%c%s",;\\]') or type(data.ttl) ~= "number"
-        or not (data.ttl > 0 and data.ttl < math.huge) then
+        or not (data.ttl > 0 and data.ttl < math.huge)
+        or (data.state ~= nil and not query_string(data.state)) then
         return json_error(502, bad_gateway)
     end
 
@@ -204,7 +211,7 @@ function _M.access(conf, ctx)
         cookie = cookie .. "; Secure"
     end
     core.response.set_header("Set-Cookie", cookie,
-        "Location", redirect_location(redirect_url, data.sid, state, conf.append_token_query),
+        "Location", redirect_location(redirect_url, data.sid, data.state, conf.append_token_query),
         "Content-Length", "0")
     ngx.status = ngx.HTTP_MOVED_TEMPORARILY
     ngx.send_headers()

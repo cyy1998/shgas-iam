@@ -178,6 +178,19 @@ test.each(["client", "legacy:client/中文", "legacy%3Aclient", "😀".repeat(33
   },
 );
 
+test("authenticated exchange delivers the state from the protocol result", async () => {
+  const f = fixture();
+  f.exchange.mockResolvedValueOnce({
+    sid: "token",
+    ttl: 37,
+    subject: { version: 5, subjectIdentifier: randomUUID() },
+    state: "bound-state",
+  });
+  const response = await f.app.request("/token", f.request());
+  expect(response.status).toBe(200);
+  expect((await response.json()).data).toMatchObject({ state: "bound-state" });
+});
+
 test("form endpoint rejects GET, query, JSON, duplicate parameters and preflight", async () => {
   const f = fixture();
   for (const [path, init] of [
@@ -218,8 +231,9 @@ test("OpenAPI retains POST Basic and form token contract", async () => {
   expect(document.paths["/token"].post.security).toEqual([{ CustomSsoBasic: [] }]);
   expect(document.paths["/token"].post.requestBody.content).toHaveProperty("application/x-www-form-urlencoded");
   expect(document.components.schemas.SsoTokenResult).toMatchObject({
-    properties: { subject: { $ref: "#/components/schemas/CustomSsoSubjectProjectionV5" } },
+    properties: { state: { type: "string" }, subject: { $ref: "#/components/schemas/CustomSsoSubjectProjectionV5" } },
   });
+  expect(document.components.schemas.SsoTokenResult.required).not.toContain("state");
   expect(document.paths["/token"].post.responses["429"].headers["Retry-After"]).toMatchObject({
     schema: { type: "integer", minimum: 1 },
   });

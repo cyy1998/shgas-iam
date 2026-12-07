@@ -4,13 +4,13 @@ import { BAD_GATEWAY, BAD_REQUEST, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@ia
 import { parseDocument } from "yaml";
 import { ApisixReadError } from "../../apisix.error";
 import { isRecord, materializeManifest, parseManifestScope } from "../../manifest";
-import { renderEnvValue } from "../../manifest-placeholders";
+import { renderEnvKeysOnly, renderEnvValue } from "../../manifest-placeholders";
 import { serializePlan } from "../../output";
 import { planChanges } from "../../planner";
 import { countResources } from "../../resources";
 import type { LoadedManifest, ManifestScope, ValidationIssue } from "../../types";
 import { validationIssueMessages } from "../../validation-issue";
-import { validateManifest } from "../../validators";
+import { validateManifest, validateSensitiveValues } from "../../validators";
 import { GatewayError } from "./gateway.error";
 import type { GatewayCredentialReader, GatewayRemoteReader, GatewayRemoteWriter } from "./gateway.port";
 import type { GatewayApplyInput, GatewayInput } from "./gateway.schema";
@@ -63,8 +63,10 @@ export function createGatewayService(deps: {
     }
     const sourceIssues = validateManifest(sourceManifest);
     let rendered: unknown;
+    let keyRendered: unknown;
     try {
       rendered = renderEnvValue(sourceManifest.source, input.variables, "request");
+      keyRendered = renderEnvKeysOnly(sourceManifest.source, input.variables, "request");
     } catch {
       throw new GatewayError(
         "GATEWAY_VARIABLES_INVALID",
@@ -72,10 +74,21 @@ export function createGatewayService(deps: {
         BAD_REQUEST,
       );
     }
-    if (!isRecord(rendered))
+    if (!isRecord(rendered) || !isRecord(keyRendered))
       throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a manifest object", BAD_REQUEST);
-    const manifest = materializeManifest(rendered, input.scope);
-    const issues = [...sourceIssues, ...validateManifest(manifest, { sensitiveValues: false })];
+    let manifest: LoadedManifest;
+    let keyManifest: LoadedManifest;
+    try {
+      manifest = materializeManifest(rendered, input.scope);
+      keyManifest = materializeManifest(keyRendered, input.scope);
+    } catch {
+      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a valid manifest object", BAD_REQUEST);
+    }
+    const issues = [
+      ...sourceIssues,
+      ...validateSensitiveValues(keyManifest),
+      ...validateManifest(manifest, { sensitiveValues: false }),
+    ];
     if (issues.length > 0) {
       throw new GatewayError("GATEWAY_VALIDATION_FAILED", "Manifest validation failed", BAD_REQUEST, {
         valid: false,

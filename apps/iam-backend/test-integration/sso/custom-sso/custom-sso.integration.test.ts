@@ -142,6 +142,16 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       });
       expect(relation.status).toBe("resolved");
     });
+    const exchanged = await f.app.request("/sso/token", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from("iam:business-secret").toString("base64")}`,
+        "X-Forwarded-For": "192.0.2.10",
+      },
+      body: new URLSearchParams({ code, redirect_uri: "https://app.example/callback" }),
+    });
+    expect(exchanged.status).toBe(200);
+    expect((await exchanged.json()).data).toMatchObject({ state: "opaque-state" });
   } finally {
     await f.scope.close();
   }
@@ -586,6 +596,7 @@ test("SSO disablement pauses Token use and re-enablement restores the same Token
     const response = await f.exchange(code);
     expect(response.status).toBe(200);
     const { data } = await response.json();
+    expect(data).not.toHaveProperty("state");
     const initial = f.getClient();
     f.setClient({ ...initial, ssoEnabled: false });
     const paused = await f.use(data.sid);

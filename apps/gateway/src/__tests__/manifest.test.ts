@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { isRecord, materializeManifest } from "../manifest";
-import { renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
+import { renderEnvKeysOnly, renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
 import { validateManifest } from "../validators";
 import { createManifestSource, createManifestVariables } from "./manifest-fixture";
 import { sourceOpenTelemetryPluginMetadata, sourcePluginConfig, sourceRoute, sourceUpstream } from "./test-helpers";
@@ -273,23 +273,26 @@ describe("iam-sso-callback manifest validation", () => {
     };
   }
 
-  it.each(["synthetic-plaintext", "SYNTHETIC_REF", "${TENDER_SSO_SECRET:synthetic-default}"])(
-    "rejects a callback client_secret without a supported reference (%s)",
-    (client_secret) => {
-      const manifest = materializeManifest(
-        { service: {}, routes: [callbackRoute({ ...callback, client_secret })] },
-        "test:tender",
-      );
+  it.each([
+    "synthetic-plaintext",
+    "SYNTHETIC_REF",
+    "${TENDER_SSO_SECRET:synthetic-default}",
+    "secret://tender/sso",
+    "vault://tender/sso",
+  ])("rejects a callback client_secret without a supported reference (%s)", (client_secret) => {
+    const manifest = materializeManifest(
+      { service: {}, routes: [callbackRoute({ ...callback, client_secret })] },
+      "test:tender",
+    );
 
-      expect(validateManifest(manifest)).toEqual([
-        {
-          code: "SECRET_REFERENCE_REQUIRED",
-          file: "request",
-          path: "routes[0].plugins.iam-sso-callback.client_secret",
-        },
-      ]);
-    },
-  );
+    expect(validateManifest(manifest)).toEqual([
+      {
+        code: "SECRET_REFERENCE_REQUIRED",
+        file: "request",
+        path: "routes[0].plugins.iam-sso-callback.client_secret",
+      },
+    ]);
+  });
 
   it("rejects a plaintext sso_secret", () => {
     const manifest = materializeManifest(
@@ -302,14 +305,24 @@ describe("iam-sso-callback manifest validation", () => {
     ]);
   });
 
-  it.each([callback.client_secret, "secret://tender/sso", "vault://tender/sso"])(
-    "accepts a callback owned by the app scope with %s",
-    (client_secret) => {
-      const manifest = materializeManifest(
-        { service: {}, routes: [callbackRoute({ ...callback, client_secret })] },
-        "test:tender",
-      );
+  it("accepts a callback owned by the app scope with a request variable", () => {
+    const manifest = materializeManifest({ service: {}, routes: [callbackRoute(callback)] }, "test:tender");
+    expect(validateManifest(manifest)).toEqual([]);
+  });
 
+  it("renders nested keys without resolving secret values", () => {
+    const rendered = renderEnvKeysOnly(
+      [{ "${FIELD}": "${TENDER_SSO_SECRET}", value: ["${UNSET}"] }],
+      { FIELD: "client_secret" },
+      "request",
+    );
+    expect(rendered).toEqual([{ client_secret: "${TENDER_SSO_SECRET}", value: ["${UNSET}"] }]);
+  });
+
+  it.each(["${TENDER_SSO_SECRET}", "secret://tender/sso", "vault://tender/sso"])(
+    "accepts a generic sso_secret with %s",
+    (sso_secret) => {
+      const manifest = materializeManifest({ service: { plugins: { "some-plugin": { sso_secret } } } }, "test:tender");
       expect(validateManifest(manifest)).toEqual([]);
     },
   );

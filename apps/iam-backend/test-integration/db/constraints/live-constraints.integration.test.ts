@@ -231,6 +231,12 @@ test("accepts explicit Custom SSO callback endpoints and enforces the storage sh
     { ...config, callbackEndpoints: [] },
     { ...config, callbackEndpoints: "https://rp.example/callback" },
     { ...config, callbackEndpoints: null },
+    { ...config, callbackEndpoints: [null] },
+    { ...config, callbackEndpoints: [123] },
+    { ...config, callbackEndpoints: ["ftp://bad"] },
+    { ...config, callbackEndpoints: ["https://a.example/cb#frag"] },
+    { ...config, callbackEndpoints: ["https://a.example/*"] },
+    { ...config, callbackEndpoints: ["https://a.example/a b"] },
     { ...config, subjectClaims: [] },
   ]) {
     const failure = await captureRejection(sql`

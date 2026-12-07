@@ -27,6 +27,8 @@ describe("Custom SSO callback endpoints", () => {
       [`${endpoint}#fragment`],
       [`${endpoint}#`],
       [endpoint, endpoint],
+      [endpoint, "https://app.example.com:443/sso/callback"],
+      ["https://APP.example.com/sso/callback", endpoint],
     ].map((value) => ({ value })),
   )("rejects invalid callback endpoints $value", ({ value }) => {
     expect(ClientSsoConfigSchema.safeParse({ ...config, callbackEndpoints: value }).success).toBe(false);

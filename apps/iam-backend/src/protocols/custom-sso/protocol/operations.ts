@@ -48,6 +48,7 @@ export interface CustomSsoExchangeResult {
   sid: string;
   ttl: number;
   subject: CustomSsoSubjectProjection;
+  state?: string;
 }
 export type CodeConsumptionOutcome = "not_attempted" | "consumed" | "missing" | "changed" | "corrupt" | "unknown";
 export class CustomSsoExchangeFailure extends Error {
@@ -228,7 +229,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               includeCustomAttributes: true,
             });
             const prepared = await delivery.issueToken(access);
-            const result = { sid: prepared.bearer, ttl: prepared.ttl, subject };
+            const result = {
+              sid: prepared.bearer,
+              ttl: prepared.ttl,
+              subject,
+              ...(code.state === undefined ? {} : { state: code.state }),
+            };
             if (options.business) {
               try {
                 await options.business.audit.recordAuditLog(

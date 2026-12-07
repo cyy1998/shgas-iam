@@ -69,7 +69,9 @@ routes:
         token_endpoint: "${IAM_SSO_TOKEN_ENDPOINT}"
 ```
 
-- 将 Client 当前的 SSO Secret 通过私有发布变量注入，将 `token_endpoint` 指向网关可达的对应 IAM SSO API `/sso/token`。
+- `client_secret` 只接受 `${VAR}`。将 Client 当前的 SSO Secret 放入对应的私有发布变量。`secret://` 和 `vault://` 引用会触发 `SECRET_REFERENCE_REQUIRED`。
+- 将 `token_endpoint` 指向网关可达的对应 IAM SSO API `/sso/token`。插件将 `X-Real-IP` 和 `X-Forwarded-For` 都设为 APISIX 的 `ngx.var.remote_addr`。
+- 插件移除落地地址已有的 `state`，仅用 IAM 兑换响应中的 `data.state` 写入新值。开启 `append_token_query` 时，插件也用 `data.sid` 写入 `token`，替换已有同名参数。其余查询参数及 fragment 保留。
 - 应用 scope 的 `client_code` 须匹配 scope 应用名，否则校验返回 `IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN`。`<env>:iam` 可以发布其他 Client 的回调。
 - 插件默认仅允许落地地址与 APISIX 看到的请求协议和 Host 同 origin。前置代理终止 TLS 或业务需要跨 origin 跳转时，显式配置 `allowed_redirect_origins`，只登记受信任的完整 origin。Cookie 始终写在回调域。
 - `cookie_secure` 默认 `auto`，依据 APISIX 的 HTTPS 请求或 `X-Forwarded-Proto: https` 设置 `Secure`。仅从受信任的前置代理接受转发头，也可在 HTTPS 入口将 `cookie_secure` 显式设为 `true`。保留 `append_token_query` 的默认值 `false`。

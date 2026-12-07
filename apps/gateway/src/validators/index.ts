@@ -246,7 +246,7 @@ function getSourceListItems(value: unknown): ManifestObject[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-function validateSensitiveValues(manifest: LoadedManifest): ValidationIssue[] {
+export function validateSensitiveValues(manifest: LoadedManifest): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   for (const definition of resourceDefinitions) {
@@ -351,10 +351,18 @@ function collectSensitiveIssues(
       return;
     }
 
+    const field = segments.at(-1);
+    const callbackSecret =
+      segments.length === 3 &&
+      segments[0] === "plugins" &&
+      segments[1] === "iam-sso-callback" &&
+      field === "client_secret";
     if (
-      typeof currentValue === "string" &&
-      isSensitiveField(kind, segments) &&
-      !isAllowedSensitivePlaceholder(currentValue, segments.at(-1))
+      callbackSecret
+        ? typeof currentValue !== "string" || !envSecretReference.test(currentValue)
+        : typeof currentValue === "string" &&
+          isSensitiveField(kind, segments) &&
+          !isAllowedSensitivePlaceholder(currentValue, field)
     ) {
       issues.push({
         code: "SECRET_REFERENCE_REQUIRED",
@@ -415,6 +423,7 @@ function isAllAddressesCidr(value: string): boolean {
 }
 
 const ssoSecretField = /^(?:client|sso)_secret$/i;
+const envSecretReference = /^\$\{[A-Z0-9_]+\}$/;
 
 function isSensitiveField(kind: ResourceKind, segments: readonly (string | number)[]): boolean {
   const key = segments.at(-1);
@@ -439,7 +448,7 @@ function isSensitiveField(kind: ResourceKind, segments: readonly (string | numbe
 
 function isAllowedSensitivePlaceholder(value: string, field: string | number | undefined): boolean {
   if (typeof field === "string" && ssoSecretField.test(field)) {
-    return /^\$\{[A-Z0-9_]+\}$/.test(value) || isExternalSecretReference(value);
+    return envSecretReference.test(value) || isExternalSecretReference(value);
   }
   return isSecretReference(value) || value.startsWith("${") || value.endsWith("_REF");
 }

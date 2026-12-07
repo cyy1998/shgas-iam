@@ -67,6 +67,7 @@ export const clients = snakeCase.table(
         AND (${table.ssoConfig} - ARRAY['protocol','callbackEndpoints','validRedirectUrls','subjectClaims']) = '{}'::jsonb
         AND jsonb_typeof(${table.ssoConfig}->'callbackEndpoints') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'callbackEndpoints') > 0
+        AND NOT jsonb_path_exists(${table.ssoConfig}->'callbackEndpoints', '$[*] ? (@.type() != "string" || !(@ like_regex "^https?://[^[:space:]#*]+$"))')
         AND jsonb_typeof(${table.ssoConfig}->'validRedirectUrls') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'validRedirectUrls') > 0
         AND jsonb_typeof(${table.ssoConfig}->'subjectClaims') = 'array'
