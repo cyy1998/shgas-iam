@@ -5,6 +5,7 @@ export * from "./employments";
 export * from "./organization-closures";
 export * from "./organization-document";
 export * from "./organization-responsibility-assignments";
+export * from "./organization-responsibility-types";
 export * from "./organizations";
 export * from "./positions";
 export * from "./role-assignments";

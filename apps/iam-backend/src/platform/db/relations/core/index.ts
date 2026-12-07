@@ -4,6 +4,7 @@ import { clientsRelations } from "./clients";
 import { employmentsRelations } from "./employments";
 import { organizationClosuresRelations } from "./organization-closures";
 import { organizationResponsibilityAssignmentsRelations } from "./organization-responsibility-assignments";
+import { organizationResponsibilityTypesRelations } from "./organization-responsibility-types";
 import { organizationsRelations } from "./organizations";
 import { positionsRelations } from "./positions";
 import { roleAssignmentsRelations } from "./role-assignments";
@@ -18,6 +19,7 @@ export function coreRelations(r: RelationsHelper) {
     ...employmentsRelations(r),
     ...organizationClosuresRelations(r),
     ...organizationResponsibilityAssignmentsRelations(r),
+    ...organizationResponsibilityTypesRelations(r),
     ...organizationsRelations(r),
     ...positionsRelations(r),
     ...clientDelegationsRelations(r),

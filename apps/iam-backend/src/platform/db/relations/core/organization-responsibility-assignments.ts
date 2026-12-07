@@ -3,6 +3,11 @@ import type { RelationsConfig, RelationsHelper } from "../types";
 export function organizationResponsibilityAssignmentsRelations(r: RelationsHelper) {
   return {
     organizationResponsibilityAssignments: {
+      type: r.one.organizationResponsibilityTypes({
+        from: r.organizationResponsibilityAssignments.typeCode,
+        to: r.organizationResponsibilityTypes.code,
+        optional: false,
+      }),
       holderEmployment: r.one.employments({
         from: r.organizationResponsibilityAssignments.employmentId,
         to: r.employments.id,
