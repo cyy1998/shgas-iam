@@ -9,9 +9,8 @@ import { type CustomSsoStateRedis, CustomSsoStateUnavailableError, createCustomS
 
 export const tokenRecordSchema = z
   .object({
-    version: z.literal(1),
+    version: z.literal(2),
     protocol: z.literal("custom_sso"),
-    purpose: z.enum(["business", "managed"]),
     tokenId: z.uuid(),
     clientCode: z.string().min(1).max(256),
     userSessionId: z.uuid(),
@@ -23,6 +22,17 @@ export const tokenRecordSchema = z
   })
   .strict();
 export type CustomSsoTokenRecord = z.infer<typeof tokenRecordSchema>;
+const readableTokenRecordSchema = z
+  .discriminatedUnion("version", [
+    tokenRecordSchema.extend({ version: z.literal(1), purpose: z.enum(["business", "managed"]) }),
+    tokenRecordSchema,
+  ])
+  .transform((record): CustomSsoTokenRecord => {
+    if (record.version === 2) return record;
+    const { purpose: _purpose, ...fields } = record;
+    return { ...fields, version: 2 };
+  });
+
 export const tokenDigest = (bearer: string) => createHash("sha256").update(bearer).digest("hex");
 
 export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace: string) {
@@ -45,7 +55,7 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
         const timedValue = parseRedisValueWithTime(raw);
         if (timedValue === null) return null;
         const [value, now] = timedValue;
-        const record = tokenRecordSchema.parse(JSON.parse(value));
+        const record = readableTokenRecordSchema.parse(JSON.parse(value));
         if (record.expiresAt <= now) return null;
         return { record, remainingSeconds: Math.max(0, Math.floor((record.expiresAt - now) / 1000)) };
       } catch {

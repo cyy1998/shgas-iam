@@ -31,14 +31,7 @@ import {
   requestAdminQuery,
 } from "@backend/surfaces/admin/testing/admin-rpc";
 import type { ClientSsoConfig } from "@iam/contracts-core";
-import {
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  ClientStatus,
-  OidcClientType,
-  OidcScope,
-  UserType,
-} from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope, UserType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { type OwnedTestResourceLifecycle, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
@@ -103,16 +96,16 @@ async function seed(code: string) {
   });
 }
 
-const managed = {
+const custom = {
   protocol: ClientSsoProtocol.CustomSso,
-  callbackType: ClientSsoCallbackType.Managed,
+  callbackEndpoints: ["https://app.example/sso/callback"],
   validRedirectUrls: ["https://app.example/work/*"],
   subjectClaims: ["subjectIdentifier"],
 } satisfies ClientSsoConfig;
 
-test("managed SSO configuration persists, rejects invalid changes, preserves credentials, and invalidates its Snapshot", async () => {
+test("Custom SSO configuration persists, rejects invalid changes, preserves credentials, and invalidates its Snapshot", async () => {
   await withSnapshotRedis(async (scope) => {
-    const code = scope.clientCode("managed");
+    const code = scope.clientCode("custom");
     const { db } = getPg();
     await seed(code);
     const candidate = snapshotManagement(scope);
@@ -126,42 +119,41 @@ test("managed SSO configuration persists, rejects invalid changes, preserves cre
 
     await candidate.snapshots.client.acquire(code);
     const originalSecret = await candidate.management.readSecret(code);
-    const response = await save(managed);
+    const response = await save(custom);
     expect(response.status).toBe(200);
     const body = await readAdminResult(response);
-    expect(body).toMatchObject({ result: { ssoConfig: managed } });
+    expect(body).toMatchObject({ result: { ssoConfig: custom } });
     expect(JSON.stringify(body)).not.toContain("SENTINEL");
     const detail = await requestAdminQuery(app, "admin.clientSso.detail", { clientCode: code });
-    expect(await readAdminResult(detail)).toMatchObject({ ssoConfig: managed });
+    expect(await readAdminResult(detail)).toMatchObject({ ssoConfig: custom });
     const persisted = await stored();
-    expect(persisted[0]?.ssoConfig).toEqual(managed);
+    expect(persisted[0]?.ssoConfig).toEqual(custom);
     const published = await candidate.snapshots.client.acquire(code);
-    expect(published).toMatchObject({ kind: "present", value: { ssoConfig: managed } });
+    expect(published).toMatchObject({ kind: "present", value: { ssoConfig: custom } });
 
     for (const invalid of [
-      { ...managed, callbackEndpoint: "https://obsolete.example/cb" },
-      { ...managed, callbackEndpoint: null },
-      { ...managed, callbackType: ClientSsoCallbackType.Business },
+      { ...custom, callbackEndpoint: "https://obsolete.example/cb" },
+      { ...custom, callbackEndpoint: null },
+      { ...custom, callbackType: "business" },
     ]) {
       const rejected = await save(invalid);
       expect(rejected.status).toBe(400);
       expect(await stored()).toEqual(persisted);
     }
 
-    const business = {
-      ...managed,
-      callbackType: ClientSsoCallbackType.Business,
-      callbackEndpoint: "https://business.example/sso/callback",
+    const updated = {
+      ...custom,
+      callbackEndpoints: ["https://business.example/sso/callback"],
     };
-    for (const config of [business, managed]) {
+    for (const config of [updated, custom]) {
       const saved = await save(config);
       expect(saved.status).toBe(200);
     }
     expect(await candidate.management.readSecret(code)).toEqual(originalSecret);
-    expect((await stored())[0]?.ssoConfig).toEqual(managed);
+    expect((await stored())[0]?.ssoConfig).toEqual(custom);
 
     const acquired = await readSnapshots(scope.clients.observer).client.acquire(code);
-    expect(acquired).toMatchObject({ kind: "present", value: { ssoConfig: managed } });
+    expect(acquired).toMatchObject({ kind: "present", value: { ssoConfig: custom } });
     const audits = await db.query.auditLogs.findMany({ where: { targetCode: code } });
     expect(JSON.stringify(audits)).not.toContain("SENTINEL");
   });
@@ -343,7 +335,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
   await withSnapshotRedis(async (scope, lifecycle) => {
     const code = scope.clientCode("admission");
     await seed(code);
-    await getPg().db.update(clients).set({ ssoConfig: managed, ssoEnabled: true }).where(eq(clients.clientCode, code));
+    await getPg().db.update(clients).set({ ssoConfig: custom, ssoEnabled: true }).where(eq(clients.clientCode, code));
     const subjectIdentifier = randomUUID();
     const user = await seedUser(getPg().db, {
       subjectIdentifier,

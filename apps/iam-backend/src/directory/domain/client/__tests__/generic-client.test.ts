@@ -21,7 +21,7 @@ test("generic Client runtime exposes only the protocol-neutral storage projectio
     ssoEnabled: true,
     ssoConfig: {
       protocol: "custom-sso",
-      callbackEndpoint: "https://portal.example.com/sso/callback",
+      callbackEndpoints: ["https://portal.example.com/sso/callback"],
       validRedirectUrls: ["https://portal.example.com/*"],
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     },

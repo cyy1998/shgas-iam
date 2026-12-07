@@ -25,7 +25,6 @@ import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
@@ -53,7 +52,7 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
   const { db } = getDatabase();
   const custom = {
     protocol: ClientSsoProtocol.CustomSso,
-    callbackType: ClientSsoCallbackType.Managed,
+    callbackEndpoints: ["https://business.example/callback"],
     validRedirectUrls: ["https://business.example/return/*"],
     subjectClaims: [SubjectClaim.SubjectIdentifier],
   } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;

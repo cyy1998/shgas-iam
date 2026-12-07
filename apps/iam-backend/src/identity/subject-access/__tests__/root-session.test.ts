@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createSessionKernel, SessionStorageError, type UserSession } from "@backend/identity/session-kernel";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { z } from "zod";
 import { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "../errors";
@@ -20,7 +20,7 @@ const instance = "00000000-0000-4000-8000-000000000002";
 const token = "root-token";
 const config = {
   protocol: ClientSsoProtocol.CustomSso,
-  callbackType: ClientSsoCallbackType.Managed,
+  callbackEndpoints: ["https://app.example/callback"],
   validRedirectUrls: ["https://iam.example.test"],
   subjectClaims: [SubjectClaim.SubjectIdentifier],
 } satisfies NonNullable<ClientSnapshotValue["ssoConfig"]>;

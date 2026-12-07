@@ -1,10 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createSubjectAccessOperations,
-  SubjectAccessDisabledError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import {
   customSsoLocalSessionCookieName,
@@ -17,19 +13,11 @@ import { createLogger } from "@backend/platform/runtime/logger";
 import type { CustomSsoClientAuthRateLimiter, CustomSsoExchangeResult } from "@backend/protocols/custom-sso/sso";
 import { CustomSsoExchangeFailure, InvalidSsoClientError } from "@backend/protocols/custom-sso/sso";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
-import { createCallbackHandler } from "@backend/surfaces/sso/routes/sso/callback.handler";
 import * as routes from "@backend/surfaces/sso/routes/sso/sso.routes";
 import { createTokenHandler } from "@backend/surfaces/sso/routes/sso/token.handler";
 import { AuthErrorCode, LoginPageGuardDecision } from "@iam/contracts-auth";
 import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-projection";
-
-type CustomSsoManagedResult = {
-  token: string;
-  ttl: number;
-  redirectUrl: string;
-  state?: string;
-};
 
 const continuation = "r".repeat(43);
 
@@ -62,14 +50,6 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
       },
     }),
   );
-  const callback = mock(
-    async (): Promise<CustomSsoManagedResult> => ({
-      token: "managed-token",
-      ttl: 37,
-      redirectUrl: "https://app.example/complete",
-      state: "trusted state",
-    }),
-  );
   const operations = createSubjectAccessOperations({
     store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
   });
@@ -85,13 +65,6 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
         if (input.invalidParameters || consumed.has(key)) throw new BadRequestError();
         const value = await exchange();
         consumed.add(key);
-        return deliver ? await deliver(value) : value;
-      },
-      async completeCallback<T = CustomSsoManagedResult>(
-        _input: unknown,
-        deliver?: (value: CustomSsoManagedResult) => T | Promise<T>,
-      ) {
-        const value = await callback();
         return deliver ? await deliver(value) : value;
       },
     }),
@@ -144,7 +117,6 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
       trustProxy,
     }),
   );
-  app.openapi(routes.callback, createCallbackHandler({ custom, operations, retryAfterSeconds: 7 }));
   app.doc31("/doc", { openapi: "3.1.0", info: { title: "SSO", version: "1" } });
   const request = (
     client = "client",
@@ -175,7 +147,7 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
       secret,
       forwardedFor,
     });
-  return { app, calls, exchange, callback, request, tokenRequest, clientAuthRateLimiter };
+  return { app, calls, exchange, request, tokenRequest, clientAuthRateLimiter };
 }
 
 test.each(["client", "legacy:client/中文", "legacy%3Aclient", "😀".repeat(33)])(
@@ -203,28 +175,6 @@ test.each(["client", "legacy:client/中文", "legacy%3Aclient", "😀".repeat(33
       invalidParameters: false,
     });
     expect(response.headers.getSetCookie()).toEqual([]);
-  },
-);
-
-test.each(["legacy:client/中文", "😀".repeat(33)])(
-  "managed callback encodes cookie %s and only renders accepted state",
-  async (client) => {
-    const f = fixture();
-    const response = await f.app.request(
-      `/callback?${new URLSearchParams({ client, code: "code", redirectUrl: "https://app.example/complete", state: "attacker" })}`,
-    );
-    expect(response.status).toBe(302);
-    expectSensitiveHeaders(response);
-    const location = new URL(response.headers.get("location") ?? "");
-    expect(location.searchParams.get("state")).toBe("trusted state");
-    expect([...location.searchParams.keys()].sort()).toEqual(["state", "token"]);
-    const cookies = response.headers.getSetCookie();
-    expect(cookies).toEqual([expect.stringContaining(`${customSsoLocalSessionCookieName(client)}=managed-token`)]);
-    for (const cookie of cookies) {
-      expect(cookie).toContain("HttpOnly");
-      expect(cookie).toContain("SameSite=Lax");
-      expect(cookie).toContain("Max-Age=37");
-    }
   },
 );
 
@@ -320,24 +270,6 @@ test.each([undefined, "", "expired"])("resume with session %j returns 400 withou
   const cookies = response.headers.getSetCookie();
   expect(cookies).toHaveLength(token === undefined ? 0 : 1);
   if (token !== undefined) expectExpiredCookie(cookies[0], "global_session");
-});
-
-test.each([
-  ["unrelated=retain", []],
-  ["global_session=stale", ["global_session"]],
-  ["local_client_session=", ["local_client_session"]],
-  ["global_session=stale; local_client_session=stale", ["global_session", "local_client_session"]],
-])("disabled callback expires only the session cookies it received (%s)", async (cookie, expectedNames) => {
-  const f = fixture();
-  f.callback.mockRejectedValueOnce(new SubjectAccessDisabledError());
-  const response = await f.app.request("/callback?client=client&code=code&redirectUrl=https://app.example/complete", {
-    headers: { Cookie: cookie },
-  });
-  expect(response.status).toBe(401);
-  expectSensitiveHeaders(response);
-  const expired = response.headers.getSetCookie();
-  expect(expired).toHaveLength(expectedNames.length);
-  for (const [index, name] of expectedNames.entries()) expectExpiredCookie(expired[index], name);
 });
 
 function expectExpiredCookie(cookie: string | undefined, name: string) {

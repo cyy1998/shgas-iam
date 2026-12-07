@@ -64,12 +64,9 @@ export const clients = snakeCase.table(
         AND jsonb_typeof(${table.ssoConfig}->'allowedScopes') = 'array'
         AND ${table.ssoConfig}->'allowedScopes' @> '["openid"]'::jsonb)
       OR (${table.ssoConfig}->>'protocol' = 'custom-sso'
-        AND (${table.ssoConfig} - ARRAY['protocol','callbackType','callbackEndpoint','validRedirectUrls','subjectClaims']) = '{}'::jsonb
-        AND ${table.ssoConfig}->>'callbackType' IN ('managed','business')
-        AND ((${table.ssoConfig}->>'callbackType' = 'managed' AND NOT (${table.ssoConfig} ? 'callbackEndpoint'))
-          OR (${table.ssoConfig}->>'callbackType' = 'business'
-            AND jsonb_typeof(${table.ssoConfig}->'callbackEndpoint') = 'string'
-            AND ${table.ssoConfig}->>'callbackEndpoint' ~ '^https?://[^[:space:]]+$'))
+        AND (${table.ssoConfig} - ARRAY['protocol','callbackEndpoints','validRedirectUrls','subjectClaims']) = '{}'::jsonb
+        AND jsonb_typeof(${table.ssoConfig}->'callbackEndpoints') = 'array'
+        AND jsonb_array_length(${table.ssoConfig}->'callbackEndpoints') > 0
         AND jsonb_typeof(${table.ssoConfig}->'validRedirectUrls') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'validRedirectUrls') > 0
         AND jsonb_typeof(${table.ssoConfig}->'subjectClaims') = 'array'

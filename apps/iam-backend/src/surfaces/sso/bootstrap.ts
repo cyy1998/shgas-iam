@@ -62,7 +62,6 @@ import {
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
-import { createCallbackHandler } from "@backend/surfaces/sso/routes/sso/callback.handler";
 import { createCustomSsoSubjectDeliveryRequestScope } from "@backend/surfaces/sso/routes/sso/custom-sso-subject-delivery-request-scope";
 import {
   createLocalSessionAuthzHandler,
@@ -155,7 +154,6 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         credentials,
         tokenTtlSeconds: env.customSso.tokenTtlSeconds,
         business: { audit, logger },
-        managed: { audit, logger },
       },
       endpoints: {
         authorizationEndpoint: env.sso.authorizationEndpoint,
@@ -292,10 +290,7 @@ export function createOidcComposition(options: OidcCompositionOptions) {
 
 export interface CustomSsoCompositionOptions {
   authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls">;
-  access: Pick<
-    CustomSsoOperationsOptions,
-    "credentials" | "tokenTtlSeconds" | "failureEffectTimeoutMs" | "business" | "managed"
-  >;
+  access: Pick<CustomSsoOperationsOptions, "credentials" | "tokenTtlSeconds" | "failureEffectTimeoutMs" | "business">;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: Pick<CustomSsoLoggerPort, "warn">;
@@ -371,9 +366,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
         operations.run((operation) => roots.forOperation(operation).logout(token, allowApplicationToken)),
     }),
   );
-  if (options.access.managed) {
-    router.openapi(routes.callback, createCallbackHandler({ custom: customAccess, operations, retryAfterSeconds }));
-  }
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
   router.post(

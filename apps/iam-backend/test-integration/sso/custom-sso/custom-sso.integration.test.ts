@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { CustomSsoManagedFailure } from "@backend/protocols/custom-sso/sso";
+import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   CommonErrorCode,
@@ -24,7 +23,7 @@ import {
 const redisHarness = useSsoRedis();
 
 test.each(["https://internal.example", "https://public.example"])(
-  "Custom login stays on entry %s and derives its managed callback from the business origin",
+  "Custom login stays on entry %s and returns to its registered callback",
   async (origin) => {
     const f = await fixture(redisHarness());
     try {
@@ -32,7 +31,7 @@ test.each(["https://internal.example", "https://public.example"])(
         ...f.getClient(),
         ssoConfig: {
           protocol: ClientSsoProtocol.CustomSso,
-          callbackType: ClientSsoCallbackType.Managed,
+          callbackEndpoints: ["https://app.example/sso/callback"],
           validRedirectUrls: ["https://app.example/callback"],
           subjectClaims: [SubjectClaim.SubjectIdentifier],
         },
@@ -79,8 +78,7 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       ...f.getClient(),
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Business,
-        callbackEndpoint: "https://app.example/callback",
+        callbackEndpoints: ["https://app.example/callback"],
         validRedirectUrls: ["https://other.example/home"],
         subjectClaims: [SubjectClaim.SubjectIdentifier],
       },
@@ -130,7 +128,6 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     expect(code.split(".")).toHaveLength(3);
     const record = await f.codes.inspectCode("iam", code);
     expect(record).toMatchObject({
-      redeemer: "business",
       callbackEndpoint: "https://app.example/callback",
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
@@ -380,30 +377,8 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
   }
 });
 
-async function managedFixture(listen = false) {
-  const f = await businessFixture(redisHarness(), { listen });
-  const original = f.getClient();
-  const config = {
-    protocol: ClientSsoProtocol.CustomSso,
-    callbackType: ClientSsoCallbackType.Managed,
-    validRedirectUrls: ["https://app.example/callback"],
-    subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName],
-  } satisfies ClientSnapshotValue["ssoConfig"];
-  f.setClient({ ...original, ssoConfig: config });
-  const callback = (code: string, redirectUrl = "https://app.example/callback", client = "app", cookie?: string) =>
-    f.request(
-      `/sso/callback?${new URLSearchParams({ code, redirectUrl, client })}`,
-      cookie ? { headers: { Cookie: cookie } } : undefined,
-    );
-  return {
-    ...f,
-    callback,
-    config,
-  };
-}
-
-test("invalid managed Token shapes fail authentication and remain discoverable for clearing", async () => {
-  const f = await managedFixture();
+test("invalid Custom SSO Token shapes fail authentication and remain discoverable for clearing", async () => {
+  const f = await businessFixture(redisHarness());
   try {
     for (const patch of [
       { tokenId: null },
@@ -411,9 +386,11 @@ test("invalid managed Token shapes fail authentication and remain discoverable f
       { unexpected: { sessionId: "external-session" } },
       { purpose: "external" },
     ]) {
-      const callback = await f.callback(await f.authorize());
-      expect(callback.status).toBe(302);
-      const token = new URL(callback.headers.get("Location")!).searchParams.get("token")!;
+      const exchange = await f.exchange(await f.authorize());
+      expect(exchange.status).toBe(200);
+      const {
+        data: { sid: token },
+      } = await exchange.json();
       await f.codes.replaceToken(token, patch);
       const response = await f.request("/sso/user-info", {
         headers: { Authorization: token, Client: "app" },
@@ -428,59 +405,32 @@ test("invalid managed Token shapes fail authentication and remain discoverable f
   }
 });
 
-test.each(["managed", "business"])("%s Token can logout after callback classification changes", async (purpose) => {
-  const f = await managedFixture();
-  try {
-    const businessConfig = {
-      ...f.config,
-      callbackType: ClientSsoCallbackType.Business,
-      callbackEndpoint: "https://app.example/callback",
-    };
-    if (purpose === "business") f.setClient({ ...f.getClient(), ssoConfig: businessConfig });
-    const code = await f.authorize();
-    const response = purpose === "managed" ? await f.callback(code) : await f.exchange(code);
-    const token =
-      purpose === "managed"
-        ? new URL(response.headers.get("Location")!).searchParams.get("token")!
-        : (await response.json()).data.sid;
-    f.setClient({ ...f.getClient(), ssoConfig: purpose === "managed" ? businessConfig : f.config });
-    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
-    expect(logout.status).toBe(302);
-    const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
-    expect(root.status).toBe("terminated");
-    const used = await f.use(token);
-    expect(used.status).toBe(401);
-  } finally {
-    await f.close();
-  }
-});
+test.each(["managed", "business"])(
+  "a v1 %s Token still authenticates and logs out after callback changes",
+  async (purpose) => {
+    const f = await businessFixture(redisHarness());
+    try {
+      const response = await f.exchange(await f.authorize());
+      expect(response.status).toBe(200);
+      const {
+        data: { sid },
+      } = await response.json();
+      await f.codes.replaceToken(sid, { version: 1, purpose });
+      const config = f.getClient().ssoConfig;
+      if (config?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO configuration");
+      f.setClient({ ...f.getClient(), ssoConfig: { ...config, callbackEndpoints: ["https://new.example/callback"] } });
 
-test("managed unknown Token save with failed compensation leaves explicit residual without shared-instance termination", async () => {
-  const f = await managedFixture();
-  try {
-    const code = await f.authorize();
-    const target = await f.target(code);
-    f.codes.afterAction("saveToken", async () => {
-      f.codes.failAction("removeToken");
-      throw new Error("Saved Token response lost");
-    });
-    const response = await f.callback(code);
-    expect(response.status).toBe(503);
-    expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(response.headers.get("X-IAM-Token-Compensation")).toBe("unknown");
-    expect(response.headers.get("set-cookie")).toBeNull();
-    const inventory = await f.codes.tokenInventory();
-    const relationship = await f.scope.inspect(target);
-    expect(inventory).toHaveLength(1);
-    expect(relationship.record?.state).toBe("active");
-    const replay = await f.callback(code);
-    expect(replay.status).toBe(401);
-  } finally {
-    await f.close();
-  }
-});
+      expect((await f.use(sid)).status).toBe(200);
+      expect((await f.use(sid, "app", true)).status).toBe(200);
+      expect((await f.request(`/sso/logout?${new URLSearchParams({ token: sid })}`)).status).toBe(302);
+      expect((await f.use(sid)).status).toBe(401);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
-async function warmCustomSsoFixture({ callbackType }: { callbackType: ClientSsoCallbackType }) {
+async function warmCustomSsoFixture() {
   const warm = await createWarmSubjectFixture(redisHarness(), {
     userId: 1001,
     profile: { username: "138550", name: "已发布资料", phone: null },
@@ -506,9 +456,7 @@ async function warmCustomSsoFixture({ callbackType }: { callbackType: ClientSsoC
             protocol: ClientSsoProtocol.CustomSso,
             validRedirectUrls: [redirectUrl],
             subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName, SubjectClaim.ProfileUsername],
-            ...(callbackType === ClientSsoCallbackType.Managed
-              ? { callbackType }
-              : { callbackType, callbackEndpoint: redirectUrl }),
+            callbackEndpoints: [redirectUrl],
           },
         };
       },
@@ -528,167 +476,19 @@ async function warmCustomSsoFixture({ callbackType }: { callbackType: ClientSsoC
   return { ...f, observations: warm.observations, sourceReads };
 }
 
-test("managed Gateway reuses the published Subject Facts and Client Runtime Snapshot from Redis", async () => {
-  const f = await warmCustomSsoFixture({ callbackType: ClientSsoCallbackType.Managed });
-  try {
-    const authorizeAndUse = async () => {
-      const code = await f.authorize();
-      const response = await f.request(
-        `/sso/callback?${new URLSearchParams({ code, client: f.businessClientCode, redirectUrl: "https://app.example/callback" })}`,
-      );
-      expect(response.status).toBe(302);
-      const bearer = new URL(response.headers.get("location")!).searchParams.get("token")!;
-      const used = await f.use(bearer, f.businessClientCode, true);
-      expect(used.status).toBe(200);
-      expect(JSON.parse(Buffer.from(used.headers.get("X-User-Info")!, "base64").toString())).toEqual({
-        version: 1,
-        subjectIdentifier: f.subjectIdentifier,
-        username: "138550",
-        name: "已发布资料",
-      });
-    };
-    await authorizeAndUse();
-    expect(f.sourceReads).toEqual({ client: 1, credential: 0 });
-    const before = { ...f.observations };
-    f.sourceReads.client = 0;
-
-    await authorizeAndUse();
-    await authorizeAndUse();
-
-    expect(f.sourceReads).toEqual({ client: 0, credential: 0 });
-    expect(f.observations.barrierHits).toBeGreaterThan(before.barrierHits);
-    expect(f.observations.factsHits).toBeGreaterThan(before.factsHits);
-    expect(f.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
-  } finally {
-    await f.close();
-  }
-});
-
-test("managed real HTTP delivery preserves Cookie attributes, Token lifetime, bound state and URL bearer without root Cookie authentication", async () => {
-  const f = await managedFixture(true);
-  try {
-    const authorized = await f.request(
-      `/sso/authorize?${new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", state: "original-state" })}`,
-      { headers: { Cookie: `global_session=${f.root}` } },
-    );
-    const code = new URL(authorized.headers.get("location")!).searchParams.get("code")!;
-    f.setClient({
-      ...f.getClient(),
-      ssoConfig: { ...f.config, validRedirectUrls: ["https://changed.example/"] },
-    });
-    const response = await f.callback(code, undefined, undefined, "global_session=unrelated-root");
-    expect(response.status).toBe(302);
-    const location = new URL(response.headers.get("location")!);
-    expect(location.origin + location.pathname).toBe("https://app.example/callback");
-    expect(location.searchParams.get("state")).toBe("original-state");
-    expect([...location.searchParams.keys()].sort()).toEqual(["state", "token"]);
-    const token = location.searchParams.get("token")!;
-    const stored = await f.codes.inspectToken(token);
-    expect(stored?.record.purpose).toBe("managed");
-    expect(token).not.toBe(code.split(".")[2]);
-    const cookies = response.headers.getSetCookie();
-    expect(cookies).toHaveLength(1);
-    for (const cookie of cookies) {
-      expect(cookie).toContain("HttpOnly");
-      expect(cookie).toContain("SameSite=Lax");
-      expect(cookie).toContain("Path=/");
-      expect(cookie).not.toContain("Secure");
-      const ttl = Number(/Max-Age=(\d+)/u.exec(cookie)![1]);
-      expect(ttl).toBeLessThanOrEqual(45);
-      expect(ttl).toBeGreaterThanOrEqual(stored!.remainingSeconds);
-    }
-    expect(f.state.factsReads).toBe(0);
-    expect(f.audits.some((audit) => audit.action === "auth.login.local")).toBe(true);
-    const replay = await f.callback(code);
-    expect(replay.status).toBe(401);
-    const used = await f.use(token, "app", true);
-    expect(used.status).toBe(200);
-  } finally {
-    await f.close();
-  }
-});
-
-test.each([
-  { cause: "empty", status: 401, consumption: "missing" },
-  { cause: "redirect", status: 401, consumption: "not_attempted" },
-  { cause: "corrupt", status: 503, consumption: "corrupt" },
-  { cause: "consume", status: 503, consumption: "unknown" },
-])("managed callback maps $cause without revoking the shared session", async ({ cause, status, consumption }) => {
-  const f = await managedFixture();
+test("Gateway authorization dynamically trims published facts and preserves temporary Cookies; root, instance and account remain authoritative", async () => {
+  const f = await businessFixture(redisHarness());
   try {
     const code = await f.authorize();
     const target = await f.target(code);
-    if (cause === "corrupt") await f.codes.corruptCode("app", code);
-    if (cause === "consume") f.codes.failAction("consume", true);
-    const submitted = cause === "empty" ? `${"x".repeat(43)}.${code.split(".").slice(1).join(".")}` : code;
-    const response = await f.callback(submitted, cause === "redirect" ? "https://other.example/" : undefined);
-    expect(response.status).toBe(status);
-    expect(response.headers.getSetCookie()).toEqual([]);
-    expect(response.headers.get("Location")).toBeNull();
-    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
-    expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-    expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
-    expect(await f.codes.tokenInventory()).toEqual([]);
-    expect((await f.scope.inspect(target)).record?.state).toBe("active");
-  } finally {
-    await f.close();
-  }
-});
-
-for (const compensationFails of [false, true]) {
-  test(`managed delivery failure keeps shared relationship and reports Token compensation ${compensationFails ? "residual" : "removed"}`, async () => {
-    const f = await managedFixture();
-    try {
-      const code = await f.authorize();
-      const target = await f.target(code);
-      let issued = "";
-      let failure: unknown;
-      try {
-        await f.operations.run((operation) =>
-          f.customAccess
-            ?.forOperation(operation)
-            .completeCallback({ code, clientCode: "app", redirectUrl: "https://app.example/callback" }, (result) => {
-              issued = result.token;
-              if (compensationFails) f.codes.failAction("removeToken");
-              throw new Error("Response serialization failed");
-            }),
-        );
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure).toBeInstanceOf(CustomSsoManagedFailure);
-      expect(failure).toMatchObject({
-        consumption: "consumed",
-        tokenCompensation: compensationFails ? "unknown" : "removed",
-      });
-      const token = await f.codes.inspectToken(issued);
-      const relationship = await f.scope.inspect(target);
-      expect(token !== null).toBe(compensationFails);
-      expect(relationship.record?.state).toBe("active");
-      const residualUse = await f.use(issued, "app", true);
-      expect(residualUse.status).toBe(compensationFails ? 200 : 401);
-      const oldCode = await f.callback(code);
-      expect(oldCode.status).toBe(401);
-      const fresh = await f.authorize();
-      expect(fresh.split(".")[2]).toBe(code.split(".")[2]);
-      const response = await f.callback(fresh);
-      expect(response.status).toBe(302);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
-test("managed Gateway dynamically trims published facts and preserves temporary Cookies; root, instance and account remain authoritative", async () => {
-  const f = await managedFixture();
-  try {
-    f.state.gatewayAuditFails = true;
-    const code = await f.authorize();
-    const target = await f.target(code);
-    const delivered = await f.callback(code);
-    expect(delivered.status).toBe(302);
-    const token = new URL(delivered.headers.get("location")!).searchParams.get("token")!;
-    const cookie = delivered.headers.getSetCookie()[0]!.split(";")[0]!;
+    const delivered = await f.exchange(code);
+    expect(delivered.status).toBe(200);
+    const {
+      data: { sid: token },
+    } = await delivered.json();
+    const cookie = `${customSsoLocalSessionCookieName("app")}=${token}`;
+    const config = f.getClient().ssoConfig;
+    if (config?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO configuration");
     const useCookie = () =>
       f.request("/sso/authz", { headers: { Client: "app", "X-Forwarded-Uri": "/home", Cookie: cookie } });
     const full = await useCookie();
@@ -699,7 +499,7 @@ test("managed Gateway dynamically trims published facts and preserves temporary 
     });
     f.setClient({
       ...f.getClient(),
-      ssoConfig: { ...f.config, subjectClaims: [SubjectClaim.SubjectIdentifier] },
+      ssoConfig: { ...config, subjectClaims: [SubjectClaim.SubjectIdentifier] },
     });
     const reads = f.state.factsReads;
     const minimal = await useCookie();
@@ -708,7 +508,7 @@ test("managed Gateway dynamically trims published facts and preserves temporary 
       subjectIdentifier: f.subjectIdentifier,
     });
     expect(f.state.factsReads).toBe(reads);
-    f.setClient({ ...f.getClient(), ssoConfig: f.config });
+    f.setClient({ ...f.getClient(), ssoConfig: config });
     f.duringFacts(async () => {
       throw new SubjectAccessUnavailableError();
     });
@@ -738,8 +538,11 @@ test("managed Gateway dynamically trims published facts and preserves temporary 
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
     const freshRoot = await f.login();
     const freshCode = await f.authorize("app", freshRoot);
-    const freshDelivery = await f.callback(freshCode);
-    const freshToken = new URL(freshDelivery.headers.get("location")!).searchParams.get("token")!;
+    const freshDelivery = await f.exchange(freshCode);
+    expect(freshDelivery.status).toBe(200);
+    const {
+      data: { sid: freshToken },
+    } = await freshDelivery.json();
     await f.scope.forgetChildIndex(freshCode.split(".")[1]!);
     await f.operations.run((operation) => f.roots.forOperation(operation).logout(freshRoot));
     const afterRoot = await f.use(freshToken, "app", true);
@@ -765,7 +568,7 @@ test.each(["", "#/djDesk/orgStruct?tab=1"])(
       expect(data.sid).not.toBe(code.split(".")[2]);
       expect(data.ttl).toBeGreaterThan(0);
       const before = await f.codes.inspectToken(data.sid);
-      expect(before?.record.purpose).toBe("business");
+      expect(before?.record.version).toBe(2);
       expect(await f.codes.inspectCode("app", code)).toBeNull();
       const info = await f.use(data.sid);
       expect(info.status).toBe(200);
@@ -805,8 +608,7 @@ test("application UserInfo reads Facts for attributes while sub-only Gateway aut
     const initial = f.getClient();
     const minimal = {
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: ClientSsoCallbackType.Business,
-      callbackEndpoint: "https://app.example/callback",
+      callbackEndpoints: ["https://app.example/callback"],
       validRedirectUrls: ["https://app.example/callback"],
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     } as const;
@@ -814,6 +616,7 @@ test("application UserInfo reads Facts for attributes while sub-only Gateway aut
       ...initial,
       ssoConfig: {
         ...minimal,
+        callbackEndpoints: [...minimal.callbackEndpoints],
         validRedirectUrls: [...minimal.validRedirectUrls],
         subjectClaims: [...minimal.subjectClaims],
       },
@@ -1122,7 +925,7 @@ test("owner maintenance clears Tokens, a legacy index and malformed Code while p
 });
 
 test("Custom SSO business HTTP flows reuse warm Redis data without source reads", async () => {
-  const f = await warmCustomSsoFixture({ callbackType: ClientSsoCallbackType.Business });
+  const f = await warmCustomSsoFixture();
   try {
     const warmResult = await f.exchange(await f.authorize());
     expect(warmResult.status).toBe(200);
@@ -1336,12 +1139,14 @@ test("root Cookie takes precedence over query application Token during logout", 
   }
 });
 
-test("managed application Token logout remains available during Client Maintenance and preserves unrelated roots", async () => {
-  const f = await managedFixture();
+test("application Token logout remains available during Client Maintenance and preserves unrelated roots", async () => {
+  const f = await businessFixture(redisHarness());
   try {
-    const response = await f.callback(await f.authorize());
-    expect(response.status).toBe(302);
-    const token = new URL(response.headers.get("location")!).searchParams.get("token")!;
+    const response = await f.exchange(await f.authorize());
+    expect(response.status).toBe(200);
+    const {
+      data: { sid: token },
+    } = await response.json();
     const other = await f.login();
     f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
     f.state.permission = "disabled";
@@ -1413,79 +1218,6 @@ test("Custom SSO login guard returns the decision and application identity", asy
     expect(guard.status).toBe(200);
     const body = await guard.json();
     expect(body.data).toEqual({ decision: "login", clientCode: "iam", clientName: "IAM" });
-  } finally {
-    await f.close();
-  }
-});
-
-test("managed callbacks deliver host-only sessions to two business hosts", async () => {
-  const f = await fixture(redisHarness());
-  try {
-    const iamOrigin = "https://internal.example";
-    const businessOrigins = ["https://first.example", "https://second.example"];
-    const jar = new Map<string, Map<string, string>>();
-    jar.set(new URL(iamOrigin).hostname, new Map([["global_session", await f.login()]]));
-    function cookiesFor(url: URL) {
-      let cookies = jar.get(url.hostname);
-      if (!cookies) {
-        cookies = new Map();
-        jar.set(url.hostname, cookies);
-      }
-      return cookies;
-    }
-    async function navigate(url: URL) {
-      const cookies = cookiesFor(url);
-      const response = await f.app.fetch(
-        new Request(url, {
-          redirect: "manual",
-          headers: { Cookie: Array.from(cookies, ([name, value]) => `${name}=${value}`).join("; ") },
-        }),
-      );
-      for (const header of response.headers.getSetCookie()) {
-        expect(header).not.toMatch(/;\s*Domain=/iu);
-        const [pair] = header.split(";");
-        const separator = pair!.indexOf("=");
-        cookies.set(pair!.slice(0, separator), pair!.slice(separator + 1));
-      }
-      return response;
-    }
-    f.setClient({
-      ...f.getClient(),
-      ssoConfig: {
-        protocol: ClientSsoProtocol.CustomSso,
-        callbackType: ClientSsoCallbackType.Managed,
-        validRedirectUrls: businessOrigins.map((origin) => `${origin}/work/*`),
-        subjectClaims: [SubjectClaim.SubjectIdentifier],
-      },
-    });
-    for (const [index, origin] of businessOrigins.entries()) {
-      const redirectUrl = `${origin}/work/done?order=123`;
-      const query = new URLSearchParams({ client: "iam", redirectUrl, state: "original-state" });
-      const authorize = await navigate(new URL(`/sso/authorize?${query}`, iamOrigin));
-      expect(authorize.status).toBe(302);
-      const callback = new URL(authorize.headers.get("location")!);
-      expect(callback.origin + callback.pathname).toBe(`${origin}/sso/callback`);
-      expect(callback.searchParams.get("redirectUrl")).toBe(redirectUrl);
-      expect(callback.searchParams.has("state")).toBe(false);
-      expect(callback.searchParams.has("tenant")).toBe(false);
-      expect(cookiesFor(callback).has("global_session")).toBe(false);
-      const result = await navigate(callback);
-      const destination = new URL(result.headers.get("location")!);
-      expect(destination.origin + destination.pathname).toBe(`${origin}/work/done`);
-      expect(destination.searchParams.get("state")).toBe("original-state");
-      expect(destination.searchParams.get("order")).toBe("123");
-      const token = destination.searchParams.get("token");
-      expect(token).toMatch(/^cs_[\w-]{43}$/u);
-      const cookie = result.headers.getSetCookie().find((header) => header.startsWith("local_iam_session="));
-      expect(cookie).toContain(`local_iam_session=${token}`);
-      expect(cookie).toMatch(/;\s*Path=\/(?:;|$)/iu);
-      expect(cookie).toMatch(/;\s*HttpOnly/iu);
-      expect(cookie).toMatch(/;\s*SameSite=Lax/iu);
-      expect(cookiesFor(destination).get("local_iam_session")).toBe(token!);
-      expect(cookiesFor(destination).has("global_session")).toBe(false);
-      expect(cookiesFor(new URL(businessOrigins[1 - index]!)).get("local_iam_session")).not.toBe(token!);
-    }
-    expect(cookiesFor(new URL(iamOrigin)).has("local_iam_session")).toBe(false);
   } finally {
     await f.close();
   }

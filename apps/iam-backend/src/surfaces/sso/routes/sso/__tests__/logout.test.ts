@@ -9,14 +9,7 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import { createLogger } from "@backend/platform/runtime/logger";
 import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
-import {
-  ClientSsoCallbackType,
-  ClientSsoProtocol,
-  ClientStatus,
-  OidcClientType,
-  OidcScope,
-  SubjectClaim,
-} from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import { createLogoutHandler } from "../sso.handlers";
 import { logout as logoutRoute } from "../sso.routes";
 
@@ -27,7 +20,7 @@ const customClient: ClientSnapshotValue = {
   ssoEnabled: true,
   ssoConfig: {
     protocol: ClientSsoProtocol.CustomSso,
-    callbackType: ClientSsoCallbackType.Managed,
+    callbackEndpoints: ["https://app.example/callback"],
     validRedirectUrls: ["https://business.example/return/*"],
     subjectClaims: [SubjectClaim.SubjectIdentifier],
   },

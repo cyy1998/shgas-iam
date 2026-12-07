@@ -13,7 +13,6 @@ const acceptedSchema = z
     clientCode: z.string().min(1),
     redirectUrl: z.url(),
     callbackEndpoint: z.url(),
-    redeemer: z.enum(["business", "managed"]),
     state: z.string().optional(),
   })
   .strict();
@@ -40,7 +39,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 const codeLocatorSchema = z.tuple([ContinuationHandleSchema, z.uuid(), z.uuid()]);
 
-export function parseBusinessCode(code: string) {
+export function parseAuthorizationCode(code: string) {
   if (code.length > 200) return null;
   const parsed = codeLocatorSchema.safeParse(code.split("."));
   if (!parsed.success) return null;
@@ -78,7 +77,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       if (result !== "OK") throw new CustomSsoStateUnavailableError();
     },
     async readCode(clientCode: string, code: string) {
-      const locator = parseBusinessCode(code);
+      const locator = parseAuthorizationCode(code);
       if (!locator) return null;
       const { codeId, userSessionId, clientSessionId } = locator;
       const raw = await execute(

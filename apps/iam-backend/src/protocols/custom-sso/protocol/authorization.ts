@@ -4,7 +4,6 @@ import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
-import { ClientSsoCallbackType } from "@iam/contracts-core";
 import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
@@ -16,6 +15,7 @@ import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./stat
 interface AuthorizationInput {
   clientCode: string;
   redirectUrl: string;
+  callbackUrl?: string;
   state?: string;
   globalSessionToken?: string;
   browserBinding?: string;
@@ -32,6 +32,32 @@ export interface CustomSsoAuthorizationOptions {
   admission: {
     evaluate(input: ApplicationAdmissionInput): Promise<ApplicationAdmissionResult>;
   };
+}
+
+function selectCallbackEndpoint(
+  callbackEndpoints: readonly string[],
+  redirectUrl: string,
+  requestedCallbackUrl?: string,
+): string {
+  const normalizedCallbacks = callbackEndpoints.map((endpoint) => new URL(endpoint).href);
+  if (requestedCallbackUrl !== undefined) {
+    let requested: string;
+    try {
+      requested = new URL(requestedCallbackUrl).href;
+    } catch {
+      throw new InvalidRedirectUriError("非法回调地址");
+    }
+    if (!normalizedCallbacks.includes(requested)) throw new InvalidRedirectUriError("非法回调地址");
+    return requested;
+  }
+  const [onlyCallback] = normalizedCallbacks;
+  if (onlyCallback !== undefined && normalizedCallbacks.length === 1) return onlyCallback;
+
+  const origin = new URL(redirectUrl).origin;
+  const matches = normalizedCallbacks.filter((endpoint) => new URL(endpoint).origin === origin);
+  const [match] = matches;
+  if (match !== undefined && matches.length === 1) return match;
+  throw new InvalidRedirectUriError("无法唯一确定回调地址");
 }
 
 export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOptions) {
@@ -51,15 +77,10 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
           config.validRedirectUrls,
         );
         if (redirectUrl === null) throw new InvalidRedirectUriError("非法重定向地址");
-        const callbackEndpoint =
-          config.callbackType === ClientSsoCallbackType.Managed
-            ? `${new URL(redirectUrl).origin}/sso/callback`
-            : new URL(config.callbackEndpoint).href;
         const accepted: AcceptedAuthorization = {
           clientCode: input.clientCode,
           redirectUrl,
-          callbackEndpoint,
-          redeemer: config.callbackType,
+          callbackEndpoint: selectCallbackEndpoint(config.callbackEndpoints, redirectUrl, input.callbackUrl),
           ...(input.state === undefined ? {} : { state: input.state }),
         };
         return { accepted, client: snapshot };

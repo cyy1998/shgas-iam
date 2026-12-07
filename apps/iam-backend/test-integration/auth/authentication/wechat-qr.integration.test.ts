@@ -31,7 +31,6 @@ import {
 } from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import {
-  ClientSsoCallbackType,
   ClientSsoProtocol,
   ClientStatus,
   CommonErrorCode,
@@ -172,8 +171,7 @@ async function setup(
           }
         : {
             protocol: ClientSsoProtocol.CustomSso,
-            callbackType: ClientSsoCallbackType.Business,
-            callbackEndpoint: redirectUri,
+            callbackEndpoints: [redirectUri],
             validRedirectUrls: [redirectUri],
             subjectClaims: [SubjectClaim.SubjectIdentifier],
           },

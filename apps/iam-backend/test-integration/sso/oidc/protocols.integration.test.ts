@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import type { ClientSsoConfig } from "@iam/contracts-core";
-import { ClientSsoCallbackType, ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
@@ -22,8 +22,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     };
     const customConfig: ClientSsoConfig = {
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: ClientSsoCallbackType.Business,
-      callbackEndpoint: "https://rp.example/callback",
+      callbackEndpoints: ["https://rp.example/callback"],
       validRedirectUrls: ["https://rp.example/callback"],
       subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileName],
     };

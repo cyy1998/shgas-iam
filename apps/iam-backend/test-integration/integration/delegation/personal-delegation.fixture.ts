@@ -1,5 +1,5 @@
 import type { clients } from "@backend/platform/db/schema/public";
-import { ClientSsoCallbackType, ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 
 export const personalDelegationClient = {
   clientCode: "iam",
@@ -10,7 +10,7 @@ export const personalDelegationClient = {
   ssoEnabled: true,
   ssoConfig: {
     protocol: ClientSsoProtocol.CustomSso,
-    callbackType: ClientSsoCallbackType.Managed,
+    callbackEndpoints: ["https://portal.example/callback"],
     validRedirectUrls: ["https://iam.example.test/portal/*"],
     subjectClaims: [SubjectClaim.SubjectIdentifier],
   },

@@ -60,7 +60,6 @@ export async function authenticateCustomSsoToken({
   clients,
   bearer,
   clientCode,
-  purpose,
 }: {
   tokens: TokenState;
   sessions: ScopedSessions;
@@ -68,12 +67,11 @@ export async function authenticateCustomSsoToken({
   clients: ClientSnapshotReader;
   bearer: string;
   clientCode: string;
-  purpose?: CustomSsoTokenRecord["purpose"];
 }) {
   const token = await tokens.read(bearer);
   if (!token) throw new AuthzUnauthorizedError();
   const { record } = token;
-  if (record.clientCode !== clientCode || (purpose !== undefined && record.purpose !== purpose)) {
+  if (record.clientCode !== clientCode) {
     throw new CustomSsoRequestMismatchError();
   }
   const access = await resolvePermittedClientSession(sessions, operation, {

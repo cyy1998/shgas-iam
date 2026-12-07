@@ -59,7 +59,7 @@ describe("client update contracts", () => {
     expect(result.success).toBe(true);
   });
 
-  test("rejects managed Custom SSO fields and unknown extAttributes in generic inputs", () => {
+  test("rejects retired Custom SSO fields and unknown extAttributes in generic inputs", () => {
     for (const field of ["customSsoEnabled", "customSsoConfig", "customSsoSecretHash", "customSsoConfigVersion"]) {
       expect(ClientUpdateDtoSchema.safeParse({ [field]: null }).success).toBe(false);
       expect(

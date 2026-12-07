@@ -10,9 +10,10 @@ import {
 } from "@backend/identity/subject-access";
 import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
-import { ClientSsoCallbackType, ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import { createTestUserSession, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
@@ -20,7 +21,7 @@ const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
 
-test("standalone managed login appends an audit and serves the two canonical delivery routes", async () => {
+test("standalone Custom SSO exchanges a Code, audits delivery and accepts the client cookie", async () => {
   const { databaseUrl, db } = getDatabase();
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
@@ -37,23 +38,27 @@ test("standalone managed login appends an audit and serves the two canonical del
   redisHarness().registerStopExecutor(close);
 
   const subjectIdentifier = randomUUID();
-  const clientCode = "managed-delivery";
+  const clientCode = "custom-delivery";
   const redirectUrl = "https://app.example/work";
+  const ssoSecret = randomUUID();
   const [user] = await db
     .insert(users)
-    .values({ subjectIdentifier, username: "managed-user", name: "Fixture User" })
+    .values({ subjectIdentifier, username: "custom-user", name: "Fixture User" })
     .returning({ id: users.id });
-  if (!user) throw new Error("Could not seed the managed delivery identity");
+  if (!user) throw new Error("Could not seed the Custom SSO identity");
   await publishUserDocument(db, user.id);
   await db.insert(clients).values({
     clientCode,
-    clientName: "Managed delivery",
+    clientName: "Custom SSO delivery",
     clientSecret: randomUUID(),
     extAttributes: {},
     ssoEnabled: true,
+    ssoSecret,
+    ssoCredentialId: randomUUID(),
+    ssoSecretUpdatedAt: new Date().toISOString(),
     ssoConfig: {
       protocol: ClientSsoProtocol.CustomSso,
-      callbackType: ClientSsoCallbackType.Managed,
+      callbackEndpoints: [redirectUrl],
       validRedirectUrls: [redirectUrl],
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     },
@@ -69,16 +74,31 @@ test("standalone managed login appends an audit and serves the two canonical del
     headers: { Cookie: `global_session=${root}` },
   });
   expect(authorize.status).toBe(302);
-  const callbackUrl = authorize.headers.get("Location");
-  if (!callbackUrl) throw new Error("Managed authorization omitted its callback");
-  const callback = await app.request(callbackUrl);
-  expect(callback.status).toBe(302);
-  const localCookie = callback.headers.getSetCookie().find((value) => value.startsWith("local_"));
-  if (!localCookie) throw new Error("Managed callback omitted its Local Session Cookie");
+  const callback = new URL(authorize.headers.get("Location")!);
+  const code = callback.searchParams.get("code");
+  if (!code) throw new Error("Custom SSO authorization omitted its Code");
+  expect(authorize.headers.getSetCookie()).toEqual([]);
+  const exchanged = await app.request(
+    "/sso/token",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${clientCode}:${ssoSecret}`).toString("base64")}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code, redirect_uri: redirectUrl }),
+    },
+    { server: { requestIP: () => ({ address: "127.0.0.1" }) } },
+  );
+  expect(exchanged.status).toBe(200);
+  const {
+    data: { sid },
+  } = await exchanged.json();
+  expect(exchanged.headers.getSetCookie()).toEqual([]);
 
   const headers = {
     Client: clientCode,
-    Cookie: localCookie.slice(0, localCookie.indexOf(";")),
+    Cookie: `${customSsoLocalSessionCookieName(clientCode)}=${sid}`,
     "X-Forwarded-Uri": "/work",
   };
   const authz = await app.request("/sso/authz", { headers });
@@ -98,7 +118,8 @@ test("standalone managed login appends an audit and serves the two canonical del
   expect(rows[0]).toMatchObject({
     sourceApp: "sso-api",
     outcome: "success",
-    route: "/sso/callback",
+    route: "/sso/token",
+    details: { mode: "independent" },
     actorType: "system",
     actorSystemKey: "protocol:custom-sso",
     targetType: "subject",
