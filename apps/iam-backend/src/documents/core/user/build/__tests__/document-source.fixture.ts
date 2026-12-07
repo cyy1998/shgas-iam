@@ -84,6 +84,7 @@ export function dataset(overrides: Partial<DocumentBuildDataset> = {}): Document
     orgPathRows: [],
     roleRows: [],
     responsibilityRows: [],
+    responsibilityTypes: [],
     customAttributeDefinitions: [],
     ...overrides,
   };

@@ -277,6 +277,22 @@ export const auditActionCatalog = [
     label: "自动结束任职",
   },
   {
+    action: "admin.organization_responsibility_type.create",
+    label: "创建组织责任类型",
+  },
+  {
+    action: "admin.organization_responsibility_type.update",
+    label: "编辑组织责任类型",
+  },
+  {
+    action: "admin.organization_responsibility_type.enable",
+    label: "启用组织责任类型",
+  },
+  {
+    action: "admin.organization_responsibility_type.disable",
+    label: "停用组织责任类型",
+  },
+  {
     action: "admin.organization_responsibility_assignment.create",
     label: "创建组织责任任命",
   },
@@ -316,6 +332,13 @@ export type CanonicalAuditAction = AuditActionCatalogItem["action"];
 export const AuditActions = Object.fromEntries(auditActionCatalog.map((item) => [item.action, item.action])) as {
   readonly [Action in CanonicalAuditAction]: Action;
 };
+
+export const ORGANIZATION_RESPONSIBILITY_TYPE_AUDIT_ACTIONS = {
+  create: AuditActions["admin.organization_responsibility_type.create"],
+  update: AuditActions["admin.organization_responsibility_type.update"],
+  enable: AuditActions["admin.organization_responsibility_type.enable"],
+  disable: AuditActions["admin.organization_responsibility_type.disable"],
+} as const;
 
 export const ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS = {
   create: AuditActions["admin.organization_responsibility_assignment.create"],

@@ -65,6 +65,7 @@ describe("Admin Authorization Policy", () => {
       employment: { create: allowed },
       organization: { createRoot: allowed },
       organizationResponsibility: {
+        manageTypes: allowed,
         create: allowed,
       },
       position: {

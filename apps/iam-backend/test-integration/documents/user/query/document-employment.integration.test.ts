@@ -20,6 +20,7 @@ import type { DbClient } from "@backend/platform/db";
 import { employments, organizationResponsibilityAssignments, positions } from "@backend/platform/db/schema/public";
 import {
   seedClient,
+  seedDefaultOrganizationResponsibilityTypes,
   seedOrganization,
   seedOrgTree,
   seedRole,
@@ -29,8 +30,8 @@ import {
 import {
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   PositionStatus,
   RoleAssignmentTargetType,
@@ -73,11 +74,11 @@ afterAll(async () => {
 
 const expectedResponsibilities = [
   {
-    type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+    type: { code: "head", name: "负责人" },
     targetOrganization: publicOrganization("target-a", "Target A", ["target-root", "Target root"]),
   },
   {
-    type: { code: OrganizationResponsibilityTypeCode.Supervising, name: "分管领导" },
+    type: { code: "supervising", name: "分管领导" },
     targetOrganization: publicOrganization("target-b", "Target B", ["target-root", "Target root"]),
   },
 ];
@@ -122,7 +123,7 @@ test("publishes enabled employment after its cutoff and strips identity and peri
   }));
 
 const onOrgPath = (where: unknown) => withinEmployment(within("organization.path", where));
-const head = is("type.code", OrganizationResponsibilityTypeCode.Head);
+const head = is("type.code", "head");
 const targetB = is("targetOrganization.code", "target-b");
 const responsibility = (where: unknown) => within("responsibilities", where);
 const effectiveOrg = is("organization.code", "org-effective");
@@ -273,6 +274,7 @@ async function seedEmploymentProjectionGraph() {
 }
 
 async function seedResponsibilityGraph() {
+  await seedDefaultOrganizationResponsibilityTypes(harness.db);
   await seedOrgTree(harness.db, {
     id: 30,
     orgCode: "target-root",
@@ -285,14 +287,16 @@ async function seedResponsibilityGraph() {
   await harness.db.insert(organizationResponsibilityAssignments).values([
     {
       employmentId: 100,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
+      typeCode: "head",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
       targetOrganizationId: 31,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime: new Date("2026-08-01T00:00:00.000Z"),
     },
     {
       employmentId: 100,
-      typeCode: OrganizationResponsibilityTypeCode.Supervising,
+      typeCode: "supervising",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
       targetOrganizationId: 32,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime: new Date("2026-08-01T00:00:00.000Z"),

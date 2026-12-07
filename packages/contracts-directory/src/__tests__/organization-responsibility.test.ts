@@ -1,37 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityAssignmentCardinality,
-  OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
-} from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
+import { getAuditActionLabel, ORGANIZATION_RESPONSIBILITY_TYPE_AUDIT_ACTIONS } from "../audit/actions";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "../organization-responsibility";
 
-describe("Organization Responsibility Type Catalog", () => {
-  test("publishes the closed, stably ordered head and supervising vocabulary", () => {
-    expect(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG).toEqual([
-      {
-        code: OrganizationResponsibilityTypeCode.Head,
-        name: "负责人",
-        description: "对目标组织承担负责人责任。",
-        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
-        displayOrder: 10,
-      },
-      {
-        code: OrganizationResponsibilityTypeCode.Supervising,
-        name: "分管领导",
-        description: "对目标组织承担分管领导责任。",
-        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
-        displayOrder: 20,
-      },
+describe("Organization Responsibility contracts", () => {
+  test("publishes canonical audit actions for configurable types", () => {
+    expect(ORGANIZATION_RESPONSIBILITY_TYPE_AUDIT_ACTIONS).toEqual({
+      create: "admin.organization_responsibility_type.create",
+      update: "admin.organization_responsibility_type.update",
+      enable: "admin.organization_responsibility_type.enable",
+      disable: "admin.organization_responsibility_type.disable",
+    });
+    expect(Object.values(ORGANIZATION_RESPONSIBILITY_TYPE_AUDIT_ACTIONS).map(getAuditActionLabel)).toEqual([
+      "创建组织责任类型",
+      "编辑组织责任类型",
+      "启用组织责任类型",
+      "停用组织责任类型",
     ]);
-  });
-
-  test("keeps the code-owned catalog immutable", () => {
-    expect(Object.isFrozen(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG)).toBe(true);
-    for (const entry of ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG) {
-      expect(Object.isFrozen(entry)).toBe(true);
-    }
   });
 
   test("publishes a dedicated enable-pause-disable assignment lifecycle", () => {

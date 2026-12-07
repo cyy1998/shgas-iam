@@ -13,7 +13,7 @@ import { projectUserDocument } from "@backend/documents/core/user/document-query
 import { createUserDocumentRowRepository } from "@backend/documents/core/user/publication/user-document-row.repository";
 import { createUserDocumentSearchRepository } from "@backend/documents/core/user/query/user-document-search.repository";
 import { createUserDocumentSearchService } from "@backend/documents/core/user/query/user-document-search.service";
-import { OrganizationResponsibilityTypeCode, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
+import { OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 
@@ -148,7 +148,7 @@ function organization(code: string) {
 }
 
 const targetResponsibility = {
-  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+  type: { code: "head", name: "负责人" },
   targetOrganization: organization("target"),
 };
 

@@ -2,8 +2,8 @@ import { z } from "zod";
 import { OrganizationLevel } from "./enums/organization.level";
 import { OrganizationType } from "./enums/organization.type";
 import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
-  OrganizationResponsibilityTypeCode,
+  OrganizationResponsibilityTypeCodeSchema,
+  OrganizationResponsibilityTypeNameSchema,
 } from "./organization-responsibility-type";
 
 export const OrganizationNodeSchema = z.object({
@@ -38,18 +38,10 @@ export const OrganizationReferenceSchema = OrganizationNodeSchema.extend({
 });
 
 export const DocumentResponsibilitySchema = z.object({
-  type: z
-    .object({
-      code: z.enum(OrganizationResponsibilityTypeCode),
-      name: z.string().min(1),
-    })
-    .superRefine((type, context) => {
-      if (
-        !ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.some((entry) => entry.code === type.code && entry.name === type.name)
-      ) {
-        context.addIssue({ code: "custom", path: ["name"], message: "责任类型名称必须来自当前 Catalog" });
-      }
-    }),
+  type: z.object({
+    code: OrganizationResponsibilityTypeCodeSchema,
+    name: OrganizationResponsibilityTypeNameSchema,
+  }),
   targetOrganization: OrganizationReferenceSchema,
 });
 

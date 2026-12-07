@@ -3,12 +3,16 @@ import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@back
 import type {
   CreateOrganizationResponsibilityAssignmentUseCase,
   ManageOrganizationResponsibilityAssignmentLifecycleUseCase,
+  OrganizationResponsibilityAdminCommands,
   OrganizationResponsibilityService,
 } from "@backend/directory/organization-responsibility/admin";
 import {
   OrganizationResponsibilityAssignmentCreateDtoSchema,
   OrganizationResponsibilityAssignmentListQuerySchema,
   OrganizationResponsibilityAssignmentSearchQuerySchema,
+  OrganizationResponsibilityTypeCreateDtoSchema,
+  OrganizationResponsibilityTypeSetEnabledDtoSchema,
+  OrganizationResponsibilityTypeUpdateDtoSchema,
 } from "@backend/directory/organization-responsibility/admin";
 import type { AdminApiOperationContext } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
@@ -18,7 +22,6 @@ import {
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { resolveAdminOrganizationResponsibilityAuthorizationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";
 import { z } from "zod";
@@ -26,6 +29,7 @@ import { z } from "zod";
 export interface CreateOrganizationResponsibilityAdapterDeps {
   createAssignment: CreateOrganizationResponsibilityAssignmentUseCase;
   manageAssignmentLifecycle: ManageOrganizationResponsibilityAssignmentLifecycleUseCase;
+  typeCommands: Pick<OrganizationResponsibilityAdminCommands, "createType" | "updateType" | "setTypeEnabled">;
   service: OrganizationResponsibilityService;
 }
 
@@ -38,12 +42,25 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
     operationId: "admin.organizationResponsibility.listTypes",
     input: z.strictObject({}),
 
-    handler: async (_input, context) => {
-      await resolveAuthorization(context, "admin.organizationResponsibility.listTypes");
-      return ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((entry) => ({
-        ...entry,
-      }));
-    },
+    handler: () => deps.service.listTypes(),
+  });
+
+  const createType = defineAdminApiMutationOperation({
+    operationId: "admin.organizationResponsibility.createType",
+    input: OrganizationResponsibilityTypeCreateDtoSchema,
+    handler: (input, context) => deps.typeCommands.createType(input, resolveAdminAuditContext(context)),
+  });
+
+  const updateType = defineAdminApiMutationOperation({
+    operationId: "admin.organizationResponsibility.updateType",
+    input: OrganizationResponsibilityTypeUpdateDtoSchema,
+    handler: (input, context) => deps.typeCommands.updateType(input, resolveAdminAuditContext(context)),
+  });
+
+  const setTypeEnabled = defineAdminApiMutationOperation({
+    operationId: "admin.organizationResponsibility.setTypeEnabled",
+    input: OrganizationResponsibilityTypeSetEnabledDtoSchema,
+    handler: (input, context) => deps.typeCommands.setTypeEnabled(input, resolveAdminAuditContext(context)),
   });
 
   const listAssignments = defineAdminApiQueryOperation({
@@ -138,6 +155,9 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
   return {
     organizationResponsibilityAdminRouter: router({
       listTypes: listTypes.toTRPC(),
+      createType: createType.toTRPC(),
+      updateType: updateType.toTRPC(),
+      setTypeEnabled: setTypeEnabled.toTRPC(),
       listAssignments: listAssignments.toTRPC(),
       searchAssignments: searchAssignments.toTRPC(),
       detailAssignment: detailAssignment.toTRPC(),

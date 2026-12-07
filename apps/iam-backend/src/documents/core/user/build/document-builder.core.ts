@@ -3,7 +3,6 @@ import {
   ClientCodeSchema,
   EmploymentStatus,
   isOpenEmploymentStatus,
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationReferenceSchema,
   OrganizationStatus,
   PositionStatus,
@@ -86,7 +85,7 @@ function createDocumentAssembler(
   const employmentIds = new Set(dataset.employments.map(({ id }) => id));
   if (dataset.responsibilityRows.some((row) => !employmentIds.has(row.employmentId)))
     throw new Error("Document responsibility references an unexpected Employment");
-  const catalog = new Map(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((entry) => [entry.code, entry]));
+  const responsibilityTypes = new Map(dataset.responsibilityTypes.map((entry) => [entry.code, entry]));
   return (user: User) => {
     const sourceVersion = versions.get(user.id);
     if (sourceVersion === undefined) throw new Error("Document build returned an unexpected user");
@@ -121,7 +120,7 @@ function createDocumentAssembler(
         const seen = new Set<string>();
         const responsibilityItems = (responsibilities.get(employment.id) ?? [])
           .map((row) => {
-            const type = catalog.get(row.typeCode);
+            const type = responsibilityTypes.get(row.typeCode);
             if (!type) throw new UserDocumentSourceIntegrityError("Document responsibility type is unknown");
             const identity = `${type.code}\0${row.targetOrganization.code}`;
             if (seen.has(identity))

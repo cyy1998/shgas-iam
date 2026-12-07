@@ -1,7 +1,6 @@
 import {
   getOrganizationResponsibilityOpenCardinalityViolation,
   getOrganizationResponsibilityParentLifecycleViolation,
-  isOpenOrganizationResponsibilityAssignmentStatus,
   OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
 } from "@backend/directory/domain/organization-responsibility";
 import type { DbClient } from "@backend/platform/db";
@@ -9,12 +8,13 @@ import {
   employments,
   organizationClosures,
   organizationResponsibilityAssignments,
+  organizationResponsibilityTypes,
   organizations,
 } from "@backend/platform/db/schema/public";
 import {
   EmploymentStatus,
   OPEN_EMPLOYMENT_STATUSES,
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
+  type OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationStatus,
 } from "@iam/contracts-core";
@@ -33,7 +33,6 @@ const KNOWN_ORGANIZATION_STATUSES = new Set<OrganizationStatus>([
   OrganizationStatus.Pause,
   OrganizationStatus.Disable,
 ]);
-const KNOWN_TYPE_CODES = new Set(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => type.code));
 const KNOWN_ASSIGNMENT_STATUSES = new Set<OrganizationResponsibilityAssignmentStatus>([
   ...OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES,
   OrganizationResponsibilityAssignmentStatus.Disable,
@@ -45,6 +44,9 @@ interface AssignmentRow {
   typeCode: EffectiveOrganizationResponsibility["typeCode"];
   targetOrganizationId: number;
   assignmentStatus: OrganizationResponsibilityAssignmentStatus;
+  openCardinality: OrganizationResponsibilityAssignmentCardinality | null;
+  typeCardinality: OrganizationResponsibilityAssignmentCardinality | null;
+  typeEnabled: boolean | null;
   assignmentStartTime: Date;
   assignmentEndTime: Date | null;
   holderEmploymentId: number | null;
@@ -148,6 +150,9 @@ function currentAssignmentQuery(db: DbClient, predicate: SQL) {
       typeCode: organizationResponsibilityAssignments.typeCode,
       targetOrganizationId: organizationResponsibilityAssignments.targetOrganizationId,
       assignmentStatus: organizationResponsibilityAssignments.status,
+      openCardinality: organizationResponsibilityAssignments.openCardinality,
+      typeCardinality: organizationResponsibilityTypes.assignmentCardinality,
+      typeEnabled: organizationResponsibilityTypes.enabled,
       assignmentStartTime: organizationResponsibilityAssignments.startTime,
       assignmentEndTime: organizationResponsibilityAssignments.endTime,
       holderEmploymentId: employments.id,
@@ -158,6 +163,10 @@ function currentAssignmentQuery(db: DbClient, predicate: SQL) {
       targetOrganizationIsDelete: organizations.isDelete,
     })
     .from(organizationResponsibilityAssignments)
+    .leftJoin(
+      organizationResponsibilityTypes,
+      eq(organizationResponsibilityTypes.code, organizationResponsibilityAssignments.typeCode),
+    )
     .leftJoin(employments, eq(employments.id, organizationResponsibilityAssignments.employmentId))
     .leftJoin(organizations, eq(organizations.id, organizationResponsibilityAssignments.targetOrganizationId))
     .where(
@@ -179,13 +188,20 @@ async function assertBatchIntegrity(db: DbClient, rows: AssignmentRow[], at: Dat
     organizationResponsibilityAssignments.targetOrganizationId,
     targetOrganizationIds,
   );
-  for (const row of targetRows) assertAssignmentIntegrity(row, at);
-  assertCardinality(targetRows.filter((row) => isOpenOrganizationResponsibilityAssignmentStatus(row.assignmentStatus)));
+  const validatedRows = targetRows.map((row) => {
+    assertAssignmentIntegrity(row, at);
+    return row;
+  });
+  assertCardinality(validatedRows);
 }
 
-function assertAssignmentIntegrity(row: AssignmentRow, at: Date) {
-  if (!KNOWN_TYPE_CODES.has(row.typeCode))
-    throw new OrganizationResponsibilityIntegrityError("assignment-type-unknown");
+type ValidAssignmentRow = AssignmentRow & { typeCardinality: OrganizationResponsibilityAssignmentCardinality };
+
+function assertAssignmentIntegrity(row: AssignmentRow, at: Date): asserts row is ValidAssignmentRow {
+  if (row.typeCardinality === null) throw new OrganizationResponsibilityIntegrityError("assignment-type-unknown");
+  if (row.typeEnabled !== true) throw new OrganizationResponsibilityIntegrityError("assignment-type-disabled");
+  if (row.openCardinality !== row.typeCardinality)
+    throw new OrganizationResponsibilityIntegrityError("assignment-type-cardinality-mismatch");
   if (!KNOWN_ASSIGNMENT_STATUSES.has(row.assignmentStatus))
     throw new OrganizationResponsibilityIntegrityError("assignment-status-unknown");
   if (row.holderEmploymentId === null) throw new OrganizationResponsibilityIntegrityError("holder-employment-missing");
@@ -228,18 +244,9 @@ function assertAssignmentIntegrity(row: AssignmentRow, at: Date) {
   }
 }
 
-function assertCardinality(
-  rows: Array<{
-    assignmentId: number;
-    employmentId: number;
-    typeCode: EffectiveOrganizationResponsibility["typeCode"];
-    targetOrganizationId: number;
-  }>,
-) {
-  const rowsByTarget = new Map<number, typeof rows>();
+function assertCardinality(rows: ValidAssignmentRow[]) {
+  const rowsByTarget = new Map<number, ValidAssignmentRow[]>();
   for (const row of rows) {
-    if (!KNOWN_TYPE_CODES.has(row.typeCode))
-      throw new OrganizationResponsibilityIntegrityError("assignment-type-unknown");
     const targetRows = rowsByTarget.get(row.targetOrganizationId) ?? [];
     targetRows.push(row);
     rowsByTarget.set(row.targetOrganizationId, targetRows);
@@ -249,14 +256,13 @@ function assertCardinality(
       targetRows.map((row) => ({
         id: row.assignmentId,
         typeCode: row.typeCode,
+        assignmentCardinality: row.typeCardinality,
         employmentId: row.employmentId,
       })),
     );
-    if (violation === "multiple-heads") throw new OrganizationResponsibilityIntegrityError("head-cardinality-violated");
-    if (violation === "duplicate-supervising-holder")
-      throw new OrganizationResponsibilityIntegrityError("supervising-holder-duplicated");
     if (violation === "missing-employment")
       throw new OrganizationResponsibilityIntegrityError("holder-employment-missing");
+    if (violation !== null) throw new OrganizationResponsibilityIntegrityError(violation);
   }
 }
 

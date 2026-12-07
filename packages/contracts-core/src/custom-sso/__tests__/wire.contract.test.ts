@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode, OrganizationType, SubjectClaim } from "@iam/contracts-core";
+import { OrganizationType, SubjectClaim } from "@iam/contracts-core";
 import {
   buildCustomSsoPlaceholderPreview,
   CustomSsoSubjectProjectionInvariantError,
@@ -29,7 +29,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
     const responsibilities: EmploymentResponsibilitySnapshot[] = [
       {
         type: {
-          code: OrganizationResponsibilityTypeCode.Head,
+          code: "head",
           name: "负责人",
         },
         targetOrganization: {
@@ -103,7 +103,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
             position: { code: "position-a", customAttributes: { grade: "p2" } },
             responsibilities: [
               {
-                type: { code: OrganizationResponsibilityTypeCode.Head },
+                type: { code: "head" },
                 targetOrganization: { code: "target-a", customAttributes: { cost_center: "target" } },
               },
             ],
@@ -177,7 +177,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
     },
   );
 
-  test("fails the whole wire for missing, unknown, or malformed responsibilities", async () => {
+  test("fails the whole wire for missing or malformed responsibilities", async () => {
     const baseEmployment = {
       isPrimary: true,
       organization: {
@@ -194,7 +194,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
       type: OrganizationType.Department,
       path: [{ level: 1, distanceToTarget: 0, code: "target-a", name: "目标甲", type: OrganizationType.Department }],
     };
-    const type = { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" };
+    const type = { code: "safety_owner", name: "安全负责人" };
     const validResponsibility = { type, targetOrganization };
     const wire = (employment: unknown) => ({
       version: 5,
@@ -219,7 +219,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
       },
       ...[
         { ...type, unknown: true },
-        { ...type, code: "owner" },
+        { ...type, code: "Owner" },
       ].map((invalidType) => ({
         ...baseEmployment,
         responsibilities: [{ ...validResponsibility, type: invalidType }],

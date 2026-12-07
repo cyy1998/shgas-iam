@@ -8,6 +8,8 @@ import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,
   OrganizationResponsibilityAssignmentDuplicateOpenError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
+  OrganizationResponsibilityTypeCardinalityConflictError,
+  OrganizationResponsibilityTypeCodeDuplicateError,
 } from "@backend/directory/domain/organization-responsibility";
 import { loadOrganizationAncestorPaths } from "@backend/directory/organization/internal/records";
 import type {
@@ -19,23 +21,120 @@ import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
 import {
   employments,
+  ORGANIZATION_RESPONSIBILITY_TYPE_CODE_UNIQUE,
   organizationClosures,
   organizationResponsibilityAssignments,
+  organizationResponsibilityTypes,
   organizations,
   positions,
   users,
 } from "@backend/platform/db/schema/public";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import type { EmploymentStatus, OrganizationStatus } from "@iam/contracts-core";
-import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
-import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or } from "drizzle-orm";
+import {
+  OrganizationResponsibilityAssignmentCardinality,
+  OrganizationResponsibilityAssignmentStatus,
+  type OrganizationResponsibilityTypeCode,
+} from "@iam/contracts-core";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 type OrganizationPathNode = OrganizationResponsibilityAssignmentData["targetOrganization"]["fullPath"][number];
 
-type AssignmentSql = Pick<SqlSession, "select" | "update" | "insert" | "$count">;
+type ResponsibilitySql = Pick<SqlSession, "select" | "update" | "insert" | "$count">;
 
-export function createAssignmentStore(db: AssignmentSql) {
+type TypeInsert = typeof organizationResponsibilityTypes.$inferInsert;
+type TypePatch = Partial<
+  Pick<TypeInsert, "name" | "description" | "assignmentCardinality" | "displayOrder" | "enabled">
+>;
+
+const SINGLE_SLOT_INDEX = "org_resp_assignment_open_single_unique_idx";
+const MULTIPLE_SLOT_INDEX = "org_resp_assignment_open_multiple_unique_idx";
+
+export function createTypeStore(db: ResponsibilitySql) {
+  function typeByCode(code: OrganizationResponsibilityTypeCode) {
+    return db.select().from(organizationResponsibilityTypes).where(eq(organizationResponsibilityTypes.code, code));
+  }
+
+  function openAssignmentsOfType(code: OrganizationResponsibilityTypeCode) {
+    return db
+      .select({ targetOrganizationId: organizationResponsibilityAssignments.targetOrganizationId })
+      .from(organizationResponsibilityAssignments)
+      .where(
+        and(
+          eq(organizationResponsibilityAssignments.typeCode, code),
+          isNotNull(organizationResponsibilityAssignments.openCardinality),
+        ),
+      );
+  }
+
+  return {
+    async listTypes() {
+      return await db
+        .select()
+        .from(organizationResponsibilityTypes)
+        .orderBy(organizationResponsibilityTypes.displayOrder, organizationResponsibilityTypes.code);
+    },
+    async getTypeByCode(code: OrganizationResponsibilityTypeCode) {
+      return firstRow(await typeByCode(code));
+    },
+    async lockTypeByCodeForUpdate(code: OrganizationResponsibilityTypeCode) {
+      return firstRow(await typeByCode(code).for("update"));
+    },
+    async lockTypeByCodeForShare(code: OrganizationResponsibilityTypeCode) {
+      return firstRow(await typeByCode(code).for("share"));
+    },
+    async insertType(input: TypeInsert) {
+      try {
+        const created = firstRow(await db.insert(organizationResponsibilityTypes).values(input).returning());
+        if (created === null) throw new Error("Organization Responsibility Type insert returned no row");
+        return created;
+      } catch (error) {
+        const detail = extractPostgresError(error);
+        if (detail?.code === "23505" && detail.constraint === ORGANIZATION_RESPONSIBILITY_TYPE_CODE_UNIQUE) {
+          throw new OrganizationResponsibilityTypeCodeDuplicateError();
+        }
+        throw error;
+      }
+    },
+    async updateType(id: number, patch: TypePatch) {
+      try {
+        const updated = firstRow(
+          await db
+            .update(organizationResponsibilityTypes)
+            .set(patch)
+            .where(eq(organizationResponsibilityTypes.id, id))
+            .returning(),
+        );
+        if (updated === null) throw new Error("Locked Organization Responsibility Type update affected no row");
+        return updated;
+      } catch (error) {
+        const detail = extractPostgresError(error);
+        if (detail?.code === "23505" && detail.constraint === SINGLE_SLOT_INDEX) {
+          throw new OrganizationResponsibilityTypeCardinalityConflictError();
+        }
+        throw error;
+      }
+    },
+    async hasOpenAssignmentOfType(code: OrganizationResponsibilityTypeCode) {
+      return (await openAssignmentsOfType(code).limit(1)).length > 0;
+    },
+    async hasMultipleOpenAssignmentsForAnyTargetOfType(code: OrganizationResponsibilityTypeCode) {
+      const rows = await openAssignmentsOfType(code)
+        .groupBy(organizationResponsibilityAssignments.targetOrganizationId)
+        .having(sql`count(*) > 1`)
+        .limit(1);
+      return rows.length > 0;
+    },
+    async lockOpenAssignmentsOfType(code: OrganizationResponsibilityTypeCode) {
+      // Take the same assignment lock order as the Employment lifecycle before the FK cascade.
+      await openAssignmentsOfType(code).orderBy(organizationResponsibilityAssignments.id).for("update");
+    },
+  };
+}
+
+export function createAssignmentStore(db: ResponsibilitySql) {
+  const typeStore = createTypeStore(db);
   const assignmentLifecycle = createOrganizationResponsibilityAssignmentLifecycleStore(db);
 
   function isEndpointPairWithinReadScope(input: {
@@ -54,6 +153,7 @@ export function createAssignmentStore(db: AssignmentSql) {
     employmentId: number;
     targetOrganizationId: number;
     typeCode: OrganizationResponsibilityTypeCode;
+    assignmentCardinality: OrganizationResponsibilityAssignmentCardinality;
     excludeAssignmentId?: number;
     readScope?: OrganizationResponsibilityReadScope;
   }) {
@@ -70,11 +170,11 @@ export function createAssignmentStore(db: AssignmentSql) {
           and(
             eq(organizationResponsibilityAssignments.targetOrganizationId, input.targetOrganizationId),
             eq(organizationResponsibilityAssignments.typeCode, input.typeCode),
-            inArray(organizationResponsibilityAssignments.status, OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES),
+            eq(organizationResponsibilityAssignments.openCardinality, input.assignmentCardinality),
             input.excludeAssignmentId === undefined
               ? undefined
               : ne(organizationResponsibilityAssignments.id, input.excludeAssignmentId),
-            input.typeCode === OrganizationResponsibilityTypeCode.Supervising
+            input.assignmentCardinality === OrganizationResponsibilityAssignmentCardinality.Multiple
               ? eq(organizationResponsibilityAssignments.employmentId, input.employmentId)
               : undefined,
           ),
@@ -115,7 +215,12 @@ export function createAssignmentStore(db: AssignmentSql) {
     const query = db
       .select({
         id: organizationResponsibilityAssignments.id,
-        typeCode: organizationResponsibilityAssignments.typeCode,
+        type: {
+          code: organizationResponsibilityTypes.code,
+          name: organizationResponsibilityTypes.name,
+          assignmentCardinality: organizationResponsibilityTypes.assignmentCardinality,
+          enabled: organizationResponsibilityTypes.enabled,
+        },
         status: organizationResponsibilityAssignments.status,
         startTime: organizationResponsibilityAssignments.startTime,
         endTime: organizationResponsibilityAssignments.endTime,
@@ -143,6 +248,10 @@ export function createAssignmentStore(db: AssignmentSql) {
         targetOrganizationIsDelete: targetOrganization.isDelete,
       })
       .from(organizationResponsibilityAssignments)
+      .leftJoin(
+        organizationResponsibilityTypes,
+        eq(organizationResponsibilityTypes.code, organizationResponsibilityAssignments.typeCode),
+      )
       .leftJoin(
         employments,
         and(eq(organizationResponsibilityAssignments.employmentId, employments.id), eq(employments.isDelete, false)),
@@ -251,7 +360,7 @@ export function createAssignmentStore(db: AssignmentSql) {
       });
       return {
         id: row.id,
-        typeCode: row.typeCode,
+        type: requireValue(row.type, row.id, "Organization Responsibility Type"),
         status: row.status,
         startTime: row.startTime.toISOString(),
         endTime: row.endTime?.toISOString() ?? null,
@@ -305,6 +414,7 @@ export function createAssignmentStore(db: AssignmentSql) {
 
   return {
     ...assignmentLifecycle,
+    ...typeStore,
     async getEmploymentForResponsibilityById(id: number) {
       const row = await db
         .select({
@@ -334,15 +444,16 @@ export function createAssignmentStore(db: AssignmentSql) {
     },
     findOpenAssignmentForSlot,
     isEndpointPairWithinReadScope,
-    async lockAssignmentLifecycleContextById(id: number) {
+    async lockAssignmentLifecycleContextById(id: number, { lockTypeForShare }: { lockTypeForShare: boolean }) {
       const selected = firstRow(
         await db
-          .select({ id: organizationResponsibilityAssignments.id })
+          .select({ typeCode: organizationResponsibilityAssignments.typeCode })
           .from(organizationResponsibilityAssignments)
           .where(eq(organizationResponsibilityAssignments.id, id)),
       );
       if (selected === null) return null;
-      await assignmentLifecycle.lockAssignmentsByIds([selected.id]);
+      if (lockTypeForShare) await typeStore.lockTypeByCodeForShare(selected.typeCode);
+      await assignmentLifecycle.lockAssignmentsByIds([id]);
       const row = firstRow(
         await db
           .select({
@@ -350,6 +461,10 @@ export function createAssignmentStore(db: AssignmentSql) {
             employmentId: organizationResponsibilityAssignments.employmentId,
             targetOrganizationId: organizationResponsibilityAssignments.targetOrganizationId,
             typeCode: organizationResponsibilityAssignments.typeCode,
+            type: {
+              assignmentCardinality: organizationResponsibilityTypes.assignmentCardinality,
+              enabled: organizationResponsibilityTypes.enabled,
+            },
             assignmentStatus: organizationResponsibilityAssignments.status,
             startTime: organizationResponsibilityAssignments.startTime,
             endTime: organizationResponsibilityAssignments.endTime,
@@ -363,6 +478,10 @@ export function createAssignmentStore(db: AssignmentSql) {
             targetOrganizationIsDelete: organizations.isDelete,
           })
           .from(organizationResponsibilityAssignments)
+          .leftJoin(
+            organizationResponsibilityTypes,
+            eq(organizationResponsibilityTypes.code, organizationResponsibilityAssignments.typeCode),
+          )
           .leftJoin(employments, eq(organizationResponsibilityAssignments.employmentId, employments.id))
           .leftJoin(organizations, eq(organizationResponsibilityAssignments.targetOrganizationId, organizations.id))
           .where(eq(organizationResponsibilityAssignments.id, id))
@@ -379,6 +498,7 @@ export function createAssignmentStore(db: AssignmentSql) {
           startTime: row.startTime,
           endTime: row.endTime,
         },
+        type: row.type,
         employment:
           row.holderEmploymentId === null
             ? null
@@ -479,11 +599,11 @@ export function createAssignmentStore(db: AssignmentSql) {
       } catch (error) {
         const detail = extractPostgresError(error);
         if (detail?.code === "23505") {
-          if (detail.constraint === "org_resp_assignment_open_head_unique_idx") {
+          if (detail.constraint === SINGLE_SLOT_INDEX) {
             if (readScope.kind === "scoped") throw new OrganizationResponsibilityAssignmentUnmanageableConflictError();
             throw new OrganizationResponsibilityAssignmentCardinalityConflictError();
           }
-          if (detail.constraint === "org_resp_assignment_open_supervising_unique_idx")
+          if (detail.constraint === MULTIPLE_SLOT_INDEX)
             throw new OrganizationResponsibilityAssignmentDuplicateOpenError();
         }
         throw error;

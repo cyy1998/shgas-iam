@@ -3,9 +3,12 @@ import type {
   OrganizationResponsibilityResolver,
 } from "@backend/directory/assignment-resolution/organization-responsibility";
 import type { DbClient } from "@backend/platform/db";
-import { organizationClosures, organizations } from "@backend/platform/db/schema/public";
+import {
+  organizationClosures,
+  organizationResponsibilityTypes,
+  organizations,
+} from "@backend/platform/db/schema/public";
 import type { DocumentResponsibility } from "@iam/contracts-core";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
 import type { CustomAttributeEntityType, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -26,8 +29,14 @@ export interface DocumentResponsibilityRow extends Omit<DocumentResponsibility, 
   customAttributes: CustomAttributeValues;
 }
 
+type DocumentResponsibilityType = Pick<
+  typeof organizationResponsibilityTypes.$inferSelect,
+  "code" | "name" | "displayOrder"
+>;
+
 export type DocumentBuildDataset = UserDocumentBuildDataset & {
   responsibilityRows: DocumentResponsibilityRow[];
+  responsibilityTypes: DocumentResponsibilityType[];
   customAttributeDefinitions: DocumentCustomAttributeDefinition[];
 };
 
@@ -73,20 +82,30 @@ export function createDocumentBuildRepository(
         entityTypes.push("organization");
       const customAttributeDefinitions = await loadEnabledDocumentCustomAttributeDefinitions(db, entityTypes);
       signal?.throwIfAborted();
-      const typeByCode = new Map(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map((type) => [type.code, type]));
+      const typeCodes = unique(identities.map(({ typeCode }) => typeCode));
+      const responsibilityTypes =
+        typeCodes.length === 0
+          ? []
+          : await db
+              .select({
+                code: organizationResponsibilityTypes.code,
+                name: organizationResponsibilityTypes.name,
+                displayOrder: organizationResponsibilityTypes.displayOrder,
+              })
+              .from(organizationResponsibilityTypes)
+              .where(inArray(organizationResponsibilityTypes.code, typeCodes));
+      signal?.throwIfAborted();
+      if (responsibilityTypes.length !== typeCodes.length) {
+        throw new UserDocumentSourceIntegrityError("Organization Responsibility Snapshot type is missing");
+      }
       return {
         ...dataset,
         customAttributeDefinitions,
+        responsibilityTypes,
         responsibilityRows: identities.map((identity) => {
-          const type = typeByCode.get(identity.typeCode);
           const path = targetPaths.get(identity.targetOrganizationId);
           const target = path?.at(-1);
-          if (
-            type === undefined ||
-            path === undefined ||
-            target === undefined ||
-            target.id !== identity.targetOrganizationId
-          ) {
+          if (path === undefined || target === undefined || target.id !== identity.targetOrganizationId) {
             throw new UserDocumentSourceIntegrityError("Organization Responsibility Snapshot reference is incomplete");
           }
           return {

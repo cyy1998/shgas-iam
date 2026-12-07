@@ -1,9 +1,41 @@
-import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import {
+  OrganizationResponsibilityAssignmentStatus,
+  OrganizationResponsibilityTypeCodeSchema,
+  OrganizationResponsibilityTypeSchema,
+} from "@iam/contracts-core";
 import { AdminOrganizationResponsibilityAllowedActionsSchema } from "@iam/contracts-directory";
 import { z } from "zod";
 
+const editableTypeFields = OrganizationResponsibilityTypeSchema.pick({
+  name: true,
+  description: true,
+  assignmentCardinality: true,
+  displayOrder: true,
+});
+
+export const OrganizationResponsibilityTypeCreateDtoSchema = z.strictObject({
+  ...editableTypeFields.shape,
+  code: OrganizationResponsibilityTypeCodeSchema,
+  description: editableTypeFields.shape.description.optional(),
+  displayOrder: editableTypeFields.shape.displayOrder.optional(),
+});
+export const OrganizationResponsibilityTypeUpdateDtoSchema = z.strictObject({
+  code: OrganizationResponsibilityTypeCodeSchema,
+  patch: z.strictObject(editableTypeFields.partial().shape),
+});
+export const OrganizationResponsibilityTypeSetEnabledDtoSchema = z.strictObject({
+  code: OrganizationResponsibilityTypeCodeSchema,
+  enabled: z.boolean(),
+});
+
+export type OrganizationResponsibilityTypeCreateDto = z.infer<typeof OrganizationResponsibilityTypeCreateDtoSchema>;
+export type OrganizationResponsibilityTypeUpdateDto = z.infer<typeof OrganizationResponsibilityTypeUpdateDtoSchema>;
+export type OrganizationResponsibilityTypeSetEnabledDto = z.infer<
+  typeof OrganizationResponsibilityTypeSetEnabledDtoSchema
+>;
+
 export const OrganizationResponsibilityAssignmentCreateDtoSchema = z.strictObject({
-  typeCode: z.enum(OrganizationResponsibilityTypeCode),
+  typeCode: OrganizationResponsibilityTypeCodeSchema,
   employmentId: z.number().int().positive(),
 });
 
@@ -17,7 +49,7 @@ export const OrganizationResponsibilityAssignmentListQuerySchema = z.strictObjec
     .max(128)
     .transform((value) => value || undefined)
     .optional(),
-  typeCode: z.enum(OrganizationResponsibilityTypeCode).optional(),
+  typeCode: OrganizationResponsibilityTypeCodeSchema.optional(),
   lifecycle: z.enum(["open", "ended", "all"]).default("open"),
 });
 
@@ -51,7 +83,12 @@ const OrganizationWithFullPathSchema = OrganizationSummarySchema.extend({
 
 export const OrganizationResponsibilityAssignmentViewSchema = z.object({
   id: z.number().int().positive(),
-  typeCode: z.enum(OrganizationResponsibilityTypeCode),
+  type: OrganizationResponsibilityTypeSchema.pick({
+    code: true,
+    name: true,
+    assignmentCardinality: true,
+    enabled: true,
+  }),
   status: z.enum(OrganizationResponsibilityAssignmentStatus),
   startTime: z.string().datetime(),
   endTime: z.string().datetime().nullable(),

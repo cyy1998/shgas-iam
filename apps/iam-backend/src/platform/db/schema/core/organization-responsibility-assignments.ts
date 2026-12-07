@@ -1,7 +1,8 @@
 import {
   OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
+  type OrganizationResponsibilityTypeCode,
+  OrganizationResponsibilityTypeCodeSchema,
 } from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, snakeCase, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
@@ -92,7 +93,7 @@ export const selectOrganizationResponsibilityAssignmentSchema = createSelectSche
   {
     status: () => z.enum(OrganizationResponsibilityAssignmentStatus),
     openCardinality: () => z.enum(OrganizationResponsibilityAssignmentCardinality),
-    typeCode: () => z.enum(OrganizationResponsibilityTypeCode),
+    typeCode: OrganizationResponsibilityTypeCodeSchema,
   },
 );
 
@@ -101,7 +102,7 @@ export const insertOrganizationResponsibilityAssignmentSchema = createInsertSche
   {
     status: () => z.enum(OrganizationResponsibilityAssignmentStatus),
     openCardinality: () => z.enum(OrganizationResponsibilityAssignmentCardinality),
-    typeCode: () => z.enum(OrganizationResponsibilityTypeCode),
+    typeCode: OrganizationResponsibilityTypeCodeSchema,
   },
 ).omit({ createTime: true, updateTime: true });
 

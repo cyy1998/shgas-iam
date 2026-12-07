@@ -11,6 +11,7 @@ import {
   assertOrganizationResponsibilityAssignmentResumeAvailable,
   OrganizationResponsibilityAssignmentNotFoundError,
   OrganizationResponsibilityHolderEmploymentUnavailableError,
+  OrganizationResponsibilityTypeUnavailableError,
   resolveOrganizationResponsibilityAssignmentTransition,
 } from "@backend/directory/domain/organization-responsibility";
 import { buildOrganizationResponsibilityAssignmentLifecycleAudit } from "@backend/directory/organization-responsibility/internal/audit";
@@ -73,7 +74,9 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
     const { auditContext, authorization } = options;
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const context = await tx.assignmentStore.lockAssignmentLifecycleContextById(input.id);
+      const context = await tx.assignmentStore.lockAssignmentLifecycleContextById(input.id, {
+        lockTypeForShare: input.command === ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS.Resume,
+      });
       if (context === null) throw new OrganizationResponsibilityAssignmentNotFoundError();
       const employment = context.employment;
       const endpointsWithinScope =
@@ -163,6 +166,7 @@ async function assertResumeAvailable(
   context: OrganizationResponsibilityAssignmentLifecycleContext,
   authorization: ManageOrganizationResponsibilityAssignmentLifecycleOptions["authorization"],
 ) {
+  if (!context.type?.enabled) throw new OrganizationResponsibilityTypeUnavailableError();
   assertOrganizationResponsibilityAssignmentResumeAvailable({
     holderEmployment: context.employment,
     targetOrganization: context.targetOrganization,
@@ -172,6 +176,7 @@ async function assertResumeAvailable(
     employmentId: assignment.employmentId,
     targetOrganizationId: assignment.targetOrganizationId,
     typeCode: assignment.typeCode,
+    assignmentCardinality: context.type.assignmentCardinality,
     excludeAssignmentId: assignment.id,
     readScope: authorization.readScope,
   });

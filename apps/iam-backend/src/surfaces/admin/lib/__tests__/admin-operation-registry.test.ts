@@ -40,7 +40,7 @@ test("classifies every production-mounted Admin tRPC procedure", () => {
   const { trpcOperationSurface } = createProductionMountedSurfaces();
   const procedureIds = trpcOperationSurface.procedures.map((procedure) => procedure.operationId);
 
-  expect(procedureIds).toHaveLength(86);
+  expect(procedureIds).toHaveLength(Object.keys(ADMIN_OPERATION_REGISTRY).length);
   expect([...new Set<string>(procedureIds)].sort()).toEqual(Object.keys(ADMIN_OPERATION_REGISTRY).sort());
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import {
@@ -35,7 +35,13 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
@@ -52,7 +58,7 @@ import {
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
   EmploymentStatus,
-  OrganizationResponsibilityTypeCode,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationStatus,
   PositionStatus,
   UserStatus,
@@ -72,6 +78,9 @@ import { waitForPostgresLock } from "../support/postgres-lock";
 import { expectCompletedUserDocumentSources } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
+});
 const now = new Date("2026-09-06T16:00:00Z");
 const today = "2026-09-07";
 const createInput = { username: "holder", orgCode: "ORG", posCode: "POS" };
@@ -300,14 +309,16 @@ async function seedAssignments(employmentId: number, targetOrganizationId: numbe
       {
         employmentId,
         targetOrganizationId,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: AssignmentStatus.Enable,
         startTime: new Date("2026-01-01T00:00:00Z"),
       },
       {
         employmentId,
         targetOrganizationId,
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        typeCode: "supervising",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
         status: AssignmentStatus.Enable,
         startTime: new Date("2026-01-01T00:00:00Z"),
       },
@@ -1548,7 +1559,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const historicalEnd = new Date("2026-07-01T00:00:00Z");
     await getHarness()
       .db.update(assignments)
-      .set({ status: AssignmentStatus.Disable, endTime: historicalEnd })
+      .set({ status: AssignmentStatus.Disable, endTime: historicalEnd, openCardinality: null })
       .where(eq(assignments.id, children[0]!.id));
     await seedDestination();
     const subject = commands();

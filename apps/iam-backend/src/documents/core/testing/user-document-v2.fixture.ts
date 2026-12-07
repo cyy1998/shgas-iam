@@ -13,11 +13,12 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
+import { seedDefaultOrganizationResponsibilityTypes } from "@backend/platform/db/testing/seed";
 import {
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleType,
@@ -76,6 +77,7 @@ export async function seedUserDocumentV2(
     { id: 2, userId, orgId: 1, posId: 2, isPrimary: true },
     { id: 3, userId, orgId: 1, posId: 3, status: EmploymentStatus.Pause },
   ]);
+  await seedDefaultOrganizationResponsibilityTypes(db);
   await db.insert(organizationResponsibilityAssignments).values(
     [
       { employmentId: 2, targetOrganizationId: 2 },
@@ -83,7 +85,8 @@ export async function seedUserDocumentV2(
       { employmentId: 3, targetOrganizationId: 3 },
     ].map((row) => ({
       ...row,
-      typeCode: OrganizationResponsibilityTypeCode.Supervising,
+      typeCode: "supervising",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
       startTime: new Date("2026-01-01T00:00:00.000Z"),
       status:
         row.employmentId === 3

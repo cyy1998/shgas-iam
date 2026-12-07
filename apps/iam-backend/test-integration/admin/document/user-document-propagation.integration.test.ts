@@ -13,6 +13,7 @@ import { employments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization,
   seedPosition,
@@ -31,13 +32,7 @@ import {
   testFullOrganizationResponsibilityAuthorization,
 } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
-import {
-  EmploymentStatus,
-  OrganizationResponsibilityTypeCode,
-  OrganizationType,
-  RoleAssignmentTargetType,
-  RoleStatus,
-} from "@iam/contracts-core";
+import { EmploymentStatus, OrganizationType, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import type { openOwnedRedisClient } from "@iam/test-support/external-test-resources";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
@@ -52,6 +47,7 @@ const logger = { info() {}, warn() {}, error() {} };
 
 const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getPg().db);
   await seedClient(getPg().db, {
     id: 1,
     clientCode: "test-client",
@@ -262,7 +258,7 @@ test("an Organization change expands at processing time to a later cross-tree re
       {
         employmentId: 30,
         targetOrganizationCode: "TARGET",
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
       },
       { authorization: testFullOrganizationResponsibilityAuthorization },
     );
@@ -292,7 +288,7 @@ test.each(["responsibility", "employment"] as const)(
         {
           employmentId: 30,
           targetOrganizationCode: "TARGET",
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "head",
         },
         { authorization: testFullOrganizationResponsibilityAuthorization },
       );

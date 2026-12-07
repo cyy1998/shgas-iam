@@ -12,17 +12,17 @@ import {
   resolveOrganizationResponsibilityAssignmentTransition,
 } from "@backend/directory/domain/organization-responsibility";
 import {
+  OrganizationResponsibilityAssignmentCardinality as Cardinality,
   EmploymentStatus,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
 } from "@iam/contracts-core";
 
 describe("Organization Responsibility Assignment cardinality policy", () => {
-  test("classifies an occupied head slot by holder identity", () => {
+  test("classifies an occupied single slot by holder identity", () => {
     expect(() =>
       assertOrganizationResponsibilityAssignmentSlotAvailable({
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        assignmentCardinality: Cardinality.Single,
         employmentId: 10,
         existing: { id: 1, employmentId: 20 },
       }),
@@ -30,17 +30,17 @@ describe("Organization Responsibility Assignment cardinality policy", () => {
 
     expect(() =>
       assertOrganizationResponsibilityAssignmentSlotAvailable({
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        assignmentCardinality: Cardinality.Single,
         employmentId: 10,
         existing: { id: 1, employmentId: 10 },
       }),
     ).toThrow(OrganizationResponsibilityAssignmentDuplicateOpenError);
   });
 
-  test("classifies an occupied supervising slot as a duplicate", () => {
+  test("classifies an occupied multiple slot as a duplicate", () => {
     expect(() =>
       assertOrganizationResponsibilityAssignmentSlotAvailable({
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        assignmentCardinality: Cardinality.Multiple,
         employmentId: 10,
         existing: { id: 1, employmentId: 10 },
       }),
@@ -52,39 +52,56 @@ describe("Organization Responsibility Assignment cardinality policy", () => {
       getOrganizationResponsibilityOpenCardinalityViolation([
         {
           id: 1,
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "lead",
+          assignmentCardinality: Cardinality.Single,
           employmentId: 10,
         },
         {
           id: 2,
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "lead",
+          assignmentCardinality: Cardinality.Single,
           employmentId: 20,
         },
       ]),
-    ).toBe("multiple-heads");
+    ).toBe("single-cardinality-violated");
     expect(
       getOrganizationResponsibilityOpenCardinalityViolation([
         {
           id: 1,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "verifier",
+          assignmentCardinality: Cardinality.Multiple,
           employmentId: 10,
         },
         {
           id: 2,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "verifier",
+          assignmentCardinality: Cardinality.Multiple,
           employmentId: 10,
         },
       ]),
-    ).toBe("duplicate-supervising-holder");
+    ).toBe("duplicate-holder");
     expect(
       getOrganizationResponsibilityOpenCardinalityViolation([
         {
           id: 1,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "verifier",
+          assignmentCardinality: Cardinality.Multiple,
           employmentId: null,
         },
       ]),
     ).toBe("missing-employment");
+  });
+
+  test("independently counts each type even when a holder has several types", () => {
+    expect(
+      getOrganizationResponsibilityOpenCardinalityViolation([
+        { id: 1, typeCode: "lead", assignmentCardinality: Cardinality.Single, employmentId: 10 },
+        { id: 2, typeCode: "owner", assignmentCardinality: Cardinality.Single, employmentId: 10 },
+        { id: 3, typeCode: "reviewer", assignmentCardinality: Cardinality.Multiple, employmentId: 10 },
+        { id: 4, typeCode: "verifier", assignmentCardinality: Cardinality.Multiple, employmentId: 10 },
+        { id: 5, typeCode: "verifier", assignmentCardinality: Cardinality.Multiple, employmentId: 20 },
+      ]),
+    ).toBeNull();
   });
 
   test("reports parent lifecycle drift only for Open Assignments", () => {

@@ -7,6 +7,7 @@ import { createUserDocumentBuilder } from "@backend/documents/core/user/build/us
 import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import {
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization,
   seedOrgTree,
@@ -16,8 +17,8 @@ import {
 import {
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   PositionStatus,
@@ -43,7 +44,7 @@ describe("User Document build repository", () => {
     expect(dataset.responsibilityRows).toEqual([
       {
         employmentId: 100,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
         customAttributes: {},
         targetOrganization: {
           code: "TARGET",
@@ -182,6 +183,7 @@ describe("User Document build repository", () => {
 });
 
 async function seedResponsibility(db: DbClient) {
+  await seedDefaultOrganizationResponsibilityTypes(db);
   await seedUser(db, { id: 1, username: "user1", name: "User 1" });
   await seedPosition(db, {
     id: 10,
@@ -205,7 +207,8 @@ async function seedResponsibility(db: DbClient) {
   });
   await db.insert(organizationResponsibilityAssignments).values({
     employmentId: 100,
-    typeCode: OrganizationResponsibilityTypeCode.Head,
+    typeCode: "head",
+    openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
     targetOrganizationId: 31,
     status: OrganizationResponsibilityAssignmentStatus.Enable,
     startTime: new Date("2026-08-01T00:00:00.000Z"),

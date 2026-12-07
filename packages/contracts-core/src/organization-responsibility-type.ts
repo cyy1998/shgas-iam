@@ -1,26 +1,28 @@
-export enum OrganizationResponsibilityTypeCode {
-  Head = "head",
-  Supervising = "supervising",
-}
+import { z } from "zod";
 
 export enum OrganizationResponsibilityAssignmentCardinality {
   Single = "single",
   Multiple = "multiple",
 }
 
-export const ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG = Object.freeze([
-  Object.freeze({
-    code: OrganizationResponsibilityTypeCode.Head,
-    name: "负责人",
-    description: "对目标组织承担负责人责任。",
-    assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
-    displayOrder: 10,
-  }),
-  Object.freeze({
-    code: OrganizationResponsibilityTypeCode.Supervising,
-    name: "分管领导",
-    description: "对目标组织承担分管领导责任。",
-    assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
-    displayOrder: 20,
-  }),
-] as const);
+export const OrganizationResponsibilityTypeCodeSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,63}$/u, "编码须以小写字母开头，仅含小写字母、数字和下划线，最多 64 个字符");
+
+const ResponsibilityTypeTextSchema = z
+  .string()
+  .refine((text) => !text.includes("\0") && !/[\uD800-\uDFFF]/u.test(text), "文本包含无效字符");
+
+export const OrganizationResponsibilityTypeNameSchema = ResponsibilityTypeTextSchema.trim().min(1).max(128);
+export const OrganizationResponsibilityTypeDescriptionSchema = ResponsibilityTypeTextSchema.max(1024).nullable();
+
+export const OrganizationResponsibilityTypeSchema = z.object({
+  code: OrganizationResponsibilityTypeCodeSchema,
+  name: OrganizationResponsibilityTypeNameSchema,
+  description: OrganizationResponsibilityTypeDescriptionSchema,
+  assignmentCardinality: z.enum(OrganizationResponsibilityAssignmentCardinality),
+  displayOrder: z.int32(),
+  enabled: z.boolean(),
+});
+
+export type OrganizationResponsibilityTypeCode = z.infer<typeof OrganizationResponsibilityTypeCodeSchema>;

@@ -1,8 +1,11 @@
-import { OrganizationResponsibilityAssignmentCardinality } from "@iam/contracts-core";
+import {
+  type OrganizationResponsibilityAssignmentCardinality,
+  OrganizationResponsibilityTypeSchema,
+} from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
 import { boolean, check, integer, snakeCase, text, unique, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
-import { z } from "zod";
+import type { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
 
 export const ORGANIZATION_RESPONSIBILITY_TYPE_CODE_UNIQUE = "organization_responsibility_type_code_unique";
@@ -33,17 +36,20 @@ export const organizationResponsibilityTypes = snakeCase.table(
 );
 
 const typeSchemaRefinements = {
-  assignmentCardinality: () => z.enum(OrganizationResponsibilityAssignmentCardinality),
+  code: () => OrganizationResponsibilityTypeSchema.shape.code,
+  name: () => OrganizationResponsibilityTypeSchema.shape.name,
+  description: () => OrganizationResponsibilityTypeSchema.shape.description.unwrap(),
+  assignmentCardinality: () => OrganizationResponsibilityTypeSchema.shape.assignmentCardinality,
 };
 
 export const selectOrganizationResponsibilityTypeSchema = createSelectSchema(
   organizationResponsibilityTypes,
   typeSchemaRefinements,
 );
-export const insertOrganizationResponsibilityTypeSchema = createInsertSchema(
-  organizationResponsibilityTypes,
-  typeSchemaRefinements,
-).omit({ id: true, createTime: true, updateTime: true });
+export const insertOrganizationResponsibilityTypeSchema = createInsertSchema(organizationResponsibilityTypes, {
+  ...typeSchemaRefinements,
+  description: OrganizationResponsibilityTypeSchema.shape.description.optional(),
+}).omit({ id: true, createTime: true, updateTime: true });
 export const updateOrganizationResponsibilityTypeSchema = createUpdateSchema(
   organizationResponsibilityTypes,
   typeSchemaRefinements,

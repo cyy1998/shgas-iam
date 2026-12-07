@@ -11,7 +11,7 @@ import {
   requestAdminMutation,
   requestAdminQuery,
 } from "@backend/surfaces/admin/testing/admin-rpc";
-import { ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentCardinality } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { Hono } from "hono";
 import {
@@ -21,7 +21,15 @@ import {
 
 const scope = { rootOrganizationIds: [10, 20], organizationIds: [10, 11, 20, 21] };
 const assignment = { changed: true, result: { id: 41 } };
-const holder = { employmentId: 7, typeCode: OrganizationResponsibilityTypeCode.Head };
+const holder = { employmentId: 7, typeCode: "head" };
+const type = {
+  code: "safety_owner",
+  name: "安全负责人",
+  description: null,
+  assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
+  displayOrder: 0,
+  enabled: true,
+};
 const page = { items: [], nextCursor: "40" };
 
 function fixture(roles = ["iam:hr-admin"], hrScope: typeof scope | null = scope) {
@@ -36,10 +44,21 @@ function fixture(roles = ["iam:hr-admin"], hrScope: typeof scope | null = scope)
   const detail = mock<CreateOrganizationResponsibilityAdapterDeps["service"]["detailAssignment"]>(async () => {
     throw new Error("Unexpected Assignment detail lookup");
   });
+  const typeCommands = {
+    createType: mock(async () => ({ changed: true, result: type })),
+    updateType: mock(async () => ({ changed: true, result: null })),
+    setTypeEnabled: mock(async () => ({ changed: true, result: null })),
+  };
   const adapter = createOrganizationResponsibilityAdapter({
     createAssignment: { execute: create },
     manageAssignmentLifecycle: { execute: change },
-    service: { listAssignments: list, searchAssignments: search, detailAssignment: detail },
+    typeCommands,
+    service: {
+      listTypes: async () => [type],
+      listAssignments: list,
+      searchAssignments: search,
+      detailAssignment: detail,
+    },
   });
   const policy = createAdminAuthorizationPolicy({
     hrAdministrationScopeResolver: { resolveForActor: async () => hrScope },
@@ -54,12 +73,12 @@ function fixture(roles = ["iam:hr-admin"], hrScope: typeof scope | null = scope)
     requestAdminQuery(app, `admin.organizationResponsibility.${procedure}`, input);
   const mutate = (procedure: string, input: object) =>
     requestAdminMutation(app, `admin.organizationResponsibility.${procedure}`, input);
-  return { adapter, create, change, list, search, query, mutate };
+  return { adapter, create, change, list, search, query, mutate, typeCommands };
 }
 
-test("serves the catalog and denies actors without scope", async () => {
+test("serves configured types and denies actors without scope", async () => {
   const { query, mutate } = fixture();
-  expect(await readAdminResult(await query("listTypes"))).toEqual(ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG);
+  expect(await readAdminResult(await query("listTypes"))).toEqual([type]);
   expect((await mutate("listTypes", {})).status).toBe(405);
   expect((await fixture(["iam:user"], null).query("listTypes")).status).toBe(403);
   for (const denied of [fixture(["iam:user"], null), fixture(["iam:hr-admin"], null)]) {
@@ -91,7 +110,7 @@ test("passes scoped pagination and filters", async () => {
   const input = {
     targetOrganizationCode: "TARGET",
     employmentId: 7,
-    typeCode: OrganizationResponsibilityTypeCode.Head,
+    typeCode: "head",
     userText: "Holder",
     lifecycle: "all" as const,
     cursor: "41",
@@ -123,4 +142,24 @@ test("maps lifecycle commands and their domain conflict over tRPC", async () => 
   expect(await trpc.json()).toMatchObject({
     error: { data: { code: "CONFLICT", serviceCode: DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen } },
   });
+});
+
+test("restricts all type mutations to full administrators", async () => {
+  const hr = fixture();
+  const admin = fixture(["iam:admin"], null);
+  const { code, name, assignmentCardinality } = type;
+  const operations = {
+    createType: { code, name, assignmentCardinality },
+    updateType: { code, patch: { name } },
+    setTypeEnabled: { code, enabled: false },
+  };
+  for (const operation of ["createType", "updateType", "setTypeEnabled"] as const) {
+    expect((await hr.mutate(operation, operations[operation])).status).toBe(403);
+    expect(hr.typeCommands[operation]).not.toHaveBeenCalled();
+    expect((await admin.mutate(operation, operations[operation])).status).toBe(200);
+    expect(admin.typeCommands[operation]).toHaveBeenCalledWith(
+      operations[operation],
+      expect.objectContaining({ actorUserId: 7 }),
+    );
+  }
 });

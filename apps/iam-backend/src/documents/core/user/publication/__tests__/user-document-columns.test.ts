@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { organization, publication, publicationRow } from "../../__tests__/document-fixture";
 import { clientRoleBucketKey, type PublishedUserDocument } from "../../document";
 import { parsePublishedUserDocumentRow, userDocumentPublicationValues } from "../user-document-columns";
@@ -21,11 +20,11 @@ function richPublication(): LivePublishedUserDocument {
           position: { code: "ENG", name: "Engineer" },
           responsibilities: [
             {
-              type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+              type: { code: "head", name: "负责人" },
               targetOrganization: { ...organization("TARGET-A"), customAttributes: { level: 1 } },
             },
             {
-              type: { code: OrganizationResponsibilityTypeCode.Supervising, name: "分管领导" },
+              type: { code: "supervising", name: "分管领导" },
               targetOrganization: { ...organization("TARGET-B"), customAttributes: { active: false } },
             },
           ],

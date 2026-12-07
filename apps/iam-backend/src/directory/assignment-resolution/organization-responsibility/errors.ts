@@ -24,6 +24,8 @@ export interface ResolveHolderEmploymentIdsByTypesInput {
 
 export type OrganizationResponsibilityIntegrityFailureReason =
   | "assignment-type-unknown"
+  | "assignment-type-disabled"
+  | "assignment-type-cardinality-mismatch"
   | "assignment-status-unknown"
   | "holder-employment-missing"
   | "holder-employment-status-unknown"
@@ -34,8 +36,8 @@ export type OrganizationResponsibilityIntegrityFailureReason =
   | "target-organization-missing"
   | "target-organization-status-unknown"
   | "target-organization-not-effective"
-  | "head-cardinality-violated"
-  | "supervising-holder-duplicated";
+  | "single-cardinality-violated"
+  | "duplicate-holder";
 
 export class OrganizationResponsibilityIntegrityError extends Error {
   readonly code = "ORGANIZATION_RESPONSIBILITY_INTEGRITY_FAILED";

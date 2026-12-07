@@ -668,6 +668,7 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
   const organizationResponsibilityAdapter = createOrganizationResponsibilityAdapter({
     createAssignment: useCases.organizationResponsibility.createAssignment,
     manageAssignmentLifecycle: useCases.organizationResponsibility.manageAssignmentLifecycle,
+    typeCommands: useCases.organizationResponsibility,
     service: services.organizationResponsibility,
   });
   const positionAdapter = createPositionAdapter({

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { organization, publication } from "@backend/documents/core/user/__tests__/document-fixture";
 import type { PublishedUserDocument } from "@backend/documents/core/user/document";
 import { createUserDocumentRowRepository } from "@backend/documents/core/user/publication/user-document-row.repository";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { resetUserDocuments } from "../../support/documents-testkit";
 import { createPostgresTestHarness, type PostgresTestHarness } from "../support/postgres-test-harness";
@@ -62,7 +61,7 @@ test("bulk publication clears every live column when the same row becomes a tomb
       position: { code: "position", name: "Position" },
       responsibilities: [
         {
-          type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+          type: { code: "head", name: "负责人" },
           targetOrganization: { ...organization("target"), customAttributes: { floor: 0 } },
         },
       ],

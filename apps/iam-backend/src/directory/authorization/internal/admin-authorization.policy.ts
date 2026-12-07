@@ -491,7 +491,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
           user: { create: allowedDecision },
           employment: { create: allowedDecision },
           organization: { createRoot: allowedDecision },
-          organizationResponsibility: { create: allowedDecision },
+          organizationResponsibility: { create: allowedDecision, manageTypes: allowedDecision },
           position: {
             create: allowedDecision,
             edit: allowedDecision,
@@ -513,6 +513,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         employment: { create: hasHrCapability ? allowedDecision : actionNotGrantedDecision },
         organization: { createRoot: actionNotGrantedDecision },
         organizationResponsibility: {
+          manageTypes: actionNotGrantedDecision,
           create: hasHrCapability ? allowedDecision : actionNotGrantedDecision,
         },
         position: {
