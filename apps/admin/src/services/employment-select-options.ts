@@ -1,5 +1,7 @@
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
-import { EmploymentStatus } from "@iam/contracts-core";
+import { searchPositions } from "@admin/services/position";
+import { EmploymentStatus, PositionStatus } from "@iam/contracts-core";
+import { message } from "antd";
 
 type SelectRequestParams = {
   keyWords?: string;
@@ -43,15 +45,20 @@ async function requestEmploymentOptionsWithFormatter(
 ) {
   const text = params.keyWords?.trim();
   if (!text) return [];
-  const res = await searchEmployments({
-    pageNum: 1,
-    pageSize: 20,
-    conditions: {
-      fuzzyConditions: { text },
-      exactConditions: { statuses: [EmploymentStatus.Enable] },
-    },
-  });
-  return res.result.map(formatter);
+  try {
+    const res = await searchEmployments({
+      pageNum: 1,
+      pageSize: 20,
+      conditions: {
+        fuzzyConditions: { text },
+        exactConditions: { statuses: [EmploymentStatus.Enable] },
+      },
+    });
+    return res.result.map(formatter);
+  } catch {
+    message.error("任职选项加载失败，请重试");
+    return [];
+  }
 }
 
 export function requestEmploymentOptions(params: SelectRequestParams) {
@@ -60,4 +67,22 @@ export function requestEmploymentOptions(params: SelectRequestParams) {
 
 export function requestEmploymentOptionsWithoutId(params: SelectRequestParams) {
   return requestEmploymentOptionsWithFormatter(params, formatEmploymentOptionWithoutId);
+}
+
+export async function requestActivePositionOptions({ keyWords }: SelectRequestParams) {
+  const text = keyWords?.trim();
+  try {
+    const result = await searchPositions({
+      pageNum: 1,
+      pageSize: 50,
+      conditions: {
+        fuzzyConditions: text ? { text } : {},
+        exactConditions: { statuses: [PositionStatus.Enable] },
+      },
+    });
+    return result.result.map(({ posName, posCode }) => ({ label: `${posName} (${posCode})`, value: posCode }));
+  } catch {
+    message.error("岗位选项加载失败，请重试");
+    return [];
+  }
 }

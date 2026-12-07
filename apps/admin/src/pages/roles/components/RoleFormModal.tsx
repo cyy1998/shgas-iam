@@ -48,6 +48,7 @@ export default function RoleFormModal({ open, onOpenChange, onSuccess }: Props) 
   return (
     <ModalForm<RoleFormValues>
       form={form}
+      clearOnDestroy
       name="role-form"
       title="新建角色"
       open={open}
@@ -102,13 +103,14 @@ export default function RoleFormModal({ open, onOpenChange, onSuccess }: Props) 
           name="clientCode"
           label="所属应用"
           showSearch
+          debounceTime={300}
           rules={[{ required: true, message: "请选择所属应用" }]}
           fieldProps={{
             filterOption: false,
             placeholder: "输入应用名称或编码搜索",
             showSearch: true,
           }}
-          request={(params) => requestClientOptions(params)}
+          request={requestClientOptions}
         />
       )}
       <ProFormText

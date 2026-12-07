@@ -310,3 +310,21 @@ it("keeps employment history read-only and exits an edit when row actions withdr
     { procedure: "admin.employment.pause", input: { id: employment.id } },
   ]);
 });
+
+it("retries the initial user detail read from its drawer", async () => {
+  let available = false;
+  const { calls, user: operator } = renderUsers({
+    "admin.user.detail": () => (available ? user : rpcFailure(503, undefined, "用户详情暂不可用")),
+  });
+  const row = within(await screen.findByRole("row", { name: /张三/ }));
+  await operator.click(row.getByRole("button", { name: "查看" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const alert = await drawer.findByRole("alert");
+  expect(alert).toHaveTextContent("用户详情加载失败");
+
+  available = true;
+  await operator.click(within(alert).getByRole("button", { name: /重\s*试/ }));
+  expect(await drawer.findByRole("region", { name: "基本信息" })).toBeVisible();
+  expect(drawer.queryByRole("alert")).not.toBeInTheDocument();
+  expect(calls("admin.user.detail")).toEqual([{ username: user.username }, { username: user.username }]);
+});

@@ -1,5 +1,8 @@
+import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import OrganizationResponsibilityAssignmentsPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityAssignmentsPage";
+import OrganizationResponsibilityTypeCatalogPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityTypeCatalogPage";
 import {
+  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
@@ -98,6 +101,7 @@ it("selects a real organization and Employment in the global create form", { tim
   fireEvent.click(option);
   fireEvent.click(dialog.getByRole("button", { name: /确\s*定|提交/ }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(await screen.findByText("责任任命已创建")).toBeVisible();
   expect(inputs("createAssignment")).toEqual([{ orgCode: "FIN", typeCode: "supervising", employmentId: 42 }]);
   await waitFor(() => expect(inputs("searchAssignments")).toHaveLength(2));
 });
@@ -159,6 +163,8 @@ it("preserves page and filters in the detail link, then resets the page when fil
   });
   const scoped = { targetOrganizationCode: "FIN", employmentId: 42, userText: "张三" };
   expect(await screen.findByText("财务部 (FIN)")).toBeVisible();
+  const search = screen.getByRole("searchbox", { name: "搜索责任用户" });
+  fireEvent.change(search, { target: { value: "未提交的搜索" } });
   fireEvent.click(await screen.findByRole("button", { name: "详情" }));
   const details = within(await screen.findByRole("dialog"));
   expect(await details.findByText("财务部（FIN）")).toBeVisible();
@@ -180,9 +186,25 @@ it("preserves page and filters in the detail link, then resets the page when fil
     ]),
   );
   fireEvent.click(details.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByRole("searchbox", { name: "搜索责任用户" })).toBe(search);
+  expect(search).toHaveValue("未提交的搜索");
+  expect(inputs("searchAssignments")).toHaveLength(1);
+  expect(new URLSearchParams(router.state.location.search).get("page")).toBe("2");
+
+  fireEvent.click(screen.getByRole("button", { name: "页 3" }));
+  await waitFor(() => expect(inputs("searchAssignments").at(-1)).toMatchObject({ pageNum: 3, pageSize: 10 }));
+  expect(new URLSearchParams(router.state.location.search).get("page")).toBe("3");
+  await act(async () => router.navigate("?target=FIN&employment=42&user=zhangsan&pageSize=50"));
+  await waitFor(() =>
+    expect(inputs("searchAssignments").at(-1)).toMatchObject({ userText: "zhangsan", pageNum: 1, pageSize: 50 }),
+  );
+  expect(search).toHaveValue("zhangsan");
+  await act(async () => router.navigate("?target=FIN&employment=42&user=张三&page=2&pageSize=10"));
+  await waitFor(() => expect(inputs("searchAssignments").at(-1)).toMatchObject({ pageNum: 2, pageSize: 10 }));
 
   await selectAntdOption(screen.getByRole("combobox", { name: "责任类型" }), "分管领导");
-  const filtered = { ...scoped, typeCode: "supervising", pageNum: 1, pageSize: 20 };
+  const filtered = { ...scoped, typeCode: "supervising", pageNum: 1, pageSize: 10 };
   await waitFor(() => expect(inputs("searchAssignments").at(-1)).toEqual({ ...filtered, lifecycle: "open" }));
   await selectAntdOption(screen.getByRole("combobox", { name: "生命周期" }), "已结束");
   await waitFor(() => expect(inputs("searchAssignments").at(-1)).toEqual({ ...filtered, lifecycle: "ended" }));
@@ -195,13 +217,14 @@ it("preserves page and filters in the detail link, then resets the page when fil
       typeCode: "supervising",
       lifecycle: "ended",
       pageNum: 1,
-      pageSize: 20,
+      pageSize: 10,
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   await waitFor(() =>
-    expect(inputs("searchAssignments").at(-1)).toEqual({ lifecycle: "open", pageNum: 1, pageSize: 20 }),
+    expect(inputs("searchAssignments").at(-1)).toEqual({ lifecycle: "open", pageNum: 1, pageSize: 10 }),
   );
+  expect(new URLSearchParams(router.state.location.search).get("pageSize")).toBe("10");
 });
 
 it("rejects an ended detail linked under open filters", async () => {
@@ -253,6 +276,9 @@ it.each([true, false])(
     expect(await screen.findByRole("cell", { name: "启用" })).toBeVisible();
     fireEvent.click(await button("结束任命"));
     expect(await screen.findByText(/结束后不可恢复/)).toBeVisible();
+    expect(screen.getByText("目标组织：财务部（FIN）")).toBeVisible();
+    expect(screen.getByText(/责任类型：.*head/)).toBeVisible();
+    expect(screen.getByText(/持有人：张三（zhangsan）/)).toBeVisible();
     expect(inputs("endAssignment")).toEqual([]);
     fireEvent.click(await screen.findByRole("button", { name: "确认结束" }));
     expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
@@ -345,4 +371,76 @@ it("shows deleted references in ended history without exposing lifecycle actions
   for (const label of labels) expect(drawer.getByText(`${label}（已删除）`)).toBeVisible();
   expect(drawer.queryByRole("button", { name: /暂停任命|恢复任命|结束任命/ })).not.toBeInTheDocument();
   expect(inputs("detailAssignment")).toEqual([{ id: 102 }]);
+});
+
+it("keeps the loaded assignment visible while a failed background refresh can be retried", async () => {
+  const failure = rpcFailure(503, undefined, "暂时无法读取任命");
+  const refreshing = Promise.withResolvers<typeof failure>();
+  const nextDetail = { ...assignment, status: paused, allowedActions: responsibilityAllowedActions(paused) };
+  let reads = 0;
+  const { inputs, user } = mountAssignments("?assignment=101", {
+    "admin.organizationResponsibility.detailAssignment": () => {
+      reads += 1;
+      if (reads === 1) return assignment;
+      return reads === 2 ? refreshing.promise : nextDetail;
+    },
+    "admin.organizationResponsibility.pauseAssignment": () => ({ changed: true, result: null }),
+  });
+
+  const drawer = within(await screen.findByRole("dialog"));
+  await user.click(await drawer.findByRole("button", { name: "暂停任命" }));
+  await waitFor(() => expect(inputs("detailAssignment")).toHaveLength(2));
+  expect(drawer.getByText("张三（zhangsan）")).toBeVisible();
+  await act(async () => refreshing.resolve(failure));
+  expect(await drawer.findByText("暂时无法读取任命")).toBeVisible();
+  expect(drawer.getByText("张三（zhangsan）")).toBeVisible();
+  await user.click(drawer.getByRole("button", { name: /重\s*试/ }));
+  expect(await drawer.findByRole("button", { name: "恢复任命" })).toBeVisible();
+  expect(inputs("pauseAssignment")).toEqual([{ id: 101 }]);
+});
+
+it("retries a failed responsibility type catalog read", async () => {
+  let retry = false;
+  server.use(
+    mockAdminRpc({
+      "admin.organizationResponsibility.listTypes": () =>
+        retry ? ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG : rpcFailure(503, undefined, "责任类型目录暂不可用"),
+    }).handler,
+  );
+  const { user } = render(<OrganizationResponsibilityTypeCatalogPage />);
+  expect(await screen.findByText("责任类型目录暂不可用")).toBeVisible();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  retry = true;
+  await user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  expect(await screen.findByRole("cell", { name: "head" })).toBeVisible();
+});
+
+it("clears responsibility results on employment change and allows retry for the new employment", async () => {
+  let available = false;
+  const rpc = mockAdminRpc({
+    "admin.organizationResponsibility.searchAssignments": ({ employmentId }) => {
+      if (employmentId === 42) return { items: [assignment] };
+      return available ? { items: [] } : rpcFailure(503);
+    },
+  });
+  server.use(rpc.handler);
+  const { rerender, user } = render(<EmploymentResponsibilitySummary employmentId={42} />);
+  expect(await screen.findByRole("link", { name: "财务部" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("employment=42&lifecycle=open&assignment=101"),
+  );
+
+  rerender(<EmploymentResponsibilitySummary employmentId={43} />);
+  expect(screen.queryByRole("link", { name: "财务部" })).not.toBeInTheDocument();
+  expect(await screen.findByText("组织责任加载失败")).toBeVisible();
+  available = true;
+  await user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  expect(await screen.findByText("暂无组织责任")).toBeVisible();
+  expect(screen.getByRole("link", { name: "查看全部组织责任" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("employment=43"),
+  );
+  expect(rpc.requests.map(({ input }) => input)).toEqual(
+    [42, 43, 43].map((employmentId) => ({ employmentId, lifecycle: "open", limit: 20 })),
+  );
 });

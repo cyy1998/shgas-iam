@@ -15,8 +15,11 @@ export default function AvatarDropdown({ children }: { children: ReactElement })
           },
           { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
         ],
-        onClick: ({ key }) => {
+        onClick: ({ key, domEvent }) => {
           if (key === "logout") logout();
+          if (key === "profile" && !(domEvent.target instanceof Element && domEvent.target.closest("a"))) {
+            window.location.assign("/portal/userInfo");
+          }
         },
       }}
     >

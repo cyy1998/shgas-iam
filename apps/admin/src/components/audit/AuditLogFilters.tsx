@@ -129,8 +129,23 @@ export default function AuditLogFilters({
               placeholder={placeholder}
               allowClear
               value={drafts[key] ?? values[key] ?? ""}
-              onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))}
-              onSearch={(value) => update({ [key]: value.trim() || undefined })}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "" && values[key] !== undefined) {
+                  setDrafts((current) => ({ ...current, [key]: undefined }));
+                  update({ [key]: undefined });
+                  return;
+                }
+                setDrafts((current) => ({ ...current, [key]: value }));
+              }}
+              onSearch={(value, _event, info) => {
+                if (info?.source === "clear") return;
+                const pending = { ...drafts, [key]: value };
+                update(
+                  Object.fromEntries(Object.entries(pending).map(([key, text]) => [key, text?.trim() || undefined])),
+                );
+                setDrafts({});
+              }}
             />
           ))}
         </div>

@@ -200,7 +200,7 @@ function FieldComparison({
                   />
                 )}
               </div>
-              {field.reference && typeof value === "string" && (
+              {field.reference && typeof value === "string" && value !== "" && (
                 <ReferenceStatus kind={field.reference} code={value} clientCode={clientCode} />
               )}
             </div>
@@ -276,7 +276,7 @@ function ConditionValueInput({
       placeholder={field.reference ? "输入精确编码" : "输入精确值"}
       value={typeof value === "string" ? value : ""}
       disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value || undefined)}
     />
   );
 }

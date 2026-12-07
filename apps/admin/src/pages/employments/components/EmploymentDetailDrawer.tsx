@@ -15,8 +15,22 @@ import {
   updateEmployment,
 } from "@admin/services/employment";
 import { StopOutlined, SwapOutlined } from "@ant-design/icons";
-import { Descriptions, Drawer, Empty, message, Skeleton, Space, Tabs, Tag, Typography, theme } from "antd";
-import { useEffect, useState } from "react";
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Drawer,
+  Modal,
+  message,
+  Skeleton,
+  Space,
+  Tabs,
+  Tag,
+  Typography,
+  theme,
+} from "antd";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useBlocker } from "react-router";
 import EmploymentEditForm from "./EmploymentEditForm";
 
 type Props = {
@@ -63,47 +77,105 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
   const { token } = theme.useToken();
   const [detail, setDetail] = useState<EmploymentDetailVo | null>(null);
   const [loading, setLoading] = useState(open && employmentId !== null);
+  const [loadError, setLoadError] = useState<{ title: string; description: string }>();
+  const detailRequestIdRef = useRef(0);
+  const mountedRef = useRef(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const discardConfirmationOpen = useRef(false);
   const [activeTab, setActiveTab] = useState("details");
   const [transferOpen, setTransferOpen] = useState(false);
   const canEditPeriod = detail?.allowedActions.editPeriod.allowed ?? false;
   const canEditDescription = detail?.allowedActions.editDescription.allowed ?? false;
 
-  const loadDetail = async () => {
-    if (employmentId === null) return;
-    const nextDetail = await getEmployment(employmentId);
-    setDetail(nextDetail);
-    if (!nextDetail.allowedActions.editPeriod.allowed && !nextDetail.allowedActions.editDescription.allowed) {
-      setEditing(false);
-    }
-  };
+  const confirmDiscard = useCallback(
+    (onDiscard: () => void, onCancel?: () => void) => {
+      if (saving || discardConfirmationOpen.current) {
+        onCancel?.();
+        return;
+      }
+      if (!dirty) {
+        onDiscard();
+        return;
+      }
+      discardConfirmationOpen.current = true;
+      Modal.confirm({
+        title: "放弃未保存的修改？",
+        content: "任职信息的修改尚未保存，离开后将丢失。",
+        okText: "放弃修改",
+        cancelText: "继续编辑",
+        okType: "danger",
+        onOk: () => {
+          discardConfirmationOpen.current = false;
+          setDirty(false);
+          onDiscard();
+        },
+        onCancel: () => {
+          discardConfirmationOpen.current = false;
+          onCancel?.();
+        },
+      });
+    },
+    [dirty, saving],
+  );
 
   useEffect(() => {
-    if (!open || employmentId === null) return;
-
-    let cancelled = false;
-    getEmployment(employmentId)
-      .then((nextDetail) => {
-        if (!cancelled) setDetail(nextDetail);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          message.error(err instanceof Error ? err.message : "加载详情失败");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
+    if (!open || (!dirty && !saving)) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
     };
-  }, [open, employmentId]);
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [open, dirty, saving]);
 
-  const refresh = async () => {
-    await loadDetail();
-    await onChanged?.();
+  const blocker = useBlocker(open && (dirty || saving));
+  useEffect(() => {
+    if (blocker.state === "blocked") confirmDiscard(blocker.proceed, blocker.reset);
+  }, [blocker, confirmDiscard]);
+
+  const loadDetail = useCallback(
+    async (errorTitle = "雇佣详情加载失败") => {
+      if (!open || employmentId === null || !mountedRef.current) return;
+      const requestId = ++detailRequestIdRef.current;
+      setLoading(true);
+      try {
+        const nextDetail = await getEmployment(employmentId);
+        if (requestId !== detailRequestIdRef.current) return;
+        setDetail(nextDetail);
+        setLoadError(undefined);
+        if (!nextDetail.allowedActions.editPeriod.allowed && !nextDetail.allowedActions.editDescription.allowed) {
+          setEditing(false);
+          setDirty(false);
+        }
+      } catch (error) {
+        if (requestId === detailRequestIdRef.current) {
+          setLoadError({ title: errorTitle, description: error instanceof Error ? error.message : "请稍后重试" });
+        }
+      } finally {
+        if (requestId === detailRequestIdRef.current) setLoading(false);
+      }
+    },
+    [employmentId, open],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadDetail();
+    return () => {
+      mountedRef.current = false;
+      detailRequestIdRef.current += 1;
+    };
+  }, [loadDetail]);
+
+  const refresh = async (errorTitle = "操作已完成，但详情刷新失败") => {
+    await loadDetail(errorTitle);
+    try {
+      await onChanged?.();
+    } catch {
+      message.warning("操作已完成，但列表刷新失败");
+    }
   };
 
   const saveEdit = async (data: EmploymentUpdateParams) => {
@@ -121,16 +193,8 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
         return;
       }
       setEditing(false);
-      try {
-        await loadDetail();
-      } catch (error) {
-        message.error(`任职已保存，但详情刷新失败：${error instanceof Error ? error.message : "请稍后重试"}`);
-      }
-      try {
-        await onChanged?.();
-      } catch (error) {
-        message.error(`任职已保存，但列表刷新失败：${error instanceof Error ? error.message : "请稍后重试"}`);
-      }
+      setDirty(false);
+      await refresh("任职已保存，但详情刷新失败");
     } finally {
       setSaving(false);
     }
@@ -140,9 +204,7 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
     <Drawer
       size={840}
       open={open}
-      onClose={() => {
-        if (!saving) onClose();
-      }}
+      onClose={() => confirmDiscard(onClose)}
       closable={!saving}
       keyboard={!saving}
       mask={{ closable: !saving }}
@@ -209,7 +271,19 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
       }
     >
       {loading && !detail ? <Skeleton active /> : null}
-      {!loading && !detail ? <Empty /> : null}
+      {loadError && (
+        <Alert
+          type={detail ? "warning" : "error"}
+          showIcon
+          title={loadError.title}
+          description={loadError.description}
+          action={
+            <Button loading={loading} onClick={() => loadDetail(loadError.title)}>
+              重试
+            </Button>
+          }
+        />
+      )}
       {detail && (
         <>
           <Tabs
@@ -284,7 +358,8 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
                           canEditDescription={canEditDescription}
                           saving={saving}
                           onSave={saveEdit}
-                          onCancel={() => setEditing(false)}
+                          onCancel={() => confirmDiscard(() => setEditing(false))}
+                          onDirtyChange={setDirty}
                         />
                       )}
                       <div className={styles["role-row"]}>

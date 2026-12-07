@@ -2,7 +2,13 @@ import type { ComponentType } from "react";
 import { Navigate, type RouteObject } from "react-router";
 import AdminLayout from "./AdminLayout";
 import { AdminSessionBoundary, RequireCapability } from "./AdminSessionBoundary";
-import { ADMIN_MANAGEMENT_ROUTE_REGISTRY, type AdminManagementPath, HR_MANUAL_PATH } from "./admin-route-registry";
+import { useAccess } from "./admin-access";
+import {
+  ADMIN_MANAGEMENT_ROUTE_REGISTRY,
+  type AdminManagementPath,
+  getAdminRouteAccess,
+  HR_MANUAL_PATH,
+} from "./admin-route-registry";
 import { adminSessionRouteId, loadAdminSession } from "./admin-session";
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
@@ -32,20 +38,25 @@ const managementPages = {
   "/audit-logs": { lazy: lazyPage(() => import("./pages/audit-logs")) },
 } satisfies Record<AdminManagementPath, RouteObject>;
 
-const managementRoutes: RouteObject[] = Object.keys(ADMIN_MANAGEMENT_ROUTE_REGISTRY).map((key) => {
-  const path = key as AdminManagementPath;
-  return {
-    path,
-    element: <RequireCapability path={path} />,
-    children: [{ index: true, ...managementPages[path] }],
-  };
-});
+const managementPaths = Object.keys(ADMIN_MANAGEMENT_ROUTE_REGISTRY) as AdminManagementPath[];
+const managementRoutes: RouteObject[] = managementPaths.map((path) => ({
+  path,
+  element: <RequireCapability path={path} />,
+  children: [{ index: true, ...managementPages[path] }],
+}));
+
+function AdminIndexRedirect() {
+  const access = useAccess();
+  const destination = managementPaths.find((path) => access[getAdminRouteAccess(path)]);
+  return <Navigate to={destination ?? "/403"} replace />;
+}
 
 export const adminRoutes: RouteObject[] = [
   {
     id: adminSessionRouteId,
     loader: loadAdminSession,
-    shouldRevalidate: () => false,
+    shouldRevalidate: ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
+      currentUrl.href === nextUrl.href && defaultShouldRevalidate,
     Component: AdminSessionBoundary,
     hydrateFallbackElement: <div />,
     children: [
@@ -53,7 +64,7 @@ export const adminRoutes: RouteObject[] = [
       {
         Component: AdminLayout,
         children: [
-          { index: true, element: <Navigate to="/users" replace /> },
+          { index: true, Component: AdminIndexRedirect },
           ...managementRoutes,
           { path: "/403", lazy: lazyPage(() => import("./pages/403")) },
           { path: "*", element: <Navigate to="/403" replace /> },

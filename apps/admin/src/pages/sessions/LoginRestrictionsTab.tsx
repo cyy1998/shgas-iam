@@ -1,5 +1,5 @@
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
-import { requestUserOptions } from "@admin/pages/sessions/session-selectors";
+import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
   LoginRestrictionListError,
   LoginRestrictionListErrorKind,
@@ -10,6 +10,7 @@ import {
   listLoginRestrictions,
   releaseLoginRestriction,
 } from "@admin/services/session-management";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space } from "antd";
 import { useEffect, useRef, useState } from "react";
@@ -48,16 +49,27 @@ function RemainingTime(props: { initialSeconds: number }) {
 
 export default function LoginRestrictionsTab() {
   const actionRef = useRef<ActionType>(undefined);
+  const requestSequenceRef = useRef(0);
+  const releasingUserIdRef = useRef<number | null>(null);
   const [filterUserId, setFilterUserId] = useState<number>();
   const [loadError, setLoadError] = useState<LoginRestrictionListErrorKindValue | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
+
+  useEffect(
+    () => () => {
+      requestSequenceRef.current += 1;
+    },
+    [],
+  );
 
   const refreshRestrictions = () => {
     actionRef.current?.reload();
   };
 
   const executeRelease = async (userId: number) => {
+    if (releasingUserIdRef.current !== null) return;
+    releasingUserIdRef.current = userId;
     setReleasingUserId(userId);
     try {
       const result = await releaseLoginRestriction({ userId });
@@ -77,6 +89,7 @@ export default function LoginRestrictionsTab() {
         message.error("临时登录限制解除失败");
       }
     } finally {
+      releasingUserIdRef.current = null;
       setReleasingUserId(null);
     }
   };
@@ -84,8 +97,7 @@ export default function LoginRestrictionsTab() {
   const confirmRelease = (restriction: LoginRestrictionListItem) => {
     Modal.confirm({
       title: "确认解除临时登录限制？",
-      content:
-        "解除会同时清除临时登录限制和当前失败历史，不会创建白名单或宽限期；之后发生的新失败会立即重新计数。此操作不会撤销、创建、续期或恢复任何已有 Principal Session。",
+      content: `目标用户：${formatSessionUser(restriction.user)}。解除会同时清除临时登录限制和当前失败历史，不会创建白名单或宽限期；之后发生的新失败会立即重新计数。此操作不会撤销、创建、续期或恢复任何已有 Principal Session。`,
       okText: "确认解除",
       okType: "danger",
       cancelText: "取消",
@@ -152,6 +164,7 @@ export default function LoginRestrictionsTab() {
           size="small"
           style={{ paddingInline: 0, fontWeight: 500 }}
           danger
+          disabled={releasingUserId !== null}
           loading={releasingUserId === restriction.user.id}
           onClick={() => confirmRelease(restriction)}
         >
@@ -196,7 +209,12 @@ export default function LoginRestrictionsTab() {
                 showSearch: true,
                 filterOption: false,
                 value: filterUserId,
-                onChange: setFilterUserId,
+                onChange: (userId) => {
+                  if (userId === filterUserId) return;
+                  requestSequenceRef.current += 1;
+                  resetTableToFirstPage(actionRef);
+                  setFilterUserId(userId);
+                },
               }}
             />
           </div>
@@ -214,6 +232,7 @@ export default function LoginRestrictionsTab() {
           showSizeChanger: true,
         }}
         request={async (params) => {
+          const sequence = ++requestSequenceRef.current;
           const {
             current = 1,
             pageSize = 20,
@@ -231,14 +250,26 @@ export default function LoginRestrictionsTab() {
               pageNum: current,
               pageSize,
             });
+            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
             setLoadError(null);
             setRestrictionRows(response.result);
+            const fallback = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: response.total,
+              itemCount: response.result.length,
+            });
+            if (fallback !== null && fallback < current) {
+              actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
+              return { data: [], total: response.total, success: false };
+            }
             return {
               data: response.result,
               total: response.total,
               success: true,
             };
           } catch (error) {
+            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
             setLoadError(
               error instanceof LoginRestrictionListError ? error.kind : LoginRestrictionListErrorKind.RequestFailed,
             );

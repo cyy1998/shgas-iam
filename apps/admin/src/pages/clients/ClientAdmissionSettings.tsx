@@ -57,11 +57,15 @@ export function ClientAdmissionSettings({
   const [busy, setBusy] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserOption>();
   const [options, setOptions] = useState<UserOption[]>([]);
+  const [searchKeyword, setSearchKeyword] = useState("");
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<ClientAdmissionPreview>();
   const [operationNotice, setOperationNotice] = useState<string>();
   const [invalidCondition, setInvalidCondition] = useState(false);
   const searchRequest = useRef(0);
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const loadRequest = useRef(0);
+  const mounted = useRef(false);
 
   const receivePolicy = useCallback((value: ClientAdmissionPolicy, preserveDraft: boolean) => {
     setPolicy(value);
@@ -74,22 +78,29 @@ export function ClientAdmissionSettings({
   }, []);
   const load = useCallback(
     async (preserveDraft = false) => {
+      if (!mounted.current) return;
+      const request = ++loadRequest.current;
       setAllowedActions(undefined);
       try {
         const detail = await clientAdmissionService.detail(clientCode);
+        if (request !== loadRequest.current) return;
         receivePolicy(detail, preserveDraft);
         setAllowedActions(detail.allowedActions);
         setLoadFailed(false);
       } catch {
-        setLoadFailed(true);
+        if (request === loadRequest.current) setLoadFailed(true);
       }
     },
     [clientCode, receivePolicy],
   );
   useEffect(() => {
+    mounted.current = true;
     void load();
     return () => {
+      mounted.current = false;
+      loadRequest.current++;
       searchRequest.current++;
+      clearTimeout(searchTimer.current);
     };
   }, [load]);
 
@@ -97,25 +108,31 @@ export function ClientAdmissionSettings({
   const dirty = filter === undefined ? draft !== savedDraft : JSON.stringify(filter) !== JSON.stringify(policy?.filter);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  async function findUsers(text: string) {
+  function findUsers(text: string) {
     const request = ++searchRequest.current;
+    clearTimeout(searchTimer.current);
     const keyword = text.trim();
-    setOptions([]);
+    setSearchKeyword(keyword);
     setSearching(keyword !== "");
-    if (!keyword) return;
-    try {
-      const response = await searchUsers({
-        pageNum: 1,
-        pageSize: 20,
-        conditions: { fuzzyConditions: { text: keyword }, exactConditions: {} },
-      });
-      if (request !== searchRequest.current) return;
-      setOptions(response.result.map(({ id, username, name }) => ({ value: id, label: `${name} (${username})` })));
-    } catch {
-      if (request === searchRequest.current) message.error("用户搜索失败，请重试。");
-    } finally {
-      if (request === searchRequest.current) setSearching(false);
+    if (!keyword) {
+      setOptions([]);
+      return;
     }
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const response = await searchUsers({
+          pageNum: 1,
+          pageSize: 20,
+          conditions: { fuzzyConditions: { text: keyword }, exactConditions: {} },
+        });
+        if (request !== searchRequest.current) return;
+        setOptions(response.result.map(({ id, username, name }) => ({ value: id, label: `${name} (${username})` })));
+      } catch {
+        if (request === searchRequest.current) message.error("用户搜索失败，请重试。");
+      } finally {
+        if (request === searchRequest.current) setSearching(false);
+      }
+    }, 300);
   }
 
   async function mutate(kind: "save" | "setEnabled", action: () => Promise<void>) {
@@ -194,6 +211,11 @@ export function ClientAdmissionSettings({
 
   const conditionStatus = dirty ? "有未保存的更改" : policy?.filter ? "条件已保存" : "尚未保存条件";
   const enableHint = dirty ? "保存条件后可更改策略状态。" : "先保存有效条件，再开启策略。";
+  const saveHint = !allowedActions?.save
+    ? "没有保存准入条件的权限。"
+    : filter === undefined && !invalidCondition
+      ? "请填写完整且有效的条件。"
+      : undefined;
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
@@ -282,6 +304,7 @@ export function ClientAdmissionSettings({
                     >
                       保存条件
                     </Button>
+                    {!busy && saveHint && <Typography.Text type="secondary">{saveHint}</Typography.Text>}
                   </div>
                 </section>
                 <section className={styles["preview-panel"]}>
@@ -297,13 +320,16 @@ export function ClientAdmissionSettings({
                         id={userInputId}
                         aria-label="试算用户"
                         labelInValue
-                        showSearch={{ filterOption: false, onSearch: (text) => void findUsers(text) }}
+                        showSearch={{ filterOption: false, onSearch: findUsers }}
                         placeholder="按账号或姓名搜索"
+                        allowClear
                         loading={searching}
+                        notFoundContent={searching ? "搜索中…" : searchKeyword ? "没有匹配的用户" : "请输入账号或姓名"}
                         options={options}
                         value={selectedUser}
                         disabled={busy || !allowedActions?.preview}
                         onChange={(value) => {
+                          findUsers("");
                           setSelectedUser(value);
                           setResult(undefined);
                         }}

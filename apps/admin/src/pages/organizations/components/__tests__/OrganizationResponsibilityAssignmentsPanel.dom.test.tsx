@@ -97,7 +97,8 @@ it("refreshes the fixed organization after uncertain creation and submits a retr
   const input = { orgCode: "FIN", typeCode: "supervising", employmentId: 42 };
   expect(inputs("createAssignment")).toEqual([input]);
   expect(submit).toBeVisible();
-  fireEvent.click(submit);
+  await waitFor(() => expect(submit).not.toHaveClass("ant-btn-loading"));
+  await user.click(submit);
   await waitFor(() => expect(inputs("searchAssignments")).toEqual([query, query, query]));
   expect(inputs("createAssignment")).toEqual([input, input]);
 });
@@ -161,20 +162,21 @@ it("resets pagination on controls and discards detail from a former host", async
     "admin.organizationResponsibility.detailAssignment": () => pending.promise,
   });
   const query = { targetOrganizationCode: "FIN", lifecycle: "open", pageNum: 1, pageSize: 20 };
+  const resized = { ...query, pageSize: 50 };
   const lastQuery = () => inputs("searchAssignments").at(-1);
   await screen.findByRole("button", { name: "详情" });
   fireEvent.click(screen.getByRole("button", { name: "页 2" }));
   await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageNum: 2 }));
   await selectAntdOption(screen.getByRole("combobox", { name: "页码" }), "50 条/页");
-  await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageSize: 50 }));
+  await waitFor(() => expect(lastQuery()).toEqual(resized));
   const search = screen.getByRole("searchbox", { name: "搜索责任用户" });
   fillField(search, "张三");
   await user.type(search, "{Enter}");
-  await waitFor(() => expect(lastQuery()).toEqual({ ...query, userText: "张三" }));
+  await waitFor(() => expect(lastQuery()).toEqual({ ...resized, userText: "张三" }));
   fireEvent.click(screen.getByRole("button", { name: "页 2" }));
-  await waitFor(() => expect(lastQuery()).toEqual({ ...query, pageNum: 2, userText: "张三" }));
+  await waitFor(() => expect(lastQuery()).toEqual({ ...resized, pageNum: 2, userText: "张三" }));
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
-  await waitFor(() => expect(lastQuery()).toEqual(query));
+  await waitFor(() => expect(lastQuery()).toEqual(resized));
 
   fireEvent.click(screen.getByRole("button", { name: "详情" }));
   await screen.findByRole("dialog");
@@ -184,4 +186,22 @@ it("resets pagination on controls and discards detail from a former host", async
   expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(lastQuery()).toEqual({ ...query, targetOrganizationCode: "OPS" });
+});
+
+it("keeps a closed drawer closed when a lifecycle command finishes", async () => {
+  const mutation = Promise.withResolvers<{ changed: boolean; result: null }>();
+  const { inputs, user } = mountOrganization({
+    "admin.organizationResponsibility.pauseAssignment": () => mutation.promise,
+  });
+  await user.click(await screen.findByRole("button", { name: "详情" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  await user.click(await drawer.findByRole("button", { name: "暂停任命" }));
+  await waitFor(() => expect(inputs("pauseAssignment")).toEqual([{ id: 101 }]));
+  await user.click(drawer.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await act(async () => mutation.resolve({ changed: true, result: null }));
+  expect(await screen.findByText("责任任命已暂停")).toBeVisible();
+  await waitFor(() => expect(inputs("searchAssignments")).toHaveLength(2));
+  expect(inputs("detailAssignment")).toEqual([{ orgCode: "FIN", id: 101 }]);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

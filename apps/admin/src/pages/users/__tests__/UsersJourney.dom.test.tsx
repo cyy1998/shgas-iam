@@ -45,6 +45,8 @@ it("paginates, trims the server search keyword and resets exact filters and pagi
   await user.click(screen.getByRole("combobox", { name: "用户状态" }));
   await user.click(await screen.findByTitle("暂停", { exact: true }));
   await waitFor(() => expect(inputs.at(-1)?.conditions?.exactConditions?.statuses).toEqual([UserStatus.Pause]));
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() => expect(inputs.at(-1)?.pageNum).toBe(2));
   await user.click(screen.getByRole("button", { name: "清除筛选" }));
   await waitFor(() =>
     expect(inputs.at(-1)).toMatchObject({

@@ -4,9 +4,11 @@ import {
   SessionListErrorKind,
   type SessionListItem,
 } from "@admin/services/session-management";
+import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space } from "antd";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import RevokeButton from "./RevokeButton";
 
 type ClientSessionsTableProps = {
   userSessionId: string;
@@ -74,19 +76,16 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
             fixed: "right",
             width: 140,
             render: (_, row) => (
-              <Button
-                type="link"
-                size="small"
-                style={{ paddingInline: 0, fontWeight: 500 }}
-                danger
-                disabled={
-                  !canRevoke || !props.canRevoke || !row.record || props.revokingTarget !== null || props.hasUnfinished
-                }
+              <RevokeButton
+                hasUnfinished={props.hasUnfinished}
+                targetIssue={row.record ? undefined : "缺少会话记录"}
+                canRevoke={canRevoke && props.canRevoke}
+                isRevoking={props.revokingTarget !== null}
                 loading={props.revokingTarget === `session:${row.record?.identity.id}`}
                 onClick={() => props.onRevoke(row)}
               >
                 下线应用会话
-              </Button>
+              </RevokeButton>
             ),
           },
         ]}
@@ -108,6 +107,16 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
             const allowed = response.allowedActions?.revoke === true;
             setCanRevoke(allowed);
             updateCapability(allowed);
+            const fallback = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: response.total,
+              itemCount: response.result.length,
+            });
+            if (fallback !== null && fallback < current) {
+              props.actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
+              return { data: [], total: response.total, success: false };
+            }
             return {
               data: response.result,
               total: response.total,

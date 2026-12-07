@@ -10,10 +10,11 @@ export function getCustomAttributeFormPatch(
       .filter(({ enabled, code }) => enabled && form.isFieldTouched(["customAttributes", code]))
       .map(({ code }) => {
         const value = values?.[code];
-        return [
-          code,
-          value === undefined || value === "" || (Array.isArray(value) && value.length === 0) ? null : value,
-        ];
+        if (Array.isArray(value)) {
+          const items = value.filter((item) => item.trim() !== "");
+          return [code, items.length > 0 ? items : null];
+        }
+        return [code, value === undefined || value === "" ? null : value];
       }),
   );
   return Object.keys(patch).length > 0 ? patch : undefined;

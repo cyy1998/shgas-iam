@@ -3,19 +3,19 @@ import type { ComponentProps } from "react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fillField } from "~admin/test/mocks/factories";
-import { cleanup, render, screen, waitFor, within } from "~admin/test/render";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 
 const createRole = vi.hoisted(() => vi.fn());
+const requestClientOptions = vi.hoisted(() => vi.fn());
 vi.mock("@admin/services/role", () => ({ createRole }));
-vi.mock("@admin/pages/roles/role-selectors", () => ({
-  requestClientOptions: async () => [
+vi.mock("@admin/pages/roles/role-selectors", () => ({ requestClientOptions }));
+afterEach(cleanup);
+beforeEach(() => {
+  requestClientOptions.mockReset().mockResolvedValue([
     { label: "采招系统", value: "tender" },
     { label: "门户", value: "portal" },
     { label: "长编码应用", value: "x".repeat(64) },
-  ],
-}));
-afterEach(cleanup);
-beforeEach(() => {
+  ]);
   createRole.mockReset().mockResolvedValue({ changed: true, result: { roleCode: "tender:admin" } });
 });
 
@@ -45,6 +45,20 @@ async function setup() {
 }
 
 describe("RoleFormModal application prefix", () => {
+  it("queries applications once for consecutive search input", async () => {
+    const { dialog } = await setup();
+    const search = dialog.getByRole("combobox", { name: "所属应用" });
+    requestClientOptions.mockClear();
+    fireEvent.change(search, { target: { value: "门" } });
+    fireEvent.change(search, { target: { value: "门户" } });
+    await waitFor(() =>
+      expect(requestClientOptions).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ keyWords: "门户" }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("replaces the prefix while keeping the suffix and role name", async () => {
     const { user, dialog, selectClient, onSuccess } = await setup();
     fillField(dialog.getByRole("textbox", { name: "角色编码" }), "admin");

@@ -11,6 +11,10 @@ function toUserOption(user: UserVo) {
   };
 }
 
+export function formatSessionUser({ name, username }: { name: string | null; username: string | null }) {
+  return `${name ?? "未知用户"} (${username ?? "无用户名"})`;
+}
+
 export async function requestUserOptions(params: SelectRequestParams) {
   const text = params.keyWords?.trim();
   if (!text) return [];

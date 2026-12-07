@@ -5,10 +5,9 @@ import type { CurrentAdminUser } from "@admin/utils/current-admin-user";
 import type { AdminCapabilitySummary } from "@iam/contracts-directory";
 import { useRouteLoaderData } from "react-router";
 
-type AdminSession = {
-  currentUser?: CurrentAdminUser;
-  capabilities?: AdminCapabilitySummary;
-};
+type AdminSession =
+  | { userLoadFailed: true; currentUser?: never; capabilities?: never }
+  | { userLoadFailed: false; currentUser: CurrentAdminUser; capabilities?: AdminCapabilitySummary };
 
 export const adminSessionRouteId = "admin-session";
 
@@ -17,20 +16,20 @@ export async function loadAdminSession(): Promise<AdminSession> {
   try {
     result = await loadCurrentAdminUser();
   } catch {
-    return {};
+    return { userLoadFailed: true };
   }
 
   if (result.kind === "unauthenticated") {
     redirectToLogin();
     return new Promise(() => {});
   }
-  if (result.kind !== "available") return {};
+  if (result.kind !== "available") return { userLoadFailed: true };
 
   const currentUser = result.user;
   try {
-    return { currentUser, capabilities: await getAdminCapabilitySummary() };
+    return { userLoadFailed: false, currentUser, capabilities: await getAdminCapabilitySummary() };
   } catch {
-    return { currentUser };
+    return { userLoadFailed: false, currentUser };
   }
 }
 

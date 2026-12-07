@@ -2,10 +2,11 @@ import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { confirmModal, findModal } from "~admin/test/mocks/factories";
+import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
-import { assignment, assignments, mutation, page, reads, registerRoleMutationFixture } from "./role-journey";
+import { assignment, assignments, mutation, page, reads, registerRoleMutationFixture, role } from "./role-journey";
 
 registerMswLifecycle();
 
@@ -77,5 +78,56 @@ describe("Role assignments", () => {
     await confirmModal("删除 组织 分配？");
     expect(await screen.findByText("分配已删除")).toBeInTheDocument();
     expect(requests).toHaveLength(1);
+  });
+
+  it("blocks a second scope submission while the first is pending", async () => {
+    const gate = Promise.withResolvers<{ changed: true; result: null }>();
+    const rpc = mockAdminRpc({
+      "admin.role.search": () => ({ result: [role], total: 1 }),
+      "admin.role.detail": () => role,
+      "admin.role.assignments.search": () => ({ result: [assignment], total: 1 }),
+      "admin.role.assignments.updateScope": () => gate.promise,
+    });
+    server.use(rpc.handler);
+    const { user } = await assignments();
+    const toggle = screen.getByRole("button", { name: "含下级" });
+    try {
+      await user.click(toggle);
+      await waitFor(() => expect(toggle).toBeDisabled());
+      await waitFor(() => expect(rpc.collectMutationRequests()).toHaveLength(1));
+      await user.click(toggle);
+      expect(rpc.collectMutationRequests()).toHaveLength(1);
+    } finally {
+      gate.resolve({ changed: true, result: null });
+    }
+    expect(await screen.findByText("作用范围已更新")).toBeVisible();
+  });
+
+  it("returns to the previous assignment page and preserves detail after a failed refresh", async () => {
+    let deleted = false;
+    const lastAssignment = { ...assignment, id: 11, target: { name: "分部", code: "BRANCH" } };
+    server.use(
+      mockAdminRpc({
+        "admin.role.search": () => ({ result: [role], total: 1 }),
+        "admin.role.detail": (input) => reads.detail(input) ?? role,
+        "admin.role.assignments.search": ({ query: { pageNum } }) => ({
+          result: pageNum === 2 ? (deleted ? [] : [lastAssignment]) : [assignment],
+          total: deleted ? 10 : 11,
+        }),
+        "admin.role.assignments.delete": () => {
+          deleted = true;
+          reads.detail.mockReturnValue(rpcFailure(503, undefined, "详情不可用"));
+          return { changed: true, result: null };
+        },
+      }).handler,
+    );
+    const { user } = await assignments();
+    const panel = within(screen.getByRole("region", { name: "分配对象" }));
+    await user.click(panel.getByRole("button", { name: "下一页" }));
+    await panel.findByText("分部");
+    await user.click(panel.getByRole("button", { name: "删除" }));
+    await confirmModal("删除 组织 分配？");
+    expect(await screen.findByText(/详情不可用/)).toBeVisible();
+    expect(await panel.findByText("总部")).toBeVisible();
   });
 });

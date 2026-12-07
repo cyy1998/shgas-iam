@@ -58,9 +58,11 @@ export function RoleInclusionEditor({
 }) {
   const [query, setQuery] = useState<MemberSearch>({ text: "", pageNum: 1 });
   const [open, setOpen] = useState(false);
-  const [response, setResponse] = useState<{ query: MemberSearch; page: RoleSearchPage | null }>();
-  const loading = response?.query !== query;
+  const [retryCount, setRetryCount] = useState(0);
+  const [response, setResponse] = useState<{ query: MemberSearch; retryCount: number; page: RoleSearchPage | null }>();
+  const loading = response?.query !== query || response.retryCount !== retryCount;
   const results = loading ? undefined : response?.page;
+  const failed = results === null;
   const pages = response?.page?.pages ?? 0;
   const memberIds = new Set(members.map(({ id }) => id));
 
@@ -76,10 +78,10 @@ export function RoleInclusionEditor({
             exactConditions: { clientCode: query.clientCode },
           },
         });
-        if (!cancelled) setResponse({ query, page });
+        if (!cancelled) setResponse({ query, retryCount, page });
       } catch (error) {
         if (cancelled) return;
-        setResponse({ query, page: null });
+        setResponse({ query, retryCount, page: null });
         message.error(error instanceof Error ? error.message : "成员角色查询失败");
       }
     }, 300);
@@ -87,7 +89,29 @@ export function RoleInclusionEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, retryCount]);
+
+  let notFoundContent: React.ReactNode = "暂无匹配角色";
+  if (loading) {
+    notFoundContent = <Spin size="small" />;
+  } else if (failed) {
+    notFoundContent = (
+      <Space>
+        成员角色加载失败
+        <Button
+          type="link"
+          size="small"
+          onMouseDown={keepPickerOpen}
+          onClick={() => {
+            setRetryCount((count) => count + 1);
+            setOpen(true);
+          }}
+        >
+          重试
+        </Button>
+      </Space>
+    );
+  }
 
   const options = results?.result
     .filter((role) => role.id !== containerId)
@@ -143,7 +167,7 @@ export function RoleInclusionEditor({
                 onOpenChange={setOpen}
                 options={options}
                 loading={loading}
-                notFoundContent={loading ? <Spin size="small" /> : "暂无匹配角色"}
+                notFoundContent={notFoundContent}
                 showSearch={{
                   searchValue: query.text,
                   filterOption: false,

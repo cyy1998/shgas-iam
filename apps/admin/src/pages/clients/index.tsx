@@ -1,15 +1,18 @@
 import StatusTag from "@admin/components/StatusTag";
 import ClientFormModal from "@admin/pages/clients/components/ClientFormModal";
 import { type ClientSearchParams, type ClientVo, searchClients } from "@admin/services/client";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
-import { PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
+import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { ClientSsoProtocol, type ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Input, message, Select, Tag } from "antd";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 export default function ClientsPage() {
   const navigate = useNavigate();
+  const actionRef = useRef<ActionType>(null);
+  const requestSequence = useRef(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState<{
@@ -72,6 +75,7 @@ export default function ClientsPage() {
   return (
     <PageContainer title={false} breadcrumbRender={false}>
       <ProTable<ClientVo>
+        actionRef={actionRef}
         className="iam-admin-list"
         defaultSize="small"
         rowKey="clientCode"
@@ -133,6 +137,7 @@ export default function ClientsPage() {
               <Button
                 type="text"
                 onClick={() => {
+                  resetTableToFirstPage(actionRef);
                   setSearchText("");
                   setFilters({});
                 }}
@@ -145,6 +150,7 @@ export default function ClientsPage() {
         scroll={{ x: 1080 }}
         pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
         request={async (params) => {
+          const requestId = ++requestSequence.current;
           try {
             const { current = 1, pageSize = 20, text: searchText, status, ssoProtocol, ssoEnabled } = params;
             const text = String(searchText || "");
@@ -163,6 +169,24 @@ export default function ClientsPage() {
               },
             } satisfies ClientSearchParams;
             const data = await searchClients(query);
+            const fallback = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: data.total,
+              itemCount: data.result.length,
+            });
+            const action = actionRef.current;
+            if (
+              fallback !== null &&
+              fallback < current &&
+              requestId === requestSequence.current &&
+              action?.setPageInfo &&
+              action.pageInfo?.current === current &&
+              action.pageInfo.pageSize === pageSize
+            ) {
+              action.setPageInfo({ current: fallback });
+              return { success: false };
+            }
             return {
               data: data.result,
               total: data.total,

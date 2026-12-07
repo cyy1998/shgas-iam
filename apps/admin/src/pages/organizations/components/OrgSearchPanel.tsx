@@ -1,6 +1,6 @@
 import StatusTag from "@admin/components/StatusTag";
 import { type OrganizationVo, searchOrganizations } from "@admin/services/organization";
-import { Empty, Input, List, Spin } from "antd";
+import { Alert, Button, Empty, Input, List, Spin } from "antd";
 import { useEffect, useState } from "react";
 
 type Props = {
@@ -9,6 +9,7 @@ type Props = {
 
 export default function OrgSearchPanel({ onSelect }: Props) {
   const [keyword, setKeyword] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
   const text = keyword.trim();
 
   return (
@@ -22,8 +23,9 @@ export default function OrgSearchPanel({ onSelect }: Props) {
       />
       {text ? (
         <OrgSearchResults
-          key={keyword}
+          key={`${text}:${retryCount}`}
           text={text}
+          onRetry={() => setRetryCount((current) => current + 1)}
           onSelect={(orgCode) => {
             onSelect(orgCode);
             setKeyword("");
@@ -36,12 +38,14 @@ export default function OrgSearchPanel({ onSelect }: Props) {
 
 type ResultsProps = {
   text: string;
+  onRetry: () => void;
   onSelect: (orgCode: string) => void;
 };
 
-function OrgSearchResults({ text, onSelect }: ResultsProps) {
+function OrgSearchResults({ text, onRetry, onSelect }: ResultsProps) {
   const [results, setResults] = useState<OrganizationVo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +60,8 @@ function OrgSearchResults({ text, onSelect }: ResultsProps) {
           },
         });
         if (!cancelled) setResults(data.result);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "搜索组织失败");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -80,6 +86,8 @@ function OrgSearchResults({ text, onSelect }: ResultsProps) {
         <div style={{ padding: 12, textAlign: "center" }}>
           <Spin size="small" />
         </div>
+      ) : error ? (
+        <Alert type="error" showIcon title={error} action={<Button onClick={onRetry}>重试</Button>} />
       ) : results.length === 0 ? (
         <Empty style={{ padding: 12 }} image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配结果" />
       ) : (

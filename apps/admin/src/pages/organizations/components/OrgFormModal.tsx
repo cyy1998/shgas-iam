@@ -53,6 +53,7 @@ export default function OrgFormModal({
 
   return (
     <ModalForm
+      clearOnDestroy
       form={form}
       title={titleMap[mode]}
       open={open}
@@ -146,7 +147,7 @@ export default function OrgFormModal({
           label="上级组织"
           initialValue={parentCode ?? ""}
           disabled
-          fieldProps={{ value: parentCode ?? "" }}
+          fieldProps={{ "aria-label": "上级组织", value: parentCode ?? "" }}
         />
       )}
       <ProFormSelect

@@ -73,6 +73,7 @@ it("guards a credential draft across tabs, history, and closing the document", a
   await user.click(ssoTab);
   await screen.findByText("放弃未保存的修改？", { selector: ".ant-modal-confirm-title" });
   await user.click(screen.getByRole("button", { name: /取\s*消/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByLabelText("通用应用密钥")).toHaveValue("unsaved-secret");
   expect(router.state.location.search).toBe("?section=basic");
 
@@ -174,6 +175,62 @@ function renderEditor() {
   });
 }
 
+it("keeps saved values visible while details refresh and offers a read-only retry", async () => {
+  const refreshing = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  let reads = 0;
+  let client = adminClientDetail;
+  const rpc = mockAdminRpc({
+    "admin.client.detail": async () => {
+      if (++reads === 2) {
+        refreshing.resolve();
+        await reply.promise;
+        return rpcFailure(500);
+      }
+      return client;
+    },
+    "admin.client.update": ({ data }) => {
+      client = { ...client, clientName: data.clientName?.trim() ?? client.clientName };
+      return { changed: true, result: null };
+    },
+  });
+  server.use(rpc.handler);
+  const { user } = renderEditor();
+  const name = await screen.findByLabelText("应用名称");
+  const save = screen.getByRole("button", { name: "保存基础信息" });
+  const saveSecret = screen.getByRole("button", { name: "保存内部 API 凭据" });
+  fill(name, " 新名称 ");
+  await user.click(save);
+  await refreshing.promise;
+  try {
+    expect(name).toHaveValue(" 新名称 ");
+    expect(within(save).getByRole("img", { name: "loading" })).toBeVisible();
+    expect(within(saveSecret).queryByRole("img", { name: "loading" })).not.toBeInTheDocument();
+    expect(saveSecret).toBeDisabled();
+    expect(screen.getByRole("button", { name: "删除应用" })).toBeDisabled();
+  } finally {
+    reply.resolve();
+  }
+  await user.click(await screen.findByRole("button", { name: "重新加载详情" }));
+  await waitFor(() => expect(name).toHaveValue("新名称"));
+  expect(screen.queryByText(/应用详情刷新失败/)).not.toBeInTheDocument();
+  expect(rpc.collectMutationRequests()).toHaveLength(1);
+});
+
+it("allows navigation after restoring the original profile and credential values", async () => {
+  server.use(mockAdminRpc().handler);
+  const { router } = renderEditor();
+  const name = await screen.findByLabelText("应用名称");
+  const secret = screen.getByLabelText("通用应用密钥");
+  fill(name, "临时名称");
+  fill(secret, "temporary-secret");
+  fill(name, adminClientDetail.clientName);
+  fill(secret, adminClientDetail.clientSecret);
+  await act(async () => router.navigate("/clients"));
+  expect(router.state.location.pathname).toBe("/clients");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
 it("submits structured protocol and enable filters and displays only the matching result", async () => {
   const rpc = mockAdminRpc({
     "admin.client.search": ({ conditions }) => {
@@ -210,8 +267,41 @@ it("submits structured protocol and enable filters and displays only the matchin
   await waitFor(() => expect(last()).toMatchObject({ conditions: { exactConditions: {} } }));
 });
 
+it("returns to page one when the last row disappears or filters are reset", async () => {
+  const apps = Array.from({ length: 21 }, (_, index) => ({
+    ...adminClientDetail,
+    clientCode: `client-${index + 1}`,
+    clientName: `应用 ${index + 1}`,
+  }));
+  let total = apps.length;
+  const rpc = mockAdminRpc({
+    "admin.client.search": ({ pageNum = 1, pageSize = 20 }) => ({
+      result: apps.slice(0, total).slice((pageNum - 1) * pageSize, pageNum * pageSize),
+      total,
+    }),
+  });
+  server.use(rpc.handler);
+  const { user } = render(<ClientsPage />);
+  await screen.findByText("应用 1", { exact: true });
+  await user.click(screen.getByRole("button", { name: "页 2" }));
+  expect(await screen.findByText("应用 21", { exact: true })).toBeVisible();
+  total--;
+  await user.click(screen.getByRole("img", { name: "reload" }));
+  expect(await screen.findByText("应用 1", { exact: true })).toBeVisible();
+  expect(screen.queryByText("应用 21", { exact: true })).not.toBeInTheDocument();
+
+  total++;
+  await selectAntdOption(screen.getByRole("combobox", { name: "全局状态" }), "维护中");
+  await user.click(await screen.findByRole("button", { name: "页 2" }));
+  await screen.findByText("应用 21", { exact: true });
+  await user.click(screen.getByRole("button", { name: /重\s*置/ }));
+  expect(await screen.findByText("应用 1", { exact: true })).toBeVisible();
+  expect(rpc.requests.at(-1)?.input).toMatchObject({ pageNum: 1, conditions: { exactConditions: {} } });
+});
+
 it("keeps loading until reads settle and distinguishes temporary failure from a missing client", async () => {
   const pending = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
   let reads = 0;
   server.use(
     mockAdminRpc({
@@ -220,6 +310,7 @@ it("keeps loading until reads settle and distinguishes temporary failure from a 
           await pending.promise;
           return rpcFailure(500);
         }
+        await retry.promise;
         return adminClientDetail;
       },
     }).handler,
@@ -234,9 +325,40 @@ it("keeps loading until reads settle and distinguishes temporary failure from a 
   expect(screen.queryByRole("tab", { name: "基础信息" })).not.toBeInTheDocument();
   expect(reads).toBe(1);
   await user.click(screen.getByRole("button", { name: /重\s*试/ }));
+  try {
+    expect(await screen.findByTestId("client-edit-loading")).toBeVisible();
+    expect(screen.queryByText("应用详情加载失败")).not.toBeInTheDocument();
+  } finally {
+    retry.resolve();
+  }
   expect(await screen.findByRole("tab", { name: "基础信息" })).toBeVisible();
   expect(screen.queryByTestId("client-edit-loading")).not.toBeInTheDocument();
   expect(reads).toBe(2);
+});
+
+it("ignores a late detail response after navigating to another application", async () => {
+  const firstRead = Promise.withResolvers<void>();
+  const firstReply = Promise.withResolvers<void>();
+  const rpc = mockAdminRpc({
+    "admin.client.detail": async ({ clientCode }) => {
+      if (clientCode === adminClientDetail.clientCode) {
+        firstRead.resolve();
+        await firstReply.promise;
+        return adminClientDetail;
+      }
+      return { ...adminClientDetail, clientName: "第二个应用", clientCode };
+    },
+  });
+  server.use(rpc.handler);
+  const { router } = renderEditor();
+  await firstRead.promise;
+  try {
+    await act(async () => router.navigate("/clients/second/edit?section=basic"));
+    expect(await screen.findByLabelText("应用名称")).toHaveValue("第二个应用");
+  } finally {
+    await act(async () => firstReply.resolve());
+  }
+  expect(screen.getByLabelText("应用名称")).toHaveValue("第二个应用");
 });
 
 it("writes profile, credentials and global status separately and refreshes each outcome", async () => {

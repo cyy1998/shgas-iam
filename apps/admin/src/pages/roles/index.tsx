@@ -3,6 +3,7 @@ import RoleDetailDrawer from "@admin/pages/roles/components/RoleDetailDrawer";
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
 import { deleteRole, type RoleVo, searchRoles, updateRoleStatus } from "@admin/services/role";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import {
@@ -19,6 +20,8 @@ import { useRef, useState } from "react";
 
 export default function RolesPage() {
   const actionRef = useRef<ActionType>(undefined);
+  const updatingRoleCodesRef = useRef(new Set<string>());
+  const [updatingRoleCodes, setUpdatingRoleCodes] = useState<ReadonlySet<string>>(new Set());
   const [formOpen, setFormOpen] = useState(false);
   const [drawerRoleCode, setDrawerRoleCode] = useState<string | null>(null);
   const [drawerEditing, setDrawerEditing] = useState(false);
@@ -61,12 +64,19 @@ export default function RolesPage() {
   };
 
   const onStatusChange = async (row: RoleVo, status: RoleStatus) => {
+    const pending = updatingRoleCodesRef.current;
+    if (pending.has(row.roleCode)) return;
+    pending.add(row.roleCode);
+    setUpdatingRoleCodes(new Set(pending));
     try {
       const outcome = await updateRoleStatus(row.roleCode, status);
       message.success(outcome.changed ? "状态已更新" : "无需修改");
       reload();
     } catch (err) {
       handleError(err);
+    } finally {
+      pending.delete(row.roleCode);
+      setUpdatingRoleCodes(new Set(pending));
     }
   };
 
@@ -145,6 +155,7 @@ export default function RolesPage() {
         </Button>,
         <Dropdown
           key="status"
+          disabled={updatingRoleCodes.has(row.roleCode)}
           menu={{
             items: getRoleStatusOptions()
               .filter((o) => o.value !== row.status)
@@ -155,7 +166,13 @@ export default function RolesPage() {
               })),
           }}
         >
-          <Button type="link" size="small" style={{ paddingInline: 0 }}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            loading={updatingRoleCodes.has(row.roleCode)}
+            disabled={updatingRoleCodes.has(row.roleCode)}
+          >
             状态
           </Button>
         </Dropdown>,
@@ -227,6 +244,7 @@ export default function RolesPage() {
                 type="text"
                 onClick={() => {
                   setSearchText("");
+                  resetTableToFirstPage(actionRef);
                   setFilters({});
                 }}
               >
@@ -267,6 +285,16 @@ export default function RolesPage() {
                 },
               },
             });
+            const fallback = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: data.total,
+              itemCount: data.result.length,
+            });
+            if (fallback !== null && fallback < current && actionRef.current?.pageInfo?.current === current) {
+              actionRef.current.setPageInfo?.({ current: fallback, total: data.total });
+              return { data: [], total: data.total, success: false };
+            }
             return {
               data: data.result,
               total: data.total,

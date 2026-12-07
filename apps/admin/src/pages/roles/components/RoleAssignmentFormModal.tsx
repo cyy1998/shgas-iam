@@ -69,6 +69,7 @@ export default function RoleAssignmentFormModal({ open, roleCode, onOpenChange, 
           options={roleAssignmentTargetTypeOptions}
           rules={[{ required: true }]}
           fieldProps={{
+            allowClear: false,
             onChange: (targetType) => {
               formRef.current?.setFieldsValue({
                 orgCode: undefined,
@@ -87,6 +88,7 @@ export default function RoleAssignmentFormModal({ open, roleCode, onOpenChange, 
                   name="posCode"
                   label="岗位"
                   showSearch
+                  debounceTime={300}
                   rules={[{ required: true, message: "请选择岗位" }]}
                   fieldProps={{
                     filterOption: false,
@@ -103,6 +105,7 @@ export default function RoleAssignmentFormModal({ open, roleCode, onOpenChange, 
                   name="employmentId"
                   label="任职"
                   showSearch
+                  debounceTime={300}
                   rules={[{ required: true, message: "请选择任职" }]}
                   fieldProps={{
                     filterOption: false,

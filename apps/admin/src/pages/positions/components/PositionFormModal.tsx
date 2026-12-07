@@ -11,6 +11,7 @@ type Props = {
   initialValues?: PositionDetailVo | null;
   canManageCustomAttributes?: boolean;
   onOpenChange: (open: boolean) => void;
+  afterClose?: () => void;
   onSuccess?: () => void;
 };
 
@@ -21,6 +22,7 @@ export default function PositionFormModal({
   initialValues,
   canManageCustomAttributes = false,
   onOpenChange,
+  afterClose,
   onSuccess,
 }: Props) {
   const isEdit = !!initialValues;
@@ -36,6 +38,7 @@ export default function PositionFormModal({
   return (
     <ModalForm
       form={form}
+      clearOnDestroy
       title={isEdit ? "编辑岗位" : "新建岗位"}
       open={open}
       onOpenChange={onOpenChange}
@@ -52,6 +55,7 @@ export default function PositionFormModal({
       }
       modalProps={{
         destroyOnHidden: true,
+        afterClose,
         mask: { closable: false },
         okText: "确定",
       }}

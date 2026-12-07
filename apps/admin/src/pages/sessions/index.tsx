@@ -1,7 +1,8 @@
 import ClientSessionsTable from "@admin/pages/sessions/components/ClientSessionsTable";
+import RevokeButton from "@admin/pages/sessions/components/RevokeButton";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
 import LoginRestrictionsTab from "@admin/pages/sessions/LoginRestrictionsTab";
-import { requestUserOptions } from "@admin/pages/sessions/session-selectors";
+import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
   listSessions,
   revokeSessions,
@@ -14,9 +15,10 @@ import {
   type SessionRevokeInput,
   type SessionRevokeResult,
 } from "@admin/services/session-management";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, PageContainer, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space, Tabs, Tag, Typography } from "antd";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const authMethodDisplay = {
   password: "密码",
@@ -71,6 +73,7 @@ function renderOrigin(session: SessionListItem) {
 export default function SessionsPage() {
   const actionRef = useRef<ActionType>(undefined);
   const clientActionRef = useRef<ActionType>(undefined);
+  const requestSequenceRef = useRef(0);
   const [filterUserId, setFilterUserId] = useState<number>();
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<SessionListErrorKindValue | null>(null);
@@ -85,17 +88,40 @@ export default function SessionsPage() {
     };
   }, []);
   const [unfinished, setUnfinished] = useState<NonNullable<SessionRevokeResult["result"]["batch"]>["unfinished"]>([]);
+  const refreshTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      requestSequenceRef.current += 1;
+      capabilityRequestRef.current += 1;
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const refreshSessions = () => {
     actionRef.current?.reload();
     clientActionRef.current?.reload();
   };
 
+  const scheduleRefreshSessions = () => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      refreshSessions();
+    }, 0);
+  };
+
   const executeRevoke = async (input: SessionRevokeInput, targetKey: string) => {
     setRevokingTarget(targetKey);
     try {
       const result = await revokeSessions(input);
-      window.setTimeout(refreshSessions, 0);
+      scheduleRefreshSessions();
       const sessions = result.result.sessions;
       setUnfinished(result.result.batch?.unfinished ?? []);
       const batch = result.result.batch;
@@ -123,6 +149,10 @@ export default function SessionsPage() {
         message.error("当前管理会话受保护，未执行下线");
       } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.LoginStateUnavailable) {
         message.error("登录状态服务暂时不可用");
+      } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.RequestFailed) {
+        message.warning("会话下线结果未确认，请核对最新会话状态后再决定是否重新操作");
+        beginCapabilityRead()(false);
+        scheduleRefreshSessions();
       } else {
         message.error("会话下线失败");
       }
@@ -134,12 +164,13 @@ export default function SessionsPage() {
   const confirmRevokeSession = (session: SessionListItem) => {
     const record = session.record;
     if (!record) return;
+    const effect =
+      record.kind === "clientSession"
+        ? `应用 ID：${record.clientId}。终止这个应用会话，其协议凭据后续访问将被拒绝；保留用户登录和其他应用会话。`
+        : "终止这个根登录并尽力处理其已捕获的应用关系；根终止后新协议访问将被拒绝。";
     Modal.confirm({
       title: "确认强制下线本次会话？",
-      content:
-        record.kind === "clientSession"
-          ? `终止这个应用会话，其协议凭据后续访问将被拒绝；保留用户登录和其他应用会话。${userRevokeSafetyGuidance}`
-          : `终止这个根登录并尽力处理其已捕获的应用关系；根终止后新协议访问将被拒绝。${userRevokeSafetyGuidance}`,
+      content: `目标用户：${formatSessionUser(session.user)}。${effect}${userRevokeSafetyGuidance}`,
       okText: "确认下线",
       okType: "danger",
       cancelText: "取消",
@@ -169,7 +200,7 @@ export default function SessionsPage() {
 
     Modal.confirm({
       title: "确认下线该用户全部会话？",
-      content: `${session.isCurrentUser ? "保留当前管理端根会话（UserSession）本身；尝试终止包括当前根在内的目标根下已捕获应用关系，以及本人的其他根会话；" : ""}先捕获该用户的根登录和应用关系，再精确终止原实例；重试只处理未完成集合。${userRevokeSafetyGuidance}`,
+      content: `目标用户：${formatSessionUser(session.user)}。${session.isCurrentUser ? "保留当前管理端根会话（UserSession）本身；尝试终止包括当前根在内的目标根下已捕获应用关系，以及本人的其他根会话；" : ""}先捕获该用户的根登录和应用关系，再精确终止原实例；重试只处理未完成集合。${userRevokeSafetyGuidance}`,
       okText: "确认下线",
       okType: "danger",
       cancelText: "取消",
@@ -261,40 +292,27 @@ export default function SessionsPage() {
           >
             {expandedSessionId === session.principalSessionId ? "收起应用会话" : "应用会话"}
           </Button>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, fontWeight: 500 }}
-            danger
-            disabled={
-              !canRevoke ||
-              !session.record ||
-              session.isCurrentSession ||
-              revokingTarget !== null ||
-              unfinished.length > 0
-            }
-            loading={revokingTarget === `session:${session.principalSessionId}`}
+          <RevokeButton
+            protectedSession={session.isCurrentSession}
+            hasUnfinished={unfinished.length > 0}
+            targetIssue={session.record ? undefined : "缺少会话记录"}
+            canRevoke={canRevoke}
+            isRevoking={revokingTarget !== null}
+            loading={revokingTarget === `session:${session.record?.identity.id}`}
             onClick={() => confirmRevokeSession(session)}
           >
             强制下线本次
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, fontWeight: 500 }}
-            danger
-            disabled={
-              !canRevoke ||
-              !session.record ||
-              session.user.id === null ||
-              revokingTarget !== null ||
-              unfinished.length > 0
-            }
+          </RevokeButton>
+          <RevokeButton
+            hasUnfinished={unfinished.length > 0}
+            targetIssue={session.user.id === null ? "缺少用户标识" : session.record ? undefined : "缺少会话记录"}
+            canRevoke={canRevoke}
+            isRevoking={revokingTarget !== null}
             loading={revokingTarget === `user:${session.user.id}`}
             onClick={() => confirmRevokeUser(session)}
           >
             下线该用户全部
-          </Button>
+          </RevokeButton>
         </Space>
       ),
     },
@@ -354,7 +372,12 @@ export default function SessionsPage() {
                 showSearch: true,
                 filterOption: false,
                 value: filterUserId,
-                onChange: setFilterUserId,
+                onChange: (userId) => {
+                  if (userId === filterUserId) return;
+                  requestSequenceRef.current += 1;
+                  resetTableToFirstPage(actionRef);
+                  setFilterUserId(userId);
+                },
               }}
             />
           </div>
@@ -389,6 +412,7 @@ export default function SessionsPage() {
           showSizeChanger: true,
         }}
         request={async (params) => {
+          const sequence = ++requestSequenceRef.current;
           const updateCapability = beginCapabilityRead();
           const {
             current = 1,
@@ -408,15 +432,27 @@ export default function SessionsPage() {
               pageNum: current,
               pageSize,
             });
+            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
             setLoadError(null);
             updateCapability(response.allowedActions?.revoke === true);
             setSessionRows(response.result);
+            const fallback = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: response.total,
+              itemCount: response.result.length,
+            });
+            if (fallback !== null && fallback < current) {
+              actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
+              return { data: [], total: response.total, success: false };
+            }
             return {
               data: response.result,
               total: response.total,
               success: true,
             };
           } catch (error) {
+            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
             updateCapability(false);
             setLoadError(error instanceof SessionListError ? error.kind : SessionListErrorKind.RequestFailed);
             setSessionRows([]);

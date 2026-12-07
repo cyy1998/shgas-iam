@@ -5,7 +5,7 @@ import BasicSettings from "@admin/pages/clients/components/BasicSettings";
 import { ClientDetailError, ClientDetailErrorKind, type ClientDetailVo, getClient } from "@admin/services/client";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
-import { Button, Card, message, Result, Space, Tabs, Typography } from "antd";
+import { Alert, Button, Card, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -27,23 +27,35 @@ function parseSection(search: string): ClientSection {
 }
 
 export default function ClientEditPage() {
-  const params = useParams<{ clientCode: string }>();
+  const { clientCode = "" } = useParams<{ clientCode: string }>();
+  return <ClientEditor key={clientCode} clientCode={clientCode} />;
+}
+
+function ClientEditor({ clientCode }: { clientCode: string }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const clientCode = params.clientCode ?? "";
   const section = parseSection(location.search);
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
   const [dirty, setDirty] = useState(false);
   const [discardRevision, setDiscardRevision] = useState(0);
+  const [refreshState, setRefreshState] = useState<"idle" | "refreshing" | "error" | "retrying">("idle");
   const deleted = useRef(false);
+  const mounted = useRef(false);
+  const requestSeqRef = useRef(0);
 
   const loadClient = useCallback(async () => {
+    if (!mounted.current) return;
+    const requestId = ++requestSeqRef.current;
+    setLoadState({ status: "loading" });
+    setRefreshState("idle");
     try {
       const client = await getClient(clientCode);
+      if (requestId !== requestSeqRef.current) return;
       setLoadState({ status: "ready", client });
     } catch (error) {
+      if (requestId !== requestSeqRef.current) return;
       setLoadState({
         status:
           error instanceof ClientDetailError && error.kind === ClientDetailErrorKind.NotFound ? "not-found" : "error",
@@ -51,17 +63,31 @@ export default function ClientEditPage() {
     }
   }, [clientCode]);
 
-  const refreshClient = useCallback(async () => {
-    try {
-      const client = await getClient(clientCode);
-      setLoadState({ status: "ready", client });
-    } catch {
-      message.error("操作已成功，但应用详情刷新失败，请重试加载。");
-    }
-  }, [clientCode]);
+  const refreshClient = useCallback(
+    async (retry = false) => {
+      if (!mounted.current) return;
+      const requestId = ++requestSeqRef.current;
+      setRefreshState(retry ? "retrying" : "refreshing");
+      try {
+        const client = await getClient(clientCode);
+        if (requestId !== requestSeqRef.current) return;
+        setLoadState({ status: "ready", client });
+        setRefreshState("idle");
+      } catch {
+        if (requestId === requestSeqRef.current) setRefreshState("error");
+      }
+    },
+    [clientCode],
+  );
 
   useEffect(() => {
+    mounted.current = true;
+    deleted.current = false;
     void loadClient();
+    return () => {
+      mounted.current = false;
+      requestSeqRef.current += 1;
+    };
   }, [loadClient]);
 
   useEffect(() => {
@@ -153,6 +179,18 @@ export default function ClientEditPage() {
         </Button>
       }
     >
+      {(refreshState === "error" || refreshState === "retrying") && (
+        <Alert
+          type="warning"
+          showIcon
+          title="操作已成功，但应用详情刷新失败。"
+          action={
+            <Button loading={refreshState === "retrying"} onClick={() => void refreshClient(true)}>
+              重新加载详情
+            </Button>
+          }
+        />
+      )}
       <Tabs
         destroyOnHidden
         activeKey={section}
@@ -163,8 +201,9 @@ export default function ClientEditPage() {
             label: "基础信息",
             children: (
               <BasicSettings
-                key={discardRevision}
+                key={`${clientCode}:${discardRevision}`}
                 client={client}
+                mutationsDisabled={refreshState !== "idle"}
                 onDirtyChange={setDirty}
                 onMutated={refreshClient}
                 onDeleted={leaveAfterDelete}
@@ -174,7 +213,7 @@ export default function ClientEditPage() {
           {
             key: "sso",
             label: "SSO 配置",
-            children: <ClientSsoSettings key={discardRevision} onDirtyChange={setDirty} />,
+            children: <ClientSsoSettings key={`${clientCode}:${discardRevision}`} onDirtyChange={setDirty} />,
           },
           {
             key: "admission",

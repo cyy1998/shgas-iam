@@ -5,7 +5,7 @@ import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/tes
 import { adminPositions } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
@@ -156,4 +156,126 @@ it.each([true, false])("reports the result of status changes (changed=%s) and co
   await confirmModal(`删除岗位 ${position.posName}？`);
   expect(await screen.findByText("已删除")).toBeVisible();
   expect(inputs("admin.position.delete")).toEqual([{ posCode: position.posCode }]);
+});
+
+it("isolates edits across positions and opens a blank creation form", async () => {
+  const other = { ...position, id: 2, posCode: "ENG-001", posName: "工程师", description: "工程岗位" };
+  const { user } = mountPositions({
+    "admin.position.search": () => ({ result: [position, other], total: 2 }),
+    "admin.position.detail": ({ posCode }) => (posCode === position.posCode ? position : other),
+  });
+  const editPosition = async (name: string) => {
+    const row = within(await screen.findByRole("row", { name: new RegExp(name) }));
+    await user.click(row.getByRole("button", { name: "编辑" }));
+    return findModal("编辑岗位");
+  };
+
+  const first = await editPosition(position.posName);
+  fillField(first.getByRole("textbox", { name: "岗位名称" }), "未提交修改");
+  await user.click(first.getByRole("button", { name: /取\s*消/ }));
+  const second = await editPosition(other.posName);
+  expect(second.getByRole("textbox", { name: "岗位名称" })).toHaveValue(other.posName);
+  expect(second.getByRole("textbox", { name: "描述" })).toHaveValue(other.description);
+  await user.click(second.getByRole("button", { name: /取\s*消/ }));
+
+  await user.click(screen.getByRole("button", { name: "新建岗位" }));
+  const create = await findModal("新建岗位");
+  expect(create.getByRole("textbox", { name: "岗位编码" })).toHaveValue("");
+  expect(create.getByRole("textbox", { name: "岗位名称" })).toHaveValue("");
+  expect(create.getByRole("textbox", { name: "描述" })).toHaveValue("");
+});
+
+it("keeps creation open when an earlier edit request completes", async () => {
+  const pending = Promise.withResolvers<typeof position>();
+  const { inputs, user } = mountPositions({ "admin.position.detail": () => pending.promise });
+  try {
+    await user.click(await screen.findByRole("button", { name: "编辑" }));
+    await waitFor(() => expect(inputs("admin.position.detail")).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "新建岗位" }));
+    const create = await findModal("新建岗位");
+    fillField(create.getByRole("textbox", { name: "岗位名称" }), "新岗位草稿");
+    await act(async () => {
+      pending.resolve(position);
+    });
+    expect(create.getByRole("textbox", { name: "岗位名称" })).toHaveValue("新岗位草稿");
+    expect(screen.queryByText("编辑岗位")).not.toBeInTheDocument();
+  } finally {
+    pending.resolve(position);
+  }
+});
+
+it("fetches the last available page when the selected page becomes empty", async () => {
+  const remaining = { ...position, posName: "回退后可见的岗位" };
+  let shrunk = false;
+  const { inputs, user } = mountPositions({
+    "admin.position.search": ({ pageNum }) => {
+      if (pageNum === 2) {
+        shrunk = true;
+        return { result: [], total: 1 };
+      }
+      return shrunk ? { result: [remaining], total: 1 } : { result: [position], total: 42 };
+    },
+  });
+  await screen.findByRole("row", { name: /财务经理/ });
+  const searchCount = inputs("admin.position.search").length;
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("row", { name: /回退后可见的岗位/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(inputs("admin.position.search").slice(searchCount)).toMatchObject([{ pageNum: 2 }, { pageNum: 1 }]),
+  );
+});
+
+it("ignores a late list failure and retries an error from the latest search", async () => {
+  const slow = Promise.withResolvers<ReturnType<typeof rpcFailure>>();
+  const responseReceived = Promise.withResolvers<void>();
+  const onResponse = ({ request }: { request: Request }) => {
+    if (decodeURIComponent(request.url).includes("缓慢搜索")) responseReceived.resolve();
+  };
+  server.events.on("response:mocked", onResponse);
+  let recover = false;
+  const { inputs, user } = mountPositions({
+    "admin.position.search": ({ conditions }) => {
+      const text = conditions?.fuzzyConditions?.text;
+      if (!text) return { result: [position], total: 1 };
+      if (text === "缓慢搜索") return slow.promise;
+      if (text === "查询故障" && !recover) return rpcFailure(503, undefined, "岗位服务暂不可用");
+      return { result: [{ ...position, posName: text }], total: 1 };
+    },
+  });
+  try {
+    await screen.findByRole("row", { name: /财务经理/ });
+    const input = screen.getByRole("searchbox", { name: "搜索岗位" });
+    const submitSearch = async (value: string) => {
+      fillField(input, value);
+      await user.type(input, "{Enter}");
+    };
+
+    await submitSearch("缓慢搜索");
+    await waitFor(() =>
+      expect(inputs("admin.position.search").at(-1)).toMatchObject({
+        conditions: { fuzzyConditions: { text: "缓慢搜索" } },
+      }),
+    );
+    await submitSearch("最新结果");
+    expect(await screen.findByRole("row", { name: /最新结果/ })).toBeVisible();
+    await act(async () => {
+      slow.resolve(rpcFailure(503, undefined, "过时的错误"));
+      await responseReceived.promise;
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("过时的错误")).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /最新结果/ })).toBeVisible();
+
+    await submitSearch("查询故障");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("岗位列表加载失败");
+    recover = true;
+    await user.click(within(alert).getByRole("button", { name: /重\s*试/ }));
+    expect(await screen.findByRole("row", { name: /查询故障/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally {
+    slow.resolve(rpcFailure(503));
+    server.events.removeListener("response:mocked", onResponse);
+  }
 });

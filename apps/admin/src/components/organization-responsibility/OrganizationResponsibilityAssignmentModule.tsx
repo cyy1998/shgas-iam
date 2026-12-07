@@ -24,6 +24,7 @@ import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
 } from "@iam/contracts-directory";
+import { TRPCClientError } from "@trpc/client";
 import {
   Alert,
   Button,
@@ -39,7 +40,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OrganizationResponsibilityAssignmentFormModal from "./OrganizationResponsibilityAssignmentFormModal";
 import OrganizationResponsibilityAssignmentLifecycleActions from "./OrganizationResponsibilityAssignmentLifecycleActions";
 import toolbarStyles from "./OrganizationResponsibilityAssignmentToolbar.module.less";
@@ -100,6 +101,9 @@ type AssignmentFilterValues = {
   typeCode?: OrganizationResponsibilityTypeCode;
   lifecycle?: OrganizationResponsibilityAssignmentLifecycle;
 };
+
+type AssignmentFilters = AssignmentFilterValues & { lifecycle: OrganizationResponsibilityAssignmentLifecycle };
+type AssignmentListState = Omit<OrganizationResponsibilityAssignmentState, "assignmentId">;
 
 function formatReference(label: string, isDelete: boolean) {
   return isDelete ? `${label}（已删除）` : label;
@@ -248,10 +252,7 @@ function holderItems(detail: OrganizationResponsibilityAssignmentView): Descript
   ];
 }
 
-function assignmentMatchesFilters(
-  assignment: OrganizationResponsibilityAssignmentView,
-  filters: OrganizationResponsibilityAssignmentState,
-) {
+function assignmentMatchesFilters(assignment: OrganizationResponsibilityAssignmentView, filters: AssignmentFilters) {
   if (filters.targetOrganizationCode && assignment.targetOrganization.orgCode !== filters.targetOrganizationCode) {
     return false;
   }
@@ -278,26 +279,37 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
   const access = useAccess();
   const { token } = theme.useToken();
   const fixedTarget = host.kind === "organization" ? host.targetOrganizationCode : undefined;
-  const initialState: OrganizationResponsibilityAssignmentState =
-    host.kind === "global"
-      ? host.state
-      : {
-          targetOrganizationCode: fixedTarget,
-          lifecycle: "open" as const,
-          assignmentId: null,
-        };
-  const [filters, setFilters] = useState<OrganizationResponsibilityAssignmentState>(initialState);
-  const [searchText, setSearchText] = useState(initialState.userText ?? "");
+  const [localListState, setLocalListState] = useState<AssignmentListState>({
+    targetOrganizationCode: fixedTarget,
+    lifecycle: "open",
+  });
+  const listState = host.kind === "global" ? host.state : localListState;
+  const {
+    targetOrganizationCode,
+    employmentId,
+    userText,
+    typeCode,
+    lifecycle,
+    pageNum: requestedPage = 1,
+    pageSize: requestedPageSize = PAGE_SIZE,
+  } = listState;
+  const externalAssignmentId = host.kind === "global" ? host.state.assignmentId : undefined;
+  const filters = useMemo(
+    () => ({ targetOrganizationCode, employmentId, userText, typeCode, lifecycle }),
+    [targetOrganizationCode, employmentId, userText, typeCode, lifecycle],
+  );
+  const filtersRef = useRef<AssignmentFilters | null>(null);
+  const [searchText, setSearchText] = useState(userText ?? "");
   const [items, setItems] = useState<OrganizationResponsibilityAssignmentView[]>([]);
   const [pagination, setPagination] = useState({
-    current: initialState.pageNum ?? 1,
-    pageSize: initialState.pageSize ?? PAGE_SIZE,
+    current: requestedPage,
+    pageSize: requestedPageSize,
     total: 0,
   });
   const paginationRef = useRef(pagination);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [activeDetailId, setActiveDetailId] = useState<number | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detail, setDetail] = useState<OrganizationResponsibilityAssignmentView | null>(null);
@@ -305,6 +317,8 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
   const [auditRevision, setAuditRevision] = useState(0);
   const listRequestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
+  const activeDetailIdRef = useRef<number | null>(null);
+  const lifecycleInFlightRef = useRef(false);
 
   const loadPage = useCallback(
     async (
@@ -312,6 +326,8 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
       pageSize = paginationRef.current.pageSize,
       options: { preserveOnError?: boolean } = {},
     ) => {
+      const filters = filtersRef.current;
+      if (!filters) return;
       const requestId = ++listRequestIdRef.current;
       setLoading(true);
       try {
@@ -360,7 +376,7 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
         if (requestId === listRequestIdRef.current) setLoading(false);
       }
     },
-    [filters.employmentId, filters.lifecycle, filters.targetOrganizationCode, filters.typeCode, filters.userText],
+    [],
   );
 
   const loadDetail = useCallback(
@@ -372,9 +388,10 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
       } = {},
     ) => {
       const requestId = ++detailRequestIdRef.current;
+      activeDetailIdRef.current = id;
+      setActiveDetailId(id);
       if (!options.preserveCurrent) setDetail(null);
       setDetailError(null);
-      setDetailOpen(true);
       setDetailLoading(true);
       try {
         const nextDetail = await getOrganizationResponsibilityAssignment({
@@ -388,7 +405,8 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
         setDetail(nextDetail);
       } catch (error) {
         if (requestId !== detailRequestIdRef.current) return;
-        setDetail(null);
+        const accessLost = error instanceof TRPCClientError && [401, 403, 404].includes(error.data?.httpStatus);
+        if (!options.preserveCurrent || accessLost) setDetail(null);
         const errorMessage = error instanceof Error ? error.message : "加载责任任命详情失败";
         setDetailError(errorMessage);
         message.error(errorMessage);
@@ -401,22 +419,60 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
     [filters, fixedTarget],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    void loadPage(filters.pageNum ?? 1, filters.pageSize ?? PAGE_SIZE).then(() => {
-      if (!cancelled && initialState.assignmentId) {
-        void loadDetail(initialState.assignmentId);
-      }
-    });
-    return () => {
-      cancelled = true;
+  useEffect(
+    () => () => {
+      filtersRef.current = null;
+      activeDetailIdRef.current = null;
       listRequestIdRef.current += 1;
       detailRequestIdRef.current += 1;
-    };
-  }, [initialState.assignmentId, filters.pageNum, filters.pageSize, loadDetail, loadPage]);
+    },
+    [],
+  );
+
+  useEffect(() => setSearchText(userText ?? ""), [userText]);
+
+  useEffect(() => {
+    const filtersChanged = filtersRef.current !== filters;
+    filtersRef.current = filters;
+    const previous = paginationRef.current;
+    if (!filtersChanged && previous.current === requestedPage && previous.pageSize === requestedPageSize) return;
+    paginationRef.current = { ...previous, current: requestedPage, pageSize: requestedPageSize };
+    setPagination(paginationRef.current);
+    void loadPage(requestedPage, requestedPageSize, { preserveOnError: !filtersChanged });
+  }, [filters, loadPage, requestedPage, requestedPageSize]);
+
+  const clearDetail = useCallback(() => {
+    activeDetailIdRef.current = null;
+    detailRequestIdRef.current += 1;
+    setActiveDetailId(null);
+    setDetailLoading(false);
+    setDetail(null);
+    setDetailError(null);
+  }, []);
+
+  useEffect(() => {
+    if (externalAssignmentId === undefined) return;
+    if (externalAssignmentId === null) clearDetail();
+    else void loadDetail(externalAssignmentId);
+  }, [clearDetail, externalAssignmentId, loadDetail]);
+
+  const updateList = (nextState: AssignmentListState, assignmentId: number | null = null) => {
+    if (host.kind === "global") host.onStateChange({ ...nextState, assignmentId });
+    else setLocalListState(nextState);
+  };
+
+  const changePage = (current: number, pageSize: number) => {
+    const pageNum = pageSize === paginationRef.current.pageSize ? current : 1;
+    if (pageNum === requestedPage && pageSize === requestedPageSize) {
+      void loadPage(pageNum, pageSize, { preserveOnError: true });
+      return;
+    }
+    updateList({ ...filters, pageNum, pageSize }, activeDetailIdRef.current);
+  };
 
   const applyFilters = (values: AssignmentFilterValues) => {
-    const nextState: OrganizationResponsibilityAssignmentState = {
+    clearDetail();
+    updateList({
       ...(fixedTarget
         ? { targetOrganizationCode: fixedTarget }
         : values.targetOrganizationCode
@@ -426,23 +482,16 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
       ...(values.typeCode ? { typeCode: values.typeCode } : {}),
       ...(values.userText?.trim() ? { userText: values.userText.trim() } : {}),
       lifecycle: values.lifecycle ?? "open",
-      assignmentId: null,
-    };
-    setFilters(nextState);
-    if (host.kind === "global") host.onStateChange(nextState);
+      pageNum: 1,
+      pageSize: paginationRef.current.pageSize,
+    });
   };
 
   const updateFilters = (values: AssignmentFilterValues) => applyFilters({ ...filters, ...values });
 
   const resetFilters = () => {
     setSearchText("");
-    const nextState: OrganizationResponsibilityAssignmentState = {
-      ...(fixedTarget ? { targetOrganizationCode: fixedTarget } : {}),
-      lifecycle: "open",
-      assignmentId: null,
-    };
-    setFilters(nextState);
-    if (host.kind === "global") host.onStateChange(nextState);
+    applyFilters({ lifecycle: "open" });
   };
 
   const openDetail = (id: number) => {
@@ -450,8 +499,8 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
       host.onStateChange({
         ...filters,
         assignmentId: id,
-        pageNum: pagination.current,
-        pageSize: pagination.pageSize,
+        pageNum: paginationRef.current.current,
+        pageSize: paginationRef.current.pageSize,
       });
       return;
     }
@@ -459,20 +508,18 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
   };
 
   const closeDetail = () => {
-    detailRequestIdRef.current += 1;
-    setDetailOpen(false);
-    setDetailLoading(false);
-    setDetail(null);
-    setDetailError(null);
-    if (host.kind === "global" && filters.assignmentId !== null) {
-      host.onStateChange({ ...filters, assignmentId: null });
+    clearDetail();
+    if (host.kind === "global") {
+      const { current, pageSize } = paginationRef.current;
+      host.onStateChange({ ...filters, assignmentId: null, pageNum: current, pageSize });
     }
   };
 
   const runLifecycleCommand = async (command: OrganizationResponsibilityAssignmentLifecycleCommandType) => {
-    if (detail === null || lifecycleLoading) return;
+    if (detail === null || detail.id !== activeDetailIdRef.current || lifecycleInFlightRef.current) return;
     const assignmentId = detail.id;
     const handler = lifecycleCommandHandlers[command];
+    lifecycleInFlightRef.current = true;
     setLifecycleLoading(true);
     try {
       const outcome = await handler.mutate({ id: assignmentId });
@@ -484,11 +531,11 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
     } finally {
       await Promise.all([
         loadPage(undefined, undefined, { preserveOnError: true }),
-        loadDetail(assignmentId, {
-          allowOutOfScope: true,
-          preserveCurrent: true,
-        }),
+        activeDetailIdRef.current === assignmentId
+          ? loadDetail(assignmentId, { allowOutOfScope: true, preserveCurrent: true })
+          : undefined,
       ]);
+      lifecycleInFlightRef.current = false;
       setLifecycleLoading(false);
     }
   };
@@ -582,8 +629,7 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
           ...pagination,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
-          onChange: (current, pageSize) =>
-            void loadPage(pageSize === pagination.pageSize ? current : 1, pageSize, { preserveOnError: true }),
+          onChange: changePage,
         }}
         toolBarRender={() =>
           access.canCreateOrganizationResponsibility
@@ -636,26 +682,42 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
             "责任任命详情"
           )
         }
-        open={detailOpen}
-        loading={detailLoading}
+        open={activeDetailId !== null}
+        loading={detailLoading && !detail}
         size={840}
         onClose={closeDetail}
         focusable={{ focusTriggerAfterClose: !createOpen }}
         classNames={{ header: styles["drawer-header"], extra: styles["drawer-actions"] }}
         styles={{ header: { padding: "14px 20px" }, body: { padding: "16px 20px", background: token.colorBgLayout } }}
         extra={
-          detail && (
+          detail &&
+          !detailError && (
             <DetailHeaderActions>
               <OrganizationResponsibilityAssignmentLifecycleActions
-                loading={lifecycleLoading}
-                allowedActions={detail.allowedActions}
+                loading={lifecycleLoading || detailLoading}
+                assignment={detail}
                 onCommand={runLifecycleCommand}
               />
             </DetailHeaderActions>
           )
         }
       >
-        {detailError && <Alert type="error" showIcon message={detailError} />}
+        {detailError && activeDetailId !== null && (
+          <Alert
+            type="error"
+            showIcon
+            title={detailError}
+            action={
+              <Button
+                onClick={() =>
+                  void loadDetail(activeDetailId, { allowOutOfScope: !!detail, preserveCurrent: !!detail })
+                }
+              >
+                重试
+              </Button>
+            }
+          />
+        )}
         {detail && (
           <Tabs
             items={[

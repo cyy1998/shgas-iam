@@ -21,13 +21,29 @@ registerAdminAppLifecycle();
 
 it("loads application sessions per root on demand, paginates, and clears actions after a failed refresh", async () => {
   let unavailable = false;
+  let lastPageRevoked = false;
   const app = open(
     {
       "admin.sessionManagement.listSessions": ({ conditions, pageNum = 1 }) => {
         if (conditions?.kind !== "clientSession") return list(firstPageSessions);
         if (unavailable) return loginStateUnavailable;
         const root = conditions.userSessionId === current.principalSessionId ? current : deleted;
-        return list([childOf(root, `${root.principalSessionId}-app-${pageNum}`)], { total: 21, pageNum });
+        const rows =
+          lastPageRevoked && pageNum === 2 ? [] : [childOf(root, `${root.principalSessionId}-app-${pageNum}`)];
+        return list(rows, { total: lastPageRevoked ? 20 : 21, pageNum });
+      },
+      "admin.sessionManagement.revokeSessions": () => {
+        lastPageRevoked = true;
+        return {
+          changed: true,
+          result: {
+            scope: "session",
+            generation: "unified",
+            currentPrincipalSessionExcluded: false,
+            sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, excluded: 0, failed: 0, unknown: 0 },
+            batch: { results: [], unfinished: [] },
+          },
+        };
       },
     },
     { inShell: true },
@@ -45,6 +61,9 @@ it("loads application sessions per root on demand, paginates, and clears actions
     conditions: { kind: "clientSession", userSessionId: "ps-current" },
     pageNum: 2,
   });
+  await app.click("下线应用会话");
+  await app.click("确认下线");
+  expect(await screen.findByText("ps-current-app-1")).toBeVisible();
   fireEvent.click(otherRow.getByRole("button", { name: "应用会话" }));
   await screen.findByText("ps-deleted-app-1");
   expect(app.inputs("listSessions").at(-1)).toMatchObject({
@@ -55,6 +74,54 @@ it("loads application sessions per root on demand, paginates, and clears actions
   await app.click("刷新应用会话");
   expect(await screen.findByText("登录状态服务暂时不可用")).toBeVisible();
   expect(screen.queryByRole("button", { name: "下线应用会话" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["会话记录", "筛选会话用户", "listSessions"],
+  ["临时登录限制", "筛选限制用户", "listLoginRestrictions"],
+] as const)("ignores an outdated refresh failure in %s after filtering", async (tab, filterLabel, procedure) => {
+  const late = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<void>();
+  let delayNext = false;
+  const pendingRead = async <T,>(rows: T[], userId?: number) => {
+    if (delayNext) {
+      delayNext = false;
+      await late.promise;
+      return loginStateUnavailable;
+    }
+    return list(userId === 42 ? rows.slice(0, 1) : rows);
+  };
+  const onResponse = ({ request }: { request: Request }) => {
+    const url = decodeURIComponent(request.url);
+    if (url.includes(procedure) && !url.includes('"userId"')) delivered.resolve();
+  };
+  const app = open({
+    "admin.sessionManagement.listSessions": ({ conditions }) => pendingRead(firstPageSessions, conditions?.userId),
+    "admin.sessionManagement.listLoginRestrictions": ({ conditions }) =>
+      pendingRead(firstPageLoginRestrictions, conditions?.userId),
+  });
+  if (tab === "临时登录限制") await app.tab(tab);
+  const panel = within(await screen.findByRole("tabpanel", { name: tab }));
+  await panel.findByRole("row", { name: /已删除用户/ });
+  server.events.on("response:mocked", onResponse);
+  try {
+    delayNext = true;
+    await app.click("手动刷新");
+    await waitFor(() => expect(app.inputs(procedure)).toHaveLength(2));
+    fireEvent.change(panel.getByRole("combobox", { name: filterLabel }), { target: { value: "张" } });
+    await app.user.click(await screen.findByText("张三（zhangsan）", { exact: true }));
+    await waitFor(() => expect(panel.queryByRole("row", { name: /已删除用户/ })).not.toBeInTheDocument());
+    await act(async () => {
+      late.resolve();
+      await delivered.promise;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    expect(panel.getByRole("row", { name: /张三/ })).toBeVisible();
+    expect(panel.queryByText("登录状态服务暂时不可用")).not.toBeInTheDocument();
+  } finally {
+    late.resolve();
+    server.events.removeListener("response:mocked", onResponse);
+  }
 });
 
 it.each(["switch-root", "refresh-root"])("ignores a late application response after %s", async (change) => {
@@ -108,10 +175,11 @@ it.each(["switch-root", "refresh-root"])("ignores a late application response af
 });
 
 it("paginates session records, applies an exact user filter, and refreshes explicitly", async () => {
+  let filteredEmpty = false;
   const app = open({
     "admin.sessionManagement.listSessions": ({ conditions, pageNum }) =>
       conditions?.userId === 42
-        ? list([current])
+        ? list(filteredEmpty ? [] : [current])
         : list<SessionListItem>(pageNum === 2 ? [secondPageSession] : firstPageSessions, { pageNum, total: 21 }),
   });
   expect(await screen.findByText("密码、手机验证码")).toBeVisible();
@@ -127,8 +195,14 @@ it("paginates session records, applies an exact user filter, and refreshes expli
   await screen.findByRole("row", { name: /张三/ });
   expect(app.inputs("listSessions").at(-1)).toMatchObject({ pageNum: 1, conditions: { userId: 42 } });
   const reads = app.inputs("listSessions").length;
+  filteredEmpty = true;
   await app.click("手动刷新");
+  await screen.findByText("暂无数据", { selector: ".ant-empty-description" });
   await waitFor(() => expect(app.inputs("listSessions")).toHaveLength(reads + 1));
+  await app.click("清除");
+  expect(await screen.findByRole("row", { name: /已删除用户/ })).toBeVisible();
+  expect(app.inputs("listSessions").at(-1)).toMatchObject({ pageNum: 1, conditions: { kind: "userSession" } });
+  expect(app.inputs("listSessions").at(-1)).not.toMatchObject({ conditions: { userId: 42 } });
 });
 
 it("filters restrictions by exact user and decrements the countdown locally without polling", async () => {
@@ -174,6 +248,7 @@ it.each(["changed", "expired", "unavailable"] as const)(
     await app.tab("临时登录限制");
     await app.click("解除限制");
     const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("已删除用户 (deleted-user)");
     expect(dialog).toHaveTextContent("同时清除临时登录限制和当前失败历史");
     expect(dialog).toHaveTextContent("新失败会立即重新计数");
     expect(dialog).toHaveTextContent("不会撤销、创建、续期或恢复任何已有 Principal Session");
@@ -194,6 +269,42 @@ it.each(["changed", "expired", "unavailable"] as const)(
     expect(app.inputs("releaseLoginRestriction")).toEqual([{ userId: 43 }]);
   },
 );
+
+it("blocks overlapping login restriction releases and returns to the preceding page", async () => {
+  const gate = Promise.withResolvers<{ changed: true; result: { failureStateCleared: true } }>();
+  let released = false;
+  const extra = {
+    ...firstPageLoginRestrictions[0],
+    user: { ...current.user, id: 44, name: "王五", username: "wangwu" },
+  };
+  const app = open({
+    "admin.sessionManagement.listLoginRestrictions": ({ pageNum }) =>
+      list(pageNum === 2 ? (released ? [] : [firstPageLoginRestrictions[1], extra]) : [firstPageLoginRestrictions[0]], {
+        total: released ? 20 : 22,
+        pageNum,
+      }),
+    "admin.sessionManagement.releaseLoginRestriction": async () => {
+      const response = await gate.promise;
+      released = true;
+      return response;
+    },
+  });
+  await app.tab("临时登录限制");
+  await screen.findByRole("row", { name: /张三/ });
+  await app.click("下一页");
+  const target = within(await screen.findByRole("row", { name: /已删除用户/ }));
+  const other = within(screen.getByRole("row", { name: /王五/ }));
+  await app.user.click(target.getByRole("button", { name: "解除限制" }));
+  try {
+    await app.click("确认解除");
+    await waitFor(() => expect(app.inputs("releaseLoginRestriction")).toEqual([{ userId: 43 }]));
+    expect(other.getByRole("button", { name: "解除限制" })).toBeDisabled();
+  } finally {
+    gate.resolve({ changed: true, result: { failureStateCleared: true } });
+  }
+  expect(await screen.findByRole("row", { name: /张三/ })).toBeVisible();
+  expect(app.inputs("releaseLoginRestriction")).toHaveLength(1);
+});
 
 it("clears stale actions on either tab and distinguishes an empty inventory from unavailability", async () => {
   let offline = false;

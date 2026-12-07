@@ -25,7 +25,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./CustomAttributes.module.less";
 import { useCustomAttributeDefinitions } from "./useCustomAttributeDefinitions";
 
@@ -82,11 +82,17 @@ function DefinitionForm({
       disabled={saving}
       initialValues={definition ?? { valueType: "text", orderNum: 0, options: [] }}
       onFinish={async (input) => {
+        const displayName = input.displayName.trim();
         const description = input.description?.trim() || null;
         const orderNum = input.orderNum ?? 0;
-        const options = input.valueType === "single_select" ? (input.options ?? []) : [];
+        const options =
+          input.valueType === "single_select"
+            ? (input.options ?? []).map((option) => ({ ...option, displayName: option.displayName.trim() }))
+            : [];
         if (!definition) {
-          await onSave(() => createCustomAttributeDefinition({ ...input, entityType, description, orderNum, options }));
+          await onSave(() =>
+            createCustomAttributeDefinition({ ...input, entityType, displayName, description, orderNum, options }),
+          );
           return;
         }
         const existingOptions = new Map(definition.options.map((option) => [option.code, option]));
@@ -95,7 +101,7 @@ function DefinitionForm({
           return before?.displayName !== option.displayName || before.enabled !== option.enabled;
         });
         const patch = {
-          ...(input.displayName !== definition.displayName ? { displayName: input.displayName } : {}),
+          ...(displayName !== definition.displayName ? { displayName } : {}),
           ...(description !== definition.description ? { description } : {}),
           ...(orderNum !== definition.orderNum ? { orderNum } : {}),
           ...(changedOptions.length > 0 ? { options: changedOptions } : {}),
@@ -133,7 +139,7 @@ function DefinitionForm({
           rules={[
             {
               async validator(_, options: CustomAttributeOption[] | undefined) {
-                const codes = options?.map((option) => option.code) ?? [];
+                const codes = options?.map((option) => option.code).filter(Boolean) ?? [];
                 if (new Set(codes).size !== codes.length) throw new Error("单选选项编码重复");
               },
             },
@@ -199,21 +205,47 @@ export default function CustomAttributeDefinitionsDrawer({
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const savingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const viewRef = useRef({ entityType, open });
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    viewRef.current = { entityType, open };
+    setEditing(undefined);
+    setError(undefined);
+  }, [entityType, open]);
+
   const cancelEditing = () => {
+    if (savingRef.current) return;
     setEditing(undefined);
     setError(undefined);
   };
   const save = async (operation: () => Promise<{ changed: boolean }>) => {
+    const view = viewRef.current;
+    if (!mountedRef.current || !view.open || view.entityType !== entityType || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(undefined);
     try {
       await operation();
-      setEditing(undefined);
-      reload();
+      if (mountedRef.current && viewRef.current.open && viewRef.current.entityType === entityType) {
+        if (viewRef.current === view) setEditing(undefined);
+        reload();
+      }
     } catch (error) {
-      setError(error instanceof Error ? error.message : "操作失败");
+      if (mountedRef.current && viewRef.current === view) {
+        setError(error instanceof Error ? error.message : "操作失败");
+      }
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -223,8 +255,9 @@ export default function CustomAttributeDefinitionsDrawer({
       open={open}
       size="min(100vw, 640px)"
       classNames={{ body: styles["drawer-body"] }}
+      mask={{ closable: !editing && !saving }}
       onClose={() => {
-        if (saving) return;
+        if (savingRef.current) return;
         cancelEditing();
         onClose();
       }}
@@ -275,7 +308,12 @@ export default function CustomAttributeDefinitionsDrawer({
             </div>
           )}
           {state.status === "error" && (
-            <Alert type="error" title="自定义属性定义加载失败" action={<Button onClick={reload}>重试</Button>} />
+            <Alert
+              type="error"
+              title="自定义属性定义加载失败"
+              description={state.message}
+              action={<Button onClick={reload}>重试</Button>}
+            />
           )}
           {state.status === "ready" && state.definitions.length === 0 && (
             <div className={styles["list-state"]}>

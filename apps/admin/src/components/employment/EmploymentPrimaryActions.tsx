@@ -4,6 +4,7 @@ import { EmploymentStatus } from "@iam/contracts-core";
 import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Modal, message } from "antd";
+import { refreshAfterMutation } from "./refresh-after-mutation";
 
 type EmploymentPrimary = Pick<EmploymentVo, "id" | "isPrimary" | "position" | "status" | "user">;
 
@@ -28,10 +29,11 @@ export default function EmploymentPrimaryActions({ buttonStyle, buttonType, deci
         : await clearPrimaryEmployment(employment.id);
       if (outcome.changed) message.success(nextPrimary ? "已设为主岗" : "已取消主岗");
       else message.info("无需修改");
-      await onSuccess();
     } catch (error) {
       handleError(error);
+      return;
     }
+    await refreshAfterMutation(onSuccess);
   };
 
   const confirm = () => {

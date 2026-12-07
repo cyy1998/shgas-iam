@@ -79,7 +79,9 @@ export function writeFilter(draft: ConditionDraft, scope: ConditionScope): Filte
     if (
       !field ||
       values.length === 0 ||
-      !values.every((value): value is ConditionValue => value !== undefined && (field.validate?.(value) ?? true))
+      !values.every(
+        (value): value is ConditionValue => value !== undefined && value !== "" && (field.validate?.(value) ?? true),
+      )
     )
       return undefined;
     const value = draft.op === "eq" ? values[0] : [...new Set(values)];
