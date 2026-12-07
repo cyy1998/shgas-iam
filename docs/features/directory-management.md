@@ -28,12 +28,13 @@
 
 ## 组织责任管理
 
-决策取舍见 [ADR-0014](../adr/0014-model-organization-responsibility-as-employment-bound-fact.md) 与 [ADR-0017](../adr/0017-centralize-admin-role-policy-with-request-time-scope.md)。
+决策取舍见 [ADR-0014](../adr/0014-model-organization-responsibility-as-employment-bound-fact.md)、[ADR-0017](../adr/0017-centralize-admin-role-policy-with-request-time-scope.md) 与 [ADR-0065](../adr/0065-make-organization-responsibility-types-configurable.md)。
 
+- **类型配置与生命周期**。完整管理员可创建、编辑与启停组织责任类型，预置的 `head`（默认 `single`）与 `supervising`（默认 `multiple`）和管理员自建类型遵循同一规则。`code` 创建后不可变，`name`、可空 `description`、`displayOrder` 与 `assignmentCardinality`（`single` 或 `multiple`）可编辑；类型不可删除，仅支持启用或停用。同值元数据编辑不写审计与 Outbox，启停命令即使同态也记录显式生命周期审计。将 `assignmentCardinality` 由 `multiple` 切为 `single` 时，要求每个目标组织在该类型下至多有 1 条开放任命，已结束历史不受影响。存在任意开放任命时禁止停用类型，已停用类型不可用于新建或恢复任命。修改 `name` 或 `displayOrder` 会异步重发有效持有人用户的 User Document，仅修改 `description` 或 `assignmentCardinality` 不触发文档重建。
 - **非授权事实与有效判定**：组织责任绑定固定三元组（责任类型、持有任职、目标组织），目标可跨组织树，不产生权限。**有效责任要求处于有效期间的启用任命、持有任职启用且目标组织自身启用未删除；持有人账号与目标组织祖先状态均不参与判定。**
-- **生命周期与名额**：创建/恢复要求任职与目标组织启用且满足类型名额（`head` 为 `single`，`supervising` 为 `multiple`）。开放任命（启用与暂停）均占名额且同持有关系不可重复；重复同态操作写审计但保留原业务时间；结束永久只读不可恢复。
+- **生命周期与名额**：创建与恢复要求责任类型已启用、持有任职与目标组织启用，并满足该类型当前的 `assignmentCardinality` 规则（`single` 限每目标组织至多 1 条开放任命，`multiple` 允许多个不同任职但同持有关系不可重复）。开放任命（启用与暂停）均占名额；重复同态操作写审计但保留原业务时间；结束永久只读不可恢复。
 - **联动与阻塞**：任职暂停或因改日期退回未启用时联动暂停启用责任（任职再启用后须显式恢复责任）；任职结束/转岗/离职一并结束开放责任。**开放责任阻止暂停、停用或删除目标组织及其祖先。** 范围外责任阻塞时对 HR 只返回安全提示。
-- **管理范围与历史**：完整管理员全局可管；HR 管理和读历史须持有任职所属组织与目标组织同时在当前 HR 范围内（可跨不同授权根），审计查看权限独立判断。历史沿保留关联读取当前名称与软删除状态；关联缺失或路径损坏使整次查询失败。
+- **管理范围与历史**：完整管理员全局管理责任类型与责任任命；HR 仅可读取责任类型目录，管理和读任命历史须持有任职所属组织与目标组织同时在当前 HR 范围内（可跨不同授权根），审计查看权限独立判断。历史沿保留关联读取当前类型元数据、关联对象名称与软删除状态；关联缺失或路径损坏使整次查询失败。
 
 ## 目录自定义属性
 

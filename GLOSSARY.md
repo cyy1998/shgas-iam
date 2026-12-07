@@ -63,7 +63,7 @@ _Avoid_: ended employment, inferred employment history
 ### 组织责任
 
 **Organization Responsibility Type**:
-IAM 代码统一发布的封闭责任种类目录（如 `head`、`supervising`），决定业务含义与名额规则。
+存储在数据库、由完整管理员配置的组织责任种类目录，预置 `head` 与 `supervising`。`code` 创建后不可变，`name`、`description`、`displayOrder` 与 `assignmentCardinality`（`single` 或 `multiple`）可编辑，仅支持启用与停用而不可删除。
 _Avoid_: Organization Responsibility Definition, Role Assignment
 
 **Organization Responsibility Assignment**:

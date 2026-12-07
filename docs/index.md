@@ -36,6 +36,7 @@
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 - [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) — PostgreSQL 持久权威、账号访问版本、短 TTL 缓存与审计日志降级
 - [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) — Custom SSO 显式回调地址、统一兑换与 APISIX 回调插件
+- [ADR-0065](adr/0065-make-organization-responsibility-types-configurable.md) — 管理员可配置组织责任类型、`open_cardinality` 复合外键级联与类型优先锁序
 
 ### 工程文档
 
