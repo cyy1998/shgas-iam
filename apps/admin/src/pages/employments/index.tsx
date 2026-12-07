@@ -4,11 +4,12 @@ import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector
 import StatusTag from "@admin/components/StatusTag";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { type EmploymentStatus, getEmploymentStatusOptions, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import { Button, Input, message, Select, Tag } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Button, Empty, Input, Select, Tag } from "antd";
+import { type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 
 type PresetFromUrl = {
@@ -51,8 +52,30 @@ function formatPosition(row: EmploymentVo) {
 export default function EmploymentsPage() {
   const access = useAccess();
   const actionRef = useRef<ActionType>(undefined);
+  const tableRequestIdRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      tableRequestIdRef.current += 1;
+    },
+    [],
+  );
   const [searchText, setSearchText] = useState("");
-  const [filters, setFilters] = useState<EmploymentFilters>({});
+  const [filterRequest, setFilterRequest] = useState<{ filters: EmploymentFilters; revision: number }>({
+    filters: {},
+    revision: 0,
+  });
+  const { filters } = filterRequest;
+  const [loadError, setLoadError] = useState<string>();
+
+  const applyFilters = (next: SetStateAction<EmploymentFilters>) => {
+    tableRequestIdRef.current += 1;
+    resetTableToFirstPage(actionRef);
+    setFilterRequest(({ filters, revision }) => ({
+      filters: typeof next === "function" ? next(filters) : next,
+      revision: revision + 1,
+    }));
+  };
   const searchOrgCodeRef = useRef<string | undefined>(undefined);
   const location = useLocation();
 
@@ -83,8 +106,6 @@ export default function EmploymentsPage() {
       setFormOpen(true);
     }
   }, [access.canAccessEmployment, access.canCreateEmployment, getSearchOrgCode, location.search]);
-
-  const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
   const columns: ProColumns<EmploymentVo>[] = [
     {
@@ -160,14 +181,23 @@ export default function EmploymentsPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      <ProTable<EmploymentVo>
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
+          title="雇佣列表加载失败"
+          description={loadError}
+          action={<Button onClick={() => actionRef.current?.reload()}>重试</Button>}
+        />
+      )}
+      <ProTable<EmploymentVo, typeof filterRequest>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
         rowKey="id"
         columns={columns}
         search={false}
-        params={filters}
+        params={filterRequest}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -178,14 +208,14 @@ export default function EmploymentsPage() {
               allowClear
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              onSearch={(value) => setFilters((current) => ({ ...current, userText: value.trim() || undefined }))}
+              onSearch={(value) => applyFilters((current) => ({ ...current, userText: value.trim() || undefined }))}
             />
             <div className="iam-admin-filter-fields">
               <fieldset style={{ width: 180, minWidth: 0, margin: 0, padding: 0, border: 0 }} aria-label="组织范围">
                 <OrganizationTreeSelector
                   placeholder="全部组织"
                   value={filters.organizationOrgCode}
-                  onChange={(organizationOrgCode) => setFilters((current) => ({ ...current, organizationOrgCode }))}
+                  onChange={(organizationOrgCode) => applyFilters((current) => ({ ...current, organizationOrgCode }))}
                 />
               </fieldset>
               <Select
@@ -198,7 +228,7 @@ export default function EmploymentsPage() {
                   { label: "非主岗", value: "false" },
                 ]}
                 onChange={(value: string | undefined) =>
-                  setFilters((current) => ({
+                  applyFilters((current) => ({
                     ...current,
                     isPrimary: value === undefined ? undefined : value === "true",
                   }))
@@ -210,7 +240,7 @@ export default function EmploymentsPage() {
                 allowClear
                 value={filters.status}
                 options={getEmploymentStatusOptions()}
-                onChange={(status: EmploymentStatus | undefined) => setFilters((current) => ({ ...current, status }))}
+                onChange={(status: EmploymentStatus | undefined) => applyFilters((current) => ({ ...current, status }))}
               />
             </div>
             {(filters.userText ||
@@ -221,7 +251,7 @@ export default function EmploymentsPage() {
                 type="link"
                 onClick={() => {
                   setSearchText("");
-                  setFilters({});
+                  applyFilters({});
                 }}
               >
                 清除筛选
@@ -230,51 +260,57 @@ export default function EmploymentsPage() {
           </div>
         }
         scroll={{ x: 1200 }}
-        request={async (params) => {
+        pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
+        locale={{
+          emptyText: (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadError ? "暂时无法显示雇佣" : "暂无雇佣"} />
+          ),
+        }}
+        request={async ({
+          current = 1,
+          pageSize = 20,
+          filters: { userText: text, status, isPrimary, organizationOrgCode },
+        }) => {
+          const requestId = ++tableRequestIdRef.current;
+          const isLatestRequest = () => {
+            const page = actionRef.current?.pageInfo;
+            return requestId === tableRequestIdRef.current && page?.current === current && page.pageSize === pageSize;
+          };
           try {
-            const {
-              current = 1,
-              pageSize = 20,
-              userText,
-              status,
-              isPrimary,
-              organizationOrgCode,
-            } = params as {
-              current?: number;
-              pageSize?: number;
-              userText?: string;
-              status?: string | number;
-              isPrimary?: "true" | "false" | boolean;
-              organizationOrgCode?: string;
-            };
-            const text = (userText ?? "").trim();
-            const statusNum =
-              status === undefined || status === null || status === ""
-                ? undefined
-                : (Number(status) as EmploymentStatus);
-            const isPrimaryBool =
-              isPrimary === undefined ? undefined : typeof isPrimary === "boolean" ? isPrimary : isPrimary === "true";
             const data = await searchEmployments({
               pageNum: current,
               pageSize,
               conditions: {
                 fuzzyConditions: text ? { userText: text } : {},
                 exactConditions: {
-                  statuses: statusNum !== undefined ? [statusNum] : [...OPEN_EMPLOYMENT_STATUSES],
-                  isPrimary: isPrimaryBool,
+                  statuses: status !== undefined ? [status] : [...OPEN_EMPLOYMENT_STATUSES],
+                  isPrimary,
                   organization: organizationOrgCode
                     ? { orgCodes: [organizationOrgCode], matchMode: "subtree" }
                     : undefined,
                 },
               },
             });
+            if (!isLatestRequest()) return { success: false };
+            const lastPage = resolveEmptyPageFallback({
+              current,
+              pageSize,
+              total: data.total,
+              itemCount: data.result.length,
+            });
+            if (lastPage !== null && lastPage < current) {
+              actionRef.current?.setPageInfo?.({ current: lastPage });
+              return { success: false };
+            }
+            setLoadError(undefined);
             return {
               data: data.result,
               total: data.total,
               success: true,
             };
           } catch (err) {
-            handleError(err);
+            if (!isLatestRequest()) return { success: false };
+            setLoadError(err instanceof Error ? err.message : "请稍后重试");
             return { data: [], total: 0, success: false };
           }
         }}

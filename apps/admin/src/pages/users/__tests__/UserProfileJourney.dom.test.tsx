@@ -64,7 +64,7 @@ it("finishes an acknowledged save when detail refresh fails", async () => {
   fireEvent.click(form.getByRole("button", { name: /保\s*存/ }));
   expect(await screen.findByText(/基本信息已保存，但详情刷新失败/)).toBeVisible();
   expect(form.queryByRole("textbox", { name: "姓名" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: /编\s*辑/ })).toBeEnabled();
   await waitFor(() => expect(calls("admin.user.search")).toHaveLength(2));
   expect(calls("admin.user.update")).toEqual([{ username, data: { name: "更新" } }]);
   expect(calls("admin.user.detail")).toHaveLength(2);

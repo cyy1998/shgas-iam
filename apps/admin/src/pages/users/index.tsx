@@ -4,11 +4,12 @@ import StatusTag from "@admin/components/StatusTag";
 import UserDetailDrawer from "@admin/pages/users/components/UserDetailDrawer";
 import UserFormModal from "@admin/pages/users/components/UserFormModal";
 import { searchUsers, type UserVo } from "@admin/services/user";
+import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { FilterOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { getUserStatusOptions, getUserTypeOptions, type UserStatus, type UserType } from "@iam/contracts-core";
 import { Alert, Button, Empty, Grid, Input, Select } from "antd";
-import { useRef, useState } from "react";
+import { type SetStateAction, useEffect, useRef, useState } from "react";
 import styles from "./UsersPage.module.less";
 
 type UserFilters = { user?: string; status?: UserStatus; userType?: UserType };
@@ -17,13 +18,34 @@ export default function UsersPage() {
   const access = useAccess();
   const screens = Grid.useBreakpoint();
   const actionRef = useRef<ActionType>(undefined);
+  const tableRequestIdRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      tableRequestIdRef.current += 1;
+    },
+    [],
+  );
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [definitionsOpen, setDefinitionsOpen] = useState(false);
   const [drawerUsername, setDrawerUsername] = useState<string | null>(null);
-  const [filters, setFilters] = useState<UserFilters>({});
+  const [filterRequest, setFilterRequest] = useState<{ filters: UserFilters; revision: number }>({
+    filters: {},
+    revision: 0,
+  });
+  const { filters } = filterRequest;
   const [searchText, setSearchText] = useState("");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [loadError, setLoadError] = useState<string>();
+
+  const applyFilters = (next: SetStateAction<UserFilters>) => {
+    tableRequestIdRef.current += 1;
+    resetTableToFirstPage(actionRef);
+    setFilterRequest(({ filters, revision }) => ({
+      filters: typeof next === "function" ? next(filters) : next,
+      revision: revision + 1,
+    }));
+  };
   const hasFilters = Boolean(filters.user || filters.status !== undefined || filters.userType);
 
   const columns: ProColumns<UserVo>[] = [
@@ -99,7 +121,7 @@ export default function UsersPage() {
         allowClear
         value={searchText}
         onChange={(event) => setSearchText(event.target.value)}
-        onSearch={(user) => setFilters((current) => ({ ...current, user: user.trim() || undefined }))}
+        onSearch={(user) => applyFilters((current) => ({ ...current, user: user.trim() || undefined }))}
       />
       <Button
         className={styles["filter-toggle"]}
@@ -117,7 +139,7 @@ export default function UsersPage() {
           allowClear
           value={filters.userType}
           options={getUserTypeOptions()}
-          onChange={(userType) => setFilters((current) => ({ ...current, userType }))}
+          onChange={(userType) => applyFilters((current) => ({ ...current, userType }))}
         />
         <Select<UserStatus>
           aria-label="用户状态"
@@ -125,7 +147,7 @@ export default function UsersPage() {
           allowClear
           value={filters.status}
           options={getUserStatusOptions()}
-          onChange={(status) => setFilters((current) => ({ ...current, status }))}
+          onChange={(status) => applyFilters((current) => ({ ...current, status }))}
         />
       </div>
       {hasFilters && (
@@ -133,7 +155,7 @@ export default function UsersPage() {
           type="text"
           onClick={() => {
             setSearchText("");
-            setFilters({});
+            applyFilters({});
           }}
         >
           清除筛选
@@ -154,14 +176,14 @@ export default function UsersPage() {
             action={<Button onClick={() => actionRef.current?.reload()}>重试</Button>}
           />
         )}
-        <ProTable<UserVo>
+        <ProTable<UserVo, typeof filterRequest>
           defaultSize="small"
           actionRef={actionRef}
           rowKey="username"
           columns={columns}
           search={false}
           options={screens.sm ? undefined : { density: false, setting: false }}
-          params={filters}
+          params={filterRequest}
           headerTitle={filterControls}
           toolBarRender={() =>
             access.canCreateUser
@@ -190,35 +212,35 @@ export default function UsersPage() {
               />
             ),
           }}
-          request={async (params) => {
+          request={async ({ current = 1, pageSize = 20, filters: { user: text, status, userType } }) => {
+            const requestId = ++tableRequestIdRef.current;
+            const isLatestRequest = () => {
+              const page = actionRef.current?.pageInfo;
+              return requestId === tableRequestIdRef.current && page?.current === current && page.pageSize === pageSize;
+            };
             try {
-              const {
-                current = 1,
-                pageSize = 20,
-                user,
-                status,
-                userType,
-              } = params as {
-                current?: number;
-                pageSize?: number;
-                user?: string;
-                status?: string | number;
-                userType?: UserType;
-              };
-              const text = (user ?? "").trim();
-              const statusNum =
-                status === undefined || status === null || status === "" ? undefined : (Number(status) as UserStatus);
               const data = await searchUsers({
                 pageNum: current,
                 pageSize,
                 conditions: {
                   fuzzyConditions: text ? { text } : {},
                   exactConditions: {
-                    statuses: statusNum !== undefined ? [statusNum] : undefined,
+                    statuses: status !== undefined ? [status] : undefined,
                     userTypes: userType ? [userType] : undefined,
                   },
                 },
               });
+              if (!isLatestRequest()) return { success: false };
+              const lastPage = resolveEmptyPageFallback({
+                current,
+                pageSize,
+                total: data.total,
+                itemCount: data.result.length,
+              });
+              if (lastPage !== null && lastPage < current) {
+                actionRef.current?.setPageInfo?.({ current: lastPage });
+                return { success: false };
+              }
               setLoadError(undefined);
               return {
                 data: data.result,
@@ -226,6 +248,7 @@ export default function UsersPage() {
                 success: true,
               };
             } catch (err) {
+              if (!isLatestRequest()) return { success: false };
               setLoadError(err instanceof Error ? err.message : "请稍后重试");
               return { data: [], total: 0, success: false };
             }

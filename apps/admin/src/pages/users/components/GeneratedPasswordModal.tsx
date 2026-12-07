@@ -1,6 +1,7 @@
+import { copyTextToClipboard } from "@admin/utils/clipboard";
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
-import { Modal, Typography, theme } from "antd";
-import type { ReactNode } from "react";
+import { Button, Modal, message, Typography, theme } from "antd";
+import { type ReactNode, useState } from "react";
 
 type Options = {
   title: string;
@@ -10,6 +11,16 @@ type Options = {
 
 function GeneratedPasswordContent({ password, extra }: Pick<Options, "password" | "extra">) {
   const { token } = theme.useToken();
+  const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
+
+  const copyPassword = async () => {
+    setCopying(true);
+    const success = await copyTextToClipboard(password);
+    setCopying(false);
+    setCopied(success);
+    if (!success) message.error("复制失败，请手动选中密码复制");
+  };
 
   return (
     <div>
@@ -27,38 +38,13 @@ function GeneratedPasswordContent({ password, extra }: Pick<Options, "password" 
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           用户密码
         </Typography.Text>
-        <Typography.Paragraph
-          copyable={{
-            text: password,
-            tooltips: ["复制密码", "已复制"],
-            icon: [
-              <span key="copy" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <CopyOutlined />
-                复制密码
-              </span>,
-              <span key="copied" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <CheckOutlined />
-                已复制
-              </span>,
-            ],
-          }}
+        <div
           style={{
             display: "flex",
             flexWrap: "wrap",
             alignItems: "center",
             gap: "6px 12px",
             margin: "4px 0 0",
-          }}
-          styles={{
-            actions: { flexShrink: 0, marginInlineStart: 0 },
-            action: {
-              padding: "4px 8px",
-              color: token.colorPrimaryText,
-              fontSize: 13,
-              background: token.colorBgContainer,
-              border: `1px solid ${token.colorPrimaryBorder}`,
-              borderRadius: token.borderRadius,
-            },
           }}
         >
           <span
@@ -77,7 +63,16 @@ function GeneratedPasswordContent({ password, extra }: Pick<Options, "password" 
           >
             {password}
           </span>
-        </Typography.Paragraph>
+          <Button
+            size="small"
+            aria-label={copied ? "已复制" : "复制密码"}
+            icon={copied ? <CheckOutlined aria-hidden /> : <CopyOutlined aria-hidden />}
+            onClick={copyPassword}
+            loading={copying}
+          >
+            {copied ? "已复制" : "复制密码"}
+          </Button>
+        </div>
       </div>
       {extra && <div style={{ marginTop: 12 }}>{extra}</div>}
     </div>

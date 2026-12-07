@@ -1,7 +1,7 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { type EmploymentDetailVo, transferEmployment } from "@admin/services/employment";
-import { searchPositions } from "@admin/services/position";
+import { requestActivePositionOptions } from "@admin/services/employment-select-options";
 import type { ProFormInstance } from "@ant-design/pro-components";
 import {
   ModalForm,
@@ -11,9 +11,10 @@ import {
   ProFormText,
   ProFormTextArea,
 } from "@ant-design/pro-components";
-import { EmploymentDateSchema, PositionStatus } from "@iam/contracts-core";
+import { EmploymentDateSchema, getEmploymentDate } from "@iam/contracts-core";
 import { Alert, Descriptions, message } from "antd";
 import { useRef } from "react";
+import { refreshAfterMutation } from "./refresh-after-mutation";
 
 type EmploymentTransferSource = Pick<
   EmploymentDetailVo,
@@ -67,6 +68,7 @@ export default function TransferModal({ open, employment, onOpenChange, onSucces
           message.warning("请选择新任职是否为主任职");
           return false;
         }
+        let newEmploymentId: number;
         try {
           const outcome = await transferEmployment(employment.id, {
             newOrgCode: values.newOrgCode,
@@ -77,12 +79,13 @@ export default function TransferModal({ open, employment, onOpenChange, onSucces
           });
           if (outcome.changed) message.success("转岗成功");
           else message.info("无需修改");
-          await onSuccess?.(outcome.result.id);
-          return true;
+          newEmploymentId = outcome.result.id;
         } catch (err) {
           handleError(err);
           return false;
         }
+        if (onSuccess) await refreshAfterMutation(() => onSuccess(newEmploymentId));
+        return true;
       }}
     >
       {employment && !transferAllowed && (
@@ -125,20 +128,8 @@ export default function TransferModal({ open, employment, onOpenChange, onSucces
         label="新岗位"
         showSearch
         rules={[{ required: true }]}
-        request={async (params) => {
-          const res = await searchPositions({
-            pageNum: 1,
-            pageSize: 50,
-            conditions: {
-              fuzzyConditions: { text: params.keyWords || undefined },
-              exactConditions: { statuses: [PositionStatus.Enable] },
-            },
-          });
-          return res.result.map((p) => ({
-            label: `${p.posName} (${p.posCode})`,
-            value: p.posCode,
-          }));
-        }}
+        fieldProps={{ filterOption: false }}
+        request={requestActivePositionOptions}
       />
       <ProFormRadio.Group
         name="isPrimary"
@@ -157,12 +148,19 @@ export default function TransferModal({ open, employment, onOpenChange, onSucces
         rules={[
           {
             validator: async (_, value?: string) => {
-              if (value && !EmploymentDateSchema.safeParse(value).success) throw new Error("请输入有效日期");
+              if (!value) return;
+              if (!EmploymentDateSchema.safeParse(value).success) throw new Error("请输入有效日期");
+              if (value <= getEmploymentDate(new Date())) throw new Error("新任职截止日须晚于转岗当天");
             },
           },
         ]}
       />
-      <ProFormTextArea name="description" label="备注" />
+      <ProFormTextArea
+        name="description"
+        label="备注"
+        rules={[{ max: 500, message: "备注最多500个字符" }]}
+        fieldProps={{ maxLength: 500, showCount: true }}
+      />
     </ModalForm>
   );
 }

@@ -24,6 +24,7 @@ export default function UserFormModal({ open, onOpenChange, onSuccess }: Props) 
     <ModalForm
       name="new-user"
       form={form}
+      clearOnDestroy
       title="新建用户"
       open={open}
       onOpenChange={onOpenChange}

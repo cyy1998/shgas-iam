@@ -24,11 +24,11 @@ import {
 import { DeleteOutlined, DownOutlined, EditOutlined, KeyOutlined, LogoutOutlined } from "@ant-design/icons";
 import { EmploymentStatus, getUserStatusOptions, UserStatus } from "@iam/contracts-core";
 import {
+  Alert,
   Button,
   Checkbox,
   ConfigProvider,
   Drawer,
-  Empty,
   Modal,
   message,
   Skeleton,
@@ -36,6 +36,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   theme,
 } from "antd";
@@ -65,7 +66,7 @@ type Props = {
   open: boolean;
   username: string | null;
   onClose: () => void;
-  onChanged: () => void;
+  onChanged: () => Promise<void> | void;
 };
 
 export default function UserDetailDrawer({ open, username, onClose, onChanged }: Props) {
@@ -85,6 +86,11 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   const { token } = theme.useToken();
   const [detail, setDetail] = useState<UserDetailVo | null>(null);
   const [loading, setLoading] = useState(open && username !== null);
+  const [loadError, setLoadError] = useState<{ title: string; description: string }>();
+  const detailRequestIdRef = useRef(0);
+  const mountedRef = useRef(false);
+  const statusInFlight = useRef(false);
+  const [changingStatus, setChangingStatus] = useState(false);
   const [employmentFormOpen, setEmploymentFormOpen] = useState(false);
   const [transferEmployment, setTransferEmployment] = useState<EmploymentRow | null>(null);
   const [showEndedEmployments, setShowEndedEmployments] = useState(false);
@@ -144,44 +150,49 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
     if (blocker.state === "blocked") confirmDiscard(blocker.proceed, blocker.reset);
   }, [blocker, confirmDiscard]);
 
-  useEffect(() => {
-    if (!open || !username) return;
-
-    let cancelled = false;
-    getUser(username)
-      .then((nextDetail) => {
-        if (!cancelled) setDetail(nextDetail);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          message.error(err instanceof Error ? err.message : "加载详情失败");
+  const loadDetail = useCallback(
+    async (errorTitle = "用户详情加载失败") => {
+      if (!open || !username || !mountedRef.current) return;
+      const requestId = ++detailRequestIdRef.current;
+      setLoading(true);
+      try {
+        const nextDetail = await getUser(username);
+        if (requestId !== detailRequestIdRef.current) return;
+        setDetail(nextDetail);
+        setLoadError(undefined);
+        if (!nextDetail.allowedActions.editProfile.allowed) {
+          setEditingProfile(false);
+          setProfileDirty(false);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      } catch (error) {
+        if (requestId === detailRequestIdRef.current) {
+          setLoadError({ title: errorTitle, description: error instanceof Error ? error.message : "请稍后重试" });
+        }
+      } finally {
+        if (requestId === detailRequestIdRef.current) setLoading(false);
+      }
+    },
+    [open, username],
+  );
 
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadDetail();
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      detailRequestIdRef.current += 1;
     };
-  }, [open, username]);
+  }, [loadDetail]);
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
-  const refresh = async () => {
-    if (!username) return;
-    setLoading(true);
+  const refresh = async (errorTitle = "操作已完成，但详情刷新失败") => {
+    await loadDetail(errorTitle);
     try {
-      const d = await getUser(username);
-      setDetail(d);
-      if (!d.allowedActions.editProfile.allowed) {
-        setEditingProfile(false);
-        setProfileDirty(false);
-      }
-    } finally {
-      setLoading(false);
+      await onChanged();
+    } catch {
+      message.warning("操作已完成，但列表刷新失败");
     }
-    onChanged();
   };
 
   const saveProfile = async (data: Parameters<typeof updateUser>[1]) => {
@@ -198,12 +209,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       }
       setEditingProfile(false);
       setProfileDirty(false);
-      try {
-        await refresh();
-      } catch (error) {
-        onChanged();
-        message.error(`基本信息已保存，但详情刷新失败：${error instanceof Error ? error.message : "请稍后重试"}`);
-      }
+      await refresh("基本信息已保存，但详情刷新失败");
       return true;
     } finally {
       setSavingProfile(false);
@@ -236,25 +242,30 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           else message.info("所选企业微信绑定已解除");
         } catch (error) {
           handleError(error);
+          return;
         }
-        try {
-          await refresh();
-        } catch (error) {
-          handleError(error);
-        }
+        await refresh();
       },
     });
   };
 
   const onStatusChange = async (status: UserStatus) => {
-    if (!detail) return;
+    if (!detail || statusInFlight.current) return;
+    statusInFlight.current = true;
+    setChangingStatus(true);
     try {
-      const outcome = await updateUserStatus(detail.username, status);
-      if (outcome.changed) message.success("状态已更新");
-      else message.info("状态无需修改");
+      try {
+        const outcome = await updateUserStatus(detail.username, status);
+        if (outcome.changed) message.success("状态已更新");
+        else message.info("状态无需修改");
+      } catch (err) {
+        handleError(err);
+        return;
+      }
       await refresh();
-    } catch (err) {
-      handleError(err);
+    } finally {
+      statusInFlight.current = false;
+      if (mountedRef.current) setChangingStatus(false);
     }
   };
 
@@ -270,10 +281,15 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           const outcome = await deleteUser(detail.username);
           if (outcome.changed) message.success("已删除");
           else message.info("无需删除");
-          onChanged();
-          onClose();
         } catch (err) {
           handleError(err);
+          return;
+        }
+        if (mountedRef.current) onClose();
+        try {
+          await onChanged();
+        } catch {
+          message.warning("操作已完成，但列表刷新失败");
         }
       },
     });
@@ -290,10 +306,11 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           const outcome = await resignUser(detail.username);
           if (outcome.changed) message.success("离职已完成");
           else message.info("已处于离职状态，无需修改");
-          await refresh();
         } catch (err) {
           handleError(err);
+          return;
         }
+        await refresh();
       },
     });
   };
@@ -353,7 +370,9 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       title: "组织责任",
       key: "responsibilities",
       width: 210,
-      render: (_: unknown, row: EmploymentRow) => <EmploymentResponsibilitySummary employmentId={row.id} compact />,
+      render: (_: unknown, row: EmploymentRow) => (
+        <EmploymentResponsibilitySummary key={`${row.id}-${row.status}`} employmentId={row.id} compact />
+      ),
     });
   }
 
@@ -471,23 +490,29 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
                 编辑
               </AuthorizationActionButton>
               <Space size={8}>
-                <AuthorizationActionDropdown
-                  decision={detail.allowedActions.changeStatus}
-                  menu={{
-                    items: getUserStatusOptions()
-                      .filter((o) => o.value !== detail.status)
-                      .map((o) => ({
-                        key: String(o.value),
-                        label: `切为「${o.label}」`,
-                        onClick: () => onStatusChange(o.value as UserStatus),
-                      })),
-                  }}
-                >
-                  <Space size={6}>
+                {changingStatus ? (
+                  <Button disabled loading>
                     状态
-                    <DownOutlined aria-hidden style={{ fontSize: 10 }} />
-                  </Space>
-                </AuthorizationActionDropdown>
+                  </Button>
+                ) : (
+                  <AuthorizationActionDropdown
+                    decision={detail.allowedActions.changeStatus}
+                    menu={{
+                      items: getUserStatusOptions()
+                        .filter((o) => o.value !== detail.status)
+                        .map((o) => ({
+                          key: String(o.value),
+                          label: `切为「${o.label}」`,
+                          onClick: () => onStatusChange(o.value as UserStatus),
+                        })),
+                    }}
+                  >
+                    <Space size={6}>
+                      状态
+                      <DownOutlined aria-hidden style={{ fontSize: 10 }} />
+                    </Space>
+                  </AuthorizationActionDropdown>
+                )}
                 <AuthorizationActionButton
                   decision={detail.allowedActions.resetPassword}
                   icon={<KeyOutlined aria-hidden />}
@@ -507,7 +532,19 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
         }
       >
         {loading && !detail ? <Skeleton active /> : null}
-        {!loading && !detail ? <Empty /> : null}
+        {loadError && (
+          <Alert
+            type={detail ? "warning" : "error"}
+            showIcon
+            title={loadError.title}
+            description={loadError.description}
+            action={
+              <Button loading={loading} onClick={() => loadDetail(loadError.title)}>
+                重试
+              </Button>
+            }
+          />
+        )}
         {detail && (
           <Tabs
             activeKey={activeTab}
@@ -554,19 +591,24 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
                             {visibleEmployments.length} / {employments.length} 条
                           </Typography.Text>
                           {access.canCreateEmployment && (
-                            <Button
-                              size="small"
-                              type="primary"
-                              disabled={detail.status === UserStatus.Disable}
+                            <Tooltip
                               title={
                                 detail.status === UserStatus.Disable
                                   ? "用户已停用，请由有权限的管理员恢复账号后再新增任职"
                                   : undefined
                               }
-                              onClick={() => setEmploymentFormOpen(true)}
                             >
-                              + 新增雇佣
-                            </Button>
+                              <span>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  disabled={detail.status === UserStatus.Disable}
+                                  onClick={() => setEmploymentFormOpen(true)}
+                                >
+                                  + 新增雇佣
+                                </Button>
+                              </span>
+                            </Tooltip>
                           )}
                         </Space>
                       </div>

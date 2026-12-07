@@ -15,30 +15,36 @@ export function confirmResetPassword({ username, name, onSuccess }: Args) {
     okType: "danger",
     okText: "重置",
     onOk: async () => {
+      let outcome: Awaited<ReturnType<typeof resetUserPassword>>;
       try {
-        const outcome = await resetUserPassword(username);
-        showGeneratedPassword({
-          title: "新密码已生成",
-          password: outcome.result,
-          extra: outcome.sessions ? (
-            <Typography.Text
-              type={outcome.sessions.failed || outcome.sessions.unknown ? "warning" : "secondary"}
-              style={{ fontSize: 13 }}
-            >
-              已终止 {outcome.sessions.userSessionsTerminated} 个根会话、
-              {outcome.sessions.clientSessionsTerminated} 个应用会话；保留 {outcome.sessions.excluded} 个当前根。
-              {(outcome.sessions.failed > 0 || outcome.sessions.unknown > 0) &&
-                `失败 ${outcome.sessions.failed} 项，结果未知 ${outcome.sessions.unknown} 项，请刷新确认。`}
-            </Typography.Text>
-          ) : (
-            <Typography.Text type="warning" style={{ fontSize: 13 }}>
-              会话撤销结果未确认，请查看登录会话。
-            </Typography.Text>
-          ),
-        });
-        await onSuccess();
+        outcome = await resetUserPassword(username);
       } catch (err) {
         message.error(err instanceof Error ? err.message : "重置失败");
+        return;
+      }
+      showGeneratedPassword({
+        title: "新密码已生成",
+        password: outcome.result,
+        extra: outcome.sessions ? (
+          <Typography.Text
+            type={outcome.sessions.failed || outcome.sessions.unknown ? "warning" : "secondary"}
+            style={{ fontSize: 13 }}
+          >
+            已终止 {outcome.sessions.userSessionsTerminated} 个根会话、
+            {outcome.sessions.clientSessionsTerminated} 个应用会话；保留 {outcome.sessions.excluded} 个当前根。
+            {(outcome.sessions.failed > 0 || outcome.sessions.unknown > 0) &&
+              `失败 ${outcome.sessions.failed} 项，结果未知 ${outcome.sessions.unknown} 项，请刷新确认。`}
+          </Typography.Text>
+        ) : (
+          <Typography.Text type="warning" style={{ fontSize: 13 }}>
+            会话撤销结果未确认，请查看登录会话。
+          </Typography.Text>
+        ),
+      });
+      try {
+        await onSuccess();
+      } catch {
+        message.warning("操作已完成，但详情刷新失败");
       }
     },
   });

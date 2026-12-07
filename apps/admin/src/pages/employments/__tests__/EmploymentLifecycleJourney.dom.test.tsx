@@ -2,11 +2,11 @@ import EmploymentDetailDrawer from "@admin/pages/employments/components/Employme
 import { EmploymentStatus } from "@iam/contracts-core";
 import { message } from "antd";
 import { expect, it, vi } from "vitest";
-import { confirmModal, fillField } from "~admin/test/mocks/factories";
+import { confirmModal, fillField, findModal } from "~admin/test/mocks/factories";
 import { createHrEmploymentAllowedActions, hrAdminEmploymentDetail } from "~admin/test/mocks/fixtures";
 import { rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
-import { act, fireEvent, render, screen, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
@@ -106,4 +106,34 @@ it("acknowledges a saved employment when refresh fails", async () => {
   expect(onChanged).toHaveBeenCalledOnce();
   expect(rpc.collectMutationRequests()).toHaveLength(1);
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.employment.detail")).toHaveLength(2);
+});
+
+it("retries an unavailable detail and refreshes the list after a committed lifecycle change", async () => {
+  let detailAvailable = false;
+  const rpc = mockScopedManagement({
+    "admin.employment.detail": () =>
+      detailAvailable ? hrAdminEmploymentDetail : rpcFailure(503, undefined, "任职详情暂不可用"),
+    "admin.employment.pause": () => {
+      detailAvailable = false;
+      return { changed: true, result: null };
+    },
+  });
+  const onChanged = vi.fn();
+  const { user } = render(<EmploymentDetailDrawer open employmentId={42} onClose={() => {}} onChanged={onChanged} />);
+  const drawer = within(await screen.findByRole("dialog"));
+  const error = await drawer.findByRole("alert");
+  expect(error).toHaveTextContent("雇佣详情加载失败");
+  detailAvailable = true;
+  await user.click(within(error).getByRole("button", { name: /重\s*试/ }));
+  expect(await drawer.findByRole("region", { name: "基本信息" })).toBeVisible();
+  expect(drawer.queryByRole("alert")).not.toBeInTheDocument();
+
+  await user.click(drawer.getByRole("button", { name: /^暂\s*停$/ }));
+  const confirm = await findModal("确认暂停该任职？");
+  expect(confirm.getByText(/财务经理/)).toBeVisible();
+  expect(confirm.getByText(/财务经理/)).toHaveTextContent(hrAdminEmploymentDetail.organization.assignedOrg.orgName);
+  await confirmModal("确认暂停该任职？", "暂停任职");
+  expect(await drawer.findByRole("alert")).toHaveTextContent("操作已完成，但详情刷新失败");
+  await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+  expect(rpc.collectMutationRequests()).toHaveLength(1);
 });

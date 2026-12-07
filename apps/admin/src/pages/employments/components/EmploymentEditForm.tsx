@@ -13,6 +13,7 @@ type Props = {
   saving: boolean;
   onSave: (patch: EmploymentUpdateParams) => Promise<void>;
   onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 };
 
 export default function EmploymentEditForm({
@@ -22,27 +23,34 @@ export default function EmploymentEditForm({
   saving,
   onSave,
   onCancel,
+  onDirtyChange,
 }: Props) {
   const [initial] = useState(() => ({
     startTime: employment.startTime,
     endTime: employment.endTime,
     description: employment.description || null,
   }));
+  const buildPatch = ({ period, description }: EditValues): EmploymentUpdateParams => {
+    const patch: EmploymentUpdateParams = {};
+    if (canEditPeriod) {
+      const [start, end] = period ?? [null, null];
+      if (start !== initial.startTime) patch.startTime = start;
+      if (end !== initial.endTime) patch.endTime = end;
+    }
+    const note = description || null;
+    if (canEditDescription && note !== initial.description) patch.description = note;
+    return patch;
+  };
+
   return (
     <Form<EditValues>
       name="employment-edit"
       layout="vertical"
       disabled={saving}
       initialValues={{ period: [initial.startTime, initial.endTime], description: initial.description ?? "" }}
-      onFinish={async ({ period, description }) => {
-        const patch: EmploymentUpdateParams = {};
-        if (canEditPeriod) {
-          const [start, end] = period ?? [null, null];
-          if (start !== initial.startTime) patch.startTime = start;
-          if (end !== initial.endTime) patch.endTime = end;
-        }
-        const note = description || null;
-        if (canEditDescription && note !== initial.description) patch.description = note;
+      onValuesChange={(_, values) => onDirtyChange(Object.keys(buildPatch(values)).length > 0)}
+      onFinish={async (values) => {
+        const patch = buildPatch(values);
         if (Object.keys(patch).length === 0) {
           onCancel();
           return;

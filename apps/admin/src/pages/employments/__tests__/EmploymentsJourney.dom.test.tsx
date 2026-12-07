@@ -1,6 +1,7 @@
 import EmploymentsPage from "@admin/pages/employments";
-import { EmploymentStatus } from "@iam/contracts-core";
+import { EmploymentStatus, getEmploymentDate } from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
+import { confirmModal } from "~admin/test/mocks/factories";
 import {
   adminEmploymentSearchResult,
   adminUserSearchResult,
@@ -173,6 +174,10 @@ it("validates and retries a transfer across granted roots", async () => {
   expect(await form.findAllByText("请选择新任职是否为主任职")).not.toHaveLength(0);
   expect(rpc.collectMutationRequests()).toEqual([]);
   await user.click(form.getByRole("radio", { name: "主任职" }));
+  fill(date, getEmploymentDate(new Date()));
+  fireEvent.click(submit);
+  expect(await form.findByText("新任职截止日须晚于转岗当天")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toEqual([]);
   fill(date, "2090-04-01");
   fireEvent.click(submit);
   expect(await screen.findByText("用户已停用，不能新增任职或转岗")).toBeVisible();
@@ -234,6 +239,7 @@ it("loads scoped audit history on demand and keeps the description draft through
   await user.click(drawer.getByRole("tab", { name: "任职信息" }));
   expect(note()).toHaveValue("待保存备注");
   await user.click(drawer.getByRole("button", { name: /^取\s*消$/ }));
+  await confirmModal("放弃未保存的修改？", "放弃修改");
   await edit();
   expect(note()).toHaveValue("原任职备注");
   expect(rpc.collectMutationRequests()).toEqual([]);
@@ -402,5 +408,29 @@ it("replaces role names and the draft when selecting another employment", async 
   expect(current.getByRole("textbox", { name: "备注" })).toHaveValue("第二段任职备注");
   expect(current.queryByText("读取角色")).not.toBeInTheDocument();
   expect(current.getByText("编辑角色")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toEqual([]);
+});
+
+it("guards closing, navigation and reload when an employment draft is dirty", async () => {
+  const rpc = mockScopedManagement();
+  const { router } = render(<EmploymentsPage />, { initialEntry: "/employments", path: "/employments" });
+  const drawer = await openRow();
+  fireEvent.click(await drawer.findByRole("button", { name: /^编\s*辑$/ }));
+  const note = drawer.getByRole("textbox", { name: "备注" });
+  fill(note, "待确认的备注");
+  fireEvent.click(drawer.getByRole("button", { name: "关闭" }));
+  await confirmModal("放弃未保存的修改？", "继续编辑");
+  expect(note).toHaveValue("待确认的备注");
+  await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+
+  const unload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(true);
+
+  await act(async () => router.navigate("/positions"));
+  expect(router.state.location.pathname).toBe("/employments");
+  await confirmModal("放弃未保存的修改？", "放弃修改");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/positions"));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(rpc.collectMutationRequests()).toEqual([]);
 });
