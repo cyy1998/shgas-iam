@@ -6,13 +6,16 @@
 
 Issuer 为以 `/oidc` 结尾的完整 URL（如 `https://iam.example.com/oidc`），通过 `GET {issuer}/.well-known/openid-configuration` 获取 authorization、token、JWKS、UserInfo 与 end-session 端点。
 
-- **固定入口与 Issuer**：内外网可能对应不同 issuer。RP 必须固定 issuer、按完整 issuer 缓存 Discovery 并校验响应中的 `iss`；即使公钥与 `sub` 相同，两个 issuer 的身份仍各自独立。续接、Code、Access Token 与退出必须回到原 issuer；错入口兑换 Code 可能终止共享应用会话。
+- **固定入口与 Issuer**。内外网可能对应不同 issuer。RP 必须固定 issuer、按完整 issuer 缓存 Discovery 并校验响应中的 `iss`。即使公钥与 `sub` 相同，两个 issuer 的身份仍各自独立。续接、Code、Access Token 与退出必须回到原 issuer。
+- **Discovery 与 JWKS**。Discovery 的 `grant_types_supported` 为 `["authorization_code"]`，`claims_supported` 列出 ID Token 和 UserInfo 支持的声明。Discovery 和 JWKS 均返回 `Cache-Control: public, max-age=300`。
 - **能力范围**：支持 Authorization Code Flow、public `sub`、RS256 ID Token、opaque Access Token、PKCE S256、JSON UserInfo 与 RP-Initiated Logout；**不支持** `refresh_token`、`offline_access`、consent、pairwise `sub`、`claims`、MFA、`request`/`request_uri` 或动态注册。`client_id` 为应用不可变 `clientCode`。
 
-| Client 类型  | Token 端点认证                                                                   |
-| ------------ | -------------------------------------------------------------------------------- |
-| Public       | `token_endpoint_auth_method=none`，form 传 `client_id`，强制 PKCE S256。         |
-| Confidential | `client_secret_basic`（SSO Secret）+ 强制 PKCE S256；拒绝 `client_secret_post`。 |
+| Client 类型  | Token 端点认证                                                                | PKCE                                       |
+| ------------ | ----------------------------------------------------------------------------- | ------------------------------------------ |
+| Public       | `none`，form 传 `client_id`。                                                 | 始终要求 S256。                            |
+| Confidential | `client_secret_basic`（默认）或 `client_secret_post`，使用同一个 SSO Secret。 | `pkceRequired` 默认为 `true`，可显式关闭。 |
+
+按 Client 登记的 `tokenEndpointAuthMethod` 选择认证方式。使用 `client_secret_post` 时，将 `client_id` 与 `client_secret` 放在 `application/x-www-form-urlencoded` 请求体，省略 `Authorization`。关闭强制 PKCE 后，授权请求可省略 `code_challenge` 和 `code_challenge_method`。如果授权使用了 PKCE，兑换必须提交匹配的 `code_verifier`。只有绑定了 PKCE 的 Code 才接受 `code_verifier`。
 
 Confidential 认证失败按 Client/IP 限流（60 秒窗口内失败 5 次暂时拒绝，成功兑换清零，限流不撤销 Code 或会话；可信代理配置见[OIDC 入口配置](../releases/authentication-and-session.md#oidc-入口配置)）。
 
@@ -20,7 +23,7 @@ Confidential 认证失败按 Client/IP 限流（60 秒窗口内失败 5 次暂�
 
 以 Confidential Client 为例（已登记 `https://app.example.com/callback` 与 `openid profile`），端点均取自同一 issuer 的 Discovery：
 
-1. **发起授权跳转**：生成随机 `state`、`nonce` 与 PKCE `code_verifier`（`code_challenge = Base64URL(SHA-256(verifier))` 无填充）：
+1. **发起授权跳转**。生成随机 `state`、`nonce` 与 PKCE `code_verifier`。`code_challenge = Base64URL(SHA-256(verifier))`，省略填充。`state` 在协议上可选，传入时须非空白且无控制字符，IAM 原样回传。
 
 ```http
 GET {authorization_endpoint}?response_type=code&client_id=tender&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=openid%20profile&state={state}&nonce={nonce}&code_challenge={code_challenge}&code_challenge_method=S256
@@ -48,7 +51,7 @@ grant_type=authorization_code&code={encoded_code}&redirect_uri=https%3A%2F%2Fapp
 }
 ```
 
-3. **验证 ID Token 与获取 UserInfo**：使用 Discovery 的 JWKS 验证 ID Token 签名（RS256）、`iss`、`aud`、期限与 `nonce`；按需调用 UserInfo 并核对返回 `sub` 一致：
+3. **验证 ID Token 与获取 UserInfo**。使用 Discovery 的 JWKS 验证 ID Token 签名（RS256）、`iss`、`aud`、期限与 `nonce`。按需调用 UserInfo 并核对返回的 `sub` 是否一致。
 
 ```http
 GET {userinfo_endpoint}
@@ -57,29 +60,41 @@ Authorization: Bearer {access_token}
 
 ## Redirect、响应模式与准入错误
 
-- **精确匹配**：`redirect_uri` 与 `post_logout_redirect_uri` 须为绝对 HTTP(S) URL（禁 fragment、通配与模板），逐字精确匹配（含大小写、默认端口、query 顺序与末尾斜杠）。
-- **响应模式与参数**：支持 `query`、`fragment`、`form_post`（`form_post` 对字段 HTML 转义并附 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`）。回调未确认安全或参数非法时直接返回标准 JSON 错误。`prompt` 仅支持 `none` 或 `login`（`none` 不可组合），`max_age` 为非负安全整数（`0` 要求重新认证）。
-- **应用准入拒绝**：开启准入策略且不匹配时按响应模式返回 `access_denied`、`iss` 与 `state`；交互式流程同时提供 `error_uri`（验证属于预期 issuer origin 且路径为 `/portal/application-access-denied` 后可引导用户查看提示），`prompt=none` 省略 `error_uri` 供后台静默处理；`temporarily_unavailable` 提示稍后重试。准入失败仅中断本次新授权，不影响既有会话或 Token。
+- **精确匹配**。Web 应用登记绝对 HTTP(S) `redirect_uri` 和 `post_logout_redirect_uri`，省略 fragment、通配符、模板及 URL 凭据。匹配区分大小写、默认端口、query 顺序与末尾斜杠。
+- **原生 Public Client**。使用动态端口时，登记省略端口的 `http://127.0.0.1/callback` 或 `http://[::1]/callback`。发起授权时填入监听端口（1–65535），其余部分须与登记值完全相同。兑换时须传回本次授权实际使用的 `redirect_uri`，包含端口。也可登记反向域名私有 Scheme，例如 `com.example.app:/callback`。`post_logout_redirect_uri` 支持已登记的私有 Scheme 地址，始终精确匹配完整地址。参见 [RFC 8252 § 7](https://www.rfc-editor.org/rfc/rfc8252#section-7)。
+- **响应模式**。支持 `query`、`fragment`、`form_post`。`form_post` 对字段执行 HTML 转义，响应带 `Cache-Control: no-store` 和 `Referrer-Policy: no-referrer`。在安全回调尚未确认时直接返回标准 JSON 错误。确认后，授权参数错误可按响应模式回调。
+- **应用准入拒绝**。开启准入策略且不匹配时按响应模式返回 `access_denied`、`iss` 和可选 `state`。交互式流程同时提供 `error_uri`。验证其 origin 属于预期 issuer、路径为 `/portal/application-access-denied` 后，可引导用户查看提示。`prompt=none` 省略 `error_uri`。收到 `temporarily_unavailable` 时稍后重试。准入失败只中断本次新授权。
+
+## 授权请求与重认证
+
+- `prompt` 接受空格分隔的值。`none` 与其他已识别值组合时返回 `invalid_request`，未知扩展值会被忽略。包含 `consent` 时返回 `consent_required`，包含 `select_account` 时返回 `account_selection_required`。
+- `max_age` 使用十进制非负安全整数表示允许距上次认证的秒数。`0` 要求重新认证。正数须以 `1`–`9` 开头，只含数字，最大为 `9007199254740991`。空值、前导零、符号、小数、指数和空白均无效。
+- `/oidc/auth` 可传 `id_token_hint`。IAM 验证签名和 issuer，并以其中的 `sub` 检查当前主体。`prompt=login`、`max_age` 要求更新认证或当前主体与 hint 不匹配时，交互请求进入统一登录页。使用 `prompt=none` 时，无有效根会话、认证时间不满足或主体不匹配均返回 `login_required`。同用户且访问上下文相同时重新认证会原地刷新认证事实，保持根会话及其他应用会话。换号会创建新根并尽力撤销旧根。见[登录与应用会话](../features/login-and-session.md#登录与应用会话)。
 
 ## Token、Scope 与披露范围
 
 | Scope               | 披露内容                                                                 |
 | ------------------- | ------------------------------------------------------------------------ |
 | `openid`            | 稳定不透明 `sub`（Subject Identifier）。                                 |
-| `profile`           | `name`、`preferred_username`（不隐含任职）。                             |
+| `profile`           | `name`、`preferred_username`，以及 UserInfo 的 `iam:custom_attributes`。 |
 | `phone`             | 存在时返回 `phone_number`。                                              |
 | `iam:employments`   | 仅 UserInfo：有效任职（`isPrimary`、`organization`、`position`）与责任。 |
 | `iam:authorization` | 仅 UserInfo：本 Client 已发布有效角色与有效全局角色（无角色为空数组）。  |
 
-- **目录自定义属性**：具备 UserInfo 调用资格的应用（含仅配 `openid`）可在 UserInfo 顶层读取 `iam:custom_attributes`，获准披露任职时直属 `organization`、`position` 与责任目标 `targetOrganization` 各自提供 `customAttributes`（按属性编码索引，空值与空对象省略，随文档异步生效）。
-- **动态 UserInfo vs 固定 ID Token**：UserInfo 按 Client **当前 `allowedScopes`** 与已发布资料裁剪（旧有效 Token 同样获得新增字段，变更存在异步延迟）；ID Token 在签发时永久固定 `iss`/`aud`/`sub`/`iat`/`exp`/`auth_time` 及 `nonce`/`profile`/`phone` 对应声明。
+- **授权范围**。授权须请求 `openid`。IAM 忽略未知或 Client 未配置的非 `openid` scope。兑换响应的 `scope` 返回实际授予的范围。
+- **UserInfo**。`/oidc/me` 按 `token.scope ∩ config.allowedScopes` 读取已发布资料，有效范围仅含 `openid` 时返回 `{ sub }`。需要新 scope 时重新授权。顶层 `iam:custom_attributes` 需要 `profile`，任职中的直属 `organization`、`position` 与责任目标 `targetOrganization` 的 `customAttributes` 同时需要 `iam:employments`。属性以编码为键，省略空值与空对象。
+- **ID Token**。签发时固定 `iss`、`aud`、`sub`、`iat`、`exp` 与 `auth_time`。根会话记录了认证方式时，`amr` 为认证方式的数组。`nonce` 和资料声明取决于授权请求与实际披露范围。重新授权和重认证均不延长旧 Token 的有效期。
 
 ## HTTP、CORS 与兑换失败
 
-- **端点约束**：Token 错误返回标准 OAuth JSON（`Cache-Control: no-store`，`401` 附 `WWW-Authenticate`，`503` 附 `Retry-After`）。UserInfo 支持 `GET`/`POST`，凭据走 `Authorization: Bearer` 或 `POST` form 的单个 `access_token`（禁混用或 query 传参）。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）并保留会话，Discovery/JWKS/退出不受阻断。
-- **CORS 行为**：授权端点不开放 CORS；Discovery/JWKS 仅回显 `Origin`（不返回 `*`、不含 credentials）；Token 仅向 Public Client 已登记的 redirect origin 开放（Confidential 不开放）；UserInfo 对两类 Client 均按 Token 所属应用当前登记的 redirect origin 放行。
-- **兑换失败与重认证**：Code 兑换失败或结果未知时，弃用旧 Code 并重新授权。认证并可靠定位原应用会话后，任何参数、Maintenance、PKCE、issuer 或期限校验失败都可能终止原 `ClientSession`（Public 撤销不以通过 PKCE 为前提，可能使同会话其他 Token 失效）。已有有效 IAM 登录但请求 `prompt=login` 或不满足 `max_age` 时返回 `login_required`，不会二次弹窗认证；重新授权不延长旧 Token 或根登录期限。
+- **端点约束**。Token 错误返回标准 OAuth JSON 并带 `Cache-Control: no-store`。Basic 认证收到 `401` 时附 `WWW-Authenticate`。`503` 附 `Retry-After`。UserInfo 支持 `GET` 和 `POST`。凭据通过 `Authorization: Bearer` 或 `POST` form 的单个 `access_token` 发送，每次请求只使用一种方式。query 中的 `access_token` 会被拒绝。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）并保留会话，Discovery、JWKS 与 IAM 退出仍可用。
+- **CORS 行为**。授权端点通过浏览器导航访问。Discovery 和 JWKS 回显 `Origin`。Token 仅对 Public Client 已登记的 HTTP(S) 回调 origin 返回 `Access-Control-Allow-Origin`。UserInfo 对两类 Client 均按 Token 所属应用当前登记的 HTTP(S) 回调 origin 放行。实际请求来自未登记 origin 时仍按协议处理，响应省略 `Access-Control-Allow-Origin`，浏览器据此限制跨域读取。Token 与 UserInfo 的预检返回 `204`，实际响应仍检查 Client 和 origin。
+- **兑换失败**。兑换失败或结果未知时，弃用旧 Code 并重新授权。Public Client 的失败保留原 `ClientSession`。短期 `code-used` 记录用于识别重放并仅尝试撤销该 Code 签发的 Access Token。Confidential Client 通过凭据认证并消费且确认原 Code 后，若 Token 保存前失败或 Token 补偿结果未知，可能触发原 `ClientSession` 的有界撤销。维护中和消费前参数错误保留会话。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 
 ## 退出确认与取消
 
-经 Discovery 的 end-session 端点发起退出：`id_token_hint` 须由原 issuer 签发且属当前 Client（允许过期，不可替代登录凭据）；提供 `post_logout_redirect_uri` 须同时带合法 hint 且精确匹配登记地址。确认退出终止提交时刻的当前 IAM 登录会话（取消不影响现有会话）；依赖故障时保留原 Cookie，不可认定退出成功。密钥轮换与过期 hint 兼容边界见[OIDC 签名密钥轮换](../releases/authentication-and-session.md#oidc-签名密钥轮换)。
+通过 Discovery 的 `end_session_endpoint` 发起退出。传入 `post_logout_redirect_uri` 时，用合法 `id_token_hint` 或 `client_id` 标识应用，退出地址须与登记值精确匹配。hint 须由原 issuer 签发，允许过期。两者同时提供时，`client_id` 须与 hint 的 Client 一致。发起退出和提交确认时均会检查当前根会话与 hint 的主体是否一致，主体不同则拒绝请求。参见 [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) 和 [OIDC 签名密钥轮换](../releases/authentication-and-session.md#oidc-签名密钥轮换)。
+
+- 有效根会话需要用户确认。确认后终止提交时的当前根会话。取消时保留会话并以 `303` 跳转 `/oidc/session/end/cancelled`。
+- 无有效根会话时，校验退出请求后直接返回 `303`。退出目的地为登记的 `post_logout_redirect_uri`，传入的 `state` 随回跳返回。省略退出地址时跳转 `/oidc/session/end/success`。
+- 依赖故障时保留原 Cookie，接入方应按退出未确认处理。

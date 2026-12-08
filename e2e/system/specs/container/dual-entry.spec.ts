@@ -54,7 +54,8 @@ for (const entry of ["internal", "external"] as const) {
       end_session_endpoint: `${entryOrigin}/oidc/session/end`,
       authorization_response_iss_parameter_supported: true,
     });
-    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(response.headers()["cache-control"]).toBe("public, max-age=300");
+    expect(response.headers().pragma).toBeUndefined();
   });
 
   for (const logoutMode of ["cancel", "confirm"] as const) {

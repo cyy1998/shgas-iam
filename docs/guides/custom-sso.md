@@ -48,7 +48,11 @@
 
 `client` 和 `redirectUrl` 必填。`state` 和 `callbackUrl` 可选。提供 `callbackUrl` 时，IAM 按规范化后的完整地址匹配登记项。省略时，IAM 使用唯一登记项。登记多项时，IAM 选择与 `redirectUrl` 同 origin 的唯一地址。匹配失败或有多个候选时返回 `400`。origin 由协议、主机和端口组成。
 
-已有有效 `global_session` 时直接授权，否则先经统一登录页认证后继续。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页（不发 Code），暂态无法判断时返回 `503` 与 `Retry-After`（保留既有会话）。
+有效 `global_session` 满足请求的认证要求时直接授权。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页，暂态无法判断时返回 `503` 与 `Retry-After` 并保留既有会话。
+
+- `prompt=login` 要求重新验证身份。`max_age` 指定允许距上次认证的秒数，使用无前导零的十进制非负安全整数。`0` 要求重新认证。超过 `max_age` 时进入统一登录页。同用户且访问上下文相同时刷新原根会话的 `authTime` 与 `amr`，保留 `global_session`、到期时间及其他应用会话。换号会新建根会话并尽力撤销旧根。
+- `prompt=none` 下，如果没有有效根会话或 `max_age` 要求重新认证，IAM 返回 `302` 到校验后的 `redirectUrl`，附加 `error=login_required` 并回传请求中的 `state`（如有）。`callbackEndpoint` 继续接收带 Code 的成功回调，既有 `iam-sso-callback` 插件可处理该格式。
+- 业务后端可为单次授权启用 PKCE。生成并保留 `code_verifier`，同时在授权请求中传 `code_challenge=Base64URL(SHA-256(verifier))`（无填充）及 `code_challenge_method=S256`。缺少其中一个参数、challenge 格式无效或使用其他方法时返回 `400`。使用 APISIX 回调插件时省略这组参数。
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
@@ -66,7 +70,7 @@ Content-Type: application/x-www-form-urlencoded
 code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 ```
 
-仅接受 form body + Basic 认证（拒绝 query、JSON、Bearer client auth、预检及重复/未知参数）。成功响应示例（Wire v5）：
+已启用 PKCE 的 Code 须在同一个 form body 中传 `code_verifier`。未启用 PKCE 时省略该字段。PKCE 与 SSO Secret 认证同时生效。兑换接受 form body 与 Basic 认证，拒绝 query、JSON、Bearer client auth、预检及重复或未知参数。成功响应沿用 Wire v5。
 
 ```json
 {

@@ -38,7 +38,7 @@
 
 ## 目录自定义属性
 
-完整管理员可为用户、组织、岗位配置选填自定义属性（对象类别、编码与取值类型创建后固定）；停用定义或单选选项保留存量值，重新启用可恢复。改值、清空与定义启停随目录文档异步发布，向所有具备 Internal 或应用侧 SSO 入口资格的调用方统一披露（取舍见 [ADR-0032](../adr/0032-consume-published-subject-facts-for-authorization.md)）。
+完整管理员可为用户、组织、岗位配置选填自定义属性（对象类别、编码与取值类型创建后固定）；停用定义或单选选项保留存量值，重新启用可恢复。改值、清空与定义启停随目录文档异步发布，向具备 Internal 或 Custom SSO 入口资格的调用方统一披露，在 OIDC `/oidc/me` 中归入 `profile` scope 交集（取舍见 [ADR-0032](../adr/0032-consume-published-subject-facts-for-authorization.md)）。
 
 ## 目录搜索
 

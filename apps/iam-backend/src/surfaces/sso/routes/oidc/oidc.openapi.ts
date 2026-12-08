@@ -1,7 +1,14 @@
 import type { createRouter } from "@backend/platform/http/core/create-router";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
 import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
-import { createRoute, type RouteConfig } from "@hono/zod-openapi";
+import { createRoute, type RouteConfig, z } from "@hono/zod-openapi";
+import { ContinuationHandleSchema } from "@iam/contracts-auth";
+import {
+  ClientCodeSchema,
+  OIDC_FIXED_PROTOCOL_CAPABILITIES,
+  OidcScope,
+  OidcTokenEndpointAuthMethod,
+} from "@iam/contracts-core";
 import {
   BAD_REQUEST,
   MOVED_TEMPORARILY,
@@ -11,60 +18,168 @@ import {
   UNAUTHORIZED,
 } from "@iam/contracts-core/http";
 
+const authorizationRequest = z.object({
+  response_type: z.literal("code"),
+  client_id: ClientCodeSchema,
+  redirect_uri: z.url().describe("已登记的回调地址。Public Client 支持环回动态端口及反向域名私有 Scheme。"),
+  response_mode: z.enum(["query", "fragment", "form_post"]).optional(),
+  scope: z.string().describe("空格分隔，须包含 openid。忽略未知或未配置的其他 scope。"),
+  state: z.string().optional().describe("非空白且无控制字符，按原值回传。"),
+  nonce: z.string().optional(),
+  code_challenge: z.string().optional().describe("启用 PKCE 时须与 code_challenge_method 一同提供。"),
+  code_challenge_method: z.literal("S256").optional(),
+  prompt: z
+    .string()
+    .optional()
+    .describe(
+      "空格分隔。login 要求重认证。none 禁止交互且不可与其他已识别值组合。consent 和 select_account 分别返回 consent_required 和 account_selection_required。忽略未知值。",
+    ),
+  max_age: z
+    .string()
+    .regex(/^(?:0|[1-9]\d*)$/u)
+    .optional()
+    .describe("距上次认证允许的秒数，最大为 9007199254740991。0 要求重认证。"),
+  id_token_hint: z.string().optional().describe("已签名的 ID Token。与当前主体不匹配时要求重新登录。"),
+});
+
+const logoutRequest = z.object({
+  client_id: ClientCodeSchema.optional().describe("若同时提供 id_token_hint，须与其 Client 一致。"),
+  id_token_hint: z.string().optional().describe("原 issuer 签发的 ID Token，允许过期。当前登录主体须与 hint 一致。"),
+  post_logout_redirect_uri: z.url().optional().describe("须精确匹配登记地址，并提供 client_id 或 id_token_hint。"),
+  state: z.string().optional().describe("通过 post_logout_redirect_uri 回跳时原样返回。"),
+});
+
+const tokenRequest = z.object({
+  grant_type: z.literal("authorization_code"),
+  code: z.string(),
+  redirect_uri: z.url().describe("本次授权实际使用的 redirect_uri，包括环回端口。"),
+  client_id: ClientCodeSchema.optional().describe("Public Client 和 client_secret_post 必填。"),
+  client_secret: z.string().optional().describe("仅 client_secret_post 使用。该认证方式须省略 Authorization。"),
+  code_verifier: z.string().optional().describe("仅绑定了 PKCE 的 Code 接受此字段，且兑换时必填。"),
+});
+
+function formBody(schema: typeof authorizationRequest | typeof logoutRequest | typeof tokenRequest) {
+  return { required: true, content: { "application/x-www-form-urlencoded": { schema } } };
+}
+
+const publicCacheHeaders = z.object({ "Cache-Control": z.literal("public, max-age=300") });
+
+type OidcRoute = Pick<RouteConfig, "method" | "path" | "request" | "responses">;
+
 export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasTokens: boolean) {
   const protocolError = jsonContent(OidcErrorSchema, "OIDC 协议拒绝");
   const unavailable = jsonContent(OidcErrorSchema, "协议依赖暂不可用");
-  const routes: Array<Pick<RouteConfig, "method" | "path" | "responses">> = [
+  const discovery = z.object({
+    issuer: z.url(),
+    authorization_endpoint: z.url(),
+    authorization_response_iss_parameter_supported: z.literal(true),
+    response_types_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.responseTypes)),
+    response_modes_supported: z.array(z.enum(["query", "fragment", "form_post"])),
+    grant_types_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.grantTypes)),
+    scopes_supported: z.array(z.enum(OidcScope)),
+    claims_supported: z.array(z.string()).describe("ID Token 和 UserInfo 支持的声明，包含 amr。"),
+    code_challenge_methods_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.codeChallengeMethods)),
+    subject_types_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.subjectTypes)),
+    claims_parameter_supported: z.literal(false),
+    request_parameter_supported: z.literal(false),
+    request_uri_parameter_supported: z.literal(false),
+    end_session_endpoint: z.url(),
+    ...(hasTokens && {
+      token_endpoint: z.url(),
+      jwks_uri: z.url(),
+      userinfo_endpoint: z.url(),
+      token_endpoint_auth_methods_supported: z.array(z.enum(OidcTokenEndpointAuthMethod)),
+      id_token_signing_alg_values_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.idTokenSigningAlgorithms)),
+    }),
+  });
+  const continuationRequest = { query: z.object({ oidcReturn: ContinuationHandleSchema }) };
+  const routes: OidcRoute[] = [
     {
       method: "get",
       path: "/.well-known/openid-configuration",
-      responses: { [OK]: { description: "当前 issuer 的发现文档" } },
+      responses: { [OK]: { ...jsonContent(discovery, "当前 issuer 的发现文档"), headers: publicCacheHeaders } },
     },
-    ...(["get", "post"] as const).map((method) => ({
+    ...(["get", "post"] as const).map<OidcRoute>((method) => ({
       method,
       path: "/auth",
+      request: method === "get" ? { query: authorizationRequest } : { body: formBody(authorizationRequest) },
       responses: {
         [OK]: { description: "form_post 授权响应" },
         [MOVED_TEMPORARILY]: { description: "进入 IAM 登录" },
         [SEE_OTHER]: { description: "返回已登记的应用地址" },
       },
     })),
-    { method: "get", path: "/login-guard", responses: { [OK]: jsonContent(OidcLoginGuardSchema, "认证续接状态") } },
-    { method: "get", path: "/resume", responses: { [SEE_OTHER]: { description: "认证后返回应用" } } },
-    ...(["get", "post"] as const).map((method) => ({
+    {
+      method: "get",
+      path: "/login-guard",
+      request: continuationRequest,
+      responses: { [OK]: jsonContent(OidcLoginGuardSchema, "认证续接状态。reauth 为 true 时要求重新验证身份。") },
+    },
+    {
+      method: "get",
+      path: "/resume",
+      request: continuationRequest,
+      responses: {
+        [OK]: { description: "form_post 授权响应" },
+        [SEE_OTHER]: { description: "认证后返回应用" },
+      },
+    },
+    ...(["get", "post"] as const).map<OidcRoute>((method) => ({
       method,
       path: "/session/end",
-      responses: { [OK]: { description: "退出确认页" }, [SEE_OTHER]: { description: "退出后的重定向" } },
+      request: method === "get" ? { query: logoutRequest } : { body: formBody(logoutRequest) },
+      responses: {
+        [OK]: { description: "当前有有效根会话时显示退出确认页" },
+        [SEE_OTHER]: { description: "无有效根会话时直接跳转已登记的退出地址或退出完成页" },
+      },
     })),
-    { method: "post", path: "/session/end/confirm", responses: { [SEE_OTHER]: { description: "退出确认后的重定向" } } },
+    {
+      method: "post",
+      path: "/session/end/confirm",
+      responses: { [SEE_OTHER]: { description: "确认后跳转退出目标。取消时跳转 /oidc/session/end/cancelled。" } },
+    },
     { method: "get", path: "/session/end/success", responses: { [OK]: { description: "退出完成页" } } },
+    { method: "get", path: "/session/end/cancelled", responses: { [OK]: { description: "退出已取消并保留登录" } } },
     ...(hasTokens
       ? ([
-          { method: "get", path: "/jwks", responses: { [OK]: { description: "当前和上一代公开签名验证密钥" } } },
+          {
+            method: "get",
+            path: "/jwks",
+            responses: { [OK]: { description: "当前及可选的上一代公开签名验证密钥", headers: publicCacheHeaders } },
+          },
           {
             method: "post",
             path: "/token",
+            request: { body: formBody(tokenRequest) },
             responses: {
-              [OK]: jsonContent(OidcTokenResponseSchema, "授权码兑换结果"),
+              [OK]: jsonContent(
+                OidcTokenResponseSchema,
+                "授权码兑换结果。根会话有认证方式时，ID Token 的 amr 为认证方式数组。",
+              ),
               [UNAUTHORIZED]: protocolError,
             },
           },
           ...(["get", "post"] as const).map((method) => ({
             method,
             path: "/me",
-            responses: { [OK]: { description: "当前许可范围的主体资料" }, [UNAUTHORIZED]: protocolError },
+            responses: {
+              [OK]: {
+                description:
+                  "按 Access Token scope 与 Client 当前 allowedScopes 的交集披露。仅有 openid 时返回 sub。iam:custom_attributes 需要 profile。",
+              },
+              [UNAUTHORIZED]: protocolError,
+            },
           })),
         ] as const)
       : []),
   ];
   // Document the wire without moving validation ahead of protocol authentication or Code location.
-  for (const { method, path, responses } of routes) {
+  for (const route of routes) {
     router.openAPIRegistry.registerPath(
       createRoute({
-        method,
-        path,
+        ...route,
         tags: ["OIDC"],
-        responses: { ...responses, [BAD_REQUEST]: protocolError, [SERVICE_UNAVAILABLE]: unavailable },
+        responses: { ...route.responses, [BAD_REQUEST]: protocolError, [SERVICE_UNAVAILABLE]: unavailable },
       }),
     );
   }
