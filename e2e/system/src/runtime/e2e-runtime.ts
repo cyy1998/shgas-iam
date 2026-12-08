@@ -355,8 +355,10 @@ async function seedAndCapture(
   },
 ) {
   const queueRedis = redisUrlString().parse(options.redisUrl);
+  const { tls, ...redisTarget } = queueRedis;
   const redis = new Redis({
-    ...queueRedis,
+    ...redisTarget,
+    ...(tls ? { tls: {} } : {}),
     lazyConnect: true,
     connectTimeout: 5_000,
     commandTimeout: 10_000,

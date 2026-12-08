@@ -123,20 +123,31 @@ test("preserves the body failure while attempting every owned resource cleanup",
   });
 });
 
-test("rejects rediss when the production Redis configuration cannot carry TLS", () => {
+test("accepts redis and rediss URLs with TLS and rejects unsupported protocols", () => {
   const name = "IAM_TEST_REDIS_URL";
-  const redissMessage = captureErrorMessage(() =>
-    parseDedicatedRedisTestUrl({ name, value: "rediss://localhost:6380/12" }),
+  const httpMessage = captureErrorMessage(() =>
+    parseDedicatedRedisTestUrl({ name, value: "http://localhost:6380/12" }),
   );
 
   expect({
-    redissMessage,
+    httpMessage,
+    rediss: parseDedicatedRedisTestUrl({
+      name,
+      value: "rediss://localhost:6380/12",
+    }),
     redis: parseDedicatedRedisTestUrl({
       name,
       value: "redis://:password@redis.test:6380/12",
     }),
   }).toEqual({
-    redissMessage: `${name} must use redis://; TLS is not supported`,
+    httpMessage: `${name} must use redis:// or rediss://`,
+    rediss: {
+      db: 12,
+      host: "localhost",
+      password: undefined,
+      port: 6380,
+      tls: true,
+    },
     redis: {
       db: 12,
       host: "redis.test",
