@@ -9,7 +9,8 @@ import {
 } from "@ant-design/icons";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import logo from "@sso/assets/logo.png";
-import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
+import { BrandHeader } from "@sso/components/BrandHeader";
+import { APP_TITLE, BRAND_NAME } from "@sso/constants/config";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { HumanVerificationCancelled } from "@sso/lib/human-verification";
@@ -197,20 +198,17 @@ export default function LoginPage() {
   }
 
   const { application } = loginGuard;
-  const clientLabel = application ? application.clientName.trim() || application.clientCode : "统一身份认证";
+  const clientLabel = application ? application.clientName.trim() || application.clientCode : APP_TITLE;
 
   return (
     <div className="login-page">
       <div className="login-shell">
-        <section className="brand-panel" aria-label="上海燃气身份认证平台">
-          <div className="brand-top">
-            <img src={logoColorfulTextWhite} alt="上海燃气" />
-            <span>SHANGHAI GAS IAM</span>
-          </div>
+        <section className="brand-panel" aria-label={APP_TITLE}>
+          <BrandHeader />
 
           <div className="brand-copy">
             <div className="brand-kicker">Enterprise SSO</div>
-            <h1>统一身份认证</h1>
+            <h1>{APP_TITLE}</h1>
             <p>面向员工与业务系统的安全访问入口</p>
           </div>
 
@@ -255,10 +253,10 @@ export default function LoginPage() {
           </div>
 
           <div className={wechatQrActive ? "login-header login-header-centered" : "login-header"}>
-            <img src={logo} alt="上海燃气" />
+            <img src={logo} alt={BRAND_NAME} />
             <div>
               <div className="title-zh">欢迎登录</div>
-              <div className="title-en">上海燃气身份认证平台</div>
+              <div className="title-en">{APP_TITLE}</div>
             </div>
           </div>
 

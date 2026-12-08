@@ -1,5 +1,6 @@
 import { LoadingOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
-import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
+import { BrandHeader } from "@sso/components/BrandHeader";
+import { APP_TITLE } from "@sso/constants/config";
 import { Button } from "antd";
 import type { LoginPageGuardStatus } from "../_hooks/useLoginPageGuard";
 
@@ -15,7 +16,7 @@ export function LoginGuardNotice({
     status === "invalid_request"
       ? "登录请求已失效，请返回应用重新发起登录"
       : status === "unavailable"
-        ? "统一身份认证服务暂时不可用，请稍后重试"
+        ? `${APP_TITLE}服务暂时不可用，请稍后重试`
         : status === "continuing"
           ? "登录状态有效，正在继续访问应用…"
           : "正在检查登录状态…";
@@ -23,14 +24,11 @@ export function LoginGuardNotice({
   return (
     <div className="login-page">
       <div className="login-shell">
-        <section className="brand-panel" aria-label="上海燃气身份认证平台">
-          <div className="brand-top">
-            <img src={logoColorfulTextWhite} alt="上海燃气" />
-            <span>SHANGHAI GAS IAM</span>
-          </div>
+        <section className="brand-panel" aria-label={APP_TITLE}>
+          <BrandHeader />
           <div className="brand-copy">
             <div className="brand-kicker">Unified Access</div>
-            <h1>统一身份认证</h1>
+            <h1>{APP_TITLE}</h1>
             <p>面向业务系统的安全访问入口</p>
           </div>
         </section>

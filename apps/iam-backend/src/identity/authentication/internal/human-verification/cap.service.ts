@@ -21,6 +21,8 @@ interface CapServiceDeps {
     siteKey: string;
     secret: string;
     challengeTtlMs: number;
+    challengeCount?: number;
+    challengeDifficulty?: number;
     tokenTtlSeconds: number;
   };
 }
@@ -56,7 +58,11 @@ export function createCapService(deps: CapServiceDeps) {
   }
 
   async function createChallenge() {
-    return await deps.capClient.createChallenge({ expiresMs: deps.config.challengeTtlMs });
+    return await deps.capClient.createChallenge({
+      expiresMs: deps.config.challengeTtlMs,
+      challengeCount: deps.config.challengeCount,
+      challengeDifficulty: deps.config.challengeDifficulty,
+    });
   }
 
   async function redeemChallenge(input: RedeemInput, action?: string) {

@@ -1,6 +1,7 @@
 import type { JobsOptions } from "bullmq";
 
 export const DEFAULT_QUEUE_PREFIX = "iam";
+export const DEFAULT_BULLMQ_LOCK_DURATION_MS = 30_000;
 
 export const DEFAULT_JOB_OPTIONS = {
   attempts: 3,

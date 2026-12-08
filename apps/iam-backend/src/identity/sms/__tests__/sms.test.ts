@@ -33,10 +33,14 @@ test("does not send a request whose signal is already aborted", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("posts the established signed gateway request and returns the successful response", async () => {
+test.each([
+  [undefined, "SHGAS", "42b752bdde3877c503fa34b7572a825cf8fb2035f52b7b24ca7651e69f17b725"],
+  ["TENANT", "TENANT", "5bee65b2af16668702def7391d47907dad6252073fbd2b475c47da47184fe887"],
+])("signs and posts the gateway request with origin override %s", async (origin, expectedOrigin, signature) => {
   const gatewayResponse = Response.json({ resultCode: "0000", resultInfo: "ok", result: "" });
   const sms = createSmsTransport({
     ...options,
+    config: { ...options.config, origin },
     fetch: async (requestUrl, init) => {
       expect(requestUrl).toBe(url);
       expect(init.method).toBe("POST");
@@ -45,8 +49,8 @@ test("posts the established signed gateway request and returns the successful re
         mobile,
         message,
         timestamp: 1_700_000_000,
-        origin: "SHGAS",
-        signature: "42b752bdde3877c503fa34b7572a825cf8fb2035f52b7b24ca7651e69f17b725",
+        origin: expectedOrigin,
+        signature,
       });
       return gatewayResponse;
     },

@@ -27,9 +27,11 @@ export function createAuthorizationHandlers(deps: {
   operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
+  cookieSecure: boolean;
   retryAfterSeconds: number;
 }) {
   const boundary = createSubjectAccessHttpAdapter();
+  const cookieOptions = { secure: deps.cookieSecure };
   function redirectAuthorization(c: Context, data: CompletedAuthorization) {
     if (data.kind === "denied") {
       deps.logger.warn(
@@ -63,6 +65,7 @@ export function createAuthorizationHandlers(deps: {
         c,
         {
           clearCookiesOnInvalidSession: cookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
+          cookieSecure: deps.cookieSecure,
           retryAfterSeconds: deps.retryAfterSeconds,
         },
         () => deps.operations.run((operation) => action(deps.authorization.forOperation(operation))),
@@ -85,10 +88,12 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     if (data.kind !== "login") return redirectAuthorization(c, data);
-    if (data.clearGlobalSessionCookie && cookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
+    if (data.clearGlobalSessionCookie && cookie !== undefined)
+      expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
     setCookie(c, "custom_sso_continuation", data.browserBinding, {
       httpOnly: true,
       sameSite: "Lax",
+      ...cookieOptions,
       path: "/",
       maxAge: data.continuationTtlSeconds,
     });
@@ -107,7 +112,8 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     const { decision, clientCode, clientName, clearGlobalSessionCookie } = data;
-    if (clearGlobalSessionCookie && cookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
+    if (clearGlobalSessionCookie && cookie !== undefined)
+      expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
     return c.json(resp.ok({ decision, clientCode, clientName }), HttpStatusCodes.OK);
   };
   const resume: SsoRouteHandler<"resume"> = async (c) => {
@@ -121,7 +127,7 @@ export function createAuthorizationHandlers(deps: {
       }),
     );
     if (data.kind === "login_required") {
-      if (data.clearGlobalSessionCookie) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
+      if (data.clearGlobalSessionCookie) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
       throw new BadRequestError("登录状态已失效，请重新登录");
     }
     return redirectAuthorization(c, data);

@@ -74,7 +74,7 @@ export function portString(defaultPort: number) {
   return intString({ default: defaultPort, min: 1, max: 65_535 });
 }
 
-function optionalNonEmptyString() {
+export function optionalNonEmptyString() {
   return z
     .string()
     .optional()

@@ -23,7 +23,7 @@ function createHandlers() {
       loginWithPassword: { execute: loginPasswordService },
     },
     loginCredentialParser: { parseLoginPasswordCredential },
-    config: { userSessionTtlSeconds: 3600 },
+    config: { userSessionTtlSeconds: 3600, cookieSecure: true },
   });
 }
 
@@ -115,6 +115,7 @@ describe("authentication HTTP handlers", () => {
     );
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=session-id");
+    expect(context.responseHeaders[0]?.[1]).toContain("; Secure");
   });
 
   test("password login stops before the workflow when credential parsing fails", async () => {
@@ -161,6 +162,7 @@ describe("authentication HTTP handlers", () => {
     );
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=mobile-session-id");
+    expect(context.responseHeaders[0]?.[1]).toContain("; Secure");
   });
 });
 

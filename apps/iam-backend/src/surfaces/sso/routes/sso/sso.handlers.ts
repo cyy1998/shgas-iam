@@ -10,7 +10,10 @@ import {
   GLOBAL_SESSION_COOKIE_NAME,
   mapRetryableUnavailableError,
 } from "@backend/platform/http/http";
-import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
+import {
+  createSubjectAccessHttpAdapter,
+  type SubjectAccessHttpRunOptions,
+} from "@backend/platform/http/http/subject-access";
 import type { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { InvalidRedirectUriError, InvalidSsoClientError } from "@backend/protocols/custom-sso/sso";
 import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, isRootRelativeNavigation } from "@iam/contracts-core";
@@ -53,7 +56,12 @@ export function createSsoEndpointsHandler({ config }: SsoEndpointsOptions) {
 type SsoRedirectTarget = Pick<ClientSnapshotValue, "clientCode" | "ssoConfig">;
 
 interface LogoutHandlerOptions {
-  config: { projectionRetryAfterSeconds: number; loginEndpoint: string; managedOrigins: readonly string[] };
+  config: {
+    projectionRetryAfterSeconds: number;
+    loginEndpoint: string;
+    managedOrigins: readonly string[];
+    cookieSecure: boolean;
+  };
   clients: ClientSnapshotReader;
   listEnabledSsoRedirectTargets: () => Promise<readonly SsoRedirectTarget[]>;
   redirectUrls: ReturnType<typeof createSsoRedirectUrlValidator>;
@@ -136,11 +144,12 @@ export function createLogoutHandler(deps: LogoutHandlerOptions) {
       c,
       {
         clearCookiesOnInvalidSession: globalSessionCookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
+        cookieSecure: deps.config.cookieSecure,
         retryAfterSeconds: deps.config.projectionRetryAfterSeconds,
       },
       () => deps.logout(sessionToken, globalSessionCookie === undefined),
     );
-    expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
+    expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], { secure: deps.config.cookieSecure });
     return c.redirect(redirectUrl);
   };
 
@@ -149,10 +158,7 @@ export function createLogoutHandler(deps: LogoutHandlerOptions) {
 
 async function runCustomSsoHttpBoundary<T>(
   context: Context,
-  options: {
-    readonly clearCookiesOnInvalidSession: readonly string[];
-    readonly retryAfterSeconds: number;
-  },
+  options: SubjectAccessHttpRunOptions & { readonly retryAfterSeconds: number },
   operation: () => Promise<T>,
 ) {
   try {

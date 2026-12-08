@@ -7,5 +7,6 @@ export const logger = createLogger({
   nodeEnv: env.nodeEnv,
   logLevel: env.log.level,
   logFormat: env.log.format,
+  extraRedactPaths: env.log.extraRedactPaths,
   sourceApp: LoggerSourceApp.Worker,
 });

@@ -27,7 +27,7 @@ export interface AdminUserCommandDeps<SessionEffect = unknown>
     "getAnyUserByUsername" | "getOpenEmploymentOrganizationIdsByUserId" | "getUserByUsernameForAdmin"
   >;
   passwordHasher: { hashPassword: (password: string) => Promise<string> };
-  random: { password: (length: number) => string; uuid: () => string };
+  random: { password: () => string; uuid: () => string };
   sessionRevocation: {
     revokeUserSessions: (input: {
       userId: number;
@@ -131,7 +131,7 @@ export function createAdminUserCommands<SessionEffect = never>(
         throw new UsernameAlreadyExistsError("用户名已存在");
       }
       const attributes = await tx.userRepository.prepareCustomAttributeWrite({}, dto.customAttributes);
-      const plainPassword = dto.password ?? deps.random.password(8);
+      const plainPassword = dto.password ?? deps.random.password();
       const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
       const createdUser = await tx.userRepository.setUserForAdmin({
         username: dto.username,
@@ -386,7 +386,7 @@ export function createAdminUserCommands<SessionEffect = never>(
         ) {
           throw new BadRequestError("当前管理会话缺失，未重置密码");
         }
-        const newPassword = deps.random.password(8);
+        const newPassword = deps.random.password();
         const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
         const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
         const revokeAllSessions = exceptPrincipalSessionId === undefined;

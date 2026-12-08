@@ -55,6 +55,7 @@ export function createWechatQrDesktopRouter(options: {
   qr: WechatQrDesktopStartUseCase;
   state: Pick<WechatQrState, "readDesktop">;
   ssoOrigin: string;
+  cookieSecure: boolean;
   complete?: WechatQrCompletionUseCase;
   binding?: WechatQrBindingUseCase;
   publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
@@ -63,7 +64,6 @@ export function createWechatQrDesktopRouter(options: {
   const router = createRouter<OpenBindings>();
   registerWechatQrDesktopPaths(router);
   const subjectAccess = createSubjectAccessHttpAdapter();
-  const secure = options.ssoOrigin.startsWith("https:");
   router.use("*", async (c, next) => {
     privateHeaders(c);
     if (c.req.method === "POST") {
@@ -112,7 +112,7 @@ export function createWechatQrDesktopRouter(options: {
           c,
           GLOBAL_SESSION_COOKIE_NAME,
           result.token,
-          buildGlobalSessionCookieOptions(result.remainingSeconds, secure || new URL(c.req.url).protocol === "https:"),
+          buildGlobalSessionCookieOptions(result.remainingSeconds, options.cookieSecure),
         );
       }
       return c.json(resp.ok({ decision: "continue" }));
@@ -231,10 +231,11 @@ function acceptsMobilePost(c: Context, publicOrigin: string) {
   return c.req.header("Sec-Fetch-Site") !== "cross-site";
 }
 
-function mobilePage(title: string, content: unknown) {
-  return html`<!doctype html>
+export function createWechatQrMobileRouter(qr: WechatQrMobileUseCase, brandName = "上海燃气 IAM") {
+  function mobilePage(title: string, content: unknown) {
+    return html`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} · 上海燃气 IAM</title>
+<title>${title} · ${brandName}</title>
 <style>
 body{font:1rem/1.5 system-ui,sans-serif;background:#f4f6fa;color:#13283d;margin:0;padding:2rem 1rem}
 main{margin:2rem auto;max-width:24rem;background:white;padding:1.5rem;border:1px solid #dbe2eb;border-radius:.75rem}
@@ -242,9 +243,8 @@ h1{font-size:1.5rem;margin-top:0} dt{color:#435569} dd{margin:0 0 1rem;overflow-
 form{display:flex;gap:.75rem;margin-top:1.5rem} button{font:inherit;min-height:2.75rem;padding:.5rem 1rem;border:1px solid #244c79;border-radius:.35rem;background:white;color:#244c79}
 button[value=confirm]{background:#244c79;color:white}
 </style></head><body><main><h1>${title}</h1>${content}</main></body></html>`;
-}
+  }
 
-export function createWechatQrMobileRouter(qr: WechatQrMobileUseCase) {
   const router = createRouter();
   registerWechatQrMobilePaths(router);
   router.use("*", async (c, next) => {

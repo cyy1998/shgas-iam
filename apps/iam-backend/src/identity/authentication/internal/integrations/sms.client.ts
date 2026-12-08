@@ -1,4 +1,4 @@
-import { createSmsTransport } from "@backend/identity/sms";
+import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
 import { z } from "zod";
 
 const SMSServiceResultSchema = z.object({
@@ -7,21 +7,20 @@ const SMSServiceResultSchema = z.object({
   result: z.string(),
 });
 
-export interface CreateSmsClientDeps {
-  clock: { now: () => number };
-  config: {
-    smsUrl: string;
-    signatureKey: string;
+export interface CreateSmsClientDeps extends SmsTransportOptions {
+  config: SmsTransportOptions["config"] & {
+    timeoutMs?: number;
+    successCode?: string;
   };
-  fetch?: typeof fetch;
 }
 
 export function createSmsClient(deps: CreateSmsClientDeps) {
   const transport = createSmsTransport(deps);
+  const { timeoutMs = 10_000, successCode = "0000" } = deps.config;
 
   return {
     async sendVerificationMessage(phoneNumber: string, message: string): Promise<boolean> {
-      const signal = AbortSignal.timeout(10_000);
+      const signal = AbortSignal.timeout(timeoutMs);
       signal.throwIfAborted();
       const timeout = Promise.withResolvers<never>();
       const abort = () => timeout.reject(signal.reason);
@@ -30,7 +29,7 @@ export function createSmsClient(deps: CreateSmsClientDeps) {
         const response = await transport.sendMessage(phoneNumber, message, signal);
         const result = SMSServiceResultSchema.safeParse(await response.json().catch(() => null));
         signal.throwIfAborted();
-        return result.success && result.data.resultCode === "0000";
+        return result.success && result.data.resultCode === successCode;
       };
       try {
         return await Promise.race([send(), timeout.promise]);

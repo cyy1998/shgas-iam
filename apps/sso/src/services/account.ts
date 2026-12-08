@@ -1,8 +1,9 @@
 import { CustomSsoSubjectProjectionSchema } from "@iam/contracts-core/custom-sso-wire";
+import { SSO_CLIENT_CODE } from "@sso/constants/config";
 import { request } from "@sso/lib/request";
 import { submitSmsCode } from "./submit-sms-code";
 
-const rootSessionHeaders = { Client: "iam" };
+const rootSessionHeaders = { Client: SSO_CLIENT_CODE };
 
 export async function getCurrentUserInfo() {
   const response = await request<unknown>("/sso/user-info", { suppressErrorMessage: true });

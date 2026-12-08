@@ -5,6 +5,7 @@ import type {
   DelegationUpdateInput,
 } from "@iam/contracts-core/delegation";
 import { DelegationDetailSchema } from "@iam/contracts-core/delegation";
+import { SSO_CLIENT_CODE } from "@sso/constants/config";
 import { request } from "@sso/lib/request";
 
 export type { DelegationDetail } from "@iam/contracts-core/delegation";
@@ -16,7 +17,7 @@ export type PersonalDelegationCreate = Omit<DelegationCreateInput, "delegatorUse
 function requestPersonalDelegation<T>(path: string, init?: RequestInit) {
   return request<T>(`/delegations${path}`, {
     ...init,
-    headers: { Client: "iam" },
+    headers: { Client: SSO_CLIENT_CODE },
     suppressErrorMessage: true,
   });
 }

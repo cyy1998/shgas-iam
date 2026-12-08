@@ -21,7 +21,12 @@ const factories = {
       subjectFactsRedis: runtime.redis,
       logger: runtime.logger,
       clock: runtime.clock,
-      config: { ...runtime.config.userDocument, backfillBatchSize: runtime.env.userDocument.repair.limit },
+      config: {
+        ...runtime.config.userDocument,
+        backfillBatchSize: runtime.env.userDocument.repair.limit,
+        defaultJobOptions: runtime.env.jobOptions,
+        lockDurationMs: runtime.env.bullMqLockDurationMs,
+      },
     }),
   [ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY]: ({ db, runtime }: WorkerModuleDependencies) =>
     createOrganizationDocumentWorkerModule({
@@ -29,7 +34,11 @@ const factories = {
       redis: runtime.config.redis,
       logger: runtime.logger,
       clock: runtime.clock,
-      config: runtime.config.organizationDocument,
+      config: {
+        ...runtime.config.organizationDocument,
+        defaultJobOptions: runtime.env.jobOptions,
+        lockDurationMs: runtime.env.bullMqLockDurationMs,
+      },
     }),
 };
 

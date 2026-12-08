@@ -22,16 +22,24 @@ test.each([undefined, false, true])("sets the global session cookie with secure=
   ]);
 });
 
-test("expires only the named session cookies at the root path", async () => {
+test.each([undefined, false, true])("expires only the named session cookie with secure=%s", async (secure) => {
   const app = new Hono();
   app.get("/", (c) => {
-    expireSessionCookies(c, ["local_gateway_session"]);
+    expireSessionCookies(c, ["local_gateway_session"], { secure });
     return c.text("done");
   });
   const response = await app.request("/", {
     headers: { Cookie: "global_session=root; local_gateway_session=local" },
   });
-  expect(response.headers.getSetCookie()).toEqual([
-    "local_gateway_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax",
+  const cookies = response.headers.getSetCookie();
+  expect(cookies).toHaveLength(1);
+  expect(cookies[0]?.split("; ")).toEqual([
+    "local_gateway_session=",
+    "Max-Age=0",
+    "Path=/",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+    "HttpOnly",
+    ...(secure ? ["Secure"] : []),
+    "SameSite=Lax",
   ]);
 });

@@ -18,6 +18,7 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import {
   createCustomSsoAuthorization,
   createCustomSsoOperations,
@@ -32,7 +33,6 @@ import { createPermittedClientSubjectProjectionService } from "@iam/contracts-co
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
-import Redis from "ioredis";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
 import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
@@ -113,7 +113,7 @@ async function fixture(
   };
   const auth = fault ? await authWithSessionFault(options, fault) : await createAuthApiApp(options);
   getRedis().registerStopExecutor(auth.close);
-  const redis = new Redis(env.redis);
+  const redis = createOwnedRedisClient(env.redis);
   getRedis().registerClient(redis);
   const seedSsoClient = (clientCode: string) =>
     seedClient(pg.db, {

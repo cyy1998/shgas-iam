@@ -34,6 +34,7 @@ export class SubjectAccessUnavailableHttpError extends CustomError {
 
 export interface SubjectAccessHttpRunOptions {
   readonly clearCookiesOnInvalidSession?: readonly string[];
+  readonly cookieSecure?: boolean;
   readonly retryAfterSeconds?: number;
 }
 
@@ -50,7 +51,9 @@ export function createSubjectAccessHttpAdapter() {
         error instanceof SubjectAccessSessionInvalidHttpError ||
         (error instanceof Error && "code" in error && error.code === SUBJECT_ACCESS_DISABLED)
       ) {
-        expireSessionCookies(context, [...new Set(options.clearCookiesOnInvalidSession)].filter(isCookieName));
+        expireSessionCookies(context, [...new Set(options.clearCookiesOnInvalidSession)].filter(isCookieName), {
+          secure: options.cookieSecure,
+        });
         throw error instanceof SubjectAccessSessionInvalidHttpError
           ? error
           : new SubjectAccessSessionInvalidHttpError();

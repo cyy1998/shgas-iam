@@ -1,7 +1,12 @@
-import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
+import {
+  DEFAULT_BULLMQ_LOCK_DURATION_MS,
+  DEFAULT_JOB_OPTIONS,
+  DEFAULT_QUEUE_PREFIX,
+} from "@backend/documents/jobs/options";
 import {
   backendEnvFields,
   booleanString,
+  type DatabasePoolConfig,
   intString,
   logFormatSchema,
   logLevelSchema,
@@ -18,7 +23,7 @@ import {
   repairStaleSecondsEnvOptions,
   repairStaleSecondsSchema,
 } from "@backend/platform/runtime/maintenance";
-import type { RedisConfig } from "@backend/platform/runtime/redis/config";
+import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
 import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/definitions";
 import { z } from "zod";
 
@@ -70,11 +75,24 @@ function routePathString(defaultValue: string) {
 const RawWorkerEnvSchema = z
   .object({
     IAM_WORKER_DATABASE_URL: backendEnvFields.databaseUrl,
+    IAM_WORKER_DB_POOL_MAX: backendEnvFields.dbPoolMax,
+    IAM_WORKER_DB_IDLE_TIMEOUT_SECONDS: backendEnvFields.dbIdleTimeoutSeconds,
+    IAM_WORKER_DB_CONNECT_TIMEOUT_SECONDS: backendEnvFields.dbConnectTimeoutSeconds,
+    IAM_WORKER_DB_STATEMENT_TIMEOUT_MS: backendEnvFields.dbStatementTimeoutMs,
     IAM_WORKER_REDIS_URL: backendEnvFields.redisUrl,
+    IAM_WORKER_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
+    IAM_WORKER_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
     NODE_ENV: backendEnvFields.nodeEnv,
     IAM_WORKER_LOG_LEVEL: backendEnvFields.logLevel,
     IAM_WORKER_LOG_FORMAT: backendEnvFields.logFormat,
+    IAM_WORKER_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
+    IAM_WORKER_JOB_ATTEMPTS: intString({ default: DEFAULT_JOB_OPTIONS.attempts, min: 1 }),
+    IAM_WORKER_JOB_BACKOFF_DELAY_MS: intString({ default: DEFAULT_JOB_OPTIONS.backoff.delay, min: 1 }),
+    IAM_WORKER_JOB_REMOVE_ON_COMPLETE: intString({ default: DEFAULT_JOB_OPTIONS.removeOnComplete, min: 0 }),
+    IAM_WORKER_JOB_REMOVE_ON_FAIL: intString({ default: DEFAULT_JOB_OPTIONS.removeOnFail, min: 0 }),
+    IAM_WORKER_BULLMQ_LOCK_DURATION_MS: intString({ default: DEFAULT_BULLMQ_LOCK_DURATION_MS, min: 1_000 }),
+    IAM_WORKER_EMPLOYMENT_SWEEP_ENABLED: booleanString(true),
     IAM_WORKER_HTTP_ENABLED: booleanString(true),
     IAM_WORKER_HTTP_HOSTNAME: optionalHostnameString(),
     IAM_WORKER_HTTP_PORT: portString(30003),
@@ -137,11 +155,21 @@ type RawWorkerEnv = z.infer<typeof RawWorkerEnvSchema>;
 
 export interface WorkerEnv {
   databaseUrl: string;
-  redis: RedisConfig;
+  dbPool: DatabasePoolConfig;
+  redis: RedisClientConfig;
   nodeEnv: "development" | "test" | "production";
   log: {
     level: RawWorkerEnv["IAM_WORKER_LOG_LEVEL"];
     format: "auto" | "json" | "pretty";
+    extraRedactPaths?: string[];
+  };
+  employmentSweepEnabled: boolean;
+  bullMqLockDurationMs: number;
+  jobOptions: {
+    attempts: number;
+    backoff: { type: "exponential"; delay: number };
+    removeOnComplete: number;
+    removeOnFail: number;
   };
   modules: {
     enabled: WorkerModuleSelection;
@@ -187,11 +215,30 @@ export interface WorkerEnv {
 function toWorkerEnv(raw: RawWorkerEnv): WorkerEnv {
   return {
     databaseUrl: raw.IAM_WORKER_DATABASE_URL,
-    redis: raw.IAM_WORKER_REDIS_URL,
+    dbPool: {
+      max: raw.IAM_WORKER_DB_POOL_MAX,
+      idleTimeoutSeconds: raw.IAM_WORKER_DB_IDLE_TIMEOUT_SECONDS,
+      connectTimeoutSeconds: raw.IAM_WORKER_DB_CONNECT_TIMEOUT_SECONDS,
+      statementTimeoutMs: raw.IAM_WORKER_DB_STATEMENT_TIMEOUT_MS,
+    },
+    redis: {
+      ...raw.IAM_WORKER_REDIS_URL,
+      commandTimeout: raw.IAM_WORKER_REDIS_COMMAND_TIMEOUT_MS,
+      maxRetriesPerRequest: raw.IAM_WORKER_REDIS_MAX_RETRIES_PER_REQUEST,
+    },
     nodeEnv: raw.NODE_ENV,
     log: {
       level: raw.IAM_WORKER_LOG_LEVEL,
       format: raw.IAM_WORKER_LOG_FORMAT,
+      extraRedactPaths: raw.IAM_WORKER_LOG_EXTRA_REDACT_PATHS,
+    },
+    employmentSweepEnabled: raw.IAM_WORKER_EMPLOYMENT_SWEEP_ENABLED,
+    bullMqLockDurationMs: raw.IAM_WORKER_BULLMQ_LOCK_DURATION_MS,
+    jobOptions: {
+      backoff: { type: "exponential", delay: raw.IAM_WORKER_JOB_BACKOFF_DELAY_MS },
+      attempts: raw.IAM_WORKER_JOB_ATTEMPTS,
+      removeOnComplete: raw.IAM_WORKER_JOB_REMOVE_ON_COMPLETE,
+      removeOnFail: raw.IAM_WORKER_JOB_REMOVE_ON_FAIL,
     },
     modules: {
       enabled: raw.IAM_WORKER_ENABLED_MODULES,
@@ -268,6 +315,14 @@ const DocumentRepairInvocationSchema = z.object({
   postgresInvocationId: z.uuid(),
   limit: z.number().int().positive(),
   deadlineMs: z.number().int().positive().max(MAX_DOCUMENT_REPAIR_DEADLINE_MS),
+  jobOptions: z
+    .object({
+      attempts: z.int().positive(),
+      backoff: z.object({ type: z.literal("exponential"), delay: z.int().positive() }),
+      removeOnComplete: z.int().nonnegative(),
+      removeOnFail: z.int().nonnegative(),
+    })
+    .optional(),
   env: z.object({
     nodeEnv: nodeEnvSchema().removeDefault(),
     databaseUrl: postgresUrlString(),
@@ -277,8 +332,15 @@ const DocumentRepairInvocationSchema = z.object({
       db: z.number().int().nonnegative(),
       username: z.string().optional(),
       password: z.string().optional(),
+      tls: z.boolean().optional(),
+      commandTimeout: z.int().positive().optional(),
+      maxRetriesPerRequest: z.int().nonnegative().optional(),
     }),
-    log: z.object({ level: logLevelSchema().removeDefault(), format: logFormatSchema().removeDefault() }),
+    log: z.object({
+      level: logLevelSchema().removeDefault(),
+      format: logFormatSchema().removeDefault(),
+      extraRedactPaths: z.array(z.string()).optional(),
+    }),
     userDocument: z.object({
       rebuildBatchSize: z.number().int().positive(),
       repairStaleSeconds: repairStaleSecondsSchema,

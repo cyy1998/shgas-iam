@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { OidcProtocolError } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { Hono } from "hono";
 
@@ -106,4 +107,23 @@ test("OIDC HTTP reports safe protocol and dependency failure classifications wit
   const body = await unavailable.text();
   expect(body).not.toContain("redis");
   expect(body).not.toContain("secret");
+});
+
+test.each([
+  new Error("Dependency unavailable"),
+  new OidcProtocolError("temporarily_unavailable", "Dependency unavailable", 503),
+])("OIDC HTTP uses the configured Retry-After for %p", async (failure) => {
+  const router = createOidcHttpRouter({
+    ...options,
+    retryAfterSeconds: 11,
+    authorization: {
+      ...options.authorization,
+      forOperation() {
+        throw failure;
+      },
+    },
+  });
+  const response = await router.request("/auth");
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("11");
 });

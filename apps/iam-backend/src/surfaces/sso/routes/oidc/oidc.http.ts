@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
-import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
+import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import type {
   OidcAuthorization,
   OidcAuthorizationResponse,
@@ -71,10 +71,6 @@ function endpointPreflight(c: Context, methods: string) {
   return c.body(null, HttpStatusCodes.NO_CONTENT);
 }
 
-function clearGlobalSessionCookie(c: Context, secure?: boolean) {
-  deleteCookie(c, GLOBAL_SESSION_COOKIE_NAME, buildGlobalSessionCookieOptions(0, secure));
-}
-
 /** Formal candidate transport. It consumes protocol results and owns all HTTP/Cookie rendering. */
 export function createOidcHttpRouter(options: {
   authorization: OidcAuthorization;
@@ -98,7 +94,10 @@ export function createOidcHttpRouter(options: {
   issuer: string;
   loginEndpoint: string;
   secureCookies: boolean;
+  rootSessionCookieSecure?: boolean;
+  retryAfterSeconds?: number;
 }) {
+  const { retryAfterSeconds = 3, rootSessionCookieSecure = options.secureCookies } = options;
   const issuerUrl = URL.parse(options.issuer);
   if (
     issuerUrl === null ||
@@ -127,6 +126,9 @@ export function createOidcHttpRouter(options: {
     sameSite: "Lax" as const,
     secure: options.secureCookies,
   };
+  function clearGlobalSessionCookie(c: Context) {
+    expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], { secure: rootSessionCookieSecure });
+  }
   function browser(c: Context): OidcBrowserInput {
     return {
       globalSessionToken: getCookie(c, GLOBAL_SESSION_COOKIE_NAME),
@@ -206,7 +208,7 @@ export function createOidcHttpRouter(options: {
       });
       if (error.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       if (error.response) return respond(c, error.response);
-      if (error.status === 503) c.header("Retry-After", "3");
+      if (error.status === 503) c.header("Retry-After", String(retryAfterSeconds));
       if (new URL(c.req.url).pathname.endsWith("/me")) {
         c.header("WWW-Authenticate", `Bearer realm="${issuer}", error="${error.errorCode}"`);
       } else if (error.status === 401) {
@@ -225,7 +227,7 @@ export function createOidcHttpRouter(options: {
       statusCode: 503,
     });
     // Unknown dependency outcomes stay local and preserve the recoverable browser cookies.
-    c.header("Retry-After", "3");
+    c.header("Retry-After", String(retryAfterSeconds));
     return c.json(
       OidcErrorSchema.parse({
         error: "temporarily_unavailable",
@@ -286,7 +288,7 @@ export function createOidcHttpRouter(options: {
         logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c)),
       );
       options.reportLogoutEffect?.(value.effect, requestContext(c));
-      if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c, options.secureCookies);
+      if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       deleteCookie(c, "oidc_logout_binding", logoutCookies);
       deleteCookie(c, "oidc_logout_request", logoutCookies);
       return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);

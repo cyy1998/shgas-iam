@@ -34,13 +34,14 @@ import {
   createSubjectAccessSessionStack,
   IamRootClientUnauthorizedError,
 } from "@backend/identity/subject-access";
-import { createOwnedDatabase, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
+import { createDatabasePool, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
+import type { DatabasePoolConfig } from "@backend/platform/runtime/env-schema";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -69,17 +70,20 @@ import { createProbeRoutes } from "./routes/probes";
 export function createDatabaseResource(
   databaseUrl: string,
   applicationName: string,
-  { readOnly = false, statementTimeoutMs = INTERNAL_STATEMENT_TIMEOUT_MS } = {},
+  {
+    readOnly = false,
+    max = readOnly ? INTERNAL_QUERY_POOL_MAX : PRIMARY_DATABASE_POOL_MAX,
+    idleTimeoutSeconds = 30,
+    connectTimeoutSeconds = 5,
+    statementTimeoutMs = readOnly ? INTERNAL_STATEMENT_TIMEOUT_MS : undefined,
+  }: Partial<DatabasePoolConfig> & { readOnly?: boolean } = {},
 ) {
-  const owned = createOwnedDatabase(databaseUrl, {
-    max: readOnly ? INTERNAL_QUERY_POOL_MAX : PRIMARY_DATABASE_POOL_MAX,
-    connect_timeout: 5,
-    idle_timeout: 30,
-    connection: {
-      application_name: applicationName,
-      ...(readOnly && { default_transaction_read_only: true, statement_timeout: statementTimeoutMs }),
-    },
-  });
+  const owned = createDatabasePool(
+    databaseUrl,
+    { max, idleTimeoutSeconds, connectTimeoutSeconds, statementTimeoutMs },
+    applicationName,
+    { readOnly },
+  );
   return {
     ...owned,
     withConnection<T>(startQuery: (() => void) | undefined, read: (db: DbTransaction) => Promise<T>) {
@@ -95,6 +99,7 @@ export function createDatabaseResource(
 function createIntegrationSubjectAccess(
   { kernel, operations }: Pick<ReturnType<typeof createSubjectAccessSessionStack>, "kernel" | "operations">,
   clients: ClientSnapshotReader,
+  retryAfterSeconds: number,
 ) {
   const iamRoots = createIamRootSessionService({ kernel, clients });
 
@@ -119,15 +124,35 @@ function createIntegrationSubjectAccess(
     mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) =>
       clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
-    retryAfterSeconds: 3,
+    retryAfterSeconds,
   });
   return { authenticate };
 }
 
-function getPurveyorWelcomeMessage(name: string) {
+function getPurveyorWelcomeMessage(name: string, { portalUrl, welcomeSignName }: Env["purveyor"]) {
   return `尊敬的${name}：
-诚挚邀请贵司成为我司的候选供应商。请通过网站 https://tender.shgas.com.cn/tender-portal/ 完成相关信息登记，登录时请选择“手机号验证码登录”方式。感谢贵司的支持与配合！
-上海燃气有限公司`;
+诚挚邀请贵司成为我司的候选供应商。请通过网站 ${portalUrl} 完成相关信息登记，登录时请选择“手机号验证码登录”方式。感谢贵司的支持与配合！
+${welcomeSignName}`;
+}
+
+export function createPurveyorWelcomeSms(
+  env: Pick<Env, "nodeEnv" | "sms" | "purveyor">,
+  smsFetch?: SmsTransportOptions["fetch"],
+) {
+  if (env.nodeEnv !== "production") return undefined;
+  const sms = env.sms && {
+    transport: createSmsTransport({ config: env.sms, clock: { now: Date.now }, fetch: smsFetch }),
+    timeoutMs: env.sms.timeoutMs,
+  };
+  return async (mobile: string, name: string) => {
+    if (!sms) throw new Error("Production welcome SMS is not configured");
+    const response = await sms.transport.sendMessage(
+      mobile,
+      getPurveyorWelcomeMessage(name, env.purveyor),
+      AbortSignal.timeout(sms.timeoutMs),
+    );
+    await response.body?.cancel().catch(() => undefined);
+  };
 }
 
 export interface CreateIntegrationApiOptions {
@@ -146,6 +171,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       nodeEnv: env.nodeEnv,
       logLevel: env.log.level,
       logFormat: env.log.format,
+      extraRedactPaths: env.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.IntegrationApi,
     });
   const cleanups: Array<() => void | Promise<void>> = [];
@@ -162,14 +188,20 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
   return runWithCleanupOnError(createRuntime, close, "Integration API startup and cleanup failed");
 
   function createRuntime() {
-    const primary = createDatabaseResource(env.databaseUrl, "iam-integration-api");
+    const primary = createDatabaseResource(env.databaseUrl, "iam-integration-api", env.dbPool);
     cleanups.push(primary.close);
     const redis = createOwnedRedisClient(env.redis);
     cleanups.push(() => redis.disconnect());
     redis.on("error", (error) =>
       logger.warn({ event: "integration.redis.connection_failed", errorType: error.name }, "Redis connection failed"),
     );
-    const readPool = { readOnly: true, statementTimeoutMs: options.statementTimeoutMs };
+    const readPool = {
+      ...env.dbPool,
+      readOnly: true,
+      max: env.internal.poolMax,
+      statementTimeoutMs: options.statementTimeoutMs ?? env.internal.statementTimeoutMs,
+    };
+    const handlerBudgetMs = options.handlerBudgetMs ?? env.internal.handlerTimeoutMs;
     const userQuery = createDatabaseResource(env.databaseUrl, "iam-integration-api-internal-user", readPool);
     cleanups.push(userQuery.close);
     const organizationQuery = createDatabaseResource(
@@ -205,16 +237,17 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       auditRepository: createAuditRepository(primary.db),
     });
     const uow = createSourceUnitOfWork(primary.db, logger);
-    const client = createGenericClientRuntime({ db: primary.db, redis });
+    const client = createGenericClientRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
-    const snapshots = createClientSnapshotRuntime({ db: primary.db, redis });
+    const snapshots = createClientSnapshotRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     const sessionStack = createSubjectAccessSessionStack({
       db: primary.db,
       redis,
       logger,
+      ttlSeconds: env.subjectAccessCacheTtlSeconds,
       sessionKernel: env.sessionKernel,
     });
-    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client);
+    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client, env.http.retryAfterSeconds);
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>
@@ -226,7 +259,6 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     });
     router.route("/", createPublicDelegationRoute(personal, subjectAccess.authenticate));
 
-    const sms = env.sms && createSmsTransport({ config: env.sms, clock: { now: Date.now }, fetch: options.smsFetch });
     const registerPurveyorContact = createRegisterPurveyorContactUseCase({
       uow,
       uuid: randomUUID,
@@ -234,14 +266,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
       invalidateSubjectAccess: sessionStack.store.invalidate,
-      sendWelcomeSms:
-        env.nodeEnv === "production"
-          ? async (mobile, name) => {
-              if (!sms) throw new Error("Production welcome SMS is not configured");
-              const response = await sms.sendMessage(mobile, getPurveyorWelcomeMessage(name));
-              await response.body?.cancel().catch(() => undefined);
-            }
-          : undefined,
+      defaultPositionCode: env.purveyor.defaultPositionCode,
+      sendWelcomeSms: createPurveyorWelcomeSms(env, options.smsFetch),
     });
 
     const organizationService = {
@@ -253,7 +279,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       }),
     };
     const organizations = createOrganizationHandlers({
-      handlerBudgetMs: options.handlerBudgetMs,
+      handlerBudgetMs,
       auditLogWriter,
       organizationService,
       organizationDocument: createOrganizationDocumentQueryService({
@@ -270,7 +296,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       }),
     });
     const users = createUserHandlers({
-      handlerBudgetMs: options.handlerBudgetMs,
+      handlerBudgetMs,
       registerPurveyorContact,
       internalUserDocumentQuery: createInternalUserDocumentQueryService({
         documentRepository: {
@@ -290,6 +316,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       }),
     });
     const delegations = createDelegationHandlers({
+      handlerBudgetMs,
       delegationService: delegation,
       resolveClientDelegations: createResolveClientDelegationsUseCase({
         clock,
@@ -323,7 +350,7 @@ export async function createIntegrationApiApp(options: CreateIntegrationApiOptio
         redactLogPath: redactDirectoryLogPath,
         describeHandledError: describeDirectoryReadError,
       });
-      return { app, close, port: env.port, hostname: env.hostname, logger };
+      return { app, close, port: env.port, hostname: env.hostname, logger, env };
     },
     close,
     "Integration API app initialization and cleanup failed",
@@ -331,8 +358,10 @@ export async function createIntegrationApiApp(options: CreateIntegrationApiOptio
 }
 
 export async function startIntegrationApi(options: CreateIntegrationApiOptions & { hostname?: string } = {}) {
-  const { app, close, port, hostname, logger } = await createIntegrationApiApp(options);
+  const { app, close, port, hostname, logger, env } = await createIntegrationApiApp(options);
   const { stopped } = await serveHttpServer({
+    drainTimeoutMs: env.http.drainTimeoutMs,
+    transport: env.http,
     listen: { hostname: options.hostname ?? hostname, port, fetch: app.fetch },
     close,
     listenFailureMessage: "Integration API listen and cleanup failed",

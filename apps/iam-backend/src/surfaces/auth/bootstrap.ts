@@ -47,7 +47,7 @@ import {
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
-import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
+import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -103,13 +103,14 @@ interface AuthApiOptions {
 
 export async function createAuthApiComposition(options: AuthApiOptions = {}) {
   const env = options.env ?? parseAuthApiEnv();
-  const database = createOwnedDatabase(env.databaseUrl);
+  const database = createDatabasePool(env.databaseUrl, env.dbPool, "iam-auth-api");
   const logger =
     options.logger ??
     createLogger({
       nodeEnv: env.nodeEnv,
       logLevel: env.log.level,
       logFormat: env.log.format,
+      extraRedactPaths: env.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.AuthApi,
     });
   const redis = createOwnedRedisClient(env.redis);
@@ -118,7 +119,6 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
     autoResendUnfulfilledCommands: false,
     enableOfflineQueue: false,
     maxRetriesPerRequest: 0,
-    commandTimeout: 3_000,
   });
   const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger });
 
@@ -165,15 +165,27 @@ function createAuthApiRoutes(options: {
   const clock = createRuntimeClock();
   const random = createRuntimeRandom();
   const cap = createCapClient({ redis, clock });
+  const { sms: smsConfig, wechat: wechatConfig } = env.integrations;
   const sms = createSmsClient({
     fetch: integrationFetch?.sms,
     clock,
-    config: { smsUrl: env.integrations.sms.url, signatureKey: env.integrations.sms.signatureKey },
+    config: {
+      smsUrl: smsConfig.url,
+      signatureKey: smsConfig.signatureKey,
+      origin: smsConfig.origin,
+      timeoutMs: smsConfig.timeoutMs,
+      successCode: smsConfig.successCode,
+    },
   });
   const wechat = createWechatClient({
     fetch: integrationFetch?.wechat,
     redis,
-    config: { corpId: env.integrations.wechat.corpId, corpSecret: env.integrations.wechat.corpSecret },
+    config: {
+      corpId: wechatConfig.corpId,
+      corpSecret: wechatConfig.corpSecret,
+      apiBaseUrl: wechatConfig.apiBaseUrl,
+      timeoutMs: wechatConfig.timeoutMs,
+    },
   });
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
   const uow = createSourceUnitOfWork(db, logger);
@@ -190,10 +202,11 @@ function createAuthApiRoutes(options: {
     db,
     redis,
     logger,
+    ttlSeconds: env.subjectAccessCacheTtlSeconds,
     sessionKernel: env.sessionKernel,
   });
-  const clientService = createGenericClientRuntime({ db, redis });
-  const clientSnapshots = createClientSnapshotRuntime({ db, redis });
+  const clientService = createGenericClientRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
+  const clientSnapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
 
   const smsChallenge = createSmsChallengeService({
     redis: smsChallengeRedis,
@@ -216,6 +229,7 @@ function createAuthApiRoutes(options: {
     clock,
     enabled: env.cap.enabled && env.humanVerification.imageCaptchaEnabled,
     secret: env.cap.secret,
+    ...env.imageCaptcha,
   });
   const capService = createCapService({
     capClient: cap,
@@ -228,6 +242,8 @@ function createAuthApiRoutes(options: {
       siteKey: env.cap.siteKey,
       secret: env.cap.secret,
       challengeTtlMs: env.cap.challengeTtlMs,
+      challengeCount: env.cap.challengeCount,
+      challengeDifficulty: env.cap.challengeDifficulty,
       tokenTtlSeconds: env.cap.tokenTtlSeconds,
     },
   });
@@ -281,10 +297,11 @@ function createAuthApiRoutes(options: {
   const loginRestriction = createLoginRestriction({
     clock,
     random,
-    store: createRedisLoginRestrictionStore({ redis }),
+    failureThreshold: env.loginRestriction.failureThreshold,
+    store: createRedisLoginRestrictionStore({ redis, ...env.loginRestriction }),
   });
   const loginCredentialParser = createLoginCredentialParser({ nonceStore: redis, config: env.loginCredential });
-  const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis);
+  const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis, env.smsSendRateLimit);
 
   const retryAfterSeconds = env.sso.projectionRetryAfterSeconds;
   const clients = clientSnapshots.client;
@@ -296,7 +313,10 @@ function createAuthApiRoutes(options: {
     namespace: env.sessionKernel.namespace,
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
-  const config = { userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds };
+  const config = {
+    userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds,
+    cookieSecure: env.sso.cookieSecure,
+  };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: (token) =>
       operations.run(async (operation) => {
@@ -326,7 +346,7 @@ function createAuthApiRoutes(options: {
       clients: clientService,
       currentSessions: oaCurrentSessions,
       clock,
-      config: { nodeEnv: env.nodeEnv },
+      config: { nodeEnv: env.nodeEnv, maxSkewMs: env.oaLoginMaxSkewMs },
       principalSessions,
       users: user,
     }),
@@ -426,6 +446,7 @@ function createAuthApiRoutes(options: {
           });
         }),
       runWithCapability: async (_context, _capability, next) => await next(),
+      cookieSecure: env.sso.cookieSecure,
       retryAfterSeconds,
     }),
   );
@@ -456,14 +477,14 @@ function createAuthApiRoutes(options: {
   };
 
   function createWechatQrRoutes() {
-    const { qr, corpId } = env.integrations.wechat;
+    const { qr, corpId, oauthAuthorizeUrl } = wechatConfig;
     if (!qr.desktop && !qr.mobile) return;
 
-    const state = createWechatQrState(redis, env.sessionKernel.namespace);
+    const state = createWechatQrState(redis, env.sessionKernel.namespace, env.wechatQrTtlSeconds);
     const mobile = qr.mobile
       ? createWechatQrMobileRouter(
           createWechatQrMobileUseCase({
-            config: { ...qr.mobile, corpId },
+            config: { ...qr.mobile, corpId, oauthAuthorizeUrl },
             state,
             wechat,
             directory: {
@@ -471,6 +492,7 @@ function createAuthApiRoutes(options: {
               findRegisteredExternalIdentity: userRepository.findRegisteredWechatExternalIdentity,
             },
           }),
+          env.sso.brandName,
         )
       : undefined;
     if (!qr.desktop) return { mobile };
@@ -531,6 +553,7 @@ function createAuthApiRoutes(options: {
         binding,
         publicSourceIp,
         ssoOrigin: env.sso.origin,
+        cookieSecure: env.sso.cookieSecure,
       }),
       mobile,
     };
@@ -551,6 +574,7 @@ export async function createAuthApiApp(options: AuthApiOptions = {}) {
       return {
         app,
         close: composition.close,
+        env: composition.env,
         port: composition.env.port,
         hostname: composition.env.hostname,
         logger: composition.logger,
@@ -564,8 +588,10 @@ export async function createAuthApiApp(options: AuthApiOptions = {}) {
 export type AppType = Awaited<ReturnType<typeof createAuthApiApp>>["app"];
 
 export async function startAuthApi(options: AuthApiOptions & { hostname?: string } = {}) {
-  const { app, close, port, hostname, logger } = await createAuthApiApp(options);
+  const { app, close, port, hostname, logger, env } = await createAuthApiApp(options);
   const { stopped } = await serveHttpServer({
+    drainTimeoutMs: env.http.drainTimeoutMs,
+    transport: env.http,
     listen: {
       hostname: options.hostname ?? hostname,
       port,

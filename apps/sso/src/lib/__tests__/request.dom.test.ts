@@ -39,7 +39,10 @@ describe("request auth redirect", () => {
     );
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   async function requestAuthorization() {
     const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
@@ -120,5 +123,21 @@ describe("request auth redirect", () => {
     await preserveContinuation();
 
     expect(window.location.pathname + window.location.search).toBe(`/portal/login?${query}`);
+  });
+
+  it("starts authorization at the configured endpoint after a 401", async () => {
+    vi.stubEnv("IAM_SSO_WEB_SSO_AUTHORIZE_URL", "https://login.example/custom/authorize");
+    vi.resetModules();
+    const browserNavigation = await import("@sso/utils/navigation");
+    const replace = vi.spyOn(browserNavigation, "replaceBrowserLocation").mockImplementation(() => {});
+    const { request: configuredRequest } = await import("../request");
+
+    void configuredRequest("/sso/user-info");
+
+    await vi.waitFor(() => {
+      expect(replace).toHaveBeenCalledWith(
+        "https://login.example/custom/authorize?client=iam&redirectUrl=http%3A%2F%2Flocalhost%3A3000%2Fportal%2FuserInfo",
+      );
+    });
   });
 });

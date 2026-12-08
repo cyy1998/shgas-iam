@@ -25,8 +25,15 @@ export function bindHttpServerWithCleanup(
   return runWithCleanupOnError(() => Bun.serve(options), close, failureMessage);
 }
 
+export interface HttpServerConfig {
+  drainTimeoutMs: number;
+  idleTimeoutSeconds?: number;
+  maxRequestBodyBytes?: number;
+}
+
 export async function serveHttpServer({
   listen,
+  transport,
   close,
   listenFailureMessage,
   onStarted,
@@ -36,6 +43,7 @@ export async function serveHttpServer({
   drainTimeoutMs = 5_000,
 }: {
   listen: Bun.Serve.Options<undefined, never>;
+  transport?: Pick<HttpServerConfig, "idleTimeoutSeconds" | "maxRequestBodyBytes">;
   close: () => Promise<void>;
   listenFailureMessage: string;
   onStarted: (server: Bun.Server<undefined>) => void;
@@ -44,7 +52,15 @@ export async function serveHttpServer({
   oncePerSignal?: boolean;
   drainTimeoutMs?: number | null;
 }) {
-  const server = await bindHttpServerWithCleanup(listen, close, listenFailureMessage);
+  const { idleTimeoutSeconds, maxRequestBodyBytes } = transport ?? {};
+  const options = maxRequestBodyBytes === undefined ? listen : { ...listen, maxRequestBodySize: maxRequestBodyBytes };
+  const server = await bindHttpServerWithCleanup(
+    options.unix === undefined && idleTimeoutSeconds !== undefined
+      ? { ...options, unix: undefined, idleTimeout: idleTimeoutSeconds }
+      : options,
+    close,
+    listenFailureMessage,
+  );
   const signals = ["SIGINT", "SIGTERM"] as const;
   const { promise: stopping, resolve: receivedSignal } = Promise.withResolvers<void>();
   for (const signal of signals) {

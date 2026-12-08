@@ -33,6 +33,43 @@ describe("Auth API environment", () => {
     expect(env.loginCredential.privateKeysByKid["2026-05-primary"]).toBe("private-key");
   });
 
+  test("defaults external integrations and the mobile page brand", () => {
+    const env = parseAuthApiEnv(validEnv());
+
+    expect(env.sso.brandName).toBe("上海燃气 IAM");
+    expect(env.integrations).toMatchObject({
+      sms: { origin: "SHGAS", timeoutMs: 10_000, successCode: "0000" },
+      wechat: {
+        apiBaseUrl: "https://qyapi.weixin.qq.com",
+        oauthAuthorizeUrl: "https://open.weixin.qq.com/connect/oauth2/authorize",
+        timeoutMs: 8_000,
+      },
+    });
+  });
+
+  test("parses custom SMS, WeChat and mobile page settings", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_BRAND_NAME: " Example IAM ",
+      IAM_AUTH_API_SMS_ORIGIN: " EXAMPLE ",
+      IAM_AUTH_API_SMS_TIMEOUT_MS: "4200",
+      IAM_AUTH_API_SMS_SUCCESS_CODE: "0012",
+      IAM_AUTH_API_WECHAT_API_BASE_URL: "http://wechat-gateway/wecom",
+      IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL: "https://wechat.example.test/authorize",
+      IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS: "2200",
+    });
+
+    expect(env.sso.brandName).toBe("Example IAM");
+    expect(env.integrations).toMatchObject({
+      sms: { origin: "EXAMPLE", timeoutMs: 4200, successCode: "0012" },
+      wechat: {
+        apiBaseUrl: "http://wechat-gateway/wecom",
+        oauthAuthorizeUrl: "https://wechat.example.test/authorize",
+        timeoutMs: 2200,
+      },
+    });
+  });
+
   test("uses numeric defaults when environment overrides are blank", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
@@ -67,6 +104,10 @@ describe("Auth API environment", () => {
     ["IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD", "3failures"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "3"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "32"],
+    ["IAM_AUTH_API_SMS_TIMEOUT_MS", "0"],
+    ["IAM_AUTH_API_WECHAT_API_BASE_URL", "ftp://wechat.example.test"],
+    ["IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL", "authorize"],
+    ["IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS", "-1"],
   ])("rejects %s=%s", (key, value) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
   });
@@ -206,7 +247,7 @@ describe("Auth API environment", () => {
       IAM_AUTH_API_SMS_SIGNATURE_KEY: " sms-signature ",
     });
 
-    expect(env.integrations.sms).toEqual({ url, signatureKey: "sms-signature" });
+    expect(env.integrations.sms).toMatchObject({ url, signatureKey: "sms-signature" });
   });
 
   test.each(["development", "test", "production"])("requires both SMS settings in %s", (nodeEnv) => {
@@ -225,6 +266,46 @@ describe("Auth API environment", () => {
     expect(env.cap).toMatchObject({ siteKey: "iam-sso", secret: "dev-cap-secret-change-me" });
   });
 
+  test.each([undefined, " \t ", "dev-cap-secret-change-me"])(
+    "rejects an unset or development CAP secret in production (%j)",
+    (secret) => {
+      expect(() =>
+        parseAuthApiEnv({
+          ...validEnv(),
+          NODE_ENV: "production",
+          IAM_AUTH_API_CAP_ENABLED: "true",
+          IAM_AUTH_API_CAP_SECRET: secret,
+        }),
+      ).toThrow(
+        "IAM_AUTH_API_CAP_SECRET is required and must not use the development default when CAP is enabled in production",
+      );
+    },
+  );
+
+  test("accepts an explicitly configured CAP secret in production", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      NODE_ENV: "production",
+      IAM_AUTH_API_CAP_ENABLED: "true",
+      IAM_AUTH_API_CAP_SECRET: " production-cap-fixture ",
+    });
+    expect(env.cap).toMatchObject({ enabled: true, secret: "production-cap-fixture" });
+  });
+
+  test.each([
+    ["https://iam.example.com", undefined, true],
+    ["http://iam.example.com", undefined, false],
+    ["https://iam.example.com", "false", false],
+    ["http://iam.example.com", "true", true],
+  ])("resolves cookie security for %s with override %j", (origin, override, secure) => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_SSO_ORIGIN: origin,
+      IAM_AUTH_API_COOKIE_SECURE: override,
+    });
+    expect(env.sso.cookieSecure).toBe(secure);
+  });
+
   test.each([
     "IAM_AUTH_API_SMS_SIGNATURE_KEY",
     "IAM_AUTH_API_WECHAT_CORP_ID",
@@ -240,7 +321,7 @@ describe("Auth API environment", () => {
       parseAuthApiEnv({
         ...validEnv(),
         IAM_AUTH_API_DATABASE_URL: "mysql://iam:db-secret@db/iam",
-        IAM_AUTH_API_REDIS_URL: "rediss://iam:redis-secret@cache/0",
+        IAM_AUTH_API_REDIS_URL: "http://iam:redis-secret@cache/0",
         IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: '{"primary":"private-secret"',
       });
     } catch (cause) {
@@ -270,7 +351,15 @@ describe("Auth API environment", () => {
       ...validEnv(),
       IAM_AUTH_API_REDIS_URL: "redis://api-user:p%40ss%3Aword@cache.local:6380/3",
     });
-    expect(env.redis).toEqual({ host: "cache.local", port: 6380, db: 3, username: "api-user", password: "p@ss:word" });
+    expect(env.redis).toEqual({
+      host: "cache.local",
+      port: 6380,
+      db: 3,
+      username: "api-user",
+      password: "p@ss:word",
+      commandTimeout: 3_000,
+      maxRetriesPerRequest: 20,
+    });
   });
 
   test("requires a Redis URL instead of separate connection fields", () => {
@@ -439,4 +528,66 @@ test("accepts explicit proxy subnets and rejects an all-address trust boundary",
       "IAM_AUTH_API_TRUSTED_PROXY_CIDRS",
     );
   }
+});
+
+test("parses transport, login policy and cache overrides from Auth API variables", () => {
+  const env = parseAuthApiEnv({
+    ...validEnv(),
+    IAM_AUTH_API_DB_POOL_MAX: "200",
+    IAM_AUTH_API_DB_IDLE_TIMEOUT_SECONDS: "0",
+    IAM_AUTH_API_DB_CONNECT_TIMEOUT_SECONDS: "2",
+    IAM_AUTH_API_DB_STATEMENT_TIMEOUT_MS: "1200",
+    IAM_AUTH_API_HTTP_DRAIN_TIMEOUT_MS: "250",
+    IAM_AUTH_API_HTTP_IDLE_TIMEOUT_SECONDS: "0",
+    IAM_AUTH_API_HTTP_MAX_REQUEST_BODY_BYTES: "4096",
+    IAM_AUTH_API_REDIS_URL: "rediss://cache/1",
+    IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS: "750",
+    IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST: "0",
+    IAM_AUTH_API_LOG_EXTRA_REDACT_PATHS: " payload.otp, , extensions.token ",
+    IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS: "6",
+    IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "3",
+    IAM_AUTH_API_LOGIN_FAILURE_THRESHOLD: "2",
+    IAM_AUTH_API_LOGIN_FAILURE_WINDOW_SECONDS: "60",
+    IAM_AUTH_API_LOGIN_RESTRICTION_DURATION_SECONDS: "90",
+    IAM_AUTH_API_IMAGE_CAPTCHA_CHALLENGE_TTL_MS: "1000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_TICKET_TTL_MS: "2000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_PROOF_TTL_MS: "3000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_IP_RATE_LIMIT: "4",
+    IAM_AUTH_API_CAP_CHALLENGE_COUNT: "5",
+    IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY: "6",
+    IAM_AUTH_API_SMS_SEND_IP_RATE_LIMIT: "7",
+    IAM_AUTH_API_SMS_SEND_IP_WINDOW_MS: "4000",
+    IAM_AUTH_API_OA_LOGIN_MAX_SKEW_MS: "5000",
+    IAM_AUTH_API_WECHAT_QR_TTL_SECONDS: "30",
+  });
+
+  expect(env).toMatchObject({
+    dbPool: { max: 200, idleTimeoutSeconds: 0, connectTimeoutSeconds: 2, statementTimeoutMs: 1200 },
+    http: { drainTimeoutMs: 250, idleTimeoutSeconds: 0, maxRequestBodyBytes: 4096 },
+    redis: { tls: true, db: 1, commandTimeout: 750, maxRetriesPerRequest: 0 },
+    log: { extraRedactPaths: ["payload.otp", "extensions.token"] },
+    loginRestriction: { failureThreshold: 2, failureWindowSeconds: 60, restrictionDurationSeconds: 90 },
+    imageCaptcha: { challengeTtlMs: 1000, ticketTtlMs: 2000, proofTtlMs: 3000, ipRateLimit: 4 },
+    cap: { challengeCount: 5, challengeDifficulty: 6 },
+    smsSendRateLimit: { limit: 7, windowMs: 4000 },
+    oaLoginMaxSkewMs: 5000,
+    wechatQrTtlSeconds: 30,
+    clientCacheTtlSeconds: 6,
+    subjectAccessCacheTtlSeconds: 3,
+  });
+});
+
+test.each([
+  ["IAM_AUTH_API_DB_POOL_MAX", "201"],
+  ["IAM_AUTH_API_DB_IDLE_TIMEOUT_SECONDS", "-1"],
+  ["IAM_AUTH_API_DB_CONNECT_TIMEOUT_SECONDS", "0"],
+  ["IAM_AUTH_API_DB_STATEMENT_TIMEOUT_MS", "1.5"],
+  ["IAM_AUTH_API_HTTP_DRAIN_TIMEOUT_MS", "0"],
+  ["IAM_AUTH_API_HTTP_IDLE_TIMEOUT_SECONDS", "256"],
+  ["IAM_AUTH_API_HTTP_MAX_REQUEST_BODY_BYTES", "1023"],
+  ["IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS", "0"],
+  ["IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST", "-1"],
+  ["IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY", "9"],
+])("rejects an out-of-range %s", (key, value) => {
+  expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
 });

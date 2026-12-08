@@ -22,6 +22,7 @@ const logging = {
   NODE_ENV: backendEnvFields.nodeEnv,
   IAM_OPS_LOG_LEVEL: backendEnvFields.logLevel,
   IAM_OPS_LOG_FORMAT: backendEnvFields.logFormat,
+  IAM_OPS_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
 };
 const postgres = {
   IAM_OPS_DATABASE_URL: backendEnvFields.databaseUrl,
@@ -54,7 +55,11 @@ function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {
   return {
     databaseUrl: raw.IAM_OPS_DATABASE_URL,
     nodeEnv: raw.NODE_ENV,
-    log: { level: raw.IAM_OPS_LOG_LEVEL, format: raw.IAM_OPS_LOG_FORMAT },
+    log: {
+      level: raw.IAM_OPS_LOG_LEVEL,
+      format: raw.IAM_OPS_LOG_FORMAT,
+      extraRedactPaths: raw.IAM_OPS_LOG_EXTRA_REDACT_PATHS,
+    },
   };
 }
 
@@ -76,6 +81,17 @@ export function parseAuditActionMaintenanceCommandEnv(
 ) {
   const raw = parse(z.object(postgres), source, stderr);
   return { databaseUrl: raw.IAM_OPS_DATABASE_URL };
+}
+export function parseInitializationCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const raw = parse(
+    RawOpsEnvSchema.extend({ IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }) }),
+    source,
+    stderr,
+  );
+  return { ...toPostgresCommandEnv(raw), passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS };
 }
 export function parseUserDocumentPostgresReadinessCommandEnv(
   source: NodeJS.ProcessEnv,

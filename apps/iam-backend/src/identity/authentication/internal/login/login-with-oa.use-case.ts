@@ -20,6 +20,7 @@ export interface LoginWithOaDeps {
   };
   config: {
     nodeEnv: string;
+    maxSkewMs?: number;
   };
   principalSessions: LoginPrincipalSessions;
   currentSessions: {
@@ -47,7 +48,8 @@ export function createLoginWithOaUseCase(deps: LoginWithOaDeps) {
     const timestamp = parseOaTimestamp(input.timestamp);
     if (
       timestamp === null ||
-      (deps.config.nodeEnv === "production" && Math.abs(deps.clock.now() - timestamp) >= 300_000)
+      (deps.config.nodeEnv === "production" &&
+        Math.abs(deps.clock.now() - timestamp) >= (deps.config.maxSkewMs ?? 300_000))
     ) {
       throw new AuthzUnauthorizedError("token过期");
     }

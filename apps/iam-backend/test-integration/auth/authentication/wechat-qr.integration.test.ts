@@ -18,6 +18,7 @@ import {
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { createOidcAuthorization, OidcProtocolError } from "@backend/protocols/oidc/sso";
 import appConfig from "@backend/surfaces/auth/app.config";
@@ -40,7 +41,6 @@ import {
   UserStatus,
 } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
-import Redis from "ioredis";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
 import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
@@ -126,7 +126,7 @@ async function setup(
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ fixture: keys.privateKey }),
     ...environment,
   });
-  const redis = new Redis(env.redis);
+  const redis = createOwnedRedisClient(env.redis);
   getRedis().registerClient(redis);
   const messages: string[] = [];
   const options = {

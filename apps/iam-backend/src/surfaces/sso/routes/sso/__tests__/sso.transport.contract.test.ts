@@ -2,11 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import {
-  customSsoLocalSessionCookieName,
-  encodeCustomSsoClientCode,
-  sensitiveNoStore,
-} from "@backend/platform/http/http";
+import { encodeCustomSsoClientCode, sensitiveNoStore } from "@backend/platform/http/http";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createLogger } from "@backend/platform/runtime/logger";
@@ -21,7 +17,7 @@ import { SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-proj
 
 const continuation = "r".repeat(43);
 
-function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
+function fixture({ trustProxy = true, cookieSecure = true }: { trustProxy?: boolean; cookieSecure?: boolean } = {}) {
   const calls: unknown[] = [];
   const consumed = new Set<string>();
   const failures = new Map<string, number>();
@@ -94,6 +90,7 @@ function fixture({ trustProxy = true }: { trustProxy?: boolean } = {}) {
     operations,
     logger: { warn() {} },
     loginEndpoint: "/login",
+    cookieSecure,
     retryAfterSeconds: 7,
   });
   const app = createRouter();
@@ -261,17 +258,20 @@ test.each([
   }
 });
 
-test("Custom SSO redirects to login with only the handle and sets an HTTP-compatible continuation cookie", async () => {
-  const f = fixture();
-  const response = await f.app.request(
-    "/authorize?client=client&redirectUrl=https://app.example/complete&state=opaque",
-  );
-  expect(response.status).toBe(302);
-  expect(response.headers.get("location")).toBe(`/login?ssoReturn=${continuation}`);
-  expect(response.headers.getSetCookie()).toEqual([
-    "custom_sso_continuation=binding; Max-Age=60; Path=/; HttpOnly; SameSite=Lax",
-  ]);
-});
+test.each([false, true])(
+  "Custom SSO redirects with only the handle and sets the cookie with secure=%s",
+  async (cookieSecure) => {
+    const f = fixture({ cookieSecure });
+    const response = await f.app.request(
+      "/authorize?client=client&redirectUrl=https://app.example/complete&state=opaque",
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(`/login?ssoReturn=${continuation}`);
+    expect(response.headers.getSetCookie()).toEqual([
+      `custom_sso_continuation=binding; Max-Age=60; Path=/; HttpOnly${cookieSecure ? "; Secure" : ""}; SameSite=Lax`,
+    ]);
+  },
+);
 
 test.each([undefined, "", "expired"])("resume with session %j returns 400 without a redirect", async (token) => {
   const f = fixture();
@@ -288,9 +288,8 @@ test.each([undefined, "", "expired"])("resume with session %j returns 400 withou
 
 function expectExpiredCookie(cookie: string | undefined, name: string) {
   expect(cookie?.split("; ")).toEqual(
-    expect.arrayContaining([`${name}=`, "Max-Age=0", "Path=/", "HttpOnly", "SameSite=Lax"]),
+    expect.arrayContaining([`${name}=`, "Max-Age=0", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]),
   );
-  expect(cookie).not.toContain("Secure");
 }
 
 test("five failed client authentications block the first forwarded IP without consuming its code", async () => {

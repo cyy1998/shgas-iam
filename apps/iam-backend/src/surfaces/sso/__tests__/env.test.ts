@@ -100,6 +100,24 @@ test.each([undefined, "", "https://iam.example/oidc"])("SSO API requires an HTTP
   expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_SSO_ORIGIN: value })).toThrow("IAM_SSO_API_SSO_ORIGIN");
 });
 
+test.each([
+  [undefined, undefined, true, false],
+  ["false", undefined, false, false],
+  ["true", undefined, true, true],
+  [undefined, "false", false, false],
+  ["true", "false", true, false],
+  ["false", "true", false, true],
+])("SSO and OIDC resolve their own cookie flag first (%j, %j)", (ssoOverride, oidcOverride, sso, oidc) => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    NODE_ENV: "test",
+    IAM_SSO_API_COOKIE_SECURE: ssoOverride,
+    IAM_SSO_API_OIDC_COOKIE_SECURE: oidcOverride,
+  });
+  expect(env.sso.cookieSecure).toBe(sso);
+  expect(env.oidc.cookieSecure).toBe(oidc);
+});
+
 test.each([undefined, "", " \t "])("SSO API requires a nonblank current JWK value (%j)", (value) => {
   expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_OIDC_CURRENT_JWK_JSON: value })).toThrow(
     "IAM_SSO_API_OIDC_CURRENT_JWK_JSON",
@@ -202,4 +220,27 @@ test("SSO API reports signing configuration errors without exposing private key 
       message: `Invalid SSO API configuration: IAM_SSO_API_OIDC_${slot}_JWK_JSON ${reason}`,
     });
   }
+});
+
+test("accepts overrides for cache expiry, client authentication and failure effects", () => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_SUBJECT_FACTS_CACHE_TTL_SECONDS: "8",
+    IAM_SSO_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "9",
+    IAM_SSO_API_CLIENT_CACHE_TTL_SECONDS: "11",
+    IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_MAX: "2",
+    IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_WINDOW_SECONDS: "15",
+    IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS: "500",
+  });
+  expect(env).toMatchObject({
+    subjectFactsCacheTtlSeconds: 8,
+    subjectAccessCacheTtlSeconds: 9,
+    clientCacheTtlSeconds: 11,
+    clientAuthRateLimit: { limit: 2, windowSeconds: 15 },
+    failureEffectTimeoutMs: 500,
+  });
+
+  expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS: "5001" })).toThrow(
+    "IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS",
+  );
 });

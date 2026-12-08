@@ -22,6 +22,7 @@ export async function startGatewayRuntime(env: GatewayEnv) {
   let closing: Promise<void> | undefined;
   return {
     port: server.port,
+    logger: composition.logger,
     close() {
       composition.lifecycle.beginShutdown();
       closing ??= (async () => {

@@ -65,6 +65,7 @@ function fixture(
       loginEndpoint: "/portal/login",
       managedOrigins: ["https://iam.example"],
       projectionRetryAfterSeconds: 7,
+      cookieSecure: true,
     },
     logout,
     clients: { acquire },
@@ -97,7 +98,7 @@ test.each([
   expect(cookie).toContain("Max-Age=0");
   expect(cookie).toContain("HttpOnly");
   expect(cookie).toContain("SameSite=Lax");
-  expect(cookie).not.toContain("Secure");
+  expect(cookie).toContain("; Secure");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Pragma")).toBe("no-cache");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");

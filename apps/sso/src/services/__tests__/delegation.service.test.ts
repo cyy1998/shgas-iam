@@ -12,18 +12,18 @@ vi.mock("@sso/constants/config", async (importOriginal) => ({
 }));
 
 registerMswLifecycle();
-test("uses the IAM root session for personal delegation and parses the response dates", async () => {
+test("uses the configured Client for personal delegation and parses the response dates", async () => {
   let submitted: unknown;
   let query: unknown;
   server.use(
     http.post("*/api/iam/delegations", async ({ request }) => {
-      expect(request.headers.get("Client")).toBe("iam");
+      expect(request.headers.get("Client")).toBe("another-client");
       expect(request.credentials).toBe("include");
       submitted = await request.json();
       return HttpResponse.json({ code: 200, data: { changed: true, result: delegationRecord } });
     }),
     http.post("*/api/iam/delegations/search", async ({ request }) => {
-      expect(request.headers.get("Client")).toBe("iam");
+      expect(request.headers.get("Client")).toBe("another-client");
       query = await request.json();
       return HttpResponse.json({ code: 200, data: [delegationRecord] });
     }),

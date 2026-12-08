@@ -12,12 +12,13 @@ export type CommandContext = CommandSignals & {
 
 export function createCommandLogger(
   context: CommandContext,
-  env: { nodeEnv: string; log: { level: string; format: LogFormat } },
+  env: { nodeEnv: string; log: { level: string; format: LogFormat; extraRedactPaths?: readonly string[] } },
 ) {
   return (context.logger ?? createLogger)({
     nodeEnv: env.nodeEnv,
     logLevel: env.log.level,
     logFormat: env.log.format,
+    extraRedactPaths: env.log.extraRedactPaths,
     sourceApp: LoggerSourceApp.Ops,
   });
 }

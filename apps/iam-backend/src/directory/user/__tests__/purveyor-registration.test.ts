@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import { createUnitOfWork, type SourcePorts, type SqlSession } from "@backend/platform/unit-of-work";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
@@ -28,11 +28,13 @@ function fixture({
   existingBeforeLock = false,
   existingAfterLock = false,
   organizationFound = true,
+  positions = { P001: 3 },
   overrides,
 }: {
   existingBeforeLock?: boolean;
   existingAfterLock?: boolean;
   organizationFound?: boolean;
+  positions?: Record<string, number>;
   overrides?: Partial<Parameters<typeof createRegisterPurveyorContactUseCase>[0]>;
 } = {}) {
   const audit: AuditLogInput[] = [];
@@ -55,16 +57,20 @@ function fixture({
     }),
     ...overrides,
   };
+  const setEmployment = mock(async () => {});
   const useCase = createRegisterPurveyorContactUseCase(deps, () => ({
     lockPurveyorContactMobile: async () => {},
     getUserByMobile: async () => (existingAfterLock ? { id: 7 } : null),
     setUser: async () => ({ id: 9 }),
     getOrganizationByCode: async () => (organizationFound ? { id: 2 } : null),
-    getPositionByCode: async () => ({ id: 3 }),
+    getPositionByCode: async (code) => {
+      const id = positions[code];
+      return id === undefined ? null : { id };
+    },
     getEmploymentByUserOrgPosId: async () => null,
-    setEmployment: async () => {},
+    setEmployment,
   }));
-  return { execute: useCase.execute, audit, observability };
+  return { execute: useCase.execute, audit, observability, setEmployment };
 }
 
 test.each([false, true])("rejects a missing supplier organization when the contact exists: %s", async (existing) => {
@@ -92,6 +98,21 @@ test("registers a new contact when the original mobile match disappears before t
       details: { existingContact: false, mobile: "138****0000" },
     },
   ]);
+});
+
+test.each([
+  [false, 9],
+  [true, 7],
+])("registers the configured position when the contact already exists: %s", async (existing, userId) => {
+  const { execute, setEmployment } = fixture({
+    existingBeforeLock: existing,
+    existingAfterLock: existing,
+    overrides: { defaultPositionCode: "PARTNER" },
+    positions: { P001: 3, PARTNER: 4 },
+  });
+
+  expect(await execute(input, options)).toBe(true);
+  expect(setEmployment).toHaveBeenCalledWith(userId, 4, 2);
 });
 
 test("propagates audit failure before sending a production welcome SMS", async () => {

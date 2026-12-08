@@ -20,6 +20,7 @@ export interface CreateAuthHandlersDeps {
   loginCredentialParser: Pick<LoginCredentialParser, "parseLoginPasswordCredential">;
   config: {
     userSessionTtlSeconds: number;
+    cookieSecure: boolean;
   };
 }
 
@@ -36,7 +37,10 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
       c,
       GLOBAL_SESSION_COOKIE_NAME,
       data.token,
-      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+      buildGlobalSessionCookieOptions(
+        data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
+        deps.config.cookieSecure,
+      ),
     );
     return c.json(resp.ok({ token: data.token, isMobileSet: data.isMobileSet }), HttpStatusCodes.OK);
   };
@@ -52,7 +56,10 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
       c,
       GLOBAL_SESSION_COOKIE_NAME,
       data.token,
-      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+      buildGlobalSessionCookieOptions(
+        data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
+        deps.config.cookieSecure,
+      ),
     );
     return c.json(resp.ok({ token: data.token, isMobileSet: data.isMobileSet }), HttpStatusCodes.OK);
   };

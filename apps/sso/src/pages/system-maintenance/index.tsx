@@ -1,6 +1,6 @@
 import { ReloadOutlined, ToolOutlined } from "@ant-design/icons";
 import { ClientStatus } from "@iam/contracts-core";
-import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
+import { BrandHeader } from "@sso/components/BrandHeader";
 import { clientStatus } from "@sso/services/open";
 import { assignBrowserLocation } from "@sso/utils/navigation";
 import { getQuery, resolveSafeMaintenanceRetryTarget } from "@sso/utils/url";
@@ -38,10 +38,7 @@ export default function SystemMaintenancePage() {
     <div className="maintenance-page">
       <div className="maintenance-shell">
         <section className="maintenance-hero" aria-label="业务系统维护中">
-          <div className="brand-top">
-            <img src={logoColorfulTextWhite} alt="上海燃气" />
-            <span>SHANGHAI GAS IAM</span>
-          </div>
+          <BrandHeader />
 
           <div className="hero-copy">
             <h1>业务系统维护中</h1>

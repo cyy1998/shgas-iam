@@ -20,26 +20,30 @@ export interface CreateWechatClientDeps {
   config: {
     corpId: string;
     corpSecret: string;
+    apiBaseUrl?: string;
+    timeoutMs?: number;
   };
   fetch?: typeof fetch;
 }
 
 export function createWechatClient(deps: CreateWechatClientDeps) {
   const fetchFn = deps.fetch ?? fetch;
-  const { corpId, corpSecret } = deps.config;
+  const { corpId, corpSecret, apiBaseUrl = "https://qyapi.weixin.qq.com", timeoutMs = 8_000 } = deps.config;
+  const baseUrl = new URL(apiBaseUrl);
+  if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/";
   const credentialDigest = createHash("sha256")
-    .update(JSON.stringify([corpId, corpSecret]))
+    .update(JSON.stringify([corpId, corpSecret, baseUrl.origin, baseUrl.pathname]))
     .digest("hex");
   const cacheKey = `wechat:app-access-token:${credentialDigest}`;
 
   async function getJson(path: string, parameters: Record<string, string>): Promise<unknown> {
-    const url = new URL(path, "https://qyapi.weixin.qq.com");
+    const url = new URL(path, baseUrl);
     url.search = new URLSearchParams(parameters).toString();
     try {
       const response = await fetchFn(url, {
         method: "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) throw new Error();
       return await response.json();
@@ -53,7 +57,7 @@ export function createWechatClient(deps: CreateWechatClientDeps) {
     const cachedToken = await deps.redis.get(cacheKey);
     if (cachedToken !== null) return cachedToken;
     const token = tokenResponse.safeParse(
-      await getJson("/cgi-bin/gettoken", { corpid: corpId, corpsecret: corpSecret }),
+      await getJson("cgi-bin/gettoken", { corpid: corpId, corpsecret: corpSecret }),
     );
     if (!token.success) throw new Error("WeChat application credential unavailable");
     const { access_token, expires_in } = token.data;
@@ -64,7 +68,7 @@ export function createWechatClient(deps: CreateWechatClientDeps) {
 
   async function getIdentityResponse(code: string) {
     const accessToken = await getWxAccessToken();
-    return await getJson("/cgi-bin/auth/getuserinfo", { access_token: accessToken, code });
+    return await getJson("cgi-bin/auth/getuserinfo", { access_token: accessToken, code });
   }
 
   async function getWxUserId(code: string) {

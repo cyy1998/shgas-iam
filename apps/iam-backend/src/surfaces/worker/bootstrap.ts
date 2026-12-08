@@ -2,7 +2,7 @@ import { createEmploymentSweep } from "@backend/directory/employment/sweep";
 import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
 import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import { createOwnedDatabase, type Database, verifyDatabaseConnection } from "@backend/platform/db";
+import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
 import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
@@ -70,7 +70,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
     if (options.database) {
       db = options.database.db;
     } else {
-      const ownedDb = createOwnedDatabase(options.env.databaseUrl, { connection: { application_name: "iam-worker" } });
+      const ownedDb = createDatabasePool(options.env.databaseUrl, options.env.dbPool, "iam-worker");
       cleanups.push(() => ownedDb.close(5));
       db = ownedDb.db;
     }
@@ -144,9 +144,10 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       });
       scheduleCleanups.push(() => schedule.close());
     }
-    if (enabledModuleKeys.includes(userDocumentModule.key)) {
+    if (env.employmentSweepEnabled && enabledModuleKeys.includes(userDocumentModule.key)) {
       const userDocuments = createUserDocumentWriteResources({
         redis: runtime.config.redis,
+        defaultJobOptions: env.jobOptions,
         logger: runtime.logger,
         clock: runtime.clock,
       });

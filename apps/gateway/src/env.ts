@@ -4,6 +4,7 @@ import {
   httpUrlString,
   intString,
   nonEmptyString,
+  optionalNonEmptyString,
   parseEnvSchema,
   portString,
   postgresUrlString,
@@ -16,6 +17,7 @@ const shutdownTimeoutRule = "must exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
 const RawEnvSchema = z
   .object({
     IAM_GATEWAY_DATABASE_URL: postgresUrlString(),
+    IAM_GATEWAY_DB_POOL_MAX: intString({ default: 4, min: 1, max: 100 }),
     IAM_GATEWAY_APISIX_ADMIN_URL: httpUrlString().refine((value) => {
       const authority = value.split("/", 3)[2];
       return !authority?.includes("@") && !/[?#]/u.test(value);
@@ -23,6 +25,9 @@ const RawEnvSchema = z
     IAM_GATEWAY_APISIX_ADMIN_KEY: nonEmptyString(),
     IAM_GATEWAY_HOSTNAME: hostnameString("0.0.0.0"),
     IAM_GATEWAY_PORT: portString(30004),
+    IAM_GATEWAY_LOG_LEVEL: optionalNonEmptyString()
+      .pipe(z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional())
+      .transform((value) => value ?? "info"),
     IAM_GATEWAY_MAX_REQUEST_BYTES: intString({ default: 1_048_576, min: 1, max: 16_777_216 }),
     IAM_GATEWAY_OPERATION_TIMEOUT_MS: intString({ default: 60_000, min: 1, max: 240_000 }),
     IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: intString({ default: 10_000, min: 1, max: 240_000 }),
@@ -48,10 +53,12 @@ export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
   });
   return {
     databaseUrl: raw.IAM_GATEWAY_DATABASE_URL,
+    dbPoolMax: raw.IAM_GATEWAY_DB_POOL_MAX,
     apisixAdminUrl: raw.IAM_GATEWAY_APISIX_ADMIN_URL,
     apisixAdminKey: raw.IAM_GATEWAY_APISIX_ADMIN_KEY,
     hostname: raw.IAM_GATEWAY_HOSTNAME,
     port: raw.IAM_GATEWAY_PORT,
+    logLevel: raw.IAM_GATEWAY_LOG_LEVEL,
     maxRequestBytes: raw.IAM_GATEWAY_MAX_REQUEST_BYTES,
     operationTimeoutMs: raw.IAM_GATEWAY_OPERATION_TIMEOUT_MS,
     apisixRequestTimeoutMs: raw.IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS,
@@ -60,3 +67,4 @@ export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
 }
 
 export type GatewayEnv = ReturnType<typeof parseGatewayEnv>;
+export type GatewayLogLevel = GatewayEnv["logLevel"];

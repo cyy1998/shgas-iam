@@ -7,6 +7,47 @@ const source = {
   IAM_GATEWAY_APISIX_ADMIN_KEY: "test-admin-key",
 };
 
+test("startup defaults to a database pool of four connections", () => {
+  expect(parseGatewayEnv(source).dbPoolMax).toBe(4);
+});
+
+test.each([
+  ["1", 1],
+  [" 12 ", 12],
+  ["100", 100],
+])("startup accepts a database pool size of %j", (value, expected) => {
+  expect(parseGatewayEnv({ ...source, IAM_GATEWAY_DB_POOL_MAX: value }).dbPoolMax).toBe(expected);
+});
+
+test.each(["", "  "])("startup uses the default database pool size for a blank value %j", (value) => {
+  expect(parseGatewayEnv({ ...source, IAM_GATEWAY_DB_POOL_MAX: value }).dbPoolMax).toBe(4);
+});
+
+test.each(["0", "101", "1.5"])("startup rejects an invalid database pool size of %j", (value) => {
+  expect(() => parseGatewayEnv({ ...source, IAM_GATEWAY_DB_POOL_MAX: value })).toThrow("IAM_GATEWAY_DB_POOL_MAX");
+});
+
+test("startup uses info logging by default", () => {
+  expect(parseGatewayEnv(source).logLevel).toBe("info");
+});
+
+test.each(["fatal", "error", "warn", "info", "debug", "trace", "silent"])(
+  "startup accepts the log level %s",
+  (level) => {
+    expect(parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: level }).logLevel).toBe(level);
+  },
+);
+
+test.each(["", "  "])("startup uses info logging for a blank log level %j", (level) => {
+  expect(parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: level }).logLevel).toBe("info");
+});
+
+test("startup rejects an unsupported log level", () => {
+  expect(() => parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: "verbose" })).toThrow(
+    "IAM_GATEWAY_LOG_LEVEL must be an allowed value",
+  );
+});
+
 test("startup uses the default listener and request budgets", () => {
   expect(parseGatewayEnv(source)).toMatchObject({
     port: 30004,

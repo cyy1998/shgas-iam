@@ -14,7 +14,11 @@ x-postgres-environment: &postgres-environment
   PGDATA: /var/lib/postgresql/data
   POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER:-iam_replicator}
   POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?set POSTGRES_REPLICATION_PASSWORD}
-  POSTGRES_REPLICATION_CIDR: ${POSTGRES_REPLICATION_CIDR:-0.0.0.0/0}
+  POSTGRES_REPLICATION_CIDR: ${POSTGRES_REPLICATION_CIDR:?set POSTGRES_REPLICATION_CIDR}
+  POSTGRES_MAX_CONNECTIONS: ${POSTGRES_MAX_CONNECTIONS:-200}
+  POSTGRES_MAX_WAL_SENDERS: ${POSTGRES_MAX_WAL_SENDERS:-10}
+  POSTGRES_MAX_REPLICATION_SLOTS: ${POSTGRES_MAX_REPLICATION_SLOTS:-10}
+  POSTGRES_WAL_KEEP_SIZE: ${POSTGRES_WAL_KEEP_SIZE:-1024MB}
 
 x-postgres-common: &postgres-common
   image: ${POSTGRES_IMAGE:-docker.xuanyuan.run/library/postgres:18.4}
@@ -75,7 +79,7 @@ services:
   postgres-primary:
     <<: *postgres-common
     ports:
-      - "${POSTGRES_PRIMARY_PUBLISHED_PORT:-5432}:5432"
+      - "${POSTGRES_PRIMARY_PUBLISHED_HOST:-0.0.0.0}:${POSTGRES_PRIMARY_PUBLISHED_PORT:-5432}:5432"
     volumes:
       - "${POSTGRES_PRIMARY_DATA_PATH:-/data/postgres-primary}:/var/lib/postgresql/data"
     entrypoint:
@@ -119,7 +123,7 @@ services:
       POSTGRES_PRIMARY_PORT: ${POSTGRES_PRIMARY_PORT:-5432}
       POSTGRES_REPLICATION_SLOT: ${POSTGRES_REPLICA_1_SLOT:-iam_replica_1}
     ports:
-      - "${POSTGRES_REPLICA_1_PUBLISHED_PORT:-5432}:5432"
+      - "${POSTGRES_REPLICA_1_PUBLISHED_HOST:-0.0.0.0}:${POSTGRES_REPLICA_1_PUBLISHED_PORT:-5432}:5432"
     volumes:
       - "${POSTGRES_REPLICA_1_DATA_PATH:-/data/postgres-replica-1}:/var/lib/postgresql/data"
 
@@ -131,7 +135,7 @@ services:
       POSTGRES_PRIMARY_PORT: ${POSTGRES_PRIMARY_PORT:-5432}
       POSTGRES_REPLICATION_SLOT: ${POSTGRES_REPLICA_2_SLOT:-iam_replica_2}
     ports:
-      - "${POSTGRES_REPLICA_2_PUBLISHED_PORT:-5432}:5432"
+      - "${POSTGRES_REPLICA_2_PUBLISHED_HOST:-0.0.0.0}:${POSTGRES_REPLICA_2_PUBLISHED_PORT:-5432}:5432"
     volumes:
       - "${POSTGRES_REPLICA_2_DATA_PATH:-/data/postgres-replica-2}:/var/lib/postgresql/data"
 
@@ -140,14 +144,19 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-}
+      REDIS_APPENDFSYNC: ${REDIS_APPENDFSYNC:-everysec}
     command:
-      - redis-server
-      - --appendonly
-      - "yes"
-      - --requirepass
-      - ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      - sh
+      - -ec
+      - |
+        set -- redis-server --appendonly yes --appendfsync "$${REDIS_APPENDFSYNC:-everysec}" --requirepass "$${REDIS_PASSWORD}"
+        if [ -n "$${REDIS_MAXMEMORY:-}" ]; then
+          set -- "$$@" --maxmemory "$${REDIS_MAXMEMORY}" --maxmemory-policy noeviction
+        fi
+        exec docker-entrypoint.sh "$$@"
     ports:
-      - "${REDIS_PUBLISHED_PORT:-6379}:6379"
+      - "${REDIS_PUBLISHED_HOST:-0.0.0.0}:${REDIS_PUBLISHED_PORT:-6379}:6379"
     volumes:
       - "${REDIS_DATA_PATH:-/data/redis}:/data"
     healthcheck:

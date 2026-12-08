@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { createOfflineMaintenanceRedis } from "@backend/platform/runtime/maintenance";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import Redis from "ioredis";
 
 test("closing an HTTP Redis client leaves another client with the same configuration usable", async () => {
   const value = process.env.IAM_TEST_REDIS_URL;
@@ -28,7 +27,7 @@ test("HTTP and maintenance Redis clients authenticate with percent-encoded URL c
   if (!value) throw new Error("Root-managed Redis test resource is required");
   const baseUrl = new URL(value);
   await using cleanup = new AsyncDisposableStack();
-  const control = new Redis(redisUrlString().parse(value));
+  const control = createOwnedRedisClient(redisUrlString().parse(value));
   cleanup.defer(async () => void (await control.quit()));
   const firstUser = `iam-test-first-${randomUUID()}`;
   const secondUser = `iam-test-second-${randomUUID()}`;

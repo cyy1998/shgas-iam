@@ -275,7 +275,8 @@ describe("createUserDocumentWorkerModule", () => {
       }),
       on: mock((_event: string, _listener: (job: unknown) => void) => undefined),
     };
-    const createQueue = mock(() => queue);
+    type CreateQueue = NonNullable<NonNullable<CreateUserDocumentWorkerModuleInput["factories"]>["createQueue"]>;
+    const createQueue = mock((_input: Parameters<CreateQueue>[0]) => queue);
     type CreateWorker = NonNullable<NonNullable<CreateUserDocumentWorkerModuleInput["factories"]>["createWorker"]>;
     const createWorker = mock((_input: Parameters<CreateWorker>[0]) => worker);
     const info = mock(() => {});
@@ -293,17 +294,24 @@ describe("createUserDocumentWorkerModule", () => {
         concurrency: 4,
         rebuildBatchSize: 25,
         backfillBatchSize: 200,
+        lockDurationMs: 12_000,
+        defaultJobOptions: {
+          attempts: 6,
+          backoff: { type: "exponential", delay: 250 },
+          removeOnComplete: 0,
+          removeOnFail: 200,
+        },
       },
       factories: {
         createQueue: createQueue as never,
         createWorker: createWorker as never,
       },
     });
-    return { module, queue, worker, createWorker, info };
+    return { module, queue, worker, createQueue, createWorker, info };
   }
 
   test("registers queue metadata and starts/closes the BullMQ worker lifecycle", async () => {
-    const { module, queue, worker, createWorker, info } = fixture();
+    const { module, queue, worker, createQueue, createWorker, info } = fixture();
 
     expect(module.key).toBe(USER_DOCUMENT_WORKER_MODULE_KEY);
     expect(module.queueRegistrations).toEqual([
@@ -322,6 +330,13 @@ describe("createUserDocumentWorkerModule", () => {
     expect(workerInput).toMatchObject({
       name: USER_DOCUMENT_QUEUE_NAME,
       concurrency: 4,
+      workerOptions: { lockDuration: 12_000 },
+    });
+    expect(createQueue.mock.calls[0]?.[0].defaultJobOptions).toEqual({
+      attempts: 6,
+      backoff: { type: "exponential", delay: 250 },
+      removeOnComplete: 0,
+      removeOnFail: 200,
     });
     expect(worker.on).toHaveBeenCalledWith("completed", expect.any(Function));
     expect(worker.on).toHaveBeenCalledWith("failed", expect.any(Function));

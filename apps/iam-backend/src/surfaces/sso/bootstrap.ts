@@ -12,7 +12,7 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { createOwnedDatabase, verifyDatabaseConnection } from "@backend/platform/db";
+import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
@@ -104,10 +104,11 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       nodeEnv: env.nodeEnv,
       logLevel: env.log.level,
       logFormat: env.log.format,
+      extraRedactPaths: env.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.SsoApi,
     });
   const signing = createSsoApiSigning(env.oidc);
-  const ownedDb = createOwnedDatabase(env.databaseUrl);
+  const ownedDb = createDatabasePool(env.databaseUrl, env.dbPool, "iam-sso-api");
   const db = ownedDb.db;
   const redis = createOwnedRedisClient(env.redis);
   async function close() {
@@ -122,14 +123,15 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       db,
       redis,
       logger,
+      ttlSeconds: env.subjectAccessCacheTtlSeconds,
       sessionKernel: env.sessionKernel,
     });
     const subjectFacts = createSubjectFactsReader({
       db,
-      cache: createSubjectFactsRedisCache(redis),
+      cache: createSubjectFactsRedisCache(redis, undefined, env.subjectFactsCacheTtlSeconds),
       observability: createSubjectFactsLoggerObservability(logger),
     });
-    const snapshots = createClientSnapshotRuntime({ db, redis });
+    const snapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     const credentials = createClientSecretAuthenticator(snapshots.credential);
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
@@ -153,6 +155,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       access: {
         credentials,
         tokenTtlSeconds: env.customSso.tokenTtlSeconds,
+        failureEffectTimeoutMs: env.failureEffectTimeoutMs,
         business: { audit, logger },
       },
       endpoints: {
@@ -162,7 +165,12 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         ssoOrigin: env.sso.origin,
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
-      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace: env.sessionKernel.namespace }),
+      cookieSecure: env.sso.cookieSecure,
+      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
+        redis,
+        namespace: env.sessionKernel.namespace,
+        ...env.clientAuthRateLimit,
+      }),
       trustProxy: env.oidc.trustProxy,
     });
     const oidc = createOidcComposition({
@@ -175,9 +183,20 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       issuer: `${env.sso.origin}/oidc`,
       secureCookies: env.oidc.cookieSecure,
+      rootSessionCookieSecure: env.sso.cookieSecure,
+      retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       trustProxy: env.oidc.trustProxy,
-      clientAuthRateLimiter: createOidcClientAuthRateLimiter({ redis, namespace: env.oidc.namespace }),
-      tokens: { credentials, signing, tokenTtlSeconds: env.oidc.tokenTtlSeconds },
+      clientAuthRateLimiter: createOidcClientAuthRateLimiter({
+        redis,
+        namespace: env.oidc.namespace,
+        ...env.clientAuthRateLimit,
+      }),
+      tokens: {
+        credentials,
+        signing,
+        tokenTtlSeconds: env.oidc.tokenTtlSeconds,
+        failureEffectTimeoutMs: env.failureEffectTimeoutMs,
+      },
       logout: { verification: signing, confirmationTtlSeconds: env.oidc.logoutConfirmationTtlSeconds },
     });
 
@@ -206,7 +225,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       "./src/routes/oidc/oidc.index.ts": { default: oidc.router },
     };
     const app = createApp(appConfig, { env, logger, routes, middlewares: {}, redactLogPath: redactRetiredLoginPath });
-    return { app, port: env.port, hostname: env.hostname, logger, close };
+    return { app, port: env.port, hostname: env.hostname, logger, close, env };
   }
 }
 
@@ -220,6 +239,8 @@ export interface OidcCompositionOptions {
   trustProxy: boolean;
   issuer: string;
   secureCookies: boolean;
+  rootSessionCookieSecure?: boolean;
+  retryAfterSeconds?: number;
   loginEndpoint: string;
   logger: {
     warn: (context: object, message: string) => void;
@@ -245,6 +266,8 @@ export function createOidcComposition(options: OidcCompositionOptions) {
       clientAuthRateLimiter: options.clientAuthRateLimiter,
       issuer: options.issuer,
       secureCookies: options.secureCookies,
+      rootSessionCookieSecure: options.rootSessionCookieSecure,
+      retryAfterSeconds: options.retryAfterSeconds,
       loginEndpoint: options.loginEndpoint,
       reportProtocolFailure: (failure) =>
         logger[failure.outcome === "unavailable" ? "error" : "warn"](
@@ -296,6 +319,7 @@ export interface CustomSsoCompositionOptions {
   logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
   retryAfterSeconds: number;
+  cookieSecure?: boolean;
   clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
@@ -304,7 +328,7 @@ export interface CustomSsoCompositionOptions {
 
 export function createCustomSsoComposition(options: CustomSsoCompositionOptions) {
   const { kernel, clients, redis, namespace } = options.authorization;
-  const { operations, retryAfterSeconds } = options;
+  const { operations, retryAfterSeconds, cookieSecure = false } = options;
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
     subjectFacts: options.subjectFacts,
     assertPermission: (operation, subjectIdentifier) =>
@@ -346,6 +370,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     operations,
     logger: options.logger,
     loginEndpoint: options.loginEndpoint,
+    cookieSecure,
     retryAfterSeconds,
   });
   router.openapi(routes.authorize, handlers.authorize);
@@ -358,6 +383,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
         loginEndpoint: options.loginEndpoint,
         projectionRetryAfterSeconds: retryAfterSeconds,
         managedOrigins: options.endpoints ? [options.endpoints.ssoOrigin] : [],
+        cookieSecure,
       },
       clients,
       redirectUrls,
@@ -382,6 +408,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({
+      cookieSecure,
       retryAfterSeconds,
       authorizeLocalSession: (token, client) =>
         operations.run((operation) => customAccess.forOperation(operation).authorizeLocalSession(token, client)),
@@ -400,6 +427,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
           await deliver(resolved);
         }),
       runWithCapability: delivery.runWithCapability,
+      cookieSecure,
       retryAfterSeconds,
     }),
   );
@@ -415,13 +443,14 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
 }
 
 export async function startSsoApi() {
-  const { app, close, logger, port, hostname } = await createSsoApiApp();
+  const { app, close, logger, port, hostname, env } = await createSsoApiApp();
   const { stopped } = await serveHttpServer({
+    drainTimeoutMs: env.http.drainTimeoutMs,
+    transport: env.http,
     listen: { hostname, port, fetch: app.fetch },
     close,
     listenFailureMessage: "SSO API listen and cleanup failed",
     oncePerSignal: true,
-    drainTimeoutMs: null,
     onStarted: (server) =>
       logger.info({ event: "sso.api.started", port: server.port }, `server: http://localhost:${server.port}`),
   });

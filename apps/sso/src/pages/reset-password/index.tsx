@@ -7,7 +7,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
-import logoColorfulTextWhite from "@sso/assets/logo-colorful-text-white.png";
+import { BrandHeader } from "@sso/components/BrandHeader";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useHumanVerification } from "@sso/hooks/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
@@ -135,10 +135,7 @@ export default function ResetPasswordPage() {
     <div className="reset-page">
       <div className="reset-shell">
         <section className="reset-hero" aria-label="密码安全">
-          <div className="brand-top">
-            <img src={logoColorfulTextWhite} alt="上海燃气" />
-            <span>SHANGHAI GAS IAM</span>
-          </div>
+          <BrandHeader />
           <div className="hero-copy">
             <div className="hero-kicker">Account Recovery</div>
             <h1>重置登录密码</h1>

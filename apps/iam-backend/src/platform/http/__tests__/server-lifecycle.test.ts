@@ -94,4 +94,30 @@ describe("HTTP server lifecycle", () => {
     expect(shutdown).toEqual(["stopping", "close", "stopped"]);
     expect(listenerCounts()).toEqual(baseline);
   });
+
+  test("rejects requests beyond the configured body limit", async () => {
+    const address = Promise.withResolvers<URL>();
+    const { stopped } = await serveHttpServer({
+      listen: {
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: async (request) => new Response(await request.text()),
+      },
+      transport: { idleTimeoutSeconds: 0, maxRequestBodyBytes: 1_024 },
+      close: async () => {},
+      listenFailureMessage: "listen and cleanup failed",
+      onStarted: (server) => address.resolve(server.url),
+    });
+    try {
+      const url = await address.promise;
+      const reply = await fetch(url, { method: "POST", body: "permitted" });
+      expect(await reply.text()).toBe("permitted");
+      const oversized = await fetch(url, { method: "POST", body: "x".repeat(1_025) });
+      expect(oversized.status).toBe(413);
+      await oversized.body?.cancel();
+    } finally {
+      process.emit("SIGTERM", "SIGTERM");
+      await stopped;
+    }
+  });
 });

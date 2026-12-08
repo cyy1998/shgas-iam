@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BullMqRedisConfig, CreateBullMqConnectionOptions } from "./connection";
-import { createJobQueue } from "./queue";
+import { type CreateJobQueueInput, createJobQueue } from "./queue";
 
 export interface JobWakeUpQueuePort<Data, Name extends string = string> {
   addBulk: (jobs: Array<{ name: Name; data: Data; opts: { jobId: string } }>) => Promise<unknown[]>;
@@ -80,6 +80,7 @@ function assertWakeUpTimeout(timeoutMs: number | undefined, label: string) {
 export function createJobProducerResources<Data = unknown, Name extends string = string>(options: {
   name: string;
   redis: BullMqRedisConfig;
+  defaultJobOptions?: CreateJobQueueInput["defaultJobOptions"];
   prefix?: string;
   wakeUpTimeoutMs?: number;
   retryStrategy?: CreateBullMqConnectionOptions["retryStrategy"];
@@ -91,6 +92,7 @@ export function createJobProducerResources<Data = unknown, Name extends string =
     name: options.name,
     redis: options.redis,
     prefix: options.prefix,
+    defaultJobOptions: options.defaultJobOptions,
     connectionOptions: {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
