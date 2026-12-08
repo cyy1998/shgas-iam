@@ -134,6 +134,7 @@ for (const confidential of [false, true]) {
         iat: Math.floor(record.issuedAt / 1000),
         exp: Math.floor(record.expiresAt / 1000),
         auth_time: Math.floor(resolved.observation.userSession.authTime / 1000),
+        amr: ["pwd"],
         nonce: "bound-nonce",
         preferred_username: "test",
         name: "测试",

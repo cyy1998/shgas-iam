@@ -476,13 +476,14 @@ export function createOidcHttpRouter(options: {
         .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
     );
     if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
-    if (value.completion)
+    if (value.decision === "login")
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
     return c.json(
       OidcLoginGuardSchema.parse({
         decision: value.decision,
         clientCode: value.clientCode,
         clientName: value.clientName,
+        ...(value.decision === "login" && value.reauth ? { reauth: true } : {}),
       }),
     );
   });

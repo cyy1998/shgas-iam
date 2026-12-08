@@ -19,7 +19,7 @@ import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
 import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { sendMessage } from "@sso/services/open";
-import { Button, Form, Modal, message, Tabs } from "antd";
+import { Alert, Button, Form, Modal, message, Tabs } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { LoginGuardNotice } from "./_components/LoginGuardNotice";
@@ -259,6 +259,10 @@ export default function LoginPage() {
               <div className="title-en">{APP_TITLE}</div>
             </div>
           </div>
+
+          {loginGuard.reauth && mode !== "BMN" && (
+            <Alert type="info" showIcon title={`「${clientLabel}」要求重新验证身份，请选择一种登录方式继续。`} />
+          )}
 
           {mode === "BMN" && (
             <div className="bmn-tip">您的账号尚未绑定手机号，为保障账户安全并及时接收重要通知，建议先完成绑定。</div>

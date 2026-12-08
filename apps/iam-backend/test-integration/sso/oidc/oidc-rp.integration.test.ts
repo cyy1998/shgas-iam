@@ -172,6 +172,7 @@ test.each(scenarios)(
       iss: `${origin}/oidc`,
       aud: clientId,
       nonce,
+      amr: ["pwd"],
       name: "Conformance User",
       preferred_username: identity.username,
     });
@@ -233,6 +234,75 @@ test.each(scenarios)(
   },
   45000,
 );
+
+test("an independent RP observes fresh ID Tokens without losing sibling tokens until the browser changes accounts", async () => {
+  const firstAccount = await candidate.createIdentity();
+  const secondAccount = await candidate.createIdentity();
+  const origin = candidate.origins.external;
+  const { cookies, request } = createBrowserRequest();
+  const login = async (fixtureLoginKey: string) => {
+    const response = await request(`${origin}/__fixture/login`, {
+      method: "POST",
+      headers: { "X-Fixture-Login-Key": fixtureLoginKey },
+    });
+    expect(response.status).toBe(200);
+  };
+  async function authorize(clientId: string, fixtureLoginKey: string, prompt: "none" | "login") {
+    const config = await rp.discovery(new URL(`${origin}/oidc`), clientId, undefined, rp.None(), {
+      execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks],
+    });
+    const verifier = rp.randomPKCECodeVerifier();
+    const nonce = rp.randomNonce();
+    const response = await request(
+      rp.buildAuthorizationUrl(config, {
+        redirect_uri: redirectUri,
+        scope: "openid profile",
+        nonce,
+        prompt,
+        code_challenge: await rp.calculatePKCECodeChallenge(verifier),
+        code_challenge_method: "S256",
+      }),
+    );
+    const location = response.headers.get("Location");
+    if (!location) throw new Error("Expected an authorization redirect");
+    let callback = new URL(location, origin);
+    if (prompt === "login") {
+      expect(response.status).toBe(302);
+      expect(callback.pathname).toBe("/login");
+      const guard = await request(`${origin}/oidc/login-guard${callback.search}`);
+      expect(await guard.json()).toMatchObject({ decision: "login", reauth: true });
+      await login(fixtureLoginKey);
+      const resume = await request(`${origin}/oidc/resume${callback.search}`);
+      const resumedLocation = resume.headers.get("Location");
+      if (!resumedLocation) throw new Error("Expected a callback after reauthentication");
+      callback = new URL(resumedLocation);
+    }
+    expect(callback.searchParams.get("code")).toBeTruthy();
+    return await rp.authorizationCodeGrant(config, callback, {
+      pkceCodeVerifier: verifier,
+      expectedNonce: nonce,
+      idTokenExpected: true,
+    });
+  }
+  const readUserInfo = (token: string) => fetch(`${origin}/oidc/me`, { headers: { Authorization: `Bearer ${token}` } });
+
+  await login(firstAccount.fixtureLoginKey);
+  const root = cookies.get("global_session");
+  const sibling = await authorize(firstAccount.publicClientId, firstAccount.fixtureLoginKey, "none");
+  await Bun.sleep(1100);
+  const fresh = await authorize(secondAccount.publicClientId, firstAccount.fixtureLoginKey, "login");
+  expect(cookies.get("global_session")).toBe(root);
+  expect(fresh.claims()).toMatchObject({ sub: firstAccount.subjectIdentifier, amr: ["pwd"] });
+  expect(Number(fresh.claims()?.auth_time)).toBeGreaterThan(Number(sibling.claims()?.auth_time));
+  expect((await readUserInfo(sibling.access_token)).status).toBe(200);
+
+  const switched = await authorize(secondAccount.publicClientId, secondAccount.fixtureLoginKey, "login");
+  expect(cookies.get("global_session")).not.toBe(root);
+  expect(switched.claims()).toMatchObject({ sub: secondAccount.subjectIdentifier, amr: ["pwd"] });
+  expect((await readUserInfo(sibling.access_token)).status).toBe(401);
+  expect((await readUserInfo(fresh.access_token)).status).toBe(401);
+  expect((await readUserInfo(switched.access_token)).status).toBe(200);
+}, 45000);
 
 test.each(["internal", "external"] as const)(
   "independent openid-client validates interactive and silent admission errors at the %s issuer",

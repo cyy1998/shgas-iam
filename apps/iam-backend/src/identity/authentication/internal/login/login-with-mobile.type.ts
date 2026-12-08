@@ -9,6 +9,7 @@ export interface LoginWithMobileInput {
 
 export interface LoginWithMobileOptions {
   requestContext?: AuditRequestContext;
+  existingSessionToken?: string;
 }
 
 export interface LoginWithMobileResult {

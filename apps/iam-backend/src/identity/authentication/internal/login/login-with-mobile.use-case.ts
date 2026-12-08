@@ -94,6 +94,7 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
       {
         amr: ["sms"],
         origin: toSessionOrigin(requestContext),
+        ...(options.existingSessionToken ? { existingSessionToken: options.existingSessionToken } : {}),
       },
     );
     await deps.auditLogWriter.recordAuditLog({

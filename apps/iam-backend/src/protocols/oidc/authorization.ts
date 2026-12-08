@@ -13,8 +13,9 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
-import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
+import { createOidcAuthorizationContext, isReauthSatisfied, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
+import type { OidcHintVerificationPort } from "./signing";
 import type { AcceptedAuthorization, OidcStateRedis } from "./state";
 import { digest, randomHandle } from "./state";
 
@@ -30,6 +31,7 @@ export interface OidcAuthorizationOptions {
   namespace: string;
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
+  hintVerification?: OidcHintVerificationPort;
   admission: {
     evaluate(input: ApplicationAdmissionInput): Promise<ApplicationAdmissionResult>;
   };
@@ -89,6 +91,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           "code_challenge_method",
           "prompt",
           "max_age",
+          "id_token_hint",
           "request",
           "request_uri",
           "registration",
@@ -138,17 +141,30 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         if (usePkce && (challenge === null || challengeMethod !== "S256" || !isValidPkceChallenge(challenge))) {
           reject("invalid_request", "S256 PKCE is required");
         }
-        const prompts = [...new Set((parameters.get("prompt") ?? "").split(" ").filter(Boolean))];
-        if (
-          prompts.some((prompt) => prompt !== "none" && prompt !== "login") ||
-          (prompts.includes("none") && prompts.length > 1)
-        ) {
+        const prompts = [...new Set((parameters.get("prompt") ?? "").split(" "))].filter(
+          (prompt) => prompt === "none" || prompt === "login" || prompt === "consent" || prompt === "select_account",
+        );
+        if (prompts.includes("none") && prompts.length > 1) {
           reject("invalid_request", "Unsupported prompt combination");
         }
+        if (prompts.includes("consent")) reject("consent_required", "Interactive consent is not supported");
+        if (prompts.includes("select_account"))
+          reject("account_selection_required", "Account selection is not supported");
         const rawMaxAge = parameters.get("max_age");
         const maxAge = rawMaxAge === null ? undefined : Number(rawMaxAge);
         if (rawMaxAge !== null && (!/^(?:0|[1-9]\d*)$/u.test(rawMaxAge) || !Number.isSafeInteger(maxAge)))
           reject("invalid_request", "max_age must be a non-negative integer");
+        const rawHint = parameters.get("id_token_hint");
+        let hintedSubject: string | undefined;
+        if (rawHint !== null) {
+          if (!rawHint || !options.hintVerification) reject("invalid_request", "Invalid id_token_hint");
+          try {
+            const hint = await options.hintVerification.verifyLogoutHint(rawHint, issuer);
+            hintedSubject = hint.subjectIdentifier;
+          } catch {
+            reject("invalid_request", "Invalid id_token_hint");
+          }
+        }
         const accepted: AcceptedAuthorization = {
           issuer,
           clientId,
@@ -161,7 +177,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           ...(parameters.has("nonce") ? { nonce: parameters.get("nonce")! } : {}),
           ...(maxAge === undefined ? {} : { maxAge }),
         };
-        return { accepted, observedClient };
+        return { accepted, observedClient, hintedSubject };
       }
       function needsReauthentication(accepted: AcceptedAuthorization, observed: UserSessionObservation) {
         return (
@@ -292,17 +308,25 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
       }
       return {
         async authorize(parameters: URLSearchParams, browser: OidcBrowserInput): Promise<OidcAuthorizationResult> {
-          const { accepted, observedClient } = await accept(parameters);
+          const { accepted, observedClient, hintedSubject } = await accept(parameters);
           const parent = await root(browser.globalSessionToken);
-          if (parent) {
-            if (needsReauthentication(accepted, parent)) return loginRequired(accepted);
+          if (
+            parent &&
+            !needsReauthentication(accepted, parent) &&
+            (hintedSubject === undefined || hintedSubject === parent.userSession.subjectIdentifier)
+          ) {
             return await completeAuthorization(accepted, parent, observedClient);
           }
-          if (accepted.prompt.split(" ").includes("none"))
-            return loginRequired(accepted, Boolean(browser.globalSessionToken));
+          const clearGlobalSessionCookie = !parent && Boolean(browser.globalSessionToken);
+          if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
+          const reauthFrom = parent && {
+            userSessionId: parent.userSession.userSessionId,
+            instance: parent.userSession.instance,
+            authTime: parent.userSession.authTime,
+          };
           const browserBinding = browser.browserBinding || randomHandle();
           const handle = await state.saveContinuation(
-            { authorization: accepted, completionDigest: null },
+            { authorization: accepted, completionDigest: null, ...(reauthFrom ? { reauthFrom } : {}) },
             browserBinding,
             continuationTtl,
           );
@@ -311,7 +335,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             handle,
             browserBinding,
             ttl: continuationTtl,
-            clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
+            clearGlobalSessionCookie,
           };
         },
         inspectLoginContinuation,
@@ -320,7 +344,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           const { clientId: clientCode } = saved.authorization;
           const { clientName } = observedClient;
           const parent = await root(browser.globalSessionToken);
-          if (parent) {
+          if (parent && (!saved.reauthFrom || isReauthSatisfied(saved.reauthFrom, parent))) {
             return { decision: "continue" as const, clientCode, clientName, clearGlobalSessionCookie: false };
           }
           const completion = randomHandle();
@@ -335,9 +359,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             decision: "login" as const,
             clientCode,
             clientName,
-            clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
+            clearGlobalSessionCookie: !parent && Boolean(browser.globalSessionToken),
             completion,
             ttl: continuationTtl,
+            ...(saved.reauthFrom ? { reauth: true } : {}),
           };
         },
         prepareWechatQrCompletion,
@@ -353,7 +378,17 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
               Boolean(browser.globalSessionToken),
             );
           }
-          if (
+          if (saved.reauthFrom) {
+            const { maxAge } = saved.authorization;
+            if (
+              !isReauthSatisfied(saved.reauthFrom, parent) ||
+              (saved.completionDigest !== null &&
+                !hasFirstLoginProof(saved.completionDigest, browser.completion, parent)) ||
+              (maxAge !== undefined && maxAge > 0 && parent.observedAt - parent.userSession.authTime > maxAge * 1000)
+            ) {
+              return loginRequired(saved.authorization);
+            }
+          } else if (
             needsReauthentication(saved.authorization, parent) &&
             !hasFirstLoginProof(saved.completionDigest, browser.completion, parent)
           )

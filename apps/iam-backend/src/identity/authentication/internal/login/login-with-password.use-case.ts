@@ -98,6 +98,7 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
       {
         amr: ["pwd"],
         origin: toSessionOrigin(requestContext),
+        ...(options.existingSessionToken ? { existingSessionToken: options.existingSessionToken } : {}),
       },
     );
     await deps.auditLogWriter.recordAuditLog({

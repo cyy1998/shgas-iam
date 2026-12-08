@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
+import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessRuntime,
@@ -15,7 +16,7 @@ import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope } fr
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { createEntryEnvironment } from "../support/api-env.fixture";
-import { createTestUserSession, type useSsoRedis } from "../support/sso-testkit";
+import type { useSsoRedis } from "../support/sso-testkit";
 
 const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
@@ -46,6 +47,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
       assertOperationActive: requireSubjectAccessOperation,
     });
     const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
+    const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
     async function seedIdentity(confidentialSettings: IdentityOptions["confidentialSettings"]) {
@@ -87,9 +89,12 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
           if (new URL(request.url).pathname === "/__fixture/login") {
             const subject = fixtureIdentities.get(request.headers.get("X-Fixture-Login-Key") ?? "");
             if (request.method !== "POST" || !subject) return new Response(null, { status: 404 });
-            const bearer = await createTestUserSession(kernel, operations, subject);
+            const existingSessionToken = /(?:^|;\s*)global_session=([^;]+)/u.exec(
+              request.headers.get("Cookie") ?? "",
+            )?.[1];
+            const { token } = await sessions.createPrincipalSession(subject, { amr: ["pwd"], existingSessionToken });
             return new Response(null, {
-              headers: { "Set-Cookie": `global_session=${bearer}; Path=/; HttpOnly; SameSite=Lax` },
+              headers: { "Set-Cookie": `global_session=${token}; Path=/; HttpOnly; SameSite=Lax` },
             });
           }
           const forwarded = new Request(request);

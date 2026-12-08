@@ -65,6 +65,48 @@ test("root identity, authentication, subject context and Redis deadline are fixe
   expect(inspected.expiresAt).toBe(inspected.relatedExpiresAt);
 });
 
+test("reauthentication advances Redis authentication time and keeps the v1 root, deadline and children", async () => {
+  const { api, root, child } = await fixture();
+  const sibling = await open(api, root.observation, "client-b", "custom_sso");
+  const before = root.observation.userSession;
+  const first = await api.reauthenticateObservedUserSession(root.observation, ["sms"]);
+  const second = await api.reauthenticateObservedUserSession(root.observation, ["wechat"]);
+  if (first.status !== "reauthenticated" || second.status !== "reauthenticated") {
+    throw new Error("Expected successful authentication");
+  }
+  expect(first.value.userSession.authTime).toBe(Math.max(first.value.observedAt, before.authTime + 1));
+  expect(second.value.userSession.authTime).toBe(
+    Math.max(second.value.observedAt, first.value.userSession.authTime + 1),
+  );
+  const expected = { ...before, authTime: second.value.userSession.authTime, amr: ["wechat"] };
+  const stored = await scope.bearerStored(root.bearer);
+  if (!stored) throw new Error("Expected a stored v1 UserSession");
+  expect(JSON.parse(stored)).toEqual(expected);
+  const reader = operation(scope.createFactory()).api;
+  expect(await reader.resolveUserSession(root.bearer)).toMatchObject({
+    status: "resolved",
+    value: { userSession: expected },
+  });
+  for (const relationship of [child, sibling]) {
+    expect(await reader.resolveClientSessionForUse(target(relationship))).toMatchObject({
+      status: "resolved",
+      value: { clientSession: relationship.clientSession, userSession: expected },
+    });
+  }
+  const inspected = await scope.inspect({
+    kind: "userSession",
+    id: before.userSessionId,
+    userSessionId: before.userSessionId,
+    subjectIdentifier: before.subjectIdentifier,
+    instance: before.instance,
+  });
+  expect(inspected.expiresAt).toBe(before.expiresAt);
+  expect(inspected.relatedExpiresAt).toBe(before.expiresAt);
+  const revoked = await api.revokeObservedUserSession(root.observation);
+  expect(revoked.status).toBe("terminated");
+  expect(await api.reauthenticateObservedUserSession(root.observation, ["pwd"])).toEqual({ status: "terminated" });
+});
+
 test("bounded neutral inventory lists both record kinds without minting an online observation", async () => {
   const { api, root, child } = await fixture();
   await api.createUserSession(authentication);
@@ -200,6 +242,7 @@ test("observations reject copies, serialization, cross operation/factory, manage
   const errors = await Promise.all([
     captureRejection(open(other.api, root.observation)),
     captureRejection(open(otherFactory, root.observation)),
+    captureRejection(api.reauthenticateObservedUserSession(child as unknown as UserSessionObservation, ["pwd"])),
     captureRejection(
       api.openClientSession(child as unknown as UserSessionObservation, {
         clientId: "fake",

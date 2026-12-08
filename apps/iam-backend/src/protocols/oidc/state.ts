@@ -89,6 +89,14 @@ export const continuationSchema = z
     authorization: acceptedAuthorizationSchema,
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     completionDigest: completionDigestSchema.nullable(),
+    reauthFrom: z
+      .object({
+        userSessionId: z.uuid(),
+        instance: z.uuid(),
+        authTime: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     expiresAt: z.number().int().positive(),
   })
   .strict();
@@ -247,7 +255,7 @@ if ARGV[3] == 'qr' then
   root = ARGV[4]
 elseif ARGV[3] == 'guard' then
   guard = ARGV[4]
-else
+elseif not v.reauthFrom then
   -- Existing-root QR recovery retires an ordinary guard proof and preserves exact QR recovery.
   guard = ''
 end

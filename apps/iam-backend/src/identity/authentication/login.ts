@@ -29,6 +29,6 @@ export { createUserSessionAuthenticationAdapter } from "./internal/login/user-se
 export interface LoginPrincipalSessions {
   createPrincipalSession(
     subjectIdentifier: string,
-    options: { amr: readonly ["sms" | "pwd" | "oa" | "wechat"]; origin?: SessionOrigin },
+    options: { amr: readonly ["sms" | "pwd" | "oa" | "wechat"]; origin?: SessionOrigin; existingSessionToken?: string },
   ): Promise<{ token: string; remainingSeconds?: number }>;
 }

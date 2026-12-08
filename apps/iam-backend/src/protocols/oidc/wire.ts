@@ -7,7 +7,12 @@ export type OidcResponseMode = z.infer<typeof OidcResponseModeSchema>;
 export const OidcErrorSchema = z.object({ error: z.string(), error_description: z.string() }).strict();
 export type OidcErrorResponse = z.infer<typeof OidcErrorSchema>;
 export const OidcLoginGuardSchema = z
-  .object({ decision: z.enum(["continue", "login"]), clientCode: ClientCodeSchema, clientName: z.string() })
+  .object({
+    decision: z.enum(["continue", "login"]),
+    clientCode: ClientCodeSchema,
+    clientName: z.string(),
+    reauth: z.boolean().optional(),
+  })
   .strict();
 export const OidcReturnHandleSchema = ContinuationHandleSchema;
 export const OidcTokenResponseSchema = z

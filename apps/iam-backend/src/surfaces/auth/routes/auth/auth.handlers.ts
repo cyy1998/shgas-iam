@@ -9,7 +9,7 @@ import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/ima
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
-import { setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import type { AuthRouteHandler } from "./auth.type";
 
 export interface CreateAuthHandlersDeps {
@@ -30,8 +30,12 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
     const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
     const requestContext = getAuditRequestContext(c, "auth-api");
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    const existingSessionToken = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await deps.authentication.loginWithPassword
-      .execute({ capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })
+      .execute(
+        { capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) },
+        { requestContext, ...(existingSessionToken ? { existingSessionToken } : {}) },
+      )
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     setCookie(
       c,
@@ -49,8 +53,12 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
     const { code, phoneNumber, capToken } = c.req.valid("json");
     const requestContext = getAuditRequestContext(c, "auth-api");
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    const existingSessionToken = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await deps.authentication.loginWithMobile
-      .execute({ capToken, code, phoneNumber, ...(imageCaptchaProof && { imageCaptchaProof }) }, { requestContext })
+      .execute(
+        { capToken, code, phoneNumber, ...(imageCaptchaProof && { imageCaptchaProof }) },
+        { requestContext, ...(existingSessionToken ? { existingSessionToken } : {}) },
+      )
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     setCookie(
       c,

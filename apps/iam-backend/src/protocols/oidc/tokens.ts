@@ -261,6 +261,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
               iat: Math.floor(lifetime.issuedAt / 1000),
               exp: Math.floor(lifetime.expiresAt / 1000),
               auth_time: Math.floor(observed.userSession.authTime / 1000),
+              ...(observed.userSession.amr.length > 0 ? { amr: [...observed.userSession.amr] } : {}),
               ...(code.nonce === undefined ? {} : { nonce: code.nonce }),
               ...(subject.username === undefined ? {} : { preferred_username: subject.username }),
               ...(subject.name === undefined ? {} : { name: subject.name }),

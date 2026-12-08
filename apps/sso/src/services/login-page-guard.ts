@@ -6,7 +6,12 @@ export type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientC
 
 export type LoginPageGuardOutcome =
   | { readonly status: "continue" }
-  | { readonly status: "login"; readonly verified: boolean; readonly application: LoginGuardApplication | null }
+  | {
+      readonly status: "login";
+      readonly verified: boolean;
+      readonly application: LoginGuardApplication | null;
+      readonly reauth: boolean;
+    }
   | { readonly status: "invalid_request" }
   | { readonly status: "unavailable" };
 
@@ -22,7 +27,12 @@ function parseGuardResult(value: unknown): LoginPageGuardOutcome {
   if (typeof clientCode !== "string" || typeof clientName !== "string") return { status: "unavailable" };
   if (decision === LoginPageGuardDecision.Continue) return { status: "continue" };
   if (decision === LoginPageGuardDecision.Login) {
-    return { status: "login", verified: true, application: { clientCode, clientName } };
+    return {
+      status: "login",
+      verified: true,
+      application: { clientCode, clientName },
+      reauth: getProperty(value, "reauth") === true,
+    };
   }
   return { status: "unavailable" };
 }
@@ -38,7 +48,7 @@ export async function checkLoginPageGuard(
       credentials: "include",
       signal,
     });
-    if (response.status === UNAUTHORIZED) return { status: "login", verified: false, application: null };
+    if (response.status === UNAUTHORIZED) return { status: "login", verified: false, application: null, reauth: false };
     if (!response.ok) {
       return { status: response.status >= 400 && response.status < 500 ? "invalid_request" : "unavailable" };
     }

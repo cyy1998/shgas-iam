@@ -7,7 +7,7 @@ import {
 } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
-import { createOidcState, digest, type OidcStateRedis } from "./state";
+import { createOidcState, digest, type OidcContinuation, type OidcStateRedis } from "./state";
 
 interface OidcContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -27,6 +27,17 @@ function invalid(description: string): never {
 
 export function qrRootDigest({ userSession }: UserSessionObservation) {
   return digest(JSON.stringify([userSession.userSessionId, userSession.instance]));
+}
+
+export function isReauthSatisfied(
+  reauthFrom: NonNullable<OidcContinuation["reauthFrom"]>,
+  { userSession }: UserSessionObservation,
+) {
+  return (
+    userSession.userSessionId !== reauthFrom.userSessionId ||
+    userSession.instance !== reauthFrom.instance ||
+    userSession.authTime > reauthFrom.authTime
+  );
 }
 
 export function createOidcAuthorizationContext(options: OidcContinuationOptions) {
@@ -84,11 +95,14 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         continuation,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient } = await continuation(handle, browser);
+          const parent = await root(browser.globalSessionToken, true);
+          const reauth = parent && saved.reauthFrom && !isReauthSatisfied(saved.reauthFrom, parent);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,
             expiresAt: saved.expiresAt,
-            root: await root(browser.globalSessionToken, true),
+            root: reauth ? null : parent,
+            ...(reauth ? { existingSessionToken: browser.globalSessionToken } : {}),
           };
         },
         async prepareWechatQrCompletion(

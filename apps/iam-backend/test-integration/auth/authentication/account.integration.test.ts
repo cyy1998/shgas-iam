@@ -638,6 +638,59 @@ test("production rejects the former bypass value for password and SMS login", as
   expect(mobileResponse.headers.getSetCookie()).toEqual([]);
 });
 
+test("password and SMS credentials refresh an existing root, and switching accounts terminates the old root", async () => {
+  const f = await fixture();
+  const other = await f.createOtherAccount();
+  const otherRoot = await other.issueRoot();
+  const root = await loginToken(await f.passwordLogin(password, f.accountHeaders(otherRoot)));
+  expect(root).not.toBe(otherRoot);
+  expect(await f.resolveRoot(otherRoot)).toEqual({ status: "terminated" });
+  const before = await f.resolveRoot(root);
+  if (before.status !== "resolved") throw new Error("Expected the new root to be active");
+
+  expect(await loginToken(await f.passwordLogin(password, f.accountHeaders(root)))).toBe(root);
+  const afterPassword = await f.resolveRoot(root);
+  if (afterPassword.status !== "resolved") throw new Error("Expected the password login to retain the root");
+  expect(afterPassword.value.userSession.authTime).toBeGreaterThan(before.value.userSession.authTime);
+
+  const sent = await f.sendLoginCode();
+  expect(sent.status).toBe(200);
+  const code = deliveredCode(f.sms[0], "短信登录，");
+  expect(
+    await loginToken(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }, f.accountHeaders(root))),
+  ).toBe(root);
+  const afterSms = await f.resolveRoot(root);
+  if (afterSms.status !== "resolved") throw new Error("Expected the SMS login to retain the root");
+  expect(afterSms.value.userSession.authTime).toBeGreaterThan(afterPassword.value.userSession.authTime);
+  expect(afterSms.value.userSession).toEqual({
+    ...before.value.userSession,
+    authTime: afterSms.value.userSession.authTime,
+    amr: ["sms"],
+  });
+});
+
+test.each([
+  { after: false, previousStatus: "resolved" },
+  { after: true, previousStatus: "terminated" },
+] as const)(
+  "password account switching delivers the new session if old revocation is unknown ($after)",
+  async ({ after, previousStatus }) => {
+    const fault = { action: "revoke" as const, after, armed: false };
+    const f = await fixture({}, fault);
+    const other = await f.createOtherAccount();
+    const previous = await other.issueRoot();
+    fault.armed = true;
+    const root = await loginToken(await f.passwordLogin(password, f.accountHeaders(previous)));
+    expect(fault.armed).toBe(false);
+    expect(root).not.toBe(previous);
+    expect(await f.resolveRoot(root)).toMatchObject({
+      status: "resolved",
+      value: { userSession: { subjectIdentifier: f.subjectIdentifier } },
+    });
+    expect((await f.resolveRoot(previous)).status).toBe(previousStatus);
+  },
+);
+
 test("SMS login consumes a delivered code and keeps the same-phone cooldown", async () => {
   const f = await fixture();
   const sent = await f.sendLoginCode();

@@ -250,7 +250,10 @@ export interface OidcCompositionOptions {
 
 export function createOidcComposition(options: OidcCompositionOptions) {
   const { authorization, subjectFacts, logger } = options;
-  const oidc = createOidcAuthorization(authorization);
+  const oidc = createOidcAuthorization({
+    ...authorization,
+    hintVerification: authorization.hintVerification ?? options.logout.verification,
+  });
   const oidcTokens = options.tokens && createOidcTokens({ ...authorization, ...options.tokens, subjectFacts });
   const oidcLogout = createOidcLogout({ ...authorization, ...options.logout });
   const router = createRouter();

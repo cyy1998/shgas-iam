@@ -11,8 +11,14 @@ import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
 const redisHarness = useSsoRedis();
 
 function responseCode(response: Response) {
-  const location = new URL(response.headers.get("Location")!);
+  const location = redirectLocation(response);
   return location.searchParams.get("code") ?? new URLSearchParams(location.hash.slice(1)).get("code");
+}
+
+function redirectLocation(response: Response, base?: string) {
+  const location = response.headers.get("Location");
+  if (!location) throw new Error("Expected an authorization redirect");
+  return new URL(location, base);
 }
 
 test.each(["https://internal.example", "https://public.example"])(
@@ -209,7 +215,7 @@ test("OIDC Confidential optional PKCE rejects partial and non-S256 authorization
 
 const freshParameters: Array<Record<string, string>> = [{ prompt: "login" }, { max_age: "0" }];
 for (const parameters of freshParameters) {
-  test(`OIDC first login proof completes ${JSON.stringify(parameters)}; existing roots cannot reauthenticate`, async () => {
+  test(`OIDC first login proof completes ${JSON.stringify(parameters)}`, async () => {
     const f = await fixture(redisHarness());
     try {
       const first = await f.authorize(parameters);
@@ -233,14 +239,81 @@ for (const parameters of freshParameters) {
       f.cookies.set("oidc_login_completion", proof);
       const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
       expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
-      const existing = await f.authorize(parameters);
-      expect(new URL(existing.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
       expect(f.cookies.get("global_session")).toMatch(/^us_[\w-]{43}$/u);
     } finally {
       await f.close();
     }
   });
 }
+
+const reauthenticationParameters: Record<string, string>[] = [...freshParameters, { max_age: "1" }];
+test.each(reauthenticationParameters)(
+  "OIDC requires interactive refresh and its browser proof for %p",
+  async (parameters) => {
+    const f = await fixture(redisHarness());
+    try {
+      const token = await f.login();
+      if (parameters.max_age === "1") await Bun.sleep(1100);
+      const first = await f.authorize(parameters);
+      expect(first.status).toBe(302);
+      const login = redirectLocation(first, f.issuer);
+      expect(login.pathname).toBe("/portal/login");
+      expect(f.cookies.get("global_session")).toBe(token);
+      const guard = await f.request(`/oidc/login-guard${login.search}`);
+      expect(await guard.json()).toEqual({
+        decision: "login",
+        clientCode: f.clientId,
+        clientName: "OIDC application",
+        reauth: true,
+      });
+      const proof = f.cookies.get("oidc_login_completion");
+      if (!proof) throw new Error("Expected a login guard proof");
+      const resume = () => f.request(`/oidc/resume${login.search}`);
+      expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
+      const refreshed = await f.operations.run(async (operation) => {
+        const sessions = f.kernel.forOperation(operation);
+        const root = await sessions.resolveUserSession(token);
+        if (root.status !== "resolved") throw new Error("Test session unavailable");
+        return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
+      });
+      expect(refreshed.status).toBe("reauthenticated");
+      const refreshedGuard = await f.request(`/oidc/login-guard${login.search}`);
+      expect(await refreshedGuard.json()).toMatchObject({ decision: "continue" });
+      f.cookies.delete("oidc_login_completion");
+      expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
+      f.cookies.set("oidc_login_completion", proof);
+      expect(responseCode(await resume())).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+      expect(f.cookies.get("global_session")).toBe(token);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("OIDC ID Token hints check the current account and preserve the browser session on a silent mismatch", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const token = await f.login();
+    const hint = (sub: string) =>
+      f.signing.sign({ iss: f.issuer, aud: f.clientId, sub, exp: 2_000_000_000, iat: 1_900_000_000 });
+    const matching = await f.authorize({
+      prompt: "none",
+      max_age: "10000",
+      id_token_hint: await hint(f.subjectIdentifier),
+    });
+    expect(responseCode(matching)).toBeTruthy();
+    const otherHint = await hint("another-subject");
+    const mismatch = await f.authorize({ prompt: "none", id_token_hint: otherHint });
+    expect(redirectLocation(mismatch).searchParams.get("error")).toBe("login_required");
+    const stale = await f.authorize({ prompt: "none", max_age: "0" });
+    expect(redirectLocation(stale).searchParams.get("error")).toBe("login_required");
+    const interactive = await f.authorize({ id_token_hint: otherHint });
+    expect(interactive.headers.get("Location")).toStartWith("/portal/login?");
+    expect(f.cookies.get("global_session")).toBe(token);
+  } finally {
+    await f.close();
+  }
+});
 
 test("OIDC missing/wrong browser binding cannot use another continuation even with a valid root", async () => {
   const f = await fixture(redisHarness());
@@ -269,7 +342,11 @@ const rejectedParameters = [
   ["code_challenge_method", "plain", "invalid_request"],
   ["code_challenge", "short", "invalid_request"],
   ["prompt", "none login", "invalid_request"],
-  ["prompt", "consent", "invalid_request"],
+  ["prompt", "none consent extension", "invalid_request"],
+  ["prompt", "consent", "consent_required"],
+  ["prompt", "select_account extension", "account_selection_required"],
+  ["id_token_hint", "", "invalid_request"],
+  ["id_token_hint", "invalid-hint", "invalid_request"],
   ["max_age", "-1", "invalid_request"],
   ["max_age", "0.5", "invalid_request"],
   ["response_type", "token", "unsupported_response_type"],
@@ -340,6 +417,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       claims: "not-json",
       resource: "bad-resource",
       unknown: "ignored",
+      prompt: "extension none extension none",
       scope: "openid profile openid email offline_access address phone",
       max_age: "100",
     });
