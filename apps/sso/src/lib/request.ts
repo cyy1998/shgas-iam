@@ -1,7 +1,7 @@
 import { AuthErrorCode, CONTINUATION_HANDLE_REGEX, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import { CommonErrorCode, splitFirstPartySsoNavigation } from "@iam/contracts-core";
 import { type ApiEnvelope, UNAUTHORIZED } from "@iam/contracts-core/http";
-import { API_PREFIX, SSO_CLIENT_CODE } from "@sso/constants/config";
+import { API_PREFIX, SSO_AUTHORIZE_URL, SSO_CLIENT_CODE } from "@sso/constants/config";
 import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
 import { currentSearchParams } from "@sso/utils/url";
 import { message } from "antd";
@@ -51,7 +51,7 @@ function gotoLogin() {
     redirectUrl: navigation.redirectUrl,
   });
   if (navigation.state !== undefined) query.set("state", navigation.state);
-  replaceBrowserLocation(`/sso/authorize?${query}`);
+  replaceBrowserLocation(`${SSO_AUTHORIZE_URL}?${query}`);
 }
 
 function gotoMaintenance() {

@@ -10,6 +10,8 @@ export const API_PREFIX = normalizeApiPrefix(import.meta.env.IAM_SSO_WEB_API_PRE
 // 当前应用注册到 SSO 的 client code
 export const SSO_CLIENT_CODE = import.meta.env.IAM_SSO_WEB_CLIENT_CODE?.trim() || "iam";
 
+export const SSO_AUTHORIZE_URL = import.meta.env.IAM_SSO_WEB_SSO_AUTHORIZE_URL?.trim() || "/sso/authorize";
+
 // SSO well-known authentication-configuration 端点
 export const WELL_KNOWN_URL =
   import.meta.env.IAM_SSO_WEB_WELL_KNOWN_URL?.trim() || "/sso/.well-known/authentication-configuration";

@@ -12,6 +12,7 @@ it.each([
 ])("uses default SSO and Cap settings for $input overrides", async ({ value }) => {
   vi.stubEnv("IAM_SSO_WEB_API_PREFIX", undefined);
   vi.stubEnv("IAM_SSO_WEB_CLIENT_CODE", value);
+  vi.stubEnv("IAM_SSO_WEB_SSO_AUTHORIZE_URL", value);
   vi.stubEnv("IAM_SSO_WEB_WELL_KNOWN_URL", value);
   vi.stubEnv("IAM_SSO_WEB_CAP_SITE_KEY", value);
   vi.stubEnv("IAM_SSO_WEB_CAP_ENDPOINT", value);
@@ -22,6 +23,7 @@ it.each([
 
   expect(config).toMatchObject({
     SSO_CLIENT_CODE: "iam",
+    SSO_AUTHORIZE_URL: "/sso/authorize",
     WELL_KNOWN_URL: "/sso/.well-known/authentication-configuration",
     CAP_SITE_KEY: "iam-sso",
     CAP_API_ENDPOINT: "/api/iam/auth/captcha/cap/iam-sso/",
@@ -32,6 +34,7 @@ it.each([
 
 it("trims configured SSO and Cap settings and appends a slash to the Cap API endpoint", async () => {
   vi.stubEnv("IAM_SSO_WEB_CLIENT_CODE", " custom-client ");
+  vi.stubEnv("IAM_SSO_WEB_SSO_AUTHORIZE_URL", " https://login.example/authorize ");
   vi.stubEnv("IAM_SSO_WEB_WELL_KNOWN_URL", " /custom/discovery ");
   vi.stubEnv("IAM_SSO_WEB_CAP_SITE_KEY", " custom-site ");
   vi.stubEnv("IAM_SSO_WEB_CAP_ENDPOINT", " https://captcha.example/widget ");
@@ -42,6 +45,7 @@ it("trims configured SSO and Cap settings and appends a slash to the Cap API end
 
   expect(config).toMatchObject({
     SSO_CLIENT_CODE: "custom-client",
+    SSO_AUTHORIZE_URL: "https://login.example/authorize",
     WELL_KNOWN_URL: "/custom/discovery",
     CAP_SITE_KEY: "custom-site",
     CAP_API_ENDPOINT: "https://captcha.example/widget/",

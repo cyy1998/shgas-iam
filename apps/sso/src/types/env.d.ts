@@ -11,6 +11,7 @@ interface ImportMetaEnv {
   readonly IAM_SSO_WEB_CLIENT_CODE?: string;
   readonly IAM_SSO_WEB_LOGIN_CREDENTIAL_KID?: string;
   readonly IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY?: string;
+  readonly IAM_SSO_WEB_SSO_AUTHORIZE_URL?: string;
   readonly IAM_SSO_WEB_WELL_KNOWN_URL?: string;
 }
 

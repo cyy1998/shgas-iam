@@ -6,6 +6,7 @@ import { portalBase } from "./src/constants/paths";
 const publicEnvKeys = [
   "IAM_SSO_WEB_API_PREFIX",
   "IAM_SSO_WEB_CLIENT_CODE",
+  "IAM_SSO_WEB_SSO_AUTHORIZE_URL",
   "IAM_SSO_WEB_CAP_SITE_KEY",
   "IAM_SSO_WEB_CAP_ENDPOINT",
   "IAM_SSO_WEB_CAP_WASM_URL",

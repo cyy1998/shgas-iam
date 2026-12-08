@@ -5,6 +5,7 @@ import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 const browserEnvKeys = [
   "IAM_ADMIN_WEB_API_PREFIX",
   "IAM_ADMIN_WEB_CLIENT_CODE",
+  "IAM_ADMIN_WEB_PORTAL_USER_INFO_URL",
   "IAM_ADMIN_WEB_SSO_AUTHORIZE_URL",
   "IAM_ADMIN_WEB_SSO_LOGOUT_URL",
 ] as const;

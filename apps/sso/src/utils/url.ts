@@ -1,4 +1,5 @@
 import { ClientCodeSchema, isRootRelativeNavigation, restoreFirstPartySsoBrowserNavigation } from "@iam/contracts-core";
+import { SSO_AUTHORIZE_URL } from "@sso/constants/config";
 
 type NavigationHistory = Pick<History, "state" | "replaceState">;
 type NavigationEventTarget = Pick<Window, "dispatchEvent">;
@@ -54,7 +55,7 @@ export function resolveSafeMaintenanceRetryTarget(
   if (target.origin === currentOrigin) return target.href;
   if (!client?.trim() || hasControlCharacters(client) || !ClientCodeSchema.safeParse(client).success) return null;
   try {
-    return `/sso/authorize?client=${encodeURIComponent(client)}&redirectUrl=${encodeURIComponent(target.href)}`;
+    return `${SSO_AUTHORIZE_URL}?client=${encodeURIComponent(client)}&redirectUrl=${encodeURIComponent(target.href)}`;
   } catch {
     return null;
   }

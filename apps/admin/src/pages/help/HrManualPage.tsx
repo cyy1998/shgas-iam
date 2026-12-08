@@ -27,7 +27,7 @@ function StepIllustration({ step }: { step: Exclude<ManualStep, string> }) {
       )}
       <div className={styles["image-frame"]} style={{ maxWidth: picture.width }}>
         <Image
-          src={`/iam-admin/help/hr/${picture.file}`}
+          src={`${import.meta.env.BASE_URL}help/hr/${picture.file}`}
           alt={picture.alt}
           loading="lazy"
           width="100%"

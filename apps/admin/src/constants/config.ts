@@ -13,5 +13,7 @@ export const SSO_AUTHORIZE_URL = import.meta.env.IAM_ADMIN_WEB_SSO_AUTHORIZE_URL
 // SSO 登出端点。同 SSO_AUTHORIZE_URL，开发走 proxy、生产可配置为完整 URL。
 export const SSO_LOGOUT_URL = import.meta.env.IAM_ADMIN_WEB_SSO_LOGOUT_URL?.trim() || "/sso/logout";
 
+export const PORTAL_USER_INFO_URL = import.meta.env.IAM_ADMIN_WEB_PORTAL_USER_INFO_URL?.trim() || "/portal/userInfo";
+
 // 当前应用在 SSO 系统中注册的 client code。
 export const SSO_CLIENT_CODE = import.meta.env.IAM_ADMIN_WEB_CLIENT_CODE?.trim() || "iam-admin";
