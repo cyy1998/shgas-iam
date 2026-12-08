@@ -82,6 +82,7 @@ test("exchanges a Code with S256 once and rejects replay of the same grant", asy
   expect(replay).toMatchObject({
     consumption: "missing",
     failure: { errorCode: "invalid_grant" },
+    effect: { kind: "replay_token_revoked", status: "removed" },
   });
 });
 
@@ -92,7 +93,7 @@ test("a well-formed but mismatched PKCE verifier burns the Code without deliveri
   expect(rejection).toMatchObject({
     consumption: "consumed",
     failure: { errorCode: "invalid_grant" },
-    revocation: { status: "terminated" },
+    effect: { kind: "none" },
   });
   expect(await f.state.readCode(clientId, code)).toBeNull();
   expect(await f.state.tokens()).toEqual([]);

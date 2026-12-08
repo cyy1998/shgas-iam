@@ -301,7 +301,7 @@ export function createOidcComposition(options: OidcCompositionOptions) {
                 : failure.failure instanceof OidcStateUnavailableError
                   ? `state_${failure.failure.outcome}`
                   : "unavailable",
-            revocation: failure.revocation,
+            effect: failure.effect,
           },
           "OIDC exchange failure effect",
         ),

@@ -6,7 +6,7 @@ import {
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
-import { digest, statePrefix } from "./state";
+import { digest, digestSchema, statePrefix } from "./state";
 
 export const tokenRecordSchema = z
   .object({
@@ -14,7 +14,7 @@ export const tokenRecordSchema = z
     version: z.literal(1),
     purpose: z.literal("oidc_access"),
     id: z.uuid(),
-    digest: z.string().regex(/^[a-f0-9]{64}$/u),
+    digest: digestSchema,
     clientId: z.string().min(1),
     userSessionId: z.uuid(),
     clientSessionId: z.uuid(),
@@ -26,34 +26,49 @@ export const tokenRecordSchema = z
   })
   .strict();
 export type OidcTokenRecord = z.infer<typeof tokenRecordSchema>;
+const removeResultSchema = z.enum(["removed", "missing", "replaced"]);
+
+const REMOVE_TOKEN_LUA = `
+local value = redis.call('GET', KEYS[1])
+if not value then return 'missing' end
+if value ~= ARGV[1] then return 'replaced' end
+redis.call('DEL', KEYS[1])
+return 'removed'
+`;
 
 export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
-  const prefix = statePrefix(namespace);
+  const prefix = `${statePrefix(namespace)}token:`;
+  async function execute(script: string, tokenDigest: string, ...args: string[]) {
+    try {
+      return await redis.eval(script, 1, `${prefix}${tokenDigest}`, ...args);
+    } catch {
+      throw new OidcStateUnavailableError();
+    }
+  }
   return {
     async save(bearer: string, record: OidcTokenRecord) {
       const value = tokenRecordSchema.parse(record);
       if (value.digest !== digest(bearer)) throw new OidcStateUnavailableError("corrupt");
-      try {
-        const result = await redis.eval(
-          SET_PXAT_NX_LUA,
-          1,
-          `${prefix}token:${value.digest}`,
-          JSON.stringify(value),
-          String(value.expiresAt),
-        );
-        if (result !== "OK") throw new OidcStateUnavailableError();
-      } catch {
-        throw new OidcStateUnavailableError();
-      }
+      const result = await execute(SET_PXAT_NX_LUA, value.digest, JSON.stringify(value), String(value.expiresAt));
+      if (result !== "OK") throw new OidcStateUnavailableError();
+    },
+    async remove(bearer: string, record: OidcTokenRecord) {
+      const value = tokenRecordSchema.parse(record);
+      if (value.digest !== digest(bearer)) throw new OidcStateUnavailableError("corrupt");
+      const result = removeResultSchema.safeParse(await execute(REMOVE_TOKEN_LUA, value.digest, JSON.stringify(value)));
+      if (!result.success) throw new OidcStateUnavailableError("corrupt");
+      return result.data;
+    },
+    async revokeByDigest(tokenDigest: string) {
+      if (!digestSchema.safeParse(tokenDigest).success) throw new OidcStateUnavailableError("corrupt");
+      const result = await execute("return redis.call('DEL',KEYS[1])", tokenDigest);
+      if (result === 1) return "removed";
+      if (result === 0) return "missing";
+      throw new OidcStateUnavailableError("corrupt");
     },
     async read(bearer: string) {
       if (!/^oa_[\w-]{43}$/u.test(bearer)) return null;
-      let raw: Awaited<ReturnType<typeof redis.eval>>;
-      try {
-        raw = await redis.eval(GET_WITH_TIME_LUA, 1, `${prefix}token:${digest(bearer)}`);
-      } catch {
-        throw new OidcStateUnavailableError();
-      }
+      const raw = await execute(GET_WITH_TIME_LUA, digest(bearer));
       try {
         const timedValue = parseRedisValueWithTime(raw);
         if (timedValue === null) return null;
