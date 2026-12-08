@@ -127,7 +127,8 @@ for (const entry of entries) {
           jwks_uri: `${f.instances[entry].issuer}/jwks`,
           authorization_response_iss_parameter_supported: true,
         });
-        expect(metadataResponse.headers.get("Cache-Control")).toBe("no-store");
+        expect(metadataResponse.headers.get("Cache-Control")).toBe("public, max-age=300");
+        expect(metadataResponse.headers.has("Pragma")).toBe(false);
         const jwks = await f.instances[entry].request("/oidc/jwks");
         const otherJwks = await f.instances[other(entry)].request("/oidc/jwks");
         const keys = await jwks.json();

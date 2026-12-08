@@ -20,7 +20,7 @@ export const acceptedAuthorizationSchema = z
     clientId: z.string().min(1),
     redirectUri: z.url(),
     scope: z.string().min(1),
-    state: z.string().min(1),
+    state: z.string().min(1).optional(),
     responseMode: OidcResponseModeSchema,
     codeChallenge: z.string().regex(/^[\w.~-]{43,128}$/u),
     codeChallengeMethod: z.literal("S256"),

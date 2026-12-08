@@ -43,12 +43,30 @@ test.each(scenarios)(
     const identity = await candidate.createIdentity();
     let sharedJwks: unknown;
     for (const origin of new Set(Object.values(candidate.origins))) {
-      const discoveryResponse = await fetch(`${origin}/oidc/.well-known/openid-configuration`);
+      const discoveryUrl = `${origin}/oidc/.well-known/openid-configuration`;
+      const discoveryResponse = await fetch(discoveryUrl);
       expect(discoveryResponse.status).toBe(200);
       const metadata = await discoveryResponse.json();
       expect(metadata).toMatchObject({
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
+        grant_types_supported: ["authorization_code"],
+        claims_supported: [
+          "sub",
+          "iss",
+          "aud",
+          "exp",
+          "iat",
+          "auth_time",
+          "nonce",
+          "amr",
+          "preferred_username",
+          "name",
+          "phone_number",
+          "iam:custom_attributes",
+          "iam:employments",
+          "iam:authorization",
+        ],
       });
       for (const endpoint of [
         "authorization_endpoint",
@@ -60,6 +78,21 @@ test.each(scenarios)(
         expect(new URL(metadata[endpoint]).origin).toBe(origin);
       const jwksResponse = await fetch(metadata.jwks_uri);
       expect(jwksResponse.status).toBe(200);
+      for (const response of [discoveryResponse, jwksResponse]) {
+        expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+        expect(response.headers.has("Pragma")).toBe(false);
+      }
+      for (const url of [discoveryUrl, metadata.jwks_uri]) {
+        const preflight = await fetch(url, {
+          method: "OPTIONS",
+          headers: { Origin: "https://rp.example", "Access-Control-Request-Method": "GET" },
+        });
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers.get("Cache-Control")).toBe("public, max-age=300");
+        expect(preflight.headers.has("Pragma")).toBe(false);
+        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
+        expect(preflight.headers.get("Vary")).toBe("Origin");
+      }
       const jwks = await jwksResponse.json();
       expect(jwks.keys.length).toBeGreaterThan(0);
       if (sharedJwks) expect(jwks).toEqual(sharedJwks);
@@ -81,11 +114,11 @@ test.each(scenarios)(
     );
     const verifier = rp.randomPKCECodeVerifier();
     const nonce = rp.randomNonce();
-    const state = rp.randomState();
+    const state = clientType === "public" ? undefined : rp.randomState();
     const authorize = rp.buildAuthorizationUrl(config, {
       redirect_uri: redirectUri,
       scope: "openid profile phone",
-      state,
+      ...(state === undefined ? {} : { state }),
       nonce,
       code_challenge: await rp.calculatePKCECodeChallenge(verifier),
       code_challenge_method: "S256",
@@ -108,10 +141,11 @@ test.each(scenarios)(
     expect(resume.status).toBe(303);
     const callback = new URL(resume.headers.get("location")!);
     expect(callback.searchParams.get("iss")).toBe(`${origin}/oidc`);
+    expect(callback.searchParams.get("state")).toBe(state ?? null);
     const tokens = await rp.authorizationCodeGrant(config, callback, {
       pkceCodeVerifier: verifier,
       expectedNonce: nonce,
-      expectedState: state,
+      ...(state === undefined ? {} : { expectedState: state }),
       idTokenExpected: true,
     });
     const claims = tokens.claims();

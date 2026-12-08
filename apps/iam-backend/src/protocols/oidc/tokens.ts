@@ -121,14 +121,14 @@ export function createOidcTokens(options: OidcTokenOptions) {
             throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
           // A selected Public OIDC client is the only none exception.
           // Switching away cannot bypass Secret authentication.
+          const snapshotConfig = snapshot.value.ssoConfig;
           const publicClient =
-            snapshot.value.ssoConfig?.protocol === ClientSsoProtocol.Oidc &&
-            snapshot.value.ssoConfig.clientType === OidcClientType.Public;
+            snapshotConfig?.protocol === ClientSsoProtocol.Oidc && snapshotConfig.clientType === OidcClientType.Public;
           if (
             publicClient &&
-            snapshot.value.ssoConfig?.protocol === ClientSsoProtocol.Oidc &&
             input.origin &&
-            snapshot.value.ssoConfig.redirectUris.some((uri) => new URL(uri).origin === input.origin)
+            input.origin !== "null" &&
+            snapshotConfig.redirectUris.some((uri) => new URL(uri).origin === input.origin)
           ) {
             input.allowOrigin?.();
           }
@@ -141,6 +141,11 @@ export function createOidcTokens(options: OidcTokenOptions) {
           } else if (input.authentication !== "none") {
             throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
           }
+          accept(snapshot.value);
+          if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
+          if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
+          if (input.grantType !== "authorization_code")
+            throw new OidcProtocolError("unsupported_grant_type", "Only authorization_code is supported");
           if (!input.code) throw new OidcProtocolError("invalid_request", "code is required");
           const identity = parseOidcCode(input.code);
           if (!identity) invalidGrant();
@@ -159,20 +164,8 @@ export function createOidcTokens(options: OidcTokenOptions) {
           ) {
             invalidGrant();
           }
-          let consumption: OidcCodeConsumption = "not_attempted";
+          let consumption: OidcCodeConsumption = "unknown";
           try {
-            const config = accept(snapshot.value);
-            if (
-              input.origin &&
-              (!publicClient || !config.redirectUris.some((uri) => new URL(uri).origin === input.origin))
-            ) {
-              throw new OidcProtocolError("invalid_request", "Origin is not allowed");
-            }
-            if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
-            if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
-            if (input.grantType !== "authorization_code")
-              throw new OidcProtocolError("unsupported_grant_type", "Only authorization_code is supported");
-            consumption = "unknown";
             const taken = await codes.takeCode(input.clientId, identity);
             if (!taken) {
               consumption = "missing";

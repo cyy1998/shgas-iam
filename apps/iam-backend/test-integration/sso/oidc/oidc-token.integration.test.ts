@@ -192,7 +192,7 @@ for (const failure of [
   });
 }
 
-const failures = ["pkce", "maintenance", "missing", "consume-after", "sign", "permission", "payload-expiry"] as const;
+const failures = ["pkce", "missing", "consume-after", "sign", "permission", "payload-expiry"] as const;
 
 test.each(failures)("OIDC token maps %s to a protocol error and revokes the original grant", async (failure) => {
   const f = await setup({ confidential: true });
@@ -201,7 +201,6 @@ test.each(failures)("OIDC token maps %s to a protocol error and revokes the orig
     const extra: Record<string, string> = {};
     let code = issued.code;
     if (failure === "pkce") extra.code_verifier = "x".repeat(43);
-    if (failure === "maintenance") await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
     if (failure === "missing")
       code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
     if (failure === "consume-after") f.oidcState.failNext("takeCode", true);
@@ -209,18 +208,11 @@ test.each(failures)("OIDC token maps %s to a protocol error and revokes the orig
     if (failure === "permission") f.state.permission = "disabled";
     if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
     const response = await f.exchange(code, extra);
-    const unavailable = failure === "maintenance" || failure === "consume-after" || failure === "sign";
+    const unavailable = failure === "consume-after" || failure === "sign";
     expect(response.status).toBe(unavailable ? 503 : 400);
     expect(await response.json()).toMatchObject({ error: unavailable ? "temporarily_unavailable" : "invalid_grant" });
     expect(response.headers.getSetCookie()).toEqual([]);
-    const consumption =
-      failure === "maintenance"
-        ? "not_attempted"
-        : failure === "missing"
-          ? "missing"
-          : failure === "consume-after"
-            ? "unknown"
-            : "consumed";
+    const consumption = failure === "missing" ? "missing" : failure === "consume-after" ? "unknown" : "consumed";
     expect(f.reports.at(-1)).toMatchObject({
       consumption,
       revocation: { status: "terminated", target: issued.target },
@@ -231,7 +223,7 @@ test.each(failures)("OIDC token maps %s to a protocol error and revokes the orig
   }
 });
 
-test("OIDC HTTP Basic/form errors and Public Origin rejection retain standard bodies", async () => {
+test("OIDC HTTP Basic and form errors retain standard bodies", async () => {
   const f = await setup();
   try {
     const issued = await f.authorizeCode();
@@ -245,6 +237,14 @@ test("OIDC HTTP Basic/form errors and Public Origin rejection retain standard bo
       expect(await response.json()).toMatchObject({ error: "invalid_request" });
     }
     expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC token preflight lets the browser send the request", async () => {
+  const f = await setup();
+  try {
     const preflight = await f.request("/oidc/token", {
       method: "OPTIONS",
       headers: {
@@ -255,16 +255,34 @@ test("OIDC HTTP Basic/form errors and Public Origin rejection retain standard bo
     });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-    const denied = await f.exchange(issued.code, {}, { Origin: "https://evil.example" });
-    expect(denied.status).toBe(400);
-    expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull();
-    expect(await denied.json()).toMatchObject({ error: "invalid_request" });
-    const next = await f.authorizeCode();
-    const allowed = await f.exchange(next.code, {}, { Origin: "https://rp.example" });
-    expect(allowed.status).toBe(200);
-    expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-    expect(allowed.headers.get("Access-Control-Allow-Credentials")).toBeNull();
-    expect(allowed.headers.get("Cache-Control")).toBe("no-store");
+    expect(preflight.headers.get("Cache-Control")).toBe("no-store");
+    expect(preflight.headers.get("Pragma")).toBe("no-cache");
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  [false, "https://rp.example", "https://rp.example"],
+  [false, "https://unregistered.example", null],
+  [false, "null", null],
+  [true, "https://rp.example", null],
+  [true, "https://unregistered.example", null],
+] as const)("OIDC token exchanges Code for Confidential=%s and Origin=%s", async (confidential, origin, allowed) => {
+  const f = await setup({ confidential });
+  try {
+    const issued = await f.authorizeCode();
+    const response = await f.exchange(issued.code, {}, { Origin: origin });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(allowed);
+    expect(response.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+    expect(response.headers.get("Vary")).toBe("Origin");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    const value: OidcTokenResponse = await response.json();
+    const resolved = await f.resolve(value.access_token);
+    expect(resolved.observation.clientSession.instance).toBe(issued.record.clientSessionInstance);
+    expect(f.reports).toEqual([]);
   } finally {
     await f.close();
   }
@@ -350,18 +368,72 @@ test("OIDC failed and bounded unknown revocation preserve later instances on exp
   }
 });
 
-test("OIDC required token parameters retain standard errors and Secret takes precedence over Gate", async () => {
+test("OIDC client authentication and status precede token parameters and preserve the original grant", async () => {
   const f = await setup({ confidential: true });
   try {
     const issued = await f.authorizeCode();
     await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
-    const rejected = await f.exchange(issued.code, { code_verifier: "" }, { Authorization: f.basic("wrong") });
+    const rejected = await f.exchange("", { grant_type: "" }, { Authorization: f.basic("wrong") });
     expect(rejected.status).toBe(401);
     expect(await rejected.json()).toMatchObject({ error: "invalid_client" });
-    expect(f.reports).toEqual([]);
+    for (const [status, httpStatus, error] of [
+      [ClientStatus.Maintenance, 503, "temporarily_unavailable"],
+      [ClientStatus.Disable, 400, "unauthorized_client"],
+    ] as const) {
+      await f.setClient((value) => ({ ...value, status }));
+      const incomplete = await f.exchange("", { grant_type: "refresh_token", client_secret: "unsupported" });
+      expect(incomplete.status).toBe(httpStatus);
+      expect(await incomplete.json()).toMatchObject({ error });
+      const valid = await f.exchange(issued.code);
+      expect(valid.status).toBe(httpStatus);
+      expect(await valid.json()).toMatchObject({ error });
+    }
     expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
+    expect(f.reports).toEqual([]);
     await f.setClient((value) => ({ ...value, status: ClientStatus.Enable }));
+    const recovered = await f.exchange(issued.code);
+    expect(recovered.status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC validates token parameters and grant type before parsing Code or locating its session", async () => {
+  const f = await setup();
+  try {
+    const issued = await f.authorizeCode();
+    const restore = await f.scope.corruptRecord(issued.target);
+    try {
+      for (const code of ["", "malformed", issued.code]) {
+        for (const [parameters, error, description] of [
+          [
+            { grant_type: "refresh_token", client_secret: "unsupported" },
+            "invalid_request",
+            "Invalid token parameters",
+          ],
+          [{ grant_type: "" }, "invalid_request", "grant_type is required"],
+          [{ grant_type: "refresh_token" }, "unsupported_grant_type", "Only authorization_code is supported"],
+        ] as const) {
+          const response = await f.exchange(code, parameters);
+          expect(response.status).toBe(400);
+          expect(await response.json()).toMatchObject({ error, error_description: description });
+        }
+      }
+    } finally {
+      await restore();
+    }
+    expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
+    expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
+    expect(f.reports).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC required token parameters retain standard errors and Code consumption", async () => {
+  const f = await setup({ confidential: true });
+  try {
     for (const parameter of ["code", "grant_type", "redirect_uri", "code_verifier"]) {
       const next = await f.authorizeCode();
       const response = await f.exchange(next.code, { [parameter]: "" });

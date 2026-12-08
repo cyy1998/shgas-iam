@@ -50,6 +50,8 @@ function setCorsPreflightHeaders(c: Context, methods: string) {
 }
 
 function publicDocumentPreflight(c: Context) {
+  c.header("Cache-Control", "public, max-age=300");
+  c.header("Pragma", undefined);
   c.header("Vary", "Origin");
   const origin = c.req.header("Origin");
   if (origin) c.header("Access-Control-Allow-Origin", origin);

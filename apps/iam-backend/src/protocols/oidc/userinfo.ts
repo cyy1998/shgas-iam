@@ -41,9 +41,7 @@ export function createOidcUserInfo(options: {
             throw error;
           }
           const { config, token, observation } = resolved;
-          if (origin) {
-            if (!config.redirectUris.some((uri) => new URL(uri).origin === origin))
-              throw new OidcProtocolError("invalid_request", "Origin is not allowed");
+          if (origin && origin !== "null" && config.redirectUris.some((uri) => new URL(uri).origin === origin)) {
             allowOrigin?.();
           }
           const claims: OptionalSubjectClaim[] = [];

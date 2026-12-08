@@ -3,7 +3,12 @@ import type { SessionKernel, UserSessionObservation } from "@backend/identity/se
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
-import { ClientCodeSchema, getClientSsoTokenEndpointAuthMethod, OIDC_SUPPORTED_SCOPES } from "@iam/contracts-core";
+import {
+  ClientCodeSchema,
+  getClientSsoTokenEndpointAuthMethod,
+  OIDC_FIXED_PROTOCOL_CAPABILITIES,
+  OIDC_SUPPORTED_SCOPES,
+} from "@iam/contracts-core";
 import { z } from "zod";
 import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
@@ -35,6 +40,10 @@ type AdmissionPolicy = Pick<ClientSnapshotValue, "admissionEnabled" | "admission
 
 function invalid(description: string): never {
   throw new OidcProtocolError("invalid_request", description);
+}
+
+function callbackParameters(issuer: string, state: string | undefined) {
+  return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
 
 function hasFirstLoginProof(
@@ -92,26 +101,29 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         if (!redirectUri || !config.redirectUris.includes(redirectUri))
           invalid("redirect_uri must exactly match a registered URI");
         const responseMode = OidcResponseModeSchema.safeParse(parameters.get("response_mode") ?? "query");
-        const stateValue = parameters.get("state") ?? undefined;
+        const rawState = parameters.get("state");
+        const stateValue =
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters from the request.
+          rawState !== null && rawState.trim().length > 0 && !/[\x00-\x1F\x7F]/u.test(rawState) ? rawState : undefined;
         function reject(error: string, description: string): never {
           throw new OidcProtocolError(error, description, 400, {
             redirectUri: redirectUri!,
             responseMode: responseMode.success ? responseMode.data : "query",
             parameters: {
-              iss: issuer,
+              ...callbackParameters(issuer, stateValue),
               error,
               error_description: description,
-              ...(stateValue ? { state: stateValue } : {}),
             },
           });
         }
+        if (rawState !== null && stateValue === undefined)
+          reject("invalid_request", "state must be non-blank and contain no control characters");
         if (!responseMode.success) reject("unsupported_response_mode", "Unsupported response_mode");
         for (const key of ["request", "request_uri", "registration"]) {
           if (parameters.has(key)) reject(`${key}_not_supported`, `${key} is not supported`);
         }
         if (parameters.get("response_type") !== "code")
           reject("unsupported_response_type", "Only response_type=code is supported");
-        if (!stateValue?.trim()) reject("invalid_request", "A non-empty state is required");
         const scopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))].filter(
           (scope) => scope !== "offline_access",
         );
@@ -130,14 +142,14 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         }
         const rawMaxAge = parameters.get("max_age");
         const maxAge = rawMaxAge === null ? undefined : Number(rawMaxAge);
-        if (maxAge !== undefined && (!Number.isSafeInteger(maxAge) || maxAge < 0))
+        if (rawMaxAge !== null && (!/^(?:0|[1-9]\d*)$/u.test(rawMaxAge) || !Number.isSafeInteger(maxAge)))
           reject("invalid_request", "max_age must be a non-negative integer");
         const accepted: AcceptedAuthorization = {
           issuer,
           clientId,
           redirectUri,
           scope: scopes.join(" "),
-          state: stateValue,
+          ...(stateValue === undefined ? {} : { state: stateValue }),
           responseMode: responseMode.data,
           codeChallenge: challenge,
           codeChallengeMethod: "S256",
@@ -166,10 +178,9 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
             parameters: {
-              iss: accepted.issuer,
+              ...callbackParameters(accepted.issuer, accepted.state),
               error: "login_required",
               error_description: "Fresh authentication is required",
-              state: accepted.state,
             },
           },
         };
@@ -190,7 +201,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           redirectUri: accepted.redirectUri,
           responseMode: accepted.responseMode,
         };
-        const context = { iss: accepted.issuer, state: accepted.state };
+        const context = callbackParameters(accepted.issuer, accepted.state);
         if (outcome === "no-match") {
           return {
             kind: "denied",
@@ -240,7 +251,11 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           throw new OidcProtocolError(error, description, 503, {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
-            parameters: { iss: accepted.issuer, error, error_description: description, state: accepted.state },
+            parameters: {
+              ...callbackParameters(accepted.issuer, accepted.state),
+              error,
+              error_description: description,
+            },
           });
         }
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
@@ -265,9 +280,8 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
             parameters: {
-              iss: accepted.issuer,
+              ...callbackParameters(accepted.issuer, accepted.state),
               code: `${codeId}.${userSession.userSessionId}.${clientSession.clientSessionId}`,
-              state: accepted.state,
             },
           },
         };
@@ -363,7 +377,24 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         authorization_endpoint: `${issuer}/auth`,
         response_types_supported: ["code"],
         response_modes_supported: ["query", "fragment", "form_post"],
+        grant_types_supported: [...OIDC_FIXED_PROTOCOL_CAPABILITIES.grantTypes],
         scopes_supported: [...OIDC_SUPPORTED_SCOPES],
+        claims_supported: [
+          "sub",
+          "iss",
+          "aud",
+          "exp",
+          "iat",
+          "auth_time",
+          "nonce",
+          "amr",
+          "preferred_username",
+          "name",
+          "phone_number",
+          "iam:custom_attributes",
+          "iam:employments",
+          "iam:authorization",
+        ],
         code_challenge_methods_supported: ["S256"],
         subject_types_supported: ["public"],
         claims_parameter_supported: false,

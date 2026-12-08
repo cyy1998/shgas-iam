@@ -51,11 +51,9 @@ test.each([
   ["response_type", "token", "unsupported_response_type"],
   ["response_mode", "json", "unsupported_response_mode"],
   ["scope", "profile", "invalid_scope"],
-  ["state", " ", "invalid_request"],
   ["code_challenge_method", "plain", "invalid_request"],
   ["code_challenge", "short", "invalid_request"],
   ["prompt", "none login", "invalid_request"],
-  ["max_age", "-1", "invalid_request"],
   ["request_uri", "https://rp.example/request", "request_uri_not_supported"],
 ])("rejects %s=%s with a protocol error and no saved continuation", async (parameter, value, errorCode) => {
   const f = fixture();
@@ -68,6 +66,53 @@ test.each([
     response: { redirectUri, parameters: { iss: issuer, error: errorCode } },
   });
   expect(f.writes).toEqual([]);
+});
+
+test.each(["", " ", "state\u0000", "state\u001f", "state\u007f"])(
+  "rejects invalid state %p without echoing it",
+  async (state) => {
+    const f = fixture();
+    const parameters = authorizationParameters("rp");
+    parameters.set("state", state);
+    const rejection = await captureRejection(f.authorize(parameters));
+    expect(rejection).toBeInstanceOf(OidcProtocolError);
+    expect(rejection).toMatchObject({
+      errorCode: "invalid_request",
+      response: { redirectUri, parameters: { iss: issuer, error: "invalid_request" } },
+    });
+    expect(rejection).not.toHaveProperty("response.parameters.state");
+    expect(f.writes).toEqual([]);
+  },
+);
+
+test.each(["", "1e2", "0x10", "01", "-1", "+1", " 1", "1\n", "0.5", "9007199254740992"])(
+  "rejects invalid max_age %p before saving a continuation",
+  async (maxAge) => {
+    const f = fixture();
+    const parameters = authorizationParameters("rp");
+    parameters.set("max_age", maxAge);
+    const rejection = await captureRejection(f.authorize(parameters));
+    expect(rejection).toBeInstanceOf(OidcProtocolError);
+    expect(rejection).toMatchObject({
+      errorCode: "invalid_request",
+      response: { redirectUri, parameters: { iss: issuer, error: "invalid_request" } },
+    });
+    expect(f.writes).toEqual([]);
+  },
+);
+
+test.each([0, 1, Number.MAX_SAFE_INTEGER])("saves max_age %s when state is omitted", async (maxAge) => {
+  const f = fixture();
+  const parameters = authorizationParameters("rp");
+  parameters.delete("state");
+  parameters.set("max_age", String(maxAge));
+  expect(await f.authorize(parameters)).toMatchObject({ kind: "login" });
+  expect(f.writes).toEqual([
+    expect.objectContaining({
+      authorization: expect.objectContaining({ maxAge }),
+    }),
+  ]);
+  expect(f.writes[0]).not.toHaveProperty("authorization.state");
 });
 
 test.each(["duplicate", "unregistered redirect"])("rejects %s without a redirect response", async (variant) => {
@@ -107,16 +152,23 @@ test("preserves response mode and nonce while ignoring unsupported extension par
   ]);
 });
 
-test("returns login_required for prompt=none without saving a continuation", async () => {
+test.each(["original-state", undefined])("returns login_required for prompt=none with state %p", async (state) => {
   const f = fixture();
   const parameters = authorizationParameters("rp");
+  if (state === undefined) parameters.delete("state");
   parameters.set("prompt", "none");
-  expect(await f.authorize(parameters)).toMatchObject({
+  expect(await f.authorize(parameters)).toEqual({
     kind: "response",
+    clearGlobalSessionCookie: false,
     response: {
       redirectUri,
       responseMode: "query",
-      parameters: { iss: issuer, state: "original-state", error: "login_required" },
+      parameters: {
+        iss: issuer,
+        error: "login_required",
+        error_description: "Fresh authentication is required",
+        ...(state === undefined ? {} : { state }),
+      },
     },
   });
   expect(f.writes).toEqual([]);

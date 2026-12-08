@@ -206,7 +206,9 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
     },
   });
   try {
-    const initial = await f.authorize({ nonce: "original", response_mode: "fragment" });
+    const authorization = f.parameters({ nonce: "original", response_mode: "fragment" });
+    authorization.delete("state");
+    const initial = await f.request(`/oidc/auth?${authorization}`);
     expect(initial.status).toBe(302);
     const login = redirect(initial, "https://iam.example");
     const handle = login.searchParams.get("oidcReturn");
@@ -234,7 +236,6 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
     expect(`${transientCallback.origin}${transientCallback.pathname}`).toBe("https://rp.example/callback");
     expect(Object.fromEntries(new URLSearchParams(transientCallback.hash.slice(1)))).toEqual({
       iss: f.issuer,
-      state: "rp-state",
       error: "temporarily_unavailable",
       error_description: "Application admission unavailable",
     });
@@ -269,7 +270,6 @@ test("OIDC preserves a continuation on transient failure and observes new admiss
     expect(deniedCallback.pathname).toBe("/callback");
     expect(Object.fromEntries(new URLSearchParams(deniedCallback.hash.slice(1)))).toEqual({
       iss: f.issuer,
-      state: "rp-state",
       error: "access_denied",
       error_description: "Application access denied",
       error_uri: `https://iam.example/portal/application-access-denied?client=${f.clientId}`,

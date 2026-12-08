@@ -132,6 +132,36 @@ test("OIDC continuation keeps accepted redirect/scope/nonce through configuratio
   }
 });
 
+test("OIDC form_post omits state from both success and parameter error when it was absent", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    await f.login();
+    const parameters = f.parameters({ response_mode: "form_post", max_age: "" });
+    parameters.delete("state");
+    const invalid = await f.request(`/oidc/auth?${parameters}`);
+    expect(invalid.status).toBe(200);
+    expect(invalid.headers.get("Cache-Control")).toBe("no-store");
+    expect(invalid.headers.get("Pragma")).toBe("no-cache");
+    const errorForm = await invalid.text();
+    expect(errorForm).toContain('name="error" value="invalid_request"');
+    expect(errorForm).not.toContain('name="state"');
+
+    parameters.set("max_age", "300");
+    const valid = await f.request(`/oidc/auth?${parameters}`);
+    expect(valid.status).toBe(200);
+    const form = await valid.text();
+    expect(form).toContain(`name="iss" value="${f.issuer}"`);
+    expect(form).not.toContain('name="state"');
+    const code = /name="code" value="([^"]+)"/u.exec(form)?.[1];
+    if (!code) throw new Error("Expected an issued Code");
+    const record = await f.oidcState.readCode(f.clientId, code);
+    expect(record).toMatchObject({ maxAge: 300 });
+    expect(record).not.toHaveProperty("state");
+  } finally {
+    await f.close();
+  }
+});
+
 const freshParameters: Array<Record<string, string>> = [{ prompt: "login" }, { max_age: "0" }];
 for (const parameters of freshParameters) {
   test(`OIDC first login proof completes ${JSON.stringify(parameters)}; existing roots cannot reauthenticate`, async () => {
@@ -414,7 +444,9 @@ for (const corruption of ["record", "index"] as const) {
     test(`OIDC ${entry} classifies corrupt relationship ${corruption} as unavailable without revocation`, async () => {
       const f = await fixture(redisHarness());
       try {
-        const initial = await f.authorize({ response_mode: "fragment" });
+        const request = f.parameters({ response_mode: "fragment" });
+        request.delete("state");
+        const initial = await f.request(`/oidc/auth?${request}`);
         const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
           "oidcReturn",
         )!;
@@ -447,7 +479,7 @@ for (const corruption of ["record", "index"] as const) {
         expect(location.origin).toBe("https://rp.example");
         expect(parameters.get("error")).toBe("temporarily_unavailable");
         expect(parameters.get("error_description")).toBe("Client session state unavailable");
-        expect(parameters.get("state")).toBe("rp-state");
+        expect(parameters.get("state")).toBe(entry === "authorize" ? "rp-state" : null);
         expect(parameters.has("code")).toBe(false);
         expect(response.headers.get("set-cookie")).toBeNull();
         expect(f.cookies.get("global_session")).toBe(bearer);

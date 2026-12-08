@@ -38,6 +38,7 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
       expect(result.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
       expect(result.headers.get("Access-Control-Allow-Credentials")).toBeNull();
       expect(result.headers.get("Cache-Control")).toBe("no-store");
+      expect(result.headers.get("Pragma")).toBe("no-cache");
     }
     const form = await f.request("/oidc/me", {
       method: "POST",
@@ -45,6 +46,9 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
       body: new URLSearchParams({ access_token: issued.access_token }),
     });
     expect(form.status).toBe(200);
+    const publicUnregistered = await f.me(issued.access_token, "GET", { Origin: "https://unregistered.example" });
+    expect(publicUnregistered.status).toBe(200);
+    expect(publicUnregistered.headers.get("Access-Control-Allow-Origin")).toBeNull();
     await f.setClient((value) => ({
       ...value,
       ssoConfig:
@@ -55,10 +59,13 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
     const confidential = await f.me(issued.access_token, "GET", { Origin: "https://rp.example" });
     expect(confidential.status).toBe(200);
     expect(confidential.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-    const denied = await f.me(issued.access_token, "GET", { Origin: "https://evil.example" });
-    expect(denied.status).toBe(400);
-    expect(await denied.json()).toMatchObject({ error: "invalid_request" });
-    expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    for (const origin of ["https://unregistered.example", "null"]) {
+      const response = await f.me(issued.access_token, "GET", { Origin: origin });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ sub: f.subjectIdentifier });
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(response.headers.get("Vary")).toBe("Origin");
+    }
     const preflight = await f.request("/oidc/me", {
       method: "OPTIONS",
       headers: {
