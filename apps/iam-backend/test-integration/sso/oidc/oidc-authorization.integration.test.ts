@@ -221,7 +221,6 @@ test("OIDC missing/wrong browser binding cannot use another continuation even wi
 const rejectedParameters = [
   ["state", "", "invalid_request"],
   ["scope", "profile", "invalid_scope"],
-  ["scope", "openid unknown", "invalid_scope"],
   ["code_challenge_method", "plain", "invalid_request"],
   ["code_challenge", "short", "invalid_request"],
   ["prompt", "none login", "invalid_request"],
@@ -285,16 +284,23 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
   const f = await fixture(redisHarness());
   try {
     await f.login();
+    await f.setClient((value) => ({
+      ...value,
+      ssoConfig:
+        value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
+          ? { ...value.ssoConfig, allowedScopes: [OidcScope.OpenId, OidcScope.Profile] }
+          : null,
+    }));
     const response = await f.authorize({
       claims: "not-json",
       resource: "bad-resource",
       unknown: "ignored",
-      scope: "openid openid offline_access",
+      scope: "openid profile openid email offline_access address phone",
       max_age: "100",
     });
     const record = await f.oidcState.readCode(f.clientId, responseCode(response)!);
     expect(record?.nonce).toBeUndefined();
-    expect(record?.scope).toBe("openid");
+    expect(record?.scope).toBe("openid profile");
     const plain = await f.request("/oidc/.well-known/openid-configuration");
     expect(plain.headers.get("Access-Control-Allow-Origin")).toBeNull();
     const discovery = await plain.json();

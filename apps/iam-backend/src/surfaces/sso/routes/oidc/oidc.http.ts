@@ -1,7 +1,10 @@
-import { Buffer } from "node:buffer";
 import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
-import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
+import {
+  expireSessionCookies,
+  GLOBAL_SESSION_COOKIE_NAME,
+  parseHttpBasicAuthHeader,
+} from "@backend/platform/http/http";
 import type {
   OidcAuthorization,
   OidcAuthorizationResponse,
@@ -33,6 +36,12 @@ import { redactRetiredLoginPath } from "../retired-login-path";
 export interface OidcRequestContext {
   requestId: string;
   traceId: string | null;
+}
+
+class ClientAuthRateLimitedError extends OidcProtocolError {
+  constructor() {
+    super("invalid_client", "Client authentication failed", 401);
+  }
 }
 
 function escapeHtml(value: string) {
@@ -86,6 +95,7 @@ export function createOidcHttpRouter(options: {
       errorCode: string;
       outcome: "protocol" | "unavailable";
       path: string;
+      reason?: string;
       statusCode: number;
     },
   ) => void;
@@ -206,6 +216,7 @@ export function createOidcHttpRouter(options: {
         errorCode: error.errorCode,
         outcome: error.status >= 500 ? "unavailable" : "protocol",
         path: redactRetiredLoginPath(c.req.path) ?? c.req.path,
+        ...(error instanceof ClientAuthRateLimitedError ? { reason: "client_auth_rate_limited" } : {}),
         statusCode: error.status,
       });
       if (error.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
@@ -371,24 +382,14 @@ export function createOidcHttpRouter(options: {
       let clientSecret: string | undefined;
       let authentication: "none" | "client_secret_basic" = "none";
       const authorization = c.req.header("Authorization");
-      if (authorization) {
-        const encoded = /^Basic ([A-Z0-9+/]+={0,2})$/iu.exec(authorization)?.[1];
-        if (!encoded) throw new OidcProtocolError("invalid_request", "Invalid client authentication");
-        const decoded = Buffer.from(encoded, "base64").toString("utf8");
-        const colon = decoded.indexOf(":");
-        try {
-          if (colon < 0) throw new Error("Missing separator");
-          const decode = (value: string) => decodeURIComponent(value.replaceAll("+", " "));
-          const basicClient = decode(decoded.slice(0, colon));
-          if (clientId && clientId !== basicClient) throw new Error("Client mismatch");
-          clientId = basicClient;
-          clientSecret = decode(decoded.slice(colon + 1));
-          if (!clientSecret || !/^[\x20-\x7E]+$/u.test(clientId) || !/^[\x20-\x7E]+$/u.test(clientSecret))
-            throw new Error("Invalid Basic characters");
-          authentication = "client_secret_basic";
-        } catch {
+      if (authorization !== undefined) {
+        const basic = parseHttpBasicAuthHeader(authorization, { formDecodeUsername: true, formDecodePassword: true });
+        if (!basic || (clientId && clientId !== basic.username)) {
           throw new OidcProtocolError("invalid_request", "Invalid client authentication");
         }
+        clientId = basic.username;
+        clientSecret = basic.password;
+        authentication = "client_secret_basic";
       }
       if (!clientId) throw new OidcProtocolError("invalid_request", "client_id is required");
       const known = ["client_id", "code", "grant_type", "redirect_uri", "code_verifier"];
@@ -401,7 +402,7 @@ export function createOidcHttpRouter(options: {
           ? requireClientIp(c, options.trustProxy ?? true)
           : null;
       if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {
-        throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+        throw new ClientAuthRateLimitedError();
       }
       try {
         const response = await options.operations.run((operation) =>

@@ -1,3 +1,4 @@
+export { parseHttpBasicAuthHeader } from "./basic-auth";
 export {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,

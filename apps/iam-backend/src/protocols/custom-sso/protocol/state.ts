@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
@@ -103,14 +105,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
     async saveContinuation(accepted: AcceptedAuthorization, browserBinding: string, ttlSeconds: number) {
       const handle = randomHandle();
       const result = await execute(
-        `
-local t = redis.call('TIME')
-local value = cjson.decode(ARGV[1])
-value.expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
-local saved = redis.call('SET', KEYS[1], cjson.encode(value), 'PX', ARGV[2], 'NX')
-if saved then return 'OK' end
-return nil
-`,
+        SET_PX_WITH_TIME_NX_LUA,
         continuationKey(handle),
         JSON.stringify({ ...acceptedSchema.parse(accepted), browserDigest: digest(browserBinding) }),
         String(ttlSeconds * 1000),
@@ -134,23 +129,7 @@ return nil
     },
     async consumeContinuation(handle: string, browserBinding: string) {
       if (!ContinuationHandleSchema.safeParse(handle).success || !browserBinding) return false;
-      const result = await execute(
-        `
-local raw = redis.call('GET', KEYS[1])
-if not raw then return 0 end
-local ok, value = pcall(cjson.decode, raw)
-if not ok or type(value) ~= 'table' or type(value.expiresAt) ~= 'number' or type(value.browserDigest) ~= 'string' then
-  return -1
-end
-local t = redis.call('TIME')
-if value.browserDigest ~= ARGV[1] or value.expiresAt <= t[1]*1000 + math.floor(t[2]/1000) then
-  return 0
-end
-return redis.call('DEL', KEYS[1])
-`,
-        continuationKey(handle),
-        digest(browserBinding),
-      );
+      const result = await execute(CAS_DEL_WITH_TIME_LUA, continuationKey(handle), digest(browserBinding));
       if (result !== 0 && result !== 1) throw new CustomSsoStateUnavailableError("corrupt");
       return result === 1;
     },

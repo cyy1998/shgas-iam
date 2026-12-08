@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import {
   type ClientSnapshotReader,
   ClientSnapshotUnavailableError,
@@ -9,6 +8,7 @@ import {
   expireSessionCookies,
   GLOBAL_SESSION_COOKIE_NAME,
   mapRetryableUnavailableError,
+  parseHttpBasicAuthHeader,
 } from "@backend/platform/http/http";
 import {
   createSubjectAccessHttpAdapter,
@@ -171,25 +171,15 @@ async function runCustomSsoHttpBoundary<T>(
 }
 
 export function parseBasicClientCredentials(authorization: string | undefined) {
-  if (authorization === undefined) throw new InvalidSsoClientError("非法Client");
-  const match = /^Basic ([A-Z0-9+/]+={0,2})$/iu.exec(authorization);
-  const encoded = match?.[1];
-  if (encoded === undefined || encoded.length % 4 !== 0) throw new InvalidSsoClientError("非法Client");
-  const bytes = Buffer.from(encoded, "base64");
-  if (bytes.toString("base64") !== encoded) throw new InvalidSsoClientError("非法Client");
-
-  let decoded: string;
-  try {
-    decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
+  const basic = authorization === undefined ? null : parseHttpBasicAuthHeader(authorization);
+  if (!basic) throw new InvalidSsoClientError("非法Client");
+  const clientCode = ClientCodeSchema.safeParse(decodeCustomSsoClientCode(basic.username));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters after transport decoding.
+  if (!clientCode.success || /[\x00-\x1F\x7F]/u.test(clientCode.data)) {
     throw new InvalidSsoClientError("非法Client");
   }
-  const separator = decoded.indexOf(":");
-  if (separator <= 0 || separator === decoded.length - 1) throw new InvalidSsoClientError("非法Client");
-  const clientCodeResult = ClientCodeSchema.safeParse(decodeCustomSsoClientCode(decoded.slice(0, separator)));
-  if (!clientCodeResult.success) throw new InvalidSsoClientError("非法Client");
   return {
-    clientCode: clientCodeResult.data,
-    clientSecret: decoded.slice(separator + 1),
+    clientCode: clientCode.data,
+    clientSecret: basic.password,
   };
 }

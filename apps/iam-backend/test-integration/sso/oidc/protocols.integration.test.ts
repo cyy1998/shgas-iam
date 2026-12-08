@@ -113,7 +113,22 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     } finally {
       clearTimeout(timer);
     }
+    // Public OIDC exchange failure no longer terminates ClientSession (ADR-0035 revision).
     expect((await exchangeOidc(raced.code)).status).toBe(400);
+    // Custom SSO authenticated replay still terminates the shared ClientSession mid-race.
+    await select(true);
+    const lateCustom = await f.request("/sso/token", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${f.clientId}:current secret:+`).toString("base64")}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code: custom.code, redirect_uri: "https://rp.example/callback" }),
+    });
+    expect(lateCustom.status).toBe(400);
+    expect(await lateCustom.json()).toMatchObject({ code: "COMMON.BAD_REQUEST", data: null });
+    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+    await select(false);
     const replacement = await oidcCode();
     expect(replacement.record.clientSessionId).not.toBe(raced.record.clientSessionId);
     release?.();
@@ -130,17 +145,6 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     expect(newCustom.code.split(".")[2]).toBe(replacement.record.clientSessionId);
     await select(false);
     expect((await exchangeOidc(raced.code)).status).toBe(400);
-    const lateCustom = await f.request("/sso/token", {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${f.clientId}:current secret:+`).toString("base64")}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams({ code: custom.code, redirect_uri: "https://rp.example/callback" }),
-    });
-    expect(lateCustom.status).toBe(400);
-    expect(await lateCustom.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient, data: null });
-    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("already_terminated");
     const newOidc = await mintOidc();
     expect(newOidc.record.clientSessionId).toBe(replacement.record.clientSessionId);
     expect((await useOidc(newOidc.token)).status).toBe(200);

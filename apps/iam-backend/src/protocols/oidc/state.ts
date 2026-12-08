@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
+  CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
+  GETDEL_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
@@ -23,7 +27,7 @@ export const acceptedAuthorizationSchema = z
     scope: z.string().min(1),
     state: z.string().min(1).optional(),
     responseMode: OidcResponseModeSchema,
-    codeChallenge: z.string().regex(/^[\w.~-]{43,128}$/u),
+    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN),
     codeChallengeMethod: z.literal("S256"),
     nonce: z.string().optional(),
     prompt: z.string(),
@@ -59,10 +63,13 @@ const takeCodeResultSchema = z.tuple([
 ]);
 
 const TAKE_CODE_LUA = `
-local code = redis.call('GETDEL', KEYS[1])
+local function takeCode()
+  ${GETDEL_WITH_TIME_LUA}
+end
+local code = takeCode()
+if code then return {'code', code[1], code[2]} end
 local t = redis.call('TIME')
 local now = t[1]*1000 + math.floor(t[2]/1000)
-if code then return {'code', code, now} end
 local tombstone = redis.call('GET', KEYS[2])
 if tombstone then return {'replayed', tombstone, now} end
 return {'missing', '', now}
@@ -192,7 +199,7 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
       const handle = randomHandle();
       const value = { ...input, version: 1, browserDigest: digest(browserBinding) };
       const result = await execute(
-        "local t=redis.call('TIME'); local v=cjson.decode(ARGV[1]); v.expiresAt=t[1]*1000+math.floor(t[2]/1000)+tonumber(ARGV[2]); redis.call('SET',KEYS[1],cjson.encode(v),'PX',ARGV[2],'NX'); return 'OK'",
+        SET_PX_WITH_TIME_NX_LUA,
         [`${prefix}continuation:${digest(handle)}`],
         JSON.stringify(value),
         String(ttl * 1000),
@@ -263,7 +270,7 @@ return 1
     },
     async consumeContinuation(handle: string, browserBinding: string) {
       const result = await execute(
-        "local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end; local ok,v=pcall(cjson.decode,raw); if not ok then return -1 end; local t=redis.call('TIME'); if v.browserDigest==ARGV[1] and v.expiresAt>t[1]*1000+math.floor(t[2]/1000) then return redis.call('DEL',KEYS[1]) end; return 0",
+        CAS_DEL_WITH_TIME_LUA,
         [`${prefix}continuation:${digest(handle)}`],
         digest(browserBinding),
       );

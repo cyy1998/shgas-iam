@@ -1,6 +1,7 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
@@ -124,14 +125,13 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         }
         if (parameters.get("response_type") !== "code")
           reject("unsupported_response_type", "Only response_type=code is supported");
-        const scopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))].filter(
-          (scope) => scope !== "offline_access",
-        );
+        const requestedScopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))];
+        if (!requestedScopes.includes("openid")) reject("invalid_scope", "Requested scope must include openid");
         const allowedScopes = new Set<string>(config.allowedScopes);
-        if (!scopes.includes("openid") || scopes.some((scope) => !allowedScopes.has(scope)))
-          reject("invalid_scope", "Requested scope is not allowed");
+        const scopes = requestedScopes.filter((scope) => allowedScopes.has(scope));
+        if (!scopes.includes("openid")) reject("invalid_scope", "Requested scope is not allowed");
         const challenge = parameters.get("code_challenge") ?? "";
-        if (parameters.get("code_challenge_method") !== "S256" || !/^[\w.~-]{43,128}$/u.test(challenge))
+        if (parameters.get("code_challenge_method") !== "S256" || !isValidPkceChallenge(challenge))
           reject("invalid_request", "S256 PKCE is required");
         const prompts = [...new Set((parameters.get("prompt") ?? "").split(" ").filter(Boolean))];
         if (

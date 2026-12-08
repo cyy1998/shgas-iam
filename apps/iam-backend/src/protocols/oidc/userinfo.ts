@@ -45,8 +45,10 @@ export function createOidcUserInfo(options: {
             allowOrigin?.();
           }
           const claims: OptionalSubjectClaim[] = [];
-          const scopes = new Set(config.allowedScopes);
-          if (scopes.has(OidcScope.Profile)) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
+          const granted = new Set(token.scope.split(" ").filter(Boolean));
+          const scopes = new Set(config.allowedScopes.filter((scope) => granted.has(scope)));
+          const hasProfile = scopes.has(OidcScope.Profile);
+          if (hasProfile) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
           if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);
           if (scopes.has(OidcScope.IamEmployments)) claims.push(SubjectClaim.ProfileEmployments);
           if (scopes.has(OidcScope.IamAuthorization)) claims.push(SubjectClaim.IamAuthorization);
@@ -55,7 +57,7 @@ export function createOidcUserInfo(options: {
               subjectIdentifier: observation.userSession.subjectIdentifier,
               clientCode: token.clientId,
               selection: { catalogVersion: 3, optionalClaims: claims },
-              includeCustomAttributes: true,
+              includeCustomAttributes: hasProfile,
             },
             operation,
           );

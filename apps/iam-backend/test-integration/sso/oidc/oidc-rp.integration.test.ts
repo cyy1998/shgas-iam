@@ -118,7 +118,7 @@ test.each(scenarios)(
     const state = clientType === "public" ? undefined : rp.randomState();
     const authorize = rp.buildAuthorizationUrl(config, {
       redirect_uri: redirectUri,
-      scope: "openid profile phone",
+      scope: "openid profile phone email offline_access",
       ...(state === undefined ? {} : { state }),
       nonce,
       code_challenge: await rp.calculatePKCECodeChallenge(verifier),
@@ -149,6 +149,7 @@ test.each(scenarios)(
       ...(state === undefined ? {} : { expectedState: state }),
       idTokenExpected: true,
     });
+    expect(tokens.scope).toBe("openid profile phone");
     const claims = tokens.claims();
     expect(claims).toMatchObject({
       sub: identity.subjectIdentifier,

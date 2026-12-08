@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type {
   ClientSnapshotReader,
   ClientSnapshotValue,
@@ -7,6 +7,7 @@ import type {
 import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@backend/identity/subject-access";
+import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, OidcClientType, SubjectClaim } from "@iam/contracts-core";
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
@@ -216,11 +217,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
             if (code.issuer !== issuer) throw invalidGrant();
             if (!input.redirectUri || !input.codeVerifier)
               throw new OidcProtocolError("invalid_request", "redirect_uri and code_verifier are required");
-            if (
-              input.redirectUri !== code.redirectUri ||
-              !/^[\w.~-]{43,128}$/u.test(input.codeVerifier) ||
-              createHash("sha256").update(input.codeVerifier).digest("base64url") !== code.codeChallenge
-            ) {
+            if (input.redirectUri !== code.redirectUri || !verifyPkceS256(input.codeVerifier, code.codeChallenge)) {
               throw invalidGrant();
             }
             const observed = await permitted(target);

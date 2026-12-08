@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import {
   createFixedWindowCounter,
+  hashFixedWindowKeyParts,
   parseFixedWindowCounterConfig,
 } from "@backend/platform/runtime/redis/fixed-window-counter";
 import { OidcStateUnavailableError } from "./errors";
@@ -27,7 +27,7 @@ export function createOidcClientAuthRateLimiter(options: {
     { limit, windowSeconds },
   );
   function key(clientId: string, ip: string) {
-    const identity = createHash("sha256").update(`${clientId}\0${ip}`).digest("base64url");
+    const identity = hashFixedWindowKeyParts(clientId, ip);
     return `${namespace}:client-auth-failures:${identity}`;
   }
   return {

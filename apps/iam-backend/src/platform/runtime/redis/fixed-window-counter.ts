@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const READ_COUNT_LUA = "return redis.call('GET',KEYS[1]) or '0'";
@@ -15,6 +16,10 @@ const DELETE_LUA = "return redis.call('DEL',KEYS[1])";
 
 const namespaceSchema = z.string().regex(/^[\w:-]+$/u);
 const positiveInteger = z.number().int().positive();
+
+export function hashFixedWindowKeyParts(...parts: readonly string[]): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+}
 
 export function parseFixedWindowCounterConfig(options: { namespace: string; limit?: number; windowSeconds?: number }) {
   return {

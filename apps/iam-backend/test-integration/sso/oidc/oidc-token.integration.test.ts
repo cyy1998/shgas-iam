@@ -89,17 +89,21 @@ async function setup({
 
 for (const confidential of [false, true]) {
   test(`OIDC real token HTTP ${confidential ? "Basic" : "Public"} signs current RSA and stores fixed original identity`, async () => {
-    const f = await setup({ confidential, listen: true });
+    const f = await setup({ confidential, listen: true, ...(confidential ? { clientId: "应用+client:é" } : {}) });
     try {
       const issued = await f.authorizeCode({
         nonce: "bound-nonce",
-        scope: "openid profile phone iam:employments iam:authorization",
+        scope: "openid profile phone iam:employments iam:authorization email",
       });
       const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
       const response = await f.exchange(issued.code);
       expect(response.status).toBe(200);
       const value: OidcTokenResponse = await response.json();
-      expect(value).toMatchObject({ token_type: "Bearer", expires_in: 45 });
+      expect(value).toMatchObject({
+        token_type: "Bearer",
+        expires_in: 45,
+        scope: "openid profile phone iam:employments iam:authorization",
+      });
       expect(f.state.reads - before.reads).toBe(1);
       expect(f.state.acquisitions - before.acquisitions).toBe(1);
       const [header, payload, signature] = value.id_token.split(".");
@@ -576,8 +580,17 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
     }
     const blocked = await f.exchange(issued.code, {}, ip);
     expect(blocked.status).toBe(401);
-    const blockedBody = await blocked.json();
-    expect(blockedBody.error).toBe("invalid_client");
+    expect(blocked.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(await blocked.json()).toEqual({
+      error: "invalid_client",
+      error_description: "Client authentication failed",
+    });
+    expect(f.protocolReports.at(-1)).toMatchObject({
+      event: "oidc_protocol_error",
+      errorCode: "invalid_client",
+      reason: "client_auth_rate_limited",
+      statusCode: 401,
+    });
     const remaining = await f.oidcState.readCode(f.clientId, issued.code);
     const after = await f.scope.inspect(issued.target);
     expect(remaining).toEqual(issued.record);
@@ -597,7 +610,7 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
     const differentIp = await f.exchange("malformed", {}, { "X-Forwarded-For": "192.0.2.11" });
     expect(differentIp.status).toBe(400);
     const key = `${f.oidcState.namespace}:client-auth-failures:${createHash("sha256")
-      .update(`${f.clientId}\0${ip["X-Forwarded-For"]}`)
+      .update(JSON.stringify([f.clientId, ip["X-Forwarded-For"]]))
       .digest("base64url")}`;
     await expireRedisKey(f.oidcState.redis, key, 2_000);
     const recovered = await f.exchange(issued.code, {}, ip);

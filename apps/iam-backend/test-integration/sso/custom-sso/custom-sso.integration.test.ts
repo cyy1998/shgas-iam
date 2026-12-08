@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
+import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -21,6 +21,22 @@ import {
 } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
+
+test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async () => {
+  const client = "应用+client:é";
+  const f = await businessFixture(redisHarness(), { businessClientCode: client, listen: true });
+  try {
+    const transport = encodeCustomSsoClientCode(client);
+    const response = await f.exchange(await f.authorize(), "business-secret", "", undefined, transport);
+    expect(response.status).toBe(200);
+    const {
+      data: { sid },
+    } = await response.json();
+    expect((await f.use(sid, transport)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
 
 test.each(["https://internal.example", "https://public.example"])(
   "Custom login stays on entry %s and returns to its registered callback",

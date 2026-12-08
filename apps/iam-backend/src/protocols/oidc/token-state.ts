@@ -1,4 +1,5 @@
 import {
+  CAS_DEL_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
   SET_PXAT_NX_LUA,
@@ -28,14 +29,6 @@ export const tokenRecordSchema = z
 export type OidcTokenRecord = z.infer<typeof tokenRecordSchema>;
 const removeResultSchema = z.enum(["removed", "missing", "replaced"]);
 
-const REMOVE_TOKEN_LUA = `
-local value = redis.call('GET', KEYS[1])
-if not value then return 'missing' end
-if value ~= ARGV[1] then return 'replaced' end
-redis.call('DEL', KEYS[1])
-return 'removed'
-`;
-
 export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
   const prefix = `${statePrefix(namespace)}token:`;
   async function execute(script: string, tokenDigest: string, ...args: string[]) {
@@ -55,7 +48,7 @@ export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
     async remove(bearer: string, record: OidcTokenRecord) {
       const value = tokenRecordSchema.parse(record);
       if (value.digest !== digest(bearer)) throw new OidcStateUnavailableError("corrupt");
-      const result = removeResultSchema.safeParse(await execute(REMOVE_TOKEN_LUA, value.digest, JSON.stringify(value)));
+      const result = removeResultSchema.safeParse(await execute(CAS_DEL_LUA, value.digest, JSON.stringify(value)));
       if (!result.success) throw new OidcStateUnavailableError("corrupt");
       return result.data;
     },

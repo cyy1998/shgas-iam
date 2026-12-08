@@ -126,12 +126,12 @@ test.each(["duplicate", "unregistered redirect"])("rejects %s without a redirect
   expect(f.writes).toEqual([]);
 });
 
-test("preserves response mode and nonce while ignoring unsupported extension parameters and offline scope", async () => {
+test("preserves response mode and nonce while ignoring unsupported extension parameters and scopes", async () => {
   const f = fixture();
   const parameters = authorizationParameters("rp");
   parameters.set("response_mode", "form_post");
   parameters.set("nonce", "rp-nonce");
-  parameters.set("scope", "openid offline_access openid");
+  parameters.set("scope", "openid offline_access openid email profile");
   parameters.set("resource", "https://resource.example");
   parameters.set("claims", "{}");
   parameters.set("custom_extension", "ignored");
