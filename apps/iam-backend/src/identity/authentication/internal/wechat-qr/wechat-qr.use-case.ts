@@ -34,7 +34,7 @@ export function createWechatQrMobileUseCase({
   directory,
   wechat,
 }: {
-  config: { corpId: string; agentId: string; callbackUrl: string };
+  config: { corpId: string; agentId: string; callbackUrl: string; oauthAuthorizeUrl?: string };
   state: Pick<
     WechatQrState,
     "startAuthorization" | "consumeAuthorization" | "prepareConfirmation" | "readConfirmation" | "decide"
@@ -50,7 +50,7 @@ export function createWechatQrMobileUseCase({
     async startMobile(requestId: string) {
       const authorization = await state.startAuthorization(requestId);
       if (!authorization) return null;
-      const target = new URL("https://open.weixin.qq.com/connect/oauth2/authorize");
+      const target = new URL(config.oauthAuthorizeUrl ?? "https://open.weixin.qq.com/connect/oauth2/authorize");
       target.search = new URLSearchParams({
         appid: config.corpId,
         redirect_uri: config.callbackUrl,

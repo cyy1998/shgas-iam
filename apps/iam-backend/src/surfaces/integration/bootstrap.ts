@@ -125,10 +125,30 @@ function createIntegrationSubjectAccess(
   return { authenticate };
 }
 
-function getPurveyorWelcomeMessage(name: string) {
+function getPurveyorWelcomeMessage(name: string, { portalUrl, welcomeSignName }: Env["purveyor"]) {
   return `尊敬的${name}：
-诚挚邀请贵司成为我司的候选供应商。请通过网站 https://tender.shgas.com.cn/tender-portal/ 完成相关信息登记，登录时请选择“手机号验证码登录”方式。感谢贵司的支持与配合！
-上海燃气有限公司`;
+诚挚邀请贵司成为我司的候选供应商。请通过网站 ${portalUrl} 完成相关信息登记，登录时请选择“手机号验证码登录”方式。感谢贵司的支持与配合！
+${welcomeSignName}`;
+}
+
+export function createPurveyorWelcomeSms(
+  env: Pick<Env, "nodeEnv" | "sms" | "purveyor">,
+  smsFetch?: SmsTransportOptions["fetch"],
+) {
+  if (env.nodeEnv !== "production") return undefined;
+  const sms = env.sms && {
+    transport: createSmsTransport({ config: env.sms, clock: { now: Date.now }, fetch: smsFetch }),
+    timeoutMs: env.sms.timeoutMs,
+  };
+  return async (mobile: string, name: string) => {
+    if (!sms) throw new Error("Production welcome SMS is not configured");
+    const response = await sms.transport.sendMessage(
+      mobile,
+      getPurveyorWelcomeMessage(name, env.purveyor),
+      AbortSignal.timeout(sms.timeoutMs),
+    );
+    await response.body?.cancel().catch(() => undefined);
+  };
 }
 
 export interface CreateIntegrationApiOptions {
@@ -227,7 +247,6 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     });
     router.route("/", createPublicDelegationRoute(personal, subjectAccess.authenticate));
 
-    const sms = env.sms && createSmsTransport({ config: env.sms, clock: { now: Date.now }, fetch: options.smsFetch });
     const registerPurveyorContact = createRegisterPurveyorContactUseCase({
       uow,
       uuid: randomUUID,
@@ -235,14 +254,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
       invalidateSubjectAccess: sessionStack.store.invalidate,
-      sendWelcomeSms:
-        env.nodeEnv === "production"
-          ? async (mobile, name) => {
-              if (!sms) throw new Error("Production welcome SMS is not configured");
-              const response = await sms.sendMessage(mobile, getPurveyorWelcomeMessage(name));
-              await response.body?.cancel().catch(() => undefined);
-            }
-          : undefined,
+      defaultPositionCode: env.purveyor.defaultPositionCode,
+      sendWelcomeSms: createPurveyorWelcomeSms(env, options.smsFetch),
     });
 
     const organizationService = {

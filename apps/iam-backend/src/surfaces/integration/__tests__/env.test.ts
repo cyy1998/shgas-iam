@@ -46,7 +46,43 @@ describe("Integration API environment", () => {
       IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: " sms-signature ",
     });
 
-    expect(env.sms).toEqual({ smsUrl, signatureKey: "sms-signature" });
+    expect(env.sms).toEqual({ smsUrl, signatureKey: "sms-signature", origin: "SHGAS", timeoutMs: 10_000 });
+  });
+
+  test("uses the existing purveyor welcome defaults when overrides are blank", () => {
+    const env = parseIntegrationApiEnv({
+      ...baseEnv,
+      IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: "",
+      IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: "",
+      IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE: "",
+    });
+
+    expect(env.purveyor).toEqual({
+      portalUrl: "https://tender.shgas.com.cn/tender-portal/",
+      welcomeSignName: "上海燃气有限公司",
+      defaultPositionCode: "P001",
+    });
+  });
+
+  test("parses custom production welcome SMS and purveyor settings", () => {
+    const env = parseIntegrationApiEnv({
+      ...baseEnv,
+      NODE_ENV: "production",
+      IAM_INTEGRATION_API_SMS_URL: "http://sms-gateway/send",
+      IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "sms-signature",
+      IAM_INTEGRATION_API_SMS_ORIGIN: "SUPPLIER",
+      IAM_INTEGRATION_API_SMS_TIMEOUT_MS: "4400",
+      IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: "http://purveyor-portal/register/",
+      IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: " Example Co ",
+      IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE: "PARTNER",
+    });
+
+    expect(env.sms).toMatchObject({ origin: "SUPPLIER", timeoutMs: 4400 });
+    expect(env.purveyor).toEqual({
+      portalUrl: "http://purveyor-portal/register/",
+      welcomeSignName: "Example Co",
+      defaultPositionCode: "PARTNER",
+    });
   });
 
   test("defaults to development and treats blank hostname and SMS settings as unset", () => {
@@ -121,6 +157,8 @@ describe("Integration API environment", () => {
     ["IAM_INTEGRATION_API_LOG_FORMAT", "text"],
     ["IAM_INTEGRATION_API_HOSTNAME", "bad/hostname"],
     ["IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
+    ["IAM_INTEGRATION_API_SMS_TIMEOUT_MS", "0"],
+    ["IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL", "ftp://purveyor.example.test/"],
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseIntegrationApiEnv({ ...baseEnv, [key]: value })).toThrow(key);
   });

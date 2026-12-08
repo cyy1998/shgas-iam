@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { createWechatQrMobileUseCase } from "@backend/identity/authentication/wechat-qr";
 import { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
 import {
   createWechatQrDesktopRouter,
@@ -51,20 +52,23 @@ function desktopFixture() {
   return { router, inspect, startDesktop, authorize };
 }
 
-function mobileFixture() {
+function mobileFixture(brandName?: string) {
   const decideMobile = mock(async () => true);
-  const router = createWechatQrMobileRouter({
-    publicOrigin: mobileOrigin,
-    startMobile: unreachable,
-    finishMobile: unreachable,
-    readConfirmation: async () => ({
-      requestId,
-      identity: { kind: "member", wxId: "member" },
-      applicationName: untrustedName,
-      device: untrustedDevice,
-    }),
-    decideMobile,
-  });
+  const router = createWechatQrMobileRouter(
+    {
+      publicOrigin: mobileOrigin,
+      startMobile: unreachable,
+      finishMobile: unreachable,
+      readConfirmation: async () => ({
+        requestId,
+        identity: { kind: "member", wxId: "member" },
+        applicationName: untrustedName,
+        device: untrustedDevice,
+      }),
+      decideMobile,
+    },
+    brandName,
+  );
   const cookie = `__Host-wecom_confirm_${flowId}=${proof}`;
   function decide(headers: HeadersInit, body = `flow=${flowId}&action=confirm`) {
     const requestHeaders = new Headers(headers);
@@ -115,8 +119,9 @@ test("mobile decisions reject cross-origin requests and accept a no-referrer for
   expect(decideMobile).toHaveBeenCalledWith({ flowId, proof, action: "confirm" });
 });
 
-test("mobile confirmation escapes app and device names and sends a restrictive CSP", async () => {
-  const { router, cookie } = mobileFixture();
+test("mobile confirmation escapes app, device and brand names and sends a restrictive CSP", async () => {
+  const brandName = "Example <IAM> & Co";
+  const { router, cookie } = mobileFixture(brandName);
   const response = await router.request(`${mobileOrigin}/confirm/${flowId}`, { headers: { Cookie: cookie } });
   expect(response.status).toBe(200);
   expect(response.headers.get("Content-Type")).toStartWith("text/html");
@@ -128,8 +133,46 @@ test("mobile confirmation escapes app and device names and sends a restrictive C
   const html = await response.text();
   expect(html).toContain("&lt;b title=&quot;example&quot;&gt;App &amp; Company&lt;/b&gt;");
   expect(html).toContain("&lt;phone&gt;");
+  expect(html).toContain("<title>确认企业微信登录 · Example &lt;IAM&gt; &amp; Co</title>");
   expect(html).not.toContain(untrustedName);
   expect(html).not.toContain(untrustedDevice);
+  expect(html).not.toContain(brandName);
+});
+
+test("starts mobile authorization at the configured OAuth endpoint", async () => {
+  const callbackUrl = `${mobileOrigin}/sso/wechat-qr/mobile/callback`;
+  const qr = createWechatQrMobileUseCase({
+    config: {
+      corpId: "test-corp",
+      agentId: "123",
+      callbackUrl,
+      oauthAuthorizeUrl: "https://wechat.example.test/oauth",
+    },
+    state: {
+      startAuthorization: async () => ({ state: flowId, proof }),
+      consumeAuthorization: unreachable,
+      prepareConfirmation: unreachable,
+      readConfirmation: unreachable,
+      decide: unreachable,
+    },
+    directory: { findRegisteredMember: unreachable, findRegisteredExternalIdentity: unreachable },
+    wechat: { getQrIdentity: unreachable },
+  });
+  const response = await createWechatQrMobileRouter(qr).request(`${mobileOrigin}/${requestId}`);
+
+  expect(response.status).toBe(302);
+  const url = new URL(response.headers.get("Location") ?? "");
+  expect(url.origin).toBe("https://wechat.example.test");
+  expect(url.pathname).toBe("/oauth");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    appid: "test-corp",
+    agentid: "123",
+    redirect_uri: callbackUrl,
+    response_type: "code",
+    scope: "snsapi_base",
+    state: flowId,
+  });
+  expect(url.hash).toBe("#wechat_redirect");
 });
 
 test("desktop binding routes enforce their body limit before reading session state", async () => {

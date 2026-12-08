@@ -15,6 +15,7 @@ interface RegisterPurveyorContactDeps {
   recordUserDocumentChanges: (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) => Promise<void>;
   invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   sendWelcomeSms?: (mobile: string, name: string) => Promise<void>;
+  defaultPositionCode?: string;
   uuid: () => string;
   uow: SourceUnitOfWork;
 }
@@ -37,9 +38,10 @@ class ConcurrentContactDisappearedError extends Error {}
 async function requirePurveyorPlacement(
   facts: Pick<ReturnType<typeof bindPurveyorFacts>, "getPositionByCode" | "getOrganizationByCode">,
   orgCode: string,
+  positionCode: string,
 ) {
   const [position, organization] = await Promise.all([
-    facts.getPositionByCode("P001"),
+    facts.getPositionByCode(positionCode),
     facts.getOrganizationByCode(orgCode),
   ]);
   if (organization === null) {
@@ -52,6 +54,8 @@ async function requirePurveyorPlacement(
 }
 
 export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorContactDeps, bindFacts = bindPurveyorFacts) {
+  const { defaultPositionCode = "P001" } = deps;
+
   async function execute(
     input: RegisterPurveyorContactInput,
     options: RegisterPurveyorContactOptions,
@@ -66,7 +70,7 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
           const existingUser = await facts.getUserByMobile(mobile);
           if (existingUser === null) throw new ConcurrentContactDisappearedError();
 
-          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
+          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode, defaultPositionCode);
           const existingEmployment = await facts.getEmploymentByUserOrgPosId(
             existingUser.id,
             organization.id,
@@ -92,7 +96,7 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
             if (existingUser !== null) throw new ConcurrentContactAppearedError();
           }
 
-          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode);
+          const { position, organization } = await requirePurveyorPlacement(facts, input.orgCode, defaultPositionCode);
 
           const user = await facts.setUser({
             username: input.username,

@@ -10,6 +10,7 @@ import {
   nonEmptyStringWithDefault,
   optionalBooleanString,
   optionalHostnameString,
+  optionalHttpUrlString,
   optionalNonEmptyString,
   parseEnvSchema,
   portString,
@@ -82,6 +83,9 @@ const RawEnvSchema = z
     IAM_AUTH_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
     IAM_AUTH_API_SMS_SIGNATURE_KEY: nonEmptyString(),
     IAM_AUTH_API_SMS_URL: httpUrlString(),
+    IAM_AUTH_API_SMS_ORIGIN: nonEmptyStringWithDefault("SHGAS"),
+    IAM_AUTH_API_SMS_TIMEOUT_MS: intString({ default: 10_000, min: 1 }),
+    IAM_AUTH_API_SMS_SUCCESS_CODE: nonEmptyStringWithDefault("0000"),
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: smsPeppers(),
     IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION: nonEmptyStringWithDefault("v1"),
     IAM_AUTH_API_SMS_OTP_TTL_SECONDS: intString({ default: 300, min: 1, max: 86_400 }),
@@ -97,6 +101,11 @@ const RawEnvSchema = z
       .pipe(z.array(trustedProxyCidr)),
     IAM_AUTH_API_WECHAT_CORP_ID: nonEmptyString(),
     IAM_AUTH_API_WECHAT_CORP_SECRET: nonEmptyString(),
+    IAM_AUTH_API_WECHAT_API_BASE_URL: optionalHttpUrlString().transform((url) => url ?? "https://qyapi.weixin.qq.com"),
+    IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL: optionalHttpUrlString().transform(
+      (url) => url ?? "https://open.weixin.qq.com/connect/oauth2/authorize",
+    ),
+    IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS: intString({ default: 8_000, min: 1 }),
     IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: z
       .string()
       .optional()
@@ -111,6 +120,7 @@ const RawEnvSchema = z
     NODE_ENV: backendEnvFields.nodeEnv,
     IAM_AUTH_API_REDIS_URL: backendEnvFields.redisUrl,
     IAM_AUTH_API_SSO_ORIGIN: httpOriginString(),
+    IAM_AUTH_API_BRAND_NAME: nonEmptyStringWithDefault("上海燃气 IAM"),
     IAM_AUTH_API_COOKIE_SECURE: optionalBooleanString(),
     IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
     IAM_AUTH_API_LOG_LEVEL: backendEnvFields.logLevel,
@@ -260,10 +270,16 @@ export interface Env extends Record<string, unknown> {
     sms: {
       url: string;
       signatureKey: string;
+      origin: string;
+      timeoutMs: number;
+      successCode: string;
     };
     wechat: {
       corpId: string;
       corpSecret: string;
+      apiBaseUrl: string;
+      oauthAuthorizeUrl: string;
+      timeoutMs: number;
       qr: {
         desktop: { mobileOrigin: string } | null;
         mobile: { agentId: string; callbackUrl: string } | null;
@@ -272,6 +288,7 @@ export interface Env extends Record<string, unknown> {
   };
   sso: {
     origin: string;
+    brandName: string;
     cookieSecure: boolean;
     projectionRetryAfterSeconds: number;
   };
@@ -336,10 +353,16 @@ function toApiEnv(raw: RawEnv): Env {
       sms: {
         url: raw.IAM_AUTH_API_SMS_URL,
         signatureKey: raw.IAM_AUTH_API_SMS_SIGNATURE_KEY,
+        origin: raw.IAM_AUTH_API_SMS_ORIGIN,
+        timeoutMs: raw.IAM_AUTH_API_SMS_TIMEOUT_MS,
+        successCode: raw.IAM_AUTH_API_SMS_SUCCESS_CODE,
       },
       wechat: {
         corpId: raw.IAM_AUTH_API_WECHAT_CORP_ID,
         corpSecret: raw.IAM_AUTH_API_WECHAT_CORP_SECRET,
+        apiBaseUrl: raw.IAM_AUTH_API_WECHAT_API_BASE_URL,
+        oauthAuthorizeUrl: raw.IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL,
+        timeoutMs: raw.IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS,
         qr: {
           desktop: mobileOrigin ? { mobileOrigin } : null,
           mobile: agentId && callbackUrl ? { agentId, callbackUrl } : null,
@@ -348,6 +371,7 @@ function toApiEnv(raw: RawEnv): Env {
     },
     sso: {
       origin: raw.IAM_AUTH_API_SSO_ORIGIN,
+      brandName: raw.IAM_AUTH_API_BRAND_NAME,
       cookieSecure: raw.IAM_AUTH_API_COOKIE_SECURE ?? raw.IAM_AUTH_API_SSO_ORIGIN.startsWith("https:"),
       projectionRetryAfterSeconds: raw.IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS,
     },

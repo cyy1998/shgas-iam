@@ -33,6 +33,43 @@ describe("Auth API environment", () => {
     expect(env.loginCredential.privateKeysByKid["2026-05-primary"]).toBe("private-key");
   });
 
+  test("defaults external integrations and the mobile page brand", () => {
+    const env = parseAuthApiEnv(validEnv());
+
+    expect(env.sso.brandName).toBe("上海燃气 IAM");
+    expect(env.integrations).toMatchObject({
+      sms: { origin: "SHGAS", timeoutMs: 10_000, successCode: "0000" },
+      wechat: {
+        apiBaseUrl: "https://qyapi.weixin.qq.com",
+        oauthAuthorizeUrl: "https://open.weixin.qq.com/connect/oauth2/authorize",
+        timeoutMs: 8_000,
+      },
+    });
+  });
+
+  test("parses custom SMS, WeChat and mobile page settings", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_BRAND_NAME: " Example IAM ",
+      IAM_AUTH_API_SMS_ORIGIN: " EXAMPLE ",
+      IAM_AUTH_API_SMS_TIMEOUT_MS: "4200",
+      IAM_AUTH_API_SMS_SUCCESS_CODE: "0012",
+      IAM_AUTH_API_WECHAT_API_BASE_URL: "http://wechat-gateway/wecom",
+      IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL: "https://wechat.example.test/authorize",
+      IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS: "2200",
+    });
+
+    expect(env.sso.brandName).toBe("Example IAM");
+    expect(env.integrations).toMatchObject({
+      sms: { origin: "EXAMPLE", timeoutMs: 4200, successCode: "0012" },
+      wechat: {
+        apiBaseUrl: "http://wechat-gateway/wecom",
+        oauthAuthorizeUrl: "https://wechat.example.test/authorize",
+        timeoutMs: 2200,
+      },
+    });
+  });
+
   test("uses numeric defaults when environment overrides are blank", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
@@ -67,6 +104,10 @@ describe("Auth API environment", () => {
     ["IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD", "3failures"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "3"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "32"],
+    ["IAM_AUTH_API_SMS_TIMEOUT_MS", "0"],
+    ["IAM_AUTH_API_WECHAT_API_BASE_URL", "ftp://wechat.example.test"],
+    ["IAM_AUTH_API_WECHAT_OAUTH_AUTHORIZE_URL", "authorize"],
+    ["IAM_AUTH_API_WECHAT_REQUEST_TIMEOUT_MS", "-1"],
   ])("rejects %s=%s", (key, value) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
   });
@@ -206,7 +247,7 @@ describe("Auth API environment", () => {
       IAM_AUTH_API_SMS_SIGNATURE_KEY: " sms-signature ",
     });
 
-    expect(env.integrations.sms).toEqual({ url, signatureKey: "sms-signature" });
+    expect(env.integrations.sms).toMatchObject({ url, signatureKey: "sms-signature" });
   });
 
   test.each(["development", "test", "production"])("requires both SMS settings in %s", (nodeEnv) => {

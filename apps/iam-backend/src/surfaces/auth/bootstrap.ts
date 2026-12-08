@@ -165,15 +165,27 @@ function createAuthApiRoutes(options: {
   const clock = createRuntimeClock();
   const random = createRuntimeRandom();
   const cap = createCapClient({ redis, clock });
+  const { sms: smsConfig, wechat: wechatConfig } = env.integrations;
   const sms = createSmsClient({
     fetch: integrationFetch?.sms,
     clock,
-    config: { smsUrl: env.integrations.sms.url, signatureKey: env.integrations.sms.signatureKey },
+    config: {
+      smsUrl: smsConfig.url,
+      signatureKey: smsConfig.signatureKey,
+      origin: smsConfig.origin,
+      timeoutMs: smsConfig.timeoutMs,
+      successCode: smsConfig.successCode,
+    },
   });
   const wechat = createWechatClient({
     fetch: integrationFetch?.wechat,
     redis,
-    config: { corpId: env.integrations.wechat.corpId, corpSecret: env.integrations.wechat.corpSecret },
+    config: {
+      corpId: wechatConfig.corpId,
+      corpSecret: wechatConfig.corpSecret,
+      apiBaseUrl: wechatConfig.apiBaseUrl,
+      timeoutMs: wechatConfig.timeoutMs,
+    },
   });
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
   const uow = createSourceUnitOfWork(db, logger);
@@ -460,14 +472,14 @@ function createAuthApiRoutes(options: {
   };
 
   function createWechatQrRoutes() {
-    const { qr, corpId } = env.integrations.wechat;
+    const { qr, corpId, oauthAuthorizeUrl } = wechatConfig;
     if (!qr.desktop && !qr.mobile) return;
 
     const state = createWechatQrState(redis, env.sessionKernel.namespace);
     const mobile = qr.mobile
       ? createWechatQrMobileRouter(
           createWechatQrMobileUseCase({
-            config: { ...qr.mobile, corpId },
+            config: { ...qr.mobile, corpId, oauthAuthorizeUrl },
             state,
             wechat,
             directory: {
@@ -475,6 +487,7 @@ function createAuthApiRoutes(options: {
               findRegisteredExternalIdentity: userRepository.findRegisteredWechatExternalIdentity,
             },
           }),
+          env.sso.brandName,
         )
       : undefined;
     if (!qr.desktop) return { mobile };

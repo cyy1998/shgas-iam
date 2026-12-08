@@ -9,16 +9,16 @@ export class SmsGatewayHttpError extends Error {
 
 export interface SmsTransportOptions {
   clock: { now: () => number };
-  config: { smsUrl: string; signatureKey: string };
+  config: { smsUrl: string; signatureKey: string; origin?: string };
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 export function createSmsTransport({ clock, config, fetch: fetchMessage = fetch }: SmsTransportOptions) {
+  const origin = config.origin ?? "SHGAS";
   return {
     async sendMessage(mobile: string, message: string, signal?: AbortSignal): Promise<Response> {
       signal?.throwIfAborted();
       const timestamp = Math.floor(clock.now() / 1000);
-      const origin = "SHGAS";
       const signature = createHmac("sha256", config.signatureKey)
         .update(`${timestamp}${origin}${mobile}${message}`)
         .digest("hex");
