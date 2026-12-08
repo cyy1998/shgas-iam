@@ -89,7 +89,7 @@ Authorization: Bearer {access_token}
 
 - **端点约束**。Token 错误返回标准 OAuth JSON 并带 `Cache-Control: no-store`。Basic 认证收到 `401` 时附 `WWW-Authenticate`。`503` 附 `Retry-After`。UserInfo 支持 `GET` 和 `POST`。凭据通过 `Authorization: Bearer` 或 `POST` form 的单个 `access_token` 发送，每次请求只使用一种方式。query 中的 `access_token` 会被拒绝。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）并保留会话，Discovery、JWKS 与 IAM 退出仍可用。
 - **CORS 行为**。授权端点通过浏览器导航访问。Discovery 和 JWKS 回显 `Origin`。Token 仅对 Public Client 已登记的 HTTP(S) 回调 origin 返回 `Access-Control-Allow-Origin`。UserInfo 对两类 Client 均按 Token 所属应用当前登记的 HTTP(S) 回调 origin 放行。实际请求来自未登记 origin 时仍按协议处理，响应省略 `Access-Control-Allow-Origin`，浏览器据此限制跨域读取。Token 与 UserInfo 的预检返回 `204`，实际响应仍检查 Client 和 origin。
-- **兑换失败**。兑换失败或结果未知时，弃用旧 Code 并重新授权。Public Client 的失败保留原 `ClientSession`。短期 `code-used` 记录用于识别重放并仅尝试撤销该 Code 签发的 Access Token。Confidential Client 通过凭据认证并消费且确认原 Code 后，若 Token 保存前失败或 Token 补偿结果未知，可能触发原 `ClientSession` 的有界撤销。维护中和消费前参数错误保留会话。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **兑换失败**。Public 与 Confidential Client 使用相同规则。认证、维护状态和请求参数格式在消费前检查。Code 消费后若校验失败，须重新授权。检测到重放时，IAM 仅尝试撤销该 Code 签发的 Access Token。保存或交付 Token 失败时，IAM 尝试删除该枚 Token，只有补偿结果未知时才有界尝试撤销原 `ClientSession`。兑换结果未知时，弃用旧 Code 并重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 
 ## 退出确认与取消
 

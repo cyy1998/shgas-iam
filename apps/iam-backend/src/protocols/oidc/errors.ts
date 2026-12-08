@@ -18,7 +18,7 @@ export type OidcCodeConsumption = "not_attempted" | "consumed" | "missing" | "un
 
 export type OidcExchangeEffect =
   | { kind: "none" }
-  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" | "unknown" }
+  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
   | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" }
   | { kind: "client_session_revoked"; revocation: RevocationResult };
 

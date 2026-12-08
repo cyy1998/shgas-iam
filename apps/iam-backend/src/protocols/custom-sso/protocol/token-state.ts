@@ -67,5 +67,12 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
       const result = await execute(CAS_DEL_LUA, `${prefix}token:${tokenDigest(bearer)}`, JSON.stringify(record));
       return z.enum(["removed", "missing", "replaced"]).parse(result);
     },
+    async revokeByDigest(digestValue: string) {
+      if (!/^[a-f0-9]{64}$/u.test(digestValue)) throw new CustomSsoStateUnavailableError("corrupt");
+      const result = await execute("return redis.call('DEL',KEYS[1])", `${prefix}token:${digestValue}`);
+      if (result === 1) return "removed";
+      if (result === 0) return "missing";
+      throw new CustomSsoStateUnavailableError("corrupt");
+    },
   };
 }

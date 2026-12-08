@@ -341,26 +341,13 @@ test("post-authentication wrapped invalid-client rejections do not count toward 
   }
 
   f.exchange.mockRejectedValueOnce(
-    new CustomSsoExchangeFailure(
-      new InvalidSsoClientError(),
-      "not_attempted",
-      {
-        status: "terminated",
-        target: {
-          kind: "clientSession",
-          id: randomUUID(),
-          instance: randomUUID(),
-          userSessionId: randomUUID(),
-          subjectIdentifier: randomUUID(),
-          clientId: "client",
-        },
-      },
-      "not_attempted",
-    ),
+    new CustomSsoExchangeFailure(new InvalidSsoClientError(), "not_attempted", { kind: "none" }),
   );
   const failure = await f.app.request("/token", f.tokenRequest());
   expect(failure.status).toBe(400);
-  expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+  expect(failure.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+  expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(failure.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
   expect((await f.app.request("/token", f.tokenRequest())).status).toBe(200);
 });
 

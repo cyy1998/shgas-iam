@@ -19,7 +19,7 @@ UserSession 表示固定期限的根登录，ClientSession 表示根登录与单
 
 ## 一次消费、失败撤销与直接 Token 定位
 
-- **Code 单次消费**。Code 消费后成败均不恢复，省去 reservation 与持久恢复。Custom SSO 经持有 Secret 的服务端调用 `POST /sso/token`，在通过认证并定位原 `ClientSession` 后兑换失败时有界尝试撤销该会话。见 [ADR-0064](0064-unify-custom-sso-callbacks-with-gateway-plugin.md)。
-- **OIDC 重放与交付补偿**。Redis 在原 Code 期限内以 `code-used` 记录其签发的 Access Token 摘要。识别到已兑换的 Code 时返回 `invalid_grant`，并有界尝试仅撤销该枚 Access Token。保存或交付 Token 失败时用 `token-state.remove` 按原记录执行 CAS 补偿。参见 [RFC 6749 § 4.1.2](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2)。
-- **OIDC 应用会话撤销条件**。仅通过凭据认证的 Confidential Client 在消费并确认原 Code 后，若进入 Token 保存前失败，或 Token 补偿结果未知，才有界尝试撤销原 `ClientSession`。Public Client、客户端凭据未通过、未知 Code、Maintenance 与消费前参数错误均保留 `ClientSession`。
+- **Code 单次消费**。OIDC Public、OIDC Confidential 与 Custom SSO 使用相同规则。客户端认证、应用状态、请求参数与会话定位检查通过后，Redis 原子取出并删除 Code。消费后到保存 Token 前，校验、资料投影或签名失败会保留原 `ClientSession`，已消费的 Code 须重新授权取得。
+- **Code 重放**。Redis 在原 Code 期限内以 `code-used` 保存对应 Token 的摘要。识别到重放时拒绝兑换，并有界尝试只撤销该枚 Token。原 `ClientSession` 及其他 Token 保留。参见 [RFC 6749 § 4.1.2](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2)。
+- **保存与交付失败**。Token 保存、重放记录保存或交付失败时，按原 Token 记录执行有界 CAS 删除。结果为 `removed`、`missing` 或 `replaced` 时保留原 `ClientSession`。仅在补偿结果为 `unknown` 时，有界尝试撤销兑换时观察到的原 `ClientSession` 实例。
 - **Bearer 摘要直接定位**：使用随机 bearer 摘要直接定位 Token 状态（内部 Token ID 与 bearer 分离），省去正向查找表，接受随机唯一性与防覆盖边界。

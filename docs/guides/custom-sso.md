@@ -95,7 +95,11 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换会清除该 Client Code 和来源 IP 的失败记录。
 
-其他兑换失败、返回 `500` 或 `503`、结果未知时，弃用旧 Code 并重新授权。IAM 验证 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。在通过凭据认证并定位原应用会话后，IAM 会对失败（含 Maintenance 和已消费 Code）有界尝试撤销原 `ClientSession`，可能使该会话的旧 Token 失效。可选响应头 `X-IAM-Code-Consumption`、`X-IAM-Client-Session-Revocation` 和 `X-IAM-Token-Compensation` 用于排障。仅在收到明确结果时确认撤销成功。
+IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。消费后核对 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
+
+识别到 Code 重放时，IAM 只尝试撤销该 Code 签发的 Token。保存或交付 Token 失败时，IAM 尝试删除该枚 Token，仅在补偿结果未知时尝试撤销原 `ClientSession`。
+
+可选响应头 `X-IAM-Code-Consumption` 表示消费结果。`X-IAM-Token-Compensation` 表示 Token 补偿或重放撤销的结果。`X-IAM-Client-Session-Revocation` 表示原应用会话的撤销结果。
 
 ## APISIX 网关回调
 

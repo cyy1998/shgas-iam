@@ -12,6 +12,25 @@ return {value, t[1]*1000 + math.floor(t[2]/1000)}
 
 export const SET_PXAT_NX_LUA = "return redis.call('SET',KEYS[1],ARGV[1],'PXAT',ARGV[2],'NX')";
 
+export const TAKE_CODE_LUA = `
+local function takeCode()
+  ${GETDEL_WITH_TIME_LUA}
+end
+local code = takeCode()
+if code then return {'code', code[1], code[2]} end
+local t = redis.call('TIME')
+local now = t[1]*1000 + math.floor(t[2]/1000)
+local tombstone = redis.call('GET', KEYS[2])
+if tombstone then return {'replayed', tombstone, now} end
+return {'missing', '', now}
+`;
+
+export const SAVE_CODE_TOMBSTONE_LUA = `
+local t = redis.call('TIME')
+if tonumber(ARGV[2]) <= t[1]*1000 + math.floor(t[2]/1000) then return 'expired' end
+${SET_PXAT_NX_LUA}
+`;
+
 export const SET_PX_WITH_TIME_NX_LUA = `
 local t = redis.call('TIME')
 local value = cjson.decode(ARGV[1])

@@ -3,10 +3,11 @@ import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
   CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
-  GETDEL_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SAVE_CODE_TOMBSTONE_LUA,
   SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
+  TAKE_CODE_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
@@ -63,25 +64,6 @@ const takeCodeResultSchema = z.tuple([
   z.string(),
   z.number().int().nonnegative(),
 ]);
-
-const TAKE_CODE_LUA = `
-local function takeCode()
-  ${GETDEL_WITH_TIME_LUA}
-end
-local code = takeCode()
-if code then return {'code', code[1], code[2]} end
-local t = redis.call('TIME')
-local now = t[1]*1000 + math.floor(t[2]/1000)
-local tombstone = redis.call('GET', KEYS[2])
-if tombstone then return {'replayed', tombstone, now} end
-return {'missing', '', now}
-`;
-
-const SAVE_CODE_TOMBSTONE_LUA = `
-local t = redis.call('TIME')
-if tonumber(ARGV[2]) <= t[1]*1000 + math.floor(t[2]/1000) then return 'expired' end
-${SET_PXAT_NX_LUA}
-`;
 
 export const continuationSchema = z
   .object({

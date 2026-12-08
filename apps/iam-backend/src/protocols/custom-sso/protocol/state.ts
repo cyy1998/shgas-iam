@@ -4,8 +4,10 @@ import {
   CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SAVE_CODE_TOMBSTONE_LUA,
   SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
+  TAKE_CODE_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
@@ -39,6 +41,18 @@ export const codeRecordSchema = acceptedSchema.safeExtend({
   expiresAt: z.number().int().positive(),
 });
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
+const codeTombstoneSchema = z
+  .object({
+    version: z.literal(1),
+    tokenDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+const takeCodeResultSchema = z.tuple([
+  z.enum(["code", "replayed", "missing"]),
+  z.string(),
+  z.number().int().nonnegative(),
+]);
 const pendingAuthorizationSchema = acceptedSchema.safeExtend({
   reauthFrom: z
     .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
@@ -72,30 +86,48 @@ export function parseAuthorizationCode(code: string) {
   return { codeId, userSessionId, clientSessionId };
 }
 
-/** All state is owned by this protocol. No legacy namespace or consumed record is read. */
+type CodeLocator = NonNullable<ReturnType<typeof parseAuthorizationCode>>;
+
+export function codeDigest(clientCode: string, { codeId, userSessionId, clientSessionId }: CodeLocator) {
+  return digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]));
+}
+
+/** The protocol owns these records. Each Code key includes its Client and both session IDs. */
 export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: string) {
   const { prefix, execute } = createCustomSsoStateRedis(redis, namespace);
-  const codeKey = (clientCode: string, userSessionId: string, clientSessionId: string, codeId: string) =>
-    `${prefix}code:${digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]))}`;
+  const codeKey = (clientCode: string, locator: CodeLocator) => `${prefix}code:${codeDigest(clientCode, locator)}`;
   const continuationKey = (handle: string) => `${prefix}continuation:${digest(handle)}`;
   return {
-    async consumeCode(record: CustomSsoCodeRecord) {
-      const key = codeKey(record.clientCode, record.userSessionId, record.clientSessionId, record.codeId);
-      const result = await execute(
-        `local v=redis.call('GET',KEYS[1]); if not v then return 'missing' end; if v~=ARGV[1] then return 'changed' end; local t=redis.call('TIME'); if tonumber(ARGV[2])<=t[1]*1000+math.floor(t[2]/1000) then return 'missing' end; redis.call('DEL',KEYS[1]); return 'consumed'`,
-        key,
-        JSON.stringify(record),
-        String(record.expiresAt),
-      );
-      if (result !== "consumed" && result !== "missing" && result !== "changed")
+    async takeCode(clientCode: string, locator: CodeLocator) {
+      const keyDigest = codeDigest(clientCode, locator);
+      const result = await execute(TAKE_CODE_LUA, [`${prefix}code:${keyDigest}`, `${prefix}code-used:${keyDigest}`]);
+      try {
+        const [kind, raw, now] = takeCodeResultSchema.parse(result);
+        if (kind === "code") return { kind, raw, now } as const;
+        if (kind === "replayed") {
+          const tombstone = codeTombstoneSchema.parse(JSON.parse(raw));
+          if (tombstone.expiresAt > now) return { kind, tokenDigest: tombstone.tokenDigest } as const;
+        }
+        return { kind: "missing" } as const;
+      } catch {
         throw new CustomSsoStateUnavailableError("corrupt");
-      return result;
+      }
+    },
+    async saveCodeTombstone(record: CustomSsoCodeRecord, tokenDigest: string) {
+      const value = codeTombstoneSchema.parse({ version: 1, tokenDigest, expiresAt: record.expiresAt });
+      const result = await execute(
+        SAVE_CODE_TOMBSTONE_LUA,
+        `${prefix}code-used:${codeDigest(record.clientCode, record)}`,
+        JSON.stringify(value),
+        String(value.expiresAt),
+      );
+      if (result !== "OK" && result !== "expired") throw new CustomSsoStateUnavailableError();
     },
     async saveCode(record: CustomSsoCodeRecord) {
       const value = codeRecordSchema.parse(record);
       const result = await execute(
         SET_PXAT_NX_LUA,
-        codeKey(value.clientCode, value.userSessionId, value.clientSessionId, value.codeId),
+        codeKey(value.clientCode, value),
         JSON.stringify(value),
         String(value.expiresAt),
       );
@@ -105,10 +137,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       const locator = parseAuthorizationCode(code);
       if (!locator) return null;
       const { codeId, userSessionId, clientSessionId } = locator;
-      const raw = await execute(
-        "return redis.call('GET', KEYS[1])",
-        codeKey(clientCode, userSessionId, clientSessionId, codeId),
-      );
+      const raw = await execute("return redis.call('GET', KEYS[1])", codeKey(clientCode, locator));
       if (raw === null) return null;
       try {
         const record = codeRecordSchema.parse(JSON.parse(String(raw)));

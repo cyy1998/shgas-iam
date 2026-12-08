@@ -31,7 +31,7 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 
 - **入口隔离**。多入口部署通过独立配置的 SSO API 实例提供各自的 OIDC issuer。接入方须固定入口。OA 与微信可信登录的源应用和目标应用可不同。
 - **协议重认证**。OIDC 与 Custom SSO 在 `prompt=login` 或 `max_age` 要求更新认证时展示登录表单。OIDC 的 `id_token_hint` 与当前主体不一致时也要求登录。静默请求 `prompt=none` 需要登录时返回 `login_required`，Custom SSO 将错误直接送达 `redirectUrl`。会话更新规则见[登录与应用会话](login-and-session.md#登录与应用会话)。
-- **一次消费与失败撤销**。Code 仅可消费一次。兑换失败或结果未知时，返回应用重新授权。OIDC Public Client 的兑换失败保留 `ClientSession`，识别到 Code 重放时仅尝试撤销对应 Access Token。OIDC Confidential Client 的会话撤销条件与 Custom SSO 的失败补偿见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **一次消费与失败补偿**。OIDC 和 Custom SSO 的 Code 均只消费一次。重放时仅尝试撤销该 Code 签发的 Token。只有兑换失败后 Token 补偿结果未知时，IAM 才尝试撤销原 `ClientSession`。Code 已消费或结果未知时，返回应用重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 - **Custom SSO 回调与兑换**。IAM 从 Client 的 `callbackEndpoints` 选择并绑定回调地址。应用后端或 APISIX 的 `iam-sso-callback` 插件接收 Code，再使用 SSO Secret 调用 `POST /sso/token`。网关插件把会话 Cookie 写入回调所在域。
 - **登录续接**。需要登录时，Custom SSO 将原授权参数保存在服务端，并通过 `/portal/login?ssoReturn=…` 交付一个续接句柄。登录后浏览器访问 `GET /sso/resume?ssoReturn=…` 完成原授权。OIDC 使用 `oidcReturn` 和 `GET /oidc/resume`。
 - **企微扫码续接**。桌面浏览器经同源 `GET /api/iam/auth/capabilities` 确认扫码已启用，再访问 Auth API 的 `/api/iam/auth/wechat-qr*`。桌面请求的续接参数为 `protocol=custom_sso&ssoReturn=…` 或 `protocol=oidc&oidcReturn=…`。SSO API 将配套的 `custom_sso_continuation` 和 `oidc_interaction_binding` Cookie 设为 `Path=/`，浏览器可将 Cookie 发给同源 Auth API。手机访问公网 HTTPS 的 `/sso/wechat-qr/mobile/*`，该入口可与桌面入口共用实例或独立部署。

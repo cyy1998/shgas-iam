@@ -20,7 +20,14 @@ import { InvalidSsoClientError } from "../authorization.error";
 import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
-import { type CustomSsoCodeRecord, createCustomSsoState, parseAuthorizationCode, randomHandle } from "./state";
+import {
+  type CustomSsoCodeRecord,
+  codeDigest,
+  codeRecordSchema,
+  createCustomSsoState,
+  parseAuthorizationCode,
+  randomHandle,
+} from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import {
   authenticateCustomSsoToken,
@@ -28,7 +35,7 @@ import {
   resolvePermittedClientSession,
 } from "./token-authentication";
 import type { CustomSsoTokenRecord } from "./token-state";
-import { createCustomSsoTokenState } from "./token-state";
+import { createCustomSsoTokenState, tokenDigest } from "./token-state";
 
 export interface CustomSsoOperationsOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -50,15 +57,21 @@ export interface CustomSsoExchangeResult {
   subject: CustomSsoSubjectProjection;
   state?: string;
 }
-export type CodeConsumptionOutcome = "not_attempted" | "consumed" | "missing" | "changed" | "corrupt" | "unknown";
+export type CustomSsoCodeConsumption = "not_attempted" | "consumed" | "missing" | "corrupt" | "unknown";
+
+export type CustomSsoExchangeEffect =
+  | { kind: "none" }
+  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
+  | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" }
+  | { kind: "client_session_revoked"; revocation: RevocationResult };
+
 export class CustomSsoExchangeFailure extends Error {
   constructor(
     readonly failure: unknown,
-    readonly consumption: CodeConsumptionOutcome,
-    readonly revocation: RevocationResult,
-    readonly tokenCompensation: "not_attempted" | "removed" | "missing" | "replaced" | "unknown",
+    readonly consumption: CustomSsoCodeConsumption,
+    readonly effect: CustomSsoExchangeEffect,
   ) {
-    super("Custom SSO exchange failed; authorize again");
+    super("Custom SSO exchange failed", { cause: failure });
   }
 }
 /** Complete the exchange; delivery runs inside the same failure/revocation boundary. */
@@ -70,13 +83,15 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
     .min(1)
     .max(5000)
     .parse(options.failureEffectTimeoutMs ?? 1000);
-  async function bounded<T>(effect: Promise<T>, unknown: T): Promise<T> {
+  async function bounded<T>(effect: () => Promise<T>, fallback: T): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        effect,
+        Promise.resolve()
+          .then(effect)
+          .catch(() => fallback),
         new Promise<T>((resolve) => {
-          timer = setTimeout(resolve, failureTimeout, unknown);
+          timer = setTimeout(resolve, failureTimeout, fallback);
         }),
       ]);
     } finally {
@@ -114,65 +129,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
         );
       }
-      function trackCodeDelivery() {
-        let consumption: CodeConsumptionOutcome = "not_attempted";
-        let pendingToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
-        const expiredCode = () => new BadRequestError("Code 已失效，请重新授权");
-
-        return {
-          get consumption() {
-            return consumption;
-          },
-          async readCode(clientCode: string, value: string) {
-            let code: CustomSsoCodeRecord | null;
-            try {
-              code = await codes.readCode(clientCode, value);
-            } catch (error) {
-              consumption = error instanceof CustomSsoStateUnavailableError ? error.outcome : "unknown";
-              throw error;
-            }
-            if (!code) {
-              consumption = "missing";
-              throw expiredCode();
-            }
-            return code;
-          },
-          async consumeCode(code: CustomSsoCodeRecord) {
-            consumption = "unknown";
-            consumption = await codes.consumeCode(code);
-            if (consumption !== "consumed") throw expiredCode();
-          },
-          async issueToken(access: Awaited<ReturnType<typeof permitted>>) {
-            const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
-            if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
-            const { userSession, clientSession } = access.observation;
-            const record: CustomSsoTokenRecord = {
-              version: 2,
-              protocol: "custom_sso",
-              tokenId: randomUUID(),
-              clientCode: clientSession.clientId,
-              userSessionId: userSession.userSessionId,
-              clientSessionId: clientSession.clientSessionId,
-              userSessionInstance: userSession.instance,
-              clientSessionInstance: clientSession.instance,
-              issuedAt: lifetime.issuedAt,
-              expiresAt: lifetime.expiresAt,
-            };
-            const bearer = `cs_${randomHandle()}`;
-            pendingToken = { bearer, record };
-            await tokens.save(bearer, record);
-            return { bearer, ttl: lifetime.remainingSeconds };
-          },
-          async compensateToken(): Promise<CustomSsoExchangeFailure["tokenCompensation"]> {
-            if (!pendingToken) return "not_attempted";
-            try {
-              return await bounded(tokens.remove(pendingToken.bearer, pendingToken.record), "unknown");
-            } catch {
-              return "unknown";
-            }
-          },
-        };
-      }
       return {
         async exchange<T = CustomSsoExchangeResult>(
           input: {
@@ -188,29 +144,86 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
         ): Promise<T | CustomSsoExchangeResult> {
           const authenticated = await options.credentials.authenticate(input.clientCode, input.clientSecret);
           if (!authenticated || authenticated.clientCode !== input.clientCode) throw new InvalidSsoClientError();
+          const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode).catch(
+            (failure: unknown) => {
+              throw new CustomSsoExchangeFailure(failure, "not_attempted", { kind: "none" });
+            },
+          );
+          if (input.invalidParameters || !z.url().safeParse(input.redirectUri).success)
+            throw new CustomSsoExchangeFailure(new BadRequestError(), "not_attempted", { kind: "none" });
           const locator = parseAuthorizationCode(input.code);
-          if (!locator) throw new BadRequestError("非法 Code");
+          if (!locator)
+            throw new CustomSsoExchangeFailure(new BadRequestError("非法 Code"), "not_attempted", { kind: "none" });
           const target = {
             userSessionId: locator.userSessionId,
             clientSessionId: locator.clientSessionId,
             clientId: input.clientCode,
           };
+          let root: Awaited<ReturnType<typeof sessions.observeUserSessionForRevocation>>;
           let located: Awaited<ReturnType<typeof sessions.observeClientSessionForRevocation>>;
           try {
+            root = await sessions.observeUserSessionForRevocation(target.userSessionId);
             located = await sessions.observeClientSessionForRevocation(target);
-          } catch (error) {
-            if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-            throw error;
+          } catch (failure) {
+            throw new CustomSsoExchangeFailure(
+              failure instanceof SessionStorageError ? new SubjectAccessUnavailableError() : failure,
+              "not_attempted",
+              { kind: "none" },
+            );
           }
-          if (located.status !== "resolved") {
-            if (located.status === "corrupt") throw new SubjectAccessUnavailableError();
-            throw new BadRequestError("非法 Code 归属");
+          if (root.status === "corrupt" || located.status === "corrupt")
+            throw new CustomSsoExchangeFailure(new SubjectAccessUnavailableError(), "not_attempted", { kind: "none" });
+          if (
+            root.status !== "resolved" ||
+            located.status !== "resolved" ||
+            root.value.target.subjectIdentifier !== located.value.target.subjectIdentifier
+          ) {
+            throw new CustomSsoExchangeFailure(new BadRequestError("非法 Code 归属"), "not_attempted", {
+              kind: "none",
+            });
           }
-          const delivery = trackCodeDelivery();
+          let taken: Awaited<ReturnType<typeof codes.takeCode>>;
           try {
-            const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode);
-            if (input.invalidParameters || !z.url().safeParse(input.redirectUri).success) throw new BadRequestError();
-            const code = await delivery.readCode(input.clientCode, input.code);
+            taken = await codes.takeCode(input.clientCode, locator);
+          } catch (failure) {
+            const consumption = failure instanceof CustomSsoStateUnavailableError ? failure.outcome : "unknown";
+            throw new CustomSsoExchangeFailure(failure, consumption, { kind: "none" });
+          }
+          if (taken.kind === "missing") {
+            throw new CustomSsoExchangeFailure(new BadRequestError("Code 已失效，请重新授权"), "missing", {
+              kind: "none",
+            });
+          }
+          if (taken.kind === "replayed") {
+            const status = await bounded(() => tokens.revokeByDigest(taken.tokenDigest), "unknown");
+            throw new CustomSsoExchangeFailure(new BadRequestError("Code 已失效，请重新授权"), "missing", {
+              kind: "replay_token_revoked",
+              status,
+            });
+          }
+
+          let code: CustomSsoCodeRecord;
+          try {
+            code = codeRecordSchema.parse(JSON.parse(taken.raw));
+          } catch {
+            throw new CustomSsoExchangeFailure(new CustomSsoStateUnavailableError("corrupt"), "corrupt", {
+              kind: "none",
+            });
+          }
+
+          let pendingToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
+          try {
+            if (
+              code.clientCode !== input.clientCode ||
+              codeDigest(code.clientCode, code) !== codeDigest(input.clientCode, locator) ||
+              code.userSessionInstance !== root.value.target.instance ||
+              code.clientSessionInstance !== located.value.target.instance ||
+              code.issuedAt > taken.now ||
+              code.expiresAt <= taken.now ||
+              code.expiresAt <= code.issuedAt
+            ) {
+              throw new BadRequestError("Code 原实例已失效");
+            }
             if (
               code.redirectUrl !== input.redirectUri ||
               !config.callbackEndpoints.some((endpoint) => new URL(endpoint).href === code.callbackEndpoint)
@@ -224,21 +237,39 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
                 : codeVerifier !== undefined && verifyPkceS256(codeVerifier, code.codeChallenge);
             if (!pkceMatches) throw new BadRequestError("Code PKCE 参数不匹配");
             const access = await permitted(target);
+            const { userSession, clientSession } = access.observation;
             if (
               !matchesSessionInstances(code, access.observation) ||
-              access.observation.clientSession.instance !== located.value.target.instance
+              code.expiresAt > userSession.expiresAt ||
+              code.expiresAt > clientSession.expiresAt
             ) {
               throw new BadRequestError("Code 原实例已失效");
             }
-            await delivery.consumeCode(code);
             const subject = await project(input.clientCode, access, {
               claims: config.subjectClaims,
               includeCustomAttributes: true,
             });
-            const prepared = await delivery.issueToken(access);
+            const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
+            if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
+            const bearer = `cs_${randomHandle()}`;
+            const record: CustomSsoTokenRecord = {
+              version: 2,
+              protocol: "custom_sso",
+              tokenId: randomUUID(),
+              clientCode: clientSession.clientId,
+              userSessionId: userSession.userSessionId,
+              clientSessionId: clientSession.clientSessionId,
+              userSessionInstance: userSession.instance,
+              clientSessionInstance: clientSession.instance,
+              issuedAt: lifetime.issuedAt,
+              expiresAt: lifetime.expiresAt,
+            };
+            pendingToken = { bearer, record };
+            await tokens.save(bearer, record);
+            await codes.saveCodeTombstone(code, tokenDigest(bearer));
             const result = {
-              sid: prepared.bearer,
-              ttl: prepared.ttl,
+              sid: bearer,
+              ttl: lifetime.remainingSeconds,
               subject,
               ...(code.state === undefined ? {} : { state: code.state }),
             };
@@ -267,13 +298,21 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             }
             return deliver ? await deliver(result) : result;
           } catch (failure) {
-            // One exact attempt is the request budget. No background work or signing replay.
-            const revocation = await bounded<RevocationResult>(sessions.revokeObservedClientSession(located.value), {
-              target: located.value.target,
-              status: "unknown",
-            });
-            const compensation = await delivery.compensateToken();
-            throw new CustomSsoExchangeFailure(failure, delivery.consumption, revocation, compensation);
+            let effect: CustomSsoExchangeEffect = { kind: "none" };
+            if (pendingToken) {
+              const { bearer, record } = pendingToken;
+              const status = await bounded(() => tokens.remove(bearer, record), "unknown");
+              if (status === "unknown") {
+                const revocation = await bounded<RevocationResult>(
+                  () => sessions.revokeObservedClientSession(located.value),
+                  { target: located.value.target, status: "unknown" },
+                );
+                effect = { kind: "client_session_revoked", revocation };
+              } else {
+                effect = { kind: "token_compensated", status };
+              }
+            }
+            throw new CustomSsoExchangeFailure(failure, "consumed", effect);
           }
         },
         async logout(bearer: string) {

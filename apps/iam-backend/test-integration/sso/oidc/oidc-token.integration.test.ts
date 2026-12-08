@@ -5,6 +5,7 @@ import { createMaintenanceInventory, createMaintenanceVerifier } from "@backend/
 import type { OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@backend/protocols/oidc/sso";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
+import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { expireRedisKey, oidcFixture as fixture, type OidcFixtureOptions, useSsoRedis } from "../support/sso-testkit";
 
@@ -204,7 +205,7 @@ for (const failure of [
   });
 }
 
-const failures = ["pkce", "missing", "consume-after", "sign", "permission", "payload-expiry"] as const;
+const failures = ["pkce", "missing", "consume-after", "sign", "permission", "payload-expiry", "corrupt"] as const;
 
 test.each(failures)("Confidential OIDC reports %s with the exact exchange effect", async (failure) => {
   const f = await setup({ confidential: true });
@@ -219,20 +220,20 @@ test.each(failures)("Confidential OIDC reports %s with the exact exchange effect
     if (failure === "sign") f.state.signFailure = true;
     if (failure === "permission") f.state.permission = "disabled";
     if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
+    if (failure === "corrupt") await f.oidcState.corruptCode(f.clientId, code);
     const response = await f.exchange(code, extra);
-    const unavailable = failure === "consume-after" || failure === "sign";
+    const unavailable = ["consume-after", "sign", "corrupt"].includes(failure);
     expect(response.status).toBe(unavailable ? 503 : 400);
     expect(await response.json()).toMatchObject({ error: unavailable ? "temporarily_unavailable" : "invalid_grant" });
     expect(response.headers.getSetCookie()).toEqual([]);
     const consumption = failure === "missing" ? "missing" : failure === "consume-after" ? "unknown" : "consumed";
-    const revoke = failure === "pkce" || failure === "sign" || failure === "permission";
     expect(f.reports.at(-1)).toMatchObject({
       consumption,
-      effect: revoke
-        ? { kind: "client_session_revoked", revocation: { status: "terminated", target: issued.target } }
-        : { kind: "none" },
+      effect: { kind: "none" },
     });
-    expect((await f.scope.inspect(issued.target)).record?.state).toBe(revoke ? "terminated" : "active");
+    expect(Boolean(await f.oidcState.readCode(f.clientId, issued.code))).toBe(failure === "missing");
+    expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
+    expect(await f.oidcState.tokens()).toEqual([]);
   } finally {
     await f.close();
   }
@@ -376,7 +377,7 @@ test.each([
   }
 });
 
-test.each(["removed", "replaced"] as const)(
+test.each(["removed", "missing", "replaced"] as const)(
   "Public OIDC delivery failure reports Token compensation as %s",
   async (status) => {
     const f = await setup();
@@ -403,11 +404,17 @@ test.each(["removed", "replaced"] as const)(
               bearer = value.access_token;
               const record = await f.oidcState.readToken(bearer);
               if (!record) throw new Error("Expected prepared Access Token");
-              if (status === "replaced") {
+              if (status !== "removed") {
                 const entries = await f.oidcState.snapshot();
                 const prepared = entries.find(({ key }) => key.endsWith(`:token:${record.digest}`));
                 if (!prepared) throw new Error("Expected prepared Token storage key");
-                await f.oidcState.redis.set(prepared.key, JSON.stringify({ ...record, id: replacementId }), "KEEPTTL");
+                if (status === "missing") await f.oidcState.redis.del(prepared.key);
+                else
+                  await f.oidcState.redis.set(
+                    prepared.key,
+                    JSON.stringify({ ...record, id: replacementId }),
+                    "KEEPTTL",
+                  );
               }
               throw new Error("Delivery response lost");
             },
@@ -422,7 +429,7 @@ test.each(["removed", "replaced"] as const)(
         failure: { message: "Delivery response lost" },
         effect: { kind: "token_compensated", status },
       });
-      if (status === "removed") {
+      if (status !== "replaced") {
         expect(await f.oidcState.readToken(bearer)).toBeNull();
         expect((await f.userInfo(bearer)).status).toBe(401);
       } else {
@@ -435,60 +442,90 @@ test.each(["removed", "replaced"] as const)(
   },
 );
 
-test("Confidential OIDC failed and bounded unknown revocation preserve later instances", async () => {
-  const f = await setup({ confidential: true });
+test("OIDC cannot consume the Code when the located relationship is corrupt", async () => {
+  const f = await setup();
   try {
     const issued = await f.authorizeCode();
     const restore = await f.scope.corruptRecord(issued.target);
-    // Corruption before location is not an authenticated target; it cannot consume or revoke.
     const corrupt = await f.exchange(issued.code);
     expect(corrupt.status).toBe(503);
     expect(f.reports).toEqual([]);
     await restore();
-    let restoreAfterLocation!: () => Promise<void>;
-    f.oidcState.afterNext("takeCode", async () => {
-      restoreAfterLocation = await f.scope.corruptRecord(issued.target);
-    });
-    const failed = await f.exchange(issued.code, { code_verifier: "bad" });
-    expect(failed.status).toBe(400);
-    expect(f.reports.at(-1)).toMatchObject({
-      consumption: "consumed",
-      effect: { kind: "client_session_revoked", revocation: { status: "failed" } },
-    });
-    await restoreAfterLocation();
+    expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
-    const pending = await f.authorizeCode();
-    expect(pending.target).toEqual(issued.target);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    f.scope.afterNext("revoke", async () => {
-      await gate;
-    });
-    const start = performance.now();
-    const unknown = await f.exchange(pending.code, { code_verifier: "bad" });
-    expect(unknown.status).toBe(400);
-    expect(performance.now() - start).toBeLessThan(500);
-    expect(f.reports.at(-1)).toMatchObject({
-      consumption: "consumed",
-      effect: { kind: "client_session_revoked", revocation: { status: "unknown" } },
-    });
-    const newer = await f.authorizeCode();
-    expect(newer.target).not.toEqual(pending.target);
-    release();
-    const retry = await f.exchange(pending.code);
-    expect(retry.status).toBe(400);
-    expect(f.reports.at(-1)).toMatchObject({
-      consumption: "missing",
-      effect: { kind: "none" },
-    });
-    expect((await f.scope.inspect(newer.target)).record?.state).toBe("active");
-    expect(await f.oidcState.tokens()).toEqual([]);
   } finally {
     await f.close();
   }
 });
+
+for (const confidential of [false, true]) {
+  test.each(["failed", "terminated", "unknown"] as const)(
+    `${confidential ? "Confidential" : "Public"} OIDC falls back to exact ClientSession revocation after ambiguous Token removal (%s)`,
+    async (status) => {
+      const f = await setup({ confidential });
+      const removal = createDeferredLatch();
+      const revocation = createDeferredLatch();
+      let restore: (() => Promise<void>) | undefined;
+      try {
+        const issued = await f.authorizeCode();
+        let bearer = "";
+        const failure = await captureRejection(
+          f.operations.run((operation) =>
+            f.oidcTokens!.forOperation(operation, f.issuer).exchange(
+              {
+                clientId: f.clientId,
+                authentication: confidential ? "client_secret_basic" : "none",
+                clientSecret: confidential ? "current secret:+" : undefined,
+                code: issued.code,
+                grantType: "authorization_code",
+                redirectUri: issued.record.redirectUri,
+                codeVerifier: "v".repeat(43),
+              },
+              async (value) => {
+                bearer = value.access_token;
+                if (status === "unknown") {
+                  f.oidcState.beforeNext("removeToken", async () => {
+                    await removal.wait();
+                    throw new Error("Token removal rejected after deadline");
+                  });
+                  f.scope.afterNext("revoke", revocation.wait);
+                } else {
+                  f.oidcState.failNext("removeToken");
+                  if (status === "failed") restore = await f.scope.corruptRecord(issued.target);
+                }
+                throw new Error("Delivery response lost");
+              },
+            ),
+          ),
+        );
+        expect(failure).toBeInstanceOf(OidcExchangeFailure);
+        expect(failure).toMatchObject({
+          consumption: "consumed",
+          failure: { message: "Delivery response lost" },
+          effect: { kind: "client_session_revoked", revocation: { status, target: issued.target } },
+        });
+        expect(await f.oidcState.readCode(f.clientId, issued.code)).toBeNull();
+        expect(await f.oidcState.readToken(bearer)).not.toBeNull();
+        if (status === "failed") {
+          await restore?.();
+          expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
+          return;
+        }
+        expect((await f.userInfo(bearer)).status).toBe(401);
+        expect((await f.scope.inspect(issued.target)).record?.state).toBe("terminated");
+        const newer = await f.authorizeCode();
+        expect(newer.target).not.toEqual(issued.target);
+        removal.release();
+        revocation.release();
+        expect((await f.scope.inspect(newer.target)).record?.state).toBe("active");
+      } finally {
+        removal.release();
+        revocation.release();
+        await f.close();
+      }
+    },
+  );
+}
 
 test("OIDC client authentication and status precede token parameters and preserve the original grant", async () => {
   const f = await setup({ confidential: true });
@@ -564,17 +601,29 @@ test("OIDC validates token parameters and grant type before parsing Code or loca
   }
 });
 
-test("OIDC required token parameters retain standard errors and Code consumption", async () => {
+test("OIDC rejects missing required parameters and malformed redirect URIs before consuming a Code", async () => {
   const f = await setup({ confidential: true });
   try {
-    for (const parameter of ["code", "grant_type", "redirect_uri", "code_verifier"]) {
+    const invalid: Record<string, string>[] = [
+      { code: "" },
+      { grant_type: "" },
+      { redirect_uri: "" },
+      { redirect_uri: "broken" },
+    ];
+    for (const extra of invalid) {
       const next = await f.authorizeCode();
-      const response = await f.exchange(next.code, { [parameter]: "" });
+      const response = await f.exchange(next.code, extra);
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: "invalid_request" });
       const remains = await f.oidcState.readCode(f.clientId, next.code);
-      expect(remains !== null).toBe(parameter === "code" || parameter === "grant_type");
+      expect(remains).toEqual(next.record);
     }
+    const bound = await f.authorizeCode();
+    const missingVerifier = await f.exchange(bound.code, { code_verifier: "" });
+    expect(missingVerifier.status).toBe(400);
+    expect(await missingVerifier.json()).toMatchObject({ error: "invalid_request" });
+    expect(await f.oidcState.readCode(f.clientId, bound.code)).toBeNull();
+    expect((await f.scope.inspect(bound.target)).record?.state).toBe("active");
   } finally {
     await f.close();
   }

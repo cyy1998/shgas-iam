@@ -65,9 +65,24 @@ export function createTokenHandler(deps: {
         )
         .catch(async (error: unknown) => {
           if (error instanceof CustomSsoExchangeFailure) {
+            const { effect } = error;
             c.header("X-IAM-Code-Consumption", error.consumption);
-            c.header("X-IAM-Client-Session-Revocation", error.revocation.status);
-            c.header("X-IAM-Token-Compensation", error.tokenCompensation);
+            c.header(
+              "X-IAM-Client-Session-Revocation",
+              effect.kind === "client_session_revoked" ? effect.revocation.status : "not_attempted",
+            );
+            switch (effect.kind) {
+              case "none":
+                c.header("X-IAM-Token-Compensation", "not_attempted");
+                break;
+              case "client_session_revoked":
+                c.header("X-IAM-Token-Compensation", "unknown");
+                break;
+              case "token_compensated":
+              case "replay_token_revoked":
+                c.header("X-IAM-Token-Compensation", effect.status);
+                break;
+            }
             throw error.failure;
           }
           if (error instanceof InvalidSsoClientError) await clientAuthRateLimiter.recordFailure(clientCode, ip);

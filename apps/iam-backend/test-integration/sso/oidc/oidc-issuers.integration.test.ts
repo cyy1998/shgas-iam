@@ -404,14 +404,12 @@ const crossIssuerFailures = [
   "replay",
   "consume-before",
   "consume-after",
-  "revoke-before",
-  "revoke-after",
 ] as const;
 
 async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssuerFailures)[number]) {
   const f = await multiIssuerFixture();
   try {
-    const confidential = failure === "secret" || failure === "issuer" || failure.startsWith("revoke-");
+    const confidential = failure === "secret" || failure === "issuer";
     if (confidential) {
       await f.setClient((value) => ({
         ...value,
@@ -439,7 +437,6 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
       expect(first.status).toBe(200);
     }
     if (failure.startsWith("consume-")) f.oidcState.failNext("takeCode", failure === "consume-after");
-    if (failure.startsWith("revoke-")) f.scope.failNext("revoke", failure === "revoke-after");
     const signatures = f.state.signatures;
     const response = await exchange(
       f,
@@ -461,15 +458,7 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
       const valid = await exchange(f, entry, issued.code, {}, confidential ? { Authorization: basic(f.clientId) } : {});
       expect(valid.status).toBe(200);
     } else {
-      const effect =
-        failure === "replay"
-          ? { kind: "replay_token_revoked", status: "removed" }
-          : confidential
-            ? {
-                kind: "client_session_revoked",
-                revocation: { status: failure === "issuer" ? "terminated" : "unknown", target: issued.target },
-              }
-            : { kind: "none" };
+      const effect = failure === "replay" ? { kind: "replay_token_revoked", status: "removed" } : { kind: "none" };
       expect(f.reports.at(-1)).toMatchObject({
         consumption: failure.startsWith("consume-")
           ? "unknown"
@@ -478,9 +467,7 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
             : "consumed",
         effect,
       });
-      expect(inspected.record?.state).toBe(
-        failure === "issuer" || failure === "revoke-after" ? "terminated" : "active",
-      );
+      expect(inspected.record?.state).toBe("active");
       const rootResult = await root(f);
       expect(rootResult.status).toBe("resolved");
       const originalCode = await f.oidcState.readCode(f.clientId, issued.code);
@@ -548,9 +535,8 @@ for (const entry of entries) {
   }
 }
 
-test("Confidential issuer mismatch has a bounded revocation that preserves later instances", async () => {
+test("Confidential issuer mismatch consumes its Code and preserves an existing Access Token", async () => {
   const f = await multiIssuerFixture();
-  let release = () => {};
   try {
     await f.setClient((value) => ({
       ...value,
@@ -561,29 +547,24 @@ test("Confidential issuer mismatch has a bounded revocation that preserves later
     }));
     const headers = { Authorization: basic(f.clientId) };
     await f.login();
-    const issued = await authorize(f, "internal");
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    f.scope.afterNext("revoke", async () => await gate);
-    const failed = await exchange(f, "external", issued.code, {}, headers);
+    const original = await authorize(f, "internal");
+    const response = await exchange(f, "internal", original.code, {}, headers);
+    expect(response.status).toBe(200);
+    const token: OidcTokenResponse = await response.json();
+    const pending = await authorize(f, "internal");
+    expect(pending.target).toEqual(original.target);
+    const failed = await exchange(f, "external", pending.code, {}, headers);
     expect(failed.status).toBe(400);
     expect(f.reports.at(-1)).toMatchObject({
       consumption: "consumed",
-      effect: { kind: "client_session_revoked", revocation: { status: "unknown" } },
+      effect: { kind: "none" },
     });
-    const newer = await authorize(f, "internal");
-    expect(newer.record.clientSessionId).not.toBe(issued.record.clientSessionId);
-    const response = await exchange(f, "internal", newer.code, {}, headers);
-    expect(response.status).toBe(200);
-    const token: OidcTokenResponse = await response.json();
-    release();
-    const retry = await exchange(f, "internal", issued.code, {}, headers);
+    expect(await f.oidcState.readCode(f.clientId, pending.code)).toBeNull();
+    const retry = await exchange(f, "internal", pending.code, {}, headers);
     expect(retry.status).toBe(400);
-    const usable = await use(f, "internal", token.access_token);
-    expect(usable.status).toBe(200);
+    expect((await use(f, "internal", token.access_token)).status).toBe(200);
+    expect((await f.scope.inspect(original.target)).record?.state).toBe("active");
   } finally {
-    release();
     await f.close();
   }
 });

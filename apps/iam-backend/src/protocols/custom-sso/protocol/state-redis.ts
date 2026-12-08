@@ -17,9 +17,10 @@ export function createCustomSsoStateRedis(redis: CustomSsoStateRedis, namespace:
     .string()
     .regex(/^[\w:-]+$/u)
     .parse(namespace)}:custom-sso:v1:`;
-  async function execute(script: string, key: string, ...args: string[]) {
+  async function execute(script: string, keys: string | readonly string[], ...args: string[]) {
+    const keyList = typeof keys === "string" ? [keys] : keys;
     try {
-      return await redis.eval(script, 1, key, ...args);
+      return await redis.eval(script, keyList.length, ...keyList, ...args);
     } catch {
       throw new CustomSsoStateUnavailableError();
     }

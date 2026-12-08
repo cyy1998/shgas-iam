@@ -41,18 +41,20 @@ export async function createOidcRedisTestScope(url: string, trackStop?: (stop: (
   const prefix = statePrefix(namespace);
   const state = createOidcState(redis, namespace);
   const tokens = createOidcTokenState(redis, namespace);
-  type Action = "takeCode" | "saveToken" | "logout";
+  type Action = "takeCode" | "saveToken" | "removeToken" | "logout";
   let fault: { action: Action; after: boolean } | undefined;
-  let interception: { action: "takeCode" | "saveToken"; callback: () => Promise<void>; before?: boolean } | undefined;
+  let interception: { action: Action; callback: () => Promise<void>; before?: boolean } | undefined;
   const adapter = {
     async eval(script: string, count: number, ...args: string[]) {
       const action = args[0]?.startsWith(`${prefix}logout:`)
         ? "logout"
         : script.includes("GETDEL")
           ? "takeCode"
-          : args[0]?.startsWith(`${prefix}token:`) && script.includes("'NX'")
-            ? "saveToken"
-            : undefined;
+          : script.includes("return 'removed'")
+            ? "removeToken"
+            : args[0]?.startsWith(`${prefix}token:`) && script.includes("'NX'")
+              ? "saveToken"
+              : undefined;
       const current = action && fault?.action === action ? fault : undefined;
       if (current) fault = undefined;
       if (current && !current.after) throw new Error("Injected OIDC request failure");
@@ -98,10 +100,10 @@ export async function createOidcRedisTestScope(url: string, trackStop?: (stop: (
     failNext(action: Action, after = false) {
       fault = { action, after };
     },
-    afterNext(action: "takeCode" | "saveToken", callback: () => Promise<void>) {
+    afterNext(action: Action, callback: () => Promise<void>) {
       interception = { action, callback };
     },
-    beforeNext(action: "takeCode" | "saveToken", callback: () => Promise<void>) {
+    beforeNext(action: Action, callback: () => Promise<void>) {
       interception = { action, callback, before: true };
     },
     async patchCode(clientId: string, code: string, patch: Record<string, unknown>) {

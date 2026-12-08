@@ -92,13 +92,13 @@ export function createOidcTokens(options: OidcTokenOptions) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        effect(),
+        Promise.resolve()
+          .then(effect)
+          .catch(() => fallback),
         new Promise<T>((resolve) => {
           timer = setTimeout(resolve, timeout, fallback);
         }),
       ]);
-    } catch {
-      return fallback;
     } finally {
       clearTimeout(timer);
     }
@@ -171,6 +171,9 @@ export function createOidcTokens(options: OidcTokenOptions) {
           if (input.grantType !== "authorization_code")
             throw new OidcProtocolError("unsupported_grant_type", "Only authorization_code is supported");
           if (!input.code) throw new OidcProtocolError("invalid_request", "code is required");
+          if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
+          if (!z.url().safeParse(input.redirectUri).success)
+            throw new OidcProtocolError("invalid_request", "redirect_uri is invalid");
           const identity = parseOidcCode(input.code);
           if (!identity) throw invalidGrant();
           const target = {
@@ -202,7 +205,6 @@ export function createOidcTokens(options: OidcTokenOptions) {
             throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "replay_token_revoked", status });
           }
 
-          let originalCodeConfirmed = false;
           let pendingToken: { bearer: string; record: OidcTokenRecord } | undefined;
           try {
             let code: OidcCodeRecord;
@@ -222,9 +224,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
             ) {
               throw invalidGrant();
             }
-            originalCodeConfirmed = true;
             if (code.issuer !== issuer) throw invalidGrant();
-            if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
             if (code.codeChallenge !== undefined) {
               if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
               if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
@@ -298,17 +298,15 @@ export function createOidcTokens(options: OidcTokenOptions) {
             if (pendingToken) {
               const { bearer, record } = pendingToken;
               const status = await bounded(() => tokens.remove(bearer, record), "unknown");
-              effect = { kind: "token_compensated", status };
-            }
-            if (!publicClient && originalCodeConfirmed && (effect.kind === "none" || effect.status === "unknown")) {
-              const revocation = await bounded<RevocationResult>(
-                () => sessions.revokeObservedClientSession(located.value),
-                {
-                  target: located.value.target,
-                  status: "unknown",
-                },
-              );
-              effect = { kind: "client_session_revoked", revocation };
+              if (status === "unknown") {
+                const revocation = await bounded<RevocationResult>(
+                  () => sessions.revokeObservedClientSession(located.value),
+                  { target: located.value.target, status: "unknown" },
+                );
+                effect = { kind: "client_session_revoked", revocation };
+              } else {
+                effect = { kind: "token_compensated", status };
+              }
             }
             throw new OidcExchangeFailure(failure, "consumed", effect);
           }

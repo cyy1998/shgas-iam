@@ -113,9 +113,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     } finally {
       clearTimeout(timer);
     }
-    // Public OIDC exchange failure no longer terminates ClientSession (ADR-0035 revision).
     expect((await exchangeOidc(raced.code)).status).toBe(400);
-    // Custom SSO authenticated replay still terminates the shared ClientSession mid-race.
     await select(true);
     const lateCustom = await f.request("/sso/token", {
       method: "POST",
@@ -127,8 +125,19 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     });
     expect(lateCustom.status).toBe(400);
     expect(await lateCustom.json()).toMatchObject({ code: "COMMON.BAD_REQUEST", data: null });
-    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+    expect(lateCustom.headers.get("X-IAM-Token-Compensation")).toBe("removed");
+    expect((await useCustom(custom.token)).status).toBe(401);
     await select(false);
+    expect((await useOidc(initial.token)).status).toBe(200);
+    await f.operations.run(async (operation) => {
+      const sessions = f.kernel.forOperation(operation);
+      const { userSessionId, clientSessionId, clientId } = initial.record;
+      const observed = await sessions.observeClientSessionForRevocation({ userSessionId, clientSessionId, clientId });
+      if (observed.status !== "resolved") throw new Error("Expected shared ClientSession");
+      const result = await sessions.revokeObservedClientSession(observed.value);
+      expect(result.status).toBe("terminated");
+    });
     const replacement = await oidcCode();
     expect(replacement.record.clientSessionId).not.toBe(raced.record.clientSessionId);
     release?.();
