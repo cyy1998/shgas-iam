@@ -81,7 +81,11 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   expect(await custom.codes.tokenInventory()).toEqual([]);
   expect(await oidc.oidcState.readCode(oidc.clientId, code)).toBeNull();
   const aged = await oidc.authorize({ max_age: "1" });
-  expect(new URL(aged.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
+  expect(aged.status).toBe(302);
+  expect(aged.headers.get("Location")).toMatch(/^\/portal\/login\?oidcReturn=[\w-]{43}$/u);
+  const agedSilent = await oidc.authorize({ max_age: "1", prompt: "none" });
+  expect(agedSilent.status).toBe(303);
+  expect(new URL(agedSilent.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
   const ordinary = await oidc.authorize();
   expect(new URL(ordinary.headers.get("Location")!).searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
 });
