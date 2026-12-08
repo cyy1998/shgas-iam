@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly IAM_SSO_WEB_CAP_ENDPOINT?: string;
   readonly IAM_SSO_WEB_CAP_PAKO_URL?: string;
   readonly IAM_SSO_WEB_CAP_SITE_KEY?: string;
+  readonly IAM_SSO_WEB_CAP_TIMEOUT_MS?: string;
   readonly IAM_SSO_WEB_CAP_WASM_URL?: string;
   readonly IAM_SSO_WEB_CLIENT_CODE?: string;
   readonly IAM_SSO_WEB_LOGIN_CREDENTIAL_KID?: string;

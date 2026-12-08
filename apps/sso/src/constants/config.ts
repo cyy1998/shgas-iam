@@ -63,6 +63,15 @@ export const CAP_WASM_URL = import.meta.env.IAM_SSO_WEB_CAP_WASM_URL?.trim() || 
 
 export const CAP_PAKO_URL = import.meta.env.IAM_SSO_WEB_CAP_PAKO_URL?.trim() || `${portalBase}/cap/pako_inflate.min.js`;
 
+function parseCapTimeoutMs(value?: string) {
+  const input = value?.trim() ?? "";
+  const timeoutMs = Number(input);
+  // Browser timers store the delay as a signed 32-bit integer.
+  return /^\d+$/u.test(input) && timeoutMs > 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 10_000;
+}
+
+export const CAP_TIMEOUT_MS = parseCapTimeoutMs(import.meta.env.IAM_SSO_WEB_CAP_TIMEOUT_MS);
+
 export const LOGIN_CREDENTIAL_KID = import.meta.env.IAM_SSO_WEB_LOGIN_CREDENTIAL_KID || "";
 
 export const LOGIN_CREDENTIAL_PUBLIC_KEY = import.meta.env.IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY || "";

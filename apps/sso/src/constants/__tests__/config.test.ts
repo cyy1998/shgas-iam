@@ -6,6 +6,29 @@ afterEach(() => {
 });
 
 it.each([
+  { value: "1", expected: 1 },
+  { value: " 2500 ", expected: 2500 },
+  { value: "2147483647", expected: 2_147_483_647 },
+])("uses the configured Cap solve timeout $value", async ({ value, expected }) => {
+  vi.stubEnv("IAM_SSO_WEB_CAP_TIMEOUT_MS", value);
+
+  const { CAP_TIMEOUT_MS } = await import("../config");
+
+  expect(CAP_TIMEOUT_MS).toBe(expected);
+});
+
+it.each([undefined, "", " \t ", "oops", "500ms", "1.5", "1e3", "0x10", "0", "-1", "2147483648"])(
+  "uses the default Cap solve timeout for %j",
+  async (value) => {
+    vi.stubEnv("IAM_SSO_WEB_CAP_TIMEOUT_MS", value);
+
+    const { CAP_TIMEOUT_MS } = await import("../config");
+
+    expect(CAP_TIMEOUT_MS).toBe(10_000);
+  },
+);
+
+it.each([
   { input: "unset", value: undefined },
   { input: "empty", value: "" },
   { input: "whitespace-only", value: " \t " },

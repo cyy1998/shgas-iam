@@ -1,5 +1,5 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
-import { CAP_API_ENDPOINT, CAP_PAKO_URL, CAP_WASM_URL } from "@sso/constants/config";
+import { CAP_API_ENDPOINT, CAP_PAKO_URL, CAP_TIMEOUT_MS, CAP_WASM_URL } from "@sso/constants/config";
 import { ServiceError } from "@sso/lib/request";
 import type { HumanVerificationAction } from "@sso/types/api";
 import { message } from "antd";
@@ -12,7 +12,6 @@ type HumanVerificationOptions = {
   isCancelled?: () => boolean;
 };
 
-const CAP_TIMEOUT_MS = 10_000;
 let capQueue = Promise.resolve();
 
 export class HumanVerificationCancelled extends ServiceError {

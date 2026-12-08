@@ -17,6 +17,7 @@ const shutdownTimeoutRule = "must exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
 const RawEnvSchema = z
   .object({
     IAM_GATEWAY_DATABASE_URL: postgresUrlString(),
+    IAM_GATEWAY_DB_POOL_MAX: intString({ default: 4, min: 1, max: 100 }),
     IAM_GATEWAY_APISIX_ADMIN_URL: httpUrlString().refine((value) => {
       const authority = value.split("/", 3)[2];
       return !authority?.includes("@") && !/[?#]/u.test(value);
@@ -52,6 +53,7 @@ export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
   });
   return {
     databaseUrl: raw.IAM_GATEWAY_DATABASE_URL,
+    dbPoolMax: raw.IAM_GATEWAY_DB_POOL_MAX,
     apisixAdminUrl: raw.IAM_GATEWAY_APISIX_ADMIN_URL,
     apisixAdminKey: raw.IAM_GATEWAY_APISIX_ADMIN_KEY,
     hostname: raw.IAM_GATEWAY_HOSTNAME,

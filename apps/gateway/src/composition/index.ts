@@ -10,7 +10,7 @@ import { createGatewayService } from "../services/gateway/gateway.service";
 export function createGatewayComposition(env: GatewayEnv) {
   const logger = createGatewayLogger({ level: env.logLevel });
   const sql = postgres(env.databaseUrl, {
-    max: 4,
+    max: env.dbPoolMax,
     connect_timeout: Math.max(1, Math.ceil(Math.min(env.operationTimeoutMs, 10_000) / 1000)),
     idle_timeout: 20,
     connection: {
