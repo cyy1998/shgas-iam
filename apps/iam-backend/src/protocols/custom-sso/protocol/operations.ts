@@ -7,6 +7,7 @@ import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
+import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import type { SubjectClaimName } from "@iam/contracts-core";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
@@ -19,7 +20,6 @@ import { InvalidSsoClientError } from "../authorization.error";
 import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
-import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
 import { type CustomSsoCodeRecord, createCustomSsoState, parseAuthorizationCode, randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import {
@@ -180,6 +180,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             clientSecret: string;
             code: string;
             redirectUri: unknown;
+            codeVerifier?: string;
             invalidParameters?: boolean;
             requestContext?: AuditRequestContext;
           },
@@ -216,6 +217,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             ) {
               throw new BadRequestError("Code 重定向地址或回调地址不匹配");
             }
+            const { codeVerifier } = input;
+            const pkceMatches =
+              code.codeChallenge === undefined
+                ? codeVerifier === undefined
+                : codeVerifier !== undefined && verifyPkceS256(codeVerifier, code.codeChallenge);
+            if (!pkceMatches) throw new BadRequestError("Code PKCE 参数不匹配");
             const access = await permitted(target);
             if (
               !matchesSessionInstances(code, access.observation) ||

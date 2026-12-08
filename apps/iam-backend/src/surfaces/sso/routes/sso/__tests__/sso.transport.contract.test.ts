@@ -227,6 +227,13 @@ test("OpenAPI retains POST Basic and form token contract", async () => {
   expect(document.components.securitySchemes.CustomSsoBasic).toMatchObject({ type: "http", scheme: "basic" });
   expect(document.paths["/token"].post.security).toEqual([{ CustomSsoBasic: [] }]);
   expect(document.paths["/token"].post.requestBody.content).toHaveProperty("application/x-www-form-urlencoded");
+  const tokenForm = document.paths["/token"].post.requestBody.content["application/x-www-form-urlencoded"].schema;
+  expect(tokenForm.properties.code_verifier).toMatchObject({ type: "string" });
+  expect(tokenForm.required).toEqual(["code", "redirect_uri"]);
+  expect(document.components.schemas.LoginPageGuardResult).toMatchObject({
+    properties: { reauth: { type: "boolean" } },
+    required: ["decision", "clientCode", "clientName"],
+  });
   expect(document.components.schemas.SsoTokenResult).toMatchObject({
     properties: { state: { type: "string" }, subject: { $ref: "#/components/schemas/CustomSsoSubjectProjectionV5" } },
   });

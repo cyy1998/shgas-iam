@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
   CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
@@ -16,26 +17,48 @@ const acceptedSchema = z
     redirectUrl: z.url(),
     callbackEndpoint: z.url(),
     state: z.string().optional(),
+    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
+    codeChallengeMethod: z.literal("S256").optional(),
+    prompt: z.enum(["none", "login"]).optional(),
+    maxAge: z.number().int().nonnegative().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
+  );
 export type AcceptedAuthorization = z.infer<typeof acceptedSchema>;
-export const codeRecordSchema = acceptedSchema
-  .extend({
-    version: z.literal(1),
-    protocol: z.literal("custom_sso"),
-    codeId: ContinuationHandleSchema,
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
+export const codeRecordSchema = acceptedSchema.safeExtend({
+  version: z.literal(1),
+  protocol: z.literal("custom_sso"),
+  codeId: ContinuationHandleSchema,
+  userSessionId: z.uuid(),
+  clientSessionId: z.uuid(),
+  userSessionInstance: z.uuid(),
+  clientSessionInstance: z.uuid(),
+  issuedAt: z.number().int().nonnegative(),
+  expiresAt: z.number().int().positive(),
+});
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
-export const continuationSchema = acceptedSchema
-  .extend({ browserDigest: z.string().regex(/^[a-f0-9]{64}$/u), expiresAt: z.number().int().positive() })
-  .strict();
+const pendingAuthorizationSchema = acceptedSchema.safeExtend({
+  reauthFrom: z
+    .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
+    .strict()
+    .optional(),
+});
+type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
+export type ReauthFrom = NonNullable<PendingAuthorization["reauthFrom"]>;
+export const continuationSchema = pendingAuthorizationSchema.safeExtend({
+  browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  expiresAt: z.number().int().positive(),
+});
+
+// Redis cjson rounds large safe integers. Append the expiry to the serialized object to preserve maxAge.
+const SET_CONTINUATION_WITH_MAX_AGE_LUA = `
+local t = redis.call('TIME')
+local expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
+local value = string.sub(ARGV[1], 1, -2) .. string.format(',"expiresAt":%.0f}', expiresAt)
+return redis.call('SET', KEYS[1], value, 'PX', ARGV[2], 'NX')
+`;
 export const randomHandle = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -102,12 +125,13 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
         throw new CustomSsoStateUnavailableError("corrupt");
       }
     },
-    async saveContinuation(accepted: AcceptedAuthorization, browserBinding: string, ttlSeconds: number) {
+    async saveContinuation(pending: PendingAuthorization, browserBinding: string, ttlSeconds: number) {
       const handle = randomHandle();
+      const value = pendingAuthorizationSchema.parse(pending);
       const result = await execute(
-        SET_PX_WITH_TIME_NX_LUA,
+        value.maxAge === undefined ? SET_PX_WITH_TIME_NX_LUA : SET_CONTINUATION_WITH_MAX_AGE_LUA,
         continuationKey(handle),
-        JSON.stringify({ ...acceptedSchema.parse(accepted), browserDigest: digest(browserBinding) }),
+        JSON.stringify({ ...value, browserDigest: digest(browserBinding) }),
         String(ttlSeconds * 1000),
       );
       if (result !== "OK") throw new CustomSsoStateUnavailableError();

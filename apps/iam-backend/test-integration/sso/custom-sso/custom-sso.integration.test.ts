@@ -4,6 +4,7 @@ import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
+import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -21,6 +22,8 @@ import {
 } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
+const pkceVerifier = "v".repeat(43);
+const pkceChallenge = computePkceS256Challenge(pkceVerifier);
 
 test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async () => {
   const client = "应用+client:é";
@@ -33,6 +36,134 @@ test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async 
       data: { sid },
     } = await response.json();
     expect((await f.use(sid, transport)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  { scenario: "matching verifier", bound: true, verifiers: [pkceVerifier], status: 200 },
+  { scenario: "missing verifier", bound: true, verifiers: [], status: 400 },
+  { scenario: "wrong verifier", bound: true, verifiers: ["w".repeat(43)], status: 400 },
+  { scenario: "repeated verifier", bound: true, verifiers: [pkceVerifier, pkceVerifier], status: 400 },
+  { scenario: "verifier without challenge", bound: false, verifiers: [pkceVerifier], status: 400 },
+])("Custom SSO exchanges a Code with $scenario", async ({ bound, verifiers, status }) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const redirectUrl = "https://app.example/callback";
+    const query = new URLSearchParams({ client: "app", redirectUrl, state: "opaque-state" });
+    if (bound) {
+      query.set("code_challenge", pkceChallenge);
+      query.set("code_challenge_method", "S256");
+    }
+    const authorized = await f.request(`/sso/authorize?${query}`, {
+      headers: { Cookie: `global_session=${f.root}` },
+    });
+    expect(authorized.status).toBe(302);
+    const callback = new URL(authorized.headers.get("Location") ?? "");
+    expect([...callback.searchParams.keys()].sort()).toEqual(["client", "code", "redirectUrl", "state"]);
+    const code = callback.searchParams.get("code") ?? "";
+    const body = new URLSearchParams({ code, redirect_uri: redirectUrl });
+    for (const verifier of verifiers) body.append("code_verifier", verifier);
+    const exchanged = await f.request("/sso/token", {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from("app:business-secret").toString("base64")}` },
+      body,
+    });
+    expect(exchanged.status).toBe(status);
+    if (status === 200) {
+      expect((await exchanged.json()).data).toEqual({
+        sid: expect.any(String),
+        ttl: expect.any(Number),
+        subject: expect.objectContaining({ version: 5, subjectIdentifier: f.subjectIdentifier }),
+        state: "opaque-state",
+      });
+    } else {
+      expect(exchanged.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+      expect(exchanged.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+      expect(await f.codes.tokenInventory()).toEqual([]);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("Custom SSO rejects malformed PKCE and reauthentication parameters before redirecting", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const invalid: Record<string, string>[] = [
+      { code_challenge: pkceChallenge },
+      { code_challenge_method: "S256" },
+      { code_challenge: pkceChallenge, code_challenge_method: "plain" },
+      { code_challenge: "short", code_challenge_method: "S256" },
+      { prompt: "" },
+      { prompt: "none login" },
+      { prompt: "consent" },
+      ...["", "1e2", "-1", "01", "9007199254740992"].map((max_age) => ({ max_age })),
+    ];
+    for (const parameters of invalid) {
+      const query = new URLSearchParams({ client: "iam", redirectUrl: "https://app.example/callback", ...parameters });
+      const response = await f.app.request(`/sso/authorize?${query}`);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Location")).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+const reauthenticationParameters: Record<string, string>[] = [{ prompt: "login" }, { max_age: "0" }, { max_age: "1" }];
+test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed root for %p", async (parameters) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", ...parameters });
+    if (parameters.max_age === "1") await Bun.sleep(1050);
+    const started = await f.request(`/sso/authorize?${query}`, {
+      headers: { Cookie: `global_session=${f.root}` },
+    });
+    expect(started.status).toBe(302);
+    const login = new URL(started.headers.get("Location") ?? "", "https://iam.example");
+    expect(login.pathname).toBe("/portal/login");
+    const [cookie] = started.headers.getSetCookie();
+    const browserBinding = /^custom_sso_continuation=([^;]+)/u.exec(cookie ?? "")?.[1];
+    const continuation = login.searchParams.get("ssoReturn");
+    if (!browserBinding || !continuation) throw new Error("Test continuation unavailable");
+    expect(started.headers.getSetCookie()).toHaveLength(1);
+    const headers = { Cookie: `global_session=${f.root}; custom_sso_continuation=${browserBinding}` };
+    const guard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    expect(guard.status).toBe(200);
+    expect((await guard.json()).data).toMatchObject({ decision: "login", reauth: true });
+    expect(guard.headers.getSetCookie()).toEqual([]);
+
+    const inspected = await f.operations.run((operation) =>
+      f.customSso.forOperation(operation).inspectLoginContinuation({
+        continuation,
+        browserBinding,
+        globalSessionToken: f.root,
+      }),
+    );
+    expect(inspected).toMatchObject({ root: null, existingSessionToken: f.root });
+
+    const resume = () => f.request(`/sso/resume${login.search}`, { headers });
+    const refused = await resume();
+    expect(refused.status).toBe(400);
+    expect(refused.headers.getSetCookie()).toEqual([]);
+
+    const refreshed = await f.operations.run(async (operation) => {
+      const sessions = f.kernel.forOperation(operation);
+      const root = await sessions.resolveUserSession(f.root);
+      if (root.status !== "resolved") throw new Error("Test session unavailable");
+      return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
+    });
+    expect(refreshed.status).toBe("reauthenticated");
+    const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    expect((await refreshedGuard.json()).data).toEqual({ decision: "continue", clientCode: "app", clientName: "IAM" });
+    const resumed = await resume();
+    expect(resumed.status).toBe(302);
+    const callback = new URL(resumed.headers.get("Location") ?? "");
+    expect(callback.origin + callback.pathname).toBe("https://app.example/callback");
+    expect((await f.exchange(callback.searchParams.get("code") ?? "")).status).toBe(200);
   } finally {
     await f.close();
   }
@@ -82,6 +213,9 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       client: "iam",
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
+      code_challenge: pkceChallenge,
+      code_challenge_method: "S256",
+      max_age: String(Number.MAX_SAFE_INTEGER),
     });
     const start = await f.app.request(`/sso/authorize?${query}`);
     expect(start.status).toBe(302);
@@ -147,6 +281,9 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       callbackEndpoint: "https://app.example/callback",
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
+      codeChallenge: pkceChallenge,
+      codeChallengeMethod: "S256",
+      maxAge: Number.MAX_SAFE_INTEGER,
     });
     const replay = await f.app.request(resume, { headers });
     expect(replay.status).toBe(400);
@@ -164,7 +301,11 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
         Authorization: `Basic ${Buffer.from("iam:business-secret").toString("base64")}`,
         "X-Forwarded-For": "192.0.2.10",
       },
-      body: new URLSearchParams({ code, redirect_uri: "https://app.example/callback" }),
+      body: new URLSearchParams({
+        code,
+        redirect_uri: "https://app.example/callback",
+        code_verifier: pkceVerifier,
+      }),
     });
     expect(exchanged.status).toBe(200);
     expect((await exchanged.json()).data).toMatchObject({ state: "opaque-state" });

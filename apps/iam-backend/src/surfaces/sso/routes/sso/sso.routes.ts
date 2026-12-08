@@ -54,6 +54,7 @@ export const token = createRoute({
               redirect_uri: z.url().openapi({
                 example: "https://client.example.com/protected-page",
               }),
+              code_verifier: z.string().optional(),
             })
             .strict(),
         },
@@ -95,12 +96,16 @@ export const authorize = createRoute({
       callbackUrl: z.url().optional(),
       state: z.string().optional().openapi({ example: "opaque-client-state" }),
       token: z.string().optional().openapi({ example: "abcd" }),
+      code_challenge: z.string().optional(),
+      code_challenge_method: z.string().optional(),
+      prompt: z.string().optional(),
+      max_age: z.string().optional(),
     }),
   },
   responses: {
     ...commonErrorResponses,
     [HttpStatusCodes.MOVED_TEMPORARILY]: {
-      description: "继续登录、跳转已登记的回调，或在明确不符合准入策略时跳转 IAM 无权限页",
+      description: "继续登录、跳转已登记的回调、静默登录失败时跳转应用，或在不符合准入策略时跳转 IAM 无权限页",
     },
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: createCustomSsoUnavailableResponse(
       "Client Snapshot、Subject Access 或应用准入暂时不可用；等待后重新发起应用授权",
@@ -119,7 +124,9 @@ export const loginGuard = createRoute({
   responses: {
     ...commonErrorResponses,
     [HttpStatusCodes.OK]: jsonContent(
-      createSuccessResponseSchema(LoginPageGuardResultSchema),
+      createSuccessResponseSchema(
+        LoginPageGuardResultSchema.safeExtend({ reauth: z.boolean().optional() }).openapi("LoginPageGuardResult"),
+      ),
       "统一登录页重入守卫决策",
     ),
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: customSsoUnavailableResponse,

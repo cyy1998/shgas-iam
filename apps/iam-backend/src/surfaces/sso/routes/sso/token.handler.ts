@@ -43,7 +43,8 @@ export function createTokenHandler(deps: {
         c.req.header("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded" ||
         form.getAll("code").length !== 1 ||
         form.getAll("redirect_uri").length !== 1 ||
-        [...form.keys()].some((key) => key !== "code" && key !== "redirect_uri");
+        form.getAll("code_verifier").length > 1 ||
+        [...form.keys()].some((key) => key !== "code" && key !== "redirect_uri" && key !== "code_verifier");
       const response = await deps.operations
         .run((operation) =>
           deps.custom.forOperation(operation).exchange(
@@ -51,6 +52,7 @@ export function createTokenHandler(deps: {
               ...credentials,
               code,
               redirectUri: form.get("redirect_uri"),
+              codeVerifier: form.get("code_verifier") ?? undefined,
               requestContext: getAuditRequestContext(c, "sso-api"),
               invalidParameters,
             },

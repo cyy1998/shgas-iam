@@ -18,7 +18,7 @@ import type { SsoRouteHandler } from "./sso.type";
 
 type Authorization = ReturnType<CustomSsoAuthorization["forOperation"]>;
 type AuthorizationActions = Pick<Authorization, "authorize" | "checkLoginContinuation" | "resume">;
-type CompletedAuthorization = Exclude<Awaited<ReturnType<Authorization["authorize"]>>, { kind: "login" }>;
+type CompletedAuthorization = Exclude<Awaited<ReturnType<Authorization["resume"]>>, { kind: "login_required" }>;
 
 export function createAuthorizationHandlers(deps: {
   authorization: {
@@ -75,7 +75,8 @@ export function createAuthorizationHandlers(deps: {
     }
   }
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
-    const { client, redirectUrl, callbackUrl, state, token } = c.req.valid("query");
+    const { client, redirectUrl, callbackUrl, state, token, code_challenge, code_challenge_method, prompt, max_age } =
+      c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.authorize({
@@ -83,13 +84,24 @@ export function createAuthorizationHandlers(deps: {
         redirectUrl,
         callbackUrl,
         state,
+        codeChallenge: code_challenge,
+        codeChallengeMethod: code_challenge_method,
+        prompt,
+        maxAge: max_age,
         browserBinding: getCookie(c, "custom_sso_continuation"),
         globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
       }),
     );
-    if (data.kind !== "login") return redirectAuthorization(c, data);
-    if (data.clearGlobalSessionCookie && cookie !== undefined)
+    if (data.kind === "granted" || data.kind === "denied") return redirectAuthorization(c, data);
+    if (data.clearGlobalSessionCookie && cookie !== undefined) {
       expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
+    }
+    if (data.kind === "silent_login_required") {
+      const target = new URL(data.redirectUrl);
+      target.searchParams.set("error", "login_required");
+      if (data.state !== undefined) target.searchParams.set("state", data.state);
+      return c.redirect(target.href);
+    }
     setCookie(c, "custom_sso_continuation", data.browserBinding, {
       httpOnly: true,
       sameSite: "Lax",
@@ -111,10 +123,13 @@ export function createAuthorizationHandlers(deps: {
         globalSessionToken: cookie,
       }),
     );
-    const { decision, clientCode, clientName, clearGlobalSessionCookie } = data;
+    const { decision, clientCode, clientName, reauth, clearGlobalSessionCookie } = data;
     if (clearGlobalSessionCookie && cookie !== undefined)
       expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
-    return c.json(resp.ok({ decision, clientCode, clientName }), HttpStatusCodes.OK);
+    return c.json(
+      resp.ok({ decision, clientCode, clientName, ...(reauth ? { reauth: true } : {}) }),
+      HttpStatusCodes.OK,
+    );
   };
   const resume: SsoRouteHandler<"resume"> = async (c) => {
     const { ssoReturn } = c.req.valid("query");

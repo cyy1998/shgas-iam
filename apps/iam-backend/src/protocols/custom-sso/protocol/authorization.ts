@@ -2,12 +2,18 @@ import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identit
 import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
-import { createCustomSsoAuthorizationContext, type LoginContinuationInput } from "./continuation";
+import {
+  createCustomSsoAuthorizationContext,
+  isAuthenticationTooOld,
+  type LoginContinuationInput,
+  needsContinuationReauthentication,
+} from "./continuation";
 import type { AcceptedAuthorization } from "./state";
 import { randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
@@ -17,6 +23,10 @@ interface AuthorizationInput {
   redirectUrl: string;
   callbackUrl?: string;
   state?: string;
+  codeChallenge?: string;
+  codeChallengeMethod?: string;
+  prompt?: string;
+  maxAge?: string;
   globalSessionToken?: string;
   browserBinding?: string;
 }
@@ -60,6 +70,10 @@ function selectCallbackEndpoint(
   throw new InvalidRedirectUriError("无法唯一确定回调地址");
 }
 
+function needsReauthentication({ prompt, maxAge }: AcceptedAuthorization, observation: UserSessionObservation) {
+  return prompt === "login" || maxAge === 0 || (maxAge !== undefined && isAuthenticationTooOld(maxAge, observation));
+}
+
 export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOptions) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
@@ -77,11 +91,28 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
           config.validRedirectUrls,
         );
         if (redirectUrl === null) throw new InvalidRedirectUriError("非法重定向地址");
+        const { codeChallenge, codeChallengeMethod, prompt, maxAge: rawMaxAge } = input;
+        if (
+          (codeChallenge !== undefined || codeChallengeMethod !== undefined) &&
+          (codeChallengeMethod !== "S256" || !isValidPkceChallenge(codeChallenge ?? ""))
+        ) {
+          throw new BadRequestError("PKCE 参数无效");
+        }
+        if (prompt !== undefined && prompt !== "none" && prompt !== "login") {
+          throw new BadRequestError("prompt 参数无效");
+        }
+        const maxAge = rawMaxAge === undefined ? undefined : Number(rawMaxAge);
+        if (rawMaxAge !== undefined && (!/^(?:0|[1-9]\d*)$/u.test(rawMaxAge) || !Number.isSafeInteger(maxAge))) {
+          throw new BadRequestError("max_age 参数无效");
+        }
         const accepted: AcceptedAuthorization = {
           clientCode: input.clientCode,
           redirectUrl,
           callbackEndpoint: selectCallbackEndpoint(config.callbackEndpoints, redirectUrl, input.callbackUrl),
           ...(input.state === undefined ? {} : { state: input.state }),
+          ...(codeChallenge === undefined ? {} : { codeChallenge, codeChallengeMethod: "S256" }),
+          ...(prompt === undefined ? {} : { prompt }),
+          ...(maxAge === undefined ? {} : { maxAge }),
         };
         return { accepted, client: snapshot };
       }
@@ -140,10 +171,16 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
       return {
         inspectLoginContinuation,
         async checkLoginContinuation(input: LoginContinuationInput) {
-          const { accepted, client: snapshot } = await continuation(input.continuation, input.browserBinding);
+          const {
+            accepted,
+            client: snapshot,
+            reauthFrom,
+          } = await continuation(input.continuation, input.browserBinding);
           const observation = await root(input.globalSessionToken);
+          const reauth = observation !== null && needsContinuationReauthentication(accepted, reauthFrom, observation);
           return {
-            decision: observation ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
+            decision: observation && !reauth ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
+            ...(reauth ? { reauth: true } : {}),
             clientCode: accepted.clientCode,
             clientName: snapshot.clientName,
             clearGlobalSessionCookie: Boolean(input.globalSessionToken && !observation),
@@ -152,25 +189,52 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
         async authorize(input: AuthorizationInput) {
           const { accepted, client } = await accept(input);
           const observation = await root(input.globalSessionToken);
-          if (observation) return await completeAuthorization(accepted, observation, client);
+          if (observation && !needsReauthentication(accepted, observation)) {
+            return await completeAuthorization(accepted, observation, client);
+          }
+          const clearGlobalSessionCookie = Boolean(input.globalSessionToken && !observation);
+          if (accepted.prompt === "none") {
+            return {
+              kind: "silent_login_required" as const,
+              redirectUrl: accepted.redirectUrl,
+              ...(accepted.state === undefined ? {} : { state: accepted.state }),
+              clearGlobalSessionCookie,
+            };
+          }
+          const reauthFrom = observation && {
+            userSessionId: observation.userSession.userSessionId,
+            instance: observation.userSession.instance,
+            authTime: observation.userSession.authTime,
+          };
           const browserBinding = input.browserBinding || randomHandle();
-          const handle = await state.saveContinuation(accepted, browserBinding, continuationTtl);
+          const handle = await state.saveContinuation(
+            { ...accepted, ...(reauthFrom ? { reauthFrom } : {}) },
+            browserBinding,
+            continuationTtl,
+          );
           return {
             kind: "login" as const,
             continuation: handle,
             browserBinding,
             continuationTtlSeconds: continuationTtl,
-            clearGlobalSessionCookie: Boolean(input.globalSessionToken),
+            clearGlobalSessionCookie,
           };
         },
         async resume(input: LoginContinuationInput) {
-          const { accepted, client: snapshot } = await continuation(input.continuation, input.browserBinding);
+          const {
+            accepted,
+            client: snapshot,
+            reauthFrom,
+          } = await continuation(input.continuation, input.browserBinding);
           const observation = await root(input.globalSessionToken);
           if (!observation) {
             return {
               kind: "login_required" as const,
               clearGlobalSessionCookie: input.globalSessionToken !== undefined,
             };
+          }
+          if (needsContinuationReauthentication(accepted, reauthFrom, observation)) {
+            return { kind: "login_required" as const, clearGlobalSessionCookie: false };
           }
           try {
             return await completeAuthorization(accepted, observation, snapshot, input);
