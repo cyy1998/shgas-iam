@@ -27,7 +27,7 @@ services:
       ETCD_ADVERTISE_CLIENT_URLS: ${APISIX_ETCD_ADVERTISE_CLIENT_URLS:-http://apisix-etcd:2379}
       ETCD_LISTEN_CLIENT_URLS: ${APISIX_ETCD_LISTEN_CLIENT_URLS:-http://0.0.0.0:2379}
     ports:
-      - "${APISIX_ETCD_PUBLISHED_PORT:-2379}:2379"
+      - "${APISIX_ETCD_PUBLISHED_HOST:-0.0.0.0}:${APISIX_ETCD_PUBLISHED_PORT:-2379}:2379"
     volumes:
       - "${APISIX_ETCD_DATA_PATH:-/data/apisix-etcd}:/bitnami/etcd"
     depends_on:
@@ -45,8 +45,8 @@ services:
     image: ${APISIX_IMAGE:-docker.xuanyuan.run/apache/apisix:3.16.0-debian}
     restart: unless-stopped
     ports:
-      - "${APISIX_HTTP_PUBLISHED_PORT:-9080}:9080"
-      - "${APISIX_HTTPS_PUBLISHED_PORT:-9443}:9443"
+      - "${APISIX_HTTP_PUBLISHED_HOST:-0.0.0.0}:${APISIX_HTTP_PUBLISHED_PORT:-9080}:9080"
+      - "${APISIX_HTTPS_PUBLISHED_HOST:-0.0.0.0}:${APISIX_HTTPS_PUBLISHED_PORT:-9443}:9443"
       - "${APISIX_ADMIN_PUBLISHED_HOST:-127.0.0.1}:${APISIX_ADMIN_PUBLISHED_PORT:-9180}:9180"
     environment:
       APISIX_ADMIN_KEY: ${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY}
