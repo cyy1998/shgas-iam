@@ -7,6 +7,27 @@ const source = {
   IAM_GATEWAY_APISIX_ADMIN_KEY: "test-admin-key",
 };
 
+test("startup uses info logging by default", () => {
+  expect(parseGatewayEnv(source).logLevel).toBe("info");
+});
+
+test.each(["fatal", "error", "warn", "info", "debug", "trace", "silent"])(
+  "startup accepts the log level %s",
+  (level) => {
+    expect(parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: level }).logLevel).toBe(level);
+  },
+);
+
+test.each(["", "  "])("startup uses info logging for a blank log level %j", (level) => {
+  expect(parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: level }).logLevel).toBe("info");
+});
+
+test("startup rejects an unsupported log level", () => {
+  expect(() => parseGatewayEnv({ ...source, IAM_GATEWAY_LOG_LEVEL: "verbose" })).toThrow(
+    "IAM_GATEWAY_LOG_LEVEL must be an allowed value",
+  );
+});
+
 test("startup uses the default listener and request budgets", () => {
   expect(parseGatewayEnv(source)).toMatchObject({
     port: 30004,

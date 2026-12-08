@@ -1,4 +1,5 @@
 import pino from "pino";
+import type { GatewayLogLevel } from "../env";
 
 const redactPaths = [
   "authorization",
@@ -33,9 +34,9 @@ const redactPaths = [
   "err.response.config.headers.authorization",
 ] as const;
 
-export function createGatewayLogger() {
+export function createGatewayLogger(options?: { level?: GatewayLogLevel }) {
   return pino({
-    level: "info",
+    level: options?.level ?? "info",
     redact: { paths: [...redactPaths], censor: "[REDACTED]" },
   }).child({ sourceApp: "iam-gateway" });
 }

@@ -3,10 +3,12 @@ import { ApisixAdminClient } from "../apisix-admin-client";
 import type { GatewayEnv } from "../env";
 import { createGatewayApp } from "../http/app";
 import { createGatewayLifecycle } from "../http/lifecycle";
+import { createGatewayLogger } from "../lib/gateway-logger";
 import { createClientCredentialReader } from "../repositories/client-credential.repository";
 import { createGatewayService } from "../services/gateway/gateway.service";
 
 export function createGatewayComposition(env: GatewayEnv) {
+  const logger = createGatewayLogger({ level: env.logLevel });
   const sql = postgres(env.databaseUrl, {
     max: 4,
     connect_timeout: Math.max(1, Math.ceil(Math.min(env.operationTimeoutMs, 10_000) / 1000)),
@@ -35,6 +37,7 @@ export function createGatewayComposition(env: GatewayEnv) {
     app,
     service,
     lifecycle,
+    logger,
     close() {
       lifecycle.beginShutdown();
       closing ??= (async () => {
