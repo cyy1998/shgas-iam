@@ -90,7 +90,7 @@ interface WechatQrRedis {
   eval: (script: string, keyCount: number, ...keysAndArgs: string[]) => Promise<unknown>;
 }
 
-export function createWechatQrState(redis: WechatQrRedis, namespace: string) {
+export function createWechatQrState(redis: WechatQrRedis, namespace: string, ttlSeconds = 300) {
   const prefix = `${namespace}:wechat-qr:v1:`;
   const requestPrefix = `${prefix}request:`;
   const browserPrefix = `${prefix}browser:`;
@@ -200,7 +200,7 @@ export function createWechatQrState(redis: WechatQrRedis, namespace: string) {
       const browserDigest = browserKey(browser);
       const expiresAt = await execute(
         `${redisTime}
-        local deadline = math.min(now + 300000, tonumber(ARGV[1]))
+        local deadline = math.min(now + tonumber(ARGV[5]), tonumber(ARGV[1]))
         if deadline <= now then return nil end
         local request = cjson.decode(ARGV[2])
         request.expiresAt = deadline
@@ -219,6 +219,7 @@ export function createWechatQrState(redis: WechatQrRedis, namespace: string) {
         JSON.stringify({ ...presentation, browser: browserDigest, status: "waiting" }),
         requestId,
         requestPrefix,
+        String(ttlSeconds * 1_000),
       );
       return expiresAt === null ? null : { requestId, expiresAt: z.number().int().parse(expiresAt) };
     },

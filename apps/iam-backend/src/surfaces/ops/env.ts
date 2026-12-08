@@ -22,6 +22,7 @@ const logging = {
   NODE_ENV: backendEnvFields.nodeEnv,
   IAM_OPS_LOG_LEVEL: backendEnvFields.logLevel,
   IAM_OPS_LOG_FORMAT: backendEnvFields.logFormat,
+  IAM_OPS_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
 };
 const postgres = {
   IAM_OPS_DATABASE_URL: backendEnvFields.databaseUrl,
@@ -54,7 +55,11 @@ function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {
   return {
     databaseUrl: raw.IAM_OPS_DATABASE_URL,
     nodeEnv: raw.NODE_ENV,
-    log: { level: raw.IAM_OPS_LOG_LEVEL, format: raw.IAM_OPS_LOG_FORMAT },
+    log: {
+      level: raw.IAM_OPS_LOG_LEVEL,
+      format: raw.IAM_OPS_LOG_FORMAT,
+      extraRedactPaths: raw.IAM_OPS_LOG_EXTRA_REDACT_PATHS,
+    },
   };
 }
 

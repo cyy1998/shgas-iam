@@ -34,7 +34,11 @@ export interface CreateOrganizationDocumentWorkerModuleInput {
   redis: BullMqRedisConfig;
   logger: OrganizationDocumentWorkerLogger;
   clock?: { nowDate: () => Date };
-  config: { concurrency: number };
+  config: {
+    concurrency: number;
+    lockDurationMs?: number;
+    defaultJobOptions?: CreateJobQueueInput["defaultJobOptions"];
+  };
   factories?: {
     createQueue?: (
       input: CreateJobQueueInput,
@@ -51,6 +55,7 @@ export function createOrganizationDocumentWorkerModule(input: CreateOrganization
   )({
     name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
     redis: input.redis,
+    defaultJobOptions: input.config.defaultJobOptions,
   });
   const jobProducer = createOrganizationDocumentJobProducer(queue);
   const processor = createOrganizationDocumentProcessor({ db: input.db, jobProducer, clock: input.clock });
@@ -79,6 +84,8 @@ export function createOrganizationDocumentWorkerModule(input: CreateOrganization
         name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
         redis: input.redis,
         concurrency: input.config.concurrency,
+        workerOptions:
+          input.config.lockDurationMs === undefined ? undefined : { lockDuration: input.config.lockDurationMs },
         processor: processJob,
       });
     },

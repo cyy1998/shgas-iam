@@ -122,6 +122,8 @@ describe("admin API environment", () => {
       db: 3,
       username: "admin-user",
       password: "p@ss:word",
+      commandTimeout: 3_000,
+      maxRetriesPerRequest: 20,
     });
   });
 

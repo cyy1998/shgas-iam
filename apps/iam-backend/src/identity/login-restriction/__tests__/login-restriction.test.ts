@@ -7,6 +7,7 @@ import {
   createLoginRestriction,
   LoginRestrictionUnavailableError,
 } from "@backend/identity/login-restriction/login-restriction";
+import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 
 const state = {
   remainingMilliseconds: 1_001,
@@ -14,6 +15,34 @@ const state = {
   triggerMethod: "unrecognized",
   userId: 1001,
 };
+
+test("uses the configured lockout policy and reports the correct number of attempts left", async () => {
+  const failureThreshold = 3;
+  const store = createRedisLoginRestrictionStore({
+    redis: {
+      async eval(_script, keyCount, ...args) {
+        const [, window, duration, threshold] = args.slice(keyCount);
+        expect([window, duration, threshold]).toEqual(["45", "90000", "3"]);
+        return [1, 0, null, null, -2];
+      },
+    },
+    failureThreshold,
+    failureWindowSeconds: 45,
+    restrictionDurationSeconds: 90,
+  });
+  const restriction = createLoginRestriction({
+    store,
+    failureThreshold,
+    clock: { now: () => 1000 },
+    random: { uuid: () => "failure-id" },
+  });
+  expect(await restriction.recordFailure({ userId: 1001, triggerMethod: "password" })).toEqual({
+    failureCount: 1,
+    remainingAttempts: 2,
+    newlyRestricted: false,
+    restriction: null,
+  });
+});
 
 function createSubject(store: Partial<LoginRestrictionAtomicStorePort> = {}) {
   const unexpected = async () => {

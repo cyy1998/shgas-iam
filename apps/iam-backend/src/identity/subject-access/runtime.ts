@@ -15,12 +15,13 @@ export function createSubjectAccessSessionStack({
   db,
   redis,
   logger,
+  ttlSeconds,
   sessionKernel,
-}: Pick<StoreOptions, "db" | "logger"> & {
+}: Pick<StoreOptions, "db" | "logger" | "ttlSeconds"> & {
   redis: StoreOptions["redis"] & KernelOptions["redis"];
   sessionKernel: Omit<KernelOptions, "redis" | "assertOperationActive">;
 }) {
-  const store = createSubjectAccessStore({ db, redis, logger });
+  const store = createSubjectAccessStore({ db, redis, logger, ttlSeconds });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     ...sessionKernel,
     redis,

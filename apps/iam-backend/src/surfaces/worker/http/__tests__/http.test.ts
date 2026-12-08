@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_BULLMQ_LOCK_DURATION_MS, DEFAULT_JOB_OPTIONS } from "@backend/documents/jobs/options";
 import type { WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp } from "@backend/surfaces/worker/http/server";
 
@@ -13,6 +14,10 @@ function fakeBullMqQueue() {
 
 function env(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
   return {
+    dbPool: { max: 10 },
+    employmentSweepEnabled: true,
+    bullMqLockDurationMs: DEFAULT_BULLMQ_LOCK_DURATION_MS,
+    jobOptions: DEFAULT_JOB_OPTIONS,
     databaseUrl: "postgresql://iam:password@localhost/iam",
     redis: { host: "localhost", port: 6379, db: 0 },
     nodeEnv: "test",

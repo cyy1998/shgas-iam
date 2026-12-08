@@ -140,6 +140,19 @@ export function portString(defaultPort: number) {
   return intString({ default: defaultPort, min: 1, max: 65_535 });
 }
 
+export function optionalIntString({ min = 1, max }: { min?: number; max?: number } = {}) {
+  return optionalNonEmptyString().pipe(intString({ min, max }).optional());
+}
+
+export function optionalStringList() {
+  return optionalNonEmptyString().transform((value) =>
+    value
+      ?.split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+}
+
 export function optionalNonEmptyString() {
   return z
     .string()
@@ -177,12 +190,31 @@ export function namespaceString(defaultValue: string) {
     .prefault(defaultValue);
 }
 
+export interface DatabasePoolConfig {
+  max: number;
+  idleTimeoutSeconds?: number;
+  connectTimeoutSeconds?: number;
+  statementTimeoutMs?: number;
+}
+
 export const backendEnvFields = {
   databaseUrl: postgresUrlString(),
+  dbPoolMax: intString({ default: 10, min: 1, max: 200 }),
+  dbIdleTimeoutSeconds: optionalIntString({ min: 0 }),
+  dbConnectTimeoutSeconds: optionalIntString(),
+  dbStatementTimeoutMs: optionalIntString(),
+  httpDrainTimeoutMs: intString({ default: 5_000, min: 1 }),
+  httpIdleTimeoutSeconds: optionalIntString({ min: 0, max: 255 }),
+  httpMaxRequestBodyBytes: optionalIntString({ min: 1_024 }),
   redisUrl: redisUrlString(),
+  redisCommandTimeoutMs: intString({ default: 3_000, min: 1 }),
+  redisMaxRetriesPerRequest: intString({ default: 20, min: 0 }),
   nodeEnv: nodeEnvSchema(),
   logLevel: logLevelSchema(),
   logFormat: logFormatSchema(),
+  logExtraRedactPaths: optionalStringList(),
+  clientCacheTtlSeconds: intString({ default: 30, min: 1 }),
+  subjectAccessCacheTtlSeconds: intString({ default: 15, min: 1 }),
   passwordHashRounds: intString({ default: 10, min: 4, max: 31 }),
   sessionKernelNamespace: namespaceString("iam:session"),
   sessionTtlSeconds: intString({ default: 86400, min: 1 }),

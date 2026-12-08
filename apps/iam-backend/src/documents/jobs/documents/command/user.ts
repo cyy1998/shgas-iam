@@ -14,6 +14,7 @@ import {
 } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
+import type { CreateJobQueueInput } from "../../queue";
 import { createUserDocumentQueueResources } from "../user/queue-resources";
 
 interface UserDocumentCommandOptions {
@@ -23,6 +24,7 @@ interface UserDocumentCommandOptions {
     userDocument: { rebuildBatchSize: number; repairStaleSeconds: number };
   };
   logger: Pick<ReturnType<typeof createLogger>, "info" | "warn" | "error">;
+  defaultJobOptions?: CreateJobQueueInput["defaultJobOptions"];
   deadlineMs: number;
   signal: AbortSignal;
   limit: number;
@@ -40,6 +42,7 @@ export function createUserDocumentCommandComposition(options: UserDocumentComman
   const clock = createRuntimeClock();
   const writes = createUserDocumentQueueResources({
     redis: options.env.redis,
+    defaultJobOptions: options.defaultJobOptions,
     logger: options.logger,
     batchSize: options.env.userDocument.rebuildBatchSize,
   });

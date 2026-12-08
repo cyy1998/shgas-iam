@@ -8,7 +8,7 @@ export interface BullMqRedisConfig {
   password?: string;
   db: number;
   username?: string;
-  tls?: RedisOptions["tls"];
+  tls?: boolean | RedisOptions["tls"];
 }
 
 export interface CreateBullMqConnectionOptions {
@@ -39,7 +39,7 @@ function resolveRedisOptions(config: BullMqRedisConfig, options: CreateBullMqCon
     password: config.password,
     db: config.db,
     username: config.username,
-    tls: config.tls,
+    tls: config.tls === true ? {} : config.tls || undefined,
     connectionName: options.connectionName,
     lazyConnect: options.lazyConnect,
     maxRetriesPerRequest: options.maxRetriesPerRequest ?? null,

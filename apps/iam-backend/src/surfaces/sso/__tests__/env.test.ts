@@ -221,3 +221,26 @@ test("SSO API reports signing configuration errors without exposing private key 
     });
   }
 });
+
+test("accepts overrides for cache expiry, client authentication and failure effects", () => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_SUBJECT_FACTS_CACHE_TTL_SECONDS: "8",
+    IAM_SSO_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "9",
+    IAM_SSO_API_CLIENT_CACHE_TTL_SECONDS: "11",
+    IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_MAX: "2",
+    IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_WINDOW_SECONDS: "15",
+    IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS: "500",
+  });
+  expect(env).toMatchObject({
+    subjectFactsCacheTtlSeconds: 8,
+    subjectAccessCacheTtlSeconds: 9,
+    clientCacheTtlSeconds: 11,
+    clientAuthRateLimit: { limit: 2, windowSeconds: 15 },
+    failureEffectTimeoutMs: 500,
+  });
+
+  expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS: "5001" })).toThrow(
+    "IAM_SSO_API_FAILURE_EFFECT_TIMEOUT_MS",
+  );
+});

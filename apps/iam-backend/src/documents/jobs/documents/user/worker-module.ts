@@ -132,6 +132,8 @@ export interface CreateUserDocumentWorkerModuleInput {
   };
   config: {
     concurrency: number;
+    lockDurationMs?: number;
+    defaultJobOptions?: CreateJobQueueInput["defaultJobOptions"];
     rebuildBatchSize: number;
     backfillBatchSize: number;
   };
@@ -182,6 +184,7 @@ export function createUserDocumentWorkerModule(input: CreateUserDocumentWorkerMo
   const queue = (input.factories?.createQueue ?? createJobQueue<UserDocumentJobPayload, unknown, UserDocumentJobName>)({
     name: USER_DOCUMENT_QUEUE_NAME,
     redis: input.redis,
+    defaultJobOptions: input.config.defaultJobOptions,
   });
   const jobProducer = createUserDocumentJobProducer(queue, { batchSize: input.config.rebuildBatchSize });
   const rebuildProcessor = createUserDocumentUpdateProcessor({
@@ -219,6 +222,8 @@ export function createUserDocumentWorkerModule(input: CreateUserDocumentWorkerMo
         name: USER_DOCUMENT_QUEUE_NAME,
         redis: input.redis,
         concurrency: input.config.concurrency,
+        workerOptions:
+          input.config.lockDurationMs === undefined ? undefined : { lockDuration: input.config.lockDurationMs },
         processor: jobProcessor,
       });
     },

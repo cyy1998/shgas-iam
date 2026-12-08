@@ -2,9 +2,10 @@ import Redis from "ioredis";
 import type { RedisConfig } from "../redis/config";
 
 /** No runtime defaults, retry queue, PostgreSQL, consumer or HTTP server. */
-export function createOfflineMaintenanceRedis(config: RedisConfig, signal: AbortSignal) {
+export function createOfflineMaintenanceRedis({ tls, ...config }: RedisConfig, signal: AbortSignal) {
   const redis = new Redis({
     ...config,
+    ...(tls ? { tls: {} } : {}),
     lazyConnect: true,
     enableReadyCheck: false,
     enableOfflineQueue: false,

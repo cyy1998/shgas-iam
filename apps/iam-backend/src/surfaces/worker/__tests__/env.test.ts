@@ -171,17 +171,20 @@ describe("worker environment", () => {
     expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
   });
 
-  test("preserves decoded Redis URL credentials in the isolated repair input", () => {
+  test("preserves Redis TLS and decoded URL credentials in the isolated repair input", () => {
     const env = parseWorkerEnv({
       ...validEnv(),
-      IAM_WORKER_REDIS_URL: "redis://repair%40user:p%40ss%3Aword@[::1]:6380/2",
+      IAM_WORKER_REDIS_URL: "rediss://repair%40user:p%40ss%3Aword@[::1]:6380/2",
     });
     expect(env.redis).toEqual({
       host: "::1",
       port: 6380,
       db: 2,
       username: "repair@user",
+      tls: true,
       password: "p@ss:word",
+      commandTimeout: 3_000,
+      maxRetriesPerRequest: 20,
     });
     const invocation = parseDocumentRepairInvocation({
       IAM_WORKER_DOCUMENT_REPAIR_INPUT: JSON.stringify({
@@ -371,4 +374,28 @@ test("Worker test Redis URL retains a distinct database and its complete credent
       },
     }),
   ).toBe(testUrl);
+});
+
+test("enables the employment sweep by default and accepts BullMQ overrides", () => {
+  expect(parseWorkerEnv(validEnv())).toMatchObject({ employmentSweepEnabled: true, bullMqLockDurationMs: 30_000 });
+
+  const env = parseWorkerEnv({
+    ...validEnv(),
+    IAM_WORKER_EMPLOYMENT_SWEEP_ENABLED: "false",
+    IAM_WORKER_BULLMQ_LOCK_DURATION_MS: "12000",
+    IAM_WORKER_JOB_ATTEMPTS: "6",
+    IAM_WORKER_JOB_BACKOFF_DELAY_MS: "250",
+    IAM_WORKER_JOB_REMOVE_ON_COMPLETE: "0",
+    IAM_WORKER_JOB_REMOVE_ON_FAIL: "200",
+  });
+  expect(env).toMatchObject({
+    employmentSweepEnabled: false,
+    bullMqLockDurationMs: 12_000,
+    jobOptions: {
+      attempts: 6,
+      backoff: { type: "exponential", delay: 250 },
+      removeOnComplete: 0,
+      removeOnFail: 200,
+    },
+  });
 });

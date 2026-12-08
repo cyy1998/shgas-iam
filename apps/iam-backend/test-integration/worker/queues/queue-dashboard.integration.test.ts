@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import process from "node:process";
 import { createJobQueue, createJobWorker } from "@backend/documents/jobs";
+import { DEFAULT_BULLMQ_LOCK_DURATION_MS, DEFAULT_JOB_OPTIONS } from "@backend/documents/jobs/options";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
 import type { WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp } from "@backend/surfaces/worker/http/server";
@@ -43,6 +43,10 @@ function createFixture(readOnly = true) {
     return closePromise;
   });
   const env: WorkerEnv = {
+    dbPool: { max: 10 },
+    employmentSweepEnabled: true,
+    bullMqLockDurationMs: DEFAULT_BULLMQ_LOCK_DURATION_MS,
+    jobOptions: DEFAULT_JOB_OPTIONS,
     databaseUrl: "postgresql://unused:unused@localhost/unused",
     redis,
     nodeEnv: "test",

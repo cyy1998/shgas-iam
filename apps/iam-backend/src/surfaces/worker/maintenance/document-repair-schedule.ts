@@ -126,6 +126,7 @@ async function runRepairCommand(
     postgresInvocationId: randomUUID(),
     limit: config.limit,
     deadlineMs: config.deadlineMs,
+    jobOptions: env.jobOptions,
     env: {
       nodeEnv: env.nodeEnv,
       databaseUrl: env.databaseUrl,

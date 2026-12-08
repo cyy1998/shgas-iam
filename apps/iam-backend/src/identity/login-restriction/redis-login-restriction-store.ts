@@ -146,6 +146,9 @@ export interface LoginRestrictionRedis {
 export interface CreateRedisLoginRestrictionStoreOptions {
   redis: LoginRestrictionRedis;
   keyPrefix?: string;
+  failureThreshold?: number;
+  failureWindowSeconds?: number;
+  restrictionDurationSeconds?: number;
 }
 
 function requireResultArray(value: unknown, operation: string) {
@@ -183,6 +186,11 @@ export function createRedisLoginRestrictionStore(
   options: CreateRedisLoginRestrictionStoreOptions,
 ): LoginRestrictionAtomicStorePort {
   const prefix = options.keyPrefix ?? "";
+  const {
+    failureThreshold = LOGIN_FAILURE_THRESHOLD,
+    failureWindowSeconds = LOGIN_FAILURE_WINDOW_SECONDS,
+    restrictionDurationSeconds = LOGIN_RESTRICTION_DURATION_SECONDS,
+  } = options;
   const restrictionIndexKey = `${prefix}login-blacklist:idx:users`;
 
   function failureKey(userId: number) {
@@ -206,9 +214,9 @@ export function createRedisLoginRestrictionStore(
         restrictionKey(input.userId),
         restrictionIndexKey,
         input.failureMember,
-        String(LOGIN_FAILURE_WINDOW_SECONDS),
-        String(LOGIN_RESTRICTION_DURATION_SECONDS * 1000),
-        String(LOGIN_FAILURE_THRESHOLD),
+        String(failureWindowSeconds),
+        String(restrictionDurationSeconds * 1000),
+        String(failureThreshold),
         String(input.userId),
         input.triggerMethod,
       ),

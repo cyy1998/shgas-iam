@@ -12,12 +12,14 @@ export async function executeDocumentRepairInvocation(input: DocumentRepairInvoc
     nodeEnv: input.env.nodeEnv,
     logLevel: input.env.log.level,
     logFormat: input.env.log.format,
+    extraRedactPaths: input.env.log.extraRedactPaths,
     sourceApp: LoggerSourceApp.Worker,
   });
   try {
     if (input.document === "user") {
       await executeUserDocumentRepair({
         env: input.env,
+        defaultJobOptions: input.jobOptions,
         logger,
         signals: process,
         deadlineMs: input.deadlineMs,
@@ -28,6 +30,7 @@ export async function executeDocumentRepairInvocation(input: DocumentRepairInvoc
     } else {
       const report = await executeOrganizationDocumentRepair({
         env: input.env,
+        defaultJobOptions: input.jobOptions,
         logger,
         signals: process,
         deadlineMs: input.deadlineMs,

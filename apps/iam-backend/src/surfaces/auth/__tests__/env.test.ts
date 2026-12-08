@@ -321,7 +321,7 @@ describe("Auth API environment", () => {
       parseAuthApiEnv({
         ...validEnv(),
         IAM_AUTH_API_DATABASE_URL: "mysql://iam:db-secret@db/iam",
-        IAM_AUTH_API_REDIS_URL: "rediss://iam:redis-secret@cache/0",
+        IAM_AUTH_API_REDIS_URL: "http://iam:redis-secret@cache/0",
         IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: '{"primary":"private-secret"',
       });
     } catch (cause) {
@@ -351,7 +351,15 @@ describe("Auth API environment", () => {
       ...validEnv(),
       IAM_AUTH_API_REDIS_URL: "redis://api-user:p%40ss%3Aword@cache.local:6380/3",
     });
-    expect(env.redis).toEqual({ host: "cache.local", port: 6380, db: 3, username: "api-user", password: "p@ss:word" });
+    expect(env.redis).toEqual({
+      host: "cache.local",
+      port: 6380,
+      db: 3,
+      username: "api-user",
+      password: "p@ss:word",
+      commandTimeout: 3_000,
+      maxRetriesPerRequest: 20,
+    });
   });
 
   test("requires a Redis URL instead of separate connection fields", () => {
@@ -520,4 +528,66 @@ test("accepts explicit proxy subnets and rejects an all-address trust boundary",
       "IAM_AUTH_API_TRUSTED_PROXY_CIDRS",
     );
   }
+});
+
+test("parses transport, login policy and cache overrides from Auth API variables", () => {
+  const env = parseAuthApiEnv({
+    ...validEnv(),
+    IAM_AUTH_API_DB_POOL_MAX: "200",
+    IAM_AUTH_API_DB_IDLE_TIMEOUT_SECONDS: "0",
+    IAM_AUTH_API_DB_CONNECT_TIMEOUT_SECONDS: "2",
+    IAM_AUTH_API_DB_STATEMENT_TIMEOUT_MS: "1200",
+    IAM_AUTH_API_HTTP_DRAIN_TIMEOUT_MS: "250",
+    IAM_AUTH_API_HTTP_IDLE_TIMEOUT_SECONDS: "0",
+    IAM_AUTH_API_HTTP_MAX_REQUEST_BODY_BYTES: "4096",
+    IAM_AUTH_API_REDIS_URL: "rediss://cache/1",
+    IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS: "750",
+    IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST: "0",
+    IAM_AUTH_API_LOG_EXTRA_REDACT_PATHS: " payload.otp, , extensions.token ",
+    IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS: "6",
+    IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "3",
+    IAM_AUTH_API_LOGIN_FAILURE_THRESHOLD: "2",
+    IAM_AUTH_API_LOGIN_FAILURE_WINDOW_SECONDS: "60",
+    IAM_AUTH_API_LOGIN_RESTRICTION_DURATION_SECONDS: "90",
+    IAM_AUTH_API_IMAGE_CAPTCHA_CHALLENGE_TTL_MS: "1000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_TICKET_TTL_MS: "2000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_PROOF_TTL_MS: "3000",
+    IAM_AUTH_API_IMAGE_CAPTCHA_IP_RATE_LIMIT: "4",
+    IAM_AUTH_API_CAP_CHALLENGE_COUNT: "5",
+    IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY: "6",
+    IAM_AUTH_API_SMS_SEND_IP_RATE_LIMIT: "7",
+    IAM_AUTH_API_SMS_SEND_IP_WINDOW_MS: "4000",
+    IAM_AUTH_API_OA_LOGIN_MAX_SKEW_MS: "5000",
+    IAM_AUTH_API_WECHAT_QR_TTL_SECONDS: "30",
+  });
+
+  expect(env).toMatchObject({
+    dbPool: { max: 200, idleTimeoutSeconds: 0, connectTimeoutSeconds: 2, statementTimeoutMs: 1200 },
+    http: { drainTimeoutMs: 250, idleTimeoutSeconds: 0, maxRequestBodyBytes: 4096 },
+    redis: { tls: true, db: 1, commandTimeout: 750, maxRetriesPerRequest: 0 },
+    log: { extraRedactPaths: ["payload.otp", "extensions.token"] },
+    loginRestriction: { failureThreshold: 2, failureWindowSeconds: 60, restrictionDurationSeconds: 90 },
+    imageCaptcha: { challengeTtlMs: 1000, ticketTtlMs: 2000, proofTtlMs: 3000, ipRateLimit: 4 },
+    cap: { challengeCount: 5, challengeDifficulty: 6 },
+    smsSendRateLimit: { limit: 7, windowMs: 4000 },
+    oaLoginMaxSkewMs: 5000,
+    wechatQrTtlSeconds: 30,
+    clientCacheTtlSeconds: 6,
+    subjectAccessCacheTtlSeconds: 3,
+  });
+});
+
+test.each([
+  ["IAM_AUTH_API_DB_POOL_MAX", "201"],
+  ["IAM_AUTH_API_DB_IDLE_TIMEOUT_SECONDS", "-1"],
+  ["IAM_AUTH_API_DB_CONNECT_TIMEOUT_SECONDS", "0"],
+  ["IAM_AUTH_API_DB_STATEMENT_TIMEOUT_MS", "1.5"],
+  ["IAM_AUTH_API_HTTP_DRAIN_TIMEOUT_MS", "0"],
+  ["IAM_AUTH_API_HTTP_IDLE_TIMEOUT_SECONDS", "256"],
+  ["IAM_AUTH_API_HTTP_MAX_REQUEST_BODY_BYTES", "1023"],
+  ["IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS", "0"],
+  ["IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST", "-1"],
+  ["IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY", "9"],
+])("rejects an out-of-range %s", (key, value) => {
+  expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
 });

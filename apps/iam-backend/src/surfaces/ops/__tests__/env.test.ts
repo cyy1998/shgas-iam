@@ -59,7 +59,7 @@ test("PostgreSQL gate configuration ignores unrelated Redis and repair-only valu
   ).toEqual({
     databaseUrl: "postgresql://iam:password@localhost/iam",
     nodeEnv: "development",
-    log: { level: "info", format: "auto" },
+    log: { level: "info", format: "auto", extraRedactPaths: undefined },
     userDocument: { rebuildBatchSize: 25, backfillBatchSize: 200 },
   });
 });

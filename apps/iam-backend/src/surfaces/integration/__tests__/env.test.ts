@@ -18,7 +18,9 @@ describe("Integration API environment", () => {
 
     expect(env).toMatchObject({
       port: 30005,
-      http: { retryAfterSeconds: 3 },
+      http: { retryAfterSeconds: 3, drainTimeoutMs: 5000 },
+      dbPool: { max: 10, idleTimeoutSeconds: 30, connectTimeoutSeconds: 5 },
+      internal: { poolMax: 5, statementTimeoutMs: 2000, handlerTimeoutMs: 5000 },
       sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
     });
   });
@@ -134,7 +136,7 @@ describe("Integration API environment", () => {
       parseIntegrationApiEnv({
         ...baseEnv,
         IAM_INTEGRATION_API_DATABASE_URL: "mysql://iam:db-secret@db/iam",
-        IAM_INTEGRATION_API_REDIS_URL: "rediss://iam:redis-secret@cache/0",
+        IAM_INTEGRATION_API_REDIS_URL: "http://iam:redis-secret@cache/0",
         IAM_INTEGRATION_API_SMS_URL: "ftp://iam:sms-secret@sms-gateway/send",
       });
     } catch (cause) {
@@ -161,5 +163,23 @@ describe("Integration API environment", () => {
     ["IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL", "ftp://purveyor.example.test/"],
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseIntegrationApiEnv({ ...baseEnv, [key]: value })).toThrow(key);
+  });
+});
+
+test("Integration API accepts independent primary and internal query limits", () => {
+  const env = parseIntegrationApiEnv({
+    IAM_INTEGRATION_API_DATABASE_URL: "postgresql://localhost/iam",
+    IAM_INTEGRATION_API_REDIS_URL: "redis://localhost",
+    IAM_INTEGRATION_API_DB_POOL_MAX: "12",
+    IAM_INTEGRATION_API_DB_IDLE_TIMEOUT_SECONDS: "0",
+    IAM_INTEGRATION_API_DB_CONNECT_TIMEOUT_SECONDS: "9",
+    IAM_INTEGRATION_API_DB_STATEMENT_TIMEOUT_MS: "3000",
+    IAM_INTEGRATION_API_INTERNAL_QUERY_POOL_MAX: "4",
+    IAM_INTEGRATION_API_INTERNAL_STATEMENT_TIMEOUT_MS: "600",
+    IAM_INTEGRATION_API_INTERNAL_HANDLER_TIMEOUT_MS: "750",
+  });
+  expect(env).toMatchObject({
+    dbPool: { max: 12, idleTimeoutSeconds: 0, connectTimeoutSeconds: 9, statementTimeoutMs: 3000 },
+    internal: { poolMax: 4, statementTimeoutMs: 600, handlerTimeoutMs: 750 },
   });
 });

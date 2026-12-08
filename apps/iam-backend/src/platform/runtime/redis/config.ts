@@ -6,6 +6,7 @@ export type RedisConfig = {
   password?: string;
   username?: string;
   db: number;
+  tls?: boolean;
 };
 
 export function redisUrlString() {
@@ -31,11 +32,12 @@ export function redisUrlString() {
       } catch {
         return fail("must be a valid Redis URL");
       }
-      if (url.protocol !== "redis:") return fail("must use redis://; TLS is not supported");
+      const tls = url.protocol === "rediss:";
+      if (!tls && url.protocol !== "redis:") return fail("must use redis:// or rediss://");
       if (!url.hostname) return fail("must contain a Redis hostname");
       if (/[?#]/u.test(value)) return fail("must not contain a query or fragment");
 
-      const path = value.match(/^redis:\/\/[^/]*(\/.*)?$/iu)?.[1] ?? "";
+      const path = value.match(/^rediss?:\/\/[^/]*(\/.*)?$/iu)?.[1] ?? "";
       if (path !== "" && path !== "/" && !/^\/\d+$/u.test(path))
         return fail("must contain a valid Redis database number");
       const db = path === "" || path === "/" ? 0 : Number(path.slice(1));
@@ -60,6 +62,7 @@ export function redisUrlString() {
         db,
         password,
         ...(username === undefined ? {} : { username }),
+        ...(tls ? { tls } : {}),
       };
     });
 }

@@ -10,11 +10,13 @@ export const SUBJECT_FACTS_CACHE_KEY_PREFIX = "user-document:subject-facts:v2:";
 export function createSubjectFactsRedisCache(
   redis: SubjectFactsRedisClient,
   logger?: { warn(fields: { subjectIdentifier: string }, message: string): void },
+  ttlSeconds = 30,
 ) {
   const key = (subjectIdentifier: string) => `${SUBJECT_FACTS_CACHE_KEY_PREFIX}${subjectIdentifier}`;
   return {
     read: (subjectIdentifier: string) => redis.get(key(subjectIdentifier)),
-    write: (record: DocumentFactsCacheRecord) => redis.setex(key(record.subjectIdentifier), 30, JSON.stringify(record)),
+    write: (record: DocumentFactsCacheRecord) =>
+      redis.setex(key(record.subjectIdentifier), ttlSeconds, JSON.stringify(record)),
     async invalidate(subjectIdentifier: string) {
       try {
         await redis.del(key(subjectIdentifier));

@@ -7,6 +7,7 @@ import { createMaintenancePostgresResources } from "@backend/platform/db/mainten
 import type { createLogger } from "@backend/platform/runtime/logger";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
+import type { CreateJobQueueInput } from "../../queue";
 import { createOrganizationDocumentQueueResources } from "../organization/queue-resources";
 
 type RepairLogger = { info: (data: Record<string, unknown>, message: string) => void };
@@ -14,6 +15,7 @@ type RepairLogger = { info: (data: Record<string, unknown>, message: string) => 
 interface OrganizationDocumentCommandOptions {
   env: { databaseUrl: string; redis: RedisConfig };
   logger: Pick<ReturnType<typeof createLogger>, "info" | "error">;
+  defaultJobOptions?: CreateJobQueueInput["defaultJobOptions"];
   deadlineMs: number;
   postgresInvocationId?: string;
 }
@@ -26,6 +28,7 @@ export function createOrganizationDocumentCommandComposition(options: Organizati
   });
   const resources = createOrganizationDocumentQueueResources({
     redis: options.env.redis,
+    defaultJobOptions: options.defaultJobOptions,
     logger: options.logger,
   });
   const processor = createOrganizationDocumentProcessor({ db: postgres.db, jobProducer: resources.jobProducer });

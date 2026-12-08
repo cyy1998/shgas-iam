@@ -81,7 +81,7 @@ import {
   type SubjectAccessOperation,
   type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
-import { createOwnedDatabase, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
+import { createDatabasePool, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
 import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -133,6 +133,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       nodeEnv: compositionEnv.nodeEnv,
       logLevel: compositionEnv.log.level,
       logFormat: compositionEnv.log.format,
+      extraRedactPaths: compositionEnv.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.AdminApi,
     });
   const cleanups: Array<() => void | Promise<void>> = [];
@@ -152,9 +153,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
   function compose() {
     let compositionDb = options.db;
     if (!compositionDb) {
-      const owned = createOwnedDatabase(compositionEnv.databaseUrl, {
-        connection: { application_name: "iam-admin-api" },
-      });
+      const owned = createDatabasePool(compositionEnv.databaseUrl, compositionEnv.dbPool, "iam-admin-api");
       cleanups.push(owned.close);
       compositionDb = owned.db;
     }
@@ -236,13 +235,24 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       routes: routeComposition.routes,
       middlewares,
     });
-    return { app, close, env: compositionEnv, logger: compositionLogger, repositories, runtime, session };
+    return {
+      app,
+      close,
+      env: compositionEnv,
+      logger: compositionLogger,
+      repositories,
+      runtime,
+      session,
+      clientSnapshots: services.clientSnapshots,
+    };
   }
 }
 
 export async function startAdminApi() {
   const { app, close, env, logger } = await createAdminApiComposition();
   const { stopped } = await serveHttpServer({
+    drainTimeoutMs: env.http.drainTimeoutMs,
+    transport: env.http,
     listen: { hostname: env.hostname, port: env.port, fetch: app.fetch },
     close,
     listenFailureMessage: "Admin API listen and cleanup failed",
@@ -308,6 +318,7 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     db: options.db,
     redis: options.runtime.redis,
     logger: options.runtime.logger,
+    ttlSeconds: options.runtime.config.subjectAccessCacheTtlSeconds,
     sessionKernel: options.runtime.config.sessionKernel,
   });
   return { kernel, runtime: { operations, revocation }, loginRestriction, subjectAccess: store };
@@ -454,6 +465,7 @@ export function createClientSsoSnapshotManagement(
     db: Database;
     clientCache?: ClientCacheInvalidationRuntime;
     redis: ClientSnapshotRedis;
+    ttlSeconds?: number;
     logger: AfterCommitLoggerPort;
     sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
   },
@@ -471,7 +483,7 @@ export function createClientSsoSnapshotManagement(
       },
       uow,
     ),
-    snapshots: createClientSnapshotRuntime({ db, redis, logger }),
+    snapshots: createClientSnapshotRuntime({ db, redis, logger, ttlSeconds: options.ttlSeconds }),
   };
 }
 
@@ -570,10 +582,12 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     session.runtime,
   );
 
-  const clientSso = createClientSsoDualCacheManagement(
+  const { management: clientSso, snapshots: clientSnapshots } = createClientSsoSnapshotManagement(
     {
       db: options.db,
       clientCache: runtime.clientCache,
+      redis: runtime.redis,
+      ttlSeconds: runtime.config.clientCacheTtlSeconds,
       logger: runtime.logger,
       sessionTermination: {
         async revokeClientSessions(clientCode) {
@@ -623,6 +637,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
       source.uow,
     ),
     clientSso,
+    clientSnapshots,
     customAttribute: createCustomAttributeAdmin(source, repositories.customAttribute),
     employment: employmentService,
     organization: createOrganizationAdmin({

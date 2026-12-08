@@ -5,7 +5,8 @@ import {
   runMaintenanceCommandWithLifecycle,
 } from "@backend/platform/runtime/maintenance";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
-import Redis from "ioredis";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
+import type Redis from "ioredis";
 
 function configuration() {
   const value = process.env.IAM_TEST_REDIS_URL;
@@ -26,7 +27,7 @@ async function waitForClosed(observer: Redis, ids: string[]) {
 
 test("aborting one offline owner releases its connection while a parallel invocation remains usable", async () => {
   const config = configuration();
-  const observer = new Redis(config);
+  const observer = createOwnedRedisClient(config);
   const firstSignal = new AbortController();
   const first = createOfflineMaintenanceRedis(config, firstSignal.signal);
   const peer = createOfflineMaintenanceRedis(config, new AbortController().signal);
@@ -52,7 +53,7 @@ test("aborting one offline owner releases its connection while a parallel invoca
 
 test("a maintenance deadline interrupts its blocked Redis call and closes its own socket before returning failure", async () => {
   const config = configuration();
-  const observer = new Redis(config);
+  const observer = createOwnedRedisClient(config);
   let owner: ReturnType<typeof createOfflineMaintenanceRedis> | undefined;
   let clientId: string | undefined;
   let failure: unknown;

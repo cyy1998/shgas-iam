@@ -78,6 +78,7 @@ export interface LoginRestrictionAtomicStorePort {
 
 export interface CreateLoginRestrictionOptions {
   store: LoginRestrictionAtomicStorePort;
+  failureThreshold?: number;
   clock: {
     now: () => number;
   };
@@ -121,6 +122,8 @@ function toRestriction(state: LoginRestrictionAtomicState | null): TemporaryLogi
 }
 
 export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
+  const failureThreshold = options.failureThreshold ?? LOGIN_FAILURE_THRESHOLD;
+
   async function run<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -143,7 +146,7 @@ export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
 
       return {
         failureCount,
-        remainingAttempts: Math.max(LOGIN_FAILURE_THRESHOLD - failureCount, 0),
+        remainingAttempts: Math.max(failureThreshold - failureCount, 0),
         newlyRestricted: result.newlyRestricted,
         restriction: toRestriction(result.restriction),
       };

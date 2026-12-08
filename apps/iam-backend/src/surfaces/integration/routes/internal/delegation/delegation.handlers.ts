@@ -20,12 +20,13 @@ import type { DelegationRouteHandler } from "./delegation.type";
 export { INTERNAL_HANDLER_TIMEOUT_MS as CLIENT_DELEGATION_RESOLUTION_HANDLER_TIMEOUT_MS } from "../_handler-budget";
 
 export interface CreateDelegationHandlersDeps {
+  handlerBudgetMs?: number;
   delegationService: Pick<DelegationService, "create" | "search" | "update">;
   resolveClientDelegations: ResolveClientDelegationsUseCase;
 }
 
 export function createDelegationHandlers(deps: CreateDelegationHandlersDeps) {
-  const runWithinBudget = createInternalHandlerBudget();
+  const runWithinBudget = createInternalHandlerBudget(deps.handlerBudgetMs);
 
   const clientDelegationsResolve: DelegationRouteHandler<"clientDelegationsResolve"> = async (c) => {
     const input = c.req.valid("json");

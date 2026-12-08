@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { z } from "zod";
 
 describe("Redis URL configuration", () => {
@@ -26,6 +27,25 @@ describe("Redis URL configuration", () => {
     });
   });
 
+  test("passes TLS, decoded credentials and the retry budget to ioredis", () => {
+    const config = redisUrlString().parse("rediss://api-user:p%40ss@redis.test:6380/12");
+    expect(config).toEqual({
+      host: "redis.test",
+      port: 6380,
+      db: 12,
+      username: "api-user",
+      password: "p@ss",
+      tls: true,
+    });
+
+    const redis = createOwnedRedisClient({ ...config, commandTimeout: 750, maxRetriesPerRequest: 0 });
+    try {
+      expect(redis.options).toMatchObject({ tls: {}, commandTimeout: 750, maxRetriesPerRequest: 0, db: 12 });
+    } finally {
+      redis.disconnect();
+    }
+  });
+
   test("accepts surrounding env whitespace and the maximum supported port and DB", () => {
     expect(redisUrlString().parse("  REDIS://redis.test:65535/2147483647  ")).toEqual({
       host: "redis.test",
@@ -38,7 +58,7 @@ describe("Redis URL configuration", () => {
   test.each([
     "redis://",
     "redis:///0",
-    "rediss://redis.test/0",
+    "rediss://redis.test/1/../0",
     "http://redis.test/0",
     "redis://redis.test:0/0",
     "redis://redis.test:65536/0",
