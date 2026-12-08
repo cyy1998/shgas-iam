@@ -1,10 +1,14 @@
+import type {
+  OrganizationResponsibilityAssignmentView,
+  OrganizationResponsibilityTypeView,
+} from "@admin/services/organization-responsibility";
 import {
   ClientSsoProtocol,
   ClientStatus,
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   PositionStatus,
@@ -27,6 +31,7 @@ export const adminCapabilitySummary = {
     organization: { createRoot: { allowed: true, reason: null } },
     organizationResponsibility: {
       create: { allowed: true, reason: null },
+      manageTypes: { allowed: true, reason: null },
     },
     position: {
       create: { allowed: true, reason: null },
@@ -55,7 +60,7 @@ export const hrAdminCapabilitySummary = {
     user: { create: deniedAction },
     employment: { create: allowedAction },
     organization: { createRoot: deniedAction },
-    organizationResponsibility: { create: deniedAction },
+    organizationResponsibility: { create: allowedAction, manageTypes: deniedAction },
     position: {
       create: deniedAction,
       edit: deniedAction,
@@ -320,34 +325,56 @@ export function responsibilityAllowedActions(status: OrganizationResponsibilityA
   };
 }
 
+export const headResponsibilityType: OrganizationResponsibilityTypeView = {
+  code: "head",
+  name: "负责人",
+  description: null,
+  assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
+  displayOrder: 10,
+  enabled: true,
+};
+
+export const supervisingResponsibilityType: OrganizationResponsibilityTypeView = {
+  code: "supervising",
+  name: "分管领导",
+  description: null,
+  assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
+  displayOrder: 20,
+  enabled: true,
+};
+
+export const responsibilityTypes = [headResponsibilityType, supervisingResponsibilityType];
+
 export const responsibilityAssignment = {
   id: 101,
-  typeCode: OrganizationResponsibilityTypeCode.Head,
+  type: headResponsibilityType,
   targetOrganization: {
     id: 4,
     orgCode: "FIN",
     orgName: "财务部",
+    isDelete: false,
     fullPath: [
-      { id: 1, orgCode: "ROOT", orgName: "集团" },
-      { id: 4, orgCode: "FIN", orgName: "财务部" },
+      { id: 1, orgCode: "ROOT", orgName: "集团", isDelete: false },
+      { id: 4, orgCode: "FIN", orgName: "财务部", isDelete: false },
     ],
   },
   holder: {
     employmentId: 42,
-    user: { id: 7, name: "张三", username: "zhangsan" },
+    user: { id: 7, name: "张三", username: "zhangsan", isDelete: false },
     organization: {
       id: 3,
       orgCode: "OPS",
       orgName: "运营部",
+      isDelete: false,
       fullPath: [
-        { id: 1, orgCode: "ROOT", orgName: "集团" },
-        { id: 3, orgCode: "OPS", orgName: "运营部" },
+        { id: 1, orgCode: "ROOT", orgName: "集团", isDelete: false },
+        { id: 3, orgCode: "OPS", orgName: "运营部", isDelete: false },
       ],
     },
-    position: { id: 8, posCode: "OPS-LEAD", posName: "运营负责人" },
+    position: { id: 8, posCode: "OPS-LEAD", posName: "运营负责人", isDelete: false },
   },
   status: OrganizationResponsibilityAssignmentStatus.Enable,
   startTime: "2026-08-20T00:00:00.000Z",
   endTime: null,
   allowedActions: responsibilityAllowedActions(OrganizationResponsibilityAssignmentStatus.Enable),
-};
+} satisfies OrganizationResponsibilityAssignmentView;

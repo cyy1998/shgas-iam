@@ -11,6 +11,7 @@ import {
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization,
   seedPosition,
@@ -28,8 +29,8 @@ import {
 } from "@backend/surfaces/admin/testing/admin-rpc";
 import {
   CommonErrorCode,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleType,
@@ -40,6 +41,7 @@ import { Hono } from "hono";
 
 const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getPg().db);
   await Promise.all(
     [
       { clientCode: "expense", clientName: "报销", clientSecret: "synthetic", extAttributes: {} },
@@ -298,14 +300,16 @@ test("trial evaluates independently scoped employments, role visibility, subtree
     .values([
       {
         employmentId: 11,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         targetOrganizationId: 11,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: new Date("2026-10-01T00:00:00Z"),
       },
       {
         employmentId: 11,
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        typeCode: "supervising",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
         targetOrganizationId: 12,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: new Date("2026-10-01T00:00:00Z"),
@@ -349,7 +353,7 @@ test("trial evaluates independently scoped employments, role visibility, subtree
   await preview(10, missingMobile, "no-match");
   await preview(10, { not: missingMobile }, "match");
   await preview(11, { and: [{ not: missingMobile }, { not: hasEmployment(finance) }] }, "match");
-  const head = { field: "type.code", op: "eq", value: OrganizationResponsibilityTypeCode.Head };
+  const head = { field: "type.code", op: "eq", value: "head" };
   const hasResponsibility = (where: unknown) => hasEmployment({ exists: { path: "responsibilities", where } });
   const responsibilityPath = (distanceToTarget: number) => ({
     exists: {

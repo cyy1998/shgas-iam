@@ -68,7 +68,11 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
     const updated = firstRow(
       await db
         .update(organizationResponsibilityAssignments)
-        .set({ status: input.status, endTime: input.endTime })
+        .set({
+          status: input.status,
+          endTime: input.endTime,
+          openCardinality: input.status === OrganizationResponsibilityAssignmentStatus.Disable ? null : undefined,
+        })
         .where(eq(organizationResponsibilityAssignments.id, assignment.id))
         .returning({
           afterStatus: organizationResponsibilityAssignments.status,

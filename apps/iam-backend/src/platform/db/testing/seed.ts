@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { GLOBAL_ROLE_PREFIX, getChildOrganizationLevel, OrganizationType, RoleType } from "@iam/contracts-core";
+import {
+  GLOBAL_ROLE_PREFIX,
+  getChildOrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
+  OrganizationType,
+  RoleType,
+} from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import type { DbClient } from "../index.ts";
 import { roleAssignments } from "../schema/core/role-assignments.ts";
@@ -7,6 +13,7 @@ import {
   clients,
   employments,
   organizationClosures,
+  organizationResponsibilityTypes,
   organizations,
   positions,
   roles,
@@ -117,6 +124,35 @@ export async function seedPosition(db: DbClient, values: Partial<typeof position
 
 export async function seedEmployment(db: DbClient, values: typeof employments.$inferInsert) {
   return seededRow(await db.insert(employments).values(values).returning());
+}
+
+export async function seedOrganizationResponsibilityType(
+  db: DbClient,
+  values: typeof organizationResponsibilityTypes.$inferInsert,
+) {
+  return seededRow(await db.insert(organizationResponsibilityTypes).values(values).returning());
+}
+
+export async function seedDefaultOrganizationResponsibilityTypes(db: DbClient) {
+  await db
+    .insert(organizationResponsibilityTypes)
+    .values([
+      {
+        code: "head",
+        name: "负责人",
+        description: "对目标组织承担负责人责任。",
+        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
+        displayOrder: 10,
+      },
+      {
+        code: "supervising",
+        name: "分管领导",
+        description: "对目标组织承担分管领导责任。",
+        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
+        displayOrder: 20,
+      },
+    ])
+    .onConflictDoNothing({ target: organizationResponsibilityTypes.code });
 }
 
 export async function seedRole(db: DbClient, values: RoleSeed = {}) {

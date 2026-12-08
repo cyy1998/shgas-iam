@@ -5,6 +5,7 @@ export * from "./core/employments";
 export * from "./core/organization-closures";
 export * from "./core/organization-document";
 export * from "./core/organization-responsibility-assignments";
+export * from "./core/organization-responsibility-types";
 export * from "./core/organizations";
 export * from "./core/positions";
 export {

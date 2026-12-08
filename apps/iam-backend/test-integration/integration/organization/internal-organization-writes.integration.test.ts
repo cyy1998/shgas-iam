@@ -30,7 +30,13 @@ import {
 } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
@@ -41,8 +47,8 @@ import appConfig from "@backend/surfaces/integration/testing/internal-http.confi
 import {
   ClientStatus,
   OrganizationDocumentSchema,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
 } from "@iam/contracts-core";
@@ -74,6 +80,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await harness.reset();
+  await seedDefaultOrganizationResponsibilityTypes(harness.db);
   await seedOrganization(harness.db, { orgCode: "GY", orgName: "供应商根组织", orgType: OrganizationType.Company });
 });
 
@@ -194,7 +201,11 @@ async function attachCrossTreeResponsibility(orgCode: string, status: Organizati
   await harness.db.insert(organizationResponsibilityAssignments).values({
     employmentId: employment.id,
     targetOrganizationId: target.id,
-    typeCode: OrganizationResponsibilityTypeCode.Supervising,
+    typeCode: "supervising",
+    openCardinality:
+      status === OrganizationResponsibilityAssignmentStatus.Disable
+        ? null
+        : OrganizationResponsibilityAssignmentCardinality.Multiple,
     status,
     startTime: now,
     endTime: status === OrganizationResponsibilityAssignmentStatus.Disable ? new Date(now.getTime() + 1) : null,

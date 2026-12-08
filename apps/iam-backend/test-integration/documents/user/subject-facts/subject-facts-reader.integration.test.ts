@@ -3,7 +3,6 @@ import { publishUserDocument, seedUserDocumentV2 } from "@backend/documents/core
 import { organization, publication } from "@backend/documents/core/user/__tests__/document-fixture";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@backend/platform/db/schema/public";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { resetUserDocuments, seedProcessedUserRebuilds, seedUserPublications } from "../../support/documents-testkit";
@@ -175,7 +174,7 @@ function namedOrganization(code: string, name: string) {
 }
 
 const headAssignment = {
-  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+  type: { code: "head", name: "负责人" },
   targetOrganization: namedOrganization("target-a", "目标甲"),
 };
 

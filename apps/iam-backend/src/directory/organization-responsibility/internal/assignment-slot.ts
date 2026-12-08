@@ -12,6 +12,6 @@ export async function assertAssignmentSlotAvailable(
   if (existing !== null && !existing.isManageable) {
     throw new OrganizationResponsibilityAssignmentUnmanageableConflictError();
   }
-  const { typeCode, employmentId } = input;
-  assertOrganizationResponsibilityAssignmentSlotAvailable({ typeCode, employmentId, existing });
+  const { assignmentCardinality, employmentId } = input;
+  assertOrganizationResponsibilityAssignmentSlotAvailable({ assignmentCardinality, employmentId, existing });
 }

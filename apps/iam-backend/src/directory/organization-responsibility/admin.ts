@@ -3,6 +3,7 @@ import {
   createCreateOrganizationResponsibilityAssignmentUseCase,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "./admin-commands";
+import { createOrganizationResponsibilityTypeCommands } from "./internal/type-commands";
 
 export {
   bindCreateOrganizationResponsibilityAssignmentParticipants,
@@ -22,11 +23,17 @@ export {
   OrganizationResponsibilityAssignmentListQuerySchema,
   OrganizationResponsibilityAssignmentSearchQuerySchema,
   OrganizationResponsibilityAssignmentViewSchema,
+  OrganizationResponsibilityTypeCreateDtoSchema,
+  OrganizationResponsibilityTypeSetEnabledDtoSchema,
+  OrganizationResponsibilityTypeUpdateDtoSchema,
 } from "./admin-schema";
 
 export function createOrganizationResponsibilityAdminCommands(source: AdminSourceCommandDeps) {
   return {
+    ...createOrganizationResponsibilityTypeCommands(source),
     createAssignment: createCreateOrganizationResponsibilityAssignmentUseCase(source),
     manageAssignmentLifecycle: createManageOrganizationResponsibilityAssignmentLifecycleUseCase(source),
   };
 }
+
+export type OrganizationResponsibilityAdminCommands = ReturnType<typeof createOrganizationResponsibilityAdminCommands>;

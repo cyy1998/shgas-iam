@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { OrganizationHasOpenResponsibilityAssignmentError } from "@backend/directory/domain/organization";
@@ -42,6 +42,7 @@ import {
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization,
   seedOrgTree,
@@ -56,8 +57,9 @@ import {
 } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
-  OrganizationResponsibilityTypeCode as AssignmentType,
+  type OrganizationResponsibilityTypeCode as AssignmentType,
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationStatus,
   PositionStatus,
   RoleAssignmentTargetType,
@@ -81,6 +83,9 @@ import {
 } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
+});
 
 function assignmentInput(employmentId: number, typeCode: AssignmentType, targetOrganizationCode = "TARGET") {
   return { employmentId, typeCode, targetOrganizationCode };
@@ -172,6 +177,12 @@ function assignmentSeed(
     employmentId: fixture.employmentId,
     targetOrganizationId: fixture.targetOrganizationId,
     typeCode,
+    openCardinality:
+      values.status === AssignmentStatus.Disable
+        ? null
+        : typeCode === "head"
+          ? OrganizationResponsibilityAssignmentCardinality.Single
+          : OrganizationResponsibilityAssignmentCardinality.Multiple,
     status: AssignmentStatus.Enable,
     startTime: fixture.now,
     ...values,
@@ -184,7 +195,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const enqueueRebuildJobs = mockRebuildQueue();
     const useCase = createUseCase(fixture.now, enqueueRebuildJobs);
 
-    const result = await useCase.execute(assignmentInput(fixture.employmentId, AssignmentType.Head), {
+    const result = await useCase.execute(assignmentInput(fixture.employmentId, "head"), {
       auditContext: { actorType: "admin", actorUserId: fixture.userId, sourceApp: "iam-admin" },
     });
     expect(result).toEqual({ changed: true, result: { id: 1 } });
@@ -194,7 +205,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         id: 1,
         employmentId: fixture.employmentId,
         targetOrganizationId: fixture.targetOrganizationId,
-        typeCode: AssignmentType.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: AssignmentStatus.Enable,
         startTime: fixture.now,
         endTime: null,
@@ -267,11 +279,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       },
     };
 
-    const head = await rawUseCase.execute(assignmentInput(fixture.employmentId, AssignmentType.Head), options);
-    const supervising = await rawUseCase.execute(
-      assignmentInput(fixture.employmentId, AssignmentType.Supervising),
-      options,
-    );
+    const head = await rawUseCase.execute(assignmentInput(fixture.employmentId, "head"), options);
+    const supervising = await rawUseCase.execute(assignmentInput(fixture.employmentId, "supervising"), options);
     expect(head.result.id).toBeGreaterThan(0);
     expect(supervising.result.id).toBeGreaterThan(head.result.id);
 
@@ -285,7 +294,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
           rawUseCase.execute(
             {
               ...input,
-              typeCode: AssignmentType.Supervising,
+              typeCode: "supervising",
             },
             options,
           ),
@@ -297,10 +306,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const auditRecords = await auditRows();
     const dirtyRecords = await dirtyRows();
     expect(assignmentRecords).toHaveLength(2);
-    expect(assignmentRecords.map((row) => row.typeCode).sort()).toEqual([
-      AssignmentType.Head,
-      AssignmentType.Supervising,
-    ]);
+    expect(assignmentRecords.map((row) => row.typeCode).sort()).toEqual(["head", "supervising"]);
     expect(auditRecords).toHaveLength(2);
     expect(dirtyRecords).toHaveLength(1);
     expect(dirtyRecords[0]).toMatchObject({ userId: fixture.userId });
@@ -311,7 +317,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const outside = await seedOutsideEmployment();
     const enqueueRebuildJobs = mockRebuildQueue();
     const fullCreate = createUseCase(fixture.now, enqueueRebuildJobs);
-    const hidden = await fullCreate.execute(assignmentInput(outside.employmentId, AssignmentType.Head));
+    const hidden = await fullCreate.execute(assignmentInput(outside.employmentId, "head"));
     const before = await assignmentFacts();
     const db = getHarness().db;
     const actor = await seedHrActor(db, [fixture.holderOrganizationId, fixture.targetOrganizationId]);
@@ -319,7 +325,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const responsibilityAuthorization = await policy.getOrganizationResponsibilityAuthorization(actor);
     const scopedCreate = createRawUseCase(fixture.now, enqueueRebuildJobs);
     const createFailure = await captureRejection(
-      scopedCreate.execute(assignmentInput(fixture.employmentId, AssignmentType.Head), {
+      scopedCreate.execute(assignmentInput(fixture.employmentId, "head"), {
         authorization: responsibilityAuthorization,
       }),
     );
@@ -354,9 +360,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         recordUserDocumentChanges: failAfter(unitOfWork.source.recordUserDocumentChanges, sentinel),
       }),
     );
-    expect(await captureRejection(command.execute(assignmentInput(fixture.employmentId, AssignmentType.Head)))).toBe(
-      sentinel,
-    );
+    expect(await captureRejection(command.execute(assignmentInput(fixture.employmentId, "head")))).toBe(sentinel);
     expect(await assignmentRows()).toEqual([]);
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
@@ -372,7 +376,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const warn = mock(() => undefined);
     const useCase = createUseCase(fixture.now, enqueueRebuildJobs, warn);
 
-    const result = await useCase.execute(assignmentInput(fixture.employmentId, AssignmentType.Supervising));
+    const result = await useCase.execute(assignmentInput(fixture.employmentId, "supervising"));
 
     expect(result.result.id).toBeGreaterThan(0);
     expect(await assignmentRows()).toHaveLength(1);
@@ -388,7 +392,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const fixture = await seedScenario();
     const enqueueRebuildJobs = mockRebuildQueue();
     const create = createUseCase(fixture.now, enqueueRebuildJobs);
-    const created = await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
+    const created = await create.execute(assignmentInput(fixture.employmentId, "head"));
     enqueueRebuildJobs.mockClear();
     const lifecycle = createLifecycleUseCase(fixture.now, enqueueRebuildJobs);
 
@@ -503,7 +507,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const enqueueRebuildJobs = mockRebuildQueue();
     await getHarness()
       .db.insert(organizationResponsibilityAssignments)
-      .values([assignmentSeed(fixture, AssignmentType.Head), assignmentSeed(fixture, AssignmentType.Supervising)]);
+      .values([assignmentSeed(fixture, "head"), assignmentSeed(fixture, "supervising")]);
 
     const lifecycle = createEmploymentAvailabilityUseCase(fixture.now, enqueueRebuildJobs);
     expect(
@@ -670,7 +674,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const fixture = await seedScenario();
     const enqueueRebuildJobs = mockRebuildQueue();
     const created = await createUseCase(fixture.now, enqueueRebuildJobs).execute(
-      assignmentInput(fixture.employmentId, AssignmentType.Supervising),
+      assignmentInput(fixture.employmentId, "supervising"),
     );
     await clearAssignmentEffects(enqueueRebuildJobs);
 
@@ -815,9 +819,9 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
     const enqueueRebuildJobs = mockRebuildQueue();
     const create = createUseCase(fixture.now, enqueueRebuildJobs);
-    await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
-    await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Supervising, "HOLDER_ROOT"));
-    await create.execute(assignmentInput(secondResignationEmployment.id, AssignmentType.Supervising));
+    await create.execute(assignmentInput(fixture.employmentId, "head"));
+    await create.execute(assignmentInput(fixture.employmentId, "supervising", "HOLDER_ROOT"));
+    await create.execute(assignmentInput(secondResignationEmployment.id, "supervising"));
     await clearAssignmentEffects(enqueueRebuildJobs);
 
     const userRepository = createAdminApiRepositories(getHarness().db).user;
@@ -962,12 +966,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     );
     const [created] = await getHarness()
       .db.insert(organizationResponsibilityAssignments)
-      .values(assignmentSeed(fixture, AssignmentType.Head, { targetOrganizationId: fixture.holderOrganizationId }))
+      .values(assignmentSeed(fixture, "head", { targetOrganizationId: fixture.holderOrganizationId }))
       .returning({ id: organizationResponsibilityAssignments.id });
     expect(await repository.hasOpenAssignmentTargetingOrganizationSubtree(fixture.holderRootOrganizationId)).toBe(true);
     await getHarness()
       .db.update(organizationResponsibilityAssignments)
-      .set({ endTime: fixture.now, status: AssignmentStatus.Disable })
+      .set({ endTime: fixture.now, status: AssignmentStatus.Disable, openCardinality: null })
       .where(eq(organizationResponsibilityAssignments.id, created!.id));
     expect(await repository.hasOpenAssignmentTargetingOrganizationSubtree(fixture.holderRootOrganizationId)).toBe(
       false,
@@ -1182,7 +1186,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const fixture = await seedScenario();
     const enqueueRebuildJobs = mockRebuildQueue();
     const create = createUseCase(fixture.now, enqueueRebuildJobs);
-    const assignment = await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
+    const assignment = await create.execute(assignmentInput(fixture.employmentId, "head"));
     await clearAssignmentEffects(enqueueRebuildJobs);
     const auditFailure = new Error("audit unavailable");
     const unitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
@@ -1232,7 +1236,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const producer = mockRebuildQueue();
     const useCase = createUseCase(fixture.now, producer);
     for (const employmentId of [fixture.employmentId, fixture.secondEmploymentId]) {
-      await useCase.execute(assignmentInput(employmentId, AssignmentType.Supervising));
+      await useCase.execute(assignmentInput(employmentId, "supervising"));
     }
     const service = assignmentReads();
 
@@ -1259,13 +1263,13 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const [head, secondHolder, ended, outsideTarget] = await getHarness()
       .db.insert(organizationResponsibilityAssignments)
       .values([
-        assignmentSeed(fixture, AssignmentType.Head),
-        assignmentSeed(fixture, AssignmentType.Supervising, { employmentId: fixture.secondEmploymentId }),
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "head"),
+        assignmentSeed(fixture, "supervising", { employmentId: fixture.secondEmploymentId }),
+        assignmentSeed(fixture, "supervising", {
           status: AssignmentStatus.Disable,
           endTime: new Date(fixture.now.getTime() + 1_000),
         }),
-        assignmentSeed(fixture, AssignmentType.Supervising, { targetOrganizationId: outsideRoot.id }),
+        assignmentSeed(fixture, "supervising", { targetOrganizationId: outsideRoot.id }),
       ])
       .returning({ id: organizationResponsibilityAssignments.id });
     const service = assignmentReads(await authorizeBothEndpoints(fixture));
@@ -1295,7 +1299,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       userText: "account-b",
       targetOrganizationCode: "TARGET",
       employmentId: fixture.secondEmploymentId,
-      typeCode: AssignmentType.Supervising,
+      typeCode: "supervising",
       lifecycle: "open",
       pageNum: 1,
       pageSize: 20,
@@ -1325,12 +1329,12 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const [head, paused, ended] = await getHarness()
       .db.insert(organizationResponsibilityAssignments)
       .values([
-        assignmentSeed(fixture, AssignmentType.Head),
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "head"),
+        assignmentSeed(fixture, "supervising", {
           employmentId: fixture.secondEmploymentId,
           status: AssignmentStatus.Pause,
         }),
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "supervising", {
           status: AssignmentStatus.Disable,
           endTime: new Date("2026-08-20T01:00:00.000Z"),
         }),
@@ -1357,7 +1361,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
 
     const supervising = await service.searchAssignments({
       targetOrganizationCode: "TARGET",
-      typeCode: AssignmentType.Supervising,
+      typeCode: "supervising",
       lifecycle: "all",
       limit: 1,
     });
@@ -1365,7 +1369,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(supervising.nextCursor).toBe(String(ended!.id));
     const next = await service.searchAssignments({
       targetOrganizationCode: "TARGET",
-      typeCode: AssignmentType.Supervising,
+      typeCode: "supervising",
       lifecycle: "all",
       cursor: supervising.nextCursor!,
       limit: 1,
@@ -1397,15 +1401,15 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const [visibleCrossRoot, holderOnly, targetOnly, visibleHead, outside, ended] = await getHarness()
       .db.insert(organizationResponsibilityAssignments)
       .values([
-        assignmentSeed(fixture, AssignmentType.Supervising),
-        assignmentSeed(fixture, AssignmentType.Supervising, { targetOrganizationId: outsideRoot.id }),
-        assignmentSeed(fixture, AssignmentType.Supervising, { employmentId: outsideEmployment.id }),
-        assignmentSeed(fixture, AssignmentType.Head),
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "supervising"),
+        assignmentSeed(fixture, "supervising", { targetOrganizationId: outsideRoot.id }),
+        assignmentSeed(fixture, "supervising", { employmentId: outsideEmployment.id }),
+        assignmentSeed(fixture, "head"),
+        assignmentSeed(fixture, "supervising", {
           employmentId: outsideEmployment.id,
           targetOrganizationId: outsideRoot.id,
         }),
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "supervising", {
           status: AssignmentStatus.Disable,
           endTime: new Date("2026-08-20T01:00:00.000Z"),
         }),
@@ -1437,7 +1441,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const filteredPage = await service.searchAssignments({
       targetOrganizationCode: "TARGET",
       employmentId: fixture.employmentId,
-      typeCode: AssignmentType.Head,
+      typeCode: "head",
       lifecycle: "all",
       pageNum: 1,
       pageSize: 10,
@@ -1450,7 +1454,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const narrowed = await service.searchAssignments({
       targetOrganizationCode: "TARGET",
       employmentId: fixture.employmentId,
-      typeCode: AssignmentType.Head,
+      typeCode: "head",
       lifecycle: "all",
     });
     expect(narrowed.items.map((item) => item.id)).toEqual([visibleHead!.id]);
@@ -1475,7 +1479,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     await getHarness()
       .db.insert(organizationResponsibilityAssignments)
       .values(
-        assignmentSeed(fixture, AssignmentType.Supervising, {
+        assignmentSeed(fixture, "supervising", {
           employmentId: outsideEmployment.id,
           targetOrganizationId: orphanTarget.id,
         }),
@@ -1531,7 +1535,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     test(`reads Ended history after formal Employment End and legal holder ${deletedRelation} deletion`, async () => {
       const { fixture, producer, assignmentId } = await createHeadScenario();
       const second = await createUseCase(fixture.now, producer).execute(
-        assignmentInput(fixture.secondEmploymentId, AssignmentType.Supervising),
+        assignmentInput(fixture.secondEmploymentId, "supervising"),
       );
       const endedAt = new Date(fixture.now.getTime() + 1_000);
       const commands = createHistoryParentCommands(fixture, endedAt, producer);
@@ -1701,8 +1705,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const fixture = await seedScenario();
     const producer = mockRebuildQueue();
     const create = createUseCase(fixture.now, producer);
-    const orphan = await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
-    const healthy = await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head, "HOLDER"));
+    const orphan = await create.execute(assignmentInput(fixture.employmentId, "head"));
+    const healthy = await create.execute(assignmentInput(fixture.employmentId, "head", "HOLDER"));
     await getHarness().db.delete(organizations).where(eq(organizations.id, fixture.targetOrganizationId));
     const service = responsibilityReads();
     const full = testFullOrganizationResponsibilityAuthorization;
@@ -1732,8 +1736,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
   test("validates the selected page including the cursor lookahead row", async () => {
     const fixture = await seedScenario();
     const create = createUseCase(fixture.now, mockRebuildQueue());
-    const damaged = await create.execute(assignmentInput(fixture.secondEmploymentId, AssignmentType.Supervising));
-    const healthy = await create.execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
+    const damaged = await create.execute(assignmentInput(fixture.secondEmploymentId, "supervising"));
+    const healthy = await create.execute(assignmentInput(fixture.employmentId, "head"));
     await getHarness()
       .db.update(employments)
       .set({ status: EmploymentStatus.Pending })
@@ -1755,6 +1759,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       .db.update(organizationResponsibilityAssignments)
       .set({
         status: AssignmentStatus.Disable,
+        openCardinality: null,
         endTime: new Date(fixture.now.getTime() + 1_000),
       })
       .where(eq(organizationResponsibilityAssignments.id, assignmentId));
@@ -1788,7 +1793,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
   });
 
   for (const scope of ["full", "hr"] as const) {
-    for (const typeCode of [AssignmentType.Head, AssignmentType.Supervising]) {
+    for (const typeCode of ["head", "supervising"]) {
       test(`${scope} concurrent ${typeCode} inserts arbitrate through real Drizzle constraints with safe errors`, async () => {
         const fixture = await seedScenario();
         const producer = mockRebuildQueue();
@@ -1814,7 +1819,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         );
         const second = command.execute(
           {
-            employmentId: typeCode === AssignmentType.Head ? fixture.secondEmploymentId : fixture.employmentId,
+            employmentId: typeCode === "head" ? fixture.secondEmploymentId : fixture.employmentId,
             targetOrganizationCode: "TARGET",
             typeCode,
           },
@@ -1841,7 +1846,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
         expect(rejection?.status).toBe("rejected");
         if (rejection?.status !== "rejected") throw new Error("expected unique constraint loser");
         expect(rejection.reason).toBeInstanceOf(
-          typeCode === AssignmentType.Supervising
+          typeCode === "supervising"
             ? OrganizationResponsibilityAssignmentDuplicateOpenError
             : scope === "hr"
               ? OrganizationResponsibilityAssignmentUnmanageableConflictError
@@ -1997,7 +2002,7 @@ function createHeadAssignment(
   fixture: AssignmentScenario,
   producer: Parameters<typeof createUserDocumentSourceConsumer>[1],
 ) {
-  return createUseCase(fixture.now, producer).execute(assignmentInput(fixture.employmentId, AssignmentType.Head));
+  return createUseCase(fixture.now, producer).execute(assignmentInput(fixture.employmentId, "head"));
 }
 
 async function createHeadScenario() {

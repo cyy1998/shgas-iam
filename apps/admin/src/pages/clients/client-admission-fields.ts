@@ -1,9 +1,10 @@
 import type { AdmissionReferenceKind } from "@admin/services/client-admission";
+import type { OrganizationResponsibilityTypeView } from "@admin/services/organization-responsibility";
 import {
   getUserStatusOptions,
   getUserTypeOptions,
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationLevel,
+  OrganizationResponsibilityTypeCodeSchema,
   OrganizationType,
   UserDocumentSchema,
 } from "@iam/contracts-core";
@@ -17,6 +18,7 @@ export type ConditionField = {
   nullable?: boolean;
   integer?: boolean;
   validate?: (value: ConditionValue) => boolean;
+  validationMessage?: string;
 };
 
 const organizationTypes = Object.values(OrganizationType).map((value) => ({ label: value, value }));
@@ -49,77 +51,83 @@ export type ConditionScope = {
 
 const pathScope: ConditionScope = { fields: pathFields, collections: {} };
 
-const responsibilityScope: ConditionScope = {
-  fields: {
-    "type.code": {
-      label: "责任类型编码",
-      options: ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map(({ code, name }) => ({ label: name, value: code })),
+export function buildUserScope(
+  responsibilityTypes: readonly Pick<OrganizationResponsibilityTypeView, "code" | "name">[] = [],
+): ConditionScope {
+  const responsibilityScope: ConditionScope = {
+    fields: {
+      "type.code": {
+        label: "责任类型编码",
+        options: responsibilityTypes.map(({ code, name }) => ({ label: `${name}（${code}）`, value: code })),
+        validate: (value) => OrganizationResponsibilityTypeCodeSchema.safeParse(value).success,
+        validationMessage: "请输入有效的责任类型编码。",
+      },
+      "type.name": { label: "责任类型名称" },
+      "targetOrganization.code": { ...organizationFields.code, label: "责任目标组织编码" },
+      "targetOrganization.name": { ...organizationFields.name, label: "责任目标组织名称" },
+      "targetOrganization.type": { ...organizationFields.type, label: "责任目标组织类型" },
     },
-    "type.name": {
-      label: "责任类型名称",
-      options: ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG.map(({ name }) => ({ label: name, value: name })),
+    collections: {
+      "targetOrganization.path": {
+        label: "存在满足条件的责任目标组织路径节点",
+        scope: pathScope,
+        hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
+      },
     },
-    "targetOrganization.code": { ...organizationFields.code, label: "责任目标组织编码" },
-    "targetOrganization.name": { ...organizationFields.name, label: "责任目标组织名称" },
-    "targetOrganization.type": { ...organizationFields.type, label: "责任目标组织类型" },
-  },
-  collections: {
-    "targetOrganization.path": {
-      label: "存在满足条件的责任目标组织路径节点",
-      scope: pathScope,
-      hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
-    },
-  },
-};
+  };
 
-const employmentScope: ConditionScope = {
-  fields: {
-    isPrimary: {
-      label: "是否主任职",
-      options: [
-        { label: "是", value: true },
-        { label: "否", value: false },
-      ],
+  const employmentScope: ConditionScope = {
+    fields: {
+      isPrimary: {
+        label: "是否主任职",
+        options: [
+          { label: "是", value: true },
+          { label: "否", value: false },
+        ],
+      },
+      "organization.code": organizationFields.code,
+      "organization.name": organizationFields.name,
+      "organization.type": organizationFields.type,
+      "position.code": { label: "岗位编码", reference: "position" },
+      "position.name": { label: "岗位名称" },
+      roles: { label: "角色编码", reference: "role", collection: true },
     },
-    "organization.code": organizationFields.code,
-    "organization.name": organizationFields.name,
-    "organization.type": organizationFields.type,
-    "position.code": { label: "岗位编码", reference: "position" },
-    "position.name": { label: "岗位名称" },
-    roles: { label: "角色编码", reference: "role", collection: true },
-  },
-  collections: {
-    "organization.path": {
-      label: "存在满足条件的任职组织路径节点",
-      scope: pathScope,
-      hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
+    collections: {
+      "organization.path": {
+        label: "存在满足条件的任职组织路径节点",
+        scope: pathScope,
+        hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
+      },
+      responsibilities: {
+        label: "存在满足条件的组织责任",
+        scope: responsibilityScope,
+        hint: "组内所有条件针对同一项组织责任。",
+      },
     },
-    responsibilities: {
-      label: "存在满足条件的组织责任",
-      scope: responsibilityScope,
-      hint: "组内所有条件针对同一项组织责任。",
-    },
-  },
-};
+  };
 
-export const userScope: ConditionScope = {
-  fields: {
-    userType: { label: "用户类型", options: getUserTypeOptions() },
-    subjectIdentifier: {
-      label: "主体标识",
-      validate: (value) => UserDocumentSchema.shape.subjectIdentifier.safeParse(value).success,
+  return {
+    fields: {
+      userType: { label: "用户类型", options: getUserTypeOptions() },
+      subjectIdentifier: {
+        label: "主体标识",
+        validate: (value) => UserDocumentSchema.shape.subjectIdentifier.safeParse(value).success,
+        validationMessage: "请输入有效的主体标识（UUID）。",
+      },
+      username: { label: "账号" },
+      name: { label: "姓名" },
+      mobile: { label: "手机号", nullable: true },
+      wxId: { label: "微信 ID", nullable: true },
+      status: { label: "用户状态", options: getUserStatusOptions() },
     },
-    username: { label: "账号" },
-    name: { label: "姓名" },
-    mobile: { label: "手机号", nullable: true },
-    wxId: { label: "微信 ID", nullable: true },
-    status: { label: "用户状态", options: getUserStatusOptions() },
-  },
-  collections: {
-    employments: {
-      label: "存在满足条件的有效任职",
-      scope: employmentScope,
-      hint: "组内所有条件针对同一条有效任职。没有有效任职时，本条件为假，外层排除后可为真。",
+    collections: {
+      employments: {
+        label: "存在满足条件的有效任职",
+        scope: employmentScope,
+        hint: "组内所有条件针对同一条有效任职。没有有效任职时，本条件为假，外层排除后可为真。",
+      },
     },
-  },
-};
+  };
+}
+
+export const userScope = buildUserScope();

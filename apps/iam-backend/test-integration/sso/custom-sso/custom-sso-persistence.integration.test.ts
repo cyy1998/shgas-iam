@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import {
   createDocumentFactsCacheRecord,
@@ -23,15 +23,15 @@ import {
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
+import { seedClient, seedDefaultOrganizationResponsibilityTypes, seedUser } from "@backend/platform/db/testing/seed";
 import {
   ClientSsoProtocol,
   ClientStatus,
   OidcClientType,
   OidcScope,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleKind,
@@ -47,6 +47,9 @@ import { businessFixture, customSsoFixture as fixture, useSsoRedis } from "../su
 const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getDatabase().db);
+});
 
 test("logout checks enabled Custom SSO and OIDC registrations before altering the browser session", async () => {
   const { db } = getDatabase();
@@ -193,7 +196,7 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
   };
   const responsibilities = [
     {
-      type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+      type: { code: "head", name: "负责人" },
       targetOrganization: {
         code: "target",
         name: "责任目标",
@@ -263,7 +266,8 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
     await db.insert(organizationResponsibilityAssignments).values({
       employmentId: 1,
       targetOrganizationId: 2,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
+      typeCode: "head",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime,
     });

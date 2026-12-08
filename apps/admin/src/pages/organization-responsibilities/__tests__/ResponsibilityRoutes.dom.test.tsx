@@ -2,10 +2,8 @@ import EmploymentResponsibilitySummary from "@admin/components/organization-resp
 import OrganizationResponsibilityAssignmentsPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityAssignmentsPage";
 import OrganizationResponsibilityTypeCatalogPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityTypeCatalogPage";
 import {
-  ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
   OrganizationLevel,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
 } from "@iam/contracts-core";
@@ -14,8 +12,9 @@ import { selectAntdOption } from "~admin/test/mocks/factories";
 import {
   adminEmploymentSearchResult,
   responsibilityAssignment as assignment,
-  hrAdminCapabilitySummary,
   responsibilityAllowedActions,
+  responsibilityTypes,
+  supervisingResponsibilityType,
 } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement } from "~admin/test/mocks/scoped-management";
@@ -49,8 +48,12 @@ it("restores a trimmed user search on remount, supports an empty result and clea
   const second = {
     ...assignment,
     id: 102,
-    typeCode: OrganizationResponsibilityTypeCode.Supervising,
-    holder: { ...assignment.holder, employmentId: 43, user: { id: 8, name: "李四", username: "lisi" } },
+    type: supervisingResponsibilityType,
+    holder: {
+      ...assignment.holder,
+      employmentId: 43,
+      user: { id: 8, name: "李四", username: "lisi", isDelete: false },
+    },
   };
   const rpc = mockAdminRpc({
     "admin.organization.selector": () => [targetOrganization],
@@ -84,7 +87,10 @@ it("restores a trimmed user search on remount, supports an empty result and clea
 });
 
 it("selects a real organization and Employment in the global create form", { timeout: 15000 }, async () => {
+  const enabledType = { ...supervisingResponsibilityType, code: "risk_reviewer", name: "风险核查员" };
+  const retiredType = { ...supervisingResponsibilityType, code: "legacy_reviewer", name: "旧核查员", enabled: false };
   const { user, inputs } = mountAssignments("", {
+    "admin.organizationResponsibility.listTypes": () => [enabledType, retiredType],
     "admin.organizationResponsibility.searchAssignments": () => ({ items: [], total: 0 }),
     "admin.employment.search": () => adminEmploymentSearchResult,
     "admin.organizationResponsibility.createAssignment": () => ({ changed: true, result: { id: 102 } }),
@@ -94,7 +100,10 @@ it("selects a real organization and Employment in the global create form", { tim
   const [target, type, employment] = dialog.getAllByRole("combobox");
   await user.click(target);
   await user.click(await screen.findByText("财务部 (FIN)", { exact: true }));
-  await selectAntdOption(type, "分管领导");
+  fireEvent.mouseDown(type);
+  expect(await screen.findByTitle("风险核查员", { exact: true })).toBeVisible();
+  expect(screen.queryByTitle("旧核查员", { exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTitle("风险核查员", { exact: true }));
   fireEvent.change(employment, { target: { value: "张三" } });
   const option = await screen.findByTitle(/张三（zhangsan）.*财务部.*财务经理（FIN-001）/, {}, { timeout: 5000 });
   expect(dialog.queryByText(/任职 ID|#42/)).not.toBeInTheDocument();
@@ -102,33 +111,66 @@ it("selects a real organization and Employment in the global create form", { tim
   fireEvent.click(dialog.getByRole("button", { name: /确\s*定|提交/ }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(await screen.findByText("责任任命已创建")).toBeVisible();
-  expect(inputs("createAssignment")).toEqual([{ orgCode: "FIN", typeCode: "supervising", employmentId: 42 }]);
+  expect(inputs("createAssignment")).toEqual([{ orgCode: "FIN", typeCode: "risk_reviewer", employmentId: 42 }]);
   await waitFor(() => expect(inputs("searchAssignments")).toHaveLength(2));
 });
 
-it("rejects malformed assignment links without loading a wider scope", async () => {
-  const rpc = mockScopedManagement();
-  renderAdminApp(`${path}?employment=oops&assignment=0`);
-  expect(await screen.findByText("责任任命链接参数无效")).toBeVisible();
-  expect(rpc.requests.map(({ procedure }) => procedure)).toEqual(["admin.authorization.capabilitySummary"]);
+it.each(["?employment=oops&assignment=0", "?type=Invalid-Code"])(
+  "rejects malformed assignment link %s without loading a wider scope",
+  async (search) => {
+    const rpc = mockScopedManagement();
+    renderAdminApp(path + search);
+    expect(await screen.findByText("责任任命链接参数无效")).toBeVisible();
+    expect(rpc.requests.map(({ procedure }) => procedure)).toEqual(["admin.authorization.capabilitySummary"]);
+  },
+);
+
+it("restores a custom type link and filters historical assignments by a disabled type", async () => {
+  const current = { ...supervisingResponsibilityType, code: "risk_reviewer", name: "风险核查员" };
+  const retired = { ...current, code: "legacy_reviewer", name: "旧核查员", enabled: false };
+  const { inputs, router } = mountAssignments("?type=risk_reviewer", {
+    "admin.organizationResponsibility.listTypes": () => [current, retired],
+    "admin.organizationResponsibility.searchAssignments": ({ typeCode }) => ({
+      items: [{ ...assignment, type: typeCode === retired.code ? retired : current }],
+      total: 1,
+    }),
+  });
+  expect(await screen.findByRole("cell", { name: "风险核查员（risk_reviewer）" })).toBeVisible();
+  expect(inputs("searchAssignments").at(-1)).toMatchObject({ typeCode: "risk_reviewer" });
+  await selectAntdOption(screen.getByRole("combobox", { name: "责任类型" }), "旧核查员（已停用）");
+  expect(await screen.findByRole("cell", { name: "旧核查员（legacy_reviewer）" })).toBeVisible();
+  expect(inputs("searchAssignments").at(-1)).toMatchObject({ typeCode: "legacy_reviewer" });
+  expect(new URLSearchParams(router.state.location.search).get("type")).toBe("legacy_reviewer");
+});
+
+it("keeps assignments readable after a catalog load error and blocks creation when all types are disabled", async () => {
+  let available = false;
+  const { user, inputs } = mountAssignments("", {
+    "admin.organizationResponsibility.listTypes": () =>
+      available ? [{ ...supervisingResponsibilityType, enabled: false }] : rpcFailure(503),
+  });
+  expect(await screen.findByRole("cell", { name: "负责人（head）" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "责任类型加载失败，重试" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "新建责任任命" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  available = true;
+  await user.click(dialog.getByRole("button", { name: "责任类型加载失败，重试" }));
+  expect(await dialog.findByText("暂无启用的责任类型。")).toBeVisible();
+  expect(dialog.getByRole("combobox", { name: "责任类型" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: /确\s*定|提交/ })).toBeDisabled();
+  expect(inputs("createAssignment")).toEqual([]);
 });
 
 it("keeps the two directories readable under HR and issues no requests for denied modules", async () => {
-  const rpc = mockScopedManagement({
-    "admin.authorization.capabilitySummary": () => ({
-      ...hrAdminCapabilitySummary,
-      collectionActions: {
-        ...hrAdminCapabilitySummary.collectionActions,
-        organizationResponsibility: { create: { allowed: false, reason: "ACTION_NOT_GRANTED" } },
-      },
-    }),
-  });
+  const rpc = mockScopedManagement();
   const { router } = renderAdminApp("/iam-admin/organization-responsibilities/types");
   expect(await screen.findByRole("cell", { name: "head" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /新建责任类型/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "操作" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("table")).queryByRole("button")).not.toBeInTheDocument();
   await act(async () => router.navigate("/organization-responsibilities/assignments"));
   expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /新建责任任命/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "新建责任任命" })).toBeVisible();
   await act(async () => router.navigate("/clients"));
   expect(await screen.findByText("抱歉，你无权访问该页面")).toBeVisible();
   expect(rpc.collectMutationRequests()).toEqual([]);
@@ -404,7 +446,7 @@ it("retries a failed responsibility type catalog read", async () => {
   server.use(
     mockAdminRpc({
       "admin.organizationResponsibility.listTypes": () =>
-        retry ? ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG : rpcFailure(503, undefined, "责任类型目录暂不可用"),
+        retry ? responsibilityTypes : rpcFailure(503, undefined, "责任类型目录暂不可用"),
     }).handler,
   );
   const { user } = render(<OrganizationResponsibilityTypeCatalogPage />);

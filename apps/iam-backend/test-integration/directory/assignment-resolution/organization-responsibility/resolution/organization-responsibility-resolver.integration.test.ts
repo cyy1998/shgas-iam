@@ -6,13 +6,19 @@ import {
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { employments, organizationResponsibilityAssignments, organizations } from "@backend/platform/db/schema/public";
-import { seedEmployment, seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedOrgTree,
+  seedPosition,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import {
   OrganizationResponsibilityAssignmentStatus as AssignmentStatus,
+  OrganizationResponsibilityAssignmentCardinality as Cardinality,
   EmploymentStatus,
   OrganizationStatus,
   OrganizationType,
-  OrganizationResponsibilityTypeCode as TypeCode,
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq, sql } from "drizzle-orm";
@@ -25,6 +31,7 @@ let harness: PostgresTestHarness;
 beforeAll(async () => {
   harness = await createPostgresTestHarness();
   const { db } = harness;
+  await seedDefaultOrganizationResponsibilityTypes(db);
   await seedOrgTree(db, {
     id: 10,
     orgCode: "holder-root",
@@ -62,9 +69,9 @@ describe("OrganizationResponsibilityResolver", () => {
       await db
         .insert(organizationResponsibilityAssignments)
         .values([
-          assignment(100, 21, { typeCode: TypeCode.Supervising }),
+          assignment(100, 21, { typeCode: "supervising" }),
           assignment(),
-          assignment(101, 20, { typeCode: TypeCode.Supervising, status: AssignmentStatus.Pause }),
+          assignment(101, 20, { typeCode: "supervising", status: AssignmentStatus.Pause }),
         ]);
       await db.update(organizations).set({ status: OrganizationStatus.Disable }).where(eq(organizations.id, 11));
 
@@ -75,11 +82,11 @@ describe("OrganizationResponsibilityResolver", () => {
       });
       const reverse = await resolver.resolveHolderEmploymentIds({
         targetOrganizationIds: [20],
-        typeCodes: [TypeCode.Supervising],
+        typeCodes: ["supervising"],
         at,
       });
       const catalogHolders = await resolver.resolveHolderEmploymentIdsByTypes({
-        typeCodes: [TypeCode.Head],
+        typeCodes: ["head"],
         at,
       });
 
@@ -87,8 +94,8 @@ describe("OrganizationResponsibilityResolver", () => {
         [
           100,
           [
-            { typeCode: TypeCode.Head, targetOrganizationId: 20 },
-            { typeCode: TypeCode.Supervising, targetOrganizationId: 21 },
+            { typeCode: "head", targetOrganizationId: 20 },
+            { typeCode: "supervising", targetOrganizationId: 21 },
           ],
         ],
         [101, []],
@@ -122,12 +129,12 @@ describe("OrganizationResponsibilityResolver", () => {
       const forward = await resolver.resolveEffectiveResponsibilities({ employmentIds: [100, 101, 999], at });
       const reverse = await resolver.resolveHolderEmploymentIds({ targetOrganizationIds: [20], at });
       const catalogHolders = await resolver.resolveHolderEmploymentIdsByTypes({
-        typeCodes: [TypeCode.Head],
+        typeCodes: ["head"],
         at,
       });
 
       expect([...forward.entries()]).toEqual([
-        [100, [{ typeCode: TypeCode.Head, targetOrganizationId: 20 }]],
+        [100, [{ typeCode: "head", targetOrganizationId: 20 }]],
         [101, []],
         [999, []],
       ]);
@@ -149,8 +156,8 @@ describe("OrganizationResponsibilityResolver", () => {
     `);
     await db.execute(sql`
       INSERT INTO organization_responsibility_assignment
-        (employment_id, type_code, target_organization_id, status, start_time)
-      SELECT 100, ${TypeCode.Head}, id,
+        (employment_id, type_code, open_cardinality, target_organization_id, status, start_time)
+      SELECT 100, 'head', 'single', id,
         ${AssignmentStatus.Enable}, '2026-08-01T00:00:00Z'::timestamptz
       FROM generate_series(1000, 1999) AS id
     `);
@@ -174,7 +181,7 @@ describe("OrganizationResponsibilityResolver", () => {
       });
 
       expect(responsibilities.size).toBe(65534);
-      expect(responsibilities.get(100)).toEqual([{ typeCode: TypeCode.Head, targetOrganizationId: 20 }]);
+      expect(responsibilities.get(100)).toEqual([{ typeCode: "head", targetOrganizationId: 20 }]);
       expect(responsibilities.get(65633)).toEqual([]);
     },
   );
@@ -195,7 +202,7 @@ describe("OrganizationResponsibilityResolver", () => {
     [
       "a future start time",
       assignment(100, 20, {
-        typeCode: TypeCode.Supervising,
+        typeCode: "supervising",
         status: AssignmentStatus.Pause,
         startTime: new Date("2026-08-21T00:00:00.000Z"),
       }),
@@ -222,17 +229,27 @@ describe("OrganizationResponsibilityResolver", () => {
         const failure = await captureRejection(
           db.transaction(async (tx) => {
             await tx.execute(sql`INSERT INTO organization_responsibility_assignment
-          (employment_id, type_code, target_organization_id, status, start_time, end_time)
-          VALUES (100, 'head', 20, ${status}, '2026-08-01T00:00:00Z', ${endTime})`);
+          (employment_id, type_code, open_cardinality, target_organization_id, status, start_time, end_time)
+          VALUES (100, 'head', ${status === AssignmentStatus.Disable ? null : "single"}, 20, ${status}, '2026-08-01T00:00:00Z', ${endTime})`);
           }),
         );
         expect(extractPostgresError(failure)).toMatchObject({
           code: "23514",
-          constraint: "organization_responsibility_assignment_period_check",
+          constraint:
+            status === 99
+              ? "organization_responsibility_assignment_open_cardinality_check"
+              : "organization_responsibility_assignment_period_check",
         });
       }
     },
   );
+
+  testResponsibilityResolution("rejects open assignments whose persisted type is disabled", async (db) => {
+    await db.insert(organizationResponsibilityAssignments).values(assignment());
+    await db.execute(sql`UPDATE organization_responsibility_type SET enabled = false WHERE code = 'head'`);
+
+    await expectResolutionFailure(createOrganizationResponsibilityResolver(db), "assignment-type-disabled");
+  });
 
   testResponsibilityResolution(
     "ignores ended assignments whose stored Period is after observation time",
@@ -280,17 +297,14 @@ describe("OrganizationResponsibilityResolver", () => {
         .where(eq(employments.id, 101));
       await db
         .insert(organizationResponsibilityAssignments)
-        .values([
-          assignment(),
-          assignment(101, 20, { typeCode: TypeCode.Supervising, status: AssignmentStatus.Pause }),
-        ]);
+        .values([assignment(), assignment(101, 20, { typeCode: "supervising", status: AssignmentStatus.Pause })]);
 
       const resolver = createOrganizationResponsibilityResolver(db);
       await expectResolutionFailure(resolver, "holder-employment-not-open");
       const filteredReverseFailure = await captureRejection(
         resolver.resolveHolderEmploymentIds({
           targetOrganizationIds: [20],
-          typeCodes: [TypeCode.Head],
+          typeCodes: ["head"],
           at,
         }),
       );
@@ -315,7 +329,7 @@ describe("OrganizationResponsibilityResolver", () => {
     "fails the whole batch on target-wide head corruption even across input batches (status %s)",
     (status) =>
       harness.runInRollback(async (db) => {
-        await db.execute(sql`DROP INDEX org_resp_assignment_open_head_unique_idx`);
+        await db.execute(sql`DROP INDEX org_resp_assignment_open_single_unique_idx`);
 
         await db.insert(organizationResponsibilityAssignments).values([assignment(), assignment(101, 20, { status })]);
 
@@ -325,10 +339,10 @@ describe("OrganizationResponsibilityResolver", () => {
 
           expect(failure).toMatchObject({
             name: "OrganizationResponsibilityIntegrityError",
-            reason: "head-cardinality-violated",
+            reason: "single-cardinality-violated",
           });
         }
-        await expectResolutionFailure(resolver, "head-cardinality-violated");
+        await expectResolutionFailure(resolver, "single-cardinality-violated");
       }),
   );
 });
@@ -337,7 +351,7 @@ async function expectNoCurrentResponsibilities(resolver: OrganizationResponsibil
   const forward = await resolver.resolveEffectiveResponsibilities({ employmentIds: [100], at });
   const reverse = await resolver.resolveHolderEmploymentIds({ targetOrganizationIds: [20], at });
   const catalogHolders = await resolver.resolveHolderEmploymentIdsByTypes({
-    typeCodes: [TypeCode.Head],
+    typeCodes: ["head"],
     at,
   });
   expect([...forward.entries()]).toEqual([[100, []]]);
@@ -349,7 +363,7 @@ async function expectResolutionFailure(resolver: OrganizationResponsibilityResol
   for (const resolve of [
     () => resolver.resolveEffectiveResponsibilities({ employmentIds: [100], at }),
     () => resolver.resolveHolderEmploymentIds({ targetOrganizationIds: [20], at }),
-    () => resolver.resolveHolderEmploymentIdsByTypes({ typeCodes: [TypeCode.Head], at }),
+    () => resolver.resolveHolderEmploymentIdsByTypes({ typeCodes: ["head"], at }),
   ]) {
     const failure = await captureRejection(resolve());
     expect(failure).toMatchObject({ name: "OrganizationResponsibilityIntegrityError", reason });
@@ -364,7 +378,13 @@ function assignment(
   return {
     employmentId,
     targetOrganizationId,
-    typeCode: TypeCode.Head,
+    typeCode: "head",
+    openCardinality:
+      overrides.status === AssignmentStatus.Disable
+        ? null
+        : overrides.typeCode === "supervising"
+          ? Cardinality.Multiple
+          : Cardinality.Single,
     status: AssignmentStatus.Enable,
     startTime: new Date("2026-08-01T00:00:00.000Z"),
     ...overrides,

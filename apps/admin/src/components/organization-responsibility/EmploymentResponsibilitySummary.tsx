@@ -115,7 +115,7 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
                   {assignment.targetOrganization.orgName}
                 </Link>
                 <Typography.Text type="secondary" style={{ fontSize: compact ? 12 : 13 }}>
-                  {formatOrganizationResponsibilityType(assignment.typeCode, { includeCode: false })}
+                  {formatOrganizationResponsibilityType(assignment.type, { includeCode: false })}
                 </Typography.Text>
                 <Tag color={statusColors[assignment.status]} style={{ marginInlineEnd: 0, fontSize: 12 }}>
                   {formatOrganizationResponsibilityStatus(assignment.status)}

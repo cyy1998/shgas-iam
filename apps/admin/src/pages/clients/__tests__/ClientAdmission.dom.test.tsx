@@ -3,7 +3,7 @@ import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { UserType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { expect, it } from "vitest";
-import { adminClientDetail, adminUsers } from "~admin/test/mocks/fixtures";
+import { adminClientDetail, adminUsers, supervisingResponsibilityType } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor } from "~admin/test/render";
@@ -46,6 +46,42 @@ const conditionValue = () => screen.getByLabelText("条件值", { exact: true })
 function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
+
+it("saves a dynamic responsibility type code and accepts a custom type name as text", async () => {
+  let filter: unknown = null;
+  const rpc = mockAdminRpc({
+    "admin.organizationResponsibility.listTypes": () => [
+      { ...supervisingResponsibilityType, code: "risk_reviewer", name: "风险核查员" },
+    ],
+    "admin.clientAdmission.detail": () => ({ enabled: false, filter, allowedActions }),
+    "admin.clientAdmission.save": ({ data }) => {
+      filter = data.filter;
+      return { changed: true, result: { enabled: false, filter } };
+    },
+  });
+  server.use(rpc.handler);
+  const app = open();
+  await app.choose("条件类型", "存在满足条件的有效任职");
+  await app.choose("条件类型", "存在满足条件的组织责任", 1);
+  await app.choose("条件值", "风险核查员（risk_reviewer）");
+  await app.user.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  await app.choose("字段", "责任类型名称");
+  fill(screen.getByRole("textbox", { name: "条件值" }), "风险复核员");
+  await app.user.click(saveButton());
+  const condition = (field: string, value: string) => ({
+    exists: {
+      path: "employments",
+      where: { exists: { path: "responsibilities", where: { field, op: "eq", value } } },
+    },
+  });
+  await waitFor(() =>
+    expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
+      { clientCode: "expense", data: { filter: condition("type.code", "risk_reviewer") } },
+      { clientCode: "expense", data: { filter: condition("type.name", "风险复核员") } },
+    ]),
+  );
+});
 
 it("retains the draft on rejected, unavailable and uncertain saves and locks controls during action refresh", async () => {
   const failures = [

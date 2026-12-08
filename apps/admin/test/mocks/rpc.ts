@@ -1,5 +1,5 @@
 import type { AppRouter } from "@admin/lib/api-client";
-import { type CommonErrorCode, ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG } from "@iam/contracts-core";
+import type { CommonErrorCode } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { inferRouterInputs } from "@trpc/server";
 import { HttpResponse, http } from "msw";
@@ -11,6 +11,7 @@ import {
   adminUserDetail,
   adminUserSearchResult,
   currentAdminUser,
+  responsibilityTypes,
 } from "./fixtures";
 
 type RpcRequest = {
@@ -73,7 +74,7 @@ const defaultResolvers: RpcResolvers = {
   "admin.position.search": () => adminPositionSearchResult,
   "admin.position.detail": () => adminPositionSearchResult.result[0],
   "admin.customAttribute.list": () => [],
-  "admin.organizationResponsibility.listTypes": () => ORGANIZATION_RESPONSIBILITY_TYPE_CATALOG,
+  "admin.organizationResponsibility.listTypes": () => responsibilityTypes,
   "admin.client.search": () => adminClientSearchResult,
   "admin.client.detail": ({ clientCode }) => ({ ...adminClientDetail, clientCode }),
   "admin.client.create": ({ clientCode }) => ({ changed: true, result: { ...adminClientDetail, clientCode } }),

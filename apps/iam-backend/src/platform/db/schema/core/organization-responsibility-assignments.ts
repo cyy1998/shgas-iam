@@ -1,15 +1,22 @@
-import { OrganizationResponsibilityAssignmentStatus, OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
+import {
+  OrganizationResponsibilityAssignmentCardinality,
+  OrganizationResponsibilityAssignmentStatus,
+  type OrganizationResponsibilityTypeCode,
+  OrganizationResponsibilityTypeCodeSchema,
+} from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
-import { check, index, integer, snakeCase, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, foreignKey, index, integer, snakeCase, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-orm/zod";
 import { z } from "zod";
+import { organizationResponsibilityTypes } from "./organization-responsibility-types";
 
 export const organizationResponsibilityAssignments = snakeCase.table(
   "organization_responsibility_assignment",
   {
     id: integer().primaryKey().generatedAlwaysAsIdentity(),
     employmentId: integer().notNull(),
-    typeCode: text().$type<OrganizationResponsibilityTypeCode>().notNull(),
+    typeCode: varchar({ length: 64 }).$type<OrganizationResponsibilityTypeCode>().notNull(),
+    openCardinality: varchar({ length: 16 }).$type<OrganizationResponsibilityAssignmentCardinality>(),
     targetOrganizationId: integer().notNull(),
     status: integer().$type<OrganizationResponsibilityAssignmentStatus>().notNull(),
     startTime: timestamp({ withTimezone: true }).notNull(),
@@ -21,31 +28,39 @@ export const organizationResponsibilityAssignments = snakeCase.table(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    uniqueIndex("org_resp_assignment_open_head_unique_idx")
+    foreignKey({
+      name: "org_resp_assignment_type_code_fkey",
+      columns: [table.typeCode],
+      foreignColumns: [organizationResponsibilityTypes.code],
+    }),
+    foreignKey({
+      name: "org_resp_assignment_open_cardinality_fkey",
+      columns: [table.typeCode, table.openCardinality],
+      foreignColumns: [organizationResponsibilityTypes.code, organizationResponsibilityTypes.assignmentCardinality],
+    }).onUpdate("cascade"),
+    uniqueIndex("org_resp_assignment_open_single_unique_idx")
       .on(table.targetOrganizationId, table.typeCode)
-      .where(sql`
-        ${table.typeCode} = ${OrganizationResponsibilityTypeCode.Head}
-        AND ${table.status} IN (
-          ${OrganizationResponsibilityAssignmentStatus.Enable},
-          ${OrganizationResponsibilityAssignmentStatus.Pause}
-        )
-      `),
-    uniqueIndex("org_resp_assignment_open_supervising_unique_idx")
+      .where(sql`${table.openCardinality} = 'single'`),
+    uniqueIndex("org_resp_assignment_open_multiple_unique_idx")
       .on(table.targetOrganizationId, table.typeCode, table.employmentId)
-      .where(sql`
-        ${table.typeCode} = ${OrganizationResponsibilityTypeCode.Supervising}
-        AND ${table.status} IN (
-          ${OrganizationResponsibilityAssignmentStatus.Enable},
-          ${OrganizationResponsibilityAssignmentStatus.Pause}
-        )
-      `),
+      .where(sql`${table.openCardinality} = 'multiple'`),
+    index("org_resp_assignment_open_type_cardinality_idx")
+      .on(table.typeCode, table.openCardinality)
+      .where(sql`${table.openCardinality} IS NOT NULL`),
     index("organization_responsibility_assignment_employment_id_idx").on(table.employmentId),
     index("org_resp_assignment_target_organization_id_idx").on(table.targetOrganizationId),
     check(
-      "organization_responsibility_assignment_type_code_check",
-      sql`${table.typeCode} IN (
-        ${OrganizationResponsibilityTypeCode.Head},
-        ${OrganizationResponsibilityTypeCode.Supervising}
+      "organization_responsibility_assignment_open_cardinality_check",
+      sql`(
+        ${table.status} IN (
+          ${OrganizationResponsibilityAssignmentStatus.Enable},
+          ${OrganizationResponsibilityAssignmentStatus.Pause}
+        )
+        AND ${table.openCardinality} IS NOT NULL
+        AND ${table.openCardinality} IN ('single', 'multiple')
+      ) OR (
+        ${table.status} = ${OrganizationResponsibilityAssignmentStatus.Disable}
+        AND ${table.openCardinality} IS NULL
       )`,
     ),
     check(
@@ -77,7 +92,8 @@ export const selectOrganizationResponsibilityAssignmentSchema = createSelectSche
   organizationResponsibilityAssignments,
   {
     status: () => z.enum(OrganizationResponsibilityAssignmentStatus),
-    typeCode: () => z.enum(OrganizationResponsibilityTypeCode),
+    openCardinality: () => z.enum(OrganizationResponsibilityAssignmentCardinality),
+    typeCode: OrganizationResponsibilityTypeCodeSchema,
   },
 );
 
@@ -85,7 +101,8 @@ export const insertOrganizationResponsibilityAssignmentSchema = createInsertSche
   organizationResponsibilityAssignments,
   {
     status: () => z.enum(OrganizationResponsibilityAssignmentStatus),
-    typeCode: () => z.enum(OrganizationResponsibilityTypeCode),
+    openCardinality: () => z.enum(OrganizationResponsibilityAssignmentCardinality),
+    typeCode: OrganizationResponsibilityTypeCodeSchema,
   },
 ).omit({ createTime: true, updateTime: true });
 

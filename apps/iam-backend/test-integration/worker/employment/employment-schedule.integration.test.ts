@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
@@ -15,11 +15,12 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedDefaultOrganizationResponsibilityTypes } from "@backend/platform/db/testing/seed";
 import {
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   UserStatus,
 } from "@iam/contracts-core";
@@ -342,6 +343,9 @@ test("User Document repair publishes a committed Employment transition after a p
 }, 45_000);
 
 const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getPostgres().db);
+});
 
 async function withFixture(work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
@@ -409,7 +413,8 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
       .values({
         employmentId,
         targetOrganizationId: orgId,
-        typeCode: OrganizationResponsibilityTypeCode.Supervising,
+        typeCode: "supervising",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
         status: assignmentStatus,
         startTime: new Date("2026-11-01T00:00:00Z"),
       })

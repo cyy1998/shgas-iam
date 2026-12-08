@@ -1,6 +1,5 @@
 import { expect, mock, test } from "bun:test";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { organization, publication, publicationRow } from "../../__tests__/document-fixture";
 import { createDocumentFactsCacheRecord } from "../../document";
 
@@ -15,7 +14,7 @@ function row(version = "7") {
       globalRoles: [],
       responsibilities: [
         {
-          type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+          type: { code: "head", name: "负责人" },
           targetOrganization: organization("target"),
         },
       ],
@@ -47,7 +46,7 @@ test("reads cached canonical paths and responsibilities without PostgreSQL", asy
         organization: { path: [{ code: "org", level: 1, distanceToTarget: 0 }] },
         responsibilities: [
           {
-            type: { code: OrganizationResponsibilityTypeCode.Head },
+            type: { code: "head" },
             targetOrganization: { path: [{ code: "target", level: 1, distanceToTarget: 0 }] },
           },
         ],
@@ -73,7 +72,7 @@ test("replaces a previous cache generation with Facts derived from the canonical
 });
 test("fails closed rather than filling a malformed canonical responsibility", async () => {
   const malformed = publicationRow(row("9"));
-  malformed.publicEmployments![0]!.responsibilities[0]!.type.name = "noncanonical";
+  malformed.publicEmployments![0]!.responsibilities[0]!.type.code = "Invalid_Code";
   const publish = mock(async () => ({ status: "published" as const }));
   const reader = createSubjectFactsReader({
     db: database([malformed]) as never,

@@ -61,6 +61,7 @@ export const AdminCapabilitySummarySchema = z
           .strict(),
         organizationResponsibility: z
           .object({
+            manageTypes: AdminAuthorizationDecisionSchema,
             create: AdminAuthorizationDecisionSchema,
           })
           .strict(),

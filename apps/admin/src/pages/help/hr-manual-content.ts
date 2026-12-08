@@ -458,7 +458,8 @@ export const hrManualSections: ManualSection[] = [
   {
     id: "responsibilities",
     title: "设置部门负责人",
-    intro: "使用「负责人」责任类型，每个部门最多有一条未结束的负责人任命。",
+    intro:
+      "以启用的单人类型「负责人」为例。单人类型在每个目标组织最多有一条未结束任命。请在责任类型目录核对当前名称、任命基数和状态。",
     links: [
       {
         label: "打开责任任命",
@@ -492,7 +493,7 @@ export const hrManualSections: ManualSection[] = [
             highlights: [1],
           },
         ],
-        notes: ["责任任命不授予系统角色或操作权限。任职、目标组织和责任类型创建后不能修改。"],
+        notes: ["责任任命不授予系统角色或操作权限。创建任命后，绑定的任职、目标组织及责任类型编码固定。"],
       },
       {
         title: "更换或结束部门负责人",
@@ -551,7 +552,8 @@ export const hrManualSections: ManualSection[] = [
   {
     id: "supervisors",
     title: "设置分管领导",
-    intro: "同一组织可以设置多位分管领导，但同一任职不能重复任命。",
+    intro:
+      "以启用的多人类型「分管领导」为例。多人类型可在同一目标组织任命多个不同任职。请在责任类型目录核对当前名称、任命基数和状态。",
     links: [
       {
         label: "打开责任任命",
@@ -585,7 +587,7 @@ export const hrManualSections: ManualSection[] = [
             highlights: [1],
           },
         ],
-        notes: ["责任任命不授予系统角色或操作权限。任职、目标组织和责任类型创建后不能修改。"],
+        notes: ["责任任命不授予系统角色或操作权限。创建任命后，绑定的任职、目标组织及责任类型编码固定。"],
       },
       {
         title: "撤换或结束一位分管领导",

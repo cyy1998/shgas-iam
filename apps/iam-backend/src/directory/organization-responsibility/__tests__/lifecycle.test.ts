@@ -7,8 +7,8 @@ import { OrganizationResponsibilityAssignmentUnmanageableConflictError } from "@
 import { createManageOrganizationResponsibilityAssignmentLifecycleUseCase } from "@backend/directory/organization-responsibility/internal/lifecycle";
 import {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -30,11 +30,12 @@ test("Resume conceals the identity of an unmanageable Assignment blocking the sl
             id: 31,
             employmentId: 11,
             targetOrganizationId: 22,
-            typeCode: OrganizationResponsibilityTypeCode.Head,
+            typeCode: "head",
             status: OrganizationResponsibilityAssignmentStatus.Pause,
             startTime: new Date("2026-08-20"),
             endTime: null,
           },
+          type: { assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single, enabled: true },
           employment: { userId: 7, organizationId: 21, status: EmploymentStatus.Enable, isDelete: false },
           targetOrganization: { status: OrganizationStatus.Enable, isDelete: false },
         }),

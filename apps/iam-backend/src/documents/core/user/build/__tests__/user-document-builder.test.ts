@@ -3,7 +3,6 @@ import { OrganizationResponsibilityIntegrityError } from "@backend/directory/ass
 import {
   EmploymentStatus,
   OrganizationLevel,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   RoleType,
@@ -133,15 +132,16 @@ test("orders current employments and Client-owned roles while preserving complet
   ]);
 });
 
-test("publishes canonical responsibility facts and rejects a malformed complete path", async () => {
+test("publishes configured responsibility facts and rejects a malformed complete path", async () => {
   const source = dataset({
     positions: [position()],
     orgPathRows: [org()],
     employments: [employment()],
+    responsibilityTypes: [{ code: "safety_owner", name: "安全负责人", displayOrder: 3 }],
     responsibilityRows: [
       {
         employmentId: 1,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "safety_owner",
         customAttributes: {},
         targetOrganization: organization("target"),
       },
@@ -150,7 +150,7 @@ test("publishes canonical responsibility facts and rejects a malformed complete 
   const result = await builder(source).buildOne({ userId: 1, sourceVersion: "8" });
   expect(result?.document?.employments[0]?.responsibilities).toEqual([
     {
-      type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+      type: { code: "safety_owner", name: "安全负责人" },
       targetOrganization: organization("target"),
     },
   ]);

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
   OrganizationDocumentSchema,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   UserDocumentSchema,
@@ -46,9 +45,7 @@ const user = UserDocumentSchema.parse({
       isPrimary: false,
       organization,
       position: { code: "EDITOR", name: "Editor", customAttributes: { tags: [] } },
-      responsibilities: [
-        { type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" }, targetOrganization: organization },
-      ],
+      responsibilities: [{ type: { code: "head", name: "负责人" }, targetOrganization: organization }],
       roles: ["app:editor", "global:auditor"],
     },
   ],

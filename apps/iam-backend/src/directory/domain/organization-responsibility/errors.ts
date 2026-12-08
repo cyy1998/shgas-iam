@@ -63,3 +63,48 @@ export class OrganizationResponsibilityAssignmentUnmanageableConflictError exten
     });
   }
 }
+
+export class OrganizationResponsibilityTypeNotFoundError extends DomainBusinessError {
+  constructor() {
+    super("组织责任类型不存在", {
+      code: DirectoryErrorCode.OrganizationResponsibilityTypeNotFound,
+      httpStatus: DomainHttpStatus.NotFound,
+    });
+  }
+}
+
+export class OrganizationResponsibilityTypeCodeDuplicateError extends DomainBusinessError {
+  constructor() {
+    super("组织责任类型编码已存在", {
+      code: DirectoryErrorCode.OrganizationResponsibilityTypeCodeDuplicate,
+      httpStatus: DomainHttpStatus.Conflict,
+    });
+  }
+}
+
+export class OrganizationResponsibilityTypeUnavailableError extends DomainBusinessError {
+  constructor() {
+    super("组织责任类型未启用或不存在", {
+      code: DirectoryErrorCode.OrganizationResponsibilityTypeUnavailable,
+      httpStatus: DomainHttpStatus.Conflict,
+    });
+  }
+}
+
+export class OrganizationResponsibilityTypeHasOpenAssignmentsError extends DomainBusinessError {
+  constructor() {
+    super("组织责任类型存在开放任命", {
+      code: DirectoryErrorCode.OrganizationResponsibilityTypeHasOpenAssignments,
+      httpStatus: DomainHttpStatus.Conflict,
+    });
+  }
+}
+
+export class OrganizationResponsibilityTypeCardinalityConflictError extends DomainBusinessError {
+  constructor() {
+    super("同一目标组织存在多条开放任命，无法改为单一名额", {
+      code: DirectoryErrorCode.OrganizationResponsibilityTypeCardinalityConflict,
+      httpStatus: DomainHttpStatus.Conflict,
+    });
+  }
+}

@@ -7,10 +7,11 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedDefaultOrganizationResponsibilityTypes } from "@backend/platform/db/testing/seed";
 import {
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
 } from "@iam/contracts-core";
 
@@ -20,6 +21,7 @@ describe("Employment and responsibility relations through PostgreSQL", () => {
 
   beforeAll(async () => {
     harness = await createDrizzlePostgresTestHarness();
+    await seedDefaultOrganizationResponsibilityTypes(harness.db);
     await harness.db.insert(users).values([
       { id: 10, username: "holder", name: "Holder" },
       { id: 11, username: "other", name: "Other" },
@@ -56,14 +58,16 @@ describe("Employment and responsibility relations through PostgreSQL", () => {
         {
           employmentId: 100,
           targetOrganizationId: 30,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "supervising",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
           status: OrganizationResponsibilityAssignmentStatus.Enable,
           startTime: new Date("2026-01-01T00:00:00Z"),
         },
         {
           employmentId: 101,
           targetOrganizationId: 20,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "supervising",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
           status: OrganizationResponsibilityAssignmentStatus.Enable,
           startTime: new Date("2026-01-01T00:00:00Z"),
         },
@@ -102,6 +106,7 @@ describe("Employment and responsibility relations through PostgreSQL", () => {
           with: { department: { columns: { id: true, orgCode: true } } },
         },
         targetOrganization: { columns: { id: true, orgCode: true } },
+        type: { columns: { code: true, name: true } },
       },
     });
 
@@ -109,6 +114,16 @@ describe("Employment and responsibility relations through PostgreSQL", () => {
       id: assignmentId,
       holderEmployment: { id: 100, department: { id: 20, orgCode: "DEPT" } },
       targetOrganization: { id: 30, orgCode: "TARGET" },
+      type: { code: "supervising", name: "分管领导" },
     });
+  });
+
+  test("loads all assignments of a persisted type by code", async () => {
+    const type = await harness.db.query.organizationResponsibilityTypes.findFirst({
+      where: { code: "supervising" },
+      columns: { code: true },
+      with: { assignments: { columns: { employmentId: true }, orderBy: { employmentId: "asc" } } },
+    });
+    expect(type).toEqual({ code: "supervising", assignments: [{ employmentId: 100 }, { employmentId: 101 }] });
   });
 });

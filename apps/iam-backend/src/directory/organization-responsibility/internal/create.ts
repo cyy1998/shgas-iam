@@ -12,6 +12,8 @@ import {
   getOrganizationResponsibilityParentLifecycleViolation,
   OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTargetOrganizationUnavailableError,
+  OrganizationResponsibilityTypeNotFoundError,
+  OrganizationResponsibilityTypeUnavailableError,
 } from "@backend/directory/domain/organization-responsibility";
 import { buildOrganizationResponsibilityAssignmentCreateAudit } from "@backend/directory/organization-responsibility/internal/audit";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -41,6 +43,7 @@ export interface CreateOrganizationResponsibilityAssignmentParticipants {
     | "isEndpointPairWithinReadScope"
     | "getEmploymentForResponsibilityById"
     | "getOrganizationForResponsibilityByCode"
+    | "lockTypeByCodeForShare"
   >;
   auditLogWriter: AuditLogWriter;
 }
@@ -85,6 +88,10 @@ export function createCreateOrganizationResponsibilityAssignmentUseCase(
           reason: "RESOURCE_OUT_OF_SCOPE",
         });
       }
+      const type = await tx.assignmentStore.lockTypeByCodeForShare(input.typeCode);
+      if (type === null) throw new OrganizationResponsibilityTypeNotFoundError();
+      if (!type.enabled) throw new OrganizationResponsibilityTypeUnavailableError();
+
       const parentViolation = getOrganizationResponsibilityParentLifecycleViolation({
         assignmentStatus: OrganizationResponsibilityAssignmentStatus.Enable,
         holderEmploymentStatus: employment.isDelete ? null : employment.status,
@@ -99,11 +106,16 @@ export function createCreateOrganizationResponsibilityAssignmentUseCase(
         targetOrganizationId: targetOrganization.id,
         typeCode: input.typeCode,
       };
-      await assertAssignmentSlotAvailable(tx.assignmentStore, { ...slot, readScope: authorization.readScope });
+      await assertAssignmentSlotAvailable(tx.assignmentStore, {
+        ...slot,
+        assignmentCardinality: type.assignmentCardinality,
+        readScope: authorization.readScope,
+      });
 
       const transactionTime = deps.clock.nowDate();
       const record = {
         ...slot,
+        openCardinality: type.assignmentCardinality,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: transactionTime,
         endTime: null,

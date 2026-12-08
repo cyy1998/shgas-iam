@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import {
   createCustomAttributeDefinitionCommands,
   createCustomAttributeDefinitionQueries,
@@ -22,7 +22,11 @@ import {
   userDocumentOutboxEntries,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedEmployment, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
@@ -39,8 +43,8 @@ import {
 } from "@backend/surfaces/admin/testing/admin-rpc";
 import {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   PositionStatus,
 } from "@iam/contracts-core";
@@ -52,6 +56,9 @@ import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
 import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
+});
 
 function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
@@ -340,14 +347,16 @@ test("republishes attributes for direct employments and responsibility holders a
       {
         employmentId: responsibilityHolder.id,
         targetOrganizationId: root.id,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: new Date("2026-01-01T00:00:00Z"),
       },
       {
         employmentId: descendantHolder.id,
         targetOrganizationId: child.id,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: new Date("2026-01-01T00:00:00Z"),
       },

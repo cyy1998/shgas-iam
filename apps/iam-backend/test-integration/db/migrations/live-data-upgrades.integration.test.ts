@@ -549,3 +549,55 @@ test("the callback migration rejects non-ASCII managed hosts that could collide 
   );
   expect(await migrationJournal(harness.sql)).toEqual(journal);
 });
+
+test("seeds responsibility types and backfills only open assignments from the existing catalog", async () => {
+  await migrateThrough(harness.sql, "20261207012136_unify_custom_sso_callbacks");
+  await harness.sql`
+    INSERT INTO organization_responsibility_assignment
+      (employment_id, type_code, target_organization_id, status, start_time, end_time)
+    VALUES
+      (100, 'head', 20, 1, '2026-08-01T00:00:00Z', NULL),
+      (100, 'supervising', 20, 2, '2026-08-01T00:00:00Z', NULL),
+      (101, 'supervising', 20, 1, '2026-08-01T00:00:00Z', NULL),
+      (100, 'head', 20, 3, '2026-08-01T00:00:00Z', '2026-08-02T00:00:00Z'),
+      (100, 'supervising', 20, 3, '2026-08-01T00:00:00Z', '2026-08-02T00:00:00Z')
+  `;
+
+  await migrateThrough(harness.sql);
+
+  expect([
+    ...(await harness.sql`
+    SELECT code, name, description, assignment_cardinality, display_order, enabled
+    FROM organization_responsibility_type ORDER BY display_order
+  `),
+  ]).toEqual([
+    {
+      code: "head",
+      name: "负责人",
+      description: "对目标组织承担负责人责任。",
+      assignment_cardinality: "single",
+      display_order: 10,
+      enabled: true,
+    },
+    {
+      code: "supervising",
+      name: "分管领导",
+      description: "对目标组织承担分管领导责任。",
+      assignment_cardinality: "multiple",
+      display_order: 20,
+      enabled: true,
+    },
+  ]);
+  expect([
+    ...(await harness.sql`
+    SELECT employment_id, type_code, status, open_cardinality
+    FROM organization_responsibility_assignment ORDER BY id
+  `),
+  ]).toEqual([
+    { employment_id: 100, type_code: "head", status: 1, open_cardinality: "single" },
+    { employment_id: 100, type_code: "supervising", status: 2, open_cardinality: "multiple" },
+    { employment_id: 101, type_code: "supervising", status: 1, open_cardinality: "multiple" },
+    { employment_id: 100, type_code: "head", status: 3, open_cardinality: null },
+    { employment_id: 100, type_code: "supervising", status: 3, open_cardinality: null },
+  ]);
+});

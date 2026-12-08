@@ -19,6 +19,7 @@ import {
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import {
   seedClient,
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization,
   seedOrgTree,
@@ -29,8 +30,8 @@ import {
 } from "@backend/platform/db/testing/seed";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import {
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   UserStatus,
@@ -66,6 +67,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await resetUserDocuments(pg);
+  await seedDefaultOrganizationResponsibilityTypes(pg.db);
   await seedUser(pg.db, { id: 1, subjectIdentifier: subject, username: "first", name: "First" });
   scope = await redis.createScope();
 });
@@ -291,7 +293,7 @@ const sources: Array<{ label: string; change: UserDocumentSourceChange; userIds:
   },
   {
     label: "responsibility catalog",
-    change: { kind: "organization-responsibility-type", typeCodes: [OrganizationResponsibilityTypeCode.Head] },
+    change: { kind: "organization-responsibility-type", typeCodes: ["head"] },
     userIds: [2],
   },
   {
@@ -436,7 +438,8 @@ async function seedAssociations() {
   await pg.db.insert(organizationResponsibilityAssignments).values({
     employmentId: 101,
     targetOrganizationId: 11,
-    typeCode: OrganizationResponsibilityTypeCode.Head,
+    typeCode: "head",
+    openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
     status: OrganizationResponsibilityAssignmentStatus.Enable,
     startTime: new Date("2026-01-01T00:00:00Z"),
   });

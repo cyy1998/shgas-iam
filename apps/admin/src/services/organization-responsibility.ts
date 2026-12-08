@@ -8,9 +8,56 @@ type AdminOrganizationResponsibilityInputs = inferRouterInputs<AppRouter>["admin
 type AdminOrganizationResponsibilityOutputs = inferRouterOutputs<AppRouter>["admin"]["organizationResponsibility"];
 
 export type OrganizationResponsibilityTypeView = AdminOrganizationResponsibilityOutputs["listTypes"][number];
+export type OrganizationResponsibilityTypeCreateInput = AdminOrganizationResponsibilityInputs["createType"];
+export type OrganizationResponsibilityTypeUpdateInput = AdminOrganizationResponsibilityInputs["updateType"];
 
 export function listOrganizationResponsibilityTypes() {
   return apiClient.admin.organizationResponsibility.listTypes.query({});
+}
+
+export function createOrganizationResponsibilityType(input: OrganizationResponsibilityTypeCreateInput) {
+  return runOrganizationResponsibilityTypeMutation(() =>
+    apiClient.admin.organizationResponsibility.createType.mutate(input),
+  );
+}
+
+export function updateOrganizationResponsibilityType(input: OrganizationResponsibilityTypeUpdateInput) {
+  return runOrganizationResponsibilityTypeMutation(() =>
+    apiClient.admin.organizationResponsibility.updateType.mutate(input),
+  );
+}
+
+export function setOrganizationResponsibilityTypeEnabled(
+  input: AdminOrganizationResponsibilityInputs["setTypeEnabled"],
+) {
+  return runOrganizationResponsibilityTypeMutation(() =>
+    apiClient.admin.organizationResponsibility.setTypeEnabled.mutate(input),
+  );
+}
+
+const typeMutationErrorMessages: Record<string, string> = {
+  [CommonErrorCode.ValidationFailed]: "请检查责任类型参数",
+  [CommonErrorCode.Forbidden]: "无权管理组织责任类型",
+  [DirectoryErrorCode.OrganizationResponsibilityTypeNotFound]: "组织责任类型不存在",
+  [DirectoryErrorCode.OrganizationResponsibilityTypeCodeDuplicate]: "组织责任类型编码已存在",
+  [DirectoryErrorCode.OrganizationResponsibilityTypeHasOpenAssignments]: "此类型仍有开放任命，结束相关任命后才能停用",
+  [DirectoryErrorCode.OrganizationResponsibilityTypeCardinalityConflict]: "同一目标组织存在多条开放任命，无法改为单人",
+};
+
+async function runOrganizationResponsibilityTypeMutation<T>(mutation: () => Promise<T>) {
+  try {
+    return await mutation();
+  } catch (error) {
+    const data = getTransportErrorData(error);
+    const code = data?.serviceCode;
+    const fallback = data?.httpStatus === 409 ? "责任类型操作冲突，请刷新目录后重试" : "责任类型操作失败，请稍后重试";
+    throw new Error(
+      typeof code === "string" && Object.hasOwn(typeMutationErrorMessages, code)
+        ? typeMutationErrorMessages[code]
+        : fallback,
+      { cause: error },
+    );
+  }
 }
 
 export type OrganizationResponsibilityAssignmentListInput = AdminOrganizationResponsibilityInputs["listAssignments"];
@@ -38,6 +85,7 @@ export const OrganizationResponsibilityMutationErrorKind = {
   NotFound: "not-found",
   HolderUnavailable: "holder-unavailable",
   TargetUnavailable: "target-unavailable",
+  TypeUnavailable: "type-unavailable",
   NotOpen: "not-open",
   Duplicate: "duplicate",
   Cardinality: "cardinality",
@@ -132,6 +180,11 @@ function toOrganizationResponsibilityMutationErrorKind(
     return OrganizationResponsibilityMutationErrorKind.HolderUnavailable;
   if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityTargetOrganizationUnavailable)
     return OrganizationResponsibilityMutationErrorKind.TargetUnavailable;
+  if (
+    serviceCode === DirectoryErrorCode.OrganizationResponsibilityTypeUnavailable ||
+    serviceCode === DirectoryErrorCode.OrganizationResponsibilityTypeNotFound
+  )
+    return OrganizationResponsibilityMutationErrorKind.TypeUnavailable;
   if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentNotOpen)
     return OrganizationResponsibilityMutationErrorKind.NotOpen;
   if (serviceCode === DirectoryErrorCode.OrganizationResponsibilityAssignmentDuplicateOpen)
@@ -147,10 +200,13 @@ function toOrganizationResponsibilityMutationErrorKind(
 }
 
 function getTransportErrorData(error: unknown) {
-  if (typeof error !== "object" || error === null) return undefined;
-  const data = (error as { data?: unknown }).data;
+  if (typeof error !== "object" || error === null || !("data" in error)) return undefined;
+  const { data } = error;
   if (typeof data !== "object" || data === null) return undefined;
-  return data as { serviceCode?: unknown };
+  return {
+    serviceCode: "serviceCode" in data ? data.serviceCode : undefined,
+    httpStatus: "httpStatus" in data ? data.httpStatus : undefined,
+  };
 }
 
 function getOrganizationResponsibilityMutationErrorMessage(kind: OrganizationResponsibilityMutationErrorKindValue) {
@@ -159,6 +215,7 @@ function getOrganizationResponsibilityMutationErrorMessage(kind: OrganizationRes
     [OrganizationResponsibilityMutationErrorKind.NotFound]: "责任任命或关联对象不存在",
     [OrganizationResponsibilityMutationErrorKind.HolderUnavailable]: "责任持有任职当前不可用",
     [OrganizationResponsibilityMutationErrorKind.TargetUnavailable]: "责任目标组织当前不可用",
+    [OrganizationResponsibilityMutationErrorKind.TypeUnavailable]: "责任类型未启用或不存在，请重新选择",
     [OrganizationResponsibilityMutationErrorKind.NotOpen]: "责任任命已结束",
     [OrganizationResponsibilityMutationErrorKind.Duplicate]: "同一任职已持有该责任",
     [OrganizationResponsibilityMutationErrorKind.Cardinality]: "目标组织的责任已达到基数上限",

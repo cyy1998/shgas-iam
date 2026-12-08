@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import {
   OrganizationCodeExistsError,
   OrganizationCreateDtoSchema,
@@ -32,6 +32,7 @@ import {
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
+  seedDefaultOrganizationResponsibilityTypes,
   seedEmployment,
   seedOrganization as seedOrganizationRow,
   seedPosition,
@@ -42,8 +43,8 @@ import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   UserType,
@@ -61,6 +62,9 @@ import { waitForPostgresLock } from "../support/postgres-lock";
 type OrganizationParticipants = ReturnType<typeof bindOrganizationParticipants>;
 
 const getHarness = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
+});
 
 function createCommand(
   decorate: (tx: OrganizationParticipants) => OrganizationParticipants = (tx) => tx,
@@ -481,7 +485,8 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         .values({
           employmentId: employment!.id,
           targetOrganizationId: child.id,
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "head",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
           status,
           startTime: new Date("2026-08-01T00:00:00Z"),
         });

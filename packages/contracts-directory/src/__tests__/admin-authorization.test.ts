@@ -23,6 +23,7 @@ describe("Admin authorization contract", () => {
         employment: { create: { allowed: true, reason: null } },
         organization: { createRoot: { allowed: false, reason: "ACTION_NOT_GRANTED" } },
         organizationResponsibility: {
+          manageTypes: { allowed: false, reason: "ACTION_NOT_GRANTED" },
           create: { allowed: true, reason: null },
         },
         position: {

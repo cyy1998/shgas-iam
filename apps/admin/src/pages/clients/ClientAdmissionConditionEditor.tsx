@@ -224,7 +224,7 @@ function FieldComparison({
         <Typography.Text type="secondary">仅匹配该应用的有效角色和有效全局角色。</Typography.Text>
       )}
       {field.validate && draft.values.some(({ value }) => value !== undefined && !field.validate?.(value)) && (
-        <Typography.Text type="danger">请输入有效的主体标识（UUID）。</Typography.Text>
+        <Typography.Text type="danger">{field.validationMessage ?? `请输入有效的${field.label}。`}</Typography.Text>
       )}
     </>
   );

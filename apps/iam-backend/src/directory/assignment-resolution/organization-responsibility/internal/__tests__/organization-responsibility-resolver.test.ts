@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { DbClient } from "@backend/platform/db";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { createOrganizationResponsibilityResolver } from "../../index.ts";
 
 function createInaccessibleDb(): DbClient {
@@ -31,7 +30,7 @@ describe("organization responsibility resolver", () => {
 
     const holders = await resolver.resolveHolderEmploymentIds({
       targetOrganizationIds: [],
-      typeCodes: [OrganizationResponsibilityTypeCode.Head],
+      typeCodes: ["head"],
       at: new Date("2026-08-20T00:00:00.000Z"),
     });
     expect(holders).toEqual([]);

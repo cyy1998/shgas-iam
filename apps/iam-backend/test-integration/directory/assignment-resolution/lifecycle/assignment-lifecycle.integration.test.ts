@@ -10,11 +10,17 @@ import { OrganizationHasOpenResponsibilityAssignmentError } from "@backend/direc
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { organizationResponsibilityAssignments as assignments, employments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus as Status,
-  OrganizationResponsibilityTypeCode as TypeCode,
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { asc, eq } from "drizzle-orm";
@@ -23,6 +29,7 @@ const getHarness = useDrizzlePostgresTestHarness({ client: { max: 2 } });
 
 test("ending a locked employment and its open assignments clears the parent guard only on commit", async () => {
   const { db, sql } = getHarness();
+  await seedDefaultOrganizationResponsibilityTypes(db);
   const user = await seedUser(db);
   const holder = await seedOrganization(db);
   const targetRoot = await seedOrganization(db);
@@ -44,21 +51,23 @@ test("ending a locked employment and its open assignments clears the parent guar
       {
         employmentId: employment.id,
         targetOrganizationId: target.id,
-        typeCode: TypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: Status.Pause,
         startTime,
       },
       {
         employmentId: employment.id,
         targetOrganizationId: target.id,
-        typeCode: TypeCode.Supervising,
+        typeCode: "supervising",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
         status: Status.Enable,
         startTime,
       },
       {
         employmentId: employment.id,
         targetOrganizationId: target.id,
-        typeCode: TypeCode.Head,
+        typeCode: "head",
         status: Status.Disable,
         startTime,
         endTime: historicalEnd,

@@ -73,6 +73,7 @@ const employmentMutation = mutationFor("employment");
 const loginRestrictionMutation = mutationFor("sessionManagement", "loginRestriction");
 const organizationMutation = mutationFor("organization");
 const positionMutation = mutationFor("position");
+const responsibilityTypeMutation = mutationFor("organizationResponsibility", "organizationResponsibilityType");
 const responsibilityMutation = mutationFor("organizationResponsibility", "organizationResponsibilityAssignment");
 const roleAssignmentMutation = mutationFor("role", "roleAssignment");
 const roleMutation = mutationFor("role");
@@ -136,6 +137,9 @@ export const ADMIN_OPERATION_REGISTRY = {
     type: "query",
     resourceType: "organizationResponsibilityType",
   },
+  "admin.organizationResponsibility.createType": responsibilityTypeMutation("code"),
+  "admin.organizationResponsibility.updateType": responsibilityTypeMutation("code"),
+  "admin.organizationResponsibility.setTypeEnabled": responsibilityTypeMutation("code"),
   "admin.organizationResponsibility.listAssignments": {
     module: "organizationResponsibility",
     type: "query",

@@ -1,13 +1,14 @@
 import type {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,
   OrganizationStatus,
 } from "@iam/contracts-core";
 import {
+  OrganizationResponsibilityAssignmentCardinality as AssignmentCardinality,
   EmploymentStatus as HolderEmploymentStatus,
   OrganizationResponsibilityAssignmentStatus as ResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode as ResponsibilityTypeCode,
   OrganizationStatus as TargetOrganizationStatus,
 } from "@iam/contracts-core";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts-directory";
@@ -31,6 +32,7 @@ export interface OrganizationResponsibilityAssignmentRecordCreate {
   employmentId: number;
   targetOrganizationId: number;
   typeCode: OrganizationResponsibilityTypeCode;
+  openCardinality: OrganizationResponsibilityAssignmentCardinality;
   status: OrganizationResponsibilityAssignmentStatus;
   startTime: Date;
   endTime: null;
@@ -96,20 +98,23 @@ interface OpenAssignmentSlot {
 }
 
 export function assertOrganizationResponsibilityAssignmentSlotAvailable(input: {
-  typeCode: OrganizationResponsibilityTypeCode;
+  assignmentCardinality: OrganizationResponsibilityAssignmentCardinality;
   employmentId: number;
   existing: OpenAssignmentSlot | null;
 }) {
   if (input.existing === null) return;
-  if (input.typeCode === ResponsibilityTypeCode.Head && input.existing.employmentId !== input.employmentId) {
+  if (
+    input.assignmentCardinality === AssignmentCardinality.Single &&
+    input.existing.employmentId !== input.employmentId
+  ) {
     throw new OrganizationResponsibilityAssignmentCardinalityConflictError();
   }
   throw new OrganizationResponsibilityAssignmentDuplicateOpenError();
 }
 
 export type OrganizationResponsibilityOpenCardinalityViolation =
-  | "multiple-heads"
-  | "duplicate-supervising-holder"
+  | "single-cardinality-violated"
+  | "duplicate-holder"
   | "missing-employment";
 
 export type OrganizationResponsibilityParentLifecycleViolation =
@@ -141,21 +146,21 @@ export function getOrganizationResponsibilityOpenCardinalityViolation(
   rows: readonly {
     id: number;
     typeCode: OrganizationResponsibilityTypeCode;
+    assignmentCardinality: OrganizationResponsibilityAssignmentCardinality;
     employmentId: number | null;
   }[],
 ): OrganizationResponsibilityOpenCardinalityViolation | null {
-  let headCount = 0;
-  const supervisingEmploymentIds = new Set<number>();
-  for (const row of rows) {
-    const { employmentId } = row;
+  const employmentIdsByType = new Map<OrganizationResponsibilityTypeCode, Set<number>>();
+  for (const { typeCode, assignmentCardinality, employmentId } of rows) {
     if (employmentId === null) return "missing-employment";
-    if (row.typeCode === ResponsibilityTypeCode.Head) {
-      headCount += 1;
-      if (headCount > 1) return "multiple-heads";
+    const employmentIds = employmentIdsByType.get(typeCode);
+    if (employmentIds === undefined) {
+      employmentIdsByType.set(typeCode, new Set([employmentId]));
       continue;
     }
-    if (supervisingEmploymentIds.has(employmentId)) return "duplicate-supervising-holder";
-    supervisingEmploymentIds.add(employmentId);
+    if (assignmentCardinality === AssignmentCardinality.Single) return "single-cardinality-violated";
+    if (employmentIds.has(employmentId)) return "duplicate-holder";
+    employmentIds.add(employmentId);
   }
   return null;
 }

@@ -18,7 +18,7 @@ export default function OrganizationResponsibilityAssignmentLifecycleActions({
   onCommand: (command: OrganizationResponsibilityAssignmentLifecycleCommandType) => Promise<void>;
 }) {
   const { token } = theme.useToken();
-  const { allowedActions, targetOrganization, typeCode, holder } = assignment;
+  const { allowedActions, targetOrganization, type, holder } = assignment;
   if (!allowedActions.pause.allowed && !allowedActions.resume.allowed && !allowedActions.end.allowed) return null;
 
   const confirmEnd = () => {
@@ -27,7 +27,7 @@ export default function OrganizationResponsibilityAssignmentLifecycleActions({
       content: (
         <>
           <p>{`目标组织：${targetOrganization.orgName}（${targetOrganization.orgCode}）`}</p>
-          <p>{`责任类型：${formatOrganizationResponsibilityType(typeCode)}`}</p>
+          <p>{`责任类型：${formatOrganizationResponsibilityType(type)}`}</p>
           <p>{`持有人：${holder.user.name}（${holder.user.username}），${holder.organization.orgName} / ${holder.position.posName}`}</p>
           <p>结束后不可恢复；如需重新任命，必须创建新的责任任命。</p>
         </>

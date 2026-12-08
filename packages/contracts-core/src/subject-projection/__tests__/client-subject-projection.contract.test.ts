@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OrganizationResponsibilityTypeCode, OrganizationType } from "@iam/contracts-core";
+import { OrganizationType } from "@iam/contracts-core";
 import {
   createPermittedClientSubjectProjectionService,
   InvalidSubjectClaimSelectionError,
@@ -194,7 +194,7 @@ test("discloses canonical responsibilities and nested attributes only in selecte
   const primary = factsEmployment("a", "甲", true);
   const secondary = factsEmployment("b", "乙");
   const responsibility = {
-    type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+    type: { code: "head", name: "负责人" },
     targetOrganization: organization("target-a", "目标甲"),
   };
   const organizationAttributes = { division: "east" };

@@ -6,12 +6,18 @@ import { createEmploymentService } from "@backend/directory/employment/admin";
 import type { DbClient } from "@backend/platform/db";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedEmployment,
+  seedOrganization,
+  seedPosition,
+  seedUser,
+} from "@backend/platform/db/testing/seed";
 import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationStatus,
   OrganizationType,
   PositionStatus,
@@ -30,6 +36,7 @@ let seeded: Awaited<ReturnType<typeof seedEmploymentGraph>>;
 
 const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getPg().db);
   seeded = await seedEmploymentGraph(getPg().db);
 });
 
@@ -157,21 +164,24 @@ describe("HR Employment administration scope", () => {
         {
           employmentId: seeded.inScopeEnabledId,
           targetOrganizationId: seeded.outOfScopeOrgId,
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "head",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
           status: OrganizationResponsibilityAssignmentStatus.Enable,
           startTime: new Date("2026-01-01T00:00:00Z"),
         },
         {
           employmentId: seeded.inScopePausedId,
           targetOrganizationId: seeded.outOfScopeOrgId,
-          typeCode: OrganizationResponsibilityTypeCode.Supervising,
+          typeCode: "supervising",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
           status: OrganizationResponsibilityAssignmentStatus.Pause,
           startTime: new Date("2026-01-01T00:00:00Z"),
         },
         {
           employmentId: seeded.outOfScopeId,
           targetOrganizationId: seeded.inScopeOrgId,
-          typeCode: OrganizationResponsibilityTypeCode.Head,
+          typeCode: "head",
+          openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
           status: OrganizationResponsibilityAssignmentStatus.Enable,
           startTime: new Date("2026-01-01T00:00:00Z"),
         },
@@ -278,7 +288,8 @@ describe("HR Employment administration scope", () => {
       .values({
         employmentId: seeded.inScopeEnabledId,
         targetOrganizationId: seeded.outOfScopeOrgId,
-        typeCode: OrganizationResponsibilityTypeCode.Head,
+        typeCode: "head",
+        openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
         status: OrganizationResponsibilityAssignmentStatus.Enable,
         startTime: new Date("2026-01-01T00:00:00Z"),
       });

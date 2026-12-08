@@ -1,4 +1,4 @@
-import { OrganizationResponsibilityTypeCode, RoleAssignmentTargetType } from "@iam/contracts-core";
+import { OrganizationResponsibilityTypeCodeSchema, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { CustomAttributeCodeSchema, CustomAttributeEntityTypeSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 
@@ -9,7 +9,7 @@ export const UserDocumentSourceChangeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("organization-responsibility-assignment"), userId: positiveId }),
   z.strictObject({
     kind: z.literal("organization-responsibility-type"),
-    typeCodes: z.array(z.enum(OrganizationResponsibilityTypeCode)),
+    typeCodes: z.array(OrganizationResponsibilityTypeCodeSchema),
   }),
   z.strictObject({ kind: z.literal("organization"), organizationId: positiveId }),
   z.strictObject({ kind: z.literal("position"), positionId: positiveId }),

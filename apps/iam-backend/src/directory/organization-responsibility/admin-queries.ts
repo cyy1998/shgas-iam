@@ -7,11 +7,12 @@ import type {
   OrganizationResponsibilityAssignmentSearchQuery,
 } from "@backend/directory/organization-responsibility/admin-schema";
 import type { OrganizationResponsibilityRepository } from "@backend/directory/organization-responsibility/internal/postgres";
+import { OrganizationResponsibilityTypeSchema } from "@iam/contracts-core";
 
 export interface CreateOrganizationResponsibilityServiceDeps {
   repository: Pick<
     OrganizationResponsibilityRepository,
-    "getAssignmentDetailForAdmin" | "listAssignmentsForAdmin" | "searchAssignmentPageForAdmin"
+    "getAssignmentDetailForAdmin" | "listAssignmentsForAdmin" | "searchAssignmentPageForAdmin" | "listTypes"
   >;
 }
 
@@ -73,6 +74,9 @@ export function createOrganizationResponsibilityService(deps: CreateOrganization
   }
 
   return {
+    async listTypes() {
+      return (await deps.repository.listTypes()).map((type) => OrganizationResponsibilityTypeSchema.parse(type));
+    },
     async listAssignments(
       input: Omit<AssignmentSearchInput, "targetOrganizationCode"> & {
         orgCode: string;

@@ -10,11 +10,15 @@ import {
   positions,
   users,
 } from "@backend/platform/db/schema/public";
-import { seedOrganization, seedOrgTree } from "@backend/platform/db/testing/seed";
+import {
+  seedDefaultOrganizationResponsibilityTypes,
+  seedOrganization,
+  seedOrgTree,
+} from "@backend/platform/db/testing/seed";
 import {
   EmploymentStatus,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   PositionStatus,
   UserStatus,
 } from "@iam/contracts-core";
@@ -113,9 +117,11 @@ describe("User Document source verification", () => {
       orgName: "Target Parent",
       children: [{ id: 31, orgCode: "TARGET", orgName: "Target" }],
     });
+    await seedDefaultOrganizationResponsibilityTypes(harness.db);
     await harness.db.insert(organizationResponsibilityAssignments).values({
       employmentId: 1001,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
+      typeCode: "head",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
       targetOrganizationId: 31,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime: new Date("2026-08-01T00:00:00.000Z"),

@@ -11,7 +11,6 @@ import {
   ClientStatus,
   OidcClientType,
   OidcScope,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   SubjectClaim,
 } from "@iam/contracts-core";
@@ -335,7 +334,7 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
               position: { code: "position", name: "岗位" },
               responsibilities: [
                 {
-                  type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+                  type: { code: "head", name: "负责人" },
                   targetOrganization: {
                     code: "org",
                     name: "组织",
@@ -391,7 +390,7 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
           position: { code: "position", name: "岗位" },
           responsibilities: [
             {
-              type: { code: OrganizationResponsibilityTypeCode.Head, name: "负责人" },
+              type: { code: "head", name: "负责人" },
               targetOrganization: {
                 code: "org",
                 name: "组织",

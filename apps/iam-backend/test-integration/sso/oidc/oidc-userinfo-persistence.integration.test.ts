@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import {
@@ -22,11 +22,12 @@ import {
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedDefaultOrganizationResponsibilityTypes } from "@backend/platform/db/testing/seed";
 import {
   OidcScope,
   OrganizationLevel,
+  OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
-  OrganizationResponsibilityTypeCode,
   OrganizationType,
   RoleAssignmentTargetType,
   RoleKind,
@@ -40,6 +41,9 @@ import { userInfoFixture, useSsoRedis } from "../support/sso-testkit";
 const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
+beforeEach(async () => {
+  await seedDefaultOrganizationResponsibilityTypes(getDatabase().db);
+});
 
 test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallback and transient I/O boundaries", async () => {
   const resources = createTestResourceCleanupStack();
@@ -135,7 +139,8 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     await pg.db.insert(organizationResponsibilityAssignments).values({
       employmentId: employment.id,
       targetOrganizationId: organization.id,
-      typeCode: OrganizationResponsibilityTypeCode.Head,
+      typeCode: "head",
+      openCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
       status: OrganizationResponsibilityAssignmentStatus.Enable,
       startTime: new Date("2026-01-01T00:00:00Z"),
     });

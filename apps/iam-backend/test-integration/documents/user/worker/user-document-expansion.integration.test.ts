@@ -7,7 +7,6 @@ import {
 } from "@backend/documents/core/user/worker";
 import { createUserDocumentAffectedUserRepository } from "@backend/documents/core/user/worker/affected-user.repository";
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
-import { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { resetUserDocuments, seedUserOutbox, useDocumentsPostgres } from "../../support/documents-testkit";
 
 const observedAt = new Date("2026-10-26T10:00:00Z");
@@ -158,10 +157,7 @@ test("large responsibility employment lists retain every distinct affected user"
       },
     },
   );
-  const ids = await repository.findResponsibilityHoldersByTypeCodes(
-    [OrganizationResponsibilityTypeCode.Head],
-    observedAt,
-  );
+  const ids = await repository.findResponsibilityHoldersByTypeCodes(["head"], observedAt);
   expect(ids.length).toBe(count - 2);
   expect(new Set(ids).size).toBe(count - 2);
   expect(ids).toContain(1);
