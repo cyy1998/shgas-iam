@@ -157,7 +157,9 @@ for (const entry of ["internal", "external"] as const) {
         .getByRole("button", { name: logoutMode === "cancel" ? "No, stay signed in" : "Yes, sign me out" })
         .click();
       expect([302, 303]).toContain((await confirmation).status());
-      await expect(page).toHaveURL(`${entryOrigin}/oidc/session/end/success`);
+      await expect(page).toHaveURL(
+        `${entryOrigin}/oidc/session/end/${logoutMode === "cancel" ? "cancelled" : "success"}`,
+      );
       const after = await userInfo();
       expect(after.status()).toBe(logoutMode === "cancel" ? 200 : 401);
       const retainedRoot = (await page.context().cookies(entryOrigin)).find(

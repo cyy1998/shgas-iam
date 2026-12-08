@@ -269,19 +269,24 @@ export function createOidcHttpRouter(options: {
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, issuer).begin(parameters, logoutBrowser(c)),
       );
-      if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
+      if (value.kind === "redirect") {
+        options.reportLogoutEffect?.(value.effect, requestContext(c));
+        if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
+        return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);
+      }
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
       const formActionOrigin = value.redirectUri === null ? issuerUrl.origin : new URL(value.redirectUri).origin;
       c.header(
         "Content-Security-Policy",
-        `default-src 'none'; script-src 'unsafe-inline'; form-action 'self' ${formActionOrigin}; base-uri 'none'; frame-ancestors 'none'`,
+        `default-src 'none'; form-action 'self' ${formActionOrigin}; base-uri 'none'; frame-ancestors 'none'`,
       );
-      const buttons = value.autoSubmit
-        ? '<input type="hidden" name="logout" value="yes"><noscript><button type="submit">Continue</button></noscript>'
-        : '<button type="submit" name="logout" value="yes">Yes, sign me out</button><button type="submit">No, stay signed in</button>';
+      const prompt =
+        value.clientName === null
+          ? "Do you want to sign out of IAM?"
+          : `${escapeHtml(value.clientName)} requested to sign you out of IAM. Do you want to sign out?`;
       return c.html(
-        `<!doctype html><html><head><meta charset="utf-8"><title>Sign out</title></head><body><h1>Sign out</h1><p>Do you want to sign out of IAM?</p><form id="op.logoutForm" method="post" action="/oidc/session/end/confirm"><input type="hidden" name="xsrf" value="${escapeHtml(value.xsrf)}">${buttons}</form>${value.autoSubmit ? "<script>document.forms[0].submit()</script>" : ""}</body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8"><title>Sign out</title></head><body><h1>Sign out</h1><p>${prompt}</p><form id="op.logoutForm" method="post" action="/oidc/session/end/confirm"><input type="hidden" name="xsrf" value="${escapeHtml(value.xsrf)}"><button type="submit" name="logout" value="yes">Yes, sign me out</button><button type="submit">No, stay signed in</button></form></body></html>`,
       );
     });
     router.post("/session/end/confirm", async (c) => {
@@ -298,6 +303,11 @@ export function createOidcHttpRouter(options: {
     router.get("/session/end/success", (c) =>
       c.html(
         '<!doctype html><html><head><meta charset="utf-8"><title>IAM</title></head><body><p>The request is complete. You may close this window.</p></body></html>',
+      ),
+    );
+    router.get("/session/end/cancelled", (c) =>
+      c.html(
+        '<!doctype html><html><head><meta charset="utf-8"><title>Sign out cancelled</title></head><body><h1>Sign out cancelled</h1><p>You are still signed in to IAM. You may close this window.</p></body></html>',
       ),
     );
   }

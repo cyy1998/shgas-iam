@@ -157,7 +157,8 @@ test("logout during Client Maintenance consumes confirmation and terminates the 
   const confirmation = await f.operations.run((operation) =>
     logout.forOperation(operation, issuer).begin(new URLSearchParams({ client_id: clientId }), { globalSessionToken }),
   );
-  expect(confirmation.autoSubmit).toBe(false);
+  expect(confirmation.kind).toBe("confirm");
+  if (confirmation.kind !== "confirm") throw new Error("Expected logout confirmation");
   const confirm = (xsrf: string) =>
     f.operations.run((operation) =>
       logout.forOperation(operation, issuer).confirm(new URLSearchParams({ xsrf, logout: "yes" }), {

@@ -352,7 +352,9 @@ for (const entry of entries) {
         expect(valid.status).toBe(200);
         const finished = await confirm(f, entry, start.xsrf, yes);
         expect(finished.status).toBe(303);
-        expect(finished.headers.get("Location")).toBe("/oidc/session/end/success");
+        expect(finished.headers.get("Location")).toBe(
+          yes ? "/oidc/session/end/success" : "/oidc/session/end/cancelled",
+        );
         const result = await use(f, entry, issued.value.access_token);
         expect(result.status).toBe(yes ? 401 : 200);
       } finally {
@@ -381,6 +383,7 @@ test("instances with the same issuer share continuation, Token, UserInfo and log
     const logout = await beginLogout(f, "external", value.id_token);
     const cancelled = await confirm(f, "internal", logout.xsrf, false);
     expect(cancelled.status).toBe(303);
+    expect(cancelled.headers.get("Location")).toBe("/oidc/session/end/cancelled");
     const second = await beginLogout(f, "internal", value.id_token);
     const finished = await confirm(f, "external", second.xsrf, true);
     expect(finished.status).toBe(303);

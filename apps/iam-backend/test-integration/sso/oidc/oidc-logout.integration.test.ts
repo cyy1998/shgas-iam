@@ -1,23 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
 import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
 import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
+import { createTestUserSession, oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
+const postLogoutRedirectUri = "https://rp.example/logout?kept=yes";
+const logoutState = 'state&<"=';
 
-async function setup() {
-  const f = await fixture(redisHarness(), { withTokens: true });
-  await f.setClient((value) => ({
-    ...value,
-    ssoConfig:
-      value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
-        ? { ...value.ssoConfig, postLogoutRedirectUris: ["https://rp.example/logout?kept=yes"] }
-        : value.ssoConfig,
-  }));
-  await f.login();
+async function issueTokens(f: Awaited<ReturnType<typeof fixture>>) {
   const authorization = await f.authorize({ scope: "openid" });
   const code = new URL(authorization.headers.get("Location")!).searchParams.get("code")!;
   const tokenResponse = await f.request("/oidc/token", {
@@ -33,13 +27,39 @@ async function setup() {
   });
   expect(tokenResponse.status).toBe(200);
   const tokens: { id_token: string; access_token: string } = await tokenResponse.json();
+  return tokens;
+}
+
+async function setup() {
+  const f = await fixture(redisHarness(), {
+    withTokens: true,
+    subjectFacts: {
+      async read(subjectIdentifier) {
+        return {
+          subjectIdentifier,
+          sourceVersion: "1",
+          profile: { username: "test", name: "测试", phone: null },
+          employments: [],
+        };
+      },
+    },
+  });
+  await f.setClient((value) => ({
+    ...value,
+    ssoConfig:
+      value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
+        ? { ...value.ssoConfig, postLogoutRedirectUris: [postLogoutRedirectUri] }
+        : value.ssoConfig,
+  }));
+  await f.login();
+  const tokens = await issueTokens(f);
   const rootToken = f.cookies.get("global_session")!;
   const parameters = (extra: Record<string, string> = {}) =>
     new URLSearchParams({
       id_token_hint: tokens.id_token,
       client_id: f.clientId,
-      post_logout_redirect_uri: "https://rp.example/logout?kept=yes",
-      state: 'state&<"=',
+      post_logout_redirect_uri: postLogoutRedirectUri,
+      state: logoutState,
       ...extra,
     });
   return Object.assign(f, { tokens, rootToken, logoutParameters: parameters });
@@ -65,8 +85,8 @@ async function rootStatus(f: Fixture, token = f.rootToken) {
     async (operation) => (await f.kernel.forOperation(operation).resolveUserSession(token)).status,
   );
 }
-async function use(f: Fixture) {
-  return await f.request("/oidc/me", { headers: { Authorization: `Bearer ${f.tokens.access_token}` } });
+async function use(f: Fixture, accessToken = f.tokens.access_token) {
+  return await f.request("/oidc/me", { headers: { Authorization: `Bearer ${accessToken}` } });
 }
 
 describe("OIDC candidate logout HTTP and real Redis", () => {
@@ -74,15 +94,44 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     const f = await setup();
     const start = await begin(f, new URLSearchParams());
     expect(start.response.status).toBe(200);
-    expect(start.html).toContain('action="/oidc/session/end/confirm"');
+    expect(start.html).toContain("<p>Do you want to sign out of IAM?</p>");
+    expect(start.html).toContain('<form id="op.logoutForm" method="post" action="/oidc/session/end/confirm">');
     const response = await confirm(f, start.xsrf, yes);
     expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe("/oidc/session/end/success");
+    expect(response.headers.get("Location")).toBe(yes ? "/oidc/session/end/success" : "/oidc/session/end/cancelled");
     const status = await rootStatus(f);
     expect(status).toBe(yes ? "terminated" : "resolved");
     const landing = await f.request(response.headers.get("Location")!);
     expect(landing.status).toBe(200);
   });
+  it.each([null, logoutState])(
+    "accepts client_id without a hint and returns state=%s on confirmation",
+    async (state) => {
+      const f = await setup();
+      await f.setClient((value) => ({ ...value, clientName: `Reports <Q&A> "daily" 'draft'` }));
+      const parameters = new URLSearchParams({
+        client_id: f.clientId,
+        post_logout_redirect_uri: postLogoutRedirectUri,
+      });
+      if (state !== null) parameters.set("state", state);
+      const start = await begin(f, parameters);
+      expect(start.response.status).toBe(200);
+      expect(start.html).toContain('<form id="op.logoutForm" method="post" action="/oidc/session/end/confirm">');
+      expect(start.html).toContain(
+        "<p>Reports &lt;Q&amp;A&gt; &quot;daily&quot; &#39;draft&#39; requested to sign you out of IAM. Do you want to sign out?</p>",
+      );
+      expect(start.response.headers.get("Content-Security-Policy")).toBe(
+        "default-src 'none'; form-action 'self' https://rp.example; base-uri 'none'; frame-ancestors 'none'",
+      );
+
+      const response = await confirm(f, start.xsrf);
+      expect(response.status).toBe(303);
+      const target = new URL(postLogoutRedirectUri);
+      if (state !== null) target.searchParams.set("state", state);
+      expect(response.headers.get("Location")).toBe(target.href);
+      expect((await use(f)).status).toBe(401);
+    },
+  );
   it.each([false, true])(
     "accepts GET/form POST=%s, confirms with safe state redirect during Maintenance and terminates only request root",
     async (post) => {
@@ -105,7 +154,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       const target = new URL(response.headers.get("Location")!);
       expect(target.origin).toBe("https://rp.example");
       expect(target.searchParams.get("kept")).toBe("yes");
-      expect(target.searchParams.get("state")).toBe('state&<"=');
+      expect(target.searchParams.get("state")).toBe(logoutState);
       expect(f.state.reads).toBe(before);
       expect(f.cookies.get("global_session")).toBe("");
       expect(await rootStatus(f)).toBe("terminated");
@@ -121,17 +170,26 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       );
     },
   );
-  it("cancel consumes only the confirmation, preserves root/relationship/Token and returns accepted state", async () => {
+  it("cancel consumes the confirmation, stays on IAM, and preserves the root and access token", async () => {
     const f = await setup();
     const before = await f.oidcState.snapshot();
     const start = await begin(f);
     const oldCookies = new Map(f.cookies);
     const response = await confirm(f, start.xsrf, false);
     expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/oidc/session/end/cancelled");
+    const page = await f.request("/oidc/session/end/cancelled");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(
+      "<h1>Sign out cancelled</h1><p>You are still signed in to IAM. You may close this window.</p>",
+    );
     expect(response.headers.getSetCookie().some((value) => value.startsWith("global_session="))).toBe(false);
     expect(f.cookies.get("global_session")).toBe(f.rootToken);
     expect(await rootStatus(f)).toBe("resolved");
     expect((await use(f)).status).toBe(200);
+    expect(f.reports).toContainEqual(
+      expect.objectContaining({ event: "oidc_logout_effect", choice: "cancel", revocation: null }),
+    );
     expect(await f.oidcState.snapshot()).toEqual(before);
     f.cookies.clear();
     oldCookies.forEach((value, key) => {
@@ -156,14 +214,14 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect(f.cookies.get("global_session")).toBe(f.rootToken);
     expect((await use(f)).status).toBe(200);
 
-    const redirect = new URL("https://rp.example/logout?kept=yes");
-    redirect.searchParams.set("state", 'state&<"=');
-    const cancel = await confirm(f, (await begin(f)).xsrf, false);
-    expect(cancel.headers.get("Location")).toBe(redirect.href);
+    const cancel = await confirm(f, (await begin(f)).xsrf, false, { logout: "no" });
+    expect(cancel.headers.get("Location")).toBe("/oidc/session/end/cancelled");
     expect(f.cookies.get("global_session")).toBe(f.rootToken);
     expect((await use(f)).status).toBe(200);
 
     const logout = await confirm(f, (await begin(f)).xsrf);
+    const redirect = new URL(postLogoutRedirectUri);
+    redirect.searchParams.set("state", logoutState);
     expect(logout.headers.get("Location")).toBe(redirect.href);
     expect(logout.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^global_session=;.*Max-Age=0/iu));
     expect((await use(f)).status).toBe(401);
@@ -179,6 +237,41 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect(await rootStatus(f, replacement)).toBe("terminated");
     expect((await use(f)).status).toBe(200);
   });
+  it.each(["begin", "confirm"])(
+    "rejects a hint for a different subject at %s and preserves both sessions",
+    async (phase) => {
+      const f = await setup();
+      const start = phase === "confirm" ? await begin(f) : null;
+      if (start) expect(start.response.status).toBe(200);
+      const otherSubject = randomUUID();
+      const otherRoot = await createTestUserSession(f.kernel, f.operations, otherSubject);
+      f.cookies.set("global_session", otherRoot);
+      const otherTokens = await issueTokens(f);
+      const response = start
+        ? await confirm(f, start.xsrf)
+        : await f.request(`/oidc/session/end?${f.logoutParameters()}`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: "invalid_request",
+        error_description: "id_token_hint does not match the current session",
+      });
+      expect(response.headers.get("Location")).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(f.cookies.get("global_session")).toBe(otherRoot);
+      expect(f.reports).toEqual([]);
+      const userInfo = await use(f, otherTokens.access_token);
+      expect(userInfo.status).toBe(200);
+      expect(await userInfo.json()).toMatchObject({ sub: otherSubject });
+      expect((await use(f)).status).toBe(200);
+
+      if (start) {
+        f.cookies.set("global_session", f.rootToken);
+        const replay = await confirm(f, start.xsrf);
+        expect(replay.status).toBe(400);
+        expect((await use(f)).status).toBe(200);
+      }
+    },
+  );
   it("allows already observed UserInfo to finish but rejects new derived access after root termination even without child index", async () => {
     const f = await setup();
     const start = await begin(f);
@@ -199,12 +292,19 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
   });
   it("rejects unsafe logout parameters locally and preserves the root", async () => {
     const f = await setup();
-    for (const caseName of ["hint", "client", "redirect", "no-hint", "duplicate"]) {
+    for (const caseName of ["hint", "client", "redirect", "no-client-or-hint", "no-hint-unregistered", "duplicate"]) {
       const params = f.logoutParameters();
       if (caseName === "hint") params.set("id_token_hint", "invalid");
       if (caseName === "client") params.set("client_id", "other-client");
       if (caseName === "redirect") params.set("post_logout_redirect_uri", "https://evil.example");
-      if (caseName === "no-hint") params.delete("id_token_hint");
+      if (caseName === "no-client-or-hint") {
+        params.delete("id_token_hint");
+        params.delete("client_id");
+      }
+      if (caseName === "no-hint-unregistered") {
+        params.delete("id_token_hint");
+        params.set("post_logout_redirect_uri", "https://evil.example");
+      }
       if (caseName === "duplicate") params.append("state", "other");
       const start = await begin(f, params);
       expect(start.response.status).toBe(400);
@@ -213,6 +313,26 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect(start.response.headers.getSetCookie()).toEqual([]);
       expect(await rootStatus(f)).toBe("resolved");
     }
+  });
+  it("requires a registered OIDC client for a hintless logout redirect", async () => {
+    const f = await setup();
+    const parameters = new URLSearchParams({
+      client_id: "unknown-client",
+      post_logout_redirect_uri: postLogoutRedirectUri,
+    });
+    const unknownClient = await begin(f, parameters);
+    expect(unknownClient.response.status).toBe(400);
+    expect(unknownClient.response.headers.get("Location")).toBeNull();
+    expect(JSON.parse(unknownClient.html).error).toBe("invalid_client");
+
+    await f.setClient((value) => ({ ...value, ssoEnabled: false, ssoConfig: null }));
+    parameters.set("client_id", f.clientId);
+    const nonOidcClient = await begin(f, parameters);
+    expect(nonOidcClient.response.status).toBe(400);
+    expect(nonOidcClient.response.headers.get("Location")).toBeNull();
+    expect(JSON.parse(nonOidcClient.html).error).toBe("invalid_client");
+    expect(f.cookies.get("global_session")).toBe(f.rootToken);
+    expect(await rootStatus(f)).toBe("resolved");
   });
   it("rejects mismatched logout confirmations and preserves the valid root", async () => {
     const f = await setup();
@@ -266,13 +386,44 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       );
     },
   );
-  it("clears an explicitly missing root, supports subjectless auto-submit and preserves accepted redirect after edits", async () => {
+  it.each(["id_token_hint", "client_id"] as const)(
+    "redirects immediately with %s and a stale session cookie without saving a confirmation",
+    async (identifier) => {
+      const f = await setup();
+      const parameters = f.logoutParameters();
+      parameters.delete(identifier === "id_token_hint" ? "client_id" : "id_token_hint");
+      f.cookies.set("global_session", "missing");
+      const before = await f.oidcState.snapshot();
+
+      const start = await begin(f, parameters);
+      const target = new URL(postLogoutRedirectUri);
+      target.searchParams.set("state", logoutState);
+      expect(start.response.status).toBe(303);
+      expect(start.response.headers.get("Location")).toBe(target.href);
+      expect(start.html).toBe("");
+      expect(start.response.headers.getSetCookie()).toEqual([expect.stringMatching(/^global_session=;.*Max-Age=0/iu)]);
+      expect(await f.oidcState.snapshot()).toEqual(before);
+      expect(await rootStatus(f)).toBe("resolved");
+      expect(f.reports).toContainEqual(
+        expect.objectContaining({ event: "oidc_logout_effect", choice: "confirm", revocation: null }),
+      );
+    },
+  );
+  it("redirects straight to local success with no active session or RP redirect", async () => {
     const f = await setup();
-    f.cookies.set("global_session", "missing");
+    f.cookies.delete("global_session");
+    const before = await f.oidcState.snapshot();
+    const start = await begin(f, new URLSearchParams());
+    expect(start.response.status).toBe(303);
+    expect(start.response.headers.get("Location")).toBe("/oidc/session/end/success");
+    expect(start.response.headers.getSetCookie()).toEqual([]);
+    expect(start.html).toBe("");
+    expect(await f.oidcState.snapshot()).toEqual(before);
+  });
+  it("preserves the redirect accepted at begin when registered destinations change during confirmation", async () => {
+    const f = await setup();
     const start = await begin(f);
     expect(start.response.status).toBe(200);
-    expect(start.html).toContain("document.forms[0].submit()");
-    expect(f.cookies.get("global_session")).toBe("");
     await f.setClient((value) => ({
       ...value,
       ssoConfig:
@@ -282,7 +433,9 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     }));
     const response = await confirm(f, start.xsrf);
     expect(response.status).toBe(303);
-    expect(new URL(response.headers.get("Location")!).origin).toBe("https://rp.example");
+    const target = new URL(postLogoutRedirectUri);
+    target.searchParams.set("state", logoutState);
+    expect(response.headers.get("Location")).toBe(target.href);
   });
   it("accepts expired hints from current/previous server keys; rejects wrong issuer, audience, signature and algorithms", async () => {
     const f = await setup();
@@ -312,7 +465,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect((await begin(f, f.logoutParameters({ id_token_hint: hint }))).response.status).toBe(400);
     }
   });
-  it("clears logout state without TTL, a legacy token index and unknown owner keys", async () => {
+  it("clears logout state without TTL, the used-code marker, a legacy token index and unknown owner keys", async () => {
     const f = await setup();
     await begin(f);
     await f.oidcState.removeLogoutTtl(f.cookies.get("oidc_logout_request")!);
@@ -321,9 +474,9 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     const maintenance = createMaintenanceRemoval(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
     const rootBefore = await rootStatus(f);
     const before = await maintenance.inventory();
-    expect(before).toMatchObject({ matching: 4, unknown: 0 });
+    expect(before).toMatchObject({ matching: 5, unknown: 0 });
     const applied = await maintenance.apply();
-    expect(applied).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
+    expect(applied).toMatchObject({ matching: 5, removed: 5, unknown: 0 });
     const independent = await createOidcRedisTestScope(redisHarness().url, redisHarness().registerStopExecutor);
     try {
       const after = await createMaintenanceInventory(independent.redis, `${f.oidcState.namespace}:oidc:`).inventory();

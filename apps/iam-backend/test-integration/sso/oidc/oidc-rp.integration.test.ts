@@ -35,6 +35,7 @@ const scenarios = [
   ["internal confidential without logout parameters", "internal", "confidential", "none"],
   ["external public with logout state", "external", "public", "state-only"],
   ["external confidential with a logout hint", "external", "confidential", "hint-only"],
+  ["external public with client_id and logout state", "external", "public", "client-id"],
 ] as const;
 
 test.each(scenarios)(
@@ -175,9 +176,11 @@ test.each(scenarios)(
     });
     const logoutState = rp.randomState();
     const logoutParameters: Record<string, string> = {};
+    const redirectsToRp = logoutMode === "normal" || logoutMode === "client-id";
     if (logoutMode === "normal" || logoutMode === "hint-only") logoutParameters.id_token_hint = tokens.id_token!;
-    if (logoutMode === "normal") logoutParameters.post_logout_redirect_uri = redirectUri;
-    if (logoutMode === "normal" || logoutMode === "state-only") logoutParameters.state = logoutState;
+    if (logoutMode === "client-id") logoutParameters.client_id = clientId;
+    if (redirectsToRp) logoutParameters.post_logout_redirect_uri = redirectUri;
+    if (redirectsToRp || logoutMode === "state-only") logoutParameters.state = logoutState;
     const logoutUrl = rp.buildEndSessionUrl(config, logoutParameters);
     const confirmation = await browserRequest(logoutUrl);
     expect(confirmation.status).toBe(200);
@@ -190,12 +193,19 @@ test.each(scenarios)(
       body: new URLSearchParams({ xsrf: xsrf!, logout: "yes" }),
     });
     expect(logout.status).toBe(303);
-    if (logoutMode !== "normal") expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
+    if (!redirectsToRp) expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
     const postLogout = new URL(logout.headers.get("location")!, origin);
     expect(`${postLogout.origin}${postLogout.pathname}`).toBe(
-      logoutMode === "normal" ? redirectUri : `${origin}/oidc/session/end/success`,
+      redirectsToRp ? redirectUri : `${origin}/oidc/session/end/success`,
     );
-    expect(postLogout.searchParams.get("state")).toBe(logoutMode === "normal" ? logoutState : null);
+    expect(postLogout.searchParams.get("state")).toBe(redirectsToRp ? logoutState : null);
+    if (redirectsToRp) {
+      const repeat = await browserRequest(logoutUrl);
+      expect(repeat.status).toBe(303);
+      expect(repeat.headers.get("location")).toBe(postLogout.href);
+      expect(repeat.headers.getSetCookie()).toEqual([]);
+      expect(await repeat.text()).toBe("");
+    }
     let rejected: unknown;
     try {
       await rp.fetchUserInfo(config, tokens.access_token, identity.subjectIdentifier);
