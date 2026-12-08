@@ -1,5 +1,6 @@
-import shanghaiGasLogo from "@admin/assets/logo.png";
+import brandLogo from "@admin/assets/logo.png";
 import AvatarDropdown from "@admin/components/RightContent/AvatarDropdown";
+import { APP_TITLE, BRAND_NAME } from "@admin/constants/config";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -55,9 +56,9 @@ function visibleMenu(items: MenuRoute[], access: ReturnType<typeof useAccess>): 
 function Brand() {
   return (
     <div className="iam-admin-brand">
-      <img alt="上海燃气" className="iam-admin-brand-logo" src={shanghaiGasLogo} />
+      <img alt={BRAND_NAME} className="iam-admin-brand-logo" src={brandLogo} />
       <div className="iam-admin-brand-title">
-        <span>IAM</span>
+        <span>{BRAND_NAME}</span>
         <span>控制台</span>
       </div>
     </div>
@@ -78,7 +79,7 @@ export default function AdminLayout() {
     <ProLayout
       route={route}
       location={location}
-      title="上海燃气 IAM"
+      title={APP_TITLE}
       logo={false}
       layout="mix"
       navTheme="light"

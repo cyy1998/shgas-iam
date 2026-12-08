@@ -1,5 +1,6 @@
 import { LogoutOutlined } from "@ant-design/icons";
 import logo from "@sso/assets/logo.png";
+import { APP_TITLE, BRAND_NAME, BRAND_SUBTITLE } from "@sso/constants/config";
 import { useSso } from "@sso/models/sso-context";
 import { assignBrowserLocation } from "@sso/utils/navigation";
 import { buildLogoutUrl } from "@sso/utils/sso";
@@ -22,10 +23,10 @@ export default function TopBar() {
   return (
     <div className="topbar">
       <div className="topbar-brand">
-        <img className="topbar-logo" src={logo} alt="上海燃气" />
+        <img className="topbar-logo" src={logo} alt={BRAND_NAME} />
         <div>
-          <div className="topbar-title">上海燃气身份认证平台</div>
-          <div className="topbar-subtitle">SHANGHAI GAS IAM</div>
+          <div className="topbar-title">{APP_TITLE}</div>
+          <div className="topbar-subtitle">{BRAND_SUBTITLE}</div>
         </div>
       </div>
       {userInfo && (

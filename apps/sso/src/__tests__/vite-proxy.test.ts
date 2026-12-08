@@ -1,8 +1,13 @@
 import { resolveConfig } from "vite";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+
+const configFile = `${import.meta.dirname}/../../vite.config.ts`;
+
+afterEach(() => vi.unstubAllEnvs());
 
 test("routes development requests to the first matching proxy and preserves callback URLs", async () => {
-  const { server } = await resolveConfig({ configFile: `${import.meta.dirname}/../../vite.config.ts` }, "serve");
+  vi.stubEnv("IAM_SSO_WEB_API_PREFIX", "/api/iam");
+  const { server } = await resolveConfig({ configFile }, "serve");
   const routes = Object.entries(server.proxy ?? {});
 
   for (const [url, port, forwarded] of [
@@ -25,4 +30,30 @@ test("routes development requests to the first matching proxy and preserves call
     if (typeof proxy !== "object") throw new Error(`Missing proxy options for ${url}`);
     expect(proxy.rewrite?.(url) ?? url).toBe(forwarded ?? url);
   }
+});
+
+test("strips the configured API prefix before forwarding requests", async () => {
+  vi.stubEnv("IAM_SSO_WEB_API_PREFIX", " /custom/api/ ");
+  const { server } = await resolveConfig({ configFile }, "serve");
+
+  expect(server.proxy?.["/api/iam/auth"]).toBeUndefined();
+  for (const [path, port] of [
+    ["/auth", 30000],
+    ["/sso", 30002],
+    ["/delegations", 30005],
+  ] as const) {
+    const proxy = server.proxy?.[`/custom/api${path}`];
+    expect(proxy).toMatchObject({ target: `http://localhost:${port}` });
+    if (typeof proxy !== "object") throw new Error(`Missing proxy options for ${path}`);
+    expect(proxy.rewrite?.(`/custom/api${path}/example?name=fixture`)).toBe(`${path}/example?name=fixture`);
+  }
+});
+
+test.each(["", "/"])("uses direct routes for the root API prefix %j", async (prefix) => {
+  vi.stubEnv("IAM_SSO_WEB_API_PREFIX", prefix);
+  const { server } = await resolveConfig({ configFile }, "serve");
+
+  expect(server.proxy?.["/api/iam/auth"]).toBeUndefined();
+  expect(server.proxy?.["//auth"]).toBeUndefined();
+  expect(server.proxy?.["/auth"]).toEqual({ target: "http://localhost:30000", changeOrigin: true });
 });
